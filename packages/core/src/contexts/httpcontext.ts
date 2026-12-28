@@ -4,6 +4,10 @@ import { Readable } from "stream";
 import { BadRequest, HttpError, UnsupportedMediaType } from "../errors/errors.js";
 import type { ClientCertificate } from "./clientcertificate.js";
 import { normalizeIp } from "../services/subnetchecker.js";
+import { Redactor } from "@webda/workout";
+
+/** Filter of what a request shows of itself: it does not follow the configuration of the loggers */
+const requestRedactor = new Redactor();
 
 /**
  * HTTP method type type definition
@@ -223,6 +227,51 @@ export class HttpContext {
     }
     this.origin = this.protocol + "//" + this.hostname + portUrl;
     this.host = this.hostname + portUrl;
+  }
+
+  /**
+   * What can be logged of this request: no header that holds a credential, no cookie value, no query string value
+   * @returns the method, host and path, with the names of the query parameters and cookies and the other headers
+   */
+  toLog(): {
+    method: string;
+    host: string;
+    path: string;
+    query: string[];
+    headers: { [key: string]: unknown };
+    cookies: string[];
+    clientIp?: string;
+  } {
+    const headers: { [key: string]: unknown } = {};
+    for (const name in this.headers) {
+      // A referer is a URL of the same application: its query string is not kept either
+      headers[name] = name === "referer" ? String(this.headers[name]).split("?")[0] : this.headers[name];
+    }
+    return {
+      method: this.method,
+      host: this.host,
+      path: this.path,
+      query: [...new URLSearchParams(this.search).keys()],
+      headers: requestRedactor.redact(headers),
+      cookies: Object.keys(this.cookies ?? {}),
+      clientIp: this.clientIp
+    };
+  }
+
+  /**
+   * Serialize what can be logged of this request
+   * @returns see toLog
+   */
+  toJSON() {
+    return this.toLog();
+  }
+
+  /**
+   * What `util.inspect`, and so a logger, shows of this request
+   * @returns see toLog
+   */
+  [Symbol.for("nodejs.util.inspect.custom")]() {
+    return this.toLog();
   }
 
   /**

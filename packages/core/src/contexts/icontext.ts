@@ -45,6 +45,30 @@ export abstract class Context {
   }
 
   /**
+   * What can be logged of this context: neither its session, its input nor its output
+   * @returns the kind of context
+   */
+  toLog(): { [key: string]: unknown } {
+    return { context: this.constructor.name };
+  }
+
+  /**
+   * Serialize what can be logged of this context
+   * @returns see toLog
+   */
+  toJSON() {
+    return this.toLog();
+  }
+
+  /**
+   * What `util.inspect`, and so a logger, shows of this context
+   * @returns see toLog
+   */
+  [Symbol.for("nodejs.util.inspect.custom")]() {
+    return this.toLog();
+  }
+
+  /**
    * Get current user id
    */
   abstract getCurrentUserId(): string | "system" | undefined;

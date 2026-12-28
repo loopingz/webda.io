@@ -64,4 +64,10 @@ export class FileLoggerServiceParameters extends LoggerServiceParameters {
    * Limit of the file
    */
   sizeLimit?: number;
+  /**
+   * Permissions of the log files, in octal
+   *
+   * @default "600"
+   */
+  mode?: string;
 }

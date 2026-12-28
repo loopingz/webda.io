@@ -31,7 +31,8 @@ export class FileLoggerService<
       this.parameters.logLevel,
       this.parameters.file,
       this.parameters.sizeLimit,
-      this.parameters.format
+      this.parameters.format,
+      this.parameters.mode === undefined ? undefined : parseInt(this.parameters.mode, 8)
     );
     return super.resolve();
   }

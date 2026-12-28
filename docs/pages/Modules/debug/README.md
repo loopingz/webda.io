@@ -35,6 +35,28 @@ pnpm add @webda/debug
 
 `webda debug` starts the debug server on port **18181** by default (`--port`), next to the application server (`--servePort`, 18080). No additional parameters are required for basic use — the service auto-wires to core events on `resolve()`.
 
+Declaring the service captures nothing and opens no port: requests and logs are only kept, and the API only served,
+while `webda debug` runs. Keep the service in the configuration you develop with rather than in the one you deploy
+when you can.
+
+**What it keeps and serves is filtered.** Request and response headers, URLs, bodies and errors, the application
+logs, the configuration of `/api/config` and of `/api/services` go through the
+[redaction filter of `@webda/workout`](https://github.com/loopingz/webda.io/tree/main/packages/workout#redaction-of-logged-data):
+passwords, tokens, cookies, card numbers and the like are replaced by a marker. Set the `redaction` parameter of the
+service to add keys and patterns. It is a safety net, not a guarantee: the dashboard still shows the data of your
+application, treat its session token as a credential.
+
+**Not in production.** With `NODE_ENV=production`, `webda debug` refuses to start. If you really need it there, set
+`"allowInProduction": true` on the service: the start is then logged as an error on every run.
+
+| Parameter              | Default | Meaning                                                                       |
+| ---------------------- | ------- | ----------------------------------------------------------------------------- |
+| `captureRequests`      | `true`  | keep headers and bodies of the requests, not only their status and duration   |
+| `captureBodyLimit`     | `65536` | bytes kept of a text body                                                     |
+| `captureBinaryPreview` | `4`     | bytes shown of a binary body                                                  |
+| `redaction`            |         | options of the redaction filter applied to what is captured and served        |
+| `allowInProduction`    | `false` | let the debug server start with `NODE_ENV=production`                         |
+
 ## Usage
 
 ```typescript
@@ -49,7 +71,7 @@ pnpm add @webda/debug
 //     /api/models     — model definitions
 //     /api/services   — active services
 //     /api/operations — registered operations
-//     /api/config     — resolved configuration
+//     /api/config     — resolved configuration, without its secrets
 //   WS   ws://localhost:18181/ws         → Live event push (requests + logs)
 ```
 

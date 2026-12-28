@@ -11,7 +11,7 @@ import {
 } from "./redaction.js";
 import { useLogWithContext, useWorkerOutput, WorkerLog, WorkerMessage, WorkerOutput } from "./core.js";
 import { MemoryLogger } from "./loggers/memory.js";
-import { ConsoleLogger } from "./loggers/console.js";
+import { ConsoleLogger, formatLogArgument } from "./loggers/console.js";
 
 const CARD = "4111 1111 1111 1111";
 const JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.abc_DEF-123";
@@ -594,5 +594,34 @@ describe("Redaction of log records", () => {
     output.forwardEvent(JSON.stringify(new WorkerMessage("group.open", undefined, { pid: process.pid + 1 })));
     expect(memory.getLogs()[0].log!.args).toEqual([{ employee: "[REDACTED:secret]" }]);
     expect(memory.getLogs()[0].context).toEqual({ class: "Child" });
+  });
+});
+
+describe("formatLogArgument", () => {
+  it("makes control characters visible and marks continuation lines", () => {
+    expect(formatLogArgument("a\r\n2026-01-01T00:00:00.000Z [ INFO] forged \u001b[2K")).toBe(
+      "a\\r\n  | 2026-01-01T00:00:00.000Z [ INFO] forged \\x1b[2K"
+    );
+    expect(formatLogArgument("a\r\nb\u001b", true)).toBe("a\\r\nb\\x1b");
+    expect(formatLogArgument(undefined)).toBe("undefined");
+    expect(formatLogArgument(null)).toBe("null");
+    expect(formatLogArgument(12)).toBe("12");
+    expect(formatLogArgument(Symbol("a\nb"))).toBe("Symbol(a\\nb)");
+    expect(formatLogArgument({ a: "x\ny\u001b" })).toBe("{ a: 'x\\ny\\x1B' }");
+    const error = new Error("first\n2026 [ INFO] forged\u001b", { cause: new Error("inner\nline") });
+    const text = formatLogArgument(error);
+    expect(text).toContain("first\\n2026 [ INFO] forged\\x1b");
+    expect(text).toContain("inner\\nline");
+    expect(text).toContain("\n    at ");
+    expect(formatLogArgument(new Error("single line"))).toContain("Error: single line\n");
+    const hostile = {
+      /**
+       * @returns never
+       */
+      [Symbol.for("nodejs.util.inspect.custom")]() {
+        throw new Error("no");
+      }
+    };
+    expect(formatLogArgument(hostile)).toBe("[Object that cannot be inspected]");
   });
 });

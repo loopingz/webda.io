@@ -1405,6 +1405,11 @@
             ],
             "type": "string"
           },
+          "mode": {
+            "default": "600",
+            "description": "Permissions of the log files, in octal",
+            "type": "string"
+          },
           "redaction": {
             "anyOf": [
               {

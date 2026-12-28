@@ -99,6 +99,14 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
   }
 
   /**
+   * What can be logged of this context: the request without its credentials, and the status of the response
+   * @returns the kind of context, the request and the status code
+   */
+  toLog(): { [key: string]: unknown } {
+    return { ...super.toLog(), http: this.getHttpContext()?.toLog(), statusCode: this.statusCode };
+  }
+
+  /**
    * Get the raw input as string
    *
    * Any WHATWG Encoding Standard label is accepted as encoding (utf-8, iso-8859-1, shift_jis, ...)

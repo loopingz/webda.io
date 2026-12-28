@@ -27,6 +27,18 @@ class LogBufferTest {
   }
 
   @test
+  writesAnyArgumentAsText() {
+    assert.strictEqual(LogBuffer.stringify("a"), "a");
+    assert.strictEqual(LogBuffer.stringify(undefined), "undefined");
+    assert.strictEqual(LogBuffer.stringify({ a: 1 }), '{"a":1}');
+    // JSON cannot write these: the record is kept anyway
+    const circular: any = {};
+    circular.self = circular;
+    assert.strictEqual(LogBuffer.stringify(circular), "[object Object]");
+    assert.strictEqual(LogBuffer.stringify({ big: 1n }), "[object Object]");
+  }
+
+  @test
   startsEmpty() {
     assert.deepStrictEqual(this.buffer.getEntries(), []);
   }

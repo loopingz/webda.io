@@ -388,7 +388,7 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
    * @param socket - client-side duplex socket from the HTTP upgrade
    */
   async rawProxyWS(context: WebContext, url: string, socket: any) {
-    this.log("DEBUG", "Proxying upgrade request", `${url}`);
+    this.log("DEBUG", "Proxying upgrade request", url.split("?")[0]);
     const proxyReq = this.createWSRequest(url, context);
     proxyReq.on("response", res => {
       // @ts-ignore
@@ -450,7 +450,7 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
     if (!url.startsWith("/")) {
       url = "/" + url;
     }
-    this.log("DEBUG", "Proxying to", `${ctx.getHttpContext().getMethod()} ${host} ${url}`);
+    this.log("DEBUG", "Proxying to", `${ctx.getHttpContext().getMethod()} ${host} ${url.split("?")[0]}`);
     this.metrics.http_request_in_flight.inc();
     await new Promise<void>((resolve, reject) => {
       const labels = {

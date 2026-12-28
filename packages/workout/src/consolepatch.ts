@@ -1,4 +1,4 @@
-import { useWorkerOutput, WorkerLogLevel, WorkerOutput } from "./core.js";
+import { getFileAndLine, useWorkerOutput, WorkerLogLevel, WorkerOutput } from "./core.js";
 
 /**
  * Console methods routed to the log bus, with their log level
@@ -25,7 +25,9 @@ let originals: Pick<Console, PatchedMethod> | undefined;
  *
  * Stray `console` calls (from the application or third-party code) then get the
  * logger's formatting, level filtering and stream instead of writing straight to
- * stdout. A call made while a log is being emitted — a logger writing through
+ * stdout. The record carries `console: true` in its context: a text logger writes its lines as the program wrote them,
+ * as `console` did, where a line feed in another record starts a marked continuation line. A call made while a log is
+ * being emitted — a logger writing through
  * `console` — goes to the original method, so the patch cannot loop.
  *
  * Calling it while already patched does nothing and returns a no-op restore.
@@ -53,7 +55,10 @@ export function patchConsole(output?: WorkerOutput): () => void {
       }
       emitting = true;
       try {
-        (output ?? useWorkerOutput()).log(CONSOLE_LEVELS[method], ...args);
+        const target = output ?? useWorkerOutput();
+        // Marked as written by the program itself: text loggers keep its lines as they are
+        const context = { ...(target.addLogProducerLine ? getFileAndLine() : undefined), console: true };
+        target.logWithContext(CONSOLE_LEVELS[method], context, ...args);
       } finally {
         emitting = false;
       }

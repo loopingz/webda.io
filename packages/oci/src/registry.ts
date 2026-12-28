@@ -215,7 +215,7 @@ export class RegistryClient {
         redirect: init.redirect ?? "follow",
         ...(body && typeof body.pipe === "function" ? { duplex: "half" } : {})
       } as RequestInit);
-      useLog("TRACE", `${method} ${url} ${response.status}`);
+      useLog("TRACE", `${method} ${url.split("?")[0]} ${response.status}`);
       if (response.status !== 401 || attempt > 0) {
         return response;
       }

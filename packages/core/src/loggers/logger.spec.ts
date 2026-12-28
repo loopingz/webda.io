@@ -73,6 +73,21 @@ class LoggerRedactionTest {
       useRedactor(before);
     }
   }
+
+  @test
+  fileMode() {
+    const shared = new FileLoggerService(
+      "flogger",
+      new FileLoggerServiceParameters().load({ file: "x.log", mode: "640" })
+    );
+    shared.resolve();
+    assert.strictEqual(shared.workoutLogger.mode, 0o640);
+    shared.workoutLogger.close();
+    const owner = new FileLoggerService("flogger", new FileLoggerServiceParameters().load({ file: "x.log" }));
+    owner.resolve();
+    assert.strictEqual(owner.workoutLogger.mode, 0o600);
+    owner.workoutLogger.close();
+  }
 }
 
 @suite

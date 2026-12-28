@@ -207,7 +207,7 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
       return;
     }
     const args = commandEvent.args || [];
-    this.log("INFO", "Executing", commandEvent.method, "on", commandEvent.service, "with", args);
+    this.log("INFO", "Executing", commandEvent.method, "on", commandEvent.service, "with", args.length, "arguments");
     const service = useCore().getServices()[commandEvent.service];
     if (!service) {
       this.log("ERROR", "Cannot find", commandEvent.service);
@@ -233,7 +233,8 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
   async handleRequest(sourceEvent: any, context: LambdaContext): Promise<LambdaServerResult | undefined> {
     // Handle AWS event
     if (await this.handleAWSEvents(sourceEvent)) {
-      this.log("INFO", "Handled AWS event", sourceEvent);
+      // The event holds the data of its source: only its shape is logged
+      this.log("INFO", "Handled AWS event", Object.keys(sourceEvent));
       return;
     }
     // Manual launch of webda (never from an API Gateway HTTP event)

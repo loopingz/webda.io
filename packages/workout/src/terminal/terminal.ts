@@ -1,9 +1,8 @@
 import chalk from "yoctocolors";
 import { constants } from "os";
 import * as readline from "readline";
-import * as util from "util";
 
-import { ConsoleLogger } from "../loggers/console.js";
+import { ConsoleLogger, formatLogArgument } from "../loggers/console.js";
 import {
   LogFilter,
   WorkerInput,
@@ -337,7 +336,7 @@ export class Terminal {
       groupsPart = `[${groups.map(g => getLevelColor(g)).join(chalk.gray(">"))}] `;
     }
     args
-      .map(a => (typeof a === "object" ? util.inspect(a) : a.toString()))
+      .map(arg => formatLogArgument(arg, true))
       .join(" ")
       .split("\n")
       .forEach(info => {

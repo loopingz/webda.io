@@ -85,6 +85,10 @@ The log output is configured with logger services: `ConsoleLogger` (stdout), `Fi
 }
 ```
 
+`FileLogger` creates its files readable and writable by their owner only. Set `mode` (octal, as a string: `"640"`) when
+another account collects them; the permissions of a file that already exists are left alone. A log file that cannot be
+written or rotated never fails a request: it is reported once on stderr.
+
 ## Redaction
 
 Log records are filtered before any logger service, the OpenTelemetry exporter or the debug dashboard reads them:
@@ -124,6 +128,17 @@ The filter is shared by all the loggers of the process: set the `redaction` para
 
 It is a safety net, not a guarantee: it recognises names and formats, not your data. A secret under a key it does not
 know, or in a format it does not know, is logged. Do not log credentials, and add the keys of your application.
+
+The console and file loggers also write control characters visibly, and mark the lines that continue a logged string
+with `  | `, so that a value coming from a request cannot pass for another log record. What the application writes
+with `console.*` keeps its line feeds.
+
+### Requests in the logs
+
+`HttpContext` and the contexts have a form made for the logs, used by `util.inspect`, `JSON.stringify` and so by every
+logger: the method, host and path, the names of the query parameters and of the cookies, and the headers without those
+that hold a credential. Log `context.getHttpContext()` rather than its headers or its URL. The framework itself logs a
+request as its method and path, without the query string.
 
 ## Memory log sink (testing)
 

@@ -426,6 +426,24 @@ string, are replaced by a marker such as `[REDACTED:secret]`. What you will noti
 - `message.log.args` of `@webda/workout` holds the filtered arguments: a custom logger gets them without change to its
   code, and a test that compares a logged object by identity must compare its content when it holds a sensitive key.
 
+**Text loggers neutralise control characters.** The console and file loggers write control characters visibly (`\r`,
+`\x1b`…), and a line feed in a logged string starts a line marked with `  | `. A parser that reads multi-line messages
+must accept the marker. What is written with `console.*` keeps its line feeds; write a multi-line message meant for
+a person with `useOutput` or `console`, or one line per `useLog` call.
+
+**Log files are created for their owner only** (`0600`, it was `0644`). If another account reads them, set
+`"mode": "640"` on the `FileLogger`. Existing files keep their permissions.
+
+**A request is logged as its method and path.** The line of a refused session cookie no longer holds the cookie and
+the request, the lines of the HTTP errors no longer hold the query string, and `HttpContext` and the contexts print
+and serialise as a summary without credentials (`toLog()`): code that relied on `JSON.stringify(httpContext)` to copy
+a request must read its properties.
+
+**The debug service only works during `webda debug`.** It no longer captures requests in an application that merely
+declares it, what it captures and the configuration it serves are filtered like the logs, and it refuses to start
+with `NODE_ENV=production` unless `allowInProduction` is set on the service. See
+[@webda/debug](../Modules/debug/README.md).
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

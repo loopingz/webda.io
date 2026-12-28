@@ -28,7 +28,8 @@ import {
 } from "./security.js";
 import { RequestLog, type RequestLogDetails, type RequestLogError } from "./requestlog.js";
 import { LogBuffer } from "./logbuffer.js";
-import { captureBody, normalizeHeaders } from "./bodycapture.js";
+import { captureBody, normalizeHeaders, redactBody } from "./bodycapture.js";
+import { type RedactionOptions, Redactor } from "@webda/workout";
 import { getModels, getModel, getServices, getOperations, getRoutes, getConfig, getAppInfo } from "./introspection.js";
 import { DebugTui } from "./tui/tui.js";
 import { CancelablePromise } from "@webda/utils";
@@ -123,7 +124,7 @@ const MIME_TYPES: Record<string, string> = {
 /**
  * Configuration parameters for the {@link DebugService}.
  *
- * All capture knobs default to safe values — capture is enabled with a
+ * Capture only runs while the debug server does: it is enabled with a
  * 64 KB inline body limit and a 4-byte hex preview for binary payloads.
  */
 export class DebugServiceParameters extends ServiceParameters {
@@ -141,6 +142,17 @@ export class DebugServiceParameters extends ServiceParameters {
    * Number of leading bytes to include in the hex preview for binary bodies.
    */
   captureBinaryPreview: number = 4;
+  /**
+   * Filter that removes credentials and personal data from what is captured and from the configuration that is
+   * served, with the options of the log redaction of `@webda/workout`
+   */
+  redaction?: RedactionOptions;
+  /**
+   * Let the debug server start when `NODE_ENV` is `production`
+   *
+   * It serves the configuration, the requests and the logs of the application: it is refused there unless this is set
+   */
+  allowInProduction?: boolean;
 }
 
 /**
@@ -168,6 +180,8 @@ export class DebugService extends Service<DebugServiceParameters> {
   private clients: Set<WebSocket> = new Set();
   /** Unsubscribe functions for core event listeners */
   private unsubscribers: (() => void)[] = [];
+  /** Filter applied to what is captured and served */
+  private redactor: Redactor = new Redactor();
   /** Terminal UI of the running debug command */
   private tui?: DebugTui;
   /** Settle the running debug command */
@@ -247,7 +261,9 @@ export class DebugService extends Service<DebugServiceParameters> {
   }
 
   /**
-   * Subscribe to core events to populate the request log.
+   * Read what the debug server needs from the application
+   *
+   * Nothing is captured here: requests and logs are only kept while the debug server runs
    * @returns this for chaining
    */
   resolve() {
@@ -255,14 +271,19 @@ export class DebugService extends Service<DebugServiceParameters> {
     // The HTTP handler runs outside the application's async context, so the
     // framework version is read here, where useApplication() is available.
     this.frameworkVersion = frameworkVersion();
-    this.subscribeToEvents();
+    if (this.parameters?.redaction) {
+      this.redactor = new Redactor(this.parameters.redaction);
+    }
     return this;
   }
 
   /**
-   * Wire up core event listeners for request tracking.
+   * Wire up core event listeners for request tracking, once.
    */
   private subscribeToEvents(): void {
+    if (this.unsubscribers.length) {
+      return;
+    }
     this.unsubscribers.push(
       useCoreEvents("Webda.Request", evt => {
         const id = Math.random().toString(36).substring(2);
@@ -272,7 +293,7 @@ export class DebugService extends Service<DebugServiceParameters> {
         const method = http?.getMethod?.() ?? "UNKNOWN";
         const url = http?.getUrl?.() ?? "/";
         this.timings.set(id, Date.now());
-        this.requestLog.startRequest(id, method, url);
+        this.requestLog.startRequest(id, method, this.redactor.redactString(url));
       })
     );
 
@@ -318,15 +339,19 @@ export class DebugService extends Service<DebugServiceParameters> {
     );
 
     // Forward request log events to WebSocket clients
-    this.requestLog.onEvent(event => {
-      this.broadcast(event);
-    });
+    this.unsubscribers.push(
+      this.requestLog.onEvent(event => {
+        this.broadcast(event);
+      })
+    );
 
     // Capture application logs and forward to WebSocket clients
     this.logBuffer.subscribe();
-    this.logBuffer.onEvent(event => {
-      this.broadcast(event);
-    });
+    this.unsubscribers.push(
+      this.logBuffer.onEvent(event => {
+        this.broadcast(event);
+      })
+    );
   }
 
   /**
@@ -353,7 +378,7 @@ export class DebugService extends Service<DebugServiceParameters> {
       const http = ctx.getHttpContext?.();
       if (http) {
         if (typeof http.getHeaders === "function") {
-          details.requestHeaders = normalizeHeaders(http.getHeaders());
+          details.requestHeaders = normalizeHeaders(http.getHeaders(), this.redactor);
         }
         // Webda's HttpContext caches the raw body Buffer the first time it
         // is read, so awaiting getRawBody here is safe whether or not a
@@ -375,7 +400,10 @@ export class DebugService extends Service<DebugServiceParameters> {
         const reqContentType =
           typeof http.getUniqueHeader === "function" ? http.getUniqueHeader("content-type") : undefined;
         if (buf !== undefined) {
-          details.requestBody = captureBody(buf, reqContentType, settings.bodyLimit, settings.binaryPreview);
+          details.requestBody = redactBody(
+            captureBody(buf, reqContentType, settings.bodyLimit, settings.binaryPreview),
+            this.redactor
+          );
         }
       }
     } catch {
@@ -385,7 +413,7 @@ export class DebugService extends Service<DebugServiceParameters> {
     // ----- Response headers + body ------------------------------------------
     try {
       const responseHeaders = typeof ctx.getResponseHeaders === "function" ? ctx.getResponseHeaders() : {};
-      details.responseHeaders = normalizeHeaders(responseHeaders);
+      details.responseHeaders = normalizeHeaders(responseHeaders, this.redactor);
 
       let respBuf: Buffer | undefined;
       try {
@@ -411,11 +439,14 @@ export class DebugService extends Service<DebugServiceParameters> {
       const respContentType =
         (responseHeaders && (responseHeaders["Content-Type"] ?? responseHeaders["content-type"])) || undefined;
       if (respBuf !== undefined) {
-        details.responseBody = captureBody(
-          respBuf,
-          typeof respContentType === "string" ? respContentType : undefined,
-          settings.bodyLimit,
-          settings.binaryPreview
+        details.responseBody = redactBody(
+          captureBody(
+            respBuf,
+            typeof respContentType === "string" ? respContentType : undefined,
+            settings.bodyLimit,
+            settings.binaryPreview
+          ),
+          this.redactor
         );
       }
     } catch {
@@ -425,8 +456,8 @@ export class DebugService extends Service<DebugServiceParameters> {
     // ----- Error ------------------------------------------------------------
     const err = (ctx as any).error || ctx.getExtension?.("error");
     if (err) {
-      const captured: RequestLogError = { message: err.message ?? String(err) };
-      if (err.stack) captured.stack = err.stack;
+      const captured: RequestLogError = { message: this.redactor.redactString(String(err.message ?? err)) };
+      if (err.stack) captured.stack = this.redactor.redactString(String(err.stack));
       details.error = captured;
     }
 
@@ -503,6 +534,8 @@ export class DebugService extends Service<DebugServiceParameters> {
     open: boolean = true,
     telemetry: boolean = true
   ): Promise<void> {
+    // Before anything listens
+    this.isProductionOptIn();
     // Start the main application server
     const httpServer = useDynamicService<any>("HttpServer");
     if (httpServer?.start) {
@@ -553,6 +586,23 @@ export class DebugService extends Service<DebugServiceParameters> {
   }
 
   /**
+   * Refuse to run in production unless the configuration asks for it
+   * @returns true if this is production and the configuration allows it
+   * @throws Error if this is production and it does not
+   */
+  protected isProductionOptIn(): boolean {
+    if (process.env.NODE_ENV !== "production") {
+      return false;
+    }
+    if (!this.parameters?.allowInProduction) {
+      throw new Error(
+        "The debug server does not start with NODE_ENV=production: it serves the configuration, the requests and the logs of the application. Set allowInProduction on the service to start it anyway"
+      );
+    }
+    return true;
+  }
+
+  /**
    * Print the dashboard URL for the user.
    *
    * The hosted URL carries the session token in its fragment, so it is written
@@ -595,6 +645,13 @@ export class DebugService extends Service<DebugServiceParameters> {
    * @param options - local mode
    */
   async startDebugServer(port: number, options: DebugServerOptions = {}): Promise<void> {
+    if (this.isProductionOptIn()) {
+      this.log(
+        "ERROR",
+        "DEBUG SERVER STARTED IN PRODUCTION (allowInProduction): the configuration, the requests and the logs of this application are served to whoever holds the debug token"
+      );
+    }
+    this.subscribeToEvents();
     this.localMode = !!options.local;
     this.origins = allowedOrigins(process.env);
     this.wss = new WebSocketServer({
@@ -777,13 +834,16 @@ export class DebugService extends Service<DebugServiceParameters> {
           this.sendJson(res, { error: "Model not found" }, 404);
         }
       } else if (pathname === "/api/services") {
-        this.sendJson(res, getServices());
+        this.sendJson(
+          res,
+          getServices().map(service => ({ ...service, configuration: this.redactor.redact(service.configuration) }))
+        );
       } else if (pathname === "/api/operations") {
         this.sendJson(res, getOperations());
       } else if (pathname === "/api/routes") {
         this.sendJson(res, getRoutes());
       } else if (pathname === "/api/config") {
-        this.sendJson(res, getConfig());
+        this.sendJson(res, this.redactor.redact(getConfig()));
       } else if (pathname === "/api/openapi") {
         this.sendJson(res, this.getOpenAPISpec());
       } else if (pathname === "/api/requests") {

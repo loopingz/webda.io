@@ -26,6 +26,10 @@ export class FileLogger extends WorkerLogger {
   sizeLimit: number;
   /** Format string for log messages */
   format: string;
+  /** Permissions of the files this logger creates */
+  mode: number;
+  /** Whether a failure was already reported */
+  protected failed: boolean = false;
 
   /**
    * Create a new file logger
@@ -34,13 +38,15 @@ export class FileLogger extends WorkerLogger {
    * @param filepath - Path to the log file (required)
    * @param sizeLimit - Maximum file size in bytes before rotation (default: 50MB)
    * @param format - Log format string (default: ConsoleLogger.defaultFormat)
+   * @param mode - Permissions of the files it creates (default: readable and writable by their owner only)
    */
   constructor(
     output: WorkerOutput,
     level: WorkerLogLevel | (() => WorkerLogLevel) = "INFO",
     filepath: string,
     sizeLimit = 50 * 1024 * 1024, // 50Mb by default
-    format = ConsoleLogger.defaultFormat
+    format = ConsoleLogger.defaultFormat,
+    mode = 0o600
   ) {
     super(output, level);
     this.filepath = filepath;
@@ -49,30 +55,68 @@ export class FileLogger extends WorkerLogger {
     }
     this.sizeLimit = sizeLimit;
     this.format = format;
+    this.mode = mode;
   }
 
   /**
    * Process a WorkerMessage and write it to the log file
+   *
+   * A file that cannot be written never fails the code that logs: the failure is reported once on stderr
    * @param msg - The message to process
    */
   onMessage(msg: WorkerMessage) {
-    if (!this.filter(msg)) {
+    try {
+      if (!this.filter(msg)) {
+        return;
+      }
+      if (!this.outputStream) {
+        if (fs.existsSync(this.filepath)) {
+          this.outputCount += fs.lstatSync(this.filepath).size;
+        } else {
+          this.outputCount = 0;
+        }
+        this.outputStream = this.openStream();
+      }
+      const line = this.getLine(msg);
+      this.outputStream.write(line);
+      this.outputCount += line.length;
+
+      if (this.sizeLimit > 0 && this.outputCount >= this.sizeLimit) {
+        this.rotateLogs(this.filepath);
+      }
+    } catch (err) {
+      this.onFailure(err);
+    }
+  }
+
+  /**
+   * Open the log file, creating it with the permissions of this logger
+   * @returns the stream to write to
+   */
+  protected openStream(): fs.WriteStream {
+    const stream = fs.createWriteStream(this.filepath, { flags: "a", mode: this.mode });
+    stream.on("error", err => {
+      if (this.outputStream === stream) {
+        this.outputStream = undefined;
+      }
+      this.onFailure(err);
+    });
+    return stream;
+  }
+
+  /**
+   * Report that the log file cannot be written, the first time only
+   * @param err - what failed
+   */
+  protected onFailure(err: unknown) {
+    if (this.failed) {
       return;
     }
-    if (!this.outputStream) {
-      if (fs.existsSync(this.filepath)) {
-        this.outputCount += fs.lstatSync(this.filepath).size;
-      } else {
-        this.outputCount = 0;
-      }
-      this.outputStream = fs.createWriteStream(this.filepath, { flags: "a" });
-    }
-    const line = this.getLine(msg);
-    this.outputStream.write(line);
-    this.outputCount += line.length;
-
-    if (this.sizeLimit > 0 && this.outputCount >= this.sizeLimit) {
-      this.rotateLogs(this.filepath);
+    this.failed = true;
+    try {
+      process.stderr.write(`FileLogger: cannot write to ${this.filepath}: ${(err as Error)?.message ?? err}\n`);
+    } catch {
+      // Nothing is left to report it to
     }
   }
 
@@ -109,16 +153,23 @@ export class FileLogger extends WorkerLogger {
 
   /**
    * Rotate the log file by renaming it with a numeric suffix
-   * Creates a new empty log file at the original path
+   * Creates a new empty log file at the original path. It never throws: if the file cannot be renamed, the logger keeps
+   * writing to it
    * @param filepath - Path to the log file to rotate
    */
   rotateLogs(filepath: string) {
-    this.outputStream?.close();
-    const filename = path.basename(filepath);
-    const dirname = path.dirname(filepath);
-    const num = fs.readdirSync(dirname).filter(n => n.startsWith(filename)).length + 1;
-    fs.renameSync(filepath, path.join(dirname, filename + num));
-    this.outputStream = fs.createWriteStream(filepath, { flags: "a" });
     this.outputCount = 0;
+    try {
+      const filename = path.basename(filepath);
+      const dirname = path.dirname(filepath);
+      const num = fs.readdirSync(dirname).filter(n => n.startsWith(filename)).length + 1;
+      this.outputStream?.close();
+      this.outputStream = undefined;
+      fs.renameSync(filepath, path.join(dirname, filename + num));
+    } catch (err) {
+      // The current file keeps growing until the next attempt, one size limit later
+      this.onFailure(err);
+    }
+    this.outputStream ??= this.openStream();
   }
 }

@@ -1,3 +1,4 @@
+import type { Redactor } from "@webda/workout";
 import type { RequestLogBody } from "./requestlog.js";
 
 /**
@@ -143,30 +144,61 @@ export function captureBody(
 const SENSITIVE_HEADERS = new Set(["authorization", "cookie", "set-cookie", "x-api-key"]);
 
 /**
+ * Remove credentials and personal data from a captured body
+ *
+ * A complete JSON body is filtered by key as well as by pattern; it keeps its text when nothing is found.
+ *
+ * @param body - the captured body
+ * @param redactor - the filter
+ * @returns the body to keep
+ */
+export function redactBody(body: RequestLogBody, redactor: Redactor): RequestLogBody {
+  if (body.kind !== "text" && body.kind !== "text-truncated") {
+    return body;
+  }
+  let content = body.content;
+  if (body.kind === "text") {
+    try {
+      const parsed = JSON.parse(content);
+      const safe = redactor.redact(parsed);
+      if (safe !== parsed) {
+        content = JSON.stringify(safe);
+      }
+    } catch {
+      // Not JSON: filtered as text
+    }
+  }
+  return { ...body, content: redactor.redactString(content) };
+}
+
+/**
  * Normalize a request/response headers record into `Record<string, string>`.
  *
  * - `undefined`/`null` values are dropped.
- * - Sensitive headers (`Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`) are redacted.
+ * - Sensitive headers (`Authorization`, `Cookie`, `Set-Cookie`, `X-Api-Key`, and with a filter any header whose name
+ *   tells it holds a credential) are redacted.
+ * - With a filter, credentials are removed from the other values.
  * - Array values are joined with `, `.
  * - Other values are coerced via `String()`.
  *
  * @param headers - The raw headers object (may be `undefined`).
+ * @param redactor - The filter to apply to names and values.
  * @returns A flat string-valued record (always an object, possibly empty).
  */
 export function normalizeHeaders(
-  headers: Record<string, string | string[] | number | undefined> | undefined
+  headers: Record<string, string | string[] | number | undefined> | undefined,
+  redactor?: Redactor
 ): Record<string, string> {
   const result: Record<string, string> = {};
   if (!headers) return result;
   for (const [key, value] of Object.entries(headers)) {
     if (value === undefined || value === null) continue;
-    if (SENSITIVE_HEADERS.has(key.toLowerCase())) {
+    if (SENSITIVE_HEADERS.has(key.toLowerCase()) || redactor?.getKeyKind(key)) {
       result[key] = "[REDACTED]";
-    } else if (Array.isArray(value)) {
-      result[key] = value.join(", ");
-    } else {
-      result[key] = String(value);
+      continue;
     }
+    const text = Array.isArray(value) ? value.join(", ") : String(value);
+    result[key] = redactor ? redactor.redactString(text) : text;
   }
   return result;
 }

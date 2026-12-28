@@ -50,7 +50,7 @@ export class LogBuffer {
         id,
         timestamp: msg.timestamp,
         level: msg.log.level,
-        message: msg.log.args.map((a: any) => (typeof a === "object" ? JSON.stringify(a) : String(a))).join(" "),
+        message: msg.log.args.map(LogBuffer.stringify).join(" "),
         args: msg.log.args
       };
       if (this.entries.length >= this.maxSize) {
@@ -68,6 +68,23 @@ export class LogBuffer {
         cb(event);
       }
     };
+  }
+
+  /**
+   * Write an argument of a log record as text, whatever it is
+   * @param arg - the argument
+   * @returns its JSON form if it is an object that has one
+   */
+  static stringify(arg: any): string {
+    if (typeof arg !== "object") {
+      return String(arg);
+    }
+    try {
+      return JSON.stringify(arg);
+    } catch {
+      // A value JSON cannot write must not fail the code that logs
+      return Object.prototype.toString.call(arg);
+    }
   }
 
   /**

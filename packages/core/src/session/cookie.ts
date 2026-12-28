@@ -160,8 +160,11 @@ export class SecureCookie {
         throw new Error("Non-cookie JWT rejected in SecureCookie.load");
       }
       return Object.assign(session, verified);
-    } catch {
-      useLog("WARN", "Ignoring bad cookie", `'${raw}'`, "from", context.getHttpContext());
+    } catch (err) {
+      const http = context.getHttpContext();
+      const reason = `${(err as Error).message}`.substring(0, 100);
+      // Neither the cookie nor the request: both hold credentials
+      useLog("WARN", "Ignoring bad cookie:", reason, "on", http.getMethod(), http.path);
       return session;
     }
   }

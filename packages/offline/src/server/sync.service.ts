@@ -1,4 +1,5 @@
 import {
+  AbstractOwnerModel,
   Operation,
   OperationContext,
   Service,
@@ -18,6 +19,7 @@ import {
   prepareCreateInput,
   useApplication,
   useModel,
+  useModelId,
   useContext,
   useModelMetadata,
   useRepository,
@@ -27,12 +29,13 @@ import {
   validateModelSchema
 } from "@webda/core";
 import { patch as applyDelta } from "@webda/versioning";
+import { WEBDA_STORAGE } from "@webda/models";
 import { escape, QueryValidator } from "@webda/ql";
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
-import { SyncChange } from "./syncchange.model.js";
+import { SyncChange, type Tombstone } from "./syncchange.model.js";
 import { parseDuration } from "./duration.js";
 import { refId } from "../protocol/index.js";
 import type {
@@ -56,7 +59,7 @@ export class SyncServiceParameters extends ServiceParameters {
    */
   models: string[];
   /**
-   * How long change-log entries are kept; older cursors trigger a resync
+   * How long change-log entries are kept, with what they hold of the deleted objects; older cursors trigger a resync
    * @default "30d"
    */
   retention: string;
@@ -197,7 +200,11 @@ export class SyncService extends Service<SyncServiceParameters> {
   /**
    * Objects being deleted, by reference id: what the tombstone keeps to tell who could read them
    */
-  protected deleting = new Map<string, any>();
+  protected deleting = new Map<string, Tombstone>();
+  /**
+   * Attributes already reported as missing from the tombstones of a model
+   */
+  protected omittedWarned = new Set<string>();
   /**
    * Instance id used in seq
    */
@@ -330,19 +337,61 @@ export class SyncService extends Service<SyncServiceParameters> {
   }
 
   /**
+   * Remove what the change log keeps of a deleted object, without waiting for the retention
+   *
+   * Call it to carry out an erasure request. The entries stay, with the key of the object: a client that did not
+   * pull since the delete is not told about it and drops the object at its next resync.
+   * @param modelId - the model identifier
+   * @param key - the primary key (scalar or key object)
+   * @returns the number of deletes that were cleared
+   */
+  async forget(modelId: string, key: unknown): Promise<number> {
+    const canonical = serializeSubjectKey(this.pkFields(modelId), key);
+    if (canonical === undefined) {
+      throw new WebdaError.CodeError("SYNC_MISSING_KEY", "Cannot forget an object without a complete primary key");
+    }
+    const { pageSize } = this.parameters;
+    let cleared = 0;
+    let last = "";
+    let page: SyncChange[];
+    do {
+      page = (
+        await SyncChange.query(
+          escape(
+            [
+              "subjectModel = ",
+              " AND subjectKey = ",
+              " AND op = 'delete' AND seq > ",
+              ` ORDER BY seq ASC LIMIT ${pageSize}`
+            ],
+            [modelId, canonical, last]
+          ) as any
+        )
+      ).results;
+      for (const entry of page) {
+        last = entry.seq;
+        if (!entry.tombstone) continue;
+        await (useRepository(SyncChange) as any).removeAttribute(entry.getPrimaryKey(), "tombstone");
+        cleared++;
+      }
+    } while (page.length === pageSize);
+    return cleared;
+  }
+
+  /**
    * Append a change-log entry and notify the watchers
    * @param modelId - the model identifier
    * @param key - the canonical key
    * @param op - the kind of write
    * @param rev - the revision after the write, when known
-   * @param snapshot - the object a delete removed
+   * @param tombstone - what is kept of the object a delete removed
    */
   protected async append(
     modelId: string,
     key: string,
     op: "upsert" | "delete",
     rev?: number,
-    snapshot?: any
+    tombstone?: Tombstone
   ): Promise<void> {
     const id = refId({ model: modelId, key });
     const store = this.pushContext.getStore();
@@ -356,7 +405,7 @@ export class SyncService extends Service<SyncServiceParameters> {
       rev,
       op,
       mutationId,
-      snapshot,
+      tombstone,
       timestamp: new Date()
     } as any);
     this.changes.emit("change", { model: modelId, key, seq });
@@ -445,10 +494,10 @@ export class SyncService extends Service<SyncServiceParameters> {
         this.deleting.delete(id);
         try {
           const object = await repo.get(object_id);
-          // Plain data: the tombstone is stored, and outlives the object
-          if (object) this.deleting.set(id, JSON.parse(JSON.stringify({ ...object })));
+          const tombstone = object && this.toTombstone(object, fields);
+          if (tombstone) this.deleting.set(id, tombstone);
         } catch {
-          // Nothing to delete: the tombstone will have no snapshot
+          // Nothing to delete, or nothing that can be kept: nobody is told before a resync
         }
         // A delete that failed never reaches Deleted: its entry leaves with the oldest ones
         while (this.deleting.size > MAX_PENDING_DELETES) {
@@ -458,9 +507,9 @@ export class SyncService extends Service<SyncServiceParameters> {
       Deleted: ({ object_id }) =>
         this.safely(modelId, keyOf(object_id), key => {
           const id = refId({ model: modelId, key });
-          const snapshot = this.deleting.get(id);
+          const tombstone = this.deleting.get(id);
           this.deleting.delete(id);
-          return this.append(modelId, key, "delete", undefined, snapshot);
+          return this.append(modelId, key, "delete", undefined, tombstone);
         })
     };
     for (const [event, listener] of Object.entries(listeners)) {
@@ -490,13 +539,16 @@ export class SyncService extends Service<SyncServiceParameters> {
    *
    * The mutation is applied by the `patch()` or `delete()` of the model, which know nothing of revisions: the
    * condition is added where they reach the repository, so a change made meanwhile by someone else is a conflict
-   * and never overwritten.
+   * and never overwritten. `setAttribute`, `upsert` and `incrementAttribute` reach the repository through these
+   * methods. The writes to the items of a collection have no condition on the object: a model starting with one is
+   * written as its own operation would be.
    * @param repo - the repository of the model
    * @param fields - the primary key fields of the model
    */
   protected condition(repo: any, fields: string[]): void {
     // Position of `conditionField` in the arguments, `condition` follows it
-    for (const [method, at] of Object.entries({ patch: 2, delete: 1, update: 1 })) {
+    const conditions = { patch: 2, delete: 1, update: 1, incrementAttributes: 2, removeAttribute: 2 };
+    for (const [method, at] of Object.entries(conditions)) {
       const original = repo[method];
       repo[method] = (...args: any[]) => {
         const store = this.pushContext.getStore();
@@ -508,6 +560,18 @@ export class SyncService extends Service<SyncServiceParameters> {
             // The first write only: what the model writes next follows its own change
             store.key = undefined;
           }
+        }
+        return original.apply(repo, args);
+      };
+      this.unsubscribers.push(() => (repo[method] = original));
+    }
+    for (const method of ["upsertItemToCollection", "deleteItemFromCollection"]) {
+      const original = repo[method];
+      repo[method] = (...args: any[]) => {
+        const store = this.pushContext.getStore();
+        if (store?.key !== undefined && serializeSubjectKey(fields, args[0]) === store.key) {
+          // The increment of `_rev` that follows is not the first write
+          store.key = undefined;
         }
         return original.apply(repo, args);
       };
@@ -620,20 +684,71 @@ export class SyncService extends Service<SyncServiceParameters> {
   }
 
   /**
-   * Whether the current caller could read an object a delete removed, from the snapshot its tombstone keeps
+   * What to keep of an object being deleted: its key and the attributes its read permission needs
+   * @param object - the object
+   * @param fields - the primary key fields of the model
+   * @returns the tombstone, undefined for an object of a class the application does not know
+   */
+  protected toTombstone(object: any, fields: string[]): Tombstone | undefined {
+    const model = useModelId(object);
+    if (!model) return undefined;
+    const declared: string[] =
+      object.getTombstoneAttributes?.() ?? (object instanceof AbstractOwnerModel ? ["_user", "public"] : []);
+    const kept = new Set([...fields, ...declared]);
+    // An attribute with an accessor is held in the storage of the model, not in a property of the object
+    const names = [...new Set([...Object.keys(object), ...Object.keys(object[WEBDA_STORAGE])])].filter(
+      name => object[name] !== undefined
+    );
+    return {
+      model,
+      attributes: JSON.parse(
+        JSON.stringify(Object.fromEntries(names.filter(name => kept.has(name)).map(name => [name, object[name]])))
+      ),
+      omitted: names.filter(name => !kept.has(name))
+    };
+  }
+
+  /**
+   * Whether the current caller could read an object a delete removed, from what its tombstone keeps
+   *
+   * An attribute that was not kept is unknown, not empty: a permission check that reads it is refused.
    * @param modelId - the model identifier
-   * @param snapshot - the object as it was stored, undefined when the delete was not seen (a bulk delete)
+   * @param tombstone - what was kept, undefined when the delete was not seen (a bulk delete) or was forgotten
    * @returns true when the caller could read it: only then is it told the object is gone
    */
-  protected async couldRead(modelId: string, snapshot: any): Promise<boolean> {
-    if (!snapshot || typeof snapshot !== "object") return false;
+  protected async couldRead(modelId: string, tombstone?: Tombstone): Promise<boolean> {
+    if (!tombstone) return false;
     try {
-      const ghost = new (useModel(modelId) as any)();
-      ghost.load(snapshot);
+      const ghost = new (useModel(tombstone.model) as any)();
+      ghost.load(tombstone.attributes);
+      for (const name of tombstone.omitted) {
+        Object.defineProperty(ghost, name, {
+          configurable: true,
+          get: () => {
+            this.warnOmitted(tombstone.model, name);
+            throw new WebdaError.NotFound("Object not found");
+          }
+        });
+      }
       return await this.canRead(ghost, modelId);
     } catch {
       return false;
     }
+  }
+
+  /**
+   * Tell once that the read permission of a model needs an attribute its tombstones do not keep
+   * @param modelId - the model identifier
+   * @param name - the attribute
+   */
+  protected warnOmitted(modelId: string, name: string): void {
+    const id = `${modelId}.${name}`;
+    if (this.omittedWarned.has(id)) return;
+    this.omittedWarned.add(id);
+    this.log(
+      "WARN",
+      `The read permission of ${modelId} reads '${name}', which is not kept when an object is deleted: clients only see the delete after a resync, unless getTombstoneAttributes() returns it`
+    );
   }
 
   /**
@@ -680,7 +795,7 @@ export class SyncService extends Service<SyncServiceParameters> {
       const ref = { model: entry.subjectModel, key: entry.subjectKey };
       const object = await this.load(ref.model, ref.key);
       if (!object) {
-        if (await this.couldRead(ref.model, entry.snapshot)) evicts.push(ref);
+        if (await this.couldRead(ref.model, entry.tombstone)) evicts.push(ref);
         continue;
       }
       if (!(await this.canRead(object, ref.model))) {
@@ -1023,6 +1138,9 @@ export class SyncService extends Service<SyncServiceParameters> {
 
   /**
    * Stream of hints telling the client to pull: only a cursor, never object data
+   *
+   * A hint follows any write to a watched model, whether or not the caller may read the object: it tells that
+   * something changed and when, not what. The pull applies the permissions.
    * @param scopes - the sync scopes
    * @param _cursor - the client cursor (reserved)
    * @returns the hints

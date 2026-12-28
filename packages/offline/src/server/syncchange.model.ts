@@ -1,6 +1,24 @@
 import { CoreModel } from "@webda/core";
 
 /**
+ * What is kept of a deleted object, to tell which callers could read it
+ */
+export interface Tombstone {
+  /**
+   * Identifier of the class of the object, the synced model or a subclass
+   */
+  model: string;
+  /**
+   * Primary key and the attributes named by `getTombstoneAttributes()`, as they were stored
+   */
+  attributes: { [key: string]: any };
+  /**
+   * Names of the attributes that had a value and were not kept: a permission check reading one refuses
+   */
+  omitted: string[];
+}
+
+/**
  * One write to a synced object, read by `Sync.Pull`
  *
  * Internal: never exposed through the DomainService operations
@@ -33,11 +51,11 @@ export class SyncChange extends CoreModel {
    */
   mutationId?: string;
   /**
-   * The object a delete removed, as it was stored: only read to tell which callers could read it, so the others
-   * are not told its key. It is deleted with the entry, after the retention.
+   * What a delete keeps of the object: only read to tell which callers could read it, so the others are not told
+   * its key. It is deleted with the entry, after the retention, or by `SyncService.forget()`.
    * @serverOnly
    */
-  snapshot?: any;
+  tombstone?: Tombstone;
   /**
    * Time of the write
    */

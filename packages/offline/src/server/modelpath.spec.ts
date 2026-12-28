@@ -29,6 +29,7 @@ class Doc extends CoreModel {
   author?: string;
   archived?: boolean;
   edits?: number;
+  labels?: string[];
   _rev?: number;
 
   /**
@@ -346,13 +347,17 @@ class SyncModelPathTest extends SyncTest {
     const repo: any = useRepository(Doc);
     const get = repo.get;
     try {
-      // A delete of nothing, or without a key, keeps no snapshot
+      // A delete of nothing, or without a key, keeps nothing
       repo.get = async () => undefined;
       await repo.emit("Delete", { object_id: "55555555-5555-4555-8555-555555555555" });
       await repo.emit("Delete", { object_id: undefined });
       assert.strictEqual(sync.deleting.size, 0);
-      // Deletes that never complete do not pile up
+      // An object of a class the application does not know neither
       repo.get = async () => ({ title: "x" });
+      await repo.emit("Delete", { object_id: "55555555-5555-4555-8555-555555555555" });
+      assert.strictEqual(sync.deleting.size, 0);
+      // Deletes that never complete do not pile up
+      repo.get = async () => Object.assign(new Doc(), { uuid: KEY, title: "x" });
       for (let i = 0; i < 1100; i++) {
         await repo.emit("Delete", { object_id: `doc-${i}` });
       }
@@ -362,10 +367,10 @@ class SyncModelPathTest extends SyncTest {
       repo.get = get;
       sync.deleting.clear();
     }
-    // A snapshot that cannot be read as an object of the model tells nobody
-    assert.strictEqual(await sync.couldRead("Test/Unknown", { title: "x" }), false);
+    // A tombstone that cannot be read as an object of the model tells nobody
+    const unknown = { model: "Test/Unknown", attributes: {}, omitted: [] as string[] };
+    assert.strictEqual(await sync.couldRead("Test/Doc", unknown), false);
     assert.strictEqual(await sync.couldRead("Test/Doc", undefined), false);
-    assert.strictEqual(await sync.couldRead("Test/Doc", "text"), false);
   }
 
   @test
@@ -419,6 +424,58 @@ class SyncModelPathTest extends SyncTest {
       assert.strictEqual(res.status, "conflict");
       assert.strictEqual((await this.stored()).title, "newer than the update");
       assert.strictEqual((await this.stored(other.uuid)).title, "touched by the model");
+    }
+    // The atomic updates carry the revision too
+    {
+      const repo: any = useRepository(Doc);
+      const inner = repo.repository;
+      for (const [method, args] of [
+        ["incrementAttributes", [[{ property: "edits", value: 1 }]]],
+        ["removeAttribute", ["folder"]]
+      ] as [string, any[]][]) {
+        const current = await this.stored();
+        const base = current.toDTO();
+        const original = inner[method];
+        const conditions: any[][] = [];
+        inner[method] = (...params: any[]) => {
+          conditions.push(params.slice(2));
+          return original.apply(inner, params);
+        };
+        beforeWrite = async () => {
+          beforeWrite = undefined;
+          await repo[method](KEY, ...args);
+          throw new Error("stop after the first write");
+        };
+        try {
+          await this.push("alice", { baseRev: current._rev, op: "patch", patch: diff(base, { ...base, title: "x" }) });
+        } finally {
+          inner[method] = original;
+        }
+        assert.deepStrictEqual(conditions[0], ["_rev", current._rev], method);
+      }
+      // A write to an item of a collection has no condition, and does not lend it to the increment of `_rev`
+      for (const [method, args] of [
+        ["upsertItemToCollection", ["labels", "a"]],
+        ["deleteItemFromCollection", ["labels", 0]]
+      ] as [string, any[]][]) {
+        const current = await this.stored();
+        const base = current.toDTO();
+        beforeWrite = async () => {
+          beforeWrite = undefined;
+          await this.elsewhere(() => Doc.ref(KEY).patch({ title: `before ${method}` } as any));
+          // Not the pushed object: the condition stays for the next write
+          const other: any = await Doc.create({ title: "labelled", labels: ["z"], author: "alice" } as any);
+          await repo[method](other.uuid, ...args);
+          await repo[method](KEY, ...args);
+          throw new Error("stop after the first write");
+        };
+        await this.push("alice", { baseRev: current._rev, op: "patch", patch: diff(base, { ...base, title: "x" }) });
+        const stored = await this.stored();
+        assert.strictEqual(stored.title, `before ${method}`);
+        assert.strictEqual(stored._rev, current._rev + 2, "the write is counted");
+        const logged = await SyncChange.query(`subjectKey = '${KEY}' AND op = 'upsert' ORDER BY seq DESC LIMIT 1`);
+        assert.strictEqual(logged.results[0].mutationId !== undefined, true, "and logged");
+      }
     }
     // Archived meanwhile: a conflict with a deleted object
     {

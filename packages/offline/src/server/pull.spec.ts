@@ -109,14 +109,14 @@ class PullTest extends SyncTest {
     const bob = await this.op("Sync.Pull", { scopes, cursor }, "bob");
     assert.deepStrictEqual(keys(bob.evicts), [secret.uuid, deleted.uuid, shared.uuid].sort());
 
-    // A delete the repository events did not see has no snapshot: nobody is told before a resync
+    // A delete the repository events did not see has no tombstone attributes: nobody is told before a resync
     const bulk = await Note.create({ title: "bulk", status: "open" } as any);
     const next = (await this.op("Sync.Pull", { scopes, cursor }, "alice")).cursor;
     await (useRepository(Note) as any).repository.delete(bulk.uuid);
     await useDynamicService<SyncService>("sync").touch("Test/Note", [bulk.uuid]);
     const after = await this.op("Sync.Pull", { scopes, cursor: next }, "alice");
     assert.ok(!keys(after.evicts).includes(bulk.uuid));
-    // The snapshot of a tombstone is not sent
+    // What a tombstone keeps is not sent
     assert.ok(!JSON.stringify([alice, bob, anonymous]).includes("deleted secret"));
   }
 

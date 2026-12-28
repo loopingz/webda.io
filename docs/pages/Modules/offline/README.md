@@ -56,7 +56,7 @@ export class Task extends CoreModel implements Syncable {
 | Parameter        | Default | Description                                                                                   |
 | ---------------- | ------- | --------------------------------------------------------------------------------------------- |
 | `models`         |         | Models to sync, each must implement `Syncable`                                                |
-| `retention`      | `30d`   | Age of the pruned change-log entries                                                          |
+| `retention`      | `30d`   | Age of the pruned change-log entries, with what they keep of deleted objects                  |
 | `maxScopes`      | `20`    | Scopes accepted per request                                                                   |
 | `maxQueryLength` | `1024`  | Length of a scope query                                                                       |
 | `pageSize`       | `500`   | Change-log entries or objects per `Sync.Pull` / `Sync.Snapshot` page (caps the `limit` asked) |
@@ -96,7 +96,9 @@ A pushed mutation is the change the operations of the model would make, for the 
 
 The revision is the conflict rule: a patch or delete whose `baseRev` is not the stored `_rev` is a conflict, and the
 first write the model makes to the object is conditional on that revision, so a change made meanwhile by somebody else
-is never overwritten.
+is not overwritten. A `patch()` or `delete()` override that starts with a write to an item of a collection
+(`upsertItemToCollection`, `deleteItemFromCollection`) has no such condition: these methods only take a condition on
+the item. The condition is applied by the store: check that yours supports one on the method your override uses.
 
 A pull or a snapshot only tells a caller about objects it may read (`canAct(context, "get")`):
 
@@ -107,10 +109,44 @@ A pull or a snapshot only tells a caller about objects it may read (`canAct(cont
 | deleted, and the caller could read | an eviction                              |
 | not readable, changed or deleted   | nothing: neither its content nor its key |
 
-To know who could read a deleted object, its tombstone in `Webda/SyncChange` keeps the object as it was stored, until
-`retention` prunes it; it is never sent. A delete the repository events do not see (`deleteMany`, then `touch()`) has no
-such copy and is not told to anybody: clients drop these objects at their next resync. For the same reason a client
-that loses the right to read an object keeps its last copy until it resyncs.
+A delete the repository events do not see (`deleteMany`, then `touch()`) is not told to anybody: clients drop these
+objects at their next resync. For the same reason a client that loses the right to read an object keeps its last copy
+until it resyncs.
+
+`Sync.Watch` does not check the read permission of each object: a hint is sent after any write to a watched model,
+whether or not the caller may read the object. It holds a cursor, so the time of the write, and never a key or content.
+A caller can learn that something of the model changed, when, and about how often. If that is sensitive, do not give
+these callers the permission on the `Sync.Watch` operation: their clients still sync on `syncInterval`.
+
+### What is kept of a deleted object
+
+To know who could read a deleted object, its entry in `Webda/SyncChange` keeps the primary key, the attributes the read
+permission needs, and the names (not the values) of the other attributes that were set. It is never sent to a client.
+The attributes are the owner (`_user`) and `public` for an `OwnerModel`, and none for the other models. If your
+`canAct(context, "get")` reads other attributes, name them:
+
+```ts
+export class Task extends CoreModel implements Syncable {
+  // ...
+  getTombstoneAttributes(): string[] {
+    return ["owner", "team"];
+  }
+}
+```
+
+A read permission that needs an attribute that was not kept is refused: nobody is told about the delete before a resync,
+and the service logs a warning that names the attribute. Return an empty list to keep nothing but the key.
+
+These entries are deleted after `retention`. A shorter `retention` keeps less, and clients that stay offline longer than
+it resync. To carry out an erasure request at once, call `forget` after the delete:
+
+```ts
+await useService("sync").forget("MyApp/Task", uuid); // or the key object of a composite key
+```
+
+It removes the kept attributes from every delete of that object. The entries stay with the primary key until
+`retention`, so do not use personal data as a key. A client that has not pulled since the delete is no longer told about
+it, and keeps its local copy until its next resync.
 
 ### Scope queries
 
@@ -127,8 +163,8 @@ evaluates the same query on its local replica as it is written, against the stor
 - Index `SyncChange.seq` (every pull is a range query on it) and `SyncChange.mutationId` (every push looks its mutation
   up to answer a replay) in the store backing `Webda/SyncChange`.
 - Each write to a synced model costs one `SyncChange` insert. Each update or patch also costs an extra read to compute
-  the next `_rev`, each delete an extra read to keep what its tombstone needs, and each partial update without an increment (e.g.
-  `setAttribute`) an extra `incrementAttributes` write to bump it.
+  the next `_rev`, each delete an extra read to keep what the permission needs, and each partial update without an increment (e.g.
+  `removeAttribute`) an extra `incrementAttributes` write to bump it.
 - `_rev` restarts at 1 when a key is deleted and created again: clients always load the object a pull or snapshot
   returns, whatever its revision.
 - Retention is computed from the clock at every pull: a cursor older than `retention` resyncs on every instance, whichever

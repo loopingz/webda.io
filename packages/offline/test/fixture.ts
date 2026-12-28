@@ -64,6 +64,14 @@ export class Note extends CoreModel implements Syncable {
     if (!object?.owner) return true;
     return object.owner === context?.getCurrentUserId?.() ? true : "not the owner";
   }
+
+  /**
+   * What the read permission needs
+   * @returns the attribute names
+   */
+  getTombstoneAttributes(): string[] {
+    return ["owner", "status"];
+  }
 }
 
 /**

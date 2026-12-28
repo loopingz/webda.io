@@ -10,8 +10,13 @@ import {
 } from "@webda/core";
 import {
   checkCompareAndSet,
+  checkConditionalWrites,
   checkCreateWithoutPrimaryKey,
   checkFormerKeys,
+  checkModelIsolation,
+  checkSecondKeys,
+  checkSharedFormerKeys,
+  checkStoredTypes,
   checkTimestamps,
   JoinedKeyRecord
 } from "@webda/core/lib/test/index.js";
@@ -25,6 +30,7 @@ const sdk = vi.hoisted(() => ({
   version: 0,
   failWrite: false,
   emptyPage: false,
+  filter: undefined as undefined | ((query: any) => (doc: any) => boolean),
   patches: vi.fn(),
   query: vi.fn(),
   create: vi.fn(async () => ({})),
@@ -91,7 +97,9 @@ vi.mock("@azure/cosmos", () => {
           async fetchNext() {
             if (sdk.emptyPage) return { resources: [], continuationToken: "next" };
             return {
-              resources: [...sdk.documents.values()].slice(0, options.maxItemCount),
+              resources: [...sdk.documents.values()]
+                .filter(sdk.filter?.(query) ?? (() => true))
+                .slice(0, options.maxItemCount),
               continuationToken: undefined
             };
           }
@@ -152,12 +160,89 @@ class CosmosTest extends AzureTest {
     });
   }
 
+  @test async conditionalWrites() {
+    const store = useDynamicService<CosmosStore>("Cosmos");
+    await checkConditionalWrites(store.getRepository(useModel("WebdaTest/Task")), {
+      data: index => ({ uuid: `cond${index}`, name: "conditions" })
+    });
+  }
+
+  @test async modelIsolation() {
+    const store = useDynamicService<CosmosStore>("Cosmos");
+    const getContainer = () =>
+      store["client"].database(store.parameters.database).container(store.parameters.container);
+    sdk.documents.clear();
+    // The equality and type conditions of the check, evaluated as Cosmos does
+    sdk.filter = ({ query, parameters }) => {
+      const code = query
+        .replace("SELECT * FROM c WHERE ", "")
+        .replace(/ AND /g, " && ")
+        .replace(/ (!?)= /g, (_: string, not: string) => ` ${not || "="}== `)
+        .replace(/ARRAY_CONTAINS\((@p\d+), ([^)]*)\)/g, "$1.includes($2)");
+      const evaluate = new Function(
+        "c",
+        ...parameters.map((p: any) => p.name.replace("@", "$")),
+        `return ${code.replace(/@/g, "$")}`
+      );
+      return doc => evaluate(doc, ...parameters.map((p: any) => p.value));
+    };
+    try {
+      const [owner, other] = ["WebdaTest/Task", "Webda/User"].map(
+        model => new CosmosRepository(useModel(model), ["uuid"], getContainer)
+      );
+      await checkModelIsolation(owner, other, {
+        data: index => ({ uuid: `iso${index}`, name: "isolated" }),
+        // The user has no such field to assign; see bulkStatementsGoThroughThePerKeyPrimitives
+        skip: ["updateMany"]
+      });
+      await checkSecondKeys(owner, other, { data: index => ({ uuid: `second${index}`, name: "second" }) });
+      const id = (key: string) => Buffer.from(key).toString("base64url");
+      await checkStoredTypes(
+        owner,
+        {
+          seed: async (key, { __type, ...value }) =>
+            sdk.documents.set(id(key), {
+              ...JSON.parse(owner.serialize(Object.assign(new (useModel("WebdaTest/Task") as any)(), value))),
+              ...(__type === undefined ? { __type: undefined } : { __type }),
+              id: id(key),
+              _etag: "seed"
+            }),
+          type: async key => sdk.documents.get(id(key)).__type
+        },
+        { data: index => ({ uuid: `type${index}`, name: "typed" }) }
+      );
+      // A document written meanwhile is left alone, another error is not a missing document
+      await owner.create({ uuid: "race", name: "race" } as any);
+      sdk.failWrite = true;
+      await owner.discardRow("race", "WebdaTest/Task");
+      expect(await owner.storedTypeAt("race")).toBe("WebdaTest/Task");
+      await owner.discardRow("race", null);
+      expect(await owner.storedTypeAt("race")).toBe("WebdaTest/Task");
+      sdk.documents.get(id("race")).__type = undefined;
+      await owner.discardRow("race", null);
+      expect(await owner.storedTypeAt("race")).toBe(undefined);
+      await owner.discardRow("race", null);
+      const read = async () => {
+        throw new Error("Unavailable");
+      };
+      const container: any = { item: () => ({ read }) };
+      const failing = new CosmosRepository(useModel("WebdaTest/Task"), ["uuid"], () => container);
+      await expect(failing.storedTypeAt("race")).rejects.toThrow("Unavailable");
+      await expect(failing.discardRow("race", null)).rejects.toThrow("Unavailable");
+    } finally {
+      sdk.filter = undefined;
+      sdk.documents.clear();
+    }
+  }
+
   @test async formerKeys() {
     sdk.documents.clear();
     const container = (useDynamicService<CosmosStore>("Cosmos").getRepository(useModel("WebdaTest/Task")) as any)
       .repository.container;
     const id = (key: string) => Buffer.from(key).toString("base64url");
-    const repo = new CosmosRepository(JoinedKeyRecord as any, ["first", "second"], container);
+    const build = (model: any): any => new CosmosRepository(model, ["first", "second"], container);
+    await checkSharedFormerKeys(build);
+    const repo = build(JoinedKeyRecord);
     await checkFormerKeys(repo, {
       write: async (key, record) =>
         sdk.documents.set(id(key), {

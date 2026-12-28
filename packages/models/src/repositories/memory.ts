@@ -24,7 +24,8 @@ import { InvalidPageTokenError, keyToken, readPageToken } from "./pagetoken.js";
 import { scanBudget, ScanLimitError } from "./scanbudget.js";
 import { TypeIndexedMap } from "./typeindexedmap.js";
 
-import { ModelNotFoundError } from "../errors.js";
+import { ModelNotFoundError, ReservedKeyError } from "../errors.js";
+import { isReservedKey, SECOND_KEY } from "./secondkey.js";
 export { TypeIndexedMap } from "./typeindexedmap.js";
 
 /**
@@ -171,8 +172,11 @@ export class MemoryRepository<
       return key.toString();
     }
     const holds = (uid: string): boolean | undefined => {
-      const item = this.storage.get(uid);
-      return item ? this.isStoredKey(this.deserialize(item), key) : undefined;
+      const row = this.readRow(uid);
+      if (!row) {
+        return this.heldByAnother(this.rowType(uid), key, create);
+      }
+      return this.isStoredKey(this.deserialize(row.raw), key);
     };
     return this.chooseStorageKey(key, former, holds(former), holds(key.toString()), create).toString();
   }
@@ -181,10 +185,44 @@ export class MemoryRepository<
   async get(
     primaryKey: PK<InstanceType<T>, InstanceType<T>[typeof WEBDA_PRIMARY_KEY][number]> | string
   ): Promise<Helpers<InstanceType<T>>> {
-    const key = this.storageKey(primaryKey);
-    const item = this.storage.get(key);
-    if (!item) throw new ModelNotFoundError(key);
-    return this.deserialize(item) as Helpers<InstanceType<T>>;
+    return this.getSync(primaryKey) as Helpers<InstanceType<T>>;
+  }
+
+  /**
+   * Read a row of this model by its storage key
+   * @param key - the storage key
+   * @returns the stored string and its parsed form (undefined when it is not JSON), or undefined when nothing is
+   *   stored or the row belongs to another model sharing the storage
+   */
+  protected readRow(key: string): { raw: string; parsed?: any } | undefined {
+    const raw = this.storage.get(key);
+    if (!raw) return undefined;
+    let parsed: any;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      // Unreadable: kept so the error surfaces
+      return { raw };
+    }
+    const type = parsed?.__type;
+    return this.reachesRow(typeof type === "string" ? type : undefined) ? { raw, parsed } : undefined;
+  }
+
+  /**
+   * Read the row of a key
+   * @param primaryKey - key of the item
+   * @returns the row, see {@link readRow}, and its storage key, undefined when there is none
+   */
+  protected findRow(primaryKey: any): { key: string; raw: string; parsed?: any } | undefined {
+    try {
+      const key = this.storageKey(primaryKey);
+      const row = this.readRow(key);
+      return row && { key, ...row };
+    } catch (err) {
+      // The two entries of the key hold other records
+      if (err instanceof ModelNotFoundError) return undefined;
+      throw err;
+    }
   }
 
   /**
@@ -196,9 +234,81 @@ export class MemoryRepository<
     primaryKey: PK<InstanceType<T>, InstanceType<T>[typeof WEBDA_PRIMARY_KEY][number]> | string
   ): InstanceType<T> {
     const key = this.storageKey(primaryKey);
-    const item = this.storage.get(key);
-    if (!item) throw new ModelNotFoundError(key);
-    return this.deserialize(item) as InstanceType<T>;
+    const row = this.readRow(key);
+    if (!row) throw new ModelNotFoundError(key);
+    return row.parsed === undefined ? this.deserialize(row.raw) : this.deserializeParsed(row.parsed, row.raw);
+  }
+
+  /**
+   * Refuse to write a new record under a key already used, whatever the model of the record it holds, or reserved
+   * @param item - the record
+   * @returns the storage key
+   */
+  protected checkFree(item: InstanceType<T>): string {
+    const primaryKey: any = this.getPrimaryKey(item);
+    const key = this.storageKey(item, true);
+    if (isReservedKey(key) && !primaryKey[SECOND_KEY]) {
+      throw new ReservedKeyError();
+    }
+    if (this.storage.has(key)) {
+      throw new Error(`Already exists: ${key}`);
+    }
+    return key;
+  }
+
+  /** @override */
+  async storedTypeAt(primaryKey: any): Promise<string | null | undefined> {
+    return this.rowType(this.getPrimaryKey(primaryKey).toString());
+  }
+
+  /**
+   * The type stored under a key, whatever the model of the row
+   * @param key - the storage key
+   * @returns the type, null for an untyped row, undefined when there is none
+   */
+  protected rowType(key: string): string | null | undefined {
+    const raw = this.storage.get(key);
+    if (!raw) return undefined;
+    try {
+      const type = JSON.parse(raw)?.__type;
+      return typeof type === "string" ? type : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** @override */
+  async discardRow(primaryKey: any, type: string | null): Promise<void> {
+    const key = this.getPrimaryKey(primaryKey).toString();
+    // Compared and deleted without yielding
+    let stored: any;
+    try {
+      stored = JSON.parse(this.storage.get(key) ?? "{}")?.__type;
+    } catch {
+      // Unreadable: untyped
+    }
+    if ((typeof stored === "string" ? stored : null) === type) {
+      this.storage.delete(key);
+    }
+  }
+
+  /**
+   * Stored types of the loaded objects whose type tells no model: they are written back with it
+   */
+  private readonly undetermined = new WeakMap<object, { type?: string }>();
+
+  /**
+   * Serialize an object written over a stored one, see {@link writtenType}
+   * @param item - the object to write
+   * @param current - the object read, the same one when it was changed in place
+   * @returns the serialized object
+   */
+  protected serializeOver(item: InstanceType<T>, current: InstanceType<T> = item): string {
+    const serialized = this.serialize(item);
+    const kept = this.undetermined.get(current);
+    if (!kept) return serialized;
+    const { __type, ...row } = JSON.parse(serialized);
+    return JSON.stringify(kept.type === undefined ? row : { ...row, __type: kept.type });
   }
 
   /** @override */
@@ -206,10 +316,7 @@ export class MemoryRepository<
     const item = this.buildItem(data);
     // The key is read from the built item: a primary key generated by the model
     // (e.g. UuidModel) must be the one used for storage
-    const key = this.storageKey(item, true);
-    if (this.storage.has(key)) {
-      throw new Error(`Already exists: ${key}`);
-    }
+    const key = this.checkFree(item);
     if (save !== false) {
       this.storage.set(key, this.serialize(item));
     }
@@ -230,14 +337,15 @@ export class MemoryRepository<
     if (data instanceof this.model) {
       next = data as InstanceType<T>;
     } else {
-      next = new (item.constructor as any)(data) as InstanceType<T>;
+      const fields = this.withoutType(data);
+      next = new (item.constructor as any)(fields) as InstanceType<T>;
       if (typeof (next as any).load === "function") {
-        (next as any).load(data);
+        (next as any).load(fields);
       } else {
-        Object.assign(next, data);
+        Object.assign(next, fields);
       }
     }
-    this.storage.set(this.storageKey(data), this.serialize(next));
+    this.storage.set(this.storageKey(data), this.serializeOver(next, item));
   }
 
   /**
@@ -252,10 +360,8 @@ export class MemoryRepository<
     conditionField?: K | null,
     condition?: any
   ) {
-    if (conditionField) {
-      if ((item as any)[conditionField as string] !== condition) {
-        throw new Error(`Condition failed: ${conditionField as string} !== ${condition}`);
-      }
+    if (conditionField && !this.matchesCondition(item, conditionField as string, condition)) {
+      throw new Error(`Condition failed: ${conditionField as string} !== ${condition}`);
     }
   }
   /** @override */
@@ -268,12 +374,14 @@ export class MemoryRepository<
     // Read, check and write without yielding so the condition acts as an atomic compare-and-set
     const item = this.getSync(primaryKey);
     this.checkCondition(item, conditionField, condition);
-    const key = this.storageKey(primaryKey);
-    const uid = this.getUID(item);
-    item.load(data);
-    // A patch of the key itself writes the object under its new key
-    const patched = this.getUID(item);
-    this.storage.set(patched === uid ? key : patched, this.serialize(item));
+    let key = this.storageKey(primaryKey);
+    const before = this.getUID(item);
+    item.load(this.withoutType(data));
+    if (this.getUID(item) !== before) {
+      // Another key in the data writes another record: checked as a creation
+      key = this.checkFree(item);
+    }
+    this.storage.set(key, this.serializeOver(item));
   }
 
   /**
@@ -290,12 +398,11 @@ export class MemoryRepository<
       // A store extending this repository keeps its data elsewhere
       return undefined;
     }
-    const key = this.getPrimaryKey(primaryKey).toString();
-    const stored = this.storage.get(key);
-    if (!stored) {
+    const row = this.findRow(primaryKey);
+    if (!row) {
       return false;
     }
-    const raw = JSON.parse(stored);
+    const raw = row.parsed ?? JSON.parse(row.raw);
     let holder: any = this.isPlainRow(raw) ? raw : raw.value;
     const last = path[path.length - 1];
     for (const segment of path.slice(0, -1)) {
@@ -305,7 +412,7 @@ export class MemoryRepository<
       return false;
     }
     holder[last] = value;
-    this.storage.set(key, JSON.stringify(raw));
+    this.storage.set(row.key, JSON.stringify(raw));
     return true;
   }
 
@@ -337,25 +444,19 @@ export class MemoryRepository<
    * @returns serialized object
    */
   serialize(item: InstanceType<T>): string {
-    const currentIdentifier = (item as any)?.constructor?.Metadata?.Identifier;
-    if (!currentIdentifier) {
+    const typeIdentifier = this.declaredType(item) ?? (item as any)?.constructor?.Metadata?.Identifier;
+    if (!typeIdentifier) {
       return serialize(item);
     }
-    // A row loaded with a stored type that did not resolve keeps it: never rewritten to a guess
-    const loadedType = Object.getOwnPropertyDescriptor(item, "__type")?.value;
-    const typeIdentifier =
-      typeof loadedType === "string" && !this.typeResolver().resolveStoredType(loadedType)
-        ? loadedType
-        : currentIdentifier;
     const raw = serializeRaw(item);
     // serializeRaw returns either { value, $serializer } for objects with
     // metadata, or just the raw value for primitives. Models always come back
     // in the former shape; stamp __type at the envelope level (sibling of
     // value/$serializer) so the deserializer never copies it onto the model.
     if (raw && typeof raw === "object" && raw.value !== undefined) {
-      if ((raw as any).__type === undefined) {
-        (raw as any).__type = typeIdentifier;
-      }
+      (raw as any).__type = typeIdentifier;
+      // Set on the object by its caller
+      delete (raw as any).value.__type;
     }
     return JSON.stringify(raw);
   }
@@ -384,39 +485,21 @@ export class MemoryRepository<
    * @returns the deserialized model instance
    */
   deserialize(item: string): InstanceType<T> {
-    // Re-parse the envelope to read `__type` (the serializer's deserialize
-    // path strips it because it's not in `value`). This is cheap relative to
-    // deserialize itself.
-    let typeFromEnvelope: string | undefined;
     let raw: any;
     try {
       raw = JSON.parse(item);
-      if (raw && typeof raw === "object" && typeof raw.__type === "string") {
-        typeFromEnvelope = raw.__type;
-      }
     } catch {
-      // Non-JSON or malformed; skip the stamp — instance is still usable.
+      // Not JSON: the serializer raises its own error
     }
-    const instance = (
-      this.isPlainRow(raw) ? this.hydratePlainRow(raw) : this.deserializeEnvelope(item, raw, typeFromEnvelope)
-    ) as InstanceType<T>;
-    const stamped = this.currentTypeOf(instance, typeFromEnvelope);
-    if (stamped) {
-      Object.defineProperty(instance, "__type", {
-        value: stamped,
-        enumerable: false,
-        configurable: true,
-        writable: true
-      });
-    }
-    return instance;
+    return this.deserializeParsed(raw, item);
   }
 
   /**
    * Deserialize a serializer envelope
    *
    * A row written under a model's former identifier (renamed, see `@WebdaAlias`) names a serializer that no longer
-   * exists: it is deserialized with the serializer of the class its `__type` resolves to.
+   * exists: it is deserialized with the serializer of the class its `__type` resolves to. A row of the model this one
+   * replaces loads as this one.
    * @param item - the stored string
    * @param raw - the parsed envelope
    * @param stored - the stored `__type`
@@ -424,7 +507,10 @@ export class MemoryRepository<
    */
   protected deserializeEnvelope(item: string, raw: any, stored?: string): any {
     const serializerType = raw?.$serializer?.type;
-    if (stored !== undefined && typeof serializerType === "string" && !hasSerializer(serializerType)) {
+    const resolver = this.typeResolver();
+    const replaced =
+      stored !== undefined && resolver.replacedModels(this.model).includes(resolver.resolveStoredType(stored)!);
+    if (stored !== undefined && typeof serializerType === "string" && (replaced || !hasSerializer(serializerType))) {
       const clazz = this.findModelClass(stored);
       if (clazz && hasSerializer(clazz)) {
         return deserializeRaw({
@@ -489,7 +575,7 @@ export class MemoryRepository<
     const resolved: any = resolver.resolveStoredType(identifier);
     // Unknown or ambiguous with an application resolver: loaded as the repository model, its stored type is kept;
     // the exact-only fallback (model unknown to the application) keeps refusing what it cannot resolve
-    if (!resolved) return resolver.exactOnly ? undefined : root;
+    if (!resolved) return resolver.exactOnly && !resolver.isUndetermined(identifier) ? undefined : root;
     if (resolver.family(root).includes(resolved)) return resolved;
     // An ancestor-typed row (e.g. written before an application subclassed the model, or a Webda 3 `CoreModel` row)
     // is read as this model
@@ -644,6 +730,9 @@ export class MemoryRepository<
     const instance = (
       this.isPlainRow(raw) ? this.hydratePlainRow(raw) : this.deserializeEnvelope(item, raw, typeFromEnvelope)
     ) as InstanceType<T>;
+    if (this.typeResolver().isUndetermined(typeFromEnvelope)) {
+      this.undetermined.set(instance, { type: typeFromEnvelope });
+    }
     const stamped = this.currentTypeOf(instance, typeFromEnvelope);
     if (stamped) {
       Object.defineProperty(instance, "__type", {
@@ -1012,7 +1101,7 @@ export class MemoryRepository<
     await loadQL();
     const matches = this.matchStorage(parsed);
     for (const { key, item } of matches) {
-      this.storage.set(key, this.serialize(this.applyAssignments(item, parsed.assignments!)));
+      this.storage.set(key, this.serializeOver(this.applyAssignments(item, parsed.assignments!)));
     }
     return matches.length;
   }
@@ -1023,23 +1112,21 @@ export class MemoryRepository<
     conditionField?: K | null,
     condition?: any
   ): Promise<void> {
+    const key = this.storageKey(primaryKey);
     if (conditionField) {
       // Read, check and delete without yielding so the condition acts as an atomic compare-and-delete
       this.checkCondition(this.getSync(primaryKey), conditionField, condition);
     }
-    this.storage.delete(this.storageKey(primaryKey));
+    if (this.readRow(key)) {
+      this.storage.delete(key);
+    }
   }
 
   /** @override */
   async exists(
     primaryKey: PK<InstanceType<T>, InstanceType<T>[typeof WEBDA_PRIMARY_KEY][number]> | string
   ): Promise<boolean> {
-    try {
-      return this.storage.has(this.storageKey(primaryKey));
-    } catch (err) {
-      if (err instanceof ModelNotFoundError) return false;
-      throw err;
-    }
+    return this.findRow(primaryKey) !== undefined;
   }
 
   /**
@@ -1102,7 +1189,7 @@ export class MemoryRepository<
       });
       updated[prop] = holder[key];
     }
-    this.storage.set(this.storageKey(primaryKey), this.serialize(this.stampUpdate(item)));
+    this.storage.set(this.storageKey(primaryKey), this.serializeOver(this.stampUpdate(item)));
     return updated;
   }
 
@@ -1116,17 +1203,13 @@ export class MemoryRepository<
    */
   protected checkItemWriteCondition(
     item: any[],
-    index: number,
+    index: number | undefined,
     itemWriteConditionField: string,
     itemWriteCondition: any
   ): void {
-    if (
-      (Array.isArray(item) && index < item.length && item[index][itemWriteConditionField] === itemWriteCondition) ||
-      !itemWriteCondition
-    ) {
-      return;
+    if (!this.matchesItemCondition(item, index, itemWriteConditionField, itemWriteCondition)) {
+      throw new Error("Item write condition failed");
     }
-    throw new Error("Item write condition failed");
   }
 
   /** @override */
@@ -1156,7 +1239,7 @@ export class MemoryRepository<
     } else {
       arr.push(item);
     }
-    this.storage.set(this.storageKey(primaryKey), this.serialize(this.stampUpdate(obj)));
+    this.storage.set(this.storageKey(primaryKey), this.serializeOver(this.stampUpdate(obj)));
   }
 
   /** @override */
@@ -1181,7 +1264,7 @@ export class MemoryRepository<
     );
     if (Array.isArray(arr) && index >= 0 && index < arr.length) {
       arr.splice(index, 1);
-      this.storage.set(this.storageKey(primaryKey), this.serialize(this.stampUpdate(obj)));
+      this.storage.set(this.storageKey(primaryKey), this.serializeOver(this.stampUpdate(obj)));
     }
   }
 
@@ -1192,11 +1275,11 @@ export class MemoryRepository<
     conditionField?: L | null,
     condition?: any
   ): Promise<void> {
-    // Read, check and write without yielding: a concurrent write is never undone
+    // Read, check and write without yielding so the condition acts as an atomic compare-and-set
     const obj = this.getSync(primaryKey);
-    this.checkCondition(obj, conditionField as any, condition);
+    this.checkCondition(obj, conditionField, condition);
     delete (obj as any)[attribute as string];
-    this.storage.set(this.storageKey(primaryKey), this.serialize(this.stampUpdate(obj)));
+    this.storage.set(this.storageKey(primaryKey), this.serializeOver(this.stampUpdate(obj)));
   }
 
   /** Test utilities - clears all stored data */

@@ -1,4 +1,5 @@
 import { toAggregationQuery } from "@webda/ql";
+import { UpdateConditionFailError } from "@webda/core";
 import { SQLRepository } from "@webda/sql";
 import type { SQLClient } from "@webda/sql";
 import { describe, expect, it } from "vitest";
@@ -118,19 +119,21 @@ describe("SQLiteDialect writes", () => {
     await repo.patch("a", { n: 3, tags: ["x"], gone: null, skipped: undefined });
     const merge = "json_set(data, '$.n', json(?1), '$.tags', json(?2), '$.gone', json(?3))";
     expect(last().q).toBe(
-      `UPDATE items SET data = CASE WHEN json_type(data, '$.__type') IS NOT NULL THEN json_set((${merge}), '$.__type', COALESCE(json(?5) ->> lower(data ->> '$.__type'), data ->> '$.__type')) ELSE ${merge} END WHERE uuid=?4`
+      `UPDATE items SET data = CASE WHEN json_type(data, '$.__type') IS NOT NULL THEN json_set((${merge}), '$.__type', COALESCE(json(?5) ->> NULLIF(lower(data ->> '$.__type'), ''), data ->> '$.__type')) ELSE ${merge} END WHERE uuid=?4`
     );
     expect(last().values).toEqual(["3", '["x"]', "null", "a", "{}"]);
   });
 
   it("emptyPatchKeepsData", async () => {
     const { repo, last } = recorder();
-    await repo.patch("a", { __type: "X" } as any);
-    expect(last().q).toBe("UPDATE items SET data = json_set(data, '$.__type', json(?1)) WHERE uuid=?2");
-    await repo.patch("a", {});
-    expect(last().q).toBe(
-      "UPDATE items SET data = CASE WHEN json_type(data, '$.__type') IS NOT NULL THEN json_set((data), '$.__type', COALESCE(json(?2) ->> lower(data ->> '$.__type'), data ->> '$.__type')) ELSE data END WHERE uuid=?1"
-    );
+    // The stored type is never taken from the data
+    for (const data of [{}, { __type: "X" } as any]) {
+      await repo.patch("a", data);
+      expect(last().q).toBe(
+        "UPDATE items SET data = CASE WHEN json_type(data, '$.__type') IS NOT NULL THEN json_set((data), '$.__type', COALESCE(json(?2) ->> NULLIF(lower(data ->> '$.__type'), ''), data ->> '$.__type')) ELSE data END WHERE uuid=?1"
+      );
+      expect(last().values).toEqual(["a", "{}"]);
+    }
   });
 
   it("rejectsInvalidKeys", async () => {
@@ -160,9 +163,11 @@ describe("SQLiteDialect writes", () => {
     expect(last().q).toMatch(
       /CASE WHEN json_array_length\(COALESCE\(data -> '\$\.files', '\[\]'\)\) > 1 THEN json_set\(COALESCE\(data -> '\$\.files', '\[\]'\), '\$\[1\]', json\(\?1\)\) ELSE json_insert.* AND data ->> '\$\.files\[1\]\.hash' = \?3$/
     );
-    await repo.upsertItemToCollection("a", "files" as any, { name: "x" } as any, undefined, "hash", "h2");
-    expect(last().q).toMatch(/ AND 0 = \?3$/);
     expect(last().values).toEqual([JSON.stringify({ name: "x" }), "a", "h2"]);
+    // An append has no item to check
+    await expect(
+      repo.upsertItemToCollection("a", "files" as any, { name: "x" } as any, undefined, "hash", "h2")
+    ).rejects.toThrow(UpdateConditionFailError);
     await repo.deleteItemFromCollection("a", "files" as any, 0);
     expect(last().q).toMatch(/json_remove\(COALESCE\(data -> '\$\.files', '\[\]'\), '\$\[0\]'\)/);
     await repo.deleteItemFromCollection("a", "files" as any, 0, "hash", "h2");

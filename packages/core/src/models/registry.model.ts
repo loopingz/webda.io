@@ -4,6 +4,10 @@ import { type Settable, UuidModel } from "@webda/models";
  * Specific type for registry
  */
 export class RegistryEntry extends UuidModel {
+  /**
+   * Storage namespace: an application record holding the key of one of these does not prevent its creation
+   */
+  static StorageNamespace = "RegistryEntry";
   /** Create a new RegistryEntry
    * @param data - initial data
    */

@@ -38,7 +38,7 @@ function fakeFirestore(documents: Map<string, any>): any {
     runTransaction: async (run: any) =>
       run({
         get: (ref: any) => ref.get(),
-        set: (ref: any, data: any, { merge }: any) =>
+        set: (ref: any, data: any, { merge }: any = {}) =>
           documents.set(ref.id, merge ? { ...documents.get(ref.id), ...data } : data),
         update: (ref: any, values: any) => apply(ref.id, values),
         delete: (ref: any) => documents.delete(ref.id)

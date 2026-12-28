@@ -1,7 +1,20 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { MemoryStore, StoreParameters, useModel } from "../index.js";
+import {
+  Ident,
+  MemoryStore,
+  RevokedAccess,
+  StoreParameters,
+  TokenService,
+  TokenServiceParameters,
+  useApplication,
+  useModel,
+  useModelInPlaceOf,
+  User
+} from "../index.js";
+import { registerRepository, UuidModel } from "@webda/models";
 import { WebdaApplicationTest } from "../test/application.js";
+import { checkConditionalWrites, checkModelIsolation, checkSecondKeys } from "../test/index.js";
 
 /**
  * MemoryStore model wiring and the Webda 3 → 4 types migration
@@ -49,6 +62,143 @@ class MemoryStoreModelsTest extends WebdaApplicationTest {
     assert.strictEqual(store.handleModel(project), 0);
     assert.strictEqual(store.handleModel(subProject), 0);
     assert.strictEqual(store.handleModel(useModel("WebdaDemo/AnotherSubProject")), -1);
+  }
+
+  /**
+   * Models of an application sharing one store with the framework ones
+   */
+  @test
+  async sharedStore() {
+    const models = useApplication().getModels() as any;
+    /** A model without schema */
+    class First extends UuidModel {
+      static Metadata: any = {
+        Identifier: "WebdaTest/SharedFirst",
+        PrimaryKey: ["uuid"],
+        Ancestors: [],
+        Subclasses: []
+      };
+    }
+    /** Another one, not related */
+    class Second extends UuidModel {
+      static Metadata: any = { ...First.Metadata, Identifier: "WebdaTest/SharedSecond" };
+    }
+    First.registerSerializer(true, "WebdaTest/SharedFirst");
+    Second.registerSerializer(true, "WebdaTest/SharedSecond");
+    this.registerModel(First, "WebdaTest/SharedFirst", First.Metadata);
+    this.registerModel(Second, "WebdaTest/SharedSecond", Second.Metadata);
+    try {
+      const store = new MemoryStore("shared", new StoreParameters().load({ models: Object.keys(models) })).resolve();
+      const [first, second] = [First, Second].map(model => store.getRepository(model as any));
+      await checkConditionalWrites(first);
+      await first.deleteMany("DELETE");
+      await checkModelIsolation(first, second);
+
+      await checkSecondKeys(first, second, { data: index => ({ uuid: `second${index}` }) });
+      const registry = store.getRepository(useModel("Webda/RegistryEntry"));
+      await first.create({ uuid: "keys", secret: "application" } as any);
+      await registry.create({ uuid: "keys", secret: "framework" } as any);
+      assert.strictEqual(((await registry.get("keys")) as any).secret, "framework");
+      assert.strictEqual(((await first.get("keys")) as any).secret, "application");
+      await assert.rejects(
+        () => first.create({ uuid: "$Webda.RegistryEntry$other" } as any),
+        (err: any) => err.code === "RESERVED_KEY"
+      );
+    } finally {
+      delete models["WebdaTest/SharedFirst"];
+      delete models["WebdaTest/SharedSecond"];
+    }
+  }
+
+  /**
+   * A client choosing the keys of an application model blocks neither its revocation nor the identity of someone else
+   */
+  @test
+  async revocationOfATakenKey() {
+    const tokens: any = new TokenService("tokens", new TokenServiceParameters().load({ revocationCheck: true } as any));
+    const store: any = new MemoryStore(
+      "tokens",
+      new StoreParameters().load({ models: ["Webda/User", "Webda/RevokedAccess", "Webda/Ident"] })
+    ).resolve();
+    const models = [User, RevokedAccess, Ident] as any[];
+    const previous = models.map(model => model.getRepository());
+    models.forEach(model => registerRepository(model, store.getRepository(model)));
+    try {
+      const claims = { sub: "mallory", fam: "f", iat: Math.floor(Date.now() / 1000) - 60 };
+      // Without collision, the entry is where the earlier versions look for it
+      await tokens.denylist("fam:f");
+      assert.deepStrictEqual([...store.storage.keys()], ["fam:f"]);
+      store.storage.clear();
+      tokens.revocationHits.clear();
+      await User.create({ uuid: "user:mallory" } as any);
+      await User.create({ uuid: "victim@x.com:email" } as any);
+      assert.strictEqual(await tokens.isRevoked(claims), false);
+      tokens.revocationMisses.clear();
+      await tokens.denylist("user:mallory", Date.now());
+      tokens.revocationHits.clear();
+      assert.strictEqual(await tokens.isRevoked(claims), true);
+      // Both keys taken before this version reserved the second one: the revocation replaces the row, and says it
+      const occupant = JSON.parse(store.storage.get("user:mallory"));
+      const second = "$Webda.RevokedAccess$user:mallory";
+      for (const row of [occupant, { ...occupant, __type: undefined }]) {
+        store.storage.set(second, JSON.stringify(row));
+        tokens.revocationHits.clear();
+        assert.strictEqual(await tokens.isRevoked(claims), false);
+        const warnings: string[] = [];
+        store.log = (level: string, message: string) => warnings.push(`${level} ${message}`);
+        store.getRepository(RevokedAccess).configureMonitoring(store.getQueryMonitorOptions());
+        tokens.revocationMisses.clear();
+        await tokens.denylist("user:mallory", Date.now());
+        delete store.log;
+        assert.match(warnings.join(), /^WARN The key kept for the Webda\/RevokedAccess 'user:mallory' held a row/);
+        tokens.revocationHits.clear();
+        assert.strictEqual(await tokens.isRevoked(claims), true);
+        assert.strictEqual(JSON.parse(store.storage.get(second)).__type, "Webda/RevokedAccess");
+      }
+      await Ident.create({ ...Ident.key("victim@x.com", "email"), email: "victim@x.com" } as any);
+      assert.strictEqual((await Ident.ref(Ident.key("victim@x.com", "email")).get()).email, "victim@x.com");
+      assert.strictEqual((await User.ref("user:mallory").get()).uuid, "user:mallory");
+    } finally {
+      models.forEach((model, i) => registerRepository(model, previous[i]));
+    }
+  }
+
+  /**
+   * The model an application configures in place of a framework one reaches its records, another subclass does not
+   */
+  @test
+  async modelInPlaceOfAFrameworkOne() {
+    const models = useApplication().getModels() as any;
+    /** The ident of the application */
+    class OwnIdent extends Ident {}
+    /** Another subclass */
+    class OtherIdent extends Ident {}
+    try {
+      for (const [clazz, id] of [
+        [OwnIdent, "WebdaTest/OwnIdent"],
+        [OtherIdent, "WebdaTest/OtherIdent"]
+      ] as [any, string][]) {
+        const metadata = { ...(Ident as any).Metadata, Identifier: id, Ancestors: ["Webda/Ident"], Subclasses: [] };
+        this.registerModel(clazz, id, metadata);
+        clazz.registerSerializer(true, id);
+      }
+      const store: any = new MemoryStore("own", new StoreParameters().load({ models: ["Webda/Ident"] })).resolve();
+      const [ident, own, other] = [Ident, OwnIdent, OtherIdent].map(model => store.getRepository(model as any));
+      await ident.create({ ...Ident.key("a@x.com", "email"), email: "a@x.com" });
+      assert.strictEqual(await own.exists("a@x.com:email"), false);
+      assert.strictEqual(useModelInPlaceOf("WebdaTest/OwnIdent", Ident), OwnIdent);
+      const found = await own.get("a@x.com:email");
+      assert.ok(found instanceof OwnIdent);
+      assert.strictEqual((await own.query("email = 'a@x.com'")).results.length, 1);
+      assert.strictEqual(await other.exists("a@x.com:email"), false);
+      // Written with the type of the application, which the framework model and an earlier version read
+      await own.patch("a@x.com:email", { email: "b@x.com" });
+      assert.strictEqual(JSON.parse(store.storage.get("a@x.com:email")).__type, "WebdaTest/OwnIdent");
+      assert.strictEqual((await ident.get("a@x.com:email")).email, "b@x.com");
+    } finally {
+      delete models["WebdaTest/OwnIdent"];
+      delete models["WebdaTest/OtherIdent"];
+    }
   }
 
   @test

@@ -2,7 +2,14 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { Model } from "../model.model.js";
 import { WEBDA_PRIMARY_KEY } from "../storable.js";
-import { assertKeyLength, assertKeyValue, InvalidKeyError, keyText, MAX_KEY_LENGTH } from "../errors.js";
+import {
+  assertKeyLength,
+  assertKeyValue,
+  InvalidKeyError,
+  keyText,
+  MAX_KEY_LENGTH,
+  UnknownStoredTypeError
+} from "../errors.js";
 import { ModelLink } from "../relations.js";
 import { EventRepository } from "./event.js";
 import { MemoryRepository } from "./memory.js";
@@ -179,7 +186,7 @@ class KeyValidationTest {
     const repo = new EventRepository(Pair, ["a", "b"], new MemoryRepository(Pair, ["a", "b"], "_", storage));
     const pair = (a: any, b: any) => ({ a: link(Named, a), b: link(Named, b) }) as any;
     assert.strictEqual(repo.checkKey(pair(1, 2)), "1_2");
-    assert.strictEqual(repo.checkKey({ a: link(Pair, new Pair({ a: "x", b: "y" })), b: "z" }), "x_y_z");
+    assert.strictEqual(repo.checkKey({ a: link(Pair, new Pair({ a: "x", b: "y" })), b: "z" }), "x%5Fy_z");
     assert.strictEqual(repo.checkKey({ a: link(Named, new Date(0)), b: "z" }), `${new Date(0)}_z`);
     await repo.create({ a: "1", b: "2" } as any);
     assert.strictEqual(await repo.exists(pair(1, 2)), true);
@@ -277,5 +284,48 @@ class KeyValidationTest {
     assert.strictEqual(repo.checkKey(legacy), "oldkey");
     const hostile = repo.parseUID("old\nkey");
     assert.throws(() => repo.checkKey(hostile), /control character/);
+  }
+
+  /**
+   * A framework record is written under its second key, which its own key check never refuses
+   */
+  @test
+  async secondKeys() {
+    (Named as any).StorageNamespace = "Named";
+    try {
+      const repo = new EventRepository<any>(Named, ["name"], new MemoryRepository(Named, ["name"], "_", this.storage));
+      const second = (repo as any).secondRepository;
+      const uid = (key: string) => second.getPrimaryKey(key).toString();
+      const fits = "k".repeat(255 - "$Webda.Named$".length);
+      assert.strictEqual(uid(fits), `$Webda.Named$${fits}`);
+      const long = [`${fits}k`, "l".repeat(MAX_KEY_LENGTH)];
+      assert.match(uid(long[0]), /^\$Webda\.Named#[0-9a-f]{64}$/);
+      assert.notStrictEqual(uid(long[0]), uid(long[1]));
+      for (const key of ["k", ...long]) {
+        await second.create(new Named({ name: key }));
+        assert.doesNotThrow(() => second.checkKey(key));
+        assert.strictEqual(((await second.get(key)) as any).name, key);
+      }
+      for (const key of ["$Webda.Named$x", "$webda.x", uid(long[0])]) {
+        await assert.rejects(() => repo.create(new Named({ name: key })), /Reserved primary key/);
+      }
+    } finally {
+      (Named as any).StorageNamespace = undefined;
+    }
+  }
+
+  /**
+   * Under a key a creation refuses, a row of an unknown type is reported and a record is still changed
+   */
+  @test
+  async refusedKeysInUse() {
+    const inner: any = new MemoryRepository(Named, ["name"], "_", this.storage);
+    const repo = new EventRepository<any>(Named, ["name"], inner);
+    this.storage.set("a\nb", JSON.stringify({ name: "a\nb", text: "one" }));
+    assert.strictEqual(await repo.compareAndSet("a\nb", ["text"], "one", "two"), true);
+    await assert.rejects(() => repo.compareAndSet("c\nd", ["text"], "one", "two"), InvalidKeyError);
+    inner.reachesRow = () => false;
+    inner.unknownTypeError = () => new UnknownStoredTypeError("a", "Gone/Model");
+    await assert.rejects(() => repo.get("a\nb"), /Gone\/Model/);
   }
 }

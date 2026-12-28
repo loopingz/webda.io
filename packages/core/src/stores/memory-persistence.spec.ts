@@ -155,6 +155,11 @@ class MemoryPersistenceTest extends WebdaApplicationTest {
     for (const line of ["", "no tab", '\t{"uuid":"k"}']) {
       assert.strictEqual(decodePersistedEntry(line), undefined, line);
     }
+    // The raw key of an earlier version holding tabs: its JSON text holds none
+    for (const key of ["a\tb", "a\t{}", "a\t\t"]) {
+      assert.deepStrictEqual(decodePersistedEntry(`${key}\t{"uuid":"x"}`), [key, '{"uuid":"x"}'], JSON.stringify(key));
+    }
+    assert.deepStrictEqual(decodePersistedEntry("k\tnot\tjson"), ["k", "not\tjson"]);
     // The raw key of an earlier version that only looks escaped
     for (const key of ["\0k", "\0", '\0"k', "\x001", '\0\0"k"']) {
       assert.deepStrictEqual(decodePersistedEntry(`${key}\t{}`), [key, "{}"], JSON.stringify(key));

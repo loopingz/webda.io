@@ -1,6 +1,9 @@
 import * as assert from "node:assert";
 import { ObjectSerializer, registerSerializer } from "@webda/serialize";
 import type { Repository } from "./repository.js";
+import { EventRepository } from "./event.js";
+import { ModelTypeResolver, setTypeResolver, useTypeResolver } from "../types-resolver.js";
+import { SECOND_KEY_PREFIX } from "./secondkey.js";
 
 /**
  * Options of {@link checkCreateWithoutPrimaryKey}
@@ -646,6 +649,606 @@ export async function checkTimestamps(
 }
 
 /**
+ * Writes covered by {@link checkConditionalWrites}
+ */
+export type ConditionalWrite =
+  | "update"
+  | "patch"
+  | "setAttribute"
+  | "delete"
+  | "incrementAttributes"
+  | "incrementAttribute"
+  | "removeAttribute"
+  | "upsertItemToCollection"
+  | "deleteItemFromCollection";
+
+/**
+ * Attributes and data written by {@link checkConditionalWrites} and {@link checkModelIsolation}
+ */
+export interface WriteCheckOptions {
+  /**
+   * Data of the n-th object to create, without the attributes below; its primary key may be left to the model
+   *
+   * @default no data
+   */
+  data?: (index: number) => any;
+  /**
+   * String attribute
+   * @default "note"
+   */
+  attribute?: string;
+  /**
+   * Second string attribute, removed by the checks
+   * @default "extra"
+   */
+  removable?: string;
+  /**
+   * Number attribute
+   * @default "counter"
+   */
+  counter?: string;
+  /**
+   * Array attribute, of objects with a string `name`
+   * @default "items"
+   */
+  collection?: string;
+  /**
+   * Writes or checks the store does not support: documented by the caller
+   */
+  skip?: string[];
+  /**
+   * Number of writes started together by the compare-and-set checks
+   * @default 8
+   */
+  concurrency?: number;
+}
+
+/**
+ * Check a store honors the condition of every conditional write, as an atomic compare-and-set
+ *
+ * For each write: a condition that does not hold is refused and leaves the object as it was, one that holds is
+ * applied, and among writes started together with the same condition exactly one is applied. An `undefined` expected
+ * value means the attribute is absent, a collection condition never holds without the index of an existing item, and
+ * a write to a missing object is refused.
+ *
+ * @param repo - the repository to check, e.g. the `EventRepository` of a store
+ * @param options - the attributes to write
+ */
+export async function checkConditionalWrites(repo: Repository<any>, options: WriteCheckOptions = {}): Promise<void> {
+  const attribute: any = options.attribute ?? "note";
+  const removable: any = options.removable ?? "extra";
+  const counter: any = options.counter ?? "counter";
+  const collection: any = options.collection ?? "items";
+  const concurrency = options.concurrency ?? 8;
+  let index = 0;
+  const seed = async () => {
+    const created: any = await repo.create({
+      ...options.data?.(index++),
+      [attribute]: "start",
+      [removable]: "here",
+      [counter]: 1,
+      [collection]: [{ name: "a" }, { name: "b" }]
+    });
+    return repo.getPrimaryKey(created);
+  };
+  const read = async (key: any) => {
+    const item: any = await repo.get(key);
+    return {
+      attribute: item[attribute],
+      removable: item[removable] ?? undefined,
+      counter: Number(item[counter]),
+      names: item[collection].map((entry: any) => entry.name)
+    };
+  };
+  const full = async (key: any, changes: any) => Object.assign((await repo.get(key)) as any, changes);
+  const start = { attribute: "start", removable: "here", counter: 1, names: ["a", "b"] };
+
+  // Every write takes the condition it must honor; `field` is the attribute (of the object or of the item) it checks
+  const writes: {
+    name: ConditionalWrite;
+    field: any;
+    holds: any;
+    write: (key: any, field: any, condition: any, n: number) => Promise<unknown>;
+    after?: Partial<typeof start>;
+  }[] = [
+    {
+      name: "update",
+      field: attribute,
+      holds: "start",
+      write: async (key, field, condition, n) =>
+        repo.update(await full(key, { [attribute]: `w${n}` }), field, condition as never),
+      after: { attribute: "w0" }
+    },
+    {
+      name: "patch",
+      field: attribute,
+      holds: "start",
+      write: (key, field, condition, n) => repo.patch(key, { [attribute]: `w${n}` }, field, condition),
+      after: { attribute: "w0" }
+    },
+    {
+      name: "setAttribute",
+      field: attribute,
+      holds: "start",
+      write: (key, field, condition, n) => repo.setAttribute(key, attribute, `w${n}` as never, field, condition),
+      after: { attribute: "w0" }
+    },
+    {
+      name: "incrementAttributes",
+      field: counter,
+      holds: 1,
+      write: (key, field, condition) => repo.incrementAttributes(key, [counter], field, condition),
+      after: { counter: 2 }
+    },
+    {
+      name: "incrementAttribute",
+      field: counter,
+      holds: 1,
+      write: (key, field, condition) => repo.incrementAttribute(key, counter, field, condition),
+      after: { counter: 2 }
+    },
+    {
+      name: "removeAttribute",
+      field: removable,
+      holds: "here",
+      write: (key, field, condition) => repo.removeAttribute(key, removable, field, condition as never),
+      after: { removable: undefined }
+    },
+    {
+      name: "delete",
+      field: attribute,
+      holds: "start",
+      write: (key, field, condition) => repo.delete(key, field, condition as never)
+    },
+    {
+      name: "upsertItemToCollection",
+      field: "name",
+      holds: "b",
+      write: (key, field, condition, n) =>
+        repo.upsertItemToCollection(key, collection, { name: `w${n}` } as never, 1, field as never, condition as never),
+      after: { names: ["a", "w0"] }
+    },
+    {
+      name: "deleteItemFromCollection",
+      field: "name",
+      holds: "b",
+      write: (key, field, condition) =>
+        repo.deleteItemFromCollection(key, collection, 1, field as never, condition as never),
+      after: { names: ["a"] }
+    }
+  ];
+
+  for (const { name, field, holds, write, after } of writes) {
+    if (options.skip?.includes(name)) continue;
+    const key = await seed();
+    const other = typeof holds === "number" ? holds + 1 : `${holds}-other`;
+    await assert.rejects(() => write(key, field, other, 0), `${name} should refuse a condition that does not hold`);
+    await assert.rejects(() => write(key, field, undefined, 0), `${name} should refuse when the field is not absent`);
+    assert.deepStrictEqual(await read(key), start, `a refused ${name} should leave the object as it was`);
+    await write(key, field, holds, 0);
+    if (after) {
+      assert.deepStrictEqual(await read(key), { ...start, ...after }, `${name} should apply when its condition holds`);
+      await assert.rejects(() => write(key, field, holds, 1), `${name} should refuse the former value`);
+    } else {
+      assert.strictEqual(await repo.exists(key), false, `${name} should apply when its condition holds`);
+    }
+
+    const contended = await seed();
+    const outcomes = await Promise.allSettled(
+      Array.from({ length: concurrency }, (_, n) => write(contended, field, holds, n))
+    );
+    assert.strictEqual(
+      outcomes.filter(({ status }) => status === "fulfilled").length,
+      1,
+      `one ${name} should be applied among the ones started together with the same condition`
+    );
+
+    const missing = await seed();
+    await repo.delete(missing);
+    // `update` reads the object to write in this check
+    if (name !== "update") {
+      await assert.rejects(() => write(missing, field, holds, 0), `${name} should refuse a missing object`);
+    }
+    assert.strictEqual(await repo.exists(missing), false, `${name} should not create a missing object`);
+  }
+
+  if (!options.skip?.includes("absent")) {
+    const key = await seed();
+    await repo.removeAttribute(key, removable);
+    await assert.rejects(
+      () => repo.patch(key, { [attribute]: "no" }, removable, "here" as never),
+      "an absent attribute should not match a value"
+    );
+    await repo.patch(key, { [attribute]: "absent" }, removable, undefined);
+    assert.strictEqual(
+      (await read(key)).attribute,
+      "absent",
+      "an undefined condition should match an absent attribute"
+    );
+  }
+  if (!options.skip?.includes("upsertItemToCollection")) {
+    const key = await seed();
+    const upsert = (at: number | undefined, condition: any) =>
+      repo.upsertItemToCollection(key, collection, { name: "c" } as never, at, "name" as never, condition as never);
+    await assert.rejects(() => upsert(undefined, "a"), "an append should refuse the condition of an item");
+    await assert.rejects(() => upsert(5, "a"), "the condition of a missing item should not hold");
+    assert.deepStrictEqual((await read(key)).names, ["a", "b"]);
+    await repo.upsertItemToCollection(key, collection, { name: "c" } as never);
+    assert.deepStrictEqual((await read(key)).names, ["a", "b", "c"], "an append without condition should be applied");
+  }
+}
+
+/**
+ * Check a store confines every operation of a model to the records of this model
+ *
+ * Both models must share the same storage and none extend the other. An operation of `other` on a record of `owner`
+ * behaves as if it did not exist, `create` excepted: it is refused and never overwrites. The stored type is written
+ * by the store only: a `__type` found in the data changes nothing.
+ *
+ * @param owner - the repository of the model owning the records
+ * @param other - the repository of the other model
+ * @param options - the attributes to write
+ */
+export async function checkModelIsolation(
+  owner: Repository<any>,
+  other: Repository<any>,
+  options: WriteCheckOptions = {}
+): Promise<void> {
+  const attribute: any = options.attribute ?? "note";
+  const removable: any = options.removable ?? "extra";
+  const counter: any = options.counter ?? "counter";
+  const collection: any = options.collection ?? "items";
+  const fields = (note: string) => ({
+    [attribute]: note,
+    [removable]: "here",
+    [counter]: 1,
+    [collection]: [{ name: "a" }]
+  });
+  let index = 0;
+  const seed = async (repo: Repository<any>, note: string, extra: any = {}) =>
+    repo.getPrimaryKey(await repo.create({ ...options.data?.(index++), ...fields(note), ...extra }));
+  const foreignType = (other.getRootModel() as any).Metadata.Identifier;
+  /**
+   * Primary key fields of a record
+   * @param target - the key of the record
+   * @returns the fields
+   */
+  const keyFields = (target: any): any => (other as any).getPrimaryKey(target, true);
+
+  const keys = [await seed(owner, "one"), await seed(owner, "two"), await seed(owner, "three")];
+  const key = keys[0];
+  const mine = await seed(other, "mine");
+  const snapshot = async () => JSON.stringify(await owner.get(key));
+  const before = await snapshot();
+
+  // Same answer as for a key nothing is stored under
+  const gone = await seed(other, "gone");
+  await other.delete(gone);
+  const operations: Record<string, (target: any) => Promise<unknown>> = {
+    get: target => other.get(target),
+    update: async target => other.update(Object.assign((await other.get(mine)) as any, keyFields(target)) as any),
+    patch: target => other.patch(target, { [attribute]: "changed" }),
+    "conditional patch": target => other.patch(target, { [attribute]: "changed" }, attribute, "one" as never),
+    setAttribute: target => other.setAttribute(target, attribute, "changed" as never),
+    "conditional delete": target => other.delete(target, attribute, "one" as never),
+    incrementAttributes: target => other.incrementAttributes(target, [counter]),
+    removeAttribute: target => other.removeAttribute(target, removable),
+    upsertItemToCollection: target => other.upsertItemToCollection(target, collection, { name: "b" } as never),
+    "conditional upsertItemToCollection": target =>
+      other.upsertItemToCollection(target, collection, { name: "b" } as never, 0, "name" as never, "a" as never),
+    deleteItemFromCollection: target => other.deleteItemFromCollection(target, collection, 0)
+  };
+  for (const [name, operation] of Object.entries(operations)) {
+    if (options.skip?.includes(name)) continue;
+    const answer = async (target: any) => {
+      const id = other.getPrimaryKey(target).toString();
+      const error: any = await operation(target).catch(err => err);
+      assert.ok(error instanceof Error, `${name} should be refused on a record of another model`);
+      return {
+        name: error.constructor.name,
+        code: (error as any).code,
+        message: String(error.message).split(id).join("<key>")
+      };
+    };
+    assert.deepStrictEqual(await answer(key), await answer(gone), `${name} should answer as for a missing record`);
+    assert.strictEqual(await snapshot(), before, `${name} should leave the record of another model as it was`);
+  }
+  // Undefined where the store cannot replace this attribute
+  assert.ok(
+    !(await other.compareAndSet?.(key, [attribute], "one", "changed")),
+    "compareAndSet should not see a record of another model"
+  );
+  assert.strictEqual(await snapshot(), before, "compareAndSet should leave the record of another model as it was");
+  assert.strictEqual(await other.exists(key), false, "exists should not see a record of another model");
+  const removal = async (target: any) => (await Promise.allSettled([other.delete(target)]))[0].status;
+  assert.strictEqual(await removal(key), await removal(gone), "delete should answer as for a missing record");
+  assert.strictEqual(await snapshot(), before, "delete should leave the record of another model");
+  await assert.rejects(
+    () => other.create({ ...options.data?.(index++), ...fields("taken"), ...keyFields(key) }),
+    "create should not overwrite a record of another model"
+  );
+  assert.strictEqual(await snapshot(), before, "create should leave the record of another model as it was");
+
+  // Queries: the filter applies before the limit
+  const notes = async (repo: Repository<any>, query: string) =>
+    (await repo.query(query)).results.map((item: any) => item[attribute]).sort();
+  assert.deepStrictEqual(await notes(other, ""), ["mine"]);
+  assert.deepStrictEqual(await notes(other, "LIMIT 1"), ["mine"]);
+  assert.deepStrictEqual(await notes(owner, ""), ["one", "three", "two"]);
+  assert.strictEqual((await other.count()).value, 1);
+  // Built as strings: the attribute is not a value to escape
+  if (!options.skip?.includes("updateMany")) {
+    const statement = "UPDATE SET " + attribute + " = 'mine' WHERE " + attribute + " != 'x'";
+    assert.strictEqual(await other.updateMany(statement), 1);
+  }
+  if (!options.skip?.includes("deleteMany")) {
+    const statement = "DELETE WHERE " + attribute + " = 'one'";
+    assert.strictEqual(await other.deleteMany(statement), 0);
+  }
+  assert.strictEqual(await snapshot(), before);
+
+  // The stored type never comes from the data
+  const typed = await seed(owner, "typed", { __type: foreignType });
+  await owner.patch(typed, { [attribute]: "patched", __type: foreignType });
+  await owner.update({
+    ...options.data?.(index++),
+    ...fields("updated"),
+    ...keyFields(typed),
+    __type: foreignType
+  });
+  const loaded: any = await owner.get(typed);
+  loaded.load?.({ __type: foreignType });
+  await owner.update(loaded);
+  await owner.incrementAttributes(typed, [counter]);
+  assert.strictEqual(((await owner.get(typed)) as any)[attribute], "updated");
+  assert.strictEqual(await other.exists(typed), false, "a record should not change its model from its data");
+  assert.deepStrictEqual(await notes(other, ""), ["mine"]);
+}
+
+/**
+ * Check a record of the application never prevents the creation of a framework one under the same key
+ *
+ * Both models must share the same storage and none extend the other: `framework` is given a `StorageNamespace` for the
+ * duration of the check. Without collision its records are under their own key. With one, every operation works on
+ * its record, and the one of the application is left as it was.
+ *
+ * @param application - the repository of a model of the application
+ * @param framework - the repository of the other model, on the same storage
+ * @param options - the attributes to write
+ */
+export async function checkSecondKeys(
+  application: Repository<any>,
+  framework: Repository<any>,
+  options: WriteCheckOptions = {}
+): Promise<void> {
+  const attribute: any = options.attribute ?? "note";
+  const counter: any = options.counter ?? "counter";
+  const backend = (framework as any).repository ?? framework;
+  const model: any = framework.getRootModel();
+  model.StorageNamespace = "Check";
+  try {
+    const records = new EventRepository<any>(model, backend.pks, backend);
+    const data = (note: string) => ({ ...options.data?.(1000), [attribute]: note, [counter]: 1 });
+    const note = async (repo: Repository<any>, at: any) => ((await repo.get(at)) as any)[attribute];
+
+    // Free key: the record is where an earlier version reads it
+    const key = records.getPrimaryKey(await records.create(data("free")));
+    assert.strictEqual(await note(backend, key), "free");
+    await assert.rejects(() => records.create(data("again")), /already exists/i);
+    await records.delete(key);
+
+    // Taken key
+    await application.create(data("application"));
+    assert.strictEqual(await records.exists(key), false);
+    await assert.rejects(() => records.get(key), /Not found/);
+    await records.create(data("framework"));
+    assert.strictEqual(await records.exists(key), true);
+    await assert.rejects(() => records.create(data("again")), /already exists/i);
+    await records.patch(key, { [attribute]: "patched" });
+    await assert.rejects(() => records.patch(key, { [attribute]: "no" }, attribute, "framework" as never));
+    await records.patch(key, { [attribute]: "conditional" }, attribute, "patched" as never);
+    await records.incrementAttributes(key, [counter]);
+    const read: any = await records.get(key);
+    assert.deepStrictEqual([read[attribute], Number(read[counter])], ["conditional", 2]);
+    assert.strictEqual(records.getPrimaryKey(read).toString(), key.toString(), "the record holds its own key");
+    await records.update(Object.assign(read, { [attribute]: "updated" }));
+    const { results } = await records.query(`${attribute} = 'updated'`);
+    assert.deepStrictEqual(
+      results.map(item => records.getPrimaryKey(item).toString()),
+      [key.toString()]
+    );
+    assert.strictEqual(await note(application, key), "application");
+
+    assert.ok(!(await records.compareAndSet(key, [attribute], "application", "changed")));
+    if (await records.compareAndSet(key, [attribute], "updated", "replaced")) {
+      assert.strictEqual(await note(records, key), "replaced");
+      assert.strictEqual(await records.compareAndSet(key, [attribute], "replaced", "updated"), true);
+    }
+
+    await assert.rejects(() => records.delete(key, attribute, "framework" as never));
+    await records.delete(key, attribute, "updated" as never);
+    assert.strictEqual(await records.exists(key), false);
+    assert.strictEqual(await note(application, key), "application");
+
+    // The key is freed: still one record, then none
+    await records.create(data("updated"));
+    await application.delete(key);
+    assert.strictEqual(await note(records, key), "updated");
+    await assert.rejects(() => records.create(data("again")), /already exists/i);
+    await backend.create(data("earlier version"));
+    await records.delete(key);
+    assert.strictEqual(await records.exists(key), false);
+
+    // A row under the second key which is not a record of the model: neither read, nor in the way of a creation
+    const second = backend.secondKeyView();
+    const fieldsOf = { ...(records as any).getPrimaryKey(key, true) };
+    const occupant = Object.assign(new (application.getRootModel() as any)(), data("occupant"), fieldsOf);
+    const view = (application as any).repository ?? application;
+    const occupantView = Object.assign(Object.create(view), { getPrimaryKey: second.getPrimaryKey });
+    const warnings: string[] = [];
+    records.configureMonitoring({ warn: message => warnings.push(message) });
+    await application.create(data("application"));
+    await occupantView.create(occupant);
+    assert.strictEqual(await records.exists(key), false);
+    await assert.rejects(() => records.get(key), /Not found/);
+    await records.create(data("framework"));
+    assert.strictEqual(warnings.length, 1, "the replaced row is reported");
+    assert.strictEqual(await note(records, key), "framework");
+    assert.strictEqual(await note(application, key), "application");
+    await records.delete(key);
+    await application.delete(key);
+    // Written meanwhile by the framework: not the row found, so left alone
+    await second.create(data("kept"));
+    await second.discardRow(key, (application.getRootModel() as any).Metadata.Identifier);
+    await second.discardRow(key, null);
+    assert.strictEqual(await second.exists(key), true, "only the row found is removed");
+    await second.delete(key);
+    assert.strictEqual(await second.storedTypeAt(key), undefined);
+
+    // The second key of a long key is accepted by every backend, and the record holds its own key
+    const long = "k".repeat(250);
+    const longData = (text: string) => ({ ...data(text), [backend.pks[0]]: long });
+    assert.ok(Buffer.byteLength(second.getPrimaryKey(long).toString()) <= 255);
+    await application.create(longData("application"));
+    await records.create(longData("framework"));
+    await records.patch(long, { [attribute]: "patched" });
+    const stored: any = await records.get(long);
+    assert.deepStrictEqual([String(records.getPrimaryKey(stored)), stored[attribute]], [long, "patched"]);
+    await records.update(Object.assign(stored, { [attribute]: "updated" }));
+    assert.strictEqual(String(records.getPrimaryKey(await records.get(long))), long);
+    assert.strictEqual(await note(application, long), "application");
+    await records.delete(long);
+    await application.delete(long);
+    assert.strictEqual(await records.exists(long), false);
+
+    // Nobody takes a second key
+    const fields: string[] = backend.pks;
+    const taken = Object.fromEntries(fields.map(field => [field, `${SECOND_KEY_PREFIX}Check$${key}`]));
+    const reserved = new EventRepository<any>(application.getRootModel(), fields, application as any);
+    await assert.rejects(() => reserved.create({ ...data("reserved"), ...taken }), /Reserved primary key/);
+  } finally {
+    delete model.StorageNamespace;
+  }
+}
+
+/**
+ * Check a write never gives a type to a row whose type is not known, and a row of a type the application does not know
+ * is reported by the operations by key instead of being answered as a missing one
+ *
+ * The model is the only one of the application for the duration of the check.
+ *
+ * @param store - the repository of the model
+ * @param raw - access to the stored rows, by storage key
+ * @param raw.seed - write a row as an earlier version did: its fields, and its `__type` when it has one
+ * @param raw.type - the stored `__type`, undefined when absent
+ * @param options - the attributes to write
+ */
+export async function checkStoredTypes(
+  store: Repository<any>,
+  raw: { seed: (key: string, data: any) => Promise<unknown>; type: (key: string) => Promise<unknown> },
+  options: WriteCheckOptions = {}
+): Promise<void> {
+  const model: any = store.getRootModel();
+  const backend = (store as any).repository ?? store;
+  const repository = new EventRepository<any>(model, backend.pks, backend);
+  const previous = useTypeResolver();
+  setTypeResolver(new ModelTypeResolver([model]));
+  try {
+    await storedTypeChecks(repository, raw, options);
+  } finally {
+    setTypeResolver(previous);
+  }
+}
+
+/**
+ * The checks of {@link checkStoredTypes}
+ * @param repository - the repository of the model
+ * @param raw - access to the stored rows
+ * @param options - the attributes to write
+ */
+async function storedTypeChecks(
+  repository: EventRepository<any>,
+  raw: Parameters<typeof checkStoredTypes>[1],
+  options: WriteCheckOptions
+): Promise<void> {
+  const attribute: any = options.attribute ?? "note";
+  const removable: any = options.removable ?? "extra";
+  const counter: any = options.counter ?? "counter";
+  const collection: any = options.collection ?? "items";
+  const model: any = repository.getRootModel();
+  let index = 2000;
+  const seed = async (type?: string) => {
+    const data = {
+      ...options.data?.(index++),
+      [attribute]: "stored",
+      [removable]: "here",
+      [counter]: 1,
+      [collection]: [{ name: "a" }]
+    };
+    const item = Object.assign(new model(), data);
+    const key = repository.getPrimaryKey(item);
+    const row = { ...JSON.parse(JSON.stringify(item)), ...(type === undefined ? {} : { __type: type }) };
+    await raw.seed(key.toString(), row);
+    return key;
+  };
+  const operations: Record<string, (target: any) => Promise<unknown>> = {
+    patch: target => repository.patch(target, { [attribute]: "changed" }),
+    "conditional patch": target => repository.patch(target, { [attribute]: "changed" }, attribute, "stored" as never),
+    update: async target =>
+      repository.update({
+        ...JSON.parse(JSON.stringify(Object.assign(new model(), { [attribute]: "changed" }))),
+        ...(repository as any).getPrimaryKey(target, true)
+      }),
+    "update of an instance": async target =>
+      repository.update(
+        Object.assign(new model(), { [attribute]: "changed" }, (repository as any).getPrimaryKey(target, true))
+      ),
+    compareAndSet: async target => {
+      const set = await repository.compareAndSet(target, [attribute], "stored", "changed");
+      // A store without this operation reads nothing
+      if (set === undefined) await repository.exists(target);
+      else assert.strictEqual(set, true);
+    },
+    incrementAttributes: target => repository.incrementAttributes(target, [counter]),
+    removeAttribute: target => repository.removeAttribute(target, removable),
+    upsertItemToCollection: target => repository.upsertItemToCollection(target, collection, { name: "b" } as never),
+    deleteItemFromCollection: target => repository.deleteItemFromCollection(target, collection, 0)
+  };
+  for (const [name, operation] of Object.entries(operations)) {
+    if (options.skip?.includes(name)) continue;
+    for (const type of [undefined, "CoreModel"]) {
+      const key = await seed(type);
+      await operation(key);
+      assert.strictEqual(await raw.type(key.toString()), type, `${name} should keep the type of a row: ${type}`);
+      await repository.delete(key);
+    }
+  }
+
+  const removed = "Gone/Removed";
+  const key = await seed(removed);
+  const refused = (error: any) => {
+    assert.strictEqual(error?.code, "UNKNOWN_STORED_TYPE", String(error));
+    assert.ok(error.message.includes(`@WebdaAlias("${removed}")`), error.message);
+    return true;
+  };
+  const instance = () =>
+    Object.assign(new model(), { [attribute]: "new" }, (repository as any).getPrimaryKey(key, true));
+  Object.assign(operations, {
+    get: (target: any) => repository.get(target),
+    exists: (target: any) => repository.exists(target),
+    delete: (target: any) => repository.delete(target),
+    "conditional delete": (target: any) => repository.delete(target, attribute, "stored" as never),
+    create: () => repository.create(instance()),
+    upsert: () => repository.upsert(instance())
+  });
+  for (const [name, operation] of Object.entries(operations)) {
+    if (options.skip?.includes(name)) continue;
+    await assert.rejects(() => operation(key), refused, `${name} should name the unknown type`);
+  }
+  assert.strictEqual(await raw.type(key.toString()), removed, "the row of an unknown type should be left as it was");
+}
+
+/**
  * Object with a composite key, for {@link checkFormerKeys}: a plain class, so it is not one of the models of the package
  */
 export class JoinedKeyRecord {
@@ -673,6 +1276,210 @@ export class JoinedKeyRecord {
    */
   load(data: Partial<JoinedKeyRecord>): this {
     return Object.assign(this, data);
+  }
+}
+
+/** Model with a composite key, for {@link checkSharedFormerKeys} */
+export class OwnJoinedKeyRecord extends JoinedKeyRecord {
+  /** Metadata of the model */
+  static Metadata = { Identifier: "Test/OwnJoinedKeyRecord", Subclasses: [] as any[] };
+}
+
+/** Model sharing the storage of {@link OwnJoinedKeyRecord} without extending it */
+export class OtherJoinedKeyRecord extends JoinedKeyRecord {
+  /** Metadata of the model */
+  static Metadata = { Identifier: "Test/OtherJoinedKeyRecord", Subclasses: [] as any[] };
+}
+
+/**
+ * Check that a composite key whose former entry holds the record of another model uses its canonical entry, that every
+ * operation finds the record there, and that the one of the other model is left as it is
+ *
+ * @param build - builds the repository of a model with the primary key `["first", "second"]`, on one empty storage
+ */
+export async function checkSharedFormerKeys(build: (model: any) => Repository<any>): Promise<void> {
+  for (const model of [OwnJoinedKeyRecord, OtherJoinedKeyRecord]) {
+    registerSerializer(model.Metadata.Identifier, new ObjectSerializer(model as any), true);
+  }
+  const own: any = build(OwnJoinedKeyRecord);
+  const other: any = build(OtherJoinedKeyRecord);
+  await checkCreationRaces(own, build(OwnJoinedKeyRecord), other);
+  const key: any = { first: "a_b", second: "c" };
+  const former: any = { first: "a", second: "b_c" };
+  const canonical: any = { first: "a%5Fb", second: "c" };
+  const plain = async (repo: any, at: any) => JSON.parse(JSON.stringify(await repo.get(at)));
+  const values = { count: 1, label: "stored", tags: ["x", "y"] };
+  const kept = { ...former, ...values };
+  await other.create(new OtherJoinedKeyRecord(kept));
+  assert.deepStrictEqual(await own.rowOf(key), { type: OtherJoinedKeyRecord.Metadata.Identifier, own: false });
+
+  // Not found, and nothing written over
+  assert.strictEqual(await own.exists(key), false);
+  await assert.rejects(() => own.get(key), /not found/i);
+  await assert.rejects(() => own.patch(key, { count: 9 }));
+  await assert.rejects(() => own.update(new OwnJoinedKeyRecord({ ...key, count: 9 })));
+  assert.ok(!(await own.compareAndSet(key, ["label"], "stored", "changed")));
+  assert.deepStrictEqual(await plain(other, former), kept);
+
+  await own.create(new OwnJoinedKeyRecord({ ...key, ...values }));
+  assert.deepStrictEqual(await own.rowOf(key), { type: OwnJoinedKeyRecord.Metadata.Identifier, own: true });
+  assert.strictEqual(await own.exists(key), true);
+  await assert.rejects(() => own.create(new OwnJoinedKeyRecord(key)), /already exists/i);
+  await own.patch(key, { count: 2 });
+  await own.patch(key, { count: 3 }, "count", 2);
+  await own.incrementAttributes(key, ["count"]);
+  await own.upsertItemToCollection(key, "tags", "z");
+  await own.deleteItemFromCollection(key, "tags", 0);
+  assert.deepStrictEqual(await plain(own, key), { ...key, count: 4, label: "stored", tags: ["y", "z"] });
+  assert.ok(!(await own.compareAndSet(key, ["label"], "other", "changed")));
+  const swapped = await own.compareAndSet(key, ["label"], "stored", "changed");
+  assert.strictEqual((await own.get(key)).label === "changed", swapped === true);
+  await own.removeAttribute(key, "label");
+  assert.ok(!(await own.get(key)).label);
+  await own.update(new OwnJoinedKeyRecord({ ...key, count: 5 }));
+  assert.strictEqual((await own.get(key)).count, 5);
+  await assert.rejects(() => own.delete(key, "count", 1));
+  await own.delete(key, "count", 5);
+  assert.strictEqual(await own.exists(key), false);
+  assert.deepStrictEqual(await plain(other, former), kept);
+
+  // Both entries taken: a framework model uses its second key, the other ones refuse the creation
+  await other.create(new OtherJoinedKeyRecord({ ...canonical, ...values }));
+  assert.strictEqual(await own.exists(key), false);
+  await assert.rejects(() => own.create(new OwnJoinedKeyRecord(key)), /already exists/i);
+  assert.ok(!(await own.compareAndSet(key, ["label"], "stored", "changed")));
+  (OwnJoinedKeyRecord as any).StorageNamespace = "Check";
+  try {
+    const records: any = new EventRepository<any>(
+      OwnJoinedKeyRecord as any,
+      ["first", "second"],
+      own.repository ?? own
+    );
+    await records.create(new OwnJoinedKeyRecord({ ...key, ...values }));
+    assert.strictEqual(await records.exists(key), true);
+    await records.patch(key, { count: 7 });
+    assert.deepStrictEqual(await plain(records, key), { ...key, ...values, count: 7 });
+    assert.ok((await records.compareAndSet(key, ["label"], "stored", "changed")) !== false);
+    await assert.rejects(() => records.create(new OwnJoinedKeyRecord(key)), /already exists/i);
+    await records.delete(key);
+    assert.strictEqual(await records.exists(key), false);
+  } finally {
+    delete (OwnJoinedKeyRecord as any).StorageNamespace;
+  }
+  for (const at of [former, canonical]) {
+    assert.deepStrictEqual(await plain(other, at), { ...at, ...values });
+    await other.delete(at);
+  }
+}
+
+/**
+ * Check that a record is stored once when it is created by two callers whose reads and writes interleave
+ *
+ * The second creation takes place at a given moment of the first one. A store that looks up and writes in one step has
+ * no such moment: the second creation then follows the first one.
+ * @param own - the repository of the first caller
+ * @param same - the repository of the second caller, for the same model
+ * @param other - the repository of a model sharing the storage
+ */
+async function checkCreationRaces(own: any, same: any, other: any): Promise<void> {
+  const key: any = { first: "a_b", second: "c" };
+  const holder = new OtherJoinedKeyRecord({ first: "a", second: "b_c" });
+  const create = (repo: any, count: number) => repo.create(new OwnJoinedKeyRecord({ ...key, count }));
+  const free = () => other.delete({ first: "a", second: "b_c" });
+  const backend = own.repository ?? own;
+  /**
+   * Run a creation, and a change after the first call of a method
+   * @param method - the method of the store
+   * @param change - the change
+   * @returns the outcome of the creation
+   */
+  const race = async (method: string, change: () => Promise<any>) => {
+    const original = backend[method];
+    let pending = true;
+    const once = async () => {
+      if (pending) {
+        pending = false;
+        await change();
+      }
+    };
+    backend[method] = async (...args: any[]) => {
+      try {
+        return await original.apply(backend, args);
+      } finally {
+        await once();
+      }
+    };
+    const results: PromiseSettledResult<any>[] = [];
+    try {
+      results.push(...(await Promise.allSettled([create(own, 1)])));
+    } finally {
+      delete backend[method];
+    }
+    await once();
+    return results[0];
+  };
+  let second: PromiseSettledResult<any>;
+  const settle = async () => ([second] = await Promise.allSettled([create(same, 2)]));
+  const moments: Record<string, { before?: () => Promise<any>; method: string; change: () => Promise<any> }> = {
+    "between the read of an entry and the one of its type": { method: "readEntry", change: settle },
+    "once the other record is gone": {
+      before: () => other.create(holder),
+      method: "locate",
+      change: async () => {
+        await free();
+        await settle();
+      }
+    },
+    "while the other record comes and goes": {
+      method: "locate",
+      change: async () => {
+        await other.create(holder);
+        await settle();
+        await free();
+      }
+    }
+  };
+  for (const [name, { before, method, change }] of Object.entries(moments)) {
+    await before?.();
+    const first = await race(method, change);
+    const created = [first, second!].filter(({ status }) => status === "fulfilled");
+    assert.strictEqual(created.length, 1, `one creation should succeed ${name}`);
+    const [refused] = [first, second!].filter(({ status }) => status === "rejected") as PromiseRejectedResult[];
+    assert.match(String(refused.reason), /already exists/i, name);
+    assert.strictEqual((await own.get(key)).count, created[0] === first ? 1 : 2, name);
+    await own.delete(key);
+    assert.strictEqual(await own.exists(key), false, `the record should be stored once ${name}`);
+  }
+}
+
+/**
+ * Check that a record is stored once when several clients create it at the same time
+ *
+ * @param repositories - repositories of one model with the primary key `["first", "second"]`, on one storage, each with
+ *   its own connection when the store has several
+ * @param count - the number of keys
+ */
+export async function checkConcurrentCreations(repositories: Repository<any>[], count: number = 200): Promise<void> {
+  const [reader]: any[] = repositories;
+  for (let i = 0; i < count; i++) {
+    const key = { first: "race_d", second: `k${i}` };
+    const model: any = reader.getRootModel();
+    // Shifted by up to 3ms, or 120 microtasks for a database in the process: clients in step all read before one writes
+    const create = async (repo: Repository<any>, client: number) => {
+      const shift = (i * client) % 30;
+      if (i % 2) {
+        for (let step = 0; step < shift * 4; step++) await undefined;
+      } else {
+        const start = performance.now() + shift / 10;
+        while (performance.now() < start) await new Promise(resolve => setImmediate(resolve));
+      }
+      return repo.create(new model({ ...key, count: i }));
+    };
+    const results = await Promise.allSettled(repositories.map(create));
+    assert.strictEqual(results.filter(({ status }) => status === "fulfilled").length, 1, "one creation should succeed");
+    assert.strictEqual((await reader.get(key)).count, i);
+    await reader.delete(key);
+    assert.strictEqual(await reader.exists(key), false, "a deleted record should not exist any more");
   }
 }
 

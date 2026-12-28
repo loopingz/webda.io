@@ -24,6 +24,14 @@ We have currently Memory, File, DynamoDB, MongoDB, PostgreSQL, SQLite, Firestore
 
 Application code listens to the typed [Repository events](./Repositories.md#events) (`Created`, `Updated`, `Patched`, `Deleted`, `PartialUpdated`...) with `useRepository(Model).on(...)`. The aggregate `Store.*` events are internal.
 
+## Models sharing a store
+
+Several models can share a store, and even a table: each repository only reaches the records of its model and of its
+subclasses. The key itself is shared: an object cannot be created under a key another model uses. The framework models
+(registry, idents, sessions, tokens) are not blocked by an application record holding their key: their record is then
+written under a second key, starting with `$Webda.`, which no model can create. It holds the key of the record, or its
+SHA-256 when the second key would be longer than 255 bytes.
+
 ## DynamoDB configuration
 
 The DynamoDB stores requires at least a table, the credentials default to the AWS environment

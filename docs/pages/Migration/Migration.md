@@ -153,6 +153,45 @@ Where a missing object is an expected case (create on first use, optional parent
 `null` instead of throwing. Where the object must exist, drop the check: the `404` is already the answer. See
 [Missing keys](../Concepts/Stores/Repositories.md#missing-keys).
 
+## Records of another model
+
+Every operation of a repository is confined to the records of its model and of its subclasses. When several models
+share a table, a collection or a memory store, `Task.ref(key)` on the key of an `Invoice` answers as for a missing
+object: Webda 3 loaded it as a `Task`. `create` still fails with `Already exists`, since the key is taken. Use a common
+parent model to reach both.
+
+- The `__type` of a record comes from its class. A `__type` in the data given to `create`, `update` or `patch` is
+  dropped.
+- A record that tells no model (no type, or the Webda 3 `CoreModel`) stays reachable by its key from every model of its
+  table. Queries list it for the first model of the store only. No write gives it a type.
+- `webda migrate` no longer gives the first model of the store to these records when several models share the table. It
+  reports them, and `--untyped-model <model>` with `--confirm-untyped` types the ones it recognizes, see
+  [Stores](./Stores-v3-to-v4.md#rows-whose-model-is-not-known).
+- An operation on the key of a record whose stored type no model resolves, such as the one of a removed class, fails with
+  an `UnknownStoredTypeError` (code `UNKNOWN_STORED_TYPE`, status 500): `get`, `exists` and `create` included. Declare the
+  `@WebdaAlias` it names on the model that replaces the class. The HTTP answer does not hold this code, and the generated
+  operations answer a `404`: the type is in the log.
+- To tell these cases apart, an operation that finds nothing reads the type stored under the key: one more read, two for
+  a framework model, whose second key is read too.
+- `removeAttribute`, `incrementAttributes`, `compareAndSet` and the writes of a collection refuse the `__type` attribute.
+- A creation of a framework record looks at its other key once written, and so does the one of a composite key with two
+  forms: the same record created twice at the same time is stored once, the other creation fails with `Already exists`.
+- A subclass does not reach the records typed as its parent. The exception is a model used in place of a framework
+  one: the model named by a parameter such as `identModel` or `userModel`, or `MyApp/User` extending `Webda/User`. It
+  reaches the records of the model it replaces, so existing accounts keep working. For your own models, list the
+  subclass first in the `models` of its store.
+- `incrementAttributes` and `incrementAttribute` check their condition in every store, and fail with an
+  `UpdateConditionFailError` when it does not hold; the SQL and Firestore stores ignored it.
+- An `undefined` or `null` expected value means that the attribute is absent, in every write. A condition on a
+  collection item needs the index of an existing item: an append with a condition is refused.
+- `FireStore` keeps an item appended twice twice, as the other stores do.
+
+The records of the framework models (registry, idents, sessions, tokens) keep their keys. When an application record
+already has the key of a framework record, the framework record is written under a second key, starting with `$Webda.`
+and naming its model. No model can create a key with this prefix. A record of another model found under a second key,
+created before the prefix was reserved, is replaced, and the store logs a warning. An earlier Webda 4 version does not
+find by key the records written under a second key; every other record is where it expects it, so going back to it needs no migration.
+
 ## Primary keys the stores refuse
 
 A repository now refuses to create an object under a primary key that is empty, a number that is not finite, longer
@@ -681,8 +720,8 @@ it) now escapes, inside each field, the characters of the separator and `%`: `("
 - The other records need no migration either. The document stores look for a record under both forms, and take the one
   whose own key fields are the ones asked for. A record stored under its former form is read, updated and deleted
   there, and a new record is created there too, so instances of both versions can run on the same store. When the former
-  form already belongs to another key, the escaped form is used: instances of the previous version do not see that
-  record. Such a key costs one or two more reads per operation (consistent ones on DynamoDB), and its writes hold the
+  form already belongs to another key, or to a record of another model sharing the table, the escaped form is used:
+  instances of the previous version do not see that record. Such a key costs one or two more reads per operation (consistent ones on DynamoDB), and its writes hold the
   key fields in their condition: a record of another key written meanwhile under the same former form is never changed,
   deleted or returned. A write that finds another record looks its own up once more, then fails as for a missing or changed one.
 - A store of your own that extends `MemoryRepository` or `AbstractRepository` gets this through `readAt()`,

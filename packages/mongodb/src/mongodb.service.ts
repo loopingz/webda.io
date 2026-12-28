@@ -1,5 +1,6 @@
 import {
   Command,
+  RawRowNotFound,
   EventRepository,
   InstanceCache,
   MemoryRepository,
@@ -304,24 +305,6 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
   }
 
   /**
-   * The type an object written by the application declares: the `__type` its document was read with
-   * (non-enumerable, set by {@link fromDocument}), else the identifier of its class. Plain data declares none.
-   * @param item - the object
-   * @returns the model identifier, undefined for plain data
-   */
-  protected declaredType(item: any): string | undefined {
-    if (!item || typeof item !== "object") {
-      return undefined;
-    }
-    const own = Object.getOwnPropertyDescriptor(item, "__type");
-    if (own && !own.enumerable && typeof own.value === "string") {
-      return own.value;
-    }
-    const clazz = Object.getPrototypeOf(item)?.constructor;
-    return clazz && clazz !== Object ? clazz.Metadata?.Identifier : undefined;
-  }
-
-  /**
    * Convert a stored document into a model instance
    * @param doc - the MongoDB document
    * @returns the model instance
@@ -349,10 +332,16 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
 
   /**
    * Aggregation expression of the `__type` a written document keeps: its stored type, rewritten to the current
-   * identifier when it is a legacy form of this model family (see `legacyTypeRewrites`)
+   * identifier when it is a legacy form of this model family (see `legacyTypeRewrites`), or the type of the object
+   * written. A type which tells no model is kept.
+   * @param declared - the type of the object written, undefined for plain data
    * @returns the expression, `"$__type"` when nothing is rewritten
    */
-  protected keptTypeExpression(): any {
+  protected keptTypeExpression(declared?: string): any {
+    if (declared) {
+      const stored = { $toLower: { $ifNull: ["$__type", ""] } };
+      return { $cond: [{ $in: [stored, this.undeterminedTypes()] }, "$__type", { $literal: declared }] };
+    }
     const rewrites = Object.entries(this.legacyTypeRewrites());
     if (!rewrites.length) {
       return "$__type";
@@ -369,17 +358,24 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
   }
 
   /**
-   * Return the filter of the document of a key, never the one of another key stored under the same former string form
+   * Return the filter of the document of a key when it belongs to this model (neither the one of another model sharing
+   * the collection, nor the one of another key stored under the same former string form), with its write condition
    * @param located - the key given by `writeAt()`
    * @param conditionField - field to check
    * @param condition - expected value
    * @returns the filter
    */
   protected getFilter(located: any, conditionField?: any, condition?: any): any {
+    const classFilter = this.getClassFilter(true);
     const filter: any = { _id: this.getPrimaryKey(located).toString() };
-    const keyFields = Object.entries(this.storedKeyFields(located));
-    if (keyFields.length) {
-      filter.$and = keyFields.map(([field, value]) => ({ [field]: { $eq: value } }));
+    const conditions = Object.entries(this.storedKeyFields(located)).map(([field, value]) => ({
+      [field]: { $eq: value }
+    }));
+    if (classFilter) {
+      conditions.unshift(classFilter);
+    }
+    if (conditions.length) {
+      filter.$and = conditions;
     }
     if (conditionField) {
       const field = String(conditionField);
@@ -391,11 +387,48 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     return filter;
   }
 
+  /**
+   * Return the filter of a collection write: the document of the key, with the condition on the item (see
+   * `matchesItemCondition`)
+   * @param located - the key given by `writeAt()`
+   * @param prop - the validated collection
+   * @param index - the validated index of the item, undefined to append
+   * @param field - the field of the item to check, undefined to compare the item itself
+   * @param expected - the expected value, `undefined` or `null` for an absent field
+   * @returns the filter
+   * @throws UpdateConditionFailError for the condition of an append: there is no item to check
+   */
+  protected getItemFilter(located: any, prop: string, index: number | undefined, field: any, expected: any): any {
+    const filter = this.getFilter(located);
+    if (!this.hasItemCondition(field, expected)) {
+      return filter;
+    }
+    if (index === undefined) {
+      throw new UpdateConditionFailError(filter._id, String(field), expected);
+    }
+    // An expression reads this very item: the path `items.0.name` also matches a field named "0" of every item
+    const items = { $cond: [{ $isArray: `$${prop}` }, `$${prop}`, []] };
+    const value = {
+      $let: {
+        vars: { item: { $arrayElemAt: [items, Number(index)] } },
+        in: field === undefined || field === null ? "$$item" : `$$item.${String(field)}`
+      }
+    };
+    filter[`${prop}.${index}`] = { $exists: true };
+    filter.$expr = {
+      $eq: [
+        { $ifNull: [value, null] },
+        { $literal: expected instanceof Date ? expected.toISOString() : (expected ?? null) }
+      ]
+    };
+    return filter;
+  }
+
   /** @override */
   async get(primaryKey: any): Promise<any> {
     return this.readAt(primaryKey, async located => {
       const key = this.getPrimaryKey(located).toString();
-      const doc = await (await this.getCollection()).findOne({ _id: <any>key });
+      const doc = await (await this.getCollection()).findOne(this.getFilter(located));
       if (doc === null) {
         throw new ModelNotFoundError(key);
       }
@@ -429,22 +462,13 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     await this.writeAt(data, async located => {
       const key = this.getPrimaryKey(located).toString();
       const collection = await this.getCollection();
-      const filter = this.getFilter(located, conditionField, condition);
-      let res;
-      if (this.declaredType(data)) {
-        res = await collection.replaceOne(filter, this.toDocument(data, key));
-      } else {
-        // Plain data (ModelRef.update) keeps the stored type, in one atomic write: a write through a parent
-        // repository never re-types a subclass document, a legacy type is rewritten to its current identifier.
-        // `$literal` keeps `$`-prefixed values as data.
-        res = await collection.updateOne(filter, [
-          {
-            $replaceWith: {
-              $mergeObjects: [{ $literal: this.toDocument(data, key, null) }, { __type: this.keptTypeExpression() }]
-            }
-          }
-        ]);
-      }
+      const { __type, ...document } = this.toDocument(data, key, null);
+      // In one atomic write, the type depends on the stored one. Plain data (ModelRef.update) keeps it: a write through a
+      // parent repository never re-types a subclass document, a legacy type is rewritten to its current identifier.
+      // `$literal` keeps `$`-prefixed values as data.
+      const res = await collection.updateOne(this.getFilter(located, conditionField, condition), [
+        { $replaceWith: { $mergeObjects: [{ $literal: document }, { __type: this.keptTypeExpression(__type) }] } }
+      ]);
       if (res.matchedCount === 0) {
         throw new UpdateConditionFailError(key as any, conditionField as string, condition);
       }
@@ -484,16 +508,31 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
       }
     });
     await deleted.catch(err => {
-      // Deleting a missing document is not an error
+      // Deleting a missing record is not an error
       if (conditionField || !(err instanceof StoreNotFoundError)) throw err;
     });
   }
 
   /** @override */
+  async storedTypeAt(primaryKey: any): Promise<string | null | undefined> {
+    const _id: any = this.getPrimaryKey(primaryKey).toString();
+    const doc = await (await this.getCollection()).findOne({ _id }, { projection: { __type: 1 } });
+    if (doc === null) {
+      return undefined;
+    }
+    return typeof doc.__type === "string" ? doc.__type : null;
+  }
+
+  /** @override */
+  async discardRow(primaryKey: any, type: string | null): Promise<void> {
+    const _id: any = this.getPrimaryKey(primaryKey).toString();
+    await (await this.getCollection()).deleteOne({ _id, __type: type });
+  }
+
+  /** @override */
   async exists(primaryKey: any): Promise<boolean> {
     return this.existsAt(primaryKey, async located => {
-      const key = this.getPrimaryKey(located).toString();
-      return (await (await this.getCollection()).countDocuments({ _id: <any>key }, { limit: 1 })) === 1;
+      return (await (await this.getCollection()).countDocuments(this.getFilter(located), { limit: 1 })) === 1;
     });
   }
 
@@ -542,13 +581,15 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
       // Not a field name of a dotted path
       return undefined;
     }
-    const field = segments.join(".");
-    const res = await (
-      await this.getCollection()
-    ).updateOne(this.getFilter(this.getPrimaryKey(primaryKey).toString(), field, expected), {
-      $set: { [field]: value }
+    return this.setAt(primaryKey, async located => {
+      const field = segments.join(".");
+      const res = await (
+        await this.getCollection()
+      ).updateOne(this.getFilter(located, field, expected), {
+        $set: { [field]: value }
+      });
+      return res.matchedCount === 1;
     });
-    return res.matchedCount === 1;
   }
 
   /** @override */
@@ -596,7 +637,6 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
       if (!/^[A-Za-z0-9_]+$/.test(prop)) {
         throw new Error("Invalid collection property name");
       }
-      const filter = this.getFilter(located);
       const value = JSON.parse(JSON.stringify(item));
       let params: any;
       if (index === undefined) {
@@ -606,13 +646,11 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
           throw new Error("Invalid collection index");
         }
         params = this.withUpdateDate({ $set: { [`${prop}.${index}`]: value } });
-        if (itemWriteCondition !== undefined) {
-          filter[`${prop}.${index}.${String(itemWriteConditionField)}`] = { $eq: itemWriteCondition };
-        }
       }
+      const filter = this.getItemFilter(located, prop, index, itemWriteConditionField, itemWriteCondition);
       const res = await (await this.getCollection()).updateOne(filter, params);
       if (res.matchedCount === 0) {
-        if (itemWriteCondition !== undefined) {
+        if (this.hasItemCondition(itemWriteConditionField, itemWriteCondition)) {
           throw new UpdateConditionFailError(key as any, String(itemWriteConditionField), itemWriteCondition);
         }
         throw new StoreNotFoundError(key as any, this.getCollectionName());
@@ -634,20 +672,25 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
       if (!/^[A-Za-z0-9_]+:\d+$/.test(`${prop}:${index}`)) {
         throw new Error("Invalid collection parameters");
       }
-      const filter = this.getFilter(located);
-      if (itemWriteCondition !== undefined) {
-        filter[`${prop}.${index}.${String(itemWriteConditionField)}`] = { $eq: itemWriteCondition };
-      }
-      const col = await this.getCollection();
-      // MongoDB cannot remove an array element by index: unset it then pull the null
-      const res = await col.updateOne(filter, this.withUpdateDate({ $unset: { [`${prop}.${index}`]: 1 } }));
+      const filter = this.getItemFilter(located, prop, index, itemWriteConditionField, itemWriteCondition);
+      // MongoDB has no operator taking an array element out by index: the array is rebuilt without it in one atomic
+      // pipeline. Two updates would let a concurrent write move the items in between.
+      const items = { $cond: [{ $isArray: `$${prop}` }, `$${prop}`, []] };
+      const $set: Record<string, any> = {
+        [prop]: {
+          $map: {
+            input: { $filter: { input: { $range: [0, { $size: items }] }, cond: { $ne: ["$$this", Number(index)] } } },
+            in: { $arrayElemAt: [items, "$$this"] }
+          }
+        }
+      };
+      const res = await (await this.getCollection()).updateOne(filter, [this.withUpdateDate({ $set })]);
       if (res.matchedCount === 0) {
-        if (itemWriteCondition !== undefined) {
+        if (this.hasItemCondition(itemWriteConditionField, itemWriteCondition)) {
           throw new UpdateConditionFailError(key as any, String(itemWriteConditionField), itemWriteCondition);
         }
         throw new StoreNotFoundError(key as any, this.getCollectionName());
       }
-      await col.updateOne(this.getFilter(located), { $pull: <any>{ [prop]: null } });
     });
   }
 
@@ -657,9 +700,11 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
    *
    * Documents without `__type` (written before stamping) and documents typed as a strict ancestor of the table root
    * belong to the table root and its ancestors; to every model when the table root is not known
+   * @param byKey - whether the document is selected by its key: one whose type tells no model is then reached by any
+   *   model
    * @returns the class filter or undefined if the model has no metadata
    */
-  protected getClassFilter(): any {
+  protected getClassFilter(byKey: boolean = false): any {
     const ids = this.buildClassFilterIdentifiers();
     if (!ids) {
       return undefined;
@@ -669,9 +714,9 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
       __type: { $in: this.typeResolver().exactOnly ? names : matchIgnoreCase(names) }
     });
     const conditions: any[] = [typed([...new Set([...ids, ...this.acceptedTypes()])])];
-    if (this.belongsToModel(undefined)) {
+    if (byKey || this.belongsToModel(undefined)) {
       conditions.push({ __type: null }, { __type: "" });
-      const ancestors = this.tableRootAncestorTypes();
+      const ancestors = [...this.tableRootAncestorTypes(), ...(byKey ? this.undeterminedTypes().filter(Boolean) : [])];
       if (ancestors.length) {
         conditions.push(typed(ancestors));
       }
@@ -987,7 +1032,7 @@ export class MongoStore<K extends MongoParameters = MongoParameters> extends Sto
    * @override
    */
   getRawTables(): RawTable[] {
-    return [{ name: this.parameters.collection, root: this.getTableRoot() }];
+    return [{ name: this.parameters.collection, root: this.getTableRoot(), models: this.getServedModels() }];
   }
 
   /**
@@ -1030,7 +1075,7 @@ export class MongoStore<K extends MongoParameters = MongoParameters> extends Sto
       await this._connect()
     ).updateOne({ _id: <any>key }, [{ $replaceWith: { $mergeObjects: ["$$ROOT", { $literal: patch }] } }]);
     if (res.matchedCount === 0) {
-      throw new Error(`Raw row not found: ${key}`);
+      throw new RawRowNotFound(key);
     }
   }
 
@@ -1070,6 +1115,8 @@ export class MongoStore<K extends MongoParameters = MongoParameters> extends Sto
    * @param dryRun - only count the rows to migrate, write nothing
    * @param batch - rows per page
    * @param allowUnknown - exit with 0 even when rows keep an unknown or ambiguous type
+   * @param untypedModel - model of the untyped rows of a storage shared by several models
+   * @param confirmUntyped - write this model on the rows it recognizes, only print them otherwise
    * @returns the exit code
    */
   @Command("migrate", {
@@ -1082,9 +1129,13 @@ export class MongoStore<K extends MongoParameters = MongoParameters> extends Sto
     /** @description Rows per page */
     batch: number = 500,
     /** @description Exit with 0 even when rows keep an unknown or ambiguous type */
-    allowUnknown: boolean = false
+    allowUnknown: boolean = false,
+    /** @description Model of the rows without type, in a storage shared by several models: only print what it would do */
+    untypedModel?: string,
+    /** @description Write the model given by --untyped-model on the rows it recognizes */
+    confirmUntyped: boolean = false
   ): Promise<number> {
-    return this.migrateCommand(dryRun, batch, allowUnknown);
+    return this.migrateCommand(dryRun, batch, allowUnknown, untypedModel, confirmUntyped);
   }
 
   /**

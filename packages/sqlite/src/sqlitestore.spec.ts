@@ -12,11 +12,18 @@ import {
   checkAggregation,
   checkCompareAndSet,
   checkCount,
+  checkConditionalWrites,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
+  checkModelIsolation,
+  checkSecondKeys,
+  checkSharedFormerKeys,
+  checkStoredTypes,
+  checkConcurrentCreations,
   checkFormerKeys,
   checkTimestamps,
   JoinedKeyRecord,
+  OwnJoinedKeyRecord,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
 import { AndExpression, escape, parse, PrependCondition, WebdaQLError } from "@webda/ql";
@@ -185,6 +192,75 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
   }
 
   @test
+  async rowsTellingNoModel() {
+    // Any model may have written them: each one reaches them by key, the queries of the table model list them
+    const dogs = this.repo(Dog, "smoke_idents", "Test/Animal");
+    const rows = { old: undefined, empty: "", base: "Webda/CoreModel", animal: "Test/Animal" };
+    for (const [uuid, __type] of Object.entries(rows)) {
+      await this.client().query(
+        `INSERT INTO smoke_idents(uuid, data) VALUES('${uuid}', '${JSON.stringify({ uuid, __type })}')`
+      );
+    }
+    for (const uuid of ["old", "empty", "base"]) {
+      assert.strictEqual(((await dogs.get(uuid)) as any).uuid, uuid);
+      await dogs.patch(uuid, { name: "patched" } as any);
+      await dogs.delete(uuid);
+      assert.strictEqual(await dogs.exists(uuid), false);
+    }
+    assert.strictEqual(await dogs.exists("animal"), false, "a row of the parent stays out");
+    assert.strictEqual((await dogs.query("")).results.length, 0);
+  }
+
+  @test
+  async conditionalWrites() {
+    const repo = this.repo();
+    await checkConditionalWrites(repo as any, { data: index => ({ uuid: `cond${index}` }) });
+    // The condition of an item is its value without a field, its absence with an undefined value
+    await repo.create({ uuid: "tags", tags: ["x", "y"], files: [{ name: "a" }] });
+    await assert.rejects(
+      () => repo.upsertItemToCollection("tags", "tags", "z", 0, undefined, "y"),
+      UpdateConditionFailError
+    );
+    await repo.upsertItemToCollection("tags", "tags", "z", 0, undefined, "x");
+    await repo.deleteItemFromCollection("tags", "files", 0, "hash", undefined);
+    await assert.rejects(
+      () => repo.deleteItemFromCollection("tags", "files", 0, "hash", undefined),
+      UpdateConditionFailError
+    );
+    const stored: any = await repo.get("tags");
+    assert.deepStrictEqual([stored.tags, stored.files], [["z", "y"], []]);
+  }
+
+  @test
+  async modelIsolation() {
+    await checkModelIsolation(this.repo(AggA) as any, this.repo(AggB) as any, {
+      data: index => ({ uuid: `iso${index}` })
+    });
+  }
+
+  @test
+  async secondKeys() {
+    await checkSecondKeys(this.repo(AggA) as any, this.repo(AggB) as any, {
+      data: index => ({ uuid: `second${index}` })
+    });
+  }
+
+  @test
+  async storedTypes() {
+    await checkStoredTypes(
+      this.repo(AggA) as any,
+      {
+        seed: (key, data) =>
+          this.client().query(`INSERT INTO smoke_idents(uuid, data) VALUES(?1, ?2)`, [key, JSON.stringify(data)]),
+        type: async key =>
+          JSON.parse((await this.client().query(`SELECT data FROM smoke_idents WHERE uuid = ?1`, [key])).rows[0].data)
+            .__type
+      },
+      { data: index => ({ uuid: `type${index}` }) }
+    );
+  }
+
+  @test
   async createWithoutPrimaryKeyPersistsGeneratedUuid() {
     await checkCreateWithoutPrimaryKey(
       [this.store.getRepository(useModel("Webda/OwnerModel")), this.store.getRepositories()[0]],
@@ -213,17 +289,20 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
   @test
   async formerKeys() {
     const client = this.client();
-    const repo = new SQLRepository<any>(
-      JoinedKeyRecord as any,
-      ["first", "second"],
-      client,
-      "smoke_idents",
-      undefined,
-      undefined,
-      undefined,
-      new SQLiteDialect()
-    );
-    await checkFormerKeys(repo, {
+    const build = (model: any) =>
+      new SQLRepository<any>(
+        model,
+        ["first", "second"],
+        client,
+        "smoke_idents",
+        undefined,
+        undefined,
+        undefined,
+        new SQLiteDialect()
+      );
+    await checkConcurrentCreations([1, 2, 3].map(() => build(OwnJoinedKeyRecord)) as any);
+    await checkSharedFormerKeys(build);
+    await checkFormerKeys(build(JoinedKeyRecord), {
       write: (uid, record) =>
         client.query(`INSERT INTO smoke_idents(uuid,data) VALUES(?1, ?2)`, [uid, JSON.stringify(record)]),
       has: async uid => (await client.query(`SELECT uuid FROM smoke_idents WHERE uuid=?1`, [uid])).rows.length === 1

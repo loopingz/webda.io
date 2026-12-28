@@ -218,7 +218,7 @@ export class FileStore<K extends FileStoreParameters = FileStoreParameters>
    * @override
    */
   getRawTables(): RawTable[] {
-    return [{ name: this.getName(), root: this.getTableRoot() }];
+    return [{ name: this.getName(), root: this.getTableRoot(), models: this.getServedModels() }];
   }
 
   /**
@@ -242,6 +242,8 @@ export class FileStore<K extends FileStoreParameters = FileStoreParameters>
    * @param dryRun - only count the rows to migrate, write nothing
    * @param batch - rows per page
    * @param allowUnknown - exit with 0 even when rows keep an unknown or ambiguous type
+   * @param untypedModel - model of the untyped rows of a storage shared by several models
+   * @param confirmUntyped - write this model on the rows it recognizes, only print them otherwise
    * @returns the exit code
    */
   @Command("migrate", {
@@ -254,9 +256,13 @@ export class FileStore<K extends FileStoreParameters = FileStoreParameters>
     /** @description Rows per page */
     batch: number = 500,
     /** @description Exit with 0 even when rows keep an unknown or ambiguous type */
-    allowUnknown: boolean = false
+    allowUnknown: boolean = false,
+    /** @description Model of the rows without type, in a storage shared by several models: only print what it would do */
+    untypedModel?: string,
+    /** @description Write the model given by --untyped-model on the rows it recognizes */
+    confirmUntyped: boolean = false
   ): Promise<number> {
-    return this.migrateCommand(dryRun, batch, allowUnknown);
+    return this.migrateCommand(dryRun, batch, allowUnknown, untypedModel, confirmUntyped);
   }
 
   /**

@@ -1,6 +1,6 @@
 import { getTypeResolver, type ModelClass, type ModelTypeResolver } from "@webda/models";
 import * as WebdaError from "../errors/errors.js";
-import { classifyStoredType, UNTYPED } from "../application/model-types.js";
+import { classifyStoredType, type StoredTypeClassification, UNTYPED } from "../application/model-types.js";
 
 /**
  * A row as the backend stores it, read without type filter nor hydration
@@ -56,6 +56,11 @@ export interface RawTable {
    * Model owning the untyped rows of the table (the first model of the store or of the table)
    */
   root?: ModelClass;
+  /**
+   * Models keeping their rows in the table, subclasses and models falling back to the store included: with several of
+   * them, nothing tells which one wrote an untyped row. It is reported, never given to the root.
+   */
+  models?: ModelClass[];
 }
 
 /**
@@ -68,6 +73,19 @@ export class MigrationUnsupported extends WebdaError.CodeError {
    */
   constructor(store: string) {
     super("MIGRATION_UNSUPPORTED", `Store ${store} has no raw access: it cannot run migrations`);
+  }
+}
+
+/**
+ * The row to patch does not exist any more
+ */
+export class RawRowNotFound extends WebdaError.CodeError {
+  /**
+   * Create a new RawRowNotFound instance
+   * @param key - the storage key
+   */
+  constructor(key: string) {
+    super("RAW_ROW_NOT_FOUND", `Raw row not found: ${key}`);
   }
 }
 
@@ -133,7 +151,7 @@ export function mapRawPage(map: Map<string, any>, table: string, batchSize: numb
 export function mapRawPatch(map: Map<string, any>, key: string, patch: RawPatch): void {
   const value = map.get(key);
   if (value === undefined) {
-    throw new Error(`Raw row not found: ${key}`);
+    throw new RawRowNotFound(key);
   }
   const row = parseRawValue("", key, value);
   if (row.unreadable) {
@@ -181,6 +199,11 @@ export interface MigrationOptions {
    * Run the patchers and count, write nothing: no row, no progress, no lease
    */
   dryRun?: boolean;
+  /**
+   * Model to give to the untyped rows of a table shared by several models, for the `types` migration: only the rows
+   * recognized as one of its objects get it
+   */
+  untypedModel?: string;
   /**
    * Lease duration in ms, renewed every page
    *
@@ -403,7 +426,10 @@ export function formatMigrationReport(
       lines.push(`    ${change}: ${n}`);
     }
     for (const [type, n] of sortedEntries(tableReport.unknown)) {
-      lines.push(`    ${resolver.resolve(type).status === "ambiguous" ? "ambiguous" : "unknown"} ${type}: ${n}`);
+      const { status } = resolver.resolve(type);
+      // A type that is known, or absent, but tells none of the models of the table
+      const unowned = type === UNTYPED || status === "current" || status === "legacy";
+      lines.push(`    ${unowned ? "model not known" : status} ${type}: ${n}`);
     }
   }
   return lines.join("\n");
@@ -461,7 +487,7 @@ export interface StoredTypeCounts {
 export interface TypeCheckSummary {
   /** Rows with a legacy type */
   legacy: number;
-  /** Untyped rows that would be stamped */
+  /** Untyped rows, that would be stamped unless they are in a table shared by several models */
   untyped: number;
   /** Rows with an unknown, ambiguous or unreadable type */
   unknown: number;
@@ -472,10 +498,40 @@ export interface TypeCheckSummary {
 }
 
 /**
+ * Classify the stored `__type` of a row of a table
+ *
+ * In a table shared by several models (see {@link RawTable.models}), a row whose type is absent, or is an ancestor of
+ * them that is not one of them, tells no model: it is `unowned`.
+ * @param stored - the stored value
+ * @param table - the table
+ * @param resolver - the resolver
+ * @returns the classification
+ */
+export function classifyRow(
+  stored: unknown,
+  table: RawTable | undefined,
+  resolver: ModelTypeResolver = getTypeResolver()
+): Omit<StoredTypeClassification, "kind"> & { kind: StoredTypeClassification["kind"] | "unowned" } {
+  const models = table?.models ?? [];
+  if (models.length < 2) {
+    return classifyStoredType(stored, table?.root, resolver);
+  }
+  const type = classifyStoredType(stored, undefined, resolver);
+  const model = type.from === UNTYPED ? undefined : resolver.resolveStoredType(type.from);
+  if (
+    type.kind !== "untyped" &&
+    !(model && !models.includes(model) && models.some(shared => resolver.isTableRootAncestor(shared, model)))
+  ) {
+    return type;
+  }
+  return { kind: "unowned", from: type.from };
+}
+
+/**
  * Summarize stored type counts into the startup WARN
  * @param store - store name
  * @param counts - the counts
- * @param roots - root model of each table
+ * @param tables - the tables
  * @param maxRows - the scan limit, for the message
  * @param resolver - the resolver
  * @returns the summary
@@ -483,16 +539,27 @@ export interface TypeCheckSummary {
 export function summarizeStoredTypes(
   store: string,
   counts: StoredTypeCounts,
-  roots: Map<string, ModelClass | undefined>,
+  tables: RawTable[],
   maxRows: number,
   resolver: ModelTypeResolver = getTypeResolver()
 ): TypeCheckSummary {
   const summary: TypeCheckSummary = { legacy: 0, untyped: 0, unknown: 0, truncated: counts.truncated };
   const parts: string[] = [];
+  let unowned = false;
   for (const [table, types] of Object.entries(counts.tables)) {
     const entries: string[] = [];
     for (const [type, n] of sortedEntries(types)) {
-      const kind = classifyStoredType(type === UNTYPED ? undefined : type, roots.get(table), resolver);
+      const kind = classifyRow(
+        type === UNTYPED ? undefined : type,
+        tables.find(({ name }) => name === table),
+        resolver
+      );
+      if (kind.kind === "unowned") {
+        unowned = true;
+        summary.untyped += n;
+        entries.push(`${type === UNTYPED ? "untyped" : `'${type}'`}, model not known: ${n}`);
+        continue;
+      }
       if (kind.kind === "current" || (kind.kind === "untyped" && !kind.to)) continue;
       if (kind.kind === "legacy") {
         summary.legacy += n;
@@ -511,7 +578,12 @@ export function summarizeStoredTypes(
     summary.message =
       `Store ${store} holds rows with legacy, untyped or unknown types: ${parts.join("; ")}` +
       `${counts.truncated ? ` — at least: the check stopped after ${maxRows} rows` : ""}. ` +
-      "Run `webda migrate` to rewrite them.";
+      "Run `webda migrate` to rewrite them." +
+      (unowned
+        ? " Several models share the storage of the rows whose model is not known: they stay as they are, readable by " +
+          "key. Preview the ones recognized as a model with `webda migrate --untyped-model <model>`: nothing is written " +
+          "without --confirm-untyped, and a wrong model cannot be undone."
+        : "");
   }
   return summary;
 }

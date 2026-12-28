@@ -518,7 +518,7 @@ class StoreClusterServiceTest extends WebdaApplicationTest {
   async raceOnFreeLease() {
     const clusters = this.instances("race", 2);
     const results = await Promise.all(clusters.map(c => (c as any).acquireOrRenew()));
-    assert.deepStrictEqual(results.sort(), [false, true]);
+    assert.deepStrictEqual([...results].sort(), [false, true]);
     // The winner renews, the loser stays out
     const winner = clusters[results.indexOf(true)];
     assert.strictEqual(await (winner as any).acquireOrRenew(), true);

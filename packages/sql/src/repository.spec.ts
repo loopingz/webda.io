@@ -117,6 +117,9 @@ describe("SQLRepository", () => {
     await repo.incrementAttributes("a", { count: 2 } as any);
     expect(last().q).toBe("UPDATE items SET data = INC(count) WHERE uuid=?2");
     expect(last().values).toEqual([2, "a"]);
+    await repo.incrementAttributes("a", { count: 2 } as any, "count" as any, 1);
+    expect(last().q).toBe("UPDATE items SET data = INC(count) WHERE uuid=?2 AND K(count)=?3");
+    expect(last().values).toEqual([2, "a", 1]);
     await repo.upsertItemToCollection("a", "files" as any, { v: 1 } as any, 1, "k", "v");
     expect(last().q).toMatch(
       /^UPDATE items SET data = SETITEM\(files, \?1, 1\) WHERE uuid=\?2 AND ITEM\(files, 1, k\) = \?3$/
@@ -268,6 +271,9 @@ describe("SQLRepository", () => {
     await expect(repo.delete("a", "name", "old")).rejects.toThrow(UpdateConditionFailError);
     await expect(repo.removeAttribute("a", "name", "name", "old")).rejects.toThrow(UpdateConditionFailError);
     await expect(repo.incrementAttributes("a", { count: 1 } as any)).rejects.toThrow(StoreNotFoundError);
+    await expect(repo.incrementAttributes("a", { count: 1 } as any, "count" as any, 1)).rejects.toThrow(
+      UpdateConditionFailError
+    );
     await expect(repo.upsertItemToCollection("a", "files" as any, { v: 1 } as any)).rejects.toThrow(StoreNotFoundError);
     await expect(repo.deleteItemFromCollection("a", "files" as any, 0)).rejects.toThrow(StoreNotFoundError);
   });
@@ -367,8 +373,8 @@ describe("SQLRepository", () => {
       const condition = (repo as any).getClassCondition();
       expect(condition).toContain("'coremodel'");
       expect(condition).toContain("'webda/coremodel'");
-      // Written back as the table model
-      expect((repo as any).legacyTypeMap()["coremodel"]).toBe("Webda/RegistryEntry");
+      // Kept by a write: nothing proves the row is one of the table model
+      expect((repo as any).legacyTypeMap()["coremodel"]).toBeUndefined();
 
       // A subclass of V3CoreModel is in acceptedTypes(V3CoreModel) without resolving to V3CoreModel
       class V3SubModel extends V3CoreModel {
@@ -381,7 +387,8 @@ describe("SQLRepository", () => {
         )
       );
       const subMap = (repo as any).legacyTypeMap();
-      expect(subMap["webda/coremodel"]).toBe("Webda/RegistryEntry");
+      expect(subMap["webda/registryentry"]).toBe("Webda/RegistryEntry");
+      expect(subMap["webda/coremodel"]).toBeUndefined();
       expect(subMap["webda/v3sub"]).toBeUndefined();
     } finally {
       setTypeResolver(previous);

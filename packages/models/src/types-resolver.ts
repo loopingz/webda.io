@@ -66,6 +66,21 @@ function addTo(index: Map<string, Set<ModelClass>>, key: string, clazz: ModelCla
   set.add(clazz);
 }
 
+/** Global slot: the model each class replaces, shared by every copy of this module loaded in the process */
+const REPLACED = Symbol.for("webda.models.replaced");
+
+/**
+ * Declare the model an application uses in place of a framework one (its own `Ident` or `User`): it then reaches the
+ * records of the model it replaces, written before the application had its own. An ordinary subclass does not.
+ * @param model - the model of the application
+ * @param replaced - the model it extends and replaces
+ */
+export function replaceModel(model: ModelClass, replaced: ModelClass): void {
+  if ((model as any)?.prototype instanceof (replaced as any)) {
+    ((globalThis as any)[REPLACED] ??= new WeakMap<ModelClass, ModelClass>()).set(model, replaced);
+  }
+}
+
 /**
  * Identifier of the base model of Webda 3: every Webda 3 model extended it, and rows written as a bare `CoreModel`
  * (the Registry entries) carry it. Webda 4 models can extend `Model` without it.
@@ -311,13 +326,37 @@ export class ModelTypeResolver {
   }
 
   /**
-   * Return the current identifiers of the model and its transitive subclasses
+   * The models whose records this one also reaches: the framework model it replaces and the classes between them
+   *
+   * A model replaces another one when the application says so (see {@link replaceModel}), or when it takes its short
+   * name: `MyApp/User` extending `Webda/User` is what `User` resolves to.
+   * @param model - the model
+   * @returns the replaced models, empty for an ordinary one
+   */
+  replacedModels(model: ModelClass): ModelClass[] {
+    let replaced: any = (globalThis as any)[REPLACED]?.get(model);
+    const [namespace, name] = (this.identifiers.get(model) ?? "").split("/");
+    if (!replaced && name && namespace === this.namespace) {
+      replaced = this.byName.get(`Webda/${name}`);
+    }
+    const models: ModelClass[] = [];
+    if (replaced && (model as any).prototype instanceof replaced) {
+      for (let clazz = Object.getPrototypeOf(model); clazz !== replaced; clazz = Object.getPrototypeOf(clazz)) {
+        models.push(clazz);
+      }
+      models.push(replaced);
+    }
+    return models;
+  }
+
+  /**
+   * Return the current identifiers of the model, its transitive subclasses and the models it replaces
    * @param model - the model
    * @returns the current identifiers of the model and its transitive subclasses
    */
   identifiersOf(model: ModelClass): string[] {
     const identifiers: string[] = [];
-    for (const clazz of this.family(model)) {
+    for (const clazz of [...this.family(model), ...this.replacedModels(model)]) {
       const identifier = this.identifiers.get(clazz) ?? (clazz as any).Metadata?.Identifier;
       if (identifier && !identifiers.includes(identifier)) identifiers.push(identifier);
     }
@@ -325,16 +364,31 @@ export class ModelTypeResolver {
   }
 
   /**
-   * Every stored string that resolves to the model or one of its transitive subclasses: identifiers, short names,
-   * lower-case forms, aliases and their short and lower-case forms
+   * Every stored string that resolves to the model, one of its transitive subclasses or a model it replaces:
+   * identifiers, short names, lower-case forms, aliases and their short and lower-case forms
    * @param model - the model
    * @returns the strings, deduplicated
    */
   acceptedTypes(model: ModelClass): string[] {
-    let accepted = this.accepted.get(model);
+    const replaced = this.replacedModels(model);
+    const accepted = this.typesOf(model, this.family(model));
+    return replaced.length
+      ? [...accepted, ...replaced.flatMap(clazz => this.typesOf(clazz, [clazz], false))]
+      : accepted;
+  }
+
+  /**
+   * Stored strings resolving to one of the classes
+   * @param model - the model the result is cached for
+   * @param classes - the classes
+   * @param cache - keep the result
+   * @returns the strings
+   */
+  protected typesOf(model: ModelClass, classes: ModelClass[], cache: boolean = true): string[] {
+    let accepted = cache ? this.accepted.get(model) : undefined;
     if (accepted) return accepted;
     accepted = [];
-    for (const clazz of this.family(model)) {
+    for (const clazz of classes) {
       const identifier = this.identifiers.get(clazz);
       if (!identifier) continue;
       const names = [identifier, ...(this.extraNames.get(clazz) ?? []), ...(ownMetadata(clazz)?.Aliases ?? [])];
@@ -347,7 +401,7 @@ export class ModelTypeResolver {
         }
       }
     }
-    this.accepted.set(model, accepted);
+    if (cache) this.accepted.set(model, accepted);
     return accepted;
   }
 
@@ -375,7 +429,10 @@ export class ModelTypeResolver {
    */
   belongsToModel(model: ModelClass, stored: string | undefined | null, tableRoot?: ModelClass): boolean {
     const ownedByRoot = () =>
-      !tableRoot || tableRoot === model || (tableRoot as any).prototype instanceof (model as any);
+      !tableRoot ||
+      tableRoot === model ||
+      (tableRoot as any).prototype instanceof (model as any) ||
+      this.replacedModels(model).includes(tableRoot);
     if (stored === undefined || stored === null || stored === "") {
       return ownedByRoot();
     }
@@ -385,7 +442,20 @@ export class ModelTypeResolver {
       // Typed as an ancestor of the table root (e.g. written before the application subclassed the model)
       return ownedByRoot();
     }
-    return this.family(model).includes(resolved);
+    return this.family(model).includes(resolved) || this.replacedModels(model).includes(resolved);
+  }
+
+  /**
+   * Whether a stored `__type` tells no model: absent, or the Webda 3 base model
+   * @param stored - the stored value
+   * @returns true when nothing tells which model wrote the row
+   */
+  isUndetermined(stored: string | undefined | null): boolean {
+    if (stored === undefined || stored === null || stored === "") return true;
+    const resolved = this.resolveStoredType(stored);
+    return resolved
+      ? this.getIdentifier(resolved) === WEBDA3_ROOT_IDENTIFIER
+      : ["webda/coremodel", "coremodel"].includes(stored.toLowerCase());
   }
 }
 

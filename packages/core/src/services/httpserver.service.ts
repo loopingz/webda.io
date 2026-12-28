@@ -24,7 +24,7 @@ import {
 import { traceRequest, useRequestTracer } from "./requesttracer.js";
 import { useLog } from "@webda/workout";
 import { CancelablePromise, FileSize, State } from "@webda/utils";
-import type { JSONed } from "@webda/models";
+import { UnknownStoredTypeError, type JSONed } from "@webda/models";
 import { Writable } from "node:stream";
 import { useRouter } from "../rest/hooks.js";
 import { useCore } from "../core/hooks.js";
@@ -678,7 +678,11 @@ export class HttpServer<
             if (webCtx.statusCode >= 500) {
               webCtx.write({
                 error: {
-                  code: err?.code ?? "INTERNAL_SERVER_ERROR",
+                  // An unknown stored type would tell that the record exists
+                  code:
+                    err instanceof UnknownStoredTypeError
+                      ? "INTERNAL_SERVER_ERROR"
+                      : (err?.code ?? "INTERNAL_SERVER_ERROR"),
                   message: "Internal server error"
                 }
               });

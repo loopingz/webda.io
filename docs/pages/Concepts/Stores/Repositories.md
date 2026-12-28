@@ -82,6 +82,38 @@ failure is thrown.
 `WebdaError.isNotFound(err)` is true for a `ModelNotFoundError` and for a `WebdaError.NotFound`. A write on a missing
 key (`patch`, `incrementAttributes`, ...) throws `StoreNotFoundError`, as before.
 
+### Records of the model
+
+A repository only reaches the records of its model and of its subclasses, by key as well as in queries. The record of
+another model in the same table or collection is a missing key. The stored type comes from the class of the object,
+never from its data. A record without type tells no model: every model reaches it by key, queries list it for the
+first model of the table, and it stays without type when it is written.
+
+A record whose type the application does not know, after its class was removed or renamed, is not a missing one: every
+operation on its key throws an `UnknownStoredTypeError`, which names the `@WebdaAlias` to declare.
+
+### Conditional writes
+
+`update`, `patch`, `setAttribute`, `delete`, `removeAttribute` and `incrementAttributes` take a field and its expected
+value. The write is applied only when the stored value is the expected one, else it fails with an error and changes
+nothing:
+
+```typescript
+await Task.ref(uuid).patch({ status: "running" }, "status", "queued");
+```
+
+- An `undefined` or `null` expected value means that the attribute is absent.
+- `upsertItemToCollection` and `deleteItemFromCollection` check a field of the item at the given index. A condition
+  never holds without the index of an existing item.
+- Among concurrent writes with the same condition, one is applied. The check and the write are a single request in the
+  SQL, MongoDB and DynamoDB stores, a transaction in Firestore, and a write conditioned on the version read in Cosmos DB
+  and Kubernetes. The memory store is atomic within its process. The file store is not atomic between processes.
+- On Kubernetes, a write changing both `spec` and `status` sends two requests: the condition covers the `spec`, then
+  the `status` follows.
+
+A new store checks this contract with `checkConditionalWrites`, `checkModelIsolation`, `checkSecondKeys` and
+`checkStoredTypes` of `@webda/core/lib/test`. It implements `storedTypeAt` and `discardRow` for the last two.
+
 ### Replacing one stored string
 
 `compareAndSet(key, path, expected, value)` replaces one string of a stored object, at any depth, only if the object

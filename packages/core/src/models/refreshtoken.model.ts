@@ -7,6 +7,10 @@ import type { MfaState, MfaVerification } from "../session/session.js";
  */
 export class RefreshToken extends Model {
   /**
+   * Storage namespace: an application record holding the key of one of these does not prevent its creation
+   */
+  static StorageNamespace = "RefreshToken";
+  /**
    * [webda primary key]
    */
   [WEBDA_PRIMARY_KEY] = ["hash"] as const;

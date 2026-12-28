@@ -1,6 +1,7 @@
 import {
   EventRepository,
   InstanceCache,
+  RawRowNotFound,
   registerOperationTransactionParticipant,
   runWithTransaction,
   Store,
@@ -355,7 +356,18 @@ export abstract class SQLStore<K extends SQLStoreParameters = SQLStoreParameters
   }
 
   /**
+   * The models keeping their rows in a table
+   * @param table - the table name
+   * @returns the models, subclasses and models falling back to the store included
+   */
+  protected getTableModels(table: string): ModelClass[] {
+    return this.getServedModels().filter(model => this.resolveTable(model) === table);
+  }
+
+  /**
    * Stamp `__type` on the rows written before stamping, with the model each table was declared for
+   *
+   * The table of several models is left as it is: nothing tells which one wrote an untyped row, see `webda migrate`.
    *
    * Idempotent: run it once after upgrading, before relying on the class filter of shared tables (rows without
    * `__type` are read as the table model until then).
@@ -364,6 +376,7 @@ export abstract class SQLStore<K extends SQLStoreParameters = SQLStoreParameters
   async backfillTypes(): Promise<number> {
     let count = 0;
     for (const repo of this.getRepositories()) {
+      if (this.getTableModels(repo.getTable()).length > 1) continue;
       count += await repo.backfillTypes();
     }
     return count;
@@ -474,7 +487,8 @@ export abstract class SQLStore<K extends SQLStoreParameters = SQLStoreParameters
       root:
         this.tableRootOf(name) ??
         this.getRepositories().find(repo => repo.getTable() === name)?.["model"] ??
-        this.getTableRoot()
+        this.getTableRoot(),
+      models: this.getTableModels(name)
     }));
   }
 
@@ -534,7 +548,7 @@ export abstract class SQLStore<K extends SQLStoreParameters = SQLStoreParameters
       args
     );
     if (res.rowCount === 0) {
-      throw new Error(`Raw row not found or not a JSON object: ${key}`);
+      throw new RawRowNotFound(key);
     }
   }
 

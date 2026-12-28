@@ -16,7 +16,7 @@ import { callOperation, canCallOperation, listOperations } from "../core/operati
 import { OperationContext } from "../contexts/operationcontext.js";
 import * as WebdaError from "../errors/errors.js";
 import { useApplication, useModel } from "../application/hooks.js";
-import { MemoryRepository, registerRepository } from "@webda/models";
+import { MemoryRepository, registerRepository, UnknownStoredTypeError } from "@webda/models";
 import type { UuidModel } from "@webda/models";
 import { runWithContext } from "../contexts/execution.js";
 import { useDynamicService, useModelMetadata } from "../core/hooks.js";
@@ -840,6 +840,28 @@ class DomainServiceTest extends WebdaApplicationTest {
     await ctx.init();
     ctx.setParameters({ uuid: "does-not-exist" });
     await assert.rejects(() => callOperation(ctx, "Brand.Get"), WebdaError.NotFound);
+  }
+
+  /**
+   * The caller gets a missing object, the operator the type to declare
+   */
+  @test
+  async unknownStoredTypeIsLogged() {
+    this.setupBrandRepo();
+    const service: any = useDynamicService<DomainService>("DomainService");
+    const model = { ref: () => ({ get: async () => Promise.reject(new UnknownStoredTypeError("b1", "Gone/Brand")) }) };
+    const logs: any[][] = [];
+    service.log = (...args: any[]) => logs.push(args);
+    const ctx = new FakeOpContext();
+    await ctx.init();
+    try {
+      await assert.rejects(() => runWithContext(ctx, () => service.loadModel(model, "b1")), WebdaError.NotFound);
+    } finally {
+      delete service.log;
+    }
+    assert.strictEqual(logs.length, 1);
+    assert.strictEqual(logs[0][0], "ERROR");
+    assert.match(logs[0][1], /Gone\/Brand/);
   }
 
   @test

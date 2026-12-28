@@ -207,12 +207,16 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
   /**
    * Serialize a model into a typed Cosmos document.
    * @param item - Collection item or model instance
-   * @param primaryKey - the key naming the document
+   * @param primaryKey - Key naming the document
+   * @param stored - Document it replaces, which keeps a type that tells no model
    * @returns The document result
    */
-  protected document(item: InstanceType<T>, primaryKey: any = item): CosmosDocument {
+  protected document(item: InstanceType<T>, primaryKey: any = item, stored?: CosmosDocument): CosmosDocument {
+    const { __type, ...envelope } = JSON.parse(this.serialize(item));
+    const type = stored ? this.writtenType(stored.__type, __type) : __type;
     return {
-      ...JSON.parse(this.serialize(item)),
+      ...envelope,
+      ...(type === undefined ? {} : { __type: type }),
       id: this.key(primaryKey),
       ...(this.partitionKey === "/id" ? {} : { [this.partitionKey.slice(1)]: this.partition(item) })
     };
@@ -248,15 +252,19 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     throw error;
   }
   /**
-   * Read a Cosmos document or raise the store not-found error, also for the document of another key stored under the
-   * same former string form.
+   * Read a Cosmos document or raise the store not-found error, also for a document of another model, or of another key
+   * stored under the same former string form.
    * @param primaryKey - Model primary key
    * @returns The read result
    */
   protected async read(primaryKey: any): Promise<CosmosDocument> {
     try {
       const { resource } = await this.item(primaryKey).read<CosmosDocument>();
-      if (!resource || !this.holdsLocated(primaryKey, () => this.fromDocument(resource)))
+      if (
+        !resource ||
+        !this.reachesRow(resource.__type) ||
+        !this.holdsLocated(primaryKey, () => this.fromDocument(resource))
+      )
         throw new StoreNotFoundError(primaryKey, this.container().id);
       return resource;
     } catch (error) {
@@ -279,6 +287,37 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
       }
     });
   }
+  /**
+   * Read the type stored under a key, whatever the model of the document.
+   * @override
+   */
+  async storedTypeAt(primaryKey: any): Promise<string | null | undefined> {
+    try {
+      const { resource } = await this.item(primaryKey).read<CosmosDocument>();
+      return resource && (resource.__type ?? null);
+    } catch (error) {
+      if ((error as { code?: number }).code === 404) return undefined;
+      throw error;
+    }
+  }
+
+  /**
+   * Remove the document of a key if it still has the type.
+   * @override
+   */
+  async discardRow(primaryKey: any, type: string | null): Promise<void> {
+    const item = this.item(primaryKey);
+    try {
+      const { resource } = await item.read<CosmosDocument>();
+      if (resource && (resource.__type ?? null) === type) {
+        await item.delete({ accessCondition: { type: "IfMatch", condition: resource._etag! } });
+      }
+    } catch (error) {
+      // Another document took its place meanwhile
+      if (![404, 412].includes((error as { code?: number }).code!)) throw error;
+    }
+  }
+
   /**
    * Perform exists.
    * @override
@@ -324,14 +363,7 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     expected?: any
   ): void {
     if (!field) return;
-    const actual =
-      field === "_etag"
-        ? document._etag
-        : field.split(".").reduce((value, key) => value?.[key], this.fromDocument(document) as any);
-    if (
-      (actual instanceof Date ? actual.toISOString() : actual) !==
-      (expected instanceof Date ? expected.toISOString() : expected)
-    ) {
+    if (!this.matchesCondition(field === "_etag" ? document : this.fromDocument(document), field, expected)) {
       throw new UpdateConditionFailError(primaryKey, field, expected);
     }
   }
@@ -353,13 +385,10 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
   ): Promise<void> {
     const original = await this.read(primaryKey);
     this.checkWriteCondition(primaryKey, original, conditionField, condition);
-    const key = this.getPrimaryKey(primaryKey).toString();
-    const memory = new MemoryRepository(
-      this.model,
-      this.pks,
-      this.separator,
-      new Map([[key, this.serialize(this.fromDocument(original))]])
-    );
+    const storage = new Map<string, string>();
+    const memory = new MemoryRepository(this.model, this.pks, this.separator, storage);
+    // The key of the object, which is not the one of its document for a second key
+    storage.set(memory.getPrimaryKey(primaryKey).toString(), this.serialize(this.fromDocument(original)));
     await change(memory);
     const changed = (await memory.get(primaryKey)) as InstanceType<T>;
     const updated = this.document(changed, primaryKey);
@@ -401,18 +430,20 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
    * @override
    */
   async update(data: any, conditionField?: any, condition?: any): Promise<void> {
-    await this.writeAt(data, async key => {
-      const original = await this.read(key);
+    await this.writeAt(data, async located => {
+      const original = await this.read(located);
       this.checkWriteCondition(data, original, conditionField, condition);
       const existing = this.fromDocument(original);
       const clazz = (data instanceof this.model ? data.constructor : existing.constructor) as T;
       const memory = new MemoryRepository(clazz, this.pks, this.separator);
-      const replacement = this.document((await memory.create(data, false)) as InstanceType<T>, key);
+      const replacement = this.document((await memory.create(data, false)) as InstanceType<T>, located, original);
       if (replacement.id !== original.id) throw new WebdaError.BadRequest("Cannot change a Cosmos primary key");
       try {
-        await this.item(key).replace(replacement, { accessCondition: { type: "IfMatch", condition: original._etag! } });
+        await this.item(located).replace(replacement, {
+          accessCondition: { type: "IfMatch", condition: original._etag! }
+        });
       } catch (error) {
-        this.translateError(data, error);
+        this.translateError(located, error);
       }
     });
   }
@@ -439,32 +470,34 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     expected: string,
     value: string
   ): Promise<boolean | undefined> {
-    let original: CosmosDocument;
-    try {
-      original = await this.read(primaryKey);
-    } catch (error) {
-      if (error instanceof StoreNotFoundError) return false;
-      throw error;
-    }
-    const current = path.reduce<any>(
-      (holder, segment) =>
-        holder !== null && typeof holder === "object" && Object.prototype.hasOwnProperty.call(holder, segment)
-          ? holder[segment]
-          : undefined,
-      original.value
-    );
-    if (current !== expected) return false;
-    const pointer = path.map(segment => String(segment).replace(/~/g, "~0").replace(/\//g, "~1")).join("/");
-    try {
-      await this.item(primaryKey).patch([{ op: "set", path: `/value/${pointer}`, value }], {
-        accessCondition: { type: "IfMatch", condition: original._etag! }
-      });
-      return true;
-    } catch (error) {
-      const code = (error as { code?: number }).code;
-      if (code === 404 || code === 412) return false;
-      throw error;
-    }
+    return this.setAt(primaryKey, async located => {
+      let original: CosmosDocument;
+      try {
+        original = await this.read(located);
+      } catch (error) {
+        if (error instanceof StoreNotFoundError) return false;
+        throw error;
+      }
+      const current = path.reduce<any>(
+        (holder, segment) =>
+          holder !== null && typeof holder === "object" && Object.prototype.hasOwnProperty.call(holder, segment)
+            ? holder[segment]
+            : undefined,
+        original.value
+      );
+      if (current !== expected) return false;
+      const pointer = path.map(segment => String(segment).replace(/~/g, "~0").replace(/\//g, "~1")).join("/");
+      try {
+        await this.item(located).patch([{ op: "set", path: `/value/${pointer}`, value }], {
+          accessCondition: { type: "IfMatch", condition: original._etag! }
+        });
+        return true;
+      } catch (error) {
+        const code = (error as { code?: number }).code;
+        if (code === 404 || code === 412) return false;
+        throw error;
+      }
+    });
   }
   /**
    * Perform delete.

@@ -437,6 +437,40 @@ export function argumentsHash(args: any[]): string | undefined {
   return createHash("sha256").update(key).digest("base64");
 }
 
+/** Identity of the functions and classes given as arguments */
+const functionIds = new WeakMap<object, number>();
+let lastFunctionId = 0;
+
+/**
+ * Identity of a function: two classes can share their source (built by the same factory) without being the same
+ * @param fn - the function or class
+ * @returns its identifier in this process
+ */
+function functionId(fn: object): number {
+  let id = functionIds.get(fn);
+  if (id === undefined) {
+    id = ++lastFunctionId;
+    functionIds.set(fn, id);
+  }
+  return id;
+}
+
+/**
+ * JSON of a value, followed by the position and key of the undefined values JSON leaves out or replaces by null
+ * @param value - the value
+ * @returns the encoded value
+ */
+function jsonKey(value: any): string {
+  const missing: string[] = [];
+  let position = 0;
+  const json = JSON.stringify(value, (key, item) => {
+    position++;
+    if (item === undefined) missing.push(`${position}${JSON.stringify(key)}`);
+    return item;
+  });
+  return missing.length ? `${json}X${missing.join("X")}` : json;
+}
+
 /**
  * Compute a simple typed key for a list of arguments without hashing.
  *
@@ -472,16 +506,19 @@ export function argumentsSimpleKey(args: any[]): string | undefined {
     } else if (typeof arg === "boolean") {
       const s = String(arg);
       parts.push("B" + s.length + ":" + s);
+    } else if (typeof arg === "function") {
+      // F — a class or function is itself, whatever its source
+      parts.push("F" + functionId(arg) + ":");
     } else if (typeof arg.toJSON === "function") {
       try {
-        const j = JSON.stringify(arg.toJSON());
+        const j = jsonKey(arg.toJSON());
         parts.push("J" + j.length + ":" + j);
       } catch {
         return undefined;
       }
     } else if (Array.isArray(arg) || (typeof arg === "object" && arg.constructor === Object)) {
       try {
-        const j = JSON.stringify(arg);
+        const j = jsonKey(arg);
         parts.push("O" + j.length + ":" + j);
       } catch {
         return undefined;

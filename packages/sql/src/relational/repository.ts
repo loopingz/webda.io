@@ -81,6 +81,12 @@ export interface RelationalRepositoryOptions {
  */
 export class RelationalRepository<T extends ModelClass> extends SQLRepository<T> {
   /**
+   * Unrelated models have their own table: a record of another one never holds the key of a framework record
+   * @override
+   */
+  protected readonly secondKeys: boolean = false;
+
+  /**
    * Mapping
    */
   readonly mapping: TableMapping;
@@ -485,12 +491,24 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
   }
 
   /**
-   * Return the condition selecting the row
+   * Return the condition selecting the row when it belongs to this model: the row of another model sharing the table
+   * is not found
    * @param primaryKey - a primary key, an object or the model instance
    * @param args - the statement parameters, extended with the key values
    * @returns the condition selecting the row
    */
   protected pkCondition(primaryKey: any, args: unknown[]): string {
+    // A relational model always carries metadata
+    return `${this.keyCondition(primaryKey, args)} AND ${this.getClassCondition(true)}`;
+  }
+
+  /**
+   * Return the condition selecting the row of a key, whatever its model
+   * @param primaryKey - a primary key, an object or the model instance
+   * @param args - the statement parameters, extended with the key values
+   * @returns the condition
+   */
+  protected keyCondition(primaryKey: any, args: unknown[]): string {
     const values: Record<string, unknown> = this.getPrimaryKey(primaryKey, true) as any;
     return this.mapping.primaryKey
       .map(column => {
@@ -770,6 +788,23 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     return (await this.toInstances(res.rows))[0];
   }
 
+  /**
+   * Each key field has its own column
+   * @override
+   */
+  protected readonly formerKeys: boolean = false;
+
+  /** @override */
+  async storedTypeAt(primaryKey: any): Promise<string | null | undefined> {
+    const args: unknown[] = [];
+    const condition = this.keyCondition(primaryKey, args);
+    const res = await this.execute(
+      `SELECT ${this.typeText()} AS type FROM ${this.q(this.table)} WHERE ${condition}`,
+      args
+    );
+    return res.rowCount === 0 ? undefined : (res.rows[0].type ?? null);
+  }
+
   /** @override */
   async exists(primaryKey: any): Promise<boolean> {
     const args: unknown[] = [];
@@ -989,22 +1024,23 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
         // toRow serialized the extra object for an INSERT; the UPDATE merges it
         sets.push(`${this.q(column)} = ${this.sql.columnJsonMerge(column, JSON.parse(value as string), args)}`);
       } else if (column === this.mapping.typeColumn) {
-        typed = true;
-        args.push(value ?? this.modelIdentifier());
-        // Plain data keeps the stored type: a write through a parent repository never re-types a subclass row
-        sets.push(
-          value === null || value === undefined
-            ? `${this.q(column)} = COALESCE(${this.q(column)}, ${this.dialect.placeholder(args.length)})`
-            : `${this.q(column)} = ${this.dialect.placeholder(args.length)}`
-        );
+        // Plain data keeps the stored type: a write through a parent repository never re-types a subclass row. A row
+        // without type stays without: nothing tells which model of the table it is
+        if (value !== null && value !== undefined) {
+          typed = true;
+          args.push(value);
+          sets.push(
+            `${this.q(column)} = CASE WHEN COALESCE(${this.q(column)}, '') = '' THEN ${this.q(column)} ELSE ${this.dialect.placeholder(args.length)} END`
+          );
+        }
       } else {
         args.push(value);
         sets.push(`${this.q(column)} = ${this.dialect.placeholder(args.length)}`);
       }
     });
     if (!typed) {
-      args.push(this.modelIdentifier());
-      sets.push(`${this.typeText()} = COALESCE(${this.typeText()}, ${this.dialect.placeholder(args.length)})`);
+      // Also the assignment of a write without any field
+      sets.push(`${this.typeText()} = ${this.typeText()}`);
     }
     return sets;
   }
@@ -1103,8 +1139,12 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
         q += this.getQueryCondition(condition, conditionField as string, args);
       }
       const res = await this.run(tx, q, args);
-      if (conditionField && res.rowCount === 0) {
-        throw new UpdateConditionFailError(key as any, conditionField as string, condition);
+      if (res.rowCount === 0) {
+        if (conditionField) {
+          throw new UpdateConditionFailError(key as any, conditionField as string, condition);
+        }
+        // No row of this model: the junction rows of the key are not its own
+        return;
       }
       for (const { table } of junctions) {
         const junctionArgs: unknown[] = [];
@@ -1134,16 +1174,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     } else if (target.kind === "junction") {
       const owner = this.getPrimaryKey(primaryKey, true) as Record<string, unknown>;
       await this.transact(async tx => {
-        const check: unknown[] = [];
-        let q = `SELECT 1 FROM ${this.q(this.table)} WHERE ${this.pkCondition(primaryKey, check)}`;
-        if (conditionField) {
-          q += this.getQueryCondition(condition, conditionField as string, check);
-        }
-        if ((await this.run(tx, q, check)).rowCount === 0) {
-          throw conditionField
-            ? new UpdateConditionFailError(key as any, conditionField as string, condition)
-            : new StoreNotFoundError(key as any, this.table);
-        }
+        await this.lockRow(tx, primaryKey, key, conditionField, condition);
         await this.writeJunction(tx, owner, { table: target.table, relation: target.relation, rows: [] }, true);
       }).catch(err => {
         throw this.mapError("DELETE", err);
@@ -1206,7 +1237,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
   }
 
   /** @override */
-  async incrementAttributes(primaryKey: any, info: any, _conditionField?: any, _condition?: any): Promise<void> {
+  async incrementAttributes(primaryKey: any, info: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const entries: { property: string; value: number }[] = Array.isArray(info)
       ? info.map((e: any) =>
@@ -1224,12 +1255,15 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
       return `${column} = COALESCE(${column}, 0) + ${this.dialect.placeholder(args.length)}`;
     });
     sets.push(...this.lastUpdateSet(args));
-    const res = await this.execute(
-      `UPDATE ${this.q(this.table)} SET ${sets.join(", ")} WHERE ${this.pkCondition(primaryKey, args)}`,
-      args
-    );
+    let q = `UPDATE ${this.q(this.table)} SET ${sets.join(", ")} WHERE ${this.pkCondition(primaryKey, args)}`;
+    if (conditionField) {
+      q += this.getQueryCondition(condition, conditionField as string, args);
+    }
+    const res = await this.execute(q, args);
     if (res.rowCount === 0) {
-      throw new StoreNotFoundError(key as any, this.table);
+      throw conditionField
+        ? new UpdateConditionFailError(key as any, conditionField as string, condition)
+        : new StoreNotFoundError(key as any, this.table);
     }
   }
 
@@ -1271,20 +1305,32 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
   }
 
   /**
-   * Make sure the owner row exists (with its write condition when given)
+   * Lock the owner row for the transaction, so a concurrent write of its junctions waits and its condition still
+   * holds at COMMIT. An UPDATE changing nothing: every engine has it, unlike `SELECT ... FOR UPDATE`
    * @param tx - the transaction client
    * @param primaryKey - the owner key
    * @param key - the key text
+   * @param conditionField - write condition field
+   * @param condition - write condition value
    */
-  protected async requireRow(tx: SQLClient, primaryKey: any, key: string): Promise<void> {
+  protected async lockRow(
+    tx: SQLClient,
+    primaryKey: any,
+    key: string,
+    conditionField?: any,
+    condition?: any
+  ): Promise<void> {
     const args: unknown[] = [];
-    const res = await this.run(
-      tx,
-      `SELECT 1 FROM ${this.q(this.table)} WHERE ${this.pkCondition(primaryKey, args)}`,
-      args
-    );
+    const column = this.q(this.mapping.primaryKey[0]);
+    let q = `UPDATE ${this.q(this.table)} SET ${column} = ${column} WHERE ${this.pkCondition(primaryKey, args)}`;
+    if (conditionField) {
+      q += this.getQueryCondition(condition, conditionField as string, args);
+    }
+    const res = await this.run(tx, q, args);
     if (res.rowCount === 0) {
-      throw new StoreNotFoundError(key as any, this.table);
+      throw conditionField
+        ? new UpdateConditionFailError(key as any, conditionField as string, condition)
+        : new StoreNotFoundError(key as any, this.table);
     }
   }
 
@@ -1300,18 +1346,19 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     const key = this.getPrimaryKey(primaryKey).toString();
     const target = this.collectionTarget(collection);
     const owner = this.getPrimaryKey(primaryKey, true) as Record<string, unknown>;
+    const conditional = this.hasItemCondition(itemWriteConditionField, itemWriteCondition);
     if (target.kind === "junction") {
       const table = target.table;
       const targetColumn = table.columns.find(c => c.role === "target")!.name;
       const position = table.columns.find(c => c.role === "position")!.name;
       const targetKey = typeof item === "object" && item !== null ? item.uuid : item;
       await this.transact(async tx => {
-        await this.requireRow(tx, primaryKey, key);
+        await this.lockRow(tx, primaryKey, key);
         if (index !== undefined) {
           const args: unknown[] = [targetKey, index];
           const p = (i: number) => this.dialect.placeholder(i);
           let q = `UPDATE ${this.q(table.name)} SET ${this.q(targetColumn)} = ${p(1)} WHERE ${this.q(position)} = ${p(2)} AND ${this.ownerCondition(table, owner, args)}`;
-          if (itemWriteCondition !== undefined) {
+          if (conditional) {
             args.push(itemWriteCondition);
             q += ` AND ${this.q(targetColumn)} = ${this.dialect.placeholder(args.length)}`;
           }
@@ -1319,10 +1366,10 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
           if (res.rowCount > 0) {
             return;
           }
-          if (itemWriteCondition !== undefined) {
+          if (conditional) {
             throw new UpdateConditionFailError(key as any, String(itemWriteConditionField), itemWriteCondition);
           }
-        } else if (itemWriteCondition !== undefined) {
+        } else if (conditional) {
           // An append with a write condition never matches, like the other stores
           throw new UpdateConditionFailError(key as any, String(itemWriteConditionField), itemWriteCondition);
         }
@@ -1338,22 +1385,18 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
       });
       return;
     }
-    if (index === undefined && itemWriteCondition !== undefined) {
-      // An append with a write condition never matches, like the other stores
-      throw new UpdateConditionFailError(key as any, String(itemWriteConditionField), itemWriteCondition);
-    }
     const column = target.column.name;
     // The item is bound as a parameter: inlining it would break (and inject) on any quote
     const args: unknown[] = [JSON.stringify(item)];
     const sets = [`${this.q(column)} = ${this.sql.columnJsonSetItem(column, 1, index)}`, ...this.lastUpdateSet(args)];
     let q = `UPDATE ${this.q(this.table)} SET ${sets.join(", ")} WHERE ${this.pkCondition(primaryKey, args)}`;
-    if (itemWriteCondition !== undefined) {
-      args.push(itemWriteCondition);
-      q += ` AND ${this.sql.columnJsonItemCondition(column, index!, String(itemWriteConditionField), args.length)}`;
-    }
+    q += this.getItemCondition(key, index, itemWriteConditionField, itemWriteCondition, args, {
+      equals: (field, param) => this.sql.columnJsonItemCondition(column, index!, field, param),
+      text: path => this.sql.columnJsonText(column, [String(index), ...path])
+    });
     const res = await this.execute(q, args);
     if (res.rowCount === 0) {
-      throw itemWriteCondition !== undefined
+      throw conditional
         ? new UpdateConditionFailError(key as any, String(itemWriteConditionField), itemWriteCondition)
         : new StoreNotFoundError(key as any, this.table);
     }
@@ -1370,21 +1413,22 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     const key = this.getPrimaryKey(primaryKey).toString();
     const target = this.collectionTarget(collection);
     const owner = this.getPrimaryKey(primaryKey, true) as Record<string, unknown>;
+    const conditional = this.hasItemCondition(itemWriteConditionField, itemWriteCondition);
     if (target.kind === "junction") {
       const table = target.table;
       const targetColumn = table.columns.find(c => c.role === "target")!.name;
       const position = this.q(table.columns.find(c => c.role === "position")!.name);
       await this.transact(async tx => {
-        await this.requireRow(tx, primaryKey, key);
+        await this.lockRow(tx, primaryKey, key);
         const args: unknown[] = [index];
         let q = `DELETE FROM ${this.q(table.name)} WHERE ${position} = ${this.dialect.placeholder(1)} AND ${this.ownerCondition(table, owner, args)}`;
-        if (itemWriteCondition !== undefined) {
+        if (conditional) {
           args.push(itemWriteCondition);
           q += ` AND ${this.q(targetColumn)} = ${this.dialect.placeholder(args.length)}`;
         }
         const res = await this.run(tx, q, args);
         if (res.rowCount === 0) {
-          throw itemWriteCondition !== undefined
+          throw conditional
             ? new UpdateConditionFailError(key as any, String(itemWriteConditionField), itemWriteCondition)
             : new StoreNotFoundError(key as any, this.table);
         }
@@ -1401,13 +1445,13 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     const args: unknown[] = [];
     const sets = [`${this.q(column)} = ${this.sql.columnJsonRemoveItem(column, index)}`, ...this.lastUpdateSet(args)];
     let q = `UPDATE ${this.q(this.table)} SET ${sets.join(", ")} WHERE ${this.pkCondition(primaryKey, args)}`;
-    if (itemWriteCondition !== undefined) {
-      args.push(itemWriteCondition);
-      q += ` AND ${this.sql.columnJsonItemCondition(column, index, String(itemWriteConditionField), args.length)}`;
-    }
+    q += this.getItemCondition(key, index, itemWriteConditionField, itemWriteCondition, args, {
+      equals: (field, param) => this.sql.columnJsonItemCondition(column, index!, field, param),
+      text: path => this.sql.columnJsonText(column, [String(index), ...path])
+    });
     const res = await this.execute(q, args);
     if (res.rowCount === 0) {
-      throw itemWriteCondition !== undefined
+      throw conditional
         ? new UpdateConditionFailError(key as any, String(itemWriteConditionField), itemWriteCondition)
         : new StoreNotFoundError(key as any, this.table);
     }

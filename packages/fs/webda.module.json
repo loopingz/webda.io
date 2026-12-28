@@ -337,6 +337,15 @@
               "type": "boolean",
               "default": false,
               "description": "Exit with 0 even when rows keep an unknown or ambiguous type"
+            },
+            "untypedModel": {
+              "type": "string",
+              "description": "Model of the rows without type, in a storage shared by several models: only print what it would do"
+            },
+            "confirmUntyped": {
+              "type": "boolean",
+              "default": false,
+              "description": "Write the model given by --untyped-model on the rows it recognizes"
             }
           },
           "phase": "initialized"

@@ -363,12 +363,15 @@ class TokenServiceTest extends WebdaApplicationTest {
       this.service.refresh(t.refreshToken),
       this.service.refresh(t.refreshToken)
     ]);
-    assert.strictEqual(results.filter(r => r.status === "fulfilled").length, 1);
-    const failed = results.find(r => r.status === "rejected") as PromiseRejectedResult;
-    assert.ok(failed.reason instanceof TokenInvalid);
-    // The winner's new token must be dead too: the family was revoked
-    const winner = (results.find(r => r.status === "fulfilled") as PromiseFulfilledResult<any>).value;
-    await assert.rejects(() => this.service.refresh(winner.refreshToken), TokenInvalid);
+    // The loser revokes the family: the winner is refused too when it sees it, else its new token is dead
+    const issued = results.filter(r => r.status === "fulfilled").map(r => r.value.refreshToken);
+    assert.ok(issued.length <= 1);
+    for (const result of results) {
+      assert.ok(result.status === "fulfilled" || result.reason instanceof TokenInvalid);
+    }
+    for (const token of [t.refreshToken, ...issued]) {
+      await assert.rejects(() => this.service.refresh(token), TokenInvalid);
+    }
   }
 
   @test

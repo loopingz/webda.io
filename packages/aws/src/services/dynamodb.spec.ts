@@ -7,7 +7,18 @@ import {
   ScanCommand
 } from "@aws-sdk/client-dynamodb";
 import { ModelNotFoundError, StoreNotFoundError, UpdateConditionFailError, User, useRepository } from "@webda/core";
-import { checkCompareAndSet, checkCreateWithoutPrimaryKey, checkTimestamps } from "@webda/core/lib/test/index.js";
+import {
+  checkCompareAndSet,
+  checkConditionalWrites,
+  checkCreateWithoutPrimaryKey,
+  checkModelIsolation,
+  checkFormerKeys,
+  checkSecondKeys,
+  checkSharedFormerKeys,
+  JoinedKeyRecord,
+  checkStoredTypes,
+  checkTimestamps
+} from "@webda/core/lib/test/index.js";
 import * as WebdaQL from "@webda/ql";
 import { suite, test } from "@webda/test";
 import { WorkerOutput } from "@webda/workout";
@@ -146,6 +157,107 @@ class DynamoDBTest extends WebdaAwsTest {
   @test
   async timestamps() {
     await checkTimestamps(this.store.getRepository(User), User, { data: i => ({ displayName: `dates${i}` }) });
+  }
+
+  /**
+   * @param identifier - the model identifier
+   * @returns a repository of a new model on the table of the store
+   */
+  sharedRepository(identifier: string): any {
+    /** Model without schema */
+    class Shared {
+      static Metadata = { Identifier: identifier, Subclasses: [] as any[] };
+      uuid: string;
+      /**
+       * @param data - initial data
+       */
+      constructor(data?: any) {
+        Object.assign(this, data);
+      }
+    }
+    return new DynamoRepository(Shared as any, ["uuid"], (<any>this.store)._client, "webda-test-users");
+  }
+
+  @test
+  async formerKeys() {
+    const client = (<any>this.store)._client;
+    const TableName = "webda-test-users";
+    const build = (model: any) => new DynamoRepository(model, ["first", "second"], client, TableName);
+    await checkSharedFormerKeys(build as any);
+    await checkFormerKeys(build(JoinedKeyRecord) as any, {
+      write: (uuid, record) => client.put({ TableName, Item: { ...record, uuid } }),
+      has: async uuid => (await client.get({ TableName, Key: { uuid } })).Item !== undefined
+    });
+  }
+
+  @test
+  async conditionalWrites() {
+    const repo = this.sharedRepository("Test/Conditions");
+    await checkConditionalWrites(repo, { data: index => ({ uuid: `cond${index}` }) });
+    // A nested field, the condition of an item is its value without a field, its absence with an undefined value
+    const at = new Date();
+    await repo.create({ uuid: "tags", team: { id: 1 }, tags: ["x", "y"], items: [{ id: "a" }, { id: "b", at }] });
+    await repo.patch("tags", { name: "named" }, "team.id", 1);
+    await assert.rejects(() => repo.patch("tags", {}, "team.id", 2), UpdateConditionFailError);
+    await repo.patch("tags", {}, "team.id", 1);
+    await assert.rejects(
+      () => repo.deleteItemFromCollection("tags", "tags", 0, undefined, "y"),
+      UpdateConditionFailError
+    );
+    await repo.deleteItemFromCollection("tags", "tags", 0, undefined, "x");
+    await assert.rejects(
+      () => repo.deleteItemFromCollection("tags", "items", 1, "at", undefined),
+      UpdateConditionFailError
+    );
+    await repo.deleteItemFromCollection("tags", "items", 1, "at", at);
+    await repo.deleteItemFromCollection("tags", "items", 0, "at", undefined);
+    const stored = await repo.get("tags");
+    assert.deepStrictEqual([stored.tags, stored.items, stored.name], [["y"], [], "named"]);
+  }
+
+  @test
+  async modelIsolation() {
+    await checkModelIsolation(this.sharedRepository("Test/Owner"), this.sharedRepository("Test/Other"), {
+      data: index => ({ uuid: `iso${index}` })
+    });
+    await checkSecondKeys(this.sharedRepository("Test/Owner"), this.sharedRepository("Test/Other"), {
+      data: index => ({ uuid: `second${index}` })
+    });
+    const client = (<any>this.store)._client;
+    const TableName = "webda-test-users";
+    await checkStoredTypes(
+      this.sharedRepository("Test/Typed"),
+      {
+        seed: (_key, Item) => client.put({ TableName, Item }),
+        type: async uuid => (await client.get({ TableName, Key: { uuid } })).Item.__type
+      },
+      { data: index => ({ uuid: `type${index}` }) }
+    );
+    // Another error of the database is not a refused write
+    const failing: any = this.sharedRepository("Test/Failing");
+    failing.client = {
+      delete: async () => {
+        throw new Error("Unavailable");
+      }
+    };
+    await assert.rejects(() => failing.delete("x"), /Unavailable/);
+    await assert.rejects(() => failing.discardRow("x", null), /Unavailable/);
+    // Many subclasses: a condition takes 100 types at most
+    const wide = this.sharedRepository("Test/Wide");
+    const Wide = wide.getRootModel();
+    for (let i = 0; i < 120; i++) {
+      Wide.Metadata.Subclasses.push(this.sharedRepository(`Test/Wide${i}`).getRootModel());
+    }
+    const last = new DynamoRepository(
+      Wide.Metadata.Subclasses[119],
+      ["uuid"],
+      (<any>this.store)._client,
+      "webda-test-users"
+    );
+    await last.create({ uuid: "wide" } as any);
+    await wide.patch("wide", { name: "x" });
+    await wide.update({ uuid: "wide", name: "y" });
+    assert.strictEqual(((await last.get("wide")) as any).name, "y");
   }
 
   @test
@@ -556,7 +668,7 @@ class DynamoDBTest extends WebdaAwsTest {
       );
       await assert.rejects(() => this.repo.delete("plop"), /Unknown/);
       await assert.rejects(() => this.repo.patch("plop", { t: "l" } as any), /Unknown/);
-      await assert.rejects(() => this.repo.update({ uuid: "plop" } as any), /Unknown/);
+      await assert.rejects(() => this.repo.update(new User({ uuid: "plop" } as any) as any), /Unknown/);
       await assert.rejects(() => this.repo.create({ uuid: "plop" } as any), /Unknown/);
       await assert.rejects(() => this.repo.incrementAttributes("plop", ["t"] as any), /Unknown/);
     } finally {
@@ -575,9 +687,10 @@ class DynamoDBTest extends WebdaAwsTest {
     });
     assert.strictEqual(await this.repo.compareAndSet("k", ["a", 0, "b.c"], "old", "new"), true);
     assert.strictEqual(calls[0].UpdateExpression, "SET #p0[0].#p2 = :value");
-    assert.strictEqual(calls[0].ConditionExpression, "#p0[0].#p2 = :expected");
-    assert.deepStrictEqual(calls[0].ExpressionAttributeNames, { "#p0": "a", "#p2": "b.c" });
-    assert.deepStrictEqual(calls[0].ExpressionAttributeValues, { ":value": "new", ":expected": "old" });
+    assert.ok(calls[0].ConditionExpression.startsWith("#p0[0].#p2 = :expected AND (#type IN ("));
+    assert.deepStrictEqual(calls[0].ExpressionAttributeNames, { "#p0": "a", "#p2": "b.c", "#type": "__type" });
+    const { ":value": value, ":expected": expected } = calls[0].ExpressionAttributeValues;
+    assert.deepStrictEqual([value, expected], ["new", "old"]);
     fails = true;
     await assert.rejects(() => this.repo.compareAndSet("k", ["a"], "old", "new"), /Unavailable/);
     update.restore();

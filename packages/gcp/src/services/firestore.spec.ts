@@ -8,7 +8,14 @@ import {
 } from "@webda/core";
 import {
   checkCompareAndSet,
+  checkConditionalWrites,
   checkCreateWithoutPrimaryKey,
+  checkModelIsolation,
+  checkFormerKeys,
+  checkSecondKeys,
+  checkSharedFormerKeys,
+  JoinedKeyRecord,
+  checkStoredTypes,
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
@@ -202,18 +209,106 @@ class FireStoreTest extends WebdaApplicationTest {
     assert.deepStrictEqual((await repo.get("id1")).items, [{ name: "c" }]);
     await assert.rejects(() => repo.deleteItemFromCollection("id2", "items", 0), StoreNotFoundError);
 
+    await assert.rejects(() => repo.upsertItemToCollection("id1", "items", {}, -1), /non-negative/);
+    await repo.patch("id1", { items: "text" });
+    await assert.rejects(() => repo.upsertItemToCollection("id1", "items", {}), /must be an array/);
+
     // Other errors are not translated
-    vi.spyOn(repo, "getDocumentRef").mockImplementation(
-      () =>
-        <any>{
-          id: "id1",
-          update: async () => {
-            throw new Error("FAKE");
-          }
-        }
-    );
+    vi.spyOn(this.store.firestore, "runTransaction").mockRejectedValue(new Error("FAKE"));
     await assert.rejects(() => repo.upsertItemToCollection("id1", "items", {}), /FAKE/);
     await assert.rejects(() => repo.incrementAttributes("id1", ["counter"]), /FAKE/);
+    await assert.rejects(() => repo.delete("id1"), /FAKE/);
+  }
+
+  /**
+   * @param identifier - the model identifier
+   * @returns a repository of a new model on the collection of the store
+   */
+  sharedRepository(identifier: string): FireStoreRepository<any> {
+    /** Model without schema */
+    class Shared {
+      static Metadata = { Identifier: identifier, Subclasses: [] as any[] };
+      uuid: string;
+      /**
+       * @param data - initial data
+       */
+      constructor(data?: any) {
+        Object.assign(this, data);
+      }
+    }
+    return new FireStoreRepository(Shared as any, ["uuid"], this.store.firestore, this.collection);
+  }
+
+  @test
+  async conditionalWrites() {
+    // Transactions on one document are run again when they conflict, after a delay
+    await checkConditionalWrites(this.sharedRepository("Test/Conditions"), {
+      data: index => ({ uuid: `cond${index}` }),
+      concurrency: 2
+    });
+  }
+
+  @test
+  async formerKeys() {
+    const documents = this.store.firestore.collection(this.collection);
+    const build = (model: any) =>
+      new FireStoreRepository<any>(model, ["first", "second"], this.store.firestore, this.collection);
+    await checkSharedFormerKeys(build as any);
+    await checkFormerKeys(build(JoinedKeyRecord) as any, {
+      write: (uid, record) => documents.doc(uid).set({ ...record }),
+      has: async uid => (await documents.doc(uid).get()).exists
+    });
+  }
+
+  @test
+  async modelWithoutMetadata() {
+    /** A model of its own: nothing to stamp */
+    class Plain {
+      uuid: string;
+    }
+    const repo: any = new FireStoreRepository(Plain as any, ["uuid"], this.store.firestore, this.collection);
+    await repo.create({ uuid: "plain", name: "a", __type: "Test/Other" });
+    await repo.patch("plain", { name: "b", __type: "Test/Other" });
+    const stored = async () => (await repo.getDocumentRef("plain").get()).data();
+    assert.deepStrictEqual(await stored(), { uuid: "plain", name: "b" });
+    // A type the application does not know is kept
+    await repo.getDocumentRef("plain").update({ __type: "Test/Unknown" });
+    await repo.patch("plain", { name: "c" });
+    assert.deepStrictEqual(await stored(), { uuid: "plain", name: "c", __type: "Test/Unknown" });
+  }
+
+  @test
+  async modelIsolation() {
+    const owner = this.sharedRepository("Test/Owner");
+    const other = this.sharedRepository("Test/Other");
+    await checkModelIsolation(owner, other, { data: index => ({ uuid: `iso${index}` }) });
+    await checkSecondKeys(owner, other, { data: index => ({ uuid: `second${index}` }) });
+    await checkStoredTypes(
+      owner,
+      {
+        seed: (key, data) => owner.getDocumentRef(key).set(data),
+        type: async key => (await owner.getDocumentRef(key).get()).data()!.__type
+      },
+      { data: index => ({ uuid: `type${index}` }) }
+    );
+    await owner.getDocumentRef("free").set({ uuid: "free" });
+    await owner.discardRow("free", "Test/Owner");
+    assert.strictEqual(await owner.storedTypeAt("free"), null);
+    await owner.discardRow("free", null);
+    await owner.discardRow("free", null);
+    assert.strictEqual(await owner.storedTypeAt("free"), undefined);
+    // The pages are filled with the documents of the model, whatever the other ones in between
+    for (let i = 0; i < 6; i++) {
+      await (i % 2 ? owner : other).create({ uuid: `page${i}`, note: "page", order: i });
+    }
+    const orders: number[][] = [];
+    let token: string | undefined;
+    do {
+      const page = await other.query(`note = 'page' ORDER BY order ASC LIMIT 2${token ? ` OFFSET '${token}'` : ""}`);
+      orders.push(page.results.map((item: any) => item.order));
+      token = page.continuationToken;
+    } while (token);
+    assert.deepStrictEqual(orders, [[0, 2], [4]]);
   }
 
   /**

@@ -408,18 +408,19 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
             }
             await useRouter().execute(ctx);
           } catch (err) {
+            const status = WebdaError.getErrorStatus(err) || 500;
             if (typeof err === "number") {
               ctx.statusCode = err;
-            } else if (WebdaError.isHttpError(err)) {
+            } else if (status < 500) {
               this.log("DEBUG", "Sending error", err.message);
-              ctx.statusCode = err.getResponseCode();
+              ctx.statusCode = status;
               // Handle redirect
               if (err instanceof WebdaError.Redirect) {
                 ctx.setHeader("Location", err.location);
               }
             } else {
               this.log("ERROR", err);
-              ctx.statusCode = 500;
+              ctx.statusCode = status;
             }
           }
           emitCoreEvent("Webda.Result", { context: ctx });

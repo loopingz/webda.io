@@ -1707,7 +1707,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
    */
   protected toFlowError(err: any, operation: string): FlowError {
     let code: string;
-    const status = typeof err?.getResponseCode === "function" ? err.getResponseCode() : undefined;
+    const status = WebdaError.getErrorStatus(err) ?? 500;
     if (err instanceof TaskError) {
       code = err.code;
     } else if (NOT_RETRYABLE_STATUS[status]) {

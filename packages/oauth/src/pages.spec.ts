@@ -32,9 +32,11 @@ class PagesTest extends OAuthTest {
 
   @test
   async pageShowsUnverifiedNotice() {
-    const html = consentHtml("/oauth", "n");
-    assert.ok(html.includes("Unverified application: its name was chosen by whoever registered it."));
+    const html = consentHtml("/oauth", "n", "/login");
+    assert.ok(html.includes("Unverified application: its name was chosen by whoever "));
     assert.ok(html.includes("Redirects to "));
+    // A metadata document client is shown the same way: its host is not a proof of what it is
+    assert.ok(html.includes('req.client.published ? "Published by " : "Redirects to "'));
   }
 
   @test
@@ -137,7 +139,7 @@ class PagesTest extends OAuthTest {
     assert.match(renderPage("<T>", "<p>b</p>"), /<title>&lt;T&gt;<\/title>/);
     assert.throws(() => renderPage("t", "", "x()"), /nonce/);
     assert.match(renderPage("t", "", "x()", "n1"), /<script nonce="n1">x\(\)<\/script>/);
-    assert.match(consentHtml(`/a"b`, "n"), /data-api="\/a&quot;b"/);
+    assert.match(consentHtml(`/a"b`, "n", "/login"), /data-api="\/a&quot;b"/);
     assert.match(deviceHtml(`/a"b`, "n"), /data-api="\/a&quot;b"/);
     assert.match(resultHtml("error", "<i>"), /Sign-in failed: &lt;i&gt;/);
     // No error code

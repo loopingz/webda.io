@@ -2,6 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { vi } from "vitest";
 import { RefreshToken, useService } from "@webda/core";
+import { recordAttempt } from "./attempts.js";
 import { OAuthTest, registerTestOperations, unregisterTestOperations } from "./test/oauthtest.js";
 import { OAuthCode, OAuthDeviceCode, OAuthGrant, OAuthRegisteredClient } from "./models.model.js";
 import { OAuthServer } from "./oauthserver.service.js";
@@ -88,8 +89,8 @@ class RevokeTest extends OAuthTest {
     assert.strictEqual(missing.body.error, "invalid_request");
     assert.strictEqual((await this.form("/oauth/revoke", { client_id: "app" })).body.error, "invalid_request");
     const unknown = await this.form("/oauth/revoke", { token: t.refresh_token, client_id: "nope" });
-    assert.strictEqual(unknown.status, 401);
-    assert.strictEqual(unknown.body.error, "invalid_client");
+    // RFC 7009 §2.2: a token that is not one of the client is ignored
+    assert.strictEqual(unknown.status, 200);
     assert.ok(await useService("TokenService").verifyAccess(t.access_token));
   }
 
@@ -692,12 +693,12 @@ class RevokeTest extends OAuthTest {
     );
     await OAuthDeviceCode.ref("GGGGGGGG").delete();
 
-    // 10. recordAttempt evicts oldest key when size exceeds LOOKUP_MAX_KEYS (10000)
+    // 10. recordAttempt evicts oldest key when size exceeds 10000
     const map = new Map<string, number[]>();
     for (let i = 0; i < 10_001; i++) {
       map.set(`k${i}`, [now]);
     }
-    server.recordAttempt(map, ["k_new"], now);
+    recordAttempt(map, ["k_new"], now);
     assert.strictEqual(map.size, 10_000);
     assert.strictEqual(map.has("k0"), false);
   }

@@ -18,7 +18,7 @@ let mockCoreServices: Record<string, any> = {};
 /** Models returned by the mocked useApplication().getModels() — used by build() */
 let mockModels: Record<string, any> = {};
 
-vi.mock("@webda/core", () => {
+vi.mock("@webda/core", async () => {
   class MockServiceParameters {
     load(params: any = {}) {
       Object.assign(this, params);
@@ -86,7 +86,7 @@ vi.mock("@webda/core", () => {
     queueFlow: () => undefined,
     MarkdownTimeout: class extends Error {},
     HttpContext: class {},
-    WebdaError: { OperationCancelledError: class extends Error {} },
+    WebdaError: await vi.importActual("@webda/core/lib/errors/errors.js"),
     getOperationStreaming: (op: any) => op?.streaming ?? op?.grpc?.streaming ?? "none",
     normalizeIp: (ip: any) => ip,
     requestConnection: () => ({ scheme: "http" }),

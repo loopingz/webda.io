@@ -2,7 +2,7 @@ import { useLog } from "@webda/workout";
 import type { ServerResponse } from "node:http";
 import { callOperation, getOperationStreaming } from "../core/operations.js";
 import { useInstanceStorage } from "../core/instancestorage.js";
-import { SessionUnverified } from "../errors/errors.js";
+import { getErrorStatus, SessionUnverified } from "../errors/errors.js";
 import { whileSessionLives } from "../session/live.js";
 import type { WebContext } from "../contexts/webcontext.js";
 import { RestStreamingOperationContext, type RestStreamFormat } from "../contexts/restcontext.js";
@@ -75,7 +75,7 @@ async function streamOperation(
       stream.abortBeforeStart();
       throw err;
     }
-    const status = typeof err?.getResponseCode === "function" ? err.getResponseCode() : undefined;
+    const status = getErrorStatus(err);
     const clientError = (status >= 400 && status < 500) || err instanceof SessionUnverified;
     if (!clientError) useLog("ERROR", `[REST ${operationId}] streamed operation threw:`, err);
     await stream.writeError(clientError ? String(err.message ?? "Error") : "Internal server error", status || 500);

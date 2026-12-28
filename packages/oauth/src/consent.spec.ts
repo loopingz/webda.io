@@ -344,7 +344,7 @@ class ConsentTest extends OAuthTest {
     await this.authorize(b, { scope: "Task.*" });
     const { csrf } = await this.op(b, "OAuth.Consent.Get");
     const { redirect } = await this.op(b, "OAuth.Consent.Decide", { allow: false, operations: [], csrf });
-    assert.deepStrictEqual(query(redirect), { error: "access_denied", state: "s" });
+    assert.deepStrictEqual(query(redirect), { error: "access_denied", state: "s", iss: "http://test.webda.io" });
     assert.ok(redirect.startsWith("http://127.0.0.1:1234/callback?"));
     // The pending request is gone: no second decision
     assert.strictEqual(b.jar[PENDING_COOKIE], undefined);
@@ -527,14 +527,26 @@ class ConsentTest extends OAuthTest {
     const b = await this.browser();
     await this.login(b, "u1");
     const params = { client_id: "dcr_query", redirect_uri: "https://client.example.com/cb?tenant=acme" };
-    // An error reported to the client
-    const none = await this.authorize(b, { ...params, scope: "Task.*", prompt: "none" });
-    assert.match(none.headers.Location, /^https:\/\/client\.example\.com\/cb\?tenant=acme&error=consent_required/);
     // A refusal of the user
     await this.authorize(b, { ...params, scope: "Task.*" });
     const { csrf } = await this.op(b, "OAuth.Consent.Get");
     const { redirect } = await this.op(b, "OAuth.Consent.Decide", { allow: false, operations: [], csrf });
-    assert.strictEqual(redirect, "https://client.example.com/cb?tenant=acme&error=access_denied&state=s");
+    assert.strictEqual(
+      redirect,
+      `https://client.example.com/cb?tenant=acme&error=access_denied&state=s&iss=${encodeURIComponent("http://test.webda.io")}`
+    );
+    // An error reported to the client, once the user accepted it
+    await this.authorize(b, { ...params, scope: "Task.Get" });
+    const request = await this.op(b, "OAuth.Consent.Get");
+    await this.op(b, "OAuth.Consent.Decide", {
+      allow: true,
+      operations: ["Task.Get"],
+      csrf: request.csrf,
+      remember: true
+    });
+    const none = await this.authorize(b, { ...params, scope: "Task.*", prompt: "none" });
+    assert.match(none.headers.Location, /^https:\/\/client\.example\.com\/cb\?tenant=acme&error=consent_required/);
+    await OAuthGrant.ref("u1:dcr_query").delete();
     await OAuthRegisteredClient.ref("dcr_query").delete();
   }
 

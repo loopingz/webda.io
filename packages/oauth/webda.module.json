@@ -109,10 +109,47 @@
             },
             "type": "array"
           },
+          "clientMetadataMaxRequests": {
+            "default": 20,
+            "description": "Documents of unknown clients read at the same time, and as many of known clients, one for each host. A client\naddress uses at most a quarter of each, an IPv6 /56 three eighths and a /48 half",
+            "type": "number"
+          },
+          "clientMetadataPorts": {
+            "default": [
+              443
+            ],
+            "description": "Ports a Client ID Metadata Document may be served on. Add others for development or tests only: the server sends\na request to the address an anonymous caller names",
+            "items": {
+              "type": "number"
+            },
+            "type": "array"
+          },
+          "clientMetadataRateLimit": {
+            "default": 20,
+            "description": "Documents of unknown clients read per client address (IPv6 /64) in the window: twice as many for an IPv6 /56, four\ntimes for a /48",
+            "type": "number"
+          },
+          "clientMetadataRateWindow": {
+            "default": 600,
+            "description": "Window of the metadata document rate limit (s)",
+            "type": "number"
+          },
+          "clientMetadataStaleTtl": {
+            "default": 86400,
+            "description": "How long (s) after it was read the last document of a client still answers the refreshes of its tokens while its\nhost does not answer; 0 to refuse them. A host that answers that the document is gone ends them at once. A client\nwith tokens is known for that time",
+            "type": "number"
+          },
           "clientMetadataTimeout": {
             "default": 5,
             "description": "Client metadata timeout",
             "type": "number"
+          },
+          "clientRedirectSchemes": {
+            "description": "Schemes without a dot accepted in the redirect URIs of the registered and metadata document clients, besides\nhttps, loopback http and the schemes named after a domain (`com.example.app`). Replaces the default list:\n`cursor`, `vscode` and `vscode-insiders`",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "clients": {
             "$ref": "#/definitions/Record%3Cstring%2C%20Partial%3COmit%3COAuthClient%2C%20%22id%22%3E%3E%20%7C%20null%3E",
@@ -146,7 +183,7 @@
             "type": "string"
           },
           "loginUrl": {
-            "description": "Application login page, receives `?redirect=`",
+            "description": "Application login page, receives `?redirect=`, and `&prompt=login` when the client asks for a new login: the page\nmust then log in again a user who is already logged in, as the providers of `@webda/auth` do",
             "type": "string"
           },
           "refreshTtl": {
@@ -233,6 +270,7 @@
         },
         "required": [
           "clientMetadataHosts",
+          "clientRedirectSchemes",
           "clients",
           "loginUrl",
           "type"
@@ -327,7 +365,7 @@
                   "type": "array"
                 },
                 "authAt": {
-                  "description": "When the user logged in, before the consent (ms)",
+                  "description": "Time of the login of the session that consented (ms)",
                   "type": "number"
                 },
                 "consentedAt": {
@@ -496,7 +534,7 @@
                   "type": "array"
                 },
                 "authAt": {
-                  "description": "When the user logged in, before the consent (ms)",
+                  "description": "Time of the login of the session that consented (ms)",
                   "type": "number"
                 },
                 "consentedAt": {
@@ -665,7 +703,7 @@
                   "type": "array"
                 },
                 "authAt": {
-                  "description": "When the user logged in, before the consent (ms)",
+                  "description": "Time of the login of the session that consented (ms)",
                   "type": "number"
                 },
                 "consentedAt": {
@@ -914,7 +952,7 @@
                   "type": "array"
                 },
                 "authAt": {
-                  "description": "When the user logged in, before the consent (ms)",
+                  "description": "Time of the login of the session that consented (ms)",
                   "type": "number"
                 },
                 "consentedAt": {
@@ -1097,7 +1135,7 @@
                   "type": "array"
                 },
                 "authAt": {
-                  "description": "When the user logged in, before the consent (ms)",
+                  "description": "Time of the login of the session that consented (ms)",
                   "type": "number"
                 },
                 "consentedAt": {
@@ -1280,7 +1318,7 @@
                   "type": "array"
                 },
                 "authAt": {
-                  "description": "When the user logged in, before the consent (ms)",
+                  "description": "Time of the login of the session that consented (ms)",
                   "type": "number"
                 },
                 "consentedAt": {
@@ -2027,22 +2065,33 @@
           "additionalProperties": false,
           "properties": {
             "host": {
+              "description": "Metadata document client: the host that publishes it, and the one it redirects to when it differs. Registered\nclient: the host it redirects to, \"local application\" for the machine of the user",
               "type": "string"
             },
             "id": {
+              "description": "client_id",
               "type": "string"
             },
             "logo": {
+              "description": "Logo URL, chosen by the client unless it is `verified`",
               "type": "string"
             },
             "name": {
+              "description": "Name, chosen by the client unless it is `verified`",
               "type": "string"
             },
+            "published": {
+              "default": false,
+              "description": "Described by a document at the address of its id",
+              "type": "boolean"
+            },
             "uri": {
+              "description": "Home page, chosen by the client unless it is `verified`",
               "type": "string"
             },
             "verified": {
               "default": false,
+              "description": "Listed in the configuration of the server: nobody checked the others",
               "type": "boolean"
             }
           },

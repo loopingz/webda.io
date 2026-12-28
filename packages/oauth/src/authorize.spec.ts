@@ -30,6 +30,7 @@ class AuthorizeTest extends OAuthTest {
     assert.deepStrictEqual(res.body.code_challenge_methods_supported, ["S256"]);
     assert.deepStrictEqual(res.body.token_endpoint_auth_methods_supported, ["none"]);
     assert.strictEqual(res.body.client_id_metadata_document_supported, true);
+    assert.strictEqual(res.body.authorization_response_iss_parameter_supported, true);
     assert.strictEqual(res.body.webda_result_uri, "http://test.webda.io/oauth/done");
     assert.strictEqual(res.body.webda_operations_uri, undefined); // no OperationsTransport configured
     assert.strictEqual(res.headers["Cache-Control"], "no-store");
@@ -84,7 +85,8 @@ class AuthorizeTest extends OAuthTest {
     assert.deepStrictEqual(query(missingPkce.headers.Location), {
       error: "invalid_request",
       error_description: "PKCE S256 required",
-      state: "s"
+      state: "s",
+      iss: "http://test.webda.io"
     });
     assert.ok(missingPkce.headers.Location.startsWith("http://127.0.0.1:1234/callback?"));
     const plain = await this.get(b, "/oauth/authorize", {
@@ -126,7 +128,8 @@ class AuthorizeTest extends OAuthTest {
     const longState = await this.get(b, "/oauth/authorize", { ...base, state: "s".repeat(257) });
     assert.deepStrictEqual(query(longState.headers.Location), {
       error: "invalid_request",
-      error_description: "state is too long"
+      error_description: "state is too long",
+      iss: "http://test.webda.io"
     });
     const longScope = await this.get(b, "/oauth/authorize", {
       ...base,
@@ -221,7 +224,8 @@ class AuthorizeTest extends OAuthTest {
       assert.deepStrictEqual(query(res.headers.Location), {
         error: "invalid_request",
         error_description: "Authorization request is too large",
-        state: "s".repeat(256)
+        state: "s".repeat(256),
+        iss: "http://test.webda.io"
       });
       assert.strictEqual(Object.keys(res.cookies).length, 0);
       assert.strictEqual(b.jar["webda_oauth_pending"], undefined);

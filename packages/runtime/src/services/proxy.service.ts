@@ -788,7 +788,7 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
         await this.authorize(context);
         return resolveBackendUrl(this.getBackend(context), rest);
       } catch (err) {
-        if (err instanceof WebdaError.HttpError) {
+        if (WebdaError.isHttpError(err)) {
           return err.getResponseCode();
         }
         throw err;
@@ -969,7 +969,7 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
     try {
       target = resolveBackendUrl(host, url);
     } catch (err) {
-      if (err instanceof WebdaError.HttpError) {
+      if (WebdaError.isHttpError(err)) {
         throw err;
       }
       this.onError(err);
@@ -1023,7 +1023,7 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
         if (ctx.hasFlushedHeaders()) {
           output.destroy();
         } else {
-          ctx.writeHead(e instanceof WebdaError.HttpError ? e.getResponseCode() : timedOut ? 504 : 502);
+          ctx.writeHead(WebdaError.isHttpError(e) ? e.getResponseCode() : timedOut ? 504 : 502);
         }
       };
       output?.once("close", onClientClose);

@@ -250,6 +250,8 @@ class McpOAuthEndToEndTest extends OAuthTest {
     assert.ok(redirect.startsWith(`${options.redirectUri}?`), redirect);
     const callback = new URL(redirect);
     assert.strictEqual(callback.searchParams.get("state"), "st");
+    // RFC 9207: the issuer the client discovered
+    assert.strictEqual(callback.searchParams.get("iss"), as.issuer);
     const token = await this.postForm(as.token_endpoint, {
       grant_type: "authorization_code",
       code: callback.searchParams.get("code")!,
@@ -430,6 +432,35 @@ class McpOAuthEndToEndTest extends OAuthTest {
     // claude.ai and ChatGPT connectors: a hosted https callback
     const request = await this.clientLifecycle("https://claude.ai/api/mcp/auth_callback", true);
     assert.strictEqual(request.client.host, "claude.ai");
+  }
+
+  @test
+  async clientAskingForANewLogin() {
+    const redirectUri = "http://127.0.0.1:43125/callback";
+    const { as } = await this.discover();
+    assert.ok(as.prompt_values_supported.includes("login"));
+    const clientId = await this.register(as, redirectUri);
+    const { jar } = await this.authorize(as, { clientId, redirectUri, scope: "Task.*" });
+    const params = new URLSearchParams({
+      response_type: "code",
+      client_id: clientId,
+      redirect_uri: redirectUri,
+      code_challenge: createHash("sha256").update("v").digest("base64url"),
+      code_challenge_method: "S256",
+      scope: "Task.*",
+      prompt: "login"
+    });
+    const started = await this.browse(jar, `${as.authorization_endpoint}?${params}`);
+    const login = new URL(started.headers.get("location")!, this.base);
+    assert.strictEqual(login.pathname, "/login");
+    assert.strictEqual(login.searchParams.get("prompt"), "login");
+    // The session of the browser is older than the request: what the consent page reads to offer a new login
+    const refused = await this.browse(jar, "/oauth/consent/request");
+    assert.strictEqual(refused.status, 401);
+    assert.strictEqual((await refused.json()).error.code, "REAUTHENTICATION_REQUIRED");
+    const back = await this.browse(jar, login.href);
+    assert.strictEqual(new URL(back.headers.get("location")!).pathname, "/oauth/consent");
+    assert.strictEqual((await this.browse(jar, "/oauth/consent/request")).status, 200);
   }
 
   @test

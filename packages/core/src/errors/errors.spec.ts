@@ -1,7 +1,8 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import * as WebdaError from "./errors.js";
-import { ModelNotFoundError } from "@webda/models";
+import { InvalidKeyError, ModelNotFoundError } from "@webda/models";
+import { QueryCostError } from "@webda/ql";
 
 @suite
 class ErrorsTest {
@@ -17,6 +18,28 @@ class ErrorsTest {
     assert.strictEqual(WebdaError.isHttpError(new ModelNotFoundError("k1")), true);
     assert.strictEqual(WebdaError.isHttpError(new WebdaError.CodeError("E", "err")), false);
     assert.strictEqual(WebdaError.isHttpError(new Error("boom")), false);
+  }
+
+  @test
+  status() {
+    for (const [err, status, http, client] of [
+      [new WebdaError.NotFound("gone"), 404, true, true],
+      [new WebdaError.ServiceUnavailable("later"), 503, true, false],
+      [new WebdaError.CodeError("E", "err"), 500, false, false],
+      // The errors of the models and of the queries are no HttpError
+      [new ModelNotFoundError("k1"), 404, true, true],
+      [new InvalidKeyError("k1"), 400, true, true],
+      [new QueryCostError(50), 400, true, true],
+      [new Error("boom"), undefined, false, false],
+      [Object.assign(new Error("boom"), { getResponseCode: "400" }), undefined, false, false],
+      [{ getResponseCode: () => 400 }, 400, false, false],
+      [404, undefined, false, false],
+      [undefined, undefined, false, false]
+    ] as [unknown, number | undefined, boolean, boolean][]) {
+      assert.strictEqual(WebdaError.getErrorStatus(err), status, `${err}`);
+      assert.strictEqual(WebdaError.isHttpError(err), http, `${err}`);
+      assert.strictEqual(WebdaError.isClientError(err), client, `${err}`);
+    }
   }
 
   @test

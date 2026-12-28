@@ -47,6 +47,27 @@ class CoreTest extends WebdaInternalTest {
   }
 
   @test
+  createServiceFatalError() {
+    const refusing = (error: Error) => ({
+      createConfiguration: () => {
+        throw error;
+      }
+    });
+    const core: any = this.webda;
+    try {
+      // A service that cannot be created is logged, the others are created
+      core.moddas["refusing"] = refusing(new Error("not fatal"));
+      assert.strictEqual(core.createService("refusing"), undefined);
+      // Unless it says that the application must not start
+      core.moddas["refusing"] = refusing(new WebdaError.FatalInitError("fatal"));
+      assert.throws(() => core.createService("refusing"), /fatal/);
+    } finally {
+      delete core.moddas["refusing"];
+      delete core.serviceErrors["refusing"];
+    }
+  }
+
+  @test
   getServiceSample() {
     console.log(this.webda.getServices());
     assert.notStrictEqual(this.webda.getService("SampleService"), undefined);

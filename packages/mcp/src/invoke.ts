@@ -296,19 +296,15 @@ export function toToolResult(
  * @returns its code and message, undefined when it must be masked
  */
 export function toClientError(err: unknown): { code: string; message: string } | undefined {
-  if (err instanceof WebdaError.CodeError) {
-    const status = err.getResponseCode();
-    return (status >= 400 && status < 500) ||
-      err instanceof MarkdownTimeout ||
-      err instanceof WebdaError.SessionUnverified
-      ? { code: err.getCode(), message: err.message }
-      : undefined;
+  if (
+    !WebdaError.isClientError(err) &&
+    !(err instanceof MarkdownTimeout) &&
+    !(err instanceof WebdaError.SessionUnverified)
+  ) {
+    return undefined;
   }
-  // The errors of the stores and of the queries (cost, scan, page token) are no WebdaError
-  const { getResponseCode, code } = (err ?? {}) as { getResponseCode?(): number; code?: unknown };
-  return err instanceof Error && getResponseCode?.call(err) === 400
-    ? { code: typeof code === "string" ? code : "BAD_REQUEST", message: err.message }
-    : undefined;
+  const { code } = err as { code?: unknown };
+  return { code: typeof code === "string" && code ? code : "BAD_REQUEST", message: err.message };
 }
 
 /**

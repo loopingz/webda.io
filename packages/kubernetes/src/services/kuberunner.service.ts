@@ -2,6 +2,7 @@ import * as k8s from "@kubernetes/client-node";
 import { AsyncAction, JobInfo, Runner, RunnerParameters } from "@webda/async";
 import { templateVariables } from "@webda/core";
 import { FileUtils, YAMLUtils } from "@webda/utils";
+import { randomUUID } from "node:crypto";
 import { getKubernetesApiClient, K8sConfiguration, KubernetesParameters } from "../utils/client.js";
 
 const DEFAULT_JOB_DEFINITION = `apiVersion: batch/v1
@@ -17,6 +18,11 @@ spec:
           resources: {}
       restartPolicy: Never
 `;
+
+/**
+ * The variable signing the status reports of a job: given through a Secret, never in the resource
+ */
+const SECRET_ENV = "JOB_SECRET_KEY";
 
 /**
  * Parameters for the KubeRunner
@@ -104,24 +110,61 @@ export default class KubeRunner<T extends KubeRunnerParameters = KubeRunnerParam
       ...info,
       env: process.env
     });
+    const containers = resources.spec?.template?.spec?.containers;
+    const secretName = `webda-job-${randomUUID()}`;
     // Inject environment variable
-    if (resources.spec?.template?.spec?.containers) {
-      for (const cont of resources.spec.template.spec.containers) {
+    if (containers) {
+      for (const cont of containers) {
         cont.env ??= [];
         for (const [envKey, value] of Object.entries(info)) {
           if (!envKey.startsWith("JOB_")) {
             continue;
           }
-          cont.env.push({
-            name: envKey,
-            value
-          });
+          cont.env.push(
+            envKey === SECRET_ENV
+              ? { name: envKey, valueFrom: { secretKeyRef: { name: secretName, key: envKey } } }
+              : { name: envKey, value }
+          );
         }
       }
     }
     // Launch the resource now
     const result = await this.client.create(resources);
+    if (containers) {
+      await this.createSecret(secretName, info, result);
+    }
     return { metadata: result.metadata, apiVersion: result.apiVersion, kind: result.kind };
+  }
+
+  /**
+   * Create the Secret holding the key of the job, owned by the launched resource: Kubernetes deletes it with it.
+   *
+   * It comes second as it needs the uid of its owner: the pod waits for it. Without it the resource is deleted.
+   * @param name - the name of the Secret
+   * @param info - the job information
+   * @param owner - the launched resource
+   */
+  protected async createSecret(name: string, info: JobInfo, owner: k8s.KubernetesObject): Promise<void> {
+    const { apiVersion, kind } = owner;
+    const metadata = owner.metadata!;
+    try {
+      await this.client.create(<k8s.V1Secret>{
+        apiVersion: "v1",
+        kind: "Secret",
+        metadata: {
+          name,
+          namespace: metadata.namespace,
+          ownerReferences: [{ apiVersion, kind, name: metadata.name, uid: metadata.uid }]
+        },
+        immutable: true,
+        stringData: { [SECRET_ENV]: info[SECRET_ENV] }
+      });
+    } catch (err) {
+      await this.client
+        .delete(owner, undefined, undefined, undefined, undefined, "Background")
+        .catch(error => this.log("ERROR", `Cannot delete ${kind} ${metadata.name}`, error));
+      throw err;
+    }
   }
 
   /**

@@ -57,10 +57,25 @@ export default abstract class PubSubService<
    * @returns the result
    */
   unserialize<L>(data: string, proto?: { new (): L }): L {
-    if (proto) {
-      return Object.assign(new proto(), JSON.parse(data));
+    const message = JSON.parse(data);
+    return proto ? this.fillEvent(new proto(), message) : message;
+  }
+
+  /**
+   * Fill an event with the data of a message: neither its prototype nor its methods can be replaced
+   * @param event - the event to fill
+   * @param message - the parsed message
+   * @returns the event
+   */
+  protected fillEvent<L>(event: L, message: any): L {
+    for (const key of Object.keys(message ?? {})) {
+      if (key === "__proto__" || key === "constructor") continue;
+      let holder: object = event as object;
+      while (holder && !Object.hasOwn(holder, key)) holder = Object.getPrototypeOf(holder);
+      if (holder && typeof Object.getOwnPropertyDescriptor(holder, key).value === "function") continue;
+      event[key] = message[key];
     }
-    return JSON.parse(data);
+    return event;
   }
 
   /**

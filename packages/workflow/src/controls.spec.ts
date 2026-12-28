@@ -97,6 +97,7 @@ class ControlsTest extends WorkflowTestBase {
         uuid: `signal-${id}`,
         event: "e",
         key: "k",
+        system: true,
         createdAt: 5000 - i,
         expiresAt: Date.now() + 3600_000
       } as any);

@@ -43,27 +43,42 @@ class KubeRunnerTest extends WebdaApplicationTest {
     const runner = this.newRunner({ jobImage: "webda.io/runner" });
     const kube = vi.spyOn(runner.client, "create").mockResolvedValue(<any>{
       spec: true,
-      metadata: "fake",
-      apiVersion: "1.0",
+      metadata: { name: "runner-uuid", namespace: "jobs", uid: "job-uid" },
+      apiVersion: "batch/v1",
       kind: "Job"
     });
     const action = new AsyncAction({ uuid: "uuid" });
     let result = await runner.launchAction(action, this.getJobInfo());
     assert.deepStrictEqual(result, {
-      metadata: "fake",
-      apiVersion: "1.0",
+      metadata: { name: "runner-uuid", namespace: "jobs", uid: "job-uid" },
+      apiVersion: "batch/v1",
       kind: "Job"
     });
-    const envs = [
+    // The key is only in a Secret, deleted with the job
+    const secret: any = kube.mock.calls[1][0];
+    assert.ok(!JSON.stringify(kube.mock.calls[0][0]).includes("mykey"));
+    assert.match(secret.metadata.name, /^webda-job-[0-9a-f-]{36}$/);
+    assert.deepStrictEqual(secret, {
+      apiVersion: "v1",
+      kind: "Secret",
+      metadata: {
+        name: secret.metadata.name,
+        namespace: "jobs",
+        ownerReferences: [{ apiVersion: "batch/v1", kind: "Job", name: "runner-uuid", uid: "job-uid" }]
+      },
+      immutable: true,
+      stringData: { JOB_SECRET_KEY: "mykey" }
+    });
+    const envs = (name: string) => [
       { name: "JOB_HOOK", value: "hook" },
       { name: "JOB_ID", value: "uuid" },
       { name: "JOB_ORCHESTRATOR", value: "test" },
-      { name: "JOB_SECRET_KEY", value: "mykey" }
+      { name: "JOB_SECRET_KEY", valueFrom: { secretKeyRef: { name, key: "JOB_SECRET_KEY" } } }
     ];
     let job: any = kube.mock.calls[0][0];
     assert.strictEqual(job.metadata.name, "runner-uuid");
     assert.strictEqual(job.spec.template.spec.containers[0].image, "webda.io/runner");
-    assert.deepStrictEqual(job.spec.template.spec.containers[0].env, envs);
+    assert.deepStrictEqual(job.spec.template.spec.containers[0].env, envs(secret.metadata.name));
     kube.mockClear();
     runner.getParameters().jobResources = {
       spec: {
@@ -86,19 +101,38 @@ class KubeRunnerTest extends WebdaApplicationTest {
     };
     result = await runner.launchAction(action, this.getJobInfo());
     job = kube.mock.calls[0][0];
-    assert.deepStrictEqual(job.spec.template.spec.containers[0].env, envs);
+    assert.deepStrictEqual(job.spec.template.spec.containers[0].env, envs(kube.mock.calls[1][0].metadata.name));
     assert.deepStrictEqual(job.spec.template.spec.containers[1].env, [
       {
         name: "TEST",
         value: "test"
       },
-      ...envs
+      ...envs(kube.mock.calls[1][0].metadata.name)
     ]);
     // COV parts
     for (const jobResources of [{}, { spec: {} }, { spec: { template: {} } }, { spec: { template: { spec: {} } } }]) {
       runner.getParameters().jobResources = jobResources;
       await runner.launchAction(action, this.getJobInfo());
     }
-    assert.strictEqual(kube.mock.calls.length, 5);
+    // Without container there is nothing to give the key to
+    assert.strictEqual(kube.mock.calls.length, 6);
+  }
+
+  @test
+  async withoutItsSecretTheJobIsDeleted() {
+    const runner = this.newRunner({ jobImage: "webda.io/runner" });
+    const job = { metadata: { name: "runner-uuid", uid: "job-uid" }, apiVersion: "batch/v1", kind: "Job" };
+    vi.spyOn(runner.client, "create").mockImplementation(async (spec: any) => {
+      if (spec.kind === "Secret") throw new Error("secrets is forbidden");
+      return <any>job;
+    });
+    const deleted = vi.spyOn(runner.client, "delete").mockResolvedValue(<any>{});
+    const launch = () => runner.launchAction(new AsyncAction({ uuid: "uuid" }), this.getJobInfo());
+    await assert.rejects(launch, /secrets is forbidden/);
+    assert.strictEqual(deleted.mock.calls[0][0], job);
+    assert.strictEqual(deleted.mock.calls[0][5], "Background");
+    // The first error is the one reported
+    deleted.mockRejectedValue(new Error("gone"));
+    await assert.rejects(launch, /secrets is forbidden/);
   }
 }

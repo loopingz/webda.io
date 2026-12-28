@@ -38,8 +38,9 @@
             "type": "string"
           },
           "secret": {
-            "description": "Server-side secret key for the configured provider",
-            "type": "string"
+            "description": "Server-side secret key for the configured provider\n\nCan be encrypted with `webda config encrypt`",
+            "type": "string",
+            "x-webda-secret": true
           },
           "siteKey": {
             "description": "Client-side site key (advertised in challenge responses and sent to providers like hCaptcha)",

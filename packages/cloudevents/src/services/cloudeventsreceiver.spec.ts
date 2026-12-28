@@ -3,6 +3,7 @@ import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import {
   HttpContext,
   runWithContext,
+  SecretString,
   Service,
   ServiceParameters,
   useRouter,
@@ -436,6 +437,19 @@ class CloudEventsReceiverTest extends WebdaApplicationTest {
       JSON.stringify({ ...attributes, type: "com.acme.unknown" })
     );
     assert.strictEqual(context.getResponseCode(), 202);
+  }
+
+  @test
+  async theBearerTokenCanBeEncrypted() {
+    const secured = await this.receiver({ bearerToken: new SecretString("secret-token", "local") });
+    const post = (token: string) =>
+      this.post(
+        secured,
+        { "content-type": "application/cloudevents+json", authorization: `Bearer ${token}` },
+        JSON.stringify(attributes)
+      );
+    await assert.rejects(post("********"), WebdaError.Unauthorized);
+    await post("secret-token");
   }
 
   @test

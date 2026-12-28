@@ -59,6 +59,13 @@ pnpm add @webda/kubernetes
 | `config`       | string \| object | —       | No       | Kubernetes config path or inline `K8sConfiguration` (defaults to in-cluster config)        |
 | `context`      | string           | —       | No       | Kubernetes context name (from kubeconfig) to use                                           |
 
+The job receives its `JOB_*` variables in every container. `JOB_SECRET_KEY`, which signs its status reports, comes from a
+Secret `webda-job-<uuid>` created with the Job, owned by it and deleted with it: who can only read the Jobs and the pods
+does not see the key. The service account of the application needs the right to `create` and `delete` the Jobs and to
+`create` the Secrets in the namespace of the Jobs. When the Secret cannot be created, the Job is deleted and the launch fails.
+
+In `jobResources`, use the variable of the container: a `${JOB_SECRET_KEY}` template writes the key in the resource.
+
 ### KnativeDeployer (Knative Serving / Cloud Run)
 
 A deployment unit generating and applying a `serving.knative.dev/v1` Service for the application image,

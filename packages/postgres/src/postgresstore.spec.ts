@@ -353,8 +353,25 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
 
   @test
   async valuesAreParametersWhateverTheQuotingOfTheServer() {
+    await this.checkQuotedValues(new pg.Pool(params.postgresqlServer));
     // The setting changes how a literal is read, never a parameter
-    const pool = new pg.Pool({ ...params.postgresqlServer, options: "-c standard_conforming_strings=off" });
+    const legacy = new pg.Pool({ ...params.postgresqlServer, options: "-c standard_conforming_strings=off" });
+    try {
+      await legacy.query("SELECT 1");
+    } catch (err) {
+      await legacy.end();
+      // PostgreSQL 19 removed the setting
+      assert.strictEqual((err as any).code, "0A000");
+      return;
+    }
+    await this.checkQuotedValues(legacy);
+  }
+
+  /**
+   * Query, count and delete with a value that would leave a literal
+   * @param pool - connections to use, closed at the end
+   */
+  async checkQuotedValues(pool: pg.Pool) {
     try {
       await pool.query("DROP TABLE IF EXISTS quoting_rows");
       const repo = new PostgresRepository<any>(Row as any, ["uuid"], pool as any, "quoting_rows");

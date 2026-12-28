@@ -420,18 +420,31 @@ class IAMServiceTest extends IAMTest {
 
   @test
   async invalidStoredPolicyKeepsPreviousEngine() {
+    const refused = () =>
+      assert.rejects(
+        () => this.call(new IAMContext({ uuid: "u5", groups: ["ops"] }, {}), "Tasks.Public"),
+        WebdaError.Forbidden
+      );
+    await refused();
     const before = (this.service as any).engine;
     // Written through the model API, bypassing the authorizer validation
     await IAMPolicy.create({
       name: "Bad",
       statements: [{ effect: "allow", operations: ["*"], condition: "r.ctx.constructor" }]
     } as any);
+    const attachment = await IAMPolicyAttachment.create({ principal: "group:ops", policy: "Bad" } as any);
     await this.service.reload();
-    assert.strictEqual((this.service as any).engine, before);
+    assert.ok((this.service as any).limit === before, "nothing more is allowed than before");
+    await refused();
     await IAMPolicy.ref("Bad").delete();
     await IAMPolicy.create({ name: "TaskEditor", statements: [{ effect: "allow", operations: ["*"] }] } as any);
     await this.service.reload();
-    assert.strictEqual((this.service as any).engine, before, "a model may not shadow a configuration policy");
+    assert.ok((this.service as any).limit === before, "a model may not shadow a configuration policy");
+    assert.deepStrictEqual((this.service as any).storedPolicies, []);
+    await IAMPolicy.ref("TaskEditor").delete();
+    await attachment.delete();
+    await this.service.reload();
+    assert.strictEqual((this.service as any).limit, undefined);
   }
 
   @test

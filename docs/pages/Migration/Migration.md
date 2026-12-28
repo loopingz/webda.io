@@ -439,8 +439,9 @@ An attachment that is not renamed gives nothing: the application only keeps what
 new name of the application does not have it:
 
 - In the `attachments` of the configuration, the application does not start while a policy with a `deny` statement is
-  attached to a name without a known namespace. A policy that becomes a `deny` while the application runs makes the
-  rebuild of the policies fail: the previous ones are kept, and an ERROR is logged until it is corrected.
+  attached to a name without a known namespace. While it runs, the API refuses (`400`) to write a `deny` in a policy
+  attached this way. When one is written straight to the store, an ERROR names it and nothing more is allowed until it is
+  corrected; the `deny` of the other policies apply. The next start stops on it.
 - For a stored `IAMPolicyAttachment`, an ERROR is logged at each build of the policies, and the `deny` statements keep
   applying to the applications that had this name: the name inside the namespace, `<namespace>:<name>`, or the subject.
   Another name, given by a `principal` template you replaced, cannot be recognised: that application is **not denied**

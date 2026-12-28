@@ -1,5 +1,5 @@
 import { suite, test } from "@webda/test";
-import { Core, runWithInstanceStorage, Service, WebdaError } from "@webda/core";
+import { callOperation, Core, runWithInstanceStorage, Service, SimpleOperationContext, WebdaError } from "@webda/core";
 import type { TestApplication } from "@webda/core/lib/test/objects.js";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import * as assert from "assert";
@@ -54,6 +54,7 @@ class IAMStartTest extends IAMTest {
       services: {
         IAMStore: { type: "Webda/MemoryStore", models: ["Webda/IAMPolicy", "Webda/IAMPolicyAttachment"] },
         Verifier: { type: "WebdaTest/Verifier" },
+        DomainService: { type: "Webda/DomainService" },
         Seeder: { type: "WebdaTest/Seeder" },
         IAM: { type: "Webda/IAMService", reloadInterval: 0, reloadDelay: 60000, ...this.iam },
         Server: { type: "WebdaTest/Server" }
@@ -67,6 +68,8 @@ class IAMStartTest extends IAMTest {
    */
   async tweakApp(app: TestApplication): Promise<void> {
     await super.tweakApp(app);
+    const isFinalModel = app.isFinalModel.bind(app);
+    app.isFinalModel = (model: string) => model.startsWith("Webda/IAM") || isFinalModel(model);
     app.addModda("WebdaTest/Verifier", Verifier);
     app.addModda("WebdaTest/Seeder", Seeder);
     app.addModda("WebdaTest/Server", Server);
@@ -157,12 +160,11 @@ class IAMStartTest extends IAMTest {
           assert.strictEqual(await decide(service), true);
           const logger = new MemoryLogger(useWorkerOutput(), "ERROR");
           try {
-            // A configured attachment becomes a deny of a former name
-            const { engine } = service;
+            // A configured attachment becomes a deny of a former name: it applies as far as the name is recognised
             await IAMPolicy.ref("Stored" as any).patch({ statements: statement("deny") } as any);
             await service.reload();
-            assert.ok(service.engine === engine, "the previous policies are kept");
-            assert.match(JSON.stringify(logger.getLogs()), /IAM rebuild failed, keeping the previous policies/);
+            assert.match(await decide(service), /denied by/);
+            assert.match(JSON.stringify(logger.getLogs()), /stored policy to correct: .*app:orders to Stored denies/);
           } finally {
             logger.close?.();
           }
@@ -195,6 +197,139 @@ class IAMStartTest extends IAMTest {
         }
       );
       assert.strictEqual(error, undefined);
+    } finally {
+      Seeder.policies = [];
+    }
+  }
+
+  /**
+   * Call an operation on the policies as the administrator, through the authorizer
+   * @param id - the operation
+   * @param input - the body
+   * @param name - the policy of the url
+   */
+  async write(id: string, input: any, name?: string): Promise<void> {
+    const context = new SimpleOperationContext();
+    context.setInput(Buffer.from(JSON.stringify(input)));
+    if (name) context.setParameters({ name });
+    await context.init();
+    await callOperation(context, id);
+  }
+
+  /**
+   * Ask the service for a decision
+   * @param service - the IAM service
+   * @param principal - the principal of the caller
+   * @param operation - the operation
+   * @returns true when allowed
+   */
+  async allowed(service: any, principal: string, operation: string = "Any.Operation"): Promise<boolean> {
+    const { buildRequest } = service;
+    service.buildRequest = async () => ({ principals: [principal], ctx: { now: 0 } });
+    try {
+      return (await service.decide({ isGlobalContext: () => false }, operation, { probe: true })) === true;
+    } finally {
+      service.buildRequest = buildRequest;
+    }
+  }
+
+  /** Two policies that the configuration attaches to a former name, and users allowed everything */
+  shared = {
+    policies: [{ name: "All", statements: statement("allow") }],
+    attachments: {
+      anonymous: ["All"],
+      "user:eve": ["All"],
+      "user:bob": ["All"],
+      "app:orders": ["Shared", "Later"]
+    }
+  };
+
+  @test
+  async aWriteThatDeniesAFormerNameIsRefused() {
+    Seeder.policies = [{ name: "Shared", statements: statement("allow") }];
+    const refused = (promise: Promise<void>, policy: string) =>
+      assert.rejects(
+        promise,
+        (err: any) =>
+          err instanceof WebdaError.BadRequest && err.message.includes(`app:orders to ${policy} denies operations`)
+      );
+    const statements = statement("deny");
+    try {
+      const { error } = await this.start(this.shared, async service => {
+        await refused(this.write("IAMPolicy.Create", { name: "Later", statements }), "Later");
+        await refused(this.write("IAMPolicy.Update", { name: "Shared", statements }, "Shared"), "Shared");
+        // The name only comes from the url
+        await refused(this.write("IAMPolicy.Patch", { statements }, "Shared"), "Shared");
+        await this.write("IAMPolicy.Patch", { description: "kept" }, "Shared");
+        await this.write("IAMPolicy.Delete", {}, "Shared");
+        await refused(this.write("IAMPolicy.Create", { name: "Shared", statements }), "Shared");
+        await this.write("IAMPolicy.Create", { name: "Shared", statements: statement("allow") });
+        // A deny for somebody else is accepted, and applied
+        await this.write("IAMPolicy.Create", { name: "NoEve", statements });
+        await this.write("IAMPolicyAttachment.Create", { principal: "user:eve", policy: "NoEve" });
+        await service.reload();
+        assert.strictEqual(service.limit, undefined);
+        assert.strictEqual(await this.allowed(service, "user:eve"), false);
+        assert.strictEqual(await this.allowed(service, "user:bob"), true);
+      });
+      assert.strictEqual(error, undefined);
+    } finally {
+      Seeder.policies = [];
+    }
+  }
+
+  @test
+  async aStoredPolicyNeverKeepsTheOthersFromDenying() {
+    const invalid = [{ effect: "deny" }];
+    for (const [name, statements, message] of <[string, any, RegExp][]>[
+      ["Later", statement("deny"), /app:orders to Later denies/],
+      ["Broken", invalid, /Policy Broken/],
+      ["All", statement("allow"), /Policy All shadows/]
+    ]) {
+      const { error } = await this.start(this.shared, async service => {
+        const attach = (principal: string, policy: string) => IAMPolicyAttachment.create({ principal, policy } as any);
+        const logger = new MemoryLogger(useWorkerOutput(), "ERROR");
+        try {
+          // Written straight to the store
+          await IAMPolicy.create({ name, statements } as any);
+          await IAMPolicy.create({ name: "NoEve", statements: statement("deny") } as any);
+          await IAMPolicy.create({ name: "More", statements: statement("allow") } as any);
+          await attach("user:eve", "NoEve");
+          await attach("user:new", "More");
+          await service.reload();
+          assert.match(JSON.stringify(logger.getLogs()), message);
+        } finally {
+          logger.close?.();
+        }
+        assert.strictEqual(await this.allowed(service, "user:eve"), false, name);
+        assert.strictEqual(await this.allowed(service, "user:bob"), true, name);
+        assert.strictEqual(await this.allowed(service, "user:new"), false, "nothing more is allowed");
+        // A deny applied meanwhile is kept when its policy is broken in turn, and what is allowed is still bounded
+        await IAMPolicy.ref("NoEve" as any).patch({ statements: invalid } as any);
+        await service.reload();
+        assert.strictEqual(await this.allowed(service, "user:eve"), false, name);
+        assert.strictEqual(await this.allowed(service, "user:new"), false, name);
+        // Corrected: everything applies
+        await IAMPolicy.ref("NoEve" as any).delete();
+        await IAMPolicy.ref(name as any).delete();
+        await service.reload();
+        assert.strictEqual(await this.allowed(service, "user:eve"), true, name);
+        assert.strictEqual(await this.allowed(service, "user:new"), true, name);
+      });
+      assert.strictEqual(error, undefined);
+    }
+  }
+
+  @test
+  async anInvalidPolicyDoesNotHideTheOneThatStopsTheStart() {
+    Seeder.policies = [
+      { name: "Broken", statements: [{ effect: "deny" }] },
+      { name: "Shared", statements: statement("deny") }
+    ];
+    try {
+      const { error, serving } = await this.start(this.shared);
+      assert.ok(error instanceof WebdaError.FatalInitError, String(error));
+      assert.strictEqual(serving, false);
     } finally {
       Seeder.policies = [];
     }

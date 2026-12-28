@@ -115,6 +115,19 @@ function isNumeric(schema: any): boolean {
 }
 
 /**
+ * The number of a 64-bit integer
+ * @param value - its digits
+ * @param name - the name of the field
+ * @returns the number
+ * @throws Error when no number has this exact value
+ */
+function toSafeNumber(value: string, name: string): number {
+  const number = Number(value);
+  if (!Number.isSafeInteger(number)) throw new Error(`${name}: ${value} is too large to be stored exactly`);
+  return number;
+}
+
+/**
  * Convert the fields of a message that are messages themselves
  * @param message - the message
  * @param type - its type
@@ -169,7 +182,7 @@ export function fromMessage(
     const property = resolveSchema(definition?.properties?.[field.name], root);
     const fieldSchema = field.label === "LABEL_REPEATED" ? resolveSchema(property?.items, root) : property;
     if (fieldType) return fromMessage(value, fieldType, resolve, fieldSchema, root);
-    return LONG_TYPES.includes(field.type) && isNumeric(fieldSchema) ? Number(value) : value;
+    return LONG_TYPES.includes(field.type) && isNumeric(fieldSchema) ? toSafeNumber(value, field.name) : value;
   });
   for (const { name, label } of type.field) {
     if (label === "LABEL_REPEATED" && definition?.required?.includes(name)) result[name] ??= [];
@@ -218,7 +231,6 @@ function emptyAttribute(
  * @param type - the type of its message
  * @param resolve - finds the type of a field
  * @param update - whether an attribute that is not sent is kept: an empty map then counts as not sent
- * @returns the attributes of the object the mask names
  * @throws Error when the mask names something else than an attribute, or one that cannot be emptied
  */
 export function applyUpdateMask(
@@ -226,7 +238,7 @@ export function applyUpdateMask(
   type: MessageType,
   resolve: TypeResolver,
   update: boolean
-): string[] {
+): void {
   const mask = type.field.find(field => field.number === UPDATE_MASK_NUMBER && field.typeName === FIELD_MASK);
   const paths: string[] = (mask && input[mask.name]?.paths) ?? [];
   if (mask) delete input[mask.name];
@@ -237,14 +249,10 @@ export function applyUpdateMask(
       }
     }
   }
-  const names = new Set<string>();
-  for (const path of paths) {
-    const segments = path.split(".");
-    const problem = emptyAttribute(input, segments, type, resolve);
+  for (const path of new Set(paths)) {
+    const problem = emptyAttribute(input, path.split("."), type, resolve);
     if (problem) throw new Error(`${mask!.name}: "${path}" ${problem}`);
-    names.add(segments[0]);
   }
-  return [...names];
 }
 
 /**

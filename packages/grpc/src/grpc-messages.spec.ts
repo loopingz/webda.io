@@ -75,6 +75,8 @@ service EntryService { rpc Send(Entry) returns (Entry); }`
       either: 3,
       list: [{ count: 0, code: "5" }]
     });
+    assert.deepStrictEqual(this.receive({ count: "-9007199254740991" }, schema), { count: -9007199254740991 });
+    assert.throws(() => this.receive({ count: "9007199254740993" }, schema), /count: 9007199254740993 is too large/);
     // Without a schema they stay exact
     assert.deepStrictEqual(this.receive({ count: "9007199254740993" }), { count: "9007199254740993" });
   }
@@ -112,10 +114,10 @@ service EntryService { rpc Send(Entry) returns (Entry); }`
     const [type, resolve] = this.type;
     const masked = { ...type, field: [...type.field, mask] };
     const input: any = { mask: { paths: ["children", "list", "data"] }, data: {}, text: "" };
-    assert.deepStrictEqual(applyUpdateMask(input, masked, resolve, true), ["children", "list", "data"]);
+    applyUpdateMask(input, masked, resolve, true);
     assert.deepStrictEqual(input, { children: {}, list: [], data: {}, text: "" });
     // Without mask: an empty map is kept when the operation is not an update, or in a file without the field
-    assert.deepStrictEqual(applyUpdateMask(input, type, resolve, false), []);
+    applyUpdateMask(input, type, resolve, false);
     assert.deepStrictEqual(input.data, {});
     applyUpdateMask(input, type, resolve, true);
     assert.deepStrictEqual(input, { children: {}, list: [], text: "" });

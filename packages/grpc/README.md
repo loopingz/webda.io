@@ -139,8 +139,9 @@ and the encoding of the fields are the same. Most generated clients do not send 
 `false`, so the server takes it as not set: `Patch` and `Update` keep the stored value, and an operation that requires it
 refuses the call. Generate the client again to send these values.
 
-An attribute `name` next to an attribute `_name` is the exception: it is not `optional`, as the generated file could not be
-loaded.
+An attribute `name` next to an attribute `_name` is the exception: it is not `optional`, so that `@grpc/proto-loader` can load
+the generated file. `protoc` refuses this file, with or without `optional`, as both names have the same JSON form: rename one
+of the attributes to generate clients with it.
 
 ### Empty a list or a map
 
@@ -155,9 +156,9 @@ client.Patch({ uuid, update_mask: { paths: ["tags"] } }, callback);
   with `note` in the request. No path goes through a list. A client that takes the mask in its JSON form (`grpcurl`) turns
   `myList` into `my_list`, which is refused.
 - The other fields do not need the mask: every field that is set is written, named or not, and a value wins over the mask.
-- The mask grants nothing. A path that is not an attribute of the request, that the caller cannot write (`@readOnly`,
-  `getProtectedAttributes()`), or that is neither set nor a list or a map, is refused with `INVALID_ARGUMENT`. The result
-  is validated like any input.
+- The mask grants nothing. An attribute that the caller cannot write (`@readOnly`, `getProtectedAttributes()`) is ignored,
+  as its value is. A path that is not an attribute of the request, or that is neither set nor a list or a map, is refused
+  with `INVALID_ARGUMENT`. The result is validated like any input.
 - `Create` takes the same message, when it has the same input: a list that the mask names is stored empty instead of absent.
 - Its number is 536870911, the last one of protobuf, that no attribute can reach. A model with an attribute `update_mask` or
   `updateMask` keeps it: the mask is then named `update_mask_2`, with the same number.

@@ -12,7 +12,6 @@ import {
   callOperation,
   emitCoreEvent,
   getOperationStreaming,
-  getUnwritableAttributes,
   requestConnection,
   runWithContext,
   runWithInstanceStorage,
@@ -225,8 +224,6 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
   private rpcToOperation: Map<string, string> = new Map();
   /** Map of gRPC path → method definition */
   private rpcMethods: Map<string, protoLoader.MethodDefinition<any, any>> = new Map();
-  /** The attributes the update mask of an input names */
-  private maskedAttributes = new WeakMap<object, string[]>();
   /** Calls and abandoned runs of each client */
   private clients = new GrpcClients(() => this.parameters);
   /** HTTP/2 streams and connections of the calls */
@@ -427,23 +424,6 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
   }
 
   /**
-   * Refuse an update mask that names an attribute the caller cannot write: the model would ignore it in silence
-   * @param ctx - the context of the call
-   * @param opId - the operation
-   * @param input - the input of the call
-   */
-  private checkUpdateMask(ctx: GrpcOperationContext, opId: string, input: unknown): void {
-    const masked = this.maskedAttributes.get(input as object);
-    const model = masked && this.getOperations()[opId].context?.model;
-    if (!model) return;
-    const unwritable = getUnwritableAttributes(model, ctx);
-    const refused = masked.filter(name => unwritable.has(name));
-    if (refused.length > 0) {
-      throw new WebdaError.BadRequest(`The update mask names attributes that cannot be written: ${refused.join(", ")}`);
-    }
-  }
-
-  /**
    * Make a method take and return the JSON objects of its operation
    * @param methodDef - the method, as loaded from the proto file
    * @param operation - the operation it calls
@@ -465,8 +445,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       requestDeserialize: (buffer: Buffer) => {
         const schema = operation.input === "void" ? undefined : app.getSchema(operation.input);
         const input = fromMessage(methodDef.requestDeserialize(buffer), requestType, resolve, schema);
-        const masked = applyUpdateMask(input, requestType, resolve, isUpdate(operation));
-        if (masked.length > 0) this.maskedAttributes.set(input, masked);
+        applyUpdateMask(input, requestType, resolve, isUpdate(operation));
         return input;
       },
       responseSerialize: (output: any) => methodDef.responseSerialize(toMessage(output, responseType, resolve))
@@ -766,7 +745,6 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
             stream.sendError(GrpcStatus.UNIMPLEMENTED, "The call has no request message");
           }
           if (first.done) throw new WebdaError.OperationCancelledError();
-          this.checkUpdateMask(ctx, opId, first.value);
           return first.value;
         });
       }

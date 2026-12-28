@@ -408,21 +408,30 @@ class GrpcUnsetFieldsTest extends WebdaApplicationTest {
   }
 
   @test
+  async anAttributeTheCallerCannotWriteIsIgnored() {
+    // As REST does: a client that sends back the object it read may name one
+    const lists = { guarded: ["set"], locked: ["set"] };
+    const uuid = await this.create();
+    const object: any = await Sheet.ref(uuid).get();
+    await object.patch(lists);
+    const paths = ["guarded", "locked", "tags"];
+    for (const method of ["Patch", "Update"]) {
+      await this.client()[method]({ uuid, update_mask: { paths } });
+      assert.deepStrictEqual(await this.stored(uuid), { ...this.full(), ...lists, tags: [] }, method);
+      await this.client()[method]({ uuid, guarded: ["other"], locked: ["other"], update_mask: { paths } });
+      assert.deepStrictEqual(await this.stored(uuid), { ...this.full(), ...lists, tags: [] }, method);
+    }
+    await this.rest("PATCH", `/${uuid}`, { guarded: [], locked: [] });
+    assert.deepStrictEqual(await this.stored(uuid), { ...this.full(), ...lists, tags: [] });
+    const created = await this.client().Create({ name: "n", update_mask: { paths } });
+    assert.deepStrictEqual(await this.stored(created.uuid), { name: "n", tags: [] });
+  }
+
+  @test
   async theMaskGrantsNothing() {
     const uuid = await this.create();
     const client = this.client();
-    for (const path of [
-      "missing",
-      "createdAt",
-      "",
-      "*",
-      "update_mask",
-      "tags.0",
-      "labels.color",
-      "text.a",
-      "guarded",
-      "locked"
-    ]) {
+    for (const path of ["missing", "createdAt", "", "*", "update_mask", "tags.0", "labels.color", "text.a"]) {
       for (const method of ["Patch", "Update"]) {
         const call = client[method]({ uuid, name: "changed", update_mask: { paths: ["tags", path] } });
         await assert.rejects(call, /INVALID_ARGUMENT/, `${method} ${path}`);

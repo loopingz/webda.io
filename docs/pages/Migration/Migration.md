@@ -389,14 +389,19 @@ client address of a call, and the port of its context is the one the server list
 
 ## gRPC fields that are not set
 
+**Generate the gRPC clients again, with the new `.proto` file, when you upgrade the server.** With a client generated
+from the former file, an `Update` or a `Patch` that sets a required field to `false`, `0` or `""` answers `OK` and changes
+nothing: the stored value stays, without an error. Such a client (Python, Go, Java...) does not send the field at all, so the
+server cannot tell. An operation of a service that requires the field refuses the call with `INVALID_ARGUMENT`. With any
+client, an `Update` or a `Patch` that leaves a list or a map empty answers `OK` and keeps the stored one, unless it names it
+in the `update_mask`.
+
 A field that a gRPC client did not send reached the operation as `""`, `0` or `false`: `Patch` emptied the attributes that
 were not sent, and `Create` without its `uuid` was refused. Such a field is now absent, as over REST, also in a nested
 object and in a streamed message. In the generated `.proto` file, the required fields are `optional` too.
 
-- **Generate the clients again** with the new file. The older ones keep working, as the numbers and the encoding of the
-  fields do not change, but most of them do not send a required field whose value is `""`, `0` or `false`: `Patch` and
-  `Update` now keep the stored value, and an operation that requires the field answers `INVALID_ARGUMENT`. In some languages
-  the type of the generated fields changes (a pointer in Go, `| undefined` in TypeScript).
+- The numbers and the encoding of the fields do not change. In some languages the type of the generated fields does (a
+  pointer in Go, `| undefined` in TypeScript).
 - **An empty list or map in `Update` and `Patch` keeps the stored one**: protobuf does not tell it from one that is not sent.
   Name it in the new `update_mask` of the request to empty it, see
   [Empty a list or a map](../Modules/grpc/README.md#empty-a-list-or-a-map). The gRPC client of `@webda/sdk` does it for you.
@@ -407,7 +412,8 @@ object and in a streamed message. In the generated `.proto` file, the required f
   type of its value in the `.proto` file.
 - The gRPC client of `@webda/sdk` takes and returns maps as plain objects. It sent them empty: check the objects written
   with it, and remove the `{ fields: { ... } }` you built by hand.
-- An `int64` is a number when the schema of the attribute is one. It was a string, which the schema refused.
+- An `int64` is a number when the schema of the attribute is one. It was a string, which the schema refused. One
+  that no number holds exactly (above 2^53) is refused.
 - With a `.proto` file written by hand, a `oneof` no longer adds an attribute with its name to the message.
 
 ## Input declared in the URL

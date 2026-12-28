@@ -29,8 +29,25 @@ describe("forwarded headers", () => {
     const host = (value?: string) => resolveRequestOrigin({ ...connection, host: value }, {}, trusted).host;
     assert.strictEqual(host("api.example.com"), "api.example.com");
     assert.strictEqual(host("[::1]:8080"), "[::1]");
-    assert.strictEqual(host("[::1"), "[::1");
     assert.strictEqual(host(undefined), "localhost");
+    assert.strictEqual(host(""), "localhost");
+    assert.strictEqual(host(":8080"), "localhost");
+  });
+
+  it("refuses a host no URL can be built with", () => {
+    const malformed = ["[::1", "[zz]", "a.example.com/@b.example.com", "a b", "user@a.example.com", "a:123456", "a:x"];
+    for (const host of malformed) {
+      assert.throws(
+        () => resolveRequestOrigin({ peer: "203.0.113.7", scheme: "http", host }, {}, trusted),
+        WebdaError.BadRequest,
+        host
+      );
+      assert.throws(
+        () => resolveRequestOrigin({ peer: "10.0.0.1", scheme: "http" }, { "x-forwarded-host": host }, trusted),
+        WebdaError.BadRequest,
+        host
+      );
+    }
   });
 
   it("refuses the headers of a proxy from a peer that is not one", () => {
@@ -61,11 +78,26 @@ describe("forwarded headers", () => {
     // Without the port, the one of the scheme
     assert.strictEqual(resolveRequestOrigin(connection, { "x-forwarded-proto": "https" }, trusted).port, 443);
     assert.strictEqual(resolveRequestOrigin(connection, { "x-forwarded-proto": "http" }, trusted).port, 80);
-    // A scheme that is neither http nor https is not one: the connection tells
-    const odd = resolveRequestOrigin(connection, { "x-forwarded-proto": "gopher" }, trusted);
-    assert.deepStrictEqual([odd.scheme, odd.port], ["http", 80]);
+    // The scheme of a WebSocket upgrade, the port of the forwarded host
+    const wss = resolveRequestOrigin(connection, { "x-forwarded-proto": "wss" }, trusted);
+    assert.deepStrictEqual([wss.scheme, wss.port], ["https", 443]);
+    assert.strictEqual(resolveRequestOrigin(connection, { "x-forwarded-proto": "ws" }, trusted).scheme, "http");
+    const ported = resolveRequestOrigin(
+      connection,
+      { "x-forwarded-host": "www.example.com:8443", "x-forwarded-proto": "https" },
+      trusted
+    );
+    assert.deepStrictEqual([ported.host, ported.port], ["www.example.com", 8443]);
+    // Empty values say nothing, malformed ones are refused
     assert.strictEqual(resolveRequestOrigin(connection, { "x-forwarded-host": " " }, trusted).host, "internal");
-    assert.ok(Number.isNaN(resolveRequestOrigin(connection, { "x-forwarded-port": "" }, trusted).port));
+    assert.strictEqual(resolveRequestOrigin(connection, { "x-forwarded-port": "" }, trusted).port, 8080);
+    for (const headers of [
+      { "x-forwarded-proto": "gopher" },
+      { "x-forwarded-port": "http" },
+      { "x-forwarded-port": "65536" }
+    ]) {
+      assert.throws(() => resolveRequestOrigin(connection, headers as any, trusted), WebdaError.BadRequest);
+    }
   });
 
   it("resolves the client address", () => {

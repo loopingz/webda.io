@@ -1,6 +1,7 @@
 # Authentication
 
 <!-- webda-video:webda-auth -->
+
 [![Webda Auth](https://i.ytimg.com/vi/JCDOtp-yYhE/hqdefault.jpg)](https://www.youtube.com/watch?v=JCDOtp-yYhE)
 <!-- /webda-video -->
 
@@ -213,7 +214,7 @@ provider is a service of its own next to `Authentication`:
       "client_id": "${GOOGLE_CLIENT_ID}",
       "client_secret": "${GOOGLE_CLIENT_SECRET}",
       "url": "/auth/google", // default "/auth/<provider>"
-      "redirect_uri": "https://api.example.com/auth/google/callback", // default: request url + "/callback"
+      "redirect_uri": "https://api.example.com/auth/google/callback", // required outside a local development
       "redirects": {
         "success": "https://app.example.com/", // default "/"
         "failure": "https://app.example.com/login" // required, receives ?reason=CODE
@@ -231,8 +232,12 @@ provider is a service of its own next to `Authentication`:
 ```
 
 `init()` refuses to start without `client_id`, `client_secret` (unless the provider is a public client),
-`redirects.failure` or an `Authentication` service, and with a relative `authorized_uris` entry. Set `redirect_uri`
-explicitly behind a proxy: the default is built from the request host.
+`redirects.failure` or an `Authentication` service, and with a relative `authorized_uris` entry.
+
+`redirect_uri` is the public address of the callback, as registered at the provider. Without it the provider logs a
+warning at startup and only starts the logins requested on a loopback host (`localhost`, `127.0.0.1`, `[::1]`), with
+the callback on that host; any other login goes to `redirects.failure?reason=OAUTH_ERROR`. The callback is never built
+from the `Host` header of a request, which the caller chooses.
 
 **Browser flow**
 

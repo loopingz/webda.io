@@ -438,6 +438,18 @@ device flow client in every application and answered a remembered consent withou
 
 See [@webda/oauth](../Modules/oauth/README.md#issuer).
 
+## OAuth providers: `redirect_uri` is required
+
+The OAuth providers of `@webda/auth` (`Webda/GoogleAuthentication` and the services extending `OAuthService`) built
+their default callback url from the `Host` header of the request. It now comes from the configuration only: set
+`redirect_uri` to the url registered at the provider. Without it, only the logins on a loopback host (`localhost`,
+`127.0.0.1`, `[::1]`) are started; the others go to `redirects.failure` with `reason=OAUTH_ERROR`, and a warning is
+logged at startup.
+
+```jsonc
+"google": { "type": "Webda/GoogleAuthentication", "redirect_uri": "https://api.example.com/auth/google/callback" }
+```
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

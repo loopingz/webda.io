@@ -109,7 +109,9 @@ export class OAuthProviderParameters extends ServiceParameters {
    */
   scope?: string[];
   /**
-   * Callback url registered at the provider (defaults to `<absolute url of the request>/callback`; set it explicitly behind a proxy)
+   * Callback url registered at the provider, e.g. `https://api.example.com/auth/google/callback`. Required outside a
+   * local development: without it only the logins requested on a loopback host are started, with the callback on that
+   * host
    */
   redirect_uri?: string;
   /**
@@ -160,6 +162,9 @@ interface PendingLogin {
   /** Expiry timestamp (ms) */
   expires: number;
 }
+
+/** Hosts of a local development: the only ones a callback url is built from */
+const LOOPBACK_HOSTS = ["localhost", "127.0.0.1", "[::1]"];
 
 /** Validity of a pending login, in seconds */
 const PENDING_TTL = 600;
@@ -384,6 +389,9 @@ export abstract class OAuthProvider<
     if (!useDynamicService("Authentication")) {
       throw new Error(`${name} requires the Authentication service`);
     }
+    if (!params.redirect_uri) {
+      this.log("WARN", `${name}: 'redirect_uri' is not set, only the logins on a loopback host are started`);
+    }
     for (const uri of params.authorized_uris ?? []) {
       if (!parseHttpUrl(uri)) {
         throw new Error(`${name}: authorized_uris entries must be absolute http(s) urls, got '${uri}'`);
@@ -545,12 +553,19 @@ export abstract class OAuthProvider<
   }
 
   /**
-   * Get the callback url sent to the provider
+   * Get the callback url sent to the provider: the configured one, else the callback on the host of the request when
+   * it is a loopback host. The host of any other request is chosen by the caller, it is not used
    * @param ctx - web context
    * @returns the callback url sent to the provider
+   * @throws ServiceUnavailable without `redirect_uri` when the request is not for a loopback host
    */
   protected getRedirectUri(ctx: WebContext): string {
-    return this.parameters.redirect_uri ?? ctx.getHttpContext().getAbsoluteUrl(`${this.parameters.url ?? ""}/callback`);
+    if (this.parameters.redirect_uri) return this.parameters.redirect_uri;
+    const callback = ctx.getHttpContext().getAbsoluteUrl(`${this.parameters.url}/callback`);
+    if (!LOOPBACK_HOSTS.includes(new URL(callback).hostname)) {
+      throw new WebdaError.ServiceUnavailable(`${this.getName()}: 'redirect_uri' is not set`);
+    }
+    return callback;
   }
 
   /**

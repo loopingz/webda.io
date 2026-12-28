@@ -83,7 +83,7 @@
             "type": "string"
           },
           "redirect_uri": {
-            "description": "Callback url registered at the provider (defaults to `<absolute url of the request>/callback`; set it explicitly behind a proxy)",
+            "description": "Callback url registered at the provider, e.g. `https://api.example.com/auth/google/callback`. Required outside a\nlocal development: without it only the logins requested on a loopback host are started, with the callback on that\nhost",
             "type": "string"
           },
           "redirects": {

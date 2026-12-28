@@ -1660,11 +1660,11 @@ class HttpServerTest extends WebdaApplicationTest {
     server.resolveClientIp = () => {
       throw new Error("no address");
     };
-    // An HTTP/2 secure server defaults to https
-    (server as any).isHttp2 = true;
     const memoryLogger = new MemoryLogger(useWorkerOutput());
     try {
       const req = this.fakeRequest("127.0.0.1", { ":path": "/x" });
+      // The scheme is the one of the connection: encrypted here
+      req.socket.encrypted = true;
       req.url = undefined;
       await server.handleRequest(req, { statusCode: 200 } as any);
     } finally {

@@ -43,6 +43,10 @@ class WorkflowServiceTest extends WorkflowTestBase {
     assert.strictEqual(instance.output, 12);
     assert.deepStrictEqual(instance.input, { a: 12 });
     assert.deepStrictEqual({ ...instance.launcher }, { userId: "alice", identId: "alice-ident" });
+    // The tasks run as the launcher, who did not just log in
+    const session = (this.service as any).launcherContext(instance.launcher, {}).getSession();
+    assert.strictEqual(session.userId, "alice");
+    assert.strictEqual(session.authAt, undefined);
     assert.strictEqual(instance.flowId, def.id);
     assert.match(instance.version, /^[0-9a-f]{64}$/);
     // System launch

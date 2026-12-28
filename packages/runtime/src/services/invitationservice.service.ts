@@ -24,6 +24,7 @@ import type { IAuthenticationService, NotificationService, Store, User } from "@
 type InvitationAuthentication = IAuthenticationService & {
   getUserModel(): any;
   getIdentModel(): any;
+  isProven(ident: Ident): Promise<boolean>;
   on(event: string, listener: (evt: any) => any): any;
 };
 
@@ -648,14 +649,13 @@ export class InvitationService<
    * Whether the owner of an ident proved it. Registering with an address does not prove it, the other providers only
    * create the ident once the user logged in with them.
    *
-   * An address counts as proven once its own ident is verified. When the authentication service has a method telling
-   * whether an ident is proven (one that also trusts another provider of the same account), call it here instead of
-   * `isVerified()`: every check of this service goes through this method.
+   * An address counts as proven like for the login: once verified, or when another provider of the same account that is
+   * trusted for it vouched for it. Every check of this service goes through this method.
    * @param ident - the stored ident
    * @returns true when proven
    */
-  protected isProven(ident: Ident): boolean {
-    return ident.provider !== "email" || ident.isVerified();
+  protected async isProven(ident: Ident): Promise<boolean> {
+    return ident.provider !== "email" || runAsSystem(() => this.authenticationService.isProven(ident));
   }
 
   /**
@@ -667,7 +667,7 @@ export class InvitationService<
     const ident = await runAsSystem<Promise<Ident>>(() =>
       this.authenticationService.getIdentModel().ref(key).getOrNull()
     );
-    if (!ident?.getUser() || !this.isProven(ident)) {
+    if (!ident?.getUser() || !(await this.isProven(ident))) {
       return undefined;
     }
     return this.getUser(ident.getUser().toString());
@@ -694,10 +694,11 @@ export class InvitationService<
     const idents: Ident[] = (
       await runAsSystem<Promise<any>>(() => this.authenticationService.getIdentModel().query("_user = ?", [userId]))
     ).results;
-    return [
-      `user_${userId}`,
-      ...idents.filter(ident => ident.provider && this.isProven(ident)).map(ident => this.identKey(ident))
-    ];
+    const keys = [`user_${userId}`];
+    for (const ident of idents) {
+      if (ident.provider && (await this.isProven(ident))) keys.push(this.identKey(ident));
+    }
+    return keys;
   }
 
   /**

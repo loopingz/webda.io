@@ -484,6 +484,8 @@ class AuthorizeTest extends OAuthTest {
         mfaVerifications: { admin: { verifiedAt: mfaAt, amr: "totp" } },
         amr: ["pwd", "totp"]
       });
+      const authAt = Date.now() - 3600000;
+      verifiedBrowser.ctx.getSession().authAt = authAt;
       const redirectUri = "http://127.0.0.1:1234/callback";
       await this.authorize(verifiedBrowser, { scope: "Task.Get", redirect_uri: redirectUri, prompt: "consent" });
       const { csrf } = await this.op(verifiedBrowser, "OAuth.Consent.Get");
@@ -504,6 +506,8 @@ class AuthorizeTest extends OAuthTest {
       const verifiedClaims = await useCrypto().jwtVerify(tokens.body.access_token, { audience: "webda-access" });
       assert.strictEqual(verifiedClaims.mfa, "verified");
       assert.strictEqual(verifiedClaims.mfaAt, mfaAt);
+      // Neither the consent nor the exchange of the code is a login
+      assert.strictEqual(verifiedClaims.authAt, authAt);
     } finally {
       unregisterTestOperations();
     }

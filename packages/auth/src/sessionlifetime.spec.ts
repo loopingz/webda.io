@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { hotp, RevokedAccess, totpStep, useRouter, useService } from "@webda/core";
+import { hotp, RevokedAccess, SessionModel, totpStep, useRouter, useService } from "@webda/core";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
 import { AuthTest } from "./test/authtest.js";
 
@@ -23,13 +23,14 @@ class SessionLifetimeTest extends AuthTest {
       services: {
         AuthStore: {
           type: "Webda/MemoryStore",
-          models: ["Webda/User", "Webda/Ident", "Webda/RefreshToken", "Webda/RevokedAccess"]
+          models: ["Webda/User", "Webda/Ident", "Webda/RefreshToken", "Webda/RevokedAccess", "Webda/SessionModel"]
         },
         DefinedMailer: { type: "WebdaTest/Mailer" },
         Authentication: { type: "Webda/Authentication" },
         emailAuth: {
           type: "Webda/EmailPasswordProvider",
           mailer: "DefinedMailer",
+          baseUrl: "https://api.test",
           verification: "none",
           redirects: {
             verified: "https://app/v",
@@ -93,7 +94,8 @@ class SessionLifetimeTest extends AuthTest {
     });
     const rank = ++this.received;
     const text = await res.text();
-    const setCookies = res.headers.getSetCookie();
+    // The login throttle also sets a cookie to recognize the device
+    const setCookies = res.headers.getSetCookie().filter(c => !c.startsWith("webda-device="));
     return {
       status: res.status,
       body: text.startsWith("{") ? JSON.parse(text) : text,
@@ -138,7 +140,9 @@ class SessionLifetimeTest extends AuthTest {
    * @returns true when Auth.Me answers the user
    */
   async logged(cookie: string): Promise<boolean> {
-    return (await this.req("/auth/me", cookie)).status === 200;
+    const { status } = await this.req("/auth/me", cookie);
+    assert.ok(status < 500, `${status}`);
+    return status === 200;
   }
 
   @test
@@ -318,6 +322,62 @@ class SessionLifetimeTest extends AuthTest {
     assert.strictEqual(await this.logged(out.cookie), false);
     // A login after it works
     assert.ok(await this.logged((await this.login("e@x.com")).cookie));
+  }
+
+  @test
+  async cookiePlantedBeforeALoginIsNeverLogged() {
+    const manager: any = useService("SessionManager" as any);
+    const registered = await this.register("planted@x.com");
+    try {
+      for (const sessionModel of [undefined, SessionModel.getRepository()]) {
+        manager.sessionModel = sessionModel;
+        // An anonymous session, and an earlier session of the account
+        const ctx: any = await this.newContext();
+        const visitor = await manager.load(ctx);
+        visitor.note = "planted";
+        await manager.save(ctx, visitor);
+        const anonymous = `webda=${ctx.getResponseCookies().webda.value}`;
+        const { cookie: other } = await this.login("planted@x.com");
+        for (const planted of [anonymous, other]) {
+          const login = await this.login("planted@x.com", planted);
+          assert.strictEqual(login.status, 200);
+          let { cookie } = login;
+          for (const wait of [0, 0, DAY, DAY]) {
+            this.elapse(wait);
+            const me = await this.req("/auth/me", cookie);
+            assert.strictEqual(me.body.uuid, registered.body.user.uuid);
+            ({ cookie } = me);
+            assert.strictEqual(await this.logged(planted), false);
+          }
+          if (sessionModel) {
+            assert.notStrictEqual(this.claims(cookie).sub, this.claims(planted).sub);
+            assert.strictEqual(await sessionModel.exists(this.claims(planted).sub), false);
+          }
+        }
+      }
+    } finally {
+      manager.sessionModel = undefined;
+    }
+  }
+
+  @test
+  async cookieOfARemovedRecordIsAnonymous() {
+    const manager: any = useService("SessionManager" as any);
+    manager.sessionModel = SessionModel.getRepository();
+    try {
+      const reg = await this.register("gone@x.com");
+      assert.ok(await this.logged(reg.cookie));
+      await manager.sessionModel.delete(this.claims(reg.cookie).sub);
+      assert.strictEqual(await this.logged(reg.cookie), false);
+      assert.strictEqual((await this.req("/auth/providers", reg.cookie)).status, 200);
+      const again = await this.login("gone@x.com", reg.cookie);
+      assert.strictEqual(again.status, 200);
+      assert.notStrictEqual(this.claims(again.cookie).sub, this.claims(reg.cookie).sub);
+      assert.ok(await this.logged(again.cookie));
+      assert.strictEqual(await this.logged(reg.cookie), false);
+    } finally {
+      manager.sessionModel = undefined;
+    }
   }
 
   @test

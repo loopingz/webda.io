@@ -3,7 +3,7 @@ import { Parameters } from "../application/parameters.js";
 import { useBehaviorParameters } from "../application/modelconfiguration.js";
 import { runAsSystem, useContext } from "../contexts/execution.js";
 import * as WebdaError from "../errors/errors.js";
-import { Throttled } from "../errors/mfa.js";
+import { Throttled, ReauthenticationRequired } from "../errors/mfa.js";
 import { SealedFormatError } from "../errors/sealed.js";
 import { b64u, fingerprint, type EscrowBlob, type KeyringBlob, type PublicKeyEntry } from "../sealed/index.js";
 import type { JsonWebKey } from "../sealed/encoding.js";
@@ -66,6 +66,18 @@ export interface UserDevice {
   lastSeenAt?: number;
 }
 
+/** Keys put aside by {@link UserKeys.archive} */
+export interface ArchivedKeys {
+  /** Archiving time, ms since epoch */
+  archivedAt: number;
+  /** Public keys */
+  publicKeys: UserPublicKey[];
+  /** Encrypted keyring */
+  keyring?: KeyringBlob;
+  /** Escrows of the keyring key */
+  escrows?: Escrows;
+}
+
 /** Public key submitted by a client: kid and public JWK */
 export interface UserPublicKeyInput {
   /** Key id: the first 16 characters of the key fingerprint */
@@ -79,9 +91,9 @@ export type Escrows = Partial<Record<EscrowKind, EscrowBlob>>;
 
 /** Policy of a UserKeys attribute */
 export class UserKeysParameters extends Parameters {
-  /** Escrow fetches allowed before the lockout. @minimum 1 */
+  /** Escrow fetches allowed before one fetch per `escrowLockout`. @minimum 1 */
   escrowAttempts: number = 5;
-  /** Escrow lockout duration, ms: the counter decays once it is over. @minimum 0 */
+  /** Delay between two escrow fetches once `escrowAttempts` were served, ms. @minimum 0 */
   escrowLockout: number = 900000;
   /** Maximum authentication age (session `authAt`) for every key action, seconds; 0 disables it. @minimum 0 */
   reauthMaxAge: number = 300;
@@ -267,8 +279,8 @@ function checkEscrows(escrows: Escrows, kid: string): Escrows {
  * only, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the
  * owner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events
  * (`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be
- * known to have succeeded: every fetch counts and nothing resets the counter, the lockout decays after
- * `escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring
+ * known to have succeeded: every fetch counts and nothing resets the counter, past `escrowAttempts` one fetch is
+ * served per `escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring
  * key.
  *
  * Every action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has
@@ -303,6 +315,12 @@ export class UserKeys {
   devices: UserDevice[] = [];
 
   /**
+   * Keys archived with the account they were set up on, only served by the application itself
+   * @serverOnly
+   */
+  __archives?: ArchivedKeys[];
+
+  /**
    * Create a new UserKeys instance
    * @param data - initial or stored data
    */
@@ -329,6 +347,42 @@ export class UserKeys {
    */
   isSetup(): boolean {
     return this.publicKeys.length > 0;
+  }
+
+  /**
+   * Put the keys, the keyring and its escrows aside and forget the devices (does not save the owner): no operation
+   * serves them anymore, new keys can be set up, and the values sealed for the old ones are not lost
+   * @returns true when there were keys to archive
+   */
+  archive(): boolean {
+    if (!this.isSetup()) {
+      return false;
+    }
+    const { publicKeys, __keyring: keyring, __escrows: escrows } = this;
+    this.__archives = [...(this.__archives ?? []), { archivedAt: Date.now(), publicKeys, keyring, escrows }];
+    this.publicKeys = [];
+    this.__keyring = undefined;
+    this.__escrows = undefined;
+    this.devices = [];
+    return true;
+  }
+
+  /**
+   * Bring the last archived keys back (does not save the owner), for an application that checked who set them up
+   * @throws WebdaError.Conflict when other keys were set up since
+   * @throws WebdaError.NotFound when nothing is archived
+   */
+  restoreArchive(): void {
+    if (this.isSetup()) {
+      throw new WebdaError.Conflict("Keys are already set up");
+    }
+    const archived = this.__archives?.pop();
+    if (!archived) {
+      throw new WebdaError.NotFound("No archived keys");
+    }
+    this.publicKeys = archived.publicKeys;
+    this.__keyring = archived.keyring;
+    this.__escrows = archived.escrows;
   }
 
   /**
@@ -376,8 +430,8 @@ export class UserKeys {
    */
   private async saveOwner(): Promise<void> {
     const owner = this.requireOwner();
-    const { publicKeys, __keyring, __escrows, devices } = this;
-    await runAsSystem(() => owner.ref().patch({ keys: { publicKeys, __keyring, __escrows, devices } }));
+    const { publicKeys, __keyring, __escrows, devices, __archives } = this;
+    await runAsSystem(() => owner.ref().patch({ keys: { publicKeys, __keyring, __escrows, devices, __archives } }));
   }
 
   /**
@@ -390,7 +444,7 @@ export class UserKeys {
     const session = useContext().getSession();
     const { reauthMaxAge } = this.getParameters();
     if (reauthMaxAge && (!session?.authAt || Date.now() - session.authAt > reauthMaxAge * 1000)) {
-      throw new WebdaError.Unauthorized("Reauthentication required");
+      throw new ReauthenticationRequired();
     }
     if (owner.mfa?.isEnabled?.() && session.mfa !== "verified") {
       throw new WebdaError.Unauthorized("Verified MFA login required");
@@ -436,7 +490,8 @@ export class UserKeys {
       );
     }
     const { escrowAttempts, escrowLockout } = this.getParameters();
-    const throttle = { failedBeforeDelay: escrowAttempts, lockout: escrowLockout };
+    // A fixed delay: a fetch cannot be known to have failed, so nothing ever clears the count
+    const throttle = { failedBeforeDelay: escrowAttempts, lockout: escrowLockout, delay: escrowLockout };
     if (await countAttempt(owner.ref(), "_escrowAttempts", "_lastEscrowAttemptAt", throttle, owner)) {
       throw new Throttled();
     }

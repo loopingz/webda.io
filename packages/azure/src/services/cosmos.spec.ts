@@ -191,6 +191,11 @@ class CosmosTest extends AzureTest {
     await repo.patch("crud", { name: "patched" }, "count", 1);
     expect((await repo.get("crud")).name).toBe("patched");
     await expect(repo.patch("crud", { name: "bad" }, "count", 9)).rejects.toBeInstanceOf(UpdateConditionFailError);
+    // An absent field is expected with undefined
+    await repo.patch("crud", { sentAt: 1 } as any, "sentAt" as any, undefined);
+    await expect(repo.patch("crud", { sentAt: 2 } as any, "sentAt" as any, undefined)).rejects.toBeInstanceOf(
+      UpdateConditionFailError
+    );
     sdk.failWrite = true;
     await expect(repo.patch("crud", { name: "conflict" })).rejects.toBeInstanceOf(UpdateConditionFailError);
     await repo.incrementAttributes("crud", { count: 2 });

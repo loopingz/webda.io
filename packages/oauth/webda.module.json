@@ -326,6 +326,10 @@
                   },
                   "type": "array"
                 },
+                "authAt": {
+                  "description": "When the user logged in, before the consent (ms)",
+                  "type": "number"
+                },
                 "identId": {
                   "description": "Ident ID",
                   "type": "string"
@@ -482,6 +486,10 @@
                   },
                   "type": "array"
                 },
+                "authAt": {
+                  "description": "When the user logged in, before the consent (ms)",
+                  "type": "number"
+                },
                 "identId": {
                   "description": "Ident ID",
                   "type": "string"
@@ -637,6 +645,10 @@
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "authAt": {
+                  "description": "When the user logged in, before the consent (ms)",
+                  "type": "number"
                 },
                 "identId": {
                   "description": "Ident ID",
@@ -868,6 +880,10 @@
                   },
                   "type": "array"
                 },
+                "authAt": {
+                  "description": "When the user logged in, before the consent (ms)",
+                  "type": "number"
+                },
                 "identId": {
                   "description": "Ident ID",
                   "type": "string"
@@ -1030,6 +1046,10 @@
                   },
                   "type": "array"
                 },
+                "authAt": {
+                  "description": "When the user logged in, before the consent (ms)",
+                  "type": "number"
+                },
                 "identId": {
                   "description": "Ident ID",
                   "type": "string"
@@ -1191,6 +1211,10 @@
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "authAt": {
+                  "description": "When the user logged in, before the consent (ms)",
+                  "type": "number"
                 },
                 "identId": {
                   "description": "Ident ID",

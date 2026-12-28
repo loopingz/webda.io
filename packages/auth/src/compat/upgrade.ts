@@ -119,7 +119,7 @@ function identIdentifiers(IdentModel: any): Set<string> {
  * or a concurrent one won) it is kept as is and only the v3 record is deleted. Field map: `_user` → owner,
  * `_validation` → `verifiedAt`, `_lastUsed` → `lastUsedAt`, `_failedLogin` → `_loginAttempts`,
  * `_lastFailedLogin` → `_lastLoginAttemptAt` (number or date; absent, the count is treated as an expired lock),
- * `_lastValidationEmail` → `_throttle.lastSentAt`; `email`, `__profile` are kept, `__tokens` is encrypted into `tokens`; provider is
+ * `_lastValidationEmail` → `_lastSentAt`; `email`, `__profile` are kept, `__tokens` is encrypted into `tokens`; provider is
  * `provider ?? _type ?? key suffix`, providerUid the key prefix (normalised for the email provider: v3 kept the
  * email case). Callers run it as system.
  * @throws Error when `legacy` is not a v3 ident (see {@link isLegacyIdent})
@@ -165,7 +165,7 @@ export async function upgradeIdent(
       email: v3.email ?? (provider === "email" ? providerUid : undefined),
       verifiedAt: v3._validation ? (toDate(v3._validation) ?? new Date()) : undefined,
       lastUsedAt: toDate(v3._lastUsed),
-      _throttle: { lastSentAt: toTimestamp(v3._lastValidationEmail) },
+      _lastSentAt: toTimestamp(v3._lastValidationEmail),
       _loginAttempts: typeof v3._failedLogin === "number" ? v3._failedLogin : 0,
       _lastLoginAttemptAt: toTimestamp(v3._lastFailedLogin),
       __profile: v3.__profile

@@ -26,8 +26,11 @@ export abstract class EmailTest extends AuthTest {
     this.email = useService("emailAuth" as any);
     const params = this.email.getParameters();
     params.verification = "after";
-    params.throttle = { resendDelay: 14400000, failedBeforeDelay: 3, lockout: 900000 };
+    // A fixed delay: what a spec asserts right after the free attempts does not depend on how long a hash takes
+    params.throttle = { resendDelay: 14400000, failedBeforeDelay: 3, lockout: 900000, delay: 900000 };
     params.password = { policy: ".{8,}" };
+    // Cheap hashes: what they cost by default is tested in core
+    params.hashing = { cost: 10 };
     this.email.resolve();
   }
 

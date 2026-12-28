@@ -310,14 +310,24 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   setWriteCondition(params: any, writeCondition: any, field: string): void {
     params.ExpressionAttributeNames ??= {};
     params.ExpressionAttributeValues ??= {};
-    params.ExpressionAttributeNames["#cf"] = field;
+    let path = "#cf";
+    if (field.includes(".")) {
+      path = this.attributePath(field, params.ExpressionAttributeNames, "cf");
+    } else {
+      params.ExpressionAttributeNames["#cf"] = field;
+    }
     if (writeCondition instanceof Date) {
       writeCondition = serializeDate(writeCondition);
     }
-    params.ExpressionAttributeValues[":cf"] = writeCondition;
+    params.ExpressionAttributeValues[":cf"] = writeCondition ?? null;
+    // No expected value: the attribute is absent, or null
+    const condition =
+      writeCondition === undefined || writeCondition === null
+        ? `(attribute_not_exists(${path}) OR ${path} = :cf)`
+        : `${path} = :cf`;
     params.ConditionExpression = params.ConditionExpression
-      ? `${params.ConditionExpression} AND #cf = :cf`
-      : "#cf = :cf";
+      ? `${params.ConditionExpression} AND ${condition}`
+      : condition;
   }
 
   /**

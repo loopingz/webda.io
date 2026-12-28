@@ -354,6 +354,16 @@ export class MongoRepositoryOfflineTest {
   }
 
   @test
+  async absentConditionIsComparedWithNull() {
+    const { repo, calls } = this.fake(Item);
+    // With `ignoreUndefined` the driver drops an undefined value, and the filter left never matches
+    await repo.patch("k", { sentAt: 1 }, "sentAt", undefined);
+    assert.deepStrictEqual(calls.updateOne[0][0], { _id: "k", sentAt: { $eq: null } });
+    await repo.delete("k", "sentAt", null);
+    assert.deepStrictEqual(calls.deleteOne[0][0], { _id: "k", sentAt: { $eq: null } });
+  }
+
+  @test
   async missingObjectNamesTheCollection() {
     const check = (name: string) => (err: any) => err instanceof StoreNotFoundError && err.message.includes(name);
     await assert.rejects(

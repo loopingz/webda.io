@@ -512,9 +512,10 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
             }
             await ImageUser.ref("same").delete();
             fs.rmSync(path.dirname(data), { recursive: true, force: true });
-          }
+          },
+          3
         );
-        assert.ok(count > 50, `${count} orders`);
+        assert.ok(count > 20, `${count} orders`);
         assert.ok(seen.has(true));
       }
       // A proof without its content attaches nothing

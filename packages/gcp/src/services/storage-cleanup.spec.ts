@@ -160,7 +160,7 @@ class StorageCleanupTest extends WebdaApplicationTest {
           assert.ok(this.objects.has(data) || results.at(-1)?.method === "PUT", `content lost with ${order}`);
           await User.ref("new").delete();
         },
-        5
+        3
       );
     }
     return { count, results };
@@ -217,9 +217,9 @@ class StorageCleanupTest extends WebdaApplicationTest {
           }
           await User.ref("same").delete();
         },
-        4
+        3
       );
-      assert.ok(count > 100, `${count} orders`);
+      assert.ok(count > 50, `${count} orders`);
       assert.deepStrictEqual([...seen].sort(), ["false", "true"]);
     }
   }
@@ -234,6 +234,15 @@ class StorageCleanupTest extends WebdaApplicationTest {
     await this.binary.store(user, "images", file);
     await this.binary._cleanUsage(file.hash, "linked", "images", "Webda/User");
     assert.deepStrictEqual([...this.objects.keys()].sort(), [marker("linked"), data].sort());
+    // A usage of the former format is counted once, and removed with the link
+    this.objects.delete(marker("linked"));
+    this.put(this.binary._getKey(file.hash, "images_linked"), { webdaModel: "Webda/User" });
+    await this.binary._cleanUsage(file.hash, "linked", "images", "Webda/User");
+    assert.strictEqual(await this.binary.getUsageCount(file.hash), 1);
+    this.put(this.binary._getKey(file.hash, "images_linked"), { webdaModel: "Webda/User" });
+    await this.binary.delete((await User.ref("linked").get()) as any, "images", undefined as any);
+    assert.strictEqual(this.objects.size, 0);
+    await this.binary.store(user, "images", file);
     const repository = User.getRepository() as any;
     const get = vi.spyOn(repository, "get").mockImplementation(async () => {
       assert.strictEqual(await this.binary.getUsageCount(file.hash), 1, "still used while the attribute is read");

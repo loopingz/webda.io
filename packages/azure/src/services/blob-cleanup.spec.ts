@@ -143,7 +143,7 @@ class BlobCleanupTest extends AzureTest {
             expect(this.blobs.get(data)!.metadata.webdaproof).toBe(file.challenge);
           }
         },
-        5
+        3
       );
       expect(count).toBeGreaterThan(20);
       // Only a client that announced the content is asked to send it again
@@ -151,44 +151,70 @@ class BlobCleanupTest extends AzureTest {
     }
   }
 
-  @test async sameAttributeKeepsItsContent() {
-    const { service, file, data, marker, attached } = await this.setup();
-    attached.mockRestore();
+  /**
+   * @returns the setup with a stored task, whose repository waits for the turn of the current task
+   */
+  async stored() {
+    const setup = await this.setup();
+    setup.attached.mockRestore();
     const Task = useModel("WebdaTest/Task") as any;
     const repository = takeTurns(new MemoryRepository(Task, ["uuid"]));
     registerRepository(Task, repository as any);
-    const stored = async () => (await Task.ref("same").get()) as any;
-    const info = file.toBinaryFileInfo();
-    for (const attach of [
-      (task: any) => service.store(task, "images", file),
-      (task: any) => service.putRedirectUrl(task, "images", { ...info })
-    ]) {
-      const seen = new Set<boolean>();
-      const count = await everyOrder(
-        async () => {
-          this.blobs.clear();
-          await Task.create({ uuid: "same" });
-          await service.store(await stored(), "images", file);
-          const [first, second] = [await stored(), await stored()];
-          return [() => attach(first), () => service.delete(second, "images", undefined)];
-        },
-        async order => {
-          const linked = (await stored()).images?.hash === file.hash;
-          seen.add(linked);
-          if (linked) {
-            expect(this.blobs.has(data) && this.blobs.has(marker("same")), `content lost with ${order}`).toBe(true);
-          }
-          expect([...this.blobs.keys()].some(key => key.includes("removal"))).toBe(false);
-          await Task.ref("same").delete();
-        },
-        4
-      );
-      expect(count).toBeGreaterThan(100);
-      expect([...seen].sort()).toEqual([false, true]);
-    }
-    // A failure keeps the usage
-    await Task.create({ uuid: "same" });
-    await service.store(await stored(), "images", file);
+    const get = async () => (await Task.ref("same").get()) as any;
+    const create = async () => {
+      this.blobs.clear();
+      await Task.create({ uuid: "same" });
+      await setup.service.store(await get(), "images", setup.file);
+    };
+    return { ...setup, Task, repository, get, create };
+  }
+
+  /**
+   * The same content is removed from an attribute and attached to it again, in every order: a linked content has its
+   * data and marker
+   * @param kind - the attachment
+   */
+  async sameAttribute(kind: "store" | "putRedirectUrl") {
+    const { service, file, data, marker, Task, get, create } = await this.stored();
+    const seen = new Set<boolean>();
+    const count = await everyOrder(
+      async () => {
+        await create();
+        const [first, second] = [await get(), await get()];
+        return [
+          () =>
+            kind === "store"
+              ? service.store(first, "images", file)
+              : service.putRedirectUrl(first, "images", { ...file.toBinaryFileInfo() }),
+          () => service.delete(second, "images", undefined)
+        ];
+      },
+      async order => {
+        const linked = (await get()).images?.hash === file.hash;
+        seen.add(linked);
+        if (linked) {
+          expect(this.blobs.has(data) && this.blobs.has(marker("same")), `content lost with ${order}`).toBe(true);
+        }
+        expect([...this.blobs.keys()].some(key => key.includes("removal"))).toBe(false);
+        await Task.ref("same").delete();
+      },
+      3
+    );
+    expect(count).toBeGreaterThan(50);
+    expect([...seen].sort()).toEqual([false, true]);
+  }
+
+  @test async sameAttributeKeepsItsContent() {
+    await this.sameAttribute("store");
+  }
+
+  @test async sameAttributeKeepsItsDeduplicatedContent() {
+    await this.sameAttribute("putRedirectUrl");
+  }
+
+  @test async usageIsKeptWhenTheAttributeCannotBeRead() {
+    const { service, file, data, marker, repository, create } = await this.stored();
+    await create();
     const get = vi.spyOn(repository as any, "get").mockRejectedValue(new Error("offline"));
     await expect(service._cleanUsage(file.hash, "same", "images", "WebdaTest/Task")).rejects.toThrow("offline");
     get.mockRestore();

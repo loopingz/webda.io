@@ -32,6 +32,13 @@ class StorageChallengeTest extends WebdaApplicationTest {
       new Storage("binary", new StorageParameters().load({ bucket: BUCKET, prefix: "unit" }))
     ).resolve();
     await this.binary.init();
+    this.mockBucket();
+  }
+
+  /**
+   * Mock the bucket with the objects of the test
+   */
+  mockBucket() {
     vi.spyOn(this.binary, "getStorageBucket").mockImplementation(
       () =>
         <any>{
@@ -45,6 +52,9 @@ class StorageChallengeTest extends WebdaApplicationTest {
             save: async (_content: string, options: any) => {
               this.saved.push(key);
               this.objects.set(key, options?.metadata?.metadata ?? {});
+            },
+            delete: async () => {
+              this.objects.delete(key);
             },
             getSignedUrl: async () => ["https://signed.example/put"]
           })
@@ -99,12 +109,23 @@ class StorageChallengeTest extends WebdaApplicationTest {
     assert.strictEqual(res?.method, "PUT");
     assert.strictEqual((attacker as any).images, undefined);
     assert.strictEqual(((await User.ref("gcs-attacker").get()) as any).images, undefined);
-    assert.deepStrictEqual(this.saved, [], "no marker saved for the attacker");
+    // Only the announcement is kept, outside of the folder of the hash: no usage marker for the attacker
+    const announcement = `unit/_pending/${file.hash}/@Webda~2FUser_images_gcs-attacker`;
+    assert.deepStrictEqual(this.saved, [announcement]);
+    // Completing does not help: the stored proof is not the announced one
+    await assert.rejects(
+      () => this.binary.completeUpload(attacker, "images", file.hash),
+      (err: any) => err.getResponseCode() === 400
+    );
+    assert.strictEqual(((await User.ref("gcs-attacker").get()) as any).images, undefined);
     // The matching challenge (proof of possession): attached, no upload
     const holder = await User.create({ uuid: "gcs-holder" } as any);
     assert.strictEqual(await this.binary.putRedirectUrl(holder, "images", info as any), undefined);
     assert.strictEqual(((await User.ref("gcs-holder").get()) as any).images.hash, file.hash);
-    assert.deepStrictEqual(this.saved, [this.binary._getKey(file.hash, "@Webda~2FUser_images_gcs-holder")]);
+    assert.deepStrictEqual(this.saved, [
+      announcement,
+      this.binary._getKey(file.hash, "@Webda~2FUser_images_gcs-holder")
+    ]);
   }
 
   @test
@@ -119,15 +140,136 @@ class StorageChallengeTest extends WebdaApplicationTest {
   }
 
   @test
-  async newContentAttachesAndAsksForTheUpload() {
+  async announcingAHashAttachesNothing() {
+    const { file, info } = await this.file("content the caller does not hold");
+    const user = await User.create({ uuid: "gcs-announce" } as any);
+    const images = async () => ((await User.ref("gcs-announce").get()) as any).images;
+    const pending = `unit/_pending/${file.hash}/@Webda~2FUser_images_gcs-announce`;
+    const code = (expected: number) => (err: any) => err.getResponseCode() === expected;
+    const res = await this.binary.putRedirectUrl(user, "images", { ...info, challenge: "00" } as any);
+    assert.strictEqual(res?.method, "PUT");
+    assert.strictEqual((await images())?.hash, undefined);
+    // The announcement is kept outside of the folder of the hash: it is not a usage of the content
+    assert.deepStrictEqual(this.saved, [pending]);
+    // Nothing to complete before the content is there
+    await assert.rejects(() => this.binary.completeUpload(user, "images", file.hash), code(412));
+    assert.ok(this.objects.has(pending));
+    // The content arrives from someone who holds it: the announcement of another caller does not attach it
+    this.objects.set(this.binary._getKey(file.hash, "data"), { proof: file.challenge });
+    await assert.rejects(() => this.binary.completeUpload(user, "images", file.hash), code(400));
+    assert.strictEqual((await images())?.hash, undefined);
+    assert.ok(!this.objects.has(pending));
+    await assert.rejects(() => this.binary.completeUpload(user, "images", file.hash), code(404));
+    assert.deepStrictEqual(this.saved, [pending]);
+  }
+
+  @test
+  async newContentIsAttachedOnceUploaded() {
     const { file, info } = await this.file("brand new");
     const user = await User.create({ uuid: "gcs-new" } as any);
-    const res = await this.binary.putRedirectUrl(user, "images", info as any);
+    const images = async () => ((await User.ref("gcs-new").get()) as any).images;
+    const res = await this.binary.putRedirectUrl(user, "images", {
+      ...info,
+      mimetype: undefined,
+      metadata: { width: 1 }
+    } as any);
     assert.strictEqual(res?.method, "PUT");
     assert.strictEqual(res.headers["Content-MD5"], Buffer.from(file.hash, "hex").toString("base64"));
     assert.strictEqual(res.headers["x-goog-meta-proof"], file.challenge);
-    // The content is bound to the announced hash by Content-MD5 on the signed PUT
-    assert.strictEqual(((await User.ref("gcs-new").get()) as any).images.hash, file.hash);
+    assert.strictEqual((await images())?.hash, undefined);
+    // The client uploads with the signed request, which binds the hash and stores its proof, then completes
+    const data = this.binary._getKey(file.hash, "data");
+    this.objects.set(data, { proof: file.challenge });
+    await this.binary.completeUpload(user, "images", file.hash.toUpperCase());
+    const attached = await images();
+    assert.deepStrictEqual(
+      [attached.hash, attached.name, attached.mimetype, attached.metadata, attached.challenge],
+      [file.hash, "u.txt", "application/octet-stream", { width: 1 }, undefined]
+    );
+    assert.deepStrictEqual(this.saved, [
+      `unit/_pending/${file.hash}/@Webda~2FUser_images_gcs-new`,
+      this.binary._getKey(file.hash, "@Webda~2FUser_images_gcs-new")
+    ]);
+    assert.ok(![...this.objects.keys()].some(key => key.includes("_pending")));
+    // Completing again is a no-op
+    await this.binary.completeUpload(await User.ref("gcs-new").get(), "images", file.hash);
+    assert.strictEqual(this.saved.length, 2);
+  }
+
+  @test
+  async uploadedContentMustMatchTheAnnouncement() {
+    const { file, info } = await this.file("checked");
+    const data = this.binary._getKey(file.hash, "data");
+    const md5Hash = Buffer.from(file.hash, "hex").toString("base64");
+    /**
+     * @param uuid - user to create
+     * @param stored - metadata of the uploaded object
+     * @param announced - the announced information
+     * @returns the completion
+     */
+    const complete = async (uuid: string, stored: any, announced: any = info) => {
+      const user = await User.create({ uuid } as any);
+      this.objects.delete(data);
+      await this.binary.putRedirectUrl(user, "images", announced);
+      vi.spyOn(this.binary, "getStorageBucket").mockImplementation(
+        () =>
+          <any>{
+            file: (key: string) => ({
+              getMetadata: async () => {
+                if (!this.objects.has(key)) throw new Error("No such object");
+                return [key === data ? stored : { metadata: this.objects.get(key) }];
+              },
+              save: async () => {
+                this.saved.push(key);
+              },
+              delete: async () => {
+                this.objects.delete(key);
+              }
+            })
+          }
+      );
+      this.objects.set(data, {});
+      try {
+        await this.binary.completeUpload(user, "images", file.hash);
+      } finally {
+        vi.restoreAllMocks();
+        this.mockBucket();
+      }
+      return ((await User.ref(uuid).get()) as any).images;
+    };
+    const refused = (err: any) => err.getResponseCode() === 400;
+    // The size and the hash the bucket reports are checked
+    const attached = await complete(
+      "gcs-ok",
+      { size: "7", md5Hash, metadata: { proof: file.challenge } },
+      { ...info, mimetype: "text/plain", metadata: undefined }
+    );
+    assert.deepStrictEqual(
+      [attached.hash, attached.size, attached.mimetype, attached.metadata],
+      [file.hash, 7, "text/plain", {}]
+    );
+    await assert.rejects(() => complete("gcs-md5", { md5Hash: "AAAA", metadata: { proof: file.challenge } }), refused);
+    await assert.rejects(() => complete("gcs-noproof", { md5Hash }), refused);
+    this.binary.getParameters().maxUploadSize = 5;
+    try {
+      await assert.rejects(() => complete("gcs-big", { size: "7", metadata: { proof: file.challenge } }), refused);
+      await assert.rejects(
+        () => complete("gcs-nosize", { metadata: { proof: file.challenge } }, { ...info, size: undefined }),
+        refused
+      );
+    } finally {
+      this.binary.getParameters().maxUploadSize = undefined;
+    }
+    // An announcement without a readable description is no pending upload
+    const user = await User.create({ uuid: "gcs-broken" } as any);
+    this.objects.set(`unit/_pending/${file.hash}/@Webda~2FUser_images_gcs-broken`, { pending: "{" });
+    await assert.rejects(
+      () => this.binary.completeUpload(user, "images", file.hash),
+      (err: any) => err.getResponseCode() === 404
+    );
+    this.objects.set(`unit/_pending/${file.hash}/@Webda~2FUser_images_gcs-broken`, { pending: "{}" });
+    this.objects.set(data, { proof: undefined });
+    await assert.rejects(() => this.binary.completeUpload(user, "images", file.hash), refused);
   }
 
   /**

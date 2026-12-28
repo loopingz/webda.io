@@ -14,6 +14,7 @@ import {
   ContentPutOptions,
   CoreModel,
   lookupMimeType,
+  normalizeHash,
   OperationContext,
   parseContentUrl,
   SecretString,
@@ -682,27 +683,25 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
     } catch {
       // The data does not exist yet
     }
-    if (exists) {
-      // Attaching existing data needs the proof of possession: the matching challenge
-      if (challenge !== undefined && challenge === body.challenge) {
-        await this.uploadSuccess(<any>object, property, body);
-        await this.putMarker(
-          body.hash,
-          this.usageMarker(useModelId(object.constructor)!, property, uuid),
-          useModelId(object.constructor)!
-        );
-        return;
-      }
-      // A hash alone never attaches: the client has to upload the content it claims to hold
-    } else {
-      // New content: the signed PUT binds the bytes to the announced hash (Content-MD5)
+    const model = useModelId(object.constructor)!;
+    // Attaching existing data needs the proof of possession: the matching challenge
+    if (exists && challenge !== undefined && challenge === body.challenge) {
       await this.uploadSuccess(<any>object, property, body);
-      await this.putMarker(
-        body.hash,
-        this.usageMarker(useModelId(object.constructor)!, property, uuid),
-        useModelId(object.constructor)!
-      );
+      await this.putMarker(body.hash, this.usageMarker(model, property, uuid), model);
+      return;
     }
+    // A hash alone never attaches: the announced binary waits for its content, see completeUpload
+    const { name, mimetype, size, metadata } = body;
+    await this.getStorageBucket()
+      .file(this.getPendingKey(model, property, uuid, body.hash))
+      .save("", {
+        metadata: {
+          metadata: {
+            webdaModel: model,
+            pending: JSON.stringify({ challenge: body.challenge, name, mimetype, size, metadata })
+          }
+        }
+      });
     const url = await this.getSignedUrl(params);
     return {
       url,
@@ -714,6 +713,74 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
         Host: new URL(url).host
       }
     };
+  }
+
+  /**
+   * Key of the upload an object attribute waits for: `<prefix>/_pending/<hash>/<usage marker>`, outside of the
+   * folder of the hash so that it is never counted as a usage
+   * @param model - the model identifier of the object
+   * @param property - the binary attribute
+   * @param uuid - the object uuid
+   * @param hash - the announced hash
+   * @returns the key
+   */
+  protected getPendingKey(model: string, property: string, uuid: string, hash: string): string {
+    return [this.parameters.prefix, "_pending", hash, this.usageMarker(model, property, uuid)]
+      .filter(part => part)
+      .join("/");
+  }
+
+  /**
+   * Attach a direct upload once the client declares it finished
+   *
+   * The upload must have been announced for this object attribute (404 otherwise) and its content must be in the
+   * bucket (412 otherwise, the client can retry). The content is attached only when it carries the proof announced
+   * with it, has the announced hash and respects `maxUploadSize`: otherwise 400, and the announcement is forgotten.
+   *
+   * @override
+   * @param object - the model owning the binary
+   * @param property - the binary attribute
+   * @param hash - the hash announced in the challenge
+   */
+  async completeUpload(object: CoreModel, property: string, hash: string): Promise<void> {
+    hash = normalizeHash(hash);
+    if (this.isLinked(<any>object, property, hash)) {
+      return;
+    }
+    const model = useModelId(object.constructor)!;
+    const marker = this.getStorageBucket().file(this.getPendingKey(model, property, object.getUUID(), hash));
+    let pending: any;
+    try {
+      pending = JSON.parse(`${(await marker.getMetadata())[0].metadata?.pending}`);
+    } catch {
+      throw new WebdaError.NotFound("No pending upload");
+    }
+    let data: any;
+    try {
+      [data] = await this.getStorageBucket().file(this._getKey(hash)).getMetadata();
+    } catch {
+      throw new WebdaError.PreconditionFailed("Upload not found");
+    }
+    const size = Number(data.size ?? pending.size);
+    const max = this.parameters.maxUploadSize;
+    if (
+      typeof pending.challenge !== "string" ||
+      data.metadata?.proof !== pending.challenge ||
+      (data.md5Hash !== undefined && data.md5Hash !== Buffer.from(hash, "hex").toString("base64")) ||
+      (max !== undefined && !(size <= max))
+    ) {
+      await marker.delete();
+      throw new WebdaError.BadRequest("Uploaded content does not match the challenge");
+    }
+    await this.putMarker(hash, this.usageMarker(model, property, object.getUUID()), model);
+    await this.uploadSuccess(<any>object, property, {
+      hash,
+      size,
+      name: pending.name,
+      mimetype: pending.mimetype || "application/octet-stream",
+      metadata: pending.metadata ?? {}
+    });
+    await marker.delete();
   }
 
   /**

@@ -418,6 +418,13 @@ A `Binaries` attribute had no limit. It now holds at most 100 binaries, and the 
 `maxBinaries` on the binary service, or declare `@maxItems` on the attribute of a model that needs more, see
 [Binary](../Concepts/Services/Binary.md#number-of-binaries-in-a-collection). The binaries already stored are kept.
 
+## Direct uploads to Google Cloud Storage
+
+The GCS Storage attached a new binary as soon as its hash was announced, before any content was uploaded. It now attaches
+it when the client calls `complete` after its upload, like the other stores: a client that uploads to the signed URL has
+to call `POST /<plural>/{uuid}/<attribute>/complete/{hash}` afterwards, see
+[Upload sequence](../Concepts/Services/Binary.md#upload-sequence).
+
 ## Addresses named by a registry
 
 `webda container` followed any redirection of a registry. It still follows the redirections to a public host over https,

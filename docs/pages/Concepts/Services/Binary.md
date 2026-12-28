@@ -18,13 +18,15 @@ Attaching a binary to an attribute is a short handshake. The client never gets t
 
 1. **Challenge** - `PUT /<plural>/{uuid}/<attribute>` with `{ hash, challenge, size?, name?, mimetype?, metadata? }`, where `hash` is the md5 of the content and `challenge` the md5 of `"WEBDA" + content`. The answer is `{ done, md5, url?, method?, headers? }`.
    - `done: true`: the content is already stored and the caller proved they have it (challenge matching a server-verified proof), the binary is attached at once with the size of the stored object. Nothing else to do.
-   - otherwise `url` is a presigned URL for a direct upload. S3Binary also records a pending marker for the upload.
+   - otherwise `url` is a presigned URL for a direct upload. S3Binary and the GCS Storage also record a pending marker for the upload.
 2. **PUT** - the client uploads the bytes to `url` with the returned `method` and `headers` (including `Content-MD5` set to `md5`).
 3. **Complete** - `POST /<plural>/{uuid}/<attribute>/complete/{hash}`. The server streams the stored object, checks that md5(bytes) equals `hash` and that md5(`"WEBDA"` + bytes) equals the announced challenge, writes the `vproof_` proof and only then attaches the binary. Without a successful `complete` nothing is linked. `complete` is a no-op when the hash is already linked, and answers `404` when no pending upload exists, `412` when the uploaded object is not there yet (the pending marker stays so the client can retry) and `400` when the size exceeds `maxUploadSize` or the bytes do not match the announced hash or challenge (the pending marker and the unused data are then removed).
 
 The `complete` route is a regular Behavior action: it goes through the model permissions as `<attribute>.complete`, like `<attribute>.attach` or `<attribute>.delete`.
 
 FileBinary uploads through the server, so it attaches right after its own upload; its `complete` resolves once the binary is linked and answers `412` otherwise.
+
+The GCS Storage signs the upload with the announced `Content-MD5` and proof, so the bucket only accepts the announced bytes. Its `complete` reads the metadata of the stored object and attaches it when it carries the announced proof, the announced hash and a size within `maxUploadSize`; it answers `400` otherwise, and forgets the announcement. The announcements are kept under `<prefix>/_pending/`: an object lifecycle rule on that prefix removes the ones that are never completed.
 
 A pending S3 upload that is never completed is swept after `pendingTimeout` seconds: the marker, and the uploaded data when nothing else uses it.
 

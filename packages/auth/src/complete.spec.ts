@@ -133,10 +133,10 @@ class CompleteTest extends AuthTest {
       } else if (expected === "new") {
         await run();
         assert.notStrictEqual(ctx.getCurrentUserId(), user.getUUID(), `${policy}/${providerVerified}/${identVerified}`);
-        // the unverified email ident only goes to the user of a provider vouching for the address
+        // the unverified email ident keeps its account, only its owner proves it
         const emailIdent = await Ident.ref(Ident.key(email, "email")).get();
-        assert.strictEqual(emailIdent.getUser().toString(), providerVerified ? ctx.getCurrentUserId() : user.getUUID());
-        assert.strictEqual(emailIdent.isVerified(), providerVerified);
+        assert.strictEqual(emailIdent.getUser().toString(), user.getUUID());
+        assert.strictEqual(emailIdent.isVerified(), false);
       } else {
         await run();
         assert.strictEqual(ctx.getCurrentUserId(), user.getUUID(), `${policy}/${providerVerified}/${identVerified}`);

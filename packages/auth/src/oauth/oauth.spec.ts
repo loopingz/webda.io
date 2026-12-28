@@ -1,7 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { createHash } from "node:crypto";
-import { HttpContext, Ident, useRouter, useService, type WebContext } from "@webda/core";
+import { HttpContext, Ident, runAsSystem, useRouter, useService, type WebContext } from "@webda/core";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { AuthTest } from "../test/authtest.js";
@@ -582,6 +582,20 @@ class OAuthProviderTest extends AuthTest {
     assert.strictEqual(
       (await this.route(other, "callback", { code: "sub6,,0", state: q.state })).location,
       `${OK}?mfa=required`
+    );
+  }
+
+  @test
+  async callbackTellsAnUnverifiedAccountHoldsTheAddress() {
+    const { user } = await this.op<any>("Auth.Fake.Token", { token: "holder1,,0" });
+    const held = new Ident({ ...Ident.key("held@x.com", "email"), email: "held@x.com" } as any);
+    held.setUser(user.uuid);
+    await runAsSystem(() => held.getRepository().create(held));
+    const browser = await this.browser();
+    const q = await this.start(browser);
+    assert.strictEqual(
+      (await this.route(browser, "callback", { code: "sub-held,held@x.com,1", state: q.state })).location,
+      `${OK}?unverifiedAccount=true`
     );
   }
 

@@ -20,6 +20,8 @@ export interface IdentThrottle {
   lastSentAt?: number;
   /** Timestamp of the last verification email sent on the request of a logged user */
   lastVerifySentAt?: number;
+  /** Timestamp of the last recovery link sent: a registration link never delays it */
+  lastRecoverySentAt?: number;
 }
 
 /** Raised for malformed ident keys (400 INVALID_IDENT) */

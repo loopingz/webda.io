@@ -5232,6 +5232,36 @@
           "$schema": "http://json-schema.org/draft-07/schema#",
           "additionalProperties": false,
           "definitions": {
+            "ArchivedKeys": {
+              "additionalProperties": false,
+              "description": "Keys put aside by {@link UserKeys.archive}",
+              "properties": {
+                "archivedAt": {
+                  "description": "Archiving time, ms since epoch",
+                  "type": "number"
+                },
+                "escrows": {
+                  "$ref": "#/definitions/Partial%3CRecord%3C%22password%22%20%7C%20%22recovery%22%2C%20EscrowBlob%3E%3E",
+                  "description": "Escrows of the keyring key"
+                },
+                "keyring": {
+                  "$ref": "#/definitions/KeyringBlob",
+                  "description": "Encrypted keyring"
+                },
+                "publicKeys": {
+                  "description": "Public keys",
+                  "items": {
+                    "$ref": "#/definitions/UserPublicKey"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "archivedAt",
+                "publicKeys"
+              ],
+              "type": "object"
+            },
             "EncryptedField<TotpSecret>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
@@ -5377,7 +5407,7 @@
                 "oth": {
                   "description": "Oth",
                   "items": {
-                    "$ref": "#/definitions/keys%24publicKeys%5B%5D%24jwk%24oth%5B%5D"
+                    "$ref": "#/definitions/keys%24__archives%5B%5D%24publicKeys%5B%5D%24jwk%24oth%5B%5D"
                   },
                   "type": "array"
                 },
@@ -5648,6 +5678,21 @@
               "additionalProperties": false,
               "type": "object"
             },
+            "keys$__archives[]$publicKeys[]$jwk$oth[]": {
+              "additionalProperties": false,
+              "properties": {
+                "d": {
+                  "type": "string"
+                },
+                "r": {
+                  "type": "string"
+                },
+                "t": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
             "keys$publicKeys[]$jwk$oth[]": {
               "additionalProperties": false,
               "properties": {
@@ -5785,6 +5830,36 @@
           "$schema": "http://json-schema.org/draft-07/schema#",
           "additionalProperties": false,
           "definitions": {
+            "ArchivedKeys": {
+              "additionalProperties": false,
+              "description": "Keys put aside by {@link UserKeys.archive}",
+              "properties": {
+                "archivedAt": {
+                  "description": "Archiving time, ms since epoch",
+                  "type": "number"
+                },
+                "escrows": {
+                  "$ref": "#/definitions/Partial%3CRecord%3C%22password%22%20%7C%20%22recovery%22%2C%20EscrowBlob%3E%3E",
+                  "description": "Escrows of the keyring key"
+                },
+                "keyring": {
+                  "$ref": "#/definitions/KeyringBlob",
+                  "description": "Encrypted keyring"
+                },
+                "publicKeys": {
+                  "description": "Public keys",
+                  "items": {
+                    "$ref": "#/definitions/UserPublicKey"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "archivedAt",
+                "publicKeys"
+              ],
+              "type": "object"
+            },
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
@@ -5924,7 +5999,7 @@
                 "oth": {
                   "description": "Oth",
                   "items": {
-                    "$ref": "#/definitions/keys%24publicKeys%5B%5D%24jwk%24oth%5B%5D"
+                    "$ref": "#/definitions/keys%24__archives%5B%5D%24publicKeys%5B%5D%24jwk%24oth%5B%5D"
                   },
                   "type": "array"
                 },
@@ -6119,6 +6194,21 @@
               ],
               "type": "object"
             },
+            "keys$__archives[]$publicKeys[]$jwk$oth[]": {
+              "additionalProperties": false,
+              "properties": {
+                "d": {
+                  "type": "string"
+                },
+                "r": {
+                  "type": "string"
+                },
+                "t": {
+                  "type": "string"
+                }
+              },
+              "type": "object"
+            },
             "keys$publicKeys[]$jwk$oth[]": {
               "additionalProperties": false,
               "properties": {
@@ -6193,6 +6283,36 @@
           "$schema": "http://json-schema.org/draft-07/schema#",
           "additionalProperties": false,
           "definitions": {
+            "ArchivedKeys": {
+              "additionalProperties": false,
+              "description": "Keys put aside by {@link UserKeys.archive}",
+              "properties": {
+                "archivedAt": {
+                  "description": "Archiving time, ms since epoch",
+                  "type": "number"
+                },
+                "escrows": {
+                  "$ref": "#/definitions/Partial%3CRecord%3C%22password%22%20%7C%20%22recovery%22%2C%20EscrowBlob%3E%3E",
+                  "description": "Escrows of the keyring key"
+                },
+                "keyring": {
+                  "$ref": "#/definitions/KeyringBlob",
+                  "description": "Encrypted keyring"
+                },
+                "publicKeys": {
+                  "description": "Public keys",
+                  "items": {
+                    "$ref": "#/definitions/UserPublicKey"
+                  },
+                  "type": "array"
+                }
+              },
+              "required": [
+                "archivedAt",
+                "publicKeys"
+              ],
+              "type": "object"
+            },
             "EncryptedField<TotpSecret>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
@@ -6352,7 +6472,7 @@
                 "oth": {
                   "description": "Oth",
                   "items": {
-                    "$ref": "#/definitions/keys%24publicKeys%5B%5D%24jwk%24oth%5B%5D"
+                    "$ref": "#/definitions/keys%24__archives%5B%5D%24publicKeys%5B%5D%24jwk%24oth%5B%5D"
                   },
                   "type": "array"
                 },
@@ -6577,6 +6697,14 @@
               "additionalProperties": false,
               "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, the lockout decays after\n`escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
               "properties": {
+                "__archives": {
+                  "description": "Keys archived with the account they were set up on, only served by the application itself",
+                  "items": {
+                    "$ref": "#/definitions/ArchivedKeys"
+                  },
+                  "serverOnly": true,
+                  "type": "array"
+                },
                 "__escrows": {
                   "$ref": "#/definitions/Partial%3CRecord%3C%22password%22%20%7C%20%22recovery%22%2C%20EscrowBlob%3E%3E",
                   "description": "Escrows of the keyring key by kind",
@@ -6644,6 +6772,21 @@
             },
             "images[]$metadata": {
               "additionalProperties": false,
+              "type": "object"
+            },
+            "keys$__archives[]$publicKeys[]$jwk$oth[]": {
+              "additionalProperties": false,
+              "properties": {
+                "d": {
+                  "type": "string"
+                },
+                "r": {
+                  "type": "string"
+                },
+                "t": {
+                  "type": "string"
+                }
+              },
               "type": "object"
             },
             "keys$publicKeys[]$jwk$oth[]": {
@@ -6835,6 +6978,9 @@
             },
             "UserKeys": {
               "properties": {
+                "__archives": {
+                  "serverOnly": true
+                },
                 "__escrows": {
                   "serverOnly": true
                 },

@@ -14,7 +14,6 @@ import {
   type IssuedTokens,
   toIssuedTokens,
   Operation,
-  type Password,
   type ProviderInfo,
   type ResolvedIdentity,
   registerUserResolver,
@@ -392,14 +391,21 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
    * @param identity - resolved identity
    * @param data - extra profile data
    * @param ctx - request context (complete() runs as system, so it passes the real one)
+   * @param emailHeld - another account holds the email of the identity: it is not recorded as the user's
    * @returns the user
    */
-  async registerUser(identity: ResolvedIdentity, data: any = {}, ctx: any = useContext<any>()): Promise<User> {
+  async registerUser(
+    identity: ResolvedIdentity,
+    data: any = {},
+    ctx: any = useContext<any>(),
+    emailHeld: boolean = false
+  ): Promise<User> {
     const user: User = await this.getUserModel().create(
       {
         ...data,
         // An address the provider does not vouch for is not recorded as the user's
-        email: identity.emailVerified && identity.email ? Ident.normalizeEmail(identity.email) : undefined,
+        email:
+          identity.emailVerified && identity.email && !emailHeld ? Ident.normalizeEmail(identity.email) : undefined,
         displayName: data.displayName ?? identity.profile?.name,
         locale: ctx?.getLocale?.()
       } as any,
@@ -511,6 +517,11 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
   ): Promise<AuthResult> {
     const currentUserId: string | undefined = ctx.getSession()?.isLogged() ? ctx.getCurrentUserId() : undefined;
     let ident = await this.findIdent(identity.provider, identity.providerUid);
+    // Address the provider vouches for: the email provider proves its own address itself
+    const vouched =
+      identity.email && identity.emailVerified && identity.provider !== "email"
+        ? Ident.normalizeEmail(identity.email)
+        : undefined;
     if (ident?.getUser()) {
       if (currentUserId && ident.getUser().toString() !== currentUserId) {
         throw new IdentLinkedElsewhere();
@@ -519,7 +530,12 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       if (identity.user && identity.user.getUUID() !== ident.getUser().toString()) {
         throw new AccountExists();
       }
-      return this.establish(ident.getUser().toString(), ident, identity, ctx);
+      const owner = ident.getUser().toString();
+      // The address may have been left unproven, or held by another account, when this ident was created. An address
+      // without ident is left alone: the user may have unlinked it
+      const known = vouched ? await this.findIdent("email", vouched) : undefined;
+      const claim = known && (await this.claimEmail(vouched as string, owner, known));
+      return this.tellHeld(await this.establish(owner, ident, identity, ctx), claim === "held");
     }
     // An existing ident without owner is adopted by the resolved, current or newly registered user
     const adopting = !!ident;
@@ -530,7 +546,8 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     let linked = !!userId && !(newUser && !currentUserId);
     let registered: User | undefined;
     const policy = this.parameters.linking;
-    // Only a verified email ident is an owner, whatever the policy: an unverified one is treated as absent
+    // Only a verified email ident is an owner, whatever the policy: an unverified one keeps its account and address,
+    // this login gets another account
     const owner = emailIdent?.getUser() && emailIdent.isVerified() ? emailIdent.getUser() : undefined;
     if (!userId && owner) {
       if (policy === "never" || (policy === "verified" && !identity.emailVerified)) {
@@ -547,7 +564,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       if (!adopting && (await this.findIdent(identity.provider, identity.providerUid))) {
         return this.completeAs(identity, ctx, retried, newUser);
       }
-      user = registered = await this.registerUser(identity, {}, ctx);
+      user = registered = await this.registerUser(identity, {}, ctx, !!(await this.holderOf(emailIdent)));
       userId = user.getUUID();
     }
     if (ident) {
@@ -583,10 +600,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
         throw err;
       }
     }
-    // Only an email asserted as verified by the provider may claim the email ident
-    if (email && identity.emailVerified && identity.provider !== "email") {
-      await this.claimEmail(email, userId, ctx, emailIdent);
-    }
+    const claim = vouched ? await this.claimEmail(vouched, userId, emailIdent) : undefined;
     if (linked) {
       await this.emit("Authentication.Linked", {
         context: ctx,
@@ -594,84 +608,86 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
         ident
       } as any);
     }
-    return this.establish(user ?? userId, ident, identity, ctx);
+    return this.tellHeld(await this.establish(user ?? userId, ident, identity, ctx), claim === "held");
   }
 
   /**
-   * Give a proven address to the user who proved it
+   * Tell the client that another account holds, unproven, the address its provider vouches for
+   * @param result - result of the login
+   * @param held - whether such an account exists
+   * @returns the result, with `unverifiedAccount` when it does
+   */
+  protected tellHeld(result: AuthResult, held: boolean): AuthResult {
+    return held ? { ...result, unverifiedAccount: true } : result;
+  }
+
+  /**
+   * Return the user holding an address without having proved it
+   * @param ident - email ident
+   * @returns undefined when the address is free or proven, or when its user does not exist anymore
+   */
+  async holderOf(ident: Ident | undefined): Promise<User | undefined> {
+    const holder = ident?.getUser()?.toString();
+    if (!holder || ident?.isVerified()) return undefined;
+    return (await (this.getUserModel() as any).ref(holder).getOrNull()) ?? undefined;
+  }
+
+  /**
+   * Give a proven address to the user who proved it, unless another account has it
    *
-   * A user holding the address without having proved it loses it (see {@link releaseEmail}); an address another user
-   * proved is left alone.
+   * An account never loses its address here, not even one it did not prove: only a password recovery, by whoever
+   * receives the mail, takes it over (see {@link resetCredentials}).
    * @param email - normalised address
    * @param userId - user who proved the address
-   * @param ctx - request context
    * @param existing - email ident of the address when it exists
-   * @returns false when the address belongs to another user who proved it
+   * @returns "claimed" when the address is a proven one of the user, "owned" when another user proved it, "held" when
+   * another user has it without having proved it
    */
-  async claimEmail(email: string, userId: string, ctx: any, existing?: Ident): Promise<boolean> {
+  async claimEmail(email: string, userId: string, existing?: Ident): Promise<"claimed" | "owned" | "held"> {
     const holder = existing?.getUser()?.toString();
-    if (existing && (!holder || holder === userId)) {
-      if (holder && existing.isVerified()) return true;
-      existing.setUser(userId);
-      existing.verifiedAt ??= new Date();
-      await existing.save();
-      return true;
+    if (existing) {
+      if (holder && holder !== userId) {
+        if (existing.isVerified()) return "owned";
+        if (await this.holderOf(existing)) return "held";
+      }
+      if (holder !== userId || !existing.isVerified()) {
+        existing.setUser(userId);
+        existing.verifiedAt ??= new Date();
+        await existing.save();
+      }
+      return "claimed";
     }
-    if (existing?.isVerified()) return false;
-    if (existing) await this.releaseEmail(existing, ctx);
     const ident = new (this.getIdentModel())({ ...Ident.key(email, "email"), email, verifiedAt: new Date() } as any);
     ident.setUser(userId);
     try {
       await ident.getRepository().create(ident);
     } catch (err) {
       if (!/Already exists/.test(`${err instanceof Error ? err.message : err}`)) throw err;
-      // A concurrent proof of the same address: only the one of this user counts as a success
-      const winner = await this.findIdent("email", email);
-      return winner?.getUser()?.toString() === userId;
+      // A concurrent request took the address: its ident decides
+      return this.claimEmail(email, userId, await this.findIdent("email", email));
     }
-    return true;
+    return "claimed";
   }
 
   /**
-   * Take an address away from the user who holds it without having proved it, because someone else proved it
-   *
-   * The ident is deleted; the holder keeps his account and the identities he proved, but not the address, nor the
-   * password that only logged in through it, nor any session or token (`Authentication.Unlinked` then
-   * `Authentication.SessionsRevoked` are emitted). A verified or unowned ident is left untouched.
-   * @param ident - email ident
-   * @param ctx - request context
+   * Return true when the address of an account was proven: by its email ident, or by another identity of the account
+   * whose provider vouched for the same address
+   * @param ident - email ident of the account
+   * @returns true when the address of the account was proven
    */
-  async releaseEmail(ident: Ident, ctx: any): Promise<void> {
-    const holderId = ident.getUser()?.toString();
-    if (!holderId || ident.isVerified()) return;
-    await ident.ref().delete();
-    const holder: User | undefined = (await (this.getUserModel() as any).ref(holderId).getOrNull()) ?? undefined;
-    if (!holder) return;
-    const emails = (await this.listIdents(holderId)).filter(i => i.provider === "email");
-    if (holder.email === ident.providerUid) {
-      holder.email = emails.find(i => i.isVerified())?.providerUid;
-    }
-    // The new stamp ends the sessions opened before it; the password goes with the last address it logs in through
-    const password = holder.password as Password;
-    password.setHash(emails.length ? (password.__hash as string) : "");
-    await holder.save();
-    await this.emit("Authentication.Unlinked", {
-      context: ctx,
-      user: holder,
-      ident: this.removedIdent(ident, holderId)
-    } as any);
-    await this.revokeSessions(holder, "email-claimed", ctx);
+  async isProven(ident: Ident): Promise<boolean> {
+    if (ident.isVerified()) return true;
+    const idents = await this.listIdents((ident.getUser() as any).toString());
+    return idents.some(i => i.provider !== "email" && i.isVerified() && i.email === ident.providerUid);
   }
 
   /**
-   * Leave an account with nothing but the address its owner just proved: the other idents are deleted
-   * (`Authentication.Unlinked` for each), the second factors, recovery codes and encryption keys forgotten. The user
-   * is changed in memory, the caller saves it.
-   * @param user - user holding the address
-   * @param keep - the proven email ident
+   * Delete the idents of a user except one (`Authentication.Unlinked` for each)
+   * @param user - user
+   * @param keep - the ident to keep
    * @param ctx - request context
    */
-  async resetCredentials(user: User, keep: Ident, ctx: any): Promise<void> {
+  async removeOtherIdents(user: User, keep: Ident, ctx: any): Promise<void> {
     const userId = user.getUUID();
     for (const ident of await this.listIdents(userId)) {
       if (ident.getUUID() === keep.getUUID()) continue;
@@ -682,13 +698,30 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
         ident: this.removedIdent(ident, userId)
       } as any);
     }
+  }
+
+  /**
+   * Leave an account with nothing but the address its owner just proved: the other idents are deleted, the second
+   * factors and recovery codes forgotten, the encryption keys archived. The user is changed in memory, the caller
+   * saves it, revokes the sessions, then removes the idents linked meanwhile.
+   * @param user - user holding the address
+   * @param keep - the email ident being proven
+   * @param ctx - request context
+   * @returns true when encryption keys were archived
+   */
+  async resetCredentials(user: User, keep: Ident, ctx: any): Promise<boolean> {
+    await this.removeOtherIdents(user, keep, ctx);
+    let archived = false;
     for (const credential of Object.values(user)) {
-      if (credential instanceof MFA || credential instanceof UserKeys) {
+      if (credential instanceof MFA) {
         credential.reset();
+      } else if (credential instanceof UserKeys) {
+        archived = credential.archive() || archived;
       }
     }
     user._mfaAttempts = 0;
     user._escrowAttempts = 0;
+    return archived;
   }
 
   /**
@@ -699,7 +732,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
    * @param reason - why the sessions end
    * @param ctx - request context
    */
-  async revokeSessions(user: User, reason: "recovery" | "email-claimed", ctx: any): Promise<void> {
+  async revokeSessions(user: User, reason: "recovery", ctx: any): Promise<void> {
     await useService("TokenService").revokeUser(user.getUUID());
     await this.emit("Authentication.SessionsRevoked", { context: ctx, user, userId: user.getUUID(), reason });
   }

@@ -62,8 +62,13 @@ export interface ResolvedIdentity {
 
 /**
  * Result of an authentication completion
+ *
+ * `unverifiedAccount` is true when the provider vouches for an address that another account holds without having
+ * proved it: its owner gets that account back with a password recovery
  */
-export type AuthResult = ({ status: "ok"; user: any } & IssuedTokens) | { status: "mfa_required"; methods: string[] };
+export type AuthResult =
+  | ({ status: "ok"; user: any; unverifiedAccount?: boolean } & IssuedTokens)
+  | { status: "mfa_required"; methods: string[]; unverifiedAccount?: boolean };
 
 /**
  * Result of a second factor verified again on a logged session: tokens are only re-issued for first-party Bearer
@@ -239,10 +244,30 @@ export interface EventAuthenticationSessionsRevoked<T extends User = User> exten
    */
   userId: string;
   /**
-   * Why: "recovery" (the password was recovered by mail), "email-claimed" (the address this user held without
-   * proving it now belongs to the user who proved it)
+   * Why: the password was recovered by mail
    */
-  reason: "recovery" | "email-claimed";
+  reason: "recovery";
+}
+
+/**
+ * Emitted when a recovery was the first proof of the address of an account: what was added to it before is removed
+ *
+ * The account may have been opened by someone else: remove here what your application, or another module, attached to
+ * it as a credential (API keys, remembered consents). The user is worth telling: their encryption keys are archived.
+ */
+export interface EventAuthenticationAccountReset<T extends User = User> extends EventWithContext {
+  /**
+   * User
+   */
+  user: T;
+  /**
+   * User identifier
+   */
+  userId: string;
+  /**
+   * Encryption keys were set up on the account: they are archived, see `UserKeys.archive`
+   */
+  keysArchived: boolean;
 }
 
 /**
@@ -259,6 +284,7 @@ export type AuthenticationEvents = {
   "Authentication.Linked": EventAuthenticationLinked;
   "Authentication.Unlinked": EventAuthenticationUnlinked;
   "Authentication.SessionsRevoked": EventAuthenticationSessionsRevoked;
+  "Authentication.AccountReset": EventAuthenticationAccountReset;
   "Authentication.MfaEnabled": EventAuthenticationMfa;
   "Authentication.MfaDisabled": EventAuthenticationMfa;
   "Authentication.MfaVerified": EventAuthenticationMfa;

@@ -720,7 +720,11 @@ export abstract class OAuthProvider<
         return res;
       });
       const target = pending.redirect ?? this.parameters.redirects.success;
-      this.redirect(ctx, result.status === "mfa_required" ? withQuery(target, { mfa: "required" }) : target);
+      const params = {
+        ...(result.status === "mfa_required" ? { mfa: "required" } : {}),
+        ...(result.unverifiedAccount ? { unverifiedAccount: "true" } : {})
+      };
+      this.redirect(ctx, Object.keys(params).length ? withQuery(target, params) : target);
     } catch (err) {
       const code = httpErrorCode(err);
       if (!code) {

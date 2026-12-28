@@ -23,6 +23,17 @@ export class AccountExists extends WebdaError.HttpError {
   }
 }
 
+/** Another account holds this email without having proved it; its owner recovers its password (409) */
+export class AccountUnverified extends WebdaError.HttpError {
+  /**
+   * Create a new AccountUnverified instance
+   * @param message - error message
+   */
+  constructor(message: string = "An account that never verified this email exists, recover its password") {
+    super(message, 409);
+  }
+}
+
 /** The ident is already linked to another user (409) */
 export class IdentLinkedElsewhere extends WebdaError.HttpError {
   /**

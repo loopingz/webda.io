@@ -66,6 +66,18 @@ export interface UserDevice {
   lastSeenAt?: number;
 }
 
+/** Keys put aside by {@link UserKeys.archive} */
+export interface ArchivedKeys {
+  /** Archiving time, ms since epoch */
+  archivedAt: number;
+  /** Public keys */
+  publicKeys: UserPublicKey[];
+  /** Encrypted keyring */
+  keyring?: KeyringBlob;
+  /** Escrows of the keyring key */
+  escrows?: Escrows;
+}
+
 /** Public key submitted by a client: kid and public JWK */
 export interface UserPublicKeyInput {
   /** Key id: the first 16 characters of the key fingerprint */
@@ -303,6 +315,12 @@ export class UserKeys {
   devices: UserDevice[] = [];
 
   /**
+   * Keys archived with the account they were set up on, only served by the application itself
+   * @serverOnly
+   */
+  __archives?: ArchivedKeys[];
+
+  /**
    * Create a new UserKeys instance
    * @param data - initial or stored data
    */
@@ -332,14 +350,39 @@ export class UserKeys {
   }
 
   /**
-   * Forget the keys, the keyring, its escrows and the devices (does not save the owner): whoever set them up can
-   * still open them
+   * Put the keys, the keyring and its escrows aside and forget the devices (does not save the owner): no operation
+   * serves them anymore, new keys can be set up, and the values sealed for the old ones are not lost
+   * @returns true when there were keys to archive
    */
-  reset(): void {
+  archive(): boolean {
+    if (!this.isSetup()) {
+      return false;
+    }
+    const { publicKeys, __keyring: keyring, __escrows: escrows } = this;
+    this.__archives = [...(this.__archives ?? []), { archivedAt: Date.now(), publicKeys, keyring, escrows }];
     this.publicKeys = [];
     this.__keyring = undefined;
     this.__escrows = undefined;
     this.devices = [];
+    return true;
+  }
+
+  /**
+   * Bring the last archived keys back (does not save the owner), for an application that checked who set them up
+   * @throws WebdaError.Conflict when other keys were set up since
+   * @throws WebdaError.NotFound when nothing is archived
+   */
+  restoreArchive(): void {
+    if (this.isSetup()) {
+      throw new WebdaError.Conflict("Keys are already set up");
+    }
+    const archived = this.__archives?.pop();
+    if (!archived) {
+      throw new WebdaError.NotFound("No archived keys");
+    }
+    this.publicKeys = archived.publicKeys;
+    this.__keyring = archived.keyring;
+    this.__escrows = archived.escrows;
   }
 
   /**
@@ -387,8 +430,8 @@ export class UserKeys {
    */
   private async saveOwner(): Promise<void> {
     const owner = this.requireOwner();
-    const { publicKeys, __keyring, __escrows, devices } = this;
-    await runAsSystem(() => owner.ref().patch({ keys: { publicKeys, __keyring, __escrows, devices } }));
+    const { publicKeys, __keyring, __escrows, devices, __archives } = this;
+    await runAsSystem(() => owner.ref().patch({ keys: { publicKeys, __keyring, __escrows, devices, __archives } }));
   }
 
   /**

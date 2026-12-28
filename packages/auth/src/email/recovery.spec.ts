@@ -120,9 +120,11 @@ class RecoveryTest extends EmailTest {
     const url = this.lastMailUrl();
     assert.ok(url.includes("/recover?token="));
     const token = this.tokenOf(url);
-    assert.strictEqual(await this.recoverRedirectOf(token), `https://app/recover?token=${encodeURIComponent(token)}`);
+    // The address was never verified: the page is told that the account will be reset
+    const page = `https://app/recover?token=${encodeURIComponent(token)}&reset=true`;
+    assert.strictEqual(await this.recoverRedirectOf(token), page);
     // The link is not consumed
-    assert.strictEqual(await this.recoverRedirectOf(token), `https://app/recover?token=${encodeURIComponent(token)}`);
+    assert.strictEqual(await this.recoverRedirectOf(token), page);
     await this.op("Auth.Password.Recover", { token, password: "brandnewpass" });
     // Invalid tokens go to the failure page, never throw
     assert.strictEqual(await this.recoverRedirectOf("bad"), "https://app/ko?reason=TOKEN_INVALID");

@@ -65,6 +65,14 @@ class ContainerDeployerTest extends WebdaApplicationTest {
   }
 
   @test
+  registryNetworksAreCheckedBeforeTheBuild() {
+    const networks = (...allowedRegistryNetworks: string[]) =>
+      this.deployer({ allowedRegistryNetworks }).getResolvedParameters().allowedRegistryNetworks;
+    assert.deepStrictEqual(networks("10.0.0.0/8"), ["10.0.0.0/8"]);
+    assert.throws(() => networks("10.0.0.0/8", "10.0.0.0/"), /Invalid network '10\.0\.0\.0\/'/);
+  }
+
+  @test
   resolvedParameters() {
     const resolved = this.deployer({
       tags: ["${git.version}", "${deployer.name}-latest"],

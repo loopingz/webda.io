@@ -1,5 +1,6 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
+import { outboundRequest } from "@webda/utils";
 import type { OAuthClient, OAuthServerParameters } from "./parameters.js";
 import { OAuthRegisteredClient } from "./models.model.js";
 
@@ -187,14 +188,17 @@ export class ClientRegistry {
   /**
    * Create a new ClientRegistry instance
    * @param params - server parameters
-   * @param fetcher - fetch implementation
+   * @param fetcher - fetch implementation used instead of the default requests
    * @param resolver - DNS resolver
+   * @param guarded - request used for a host that is not listed in `clientMetadataHosts`: it connects to the
+   * addresses it checked
    */
   constructor(
     protected params: OAuthServerParameters,
-    protected fetcher: typeof fetch = fetch,
+    protected fetcher?: typeof fetch,
     protected resolver: (host: string) => Promise<string[]> = async host =>
-      (await lookup(host, { all: true })).map(r => r.address)
+      (await lookup(host, { all: true })).map(r => r.address),
+    protected guarded: typeof outboundRequest = outboundRequest
   ) {}
 
   /**
@@ -292,24 +296,32 @@ export class ClientRegistry {
     if (allowed.length && !allowed.includes(target.hostname)) return undefined;
     // Listed hosts are trusted by configuration and bypass the private address check
     if (!allowed.length) {
-      // Limitation: the address checked here and the one fetch() connects to come from two DNS lookups, so a
-      // rebinding DNS server can still steer the request to a private address. Impact is limited: https only
-      // (a valid certificate for the name is required) and the response must be JSON whose client_id equals the
-      // URL, otherwise it is discarded and never exposed. Inject a fetcher pinning the validated address at
-      // connect time to close it.
       if (host === "localhost" || host.endsWith(".localhost")) return undefined;
       const addresses = isIP(host) ? [host] : await this.resolver(host);
       if (!addresses.length || addresses.some(isPrivateAddress)) return undefined;
     }
-    const signal = AbortSignal.timeout(this.params.clientMetadataTimeout * 1000);
-    const res = await this.fetcher(url, {
-      redirect: "error",
-      signal,
-      headers: { accept: "application/json" }
-    });
-    if (!res.ok || res.status !== 200) return undefined;
-    if (Number(res.headers.get("content-length") ?? 0) > MAX_DOCUMENT) return undefined;
-    const text = await this.readLimited(res);
+    const timeout = this.params.clientMetadataTimeout * 1000;
+    let text: string | undefined;
+    if (this.fetcher || allowed.length) {
+      const res = await (this.fetcher ?? fetch)(url, {
+        redirect: "error",
+        signal: AbortSignal.timeout(timeout),
+        headers: { accept: "application/json" }
+      });
+      if (!res.ok || res.status !== 200) return undefined;
+      if (Number(res.headers.get("content-length") ?? 0) > MAX_DOCUMENT) return undefined;
+      text = await this.readLimited(res);
+    } else {
+      // The name is resolved again by the request, which connects only to an address it checked: a name that
+      // changes its answer between the check above and the connection reaches nothing private
+      const res = await this.guarded(
+        url,
+        { headers: { accept: "application/json" } },
+        { timeout, maxResponseSize: MAX_DOCUMENT }
+      );
+      if (res.status !== 200) return undefined;
+      text = res.body.toString("utf8");
+    }
     if (text === undefined) return undefined;
     const doc = JSON.parse(text);
     if (

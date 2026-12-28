@@ -105,6 +105,20 @@
         },
         "description": "Parameters of the {@link ContainerDeployer}\n\nEvery string can use the deployment templates: `${package.version}`, `${git.commit}`,\n`${deployment}`, `${deployer.name}`, `${env.MY_VAR}`, ...",
         "properties": {
+          "allowedRegistryHosts": {
+            "description": "Hosts, other than a registry, that it may redirect to or name as its token service: an exact name, or\n`*.example.com` for the sub-domains of a name\n\nAny host with a public address is accepted when it is not set",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "allowedRegistryNetworks": {
+            "description": "Networks those hosts may be in on top of the public addresses, in CIDR notation: `10.0.0.0/8`\n\nA registry is reached wherever it is; a host it names is refused on a loopback, link-local or private address\nunless a network listed here contains it",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "baseImage": {
             "default": "node:26-slim",
             "description": "Base image, `scratch` for none",

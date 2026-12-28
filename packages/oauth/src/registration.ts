@@ -70,10 +70,10 @@ function httpsUrl(value: unknown, name: string): string | undefined {
  * @param value - untrusted value
  * @param allowed - values a registered client has
  * @param name - field name
- * @throws OAuthError invalid_client_metadata unless the value is absent, or an array with one of these values
+ * @throws OAuthError invalid_client_metadata unless the value is absent, empty, or an array with one of these values
  */
 function checkList(value: unknown, allowed: string[], name: string): void {
-  if (value === undefined) return;
+  if (value === undefined || (Array.isArray(value) && !value.length)) return;
   if (!Array.isArray(value) || !value.some(v => allowed.includes(v))) {
     throw invalid("invalid_client_metadata", `Unsupported ${name}`);
   }

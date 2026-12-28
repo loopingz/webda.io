@@ -64,15 +64,23 @@ class StartupTest extends OAuthTest {
       );
     };
     // The operator would believe that the client is confidential
-    await refused({ client_secret: "s3cret" }, /client "app": the clients are public/);
-    await refused({ token_endpoint_auth_method: "client_secret_basic" }, /the clients are public/);
+    await refused({ client_secret: "s3cret" }, /client "app": the clients are public, .* no client_secret$/);
+    await refused(
+      { token_endpoint_auth_method: "client_secret_basic" },
+      /token_endpoint_auth_method can only be "none"/
+    );
     // A limit that would not apply
     await refused(
       { allowedScope: "Task.Get" },
       /client "app": unknown attribute allowedScope: .* name, redirect_uris,/
     );
-    await refused({ grant_types: ["client_credentials"] }, /unknown attribute grant_types:/);
+    await refused(
+      { grant_types: ["client_credentials"] },
+      /grant_types can only be \["authorization_code","refresh_token"\]/
+    );
+    await refused({ grant_types: ["authorization_code"] }, /grant_types can only be/);
     // What the server sets itself
-    await refused({ registered: false, id: "other" }, /unknown attribute registered, id:/);
+    await refused({ id: "other" }, /id can only be "app"/);
+    await refused({ registered: false }, /unknown attribute registered:/);
   }
 }

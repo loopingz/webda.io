@@ -280,6 +280,9 @@ class RegistrationTest extends OAuthTest {
     const form = await this.form("/oauth/register", { redirect_uris: LOOPBACK });
     assert.strictEqual(form.status, 400);
     assert.strictEqual(await this.count(), 0);
+    // An empty list asks for nothing in particular
+    const empty = await this.register({ redirect_uris: ok, grant_types: [], response_types: [] }, "192.0.2.9");
+    assert.deepStrictEqual(empty.body.grant_types, ["authorization_code", "refresh_token"], JSON.stringify(empty.body));
     // Unknown fields are ignored
     assert.strictEqual((await this.register({ redirect_uris: ok, unknown: 1 })).status, 201);
   }

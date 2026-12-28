@@ -625,6 +625,28 @@ describe("ClientRegistry", () => {
     expect((reg as any).unknownPlaces.running.size).toBe(0);
   });
 
+  it("never gives every place of the known clients to one address", async () => {
+    const { reg, reading, started } = held({ clientMetadataTimeout: 600 });
+    const id = (i: number) => `https://c${i}.example.com/c`;
+    for (let i = 0; i < 7; i++) {
+      const read = reg.get(id(i));
+      await started(i + 1);
+      reading[i].answer();
+      await read;
+      reg.keep(id(i));
+    }
+    (reg as any).cache.clear();
+    for (let i = 0; i < 5; i++) void reg.get(id(i), "ip:a");
+    await expect(reg.get(id(5), "ip:a")).rejects.toMatchObject({ error: "slow_down" });
+    // Its refreshes, and the other addresses, are served; nothing counts in the window
+    expect(await reg.getForRefresh(id(5), "ip:a")).toMatchObject({ id: id(5) });
+    const other = reg.get(id(6), "ip:b");
+    await started(13);
+    reading[12].answer();
+    expect(await other).toBeDefined();
+    expect((reg as any).requests.size).toBe(0);
+  });
+
   it("does not wait for a place longer than a document may take", async () => {
     vi.useFakeTimers();
     try {

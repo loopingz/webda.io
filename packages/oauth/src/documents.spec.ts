@@ -192,6 +192,22 @@ class DocumentClientsTest extends OAuthTest {
   }
 
   @test
+  async anAuthorizationReadsItsDocumentOnce() {
+    const parameters = useService<any>("OAuthServer").getParameters();
+    const { clientMetadataCacheTtl } = parameters;
+    parameters.clientMetadataCacheTtl = 0;
+    try {
+      await this.tokens("/app");
+      assert.deepStrictEqual(this.hits, [`${HOST}/app`]);
+      // The next one reads it again
+      await this.tokens("/app");
+      assert.strictEqual(this.hits.length, 2);
+    } finally {
+      parameters.clientMetadataCacheTtl = clientMetadataCacheTtl;
+    }
+  }
+
+  @test
   async anApplicationThatCannotBeCheckedIsNotTheFaultOfTheUser() {
     const server = useService<any>("OAuthServer");
     const { get } = server.clients;

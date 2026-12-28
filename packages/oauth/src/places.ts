@@ -5,6 +5,8 @@ export class NoPlace extends Error {}
 interface Holder {
   /** Groups the request counts in */
   groups: string[];
+  /** What only one request at a time may use */
+  alone?: string;
   /** Give the place to a request that waits */
   start?: () => void;
 }
@@ -22,12 +24,8 @@ export class Places {
   /**
    * Create places, all of them free
    * @param max - number of places
-   * @param perGroup - places a single group may have
    */
-  constructor(
-    protected max: number,
-    protected perGroup: number = max
-  ) {}
+  constructor(protected max: number) {}
 
   /**
    * Count what a group holds
@@ -42,11 +40,12 @@ export class Places {
    * Take a place
    * @param groups - groups the request counts in
    * @param wait - longest wait (ms), 0 to not wait
+   * @param alone - what only one request at a time may use
    * @returns function that gives the place back
    * @throws NoPlace when there is none in time, synchronously when it does not wait
    */
-  take(groups: string[], wait: number): Promise<() => void> {
-    const holder: Holder = { groups };
+  take(groups: string[], wait: number, alone?: string): Promise<() => void> {
+    const holder: Holder = { groups, alone };
     if (this.isFree(holder)) return Promise.resolve(this.enter(holder));
     if (wait <= 0 || this.waiting.size >= this.max) throw new NoPlace();
     return new Promise((resolve, reject) => {
@@ -66,13 +65,12 @@ export class Places {
   /**
    * Whether a request may start
    * @param holder - request
-   * @returns true when there is a place for it and for each of its groups
+   * @returns true when there is a place for it, and nothing uses what it uses alone
    */
   protected isFree(holder: Holder): boolean {
     const running = [...this.running];
     return (
-      running.length < this.max &&
-      holder.groups.every(group => running.filter(other => other.groups.includes(group)).length < this.perGroup)
+      running.length < this.max && (holder.alone === undefined || running.every(other => other.alone !== holder.alone))
     );
   }
 

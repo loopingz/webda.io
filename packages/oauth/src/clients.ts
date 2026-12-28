@@ -5,6 +5,7 @@ import { countAttempts, recordAttempt } from "./attempts.js";
 import { OAuthError } from "./errors.js";
 import { CLIENT_REDIRECT_SCHEMES, type OAuthClient, type OAuthServerParameters } from "./parameters.js";
 import { OAuthRegisteredClient } from "./models.model.js";
+import { PENDING_TTL } from "./pending.js";
 import { NoPlace, Places } from "./places.js";
 
 /** Prefix of the client ids of dynamically registered clients */
@@ -271,7 +272,7 @@ export class ClientRegistry {
     protected guarded: typeof outboundRequest = outboundRequest
   ) {
     this.unknownPlaces = new Places(params.clientMetadataMaxRequests);
-    this.knownPlaces = new Places(params.clientMetadataMaxRequests, 1);
+    this.knownPlaces = new Places(params.clientMetadataMaxRequests);
   }
 
   /**
@@ -303,6 +304,22 @@ export class ClientRegistry {
     const client = await this.getDocument(clientId, address);
     // Nowhere to send the user to
     return client?.redirect_uris.length ? client : undefined;
+  }
+
+  /**
+   * Return the client of a pending authorization request: the document read for the request serves until its end,
+   * however short `clientMetadataCacheTtl` is
+   * @param clientId - client_id
+   * @param address - rate limit key of the address asking
+   * @returns the client, undefined when unknown or invalid
+   * @throws OAuthError as {@link ClientRegistry.get}
+   */
+  async getForPending(clientId: string, address?: string): Promise<OAuthClient | undefined> {
+    const read = this.cache.get(clientId);
+    if (read?.client?.redirect_uris.length && read.readAt + PENDING_TTL * 1000 > Date.now()) {
+      return copyClient(read.client);
+    }
+    return this.get(clientId, address);
   }
 
   /**
@@ -389,8 +406,8 @@ export class ClientRegistry {
 
   /**
    * Admit a request for a document. The clients that have tokens are apart, one request at a time for each host: what
-   * unknown clients cause never keeps them out. For the others, each network has a number of requests per window and a
-   * share of the simultaneous ones, so it never takes the whole of what is shared with the others
+   * unknown clients cause never keeps them out. Each network has a share of the simultaneous requests of both, so it
+   * never takes the whole of what is shared with the others, and a number of unknown clients per window
    * @param clientId - client_id
    * @param address - rate limit key of the address asking
    * @param wait - wait for a place, at most the time one request may take
@@ -400,17 +417,19 @@ export class ClientRegistry {
   protected async admit(clientId: string, address: string | undefined, wait: boolean): Promise<() => void> {
     const { clientMetadataRateLimit, clientMetadataRateWindow, clientMetadataMaxRequests } = this.params;
     const longest = wait ? this.params.clientMetadataTimeout * 1000 : 0;
+    const known = !!this.known(clientId);
+    const places = known ? this.knownPlaces : this.unknownPlaces;
+    const networks = address === undefined ? [] : rateLimitNetworks(address);
+    const now = Date.now();
+    const isOver = ({ key, share, attempts }: (typeof networks)[number]) =>
+      places.held(key) >= Math.ceil(clientMetadataMaxRequests * share) ||
+      (!known &&
+        countAttempts(this.requests, key, now, clientMetadataRateWindow * 1000) >= clientMetadataRateLimit * attempts);
+    if (networks.some(isOver)) throw new OAuthError("slow_down", "Too many requests for client documents", 429);
+    const keys = networks.map(({ key }) => key);
     try {
-      if (this.known(clientId)) return await this.knownPlaces.take([new URL(clientId).host], longest);
-      const networks = address === undefined ? [] : rateLimitNetworks(address);
-      const now = Date.now();
-      const isOver = ({ key, share, attempts }: (typeof networks)[number]) =>
-        this.unknownPlaces.held(key) >= Math.ceil(clientMetadataMaxRequests * share) ||
-        countAttempts(this.requests, key, now, clientMetadataRateWindow * 1000) >= clientMetadataRateLimit * attempts;
-      if (networks.some(isOver)) throw new OAuthError("slow_down", "Too many requests for unknown clients", 429);
-      const keys = networks.map(({ key }) => key);
-      const place = this.unknownPlaces.take(keys, longest);
-      recordAttempt(this.requests, keys, now);
+      const place = places.take(keys, longest, known ? new URL(clientId).host : undefined);
+      if (!known) recordAttempt(this.requests, keys, now);
       return await place;
     } catch (err) {
       if (!(err instanceof NoPlace)) throw err;
@@ -492,7 +511,8 @@ export class ClientRegistry {
     const now = Date.now();
     this.cache.delete(clientId);
     for (const [id, entry] of this.cache) {
-      if (entry.until <= now) this.cache.delete(id);
+      const pending = entry.client && entry.readAt + PENDING_TTL * 1000 > now;
+      if (entry.until <= now && !pending) this.cache.delete(id);
     }
     while (this.cache.size >= MAX_CACHE) {
       this.cache.delete(this.cache.keys().next().value!);

@@ -1146,7 +1146,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
   async consentGet(): Promise<ConsentRequest> {
     const ctx = useContext<WebContext>();
     const pending = await this.requirePending(ctx);
-    const client = await this.clients.get(pending.clientId, this.addressKey(ctx));
+    const client = await this.clients.getForPending(pending.clientId, this.addressKey(ctx));
     if (!client) throw new WebdaError.BadRequest("Unknown client");
     const requested = parseScope(pending.scope);
     const ops = listOperations();
@@ -1294,7 +1294,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     // A requested glob is kept only when every delegable operation it matches is selected, callable or not: a glob
     // covering operations the user never saw (a later role) would silently widen the grant
     let granted = remote ? [...new Set(selected)] : collapse(selected, requested, this.delegableOperations());
-    const client = await this.clients.get(pending.clientId, this.addressKey(ctx));
+    const client = await this.clients.getForPending(pending.clientId, this.addressKey(ctx));
     if (!client) throw new WebdaError.BadRequest("Unknown client");
     const identity = identityOf(ctx.getSession());
     // Step-up: the still-valid remembered grant is kept, whether or not the new decision is remembered.
@@ -1455,7 +1455,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
    * @returns display name of the refresh family, e.g. "Webda CLI on remi-mbp"
    */
   protected async familyName(pending: PendingRequest): Promise<string> {
-    const client = await this.clients.get(pending.clientId);
+    const client = await this.clients.getForPending(pending.clientId);
     const name = client?.name ?? pending.clientId;
     return pending.hostname ? `${name} on ${pending.hostname}` : name;
   }

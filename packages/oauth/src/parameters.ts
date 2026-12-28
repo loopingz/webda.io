@@ -40,7 +40,7 @@ export interface OAuthClient {
   registered?: boolean;
 }
 
-/** Schemes without a dot a client may redirect to by default: the ones of the code editors, checked in their releases */
+/** Schemes without a dot a client may redirect to by default: the ones the code of these editors names */
 export const CLIENT_REDIRECT_SCHEMES = ["cursor", "vscode", "vscode-insiders"];
 /** Schemes a browser or the system handles itself: never the callback of a client */
 const SYSTEM_SCHEMES = [
@@ -79,23 +79,12 @@ const CLIENT_ATTRIBUTES: Record<keyof Omit<OAuthClient, "id" | "metadataDocument
   maxSessionAge: true
 };
 
-/**
- * Whether an attribute only repeats what the server does for every client: it is true, so it stops nothing
- * @param id - client_id
- * @param name - attribute
- * @param value - its value
- * @returns true when the client is what the attribute says
- */
-function isStatement(id: string, name: string, value: unknown): boolean {
-  const statements: Record<string, string> = {
-    id,
-    token_endpoint_auth_method: "none",
-    grant_types: "authorization_code,refresh_token",
-    response_types: "code"
-  };
-  if (!Object.prototype.hasOwnProperty.call(statements, name)) return false;
-  return (Array.isArray(value) ? [...value].sort().join() : value) === statements[name];
-}
+/** Attributes that may only repeat what the server does for every client, with that value */
+const CLIENT_STATEMENTS = new Map<string, string | string[]>([
+  ["token_endpoint_auth_method", "none"],
+  ["grant_types", ["authorization_code", "refresh_token"]],
+  ["response_types", ["code"]]
+]);
 
 /**
  * Validate a statically configured client
@@ -111,16 +100,21 @@ export function validateClient(id: string, client: any): void {
   };
   if (!id) fail("empty client id");
   if (typeof client !== "object" || Array.isArray(client)) fail("definition must be an object or null");
+  if (client.client_secret !== undefined) fail("the clients are public, protected by PKCE: they have no client_secret");
+  for (const [name, value] of [["id", id] as const, ...CLIENT_STATEMENTS]) {
+    const given = Array.isArray(client[name]) ? [...client[name]].sort() : client[name];
+    if (given !== undefined && JSON.stringify(given) !== JSON.stringify(value)) {
+      fail(`${name} can only be ${JSON.stringify(value)}, what the server does for every client`);
+    }
+  }
   const unknown = Object.keys(client).filter(
     name =>
       client[name] !== undefined &&
+      name !== "id" &&
       !Object.prototype.hasOwnProperty.call(CLIENT_ATTRIBUTES, name) &&
       !CLIENT_NOTES.includes(name) &&
-      !isStatement(id, name, client[name])
+      !CLIENT_STATEMENTS.has(name)
   );
-  if (unknown.some(name => ["client_secret", "token_endpoint_auth_method"].includes(name))) {
-    fail("the clients are public, protected by PKCE: they have no client_secret nor token_endpoint_auth_method");
-  }
   if (unknown.length) {
     const accepted = [...Object.keys(CLIENT_ATTRIBUTES), ...CLIENT_NOTES].join(", ");
     fail(`unknown attribute ${unknown.join(", ")}: the attributes are ${accepted}`);
@@ -269,7 +263,7 @@ export class OAuthServerParameters extends ServiceParameters {
   clientMetadataRateWindow: number;
   /**
    * Documents of unknown clients read at the same time, and as many of known clients, one for each host. A client
-   * address uses at most a quarter of the first ones, an IPv6 /56 three eighths and a /48 half of them
+   * address uses at most a quarter of each, an IPv6 /56 three eighths and a /48 half
    * @default 20
    */
   clientMetadataMaxRequests: number;

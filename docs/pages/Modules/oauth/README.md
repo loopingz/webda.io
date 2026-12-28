@@ -156,8 +156,9 @@ simultaneous requests, a /48 four times and half of them. A request that finds n
 `clientMetadataTimeout` seconds, then the answer is `503`.
 
 A client is known once it received a token, for `clientMetadataStaleTtl` seconds after its document was read. The known
-clients do not count above. They have as many simultaneous requests of their own, one at a time for each host: a new
-authorization waits for its turn, a refresh uses the last document. The limits are kept in memory, per instance. Behind a
+clients do not count above. They have as many simultaneous requests of their own, with the same shares and one at a time
+for each host: a new authorization waits for its turn, a refresh uses the last document. An authorization reads its
+document once, even with `clientMetadataCacheTtl: 0`. The limits are kept in memory, per instance. Behind a
 reverse proxy, set the `trustedProxies` of the `HttpServer`, or every user shares one address.
 
 These limits bound what strangers can cause, they do not stop an attack that comes from many networks: new clients may

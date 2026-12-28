@@ -111,7 +111,7 @@
           },
           "clientMetadataMaxRequests": {
             "default": 20,
-            "description": "Documents of unknown clients read at the same time, and as many of known clients, one for each host. A client\naddress uses at most a quarter of the first ones, an IPv6 /56 three eighths and a /48 half of them",
+            "description": "Documents of unknown clients read at the same time, and as many of known clients, one for each host. A client\naddress uses at most a quarter of each, an IPv6 /56 three eighths and a /48 half",
             "type": "number"
           },
           "clientMetadataPorts": {

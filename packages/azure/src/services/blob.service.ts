@@ -6,6 +6,7 @@ import {
   StorageSharedKeyCredential
 } from "@azure/storage-blob";
 import {
+  attachmentDisposition,
   BinaryFile,
   BinaryFileInfo,
   BinaryMap,
@@ -13,6 +14,7 @@ import {
   CloudBinaryParameters,
   CoreModelWithBinary,
   OperationContext,
+  safeMediaType,
   SecretString,
   useModelId,
   WebdaError,
@@ -281,7 +283,11 @@ export class AzureBlobBinary extends CloudBinary<AzureBlobBinaryParameters> impl
    */
   async getSignedUrlFromMap(map: BinaryMap, expires: number, _context: OperationContext): Promise<string> {
     this.checkHash(map.hash);
-    return this.getSignedUrl(this._getKey(map.hash), "r", expires);
+    // The stored content type and name were chosen by the uploader: always a download
+    return this.getSignedUrl(this._getKey(map.hash), "r", expires, {
+      contentDisposition: attachmentDisposition(map.name || map.originalname),
+      contentType: safeMediaType(map.mimetype)
+    });
   }
 
   /**
@@ -289,14 +295,23 @@ export class AzureBlobBinary extends CloudBinary<AzureBlobBinaryParameters> impl
    * @param key - Object key within the container
    * @param permissions - Permissions granted by the SAS
    * @param expires - SAS lifetime in seconds
+   * @param response - Response headers set by the storage on a download, signed with the URL
+   * @param response.contentDisposition - Content-Disposition header
+   * @param response.contentType - Content-Type header
    * @returns The signed url result
    */
-  async getSignedUrl(key: string, permissions: "r" | "c" = "r", expires = this.parameters.urlExpiry): Promise<string> {
+  async getSignedUrl(
+    key: string,
+    permissions: "r" | "c" = "r",
+    expires = this.parameters.urlExpiry,
+    response: { contentDisposition?: string; contentType?: string } = {}
+  ): Promise<string> {
     if (!Number.isFinite(expires) || expires <= 0 || expires > 7 * 86400 - 600)
       throw new WebdaError.BadRequest("SAS expiry must be positive and less than seven days");
     const startsOn = new Date(Date.now() - 300000),
       expiresOn = new Date(Date.now() + expires * 1000);
     const values = {
+      ...response,
       containerName: this.parameters.container,
       blobName: key,
       permissions: BlobSASPermissions.parse(permissions),

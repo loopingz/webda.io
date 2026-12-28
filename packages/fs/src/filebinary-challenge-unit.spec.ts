@@ -3,21 +3,25 @@ import { syncBuiltinESMExports } from "node:module";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import * as fs from "fs";
+import * as http from "http";
 import * as os from "os";
 import * as path from "path";
+import { PassThrough } from "stream";
 import {
   Binaries,
+  BinariesImpl,
   Binary,
   BinaryMap,
   MemoryBinaryFile,
   MemoryRepository,
   registerRepository,
+  runWithContext,
   User,
   WebContext,
   WebdaError
 } from "@webda/core";
 import { TestApplication, WebdaApplicationTest } from "@webda/core/lib/test";
-import { toPublicChunk, useApplication, useCrypto } from "@webda/core";
+import { toPublicChunk, useApplication, useCore, useCrypto } from "@webda/core";
 import { vi } from "vitest";
 import { FileBinary } from "./filebinary.service.js";
 
@@ -279,6 +283,36 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     assert.strictEqual(await this.binary.getUsageCount(hash), 0);
   }
 
+  /**
+   * The size stored on the object is the one of the content, whatever the client announced: by proof of possession,
+   * and by upload
+   */
+  @test
+  async storedSizeIsTheSizeOfTheContent() {
+    const content = "content of known size";
+    const { hash } = await this.storedFor(content);
+    const { challenge } = await this.hashes(content);
+    for (const size of [3, 0, 500, undefined]) {
+      const holder = await ImageUser.create({ displayName: "holder" } as any);
+      const info: any = { hash, challenge, size, name: "h.txt", mimetype: "text/plain" };
+      assert.strictEqual(await this.binary.putRedirectUrl(holder, "images", info, await this.newContext()), undefined);
+      assert.strictEqual((await this.images(holder.getUUID()))[0].size, content.length, `${size}`);
+    }
+    const fresh = "content uploaded with another size";
+    const hashes = await this.hashes(fresh);
+    const user = await ImageUser.create({ displayName: "uploader" } as any);
+    const res = await this.binary.putRedirectUrl(
+      user,
+      "images",
+      { ...hashes, size: 3, name: "f.txt", mimetype: "text/plain" } as any,
+      await this.newContext()
+    );
+    const upload = await this.newContext(fresh);
+    upload.setParameters({ hash: hashes.hash, token: res.url.split("token=")[1] });
+    await this.binary.storeBinary(upload);
+    assert.strictEqual((await this.images(user.getUUID()))[0].size, fresh.length);
+  }
+
   @test
   async uploadAttachesAfterTheContentIsStored() {
     const user = await ImageUser.create({ displayName: "uploader" } as any);
@@ -447,6 +481,101 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     await this.binary.downloadBinaryLink(ok);
     assert.strictEqual(ok.statusCode, 200);
   }
+  /**
+   * A signed download link answers with the headers of every binary the framework sends itself; the content type
+   * travels in the link, encoded, and one that is not a media type is served as bytes
+   */
+  @test
+  async signedDownloadIsADownload() {
+    const { hash } = await this.storedFor("signed download");
+    const link = await this.binary.getSignedUrlFromMap(
+      { hash, mimetype: "image/svg+xml; charset=utf-8" } as any,
+      60,
+      await this.newContext()
+    );
+    const query = new URL(link, "http://test.webda.io").searchParams;
+    assert.strictEqual(query.get("content-type"), "image/svg+xml; charset=utf-8");
+    for (const [sent, served] of [
+      [query.get("content-type"), "image/svg+xml; charset=utf-8"],
+      ["text/html\r\nSet-Cookie: a=b", "application/octet-stream"],
+      ["text/plain;\u000bfoo=bar", "text/plain"],
+      [undefined, "application/octet-stream"]
+    ]) {
+      const ctx: WebContext = await this.newContext();
+      ctx.setParameters({ hash, token: query.get("token"), "content-type": sent });
+      let headers: any;
+      const out = Object.assign(new PassThrough(), {
+        writeHead: (_code: number, sentHeaders: any) => {
+          // As the HTTP response does
+          Object.entries(sentHeaders).forEach(([name, value]) => http.validateHeaderValue(name, value as string));
+          headers = sentHeaders;
+        }
+      });
+      out.resume();
+      (ctx as any)._stream = out;
+      await this.binary.downloadBinaryLink(ctx);
+      assert.deepStrictEqual(
+        { ...headers, "Cache-Control": undefined },
+        {
+          "Cache-Control": undefined,
+          "Content-Type": served,
+          "Content-Disposition": "attachment",
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": "default-src 'none'; sandbox"
+        }
+      );
+    }
+  }
+
+  /**
+   * Without `url` the framework streams the binary from the attribute route, on the origin of the application: the
+   * content type and the name come from the uploader, so the response is a download whose type is not sniffed,
+   * like the one of a signed download link
+   */
+  @test
+  async streamedWithoutUrlIsADownload() {
+    const url = this.binary.getParameters().url;
+    this.binary.getParameters().url = undefined;
+    // The service under test is not one of the application's
+    const resolved = vi.spyOn(useCore(), "getBinaryStore").mockReturnValue(this.binary as any);
+    try {
+      const page = "<script>alert(document.domain)</script>";
+      const user = await ImageUser.create({ displayName: "uploader" } as any);
+      const file = new MemoryBinaryFile(Buffer.from(page), { name: 'page".html', mimetype: "text/html" });
+      await this.binary.store(user, "profile", file);
+      await this.binary.store(user, "images", file);
+      const stored: any = await ImageUser.ref(user.getUUID()).get();
+      const single = new Binary("profile", stored);
+      const many = new BinariesImpl().assign(stored, "images");
+      for (const [target, attribute] of [
+        [single, "profile"],
+        [many, "images"]
+      ] as const) {
+        const ctx = await this.newContext();
+        let headers: any;
+        const out = Object.assign(new PassThrough(), { writeHead: (_code: number, sent: any) => (headers = sent) });
+        const chunks: Buffer[] = [];
+        out.on("data", chunk => chunks.push(chunk));
+        (ctx as any)._stream = out;
+        await runWithContext(ctx, () =>
+          attribute === "profile" ? (target as Binary).download() : (target as BinariesImpl).get(0)
+        );
+        assert.strictEqual(Buffer.concat(chunks).toString(), page);
+        assert.strictEqual(headers["Content-Type"], "text/html");
+        assert.strictEqual(headers["X-Content-Type-Options"], "nosniff");
+        assert.strictEqual(headers["Content-Security-Policy"], "default-src 'none'; sandbox");
+        assert.strictEqual(
+          headers["Content-Disposition"],
+          `attachment; filename="page_.html"; filename*=UTF-8''page%22.html`
+        );
+        assert.ok(!("Content-Length" in headers));
+      }
+    } finally {
+      resolved.mockRestore();
+      this.binary.getParameters().url = url;
+    }
+  }
+
   /**
    * Proofs written before every proof was computed by the service (`proof_<challenge>`) are ignored: a matching
    * challenge gets an upload URL, nothing is attached

@@ -593,21 +593,161 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     assert.strictEqual(await this.binary.getUsageCount(hash), 0);
   }
 
+  /**
+   * Values a client may send instead of a hash: none of them names a folder of the storage
+   * @returns the values
+   */
+  hostileHashes(): any[] {
+    return [
+      "..",
+      "../../escaped",
+      "../../../../../../../../etc",
+      "%2e%2e%2fescaped",
+      "..%2f..%2fescaped",
+      path.join(os.tmpdir(), "absolute"),
+      "/etc",
+      "abc\0def",
+      "..\\escaped",
+      "abc/def",
+      "a".repeat(5000),
+      "0123456789abcdef0123456789abcdeg",
+      " 0123456789abcdef0123456789abcdef",
+      ["0123456789abcdef0123456789abcdef"],
+      { a: 1 },
+      { toString: () => "0123456789abcdef0123456789abcdef" },
+      42,
+      true
+    ];
+  }
+
+  /**
+   * The challenge creates the folder of the announced hash: a value that is not a hash is refused (400) before any
+   * path is built, with or without `url`, and nothing is created or probed outside of the storage folder
+   */
+  @test
+  async challengeRefusesAValueThatIsNotAHash() {
+    const user = await ImageUser.create({ displayName: "challenger" } as any);
+    const outside = [
+      path.resolve(FOLDER, "..", "escaped"),
+      path.resolve(FOLDER, "..", "..", "escaped"),
+      path.join(os.tmpdir(), "absolute")
+    ];
+    const url = this.binary.getParameters().url;
+    for (const withUrl of [true, false]) {
+      this.binary.getParameters().url = withUrl ? url : undefined;
+      try {
+        for (const hash of this.hostileHashes()) {
+          for (const challenge of ["0123456789abcdef0123456789abcdef", undefined]) {
+            await assert.rejects(
+              () => this.binary.putRedirectUrl(user, "images", { hash, challenge, size: 3 } as any, undefined as any),
+              (err: any) => err instanceof WebdaError.BadRequest,
+              `challenge with ${JSON.stringify(hash)?.substring(0, 40)}`
+            );
+          }
+        }
+      } finally {
+        this.binary.getParameters().url = url;
+      }
+    }
+    outside.forEach(p => assert.ok(!fs.existsSync(p), `${p} created`));
+    assert.deepStrictEqual(fs.readdirSync(FOLDER), []);
+    assert.strictEqual((await this.images(user.getUUID())).length, 0);
+    // An existing folder outside of the storage answers like a missing one: no existence oracle
+    const existing = `../${path.basename(os.tmpdir())}`;
+    await assert.rejects(
+      () => this.binary.putRedirectUrl(user, "images", { hash: existing, size: 3 } as any, undefined as any),
+      WebdaError.BadRequest
+    );
+    // No hash at all, no body, and a body that is not an object
+    await assert.rejects(() => this.binary.putRedirectUrl(user, "images"), WebdaError.BadRequest);
+    for (const info of [{}, { hash: "" }, { hash: null }, "0123456789abcdef0123456789abcdef", 42]) {
+      await assert.rejects(
+        () => this.binary.putRedirectUrl(user, "images", info as any, { getInput: async () => info } as any),
+        WebdaError.BadRequest
+      );
+    }
+  }
+
+  /**
+   * Every path is built by `_getPath`: each entry reaching it refuses a value that is not a hash with a 400
+   */
+  @test
+  async everyEntryRefusesAValueThatIsNotAHash() {
+    const user = await ImageUser.create({ displayName: "entries" } as any);
+    const ctx = await this.newContext();
+    for (const hash of this.hostileHashes()) {
+      const label = `${JSON.stringify(hash)?.substring(0, 40)}`;
+      const badRequest = (err: any) => err instanceof WebdaError.BadRequest;
+      assert.throws(() => this.binary._getPath(hash), badRequest, `_getPath ${label}`);
+      assert.throws(() => this.binary._getPath(hash, "data"), badRequest, `_getPath data ${label}`);
+      assert.throws(() => this.binary.challenge(hash, "00"), badRequest, `challenge ${label}`);
+      await assert.rejects(() => this.binary.getToken(hash, "PUT"), badRequest, `getToken ${label}`);
+      await assert.rejects(() => this.binary.getPutUrl(ctx, hash), badRequest, `getPutUrl ${label}`);
+      await assert.rejects(
+        () => this.binary.getSignedUrlFromMap({ hash, mimetype: "text/plain" } as any, 60, ctx),
+        badRequest,
+        `getSignedUrlFromMap ${label}`
+      );
+      await assert.rejects(() => this.binary.getUsageCount(hash), badRequest, `getUsageCount ${label}`);
+      await assert.rejects(() => this.binary._cleanHash(hash), badRequest, `_cleanHash ${label}`);
+      await assert.rejects(
+        () => this.binary._cleanUsage(hash, "uuid", "images", "WebdaDemo/ImageUser"),
+        badRequest,
+        `_cleanUsage ${label}`
+      );
+      await assert.rejects(
+        () => this.binary.cascadeDelete({ hash } as any, "uuid", "images", "WebdaDemo/ImageUser"),
+        badRequest,
+        `cascadeDelete ${label}`
+      );
+      await assert.rejects(() => this.binary._get({ hash } as any), badRequest, `_get ${label}`);
+      await assert.rejects(() => this.binary.get({ hash } as any), badRequest, `get ${label}`);
+      await assert.rejects(
+        () => this.binary.completeUpload(user as any, "images", hash),
+        WebdaError.PreconditionFailed,
+        `completeUpload ${label}`
+      );
+      // A binary map holding such a value (stored before hashes were checked) can still be detached: it names no
+      // folder, so there is no usage to remove
+      const holder: any = await ImageUser.create({ displayName: "holder" } as any);
+      holder.profile = { hash };
+      await this.binary.delete(holder, "profile");
+      assert.strictEqual(((await ImageUser.ref(holder.getUUID()).get()) as any).profile?.hash, undefined, label);
+      // A signed download link is only issued for a hash: nothing is served
+      const download = await this.newContext();
+      download.setParameters({ hash, token: "not-a-token" });
+      await assert.rejects(() => this.binary.downloadBinaryLink(download), WebdaError.Forbidden, `download ${label}`);
+      // The upload only stores content under the hash computed from its bytes
+      const upload = await this.newContext("some content");
+      upload.setParameters({ hash, token: "not-a-token" });
+      await assert.rejects(() => this.binary.storeBinary(upload), badRequest, `upload ${label}`);
+    }
+    assert.deepStrictEqual(fs.readdirSync(FOLDER), []);
+    // The file name inside the hash folder is a single name
+    const { hash } = await this.hashes("postfix");
+    for (const postfix of ["..", ".", "../data", "a/b", "a\\b", "a\0b", "", 42, ["data"]]) {
+      assert.throws(() => this.binary._getPath(hash, postfix as any), WebdaError.BadRequest, `postfix ${postfix}`);
+    }
+    assert.ok(this.binary._getPath(hash, "data").endsWith(`/${hash}/data`));
+    // Hashes are accepted in both cases: the entries normalise them, stored ones are read as they are
+    assert.ok(this.binary._getPath(hash.toUpperCase()).endsWith(`/${hash.toUpperCase()}`));
+  }
+
   @test
   async signedUrlPutUrlFromCtxAndMissingFolderPrecondition() {
     const ctx = await this.newContext();
-    const signedUrl = await this.binary.getSignedUrlFromMap({ hash: "h1", mimetype: "text/plain" } as any, 60, ctx);
-    assert.ok(signedUrl.includes("/download/data/h1?token="));
+    const signedUrl = await this.binary.getSignedUrlFromMap({ hash: "a1", mimetype: "text/plain" } as any, 60, ctx);
+    assert.ok(signedUrl.includes("/download/data/a1?token="));
 
-    const nonWebCtx: any = { getInput: async () => ({ hash: "h2" }) };
+    const nonWebCtx: any = { getInput: async () => ({ hash: "a2" }) };
     const putUrl = await this.binary.getPutUrl(nonWebCtx);
-    assert.ok(putUrl.includes("/upload/data/h2?token="));
+    assert.ok(putUrl.includes("/upload/data/a2?token="));
 
     const realWebCtx = Object.assign(Object.create(WebContext.prototype), {
       getHttpContext: () => ctx.getHttpContext()
     });
-    const absPutUrl = await this.binary.getPutUrl(realWebCtx, "h3");
-    assert.ok(absPutUrl.includes("/upload/data/h3?token="));
+    const absPutUrl = await this.binary.getPutUrl(realWebCtx, "a3");
+    assert.ok(absPutUrl.includes("/upload/data/a3?token="));
 
     const content = "no-folder-content";
     const { hash } = await this.hashes(content);

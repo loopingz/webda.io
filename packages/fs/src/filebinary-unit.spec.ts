@@ -95,7 +95,7 @@ class FileBinaryUnitTest {
     assert.throws(() => this.binary._getPath(undefined), /Missing binary hash/);
     await assert.rejects(() => this.binary.getPutUrl(undefined), /Missing binary hash/);
     assert.strictEqual(this.binary.challenge(undefined, "proof"), false);
-    assert.strictEqual(this.binary.challenge("hash", undefined), false);
+    assert.strictEqual(this.binary.challenge("0a5b", undefined), false);
   }
 
   @test
@@ -144,21 +144,21 @@ class FileBinaryUnitTest {
 
   @test
   challengeReturnsFalseForMissingHash() {
-    const result = this.binary.challenge("nonexistent", "challenge123");
+    const result = this.binary.challenge("00aa06", "challenge123");
     assert.strictEqual(result, false);
   }
 
   @test
   challengeReturnsFalseForMissingChallenge() {
-    const hashDir = path.join(this.binary.getParameters().folder, "myhash");
+    const hashDir = path.join(this.binary.getParameters().folder, "00aa01");
     fs.mkdirSync(hashDir);
-    const result = this.binary.challenge("myhash", "missingchallenge");
+    const result = this.binary.challenge("00aa01", "missingchallenge");
     assert.strictEqual(result, false);
   }
 
   @test
   challengeReturnsTrueWhenExists() {
-    const hash = "testhash";
+    const hash = "00aa02";
     const challenge = "testchallenge";
     const hashDir = path.join(this.binary.getParameters().folder, hash);
     fs.mkdirSync(hashDir);
@@ -169,13 +169,13 @@ class FileBinaryUnitTest {
 
   @test
   async getUsageCountNoDirectory() {
-    const count = await this.binary.getUsageCount("nonexistent");
+    const count = await this.binary.getUsageCount("00aa06");
     assert.strictEqual(count, 0);
   }
 
   @test
   async getUsageCountWithFiles() {
-    const hash = "usage-hash";
+    const hash = "00aa03";
     const hashDir = path.join(this.binary.getParameters().folder, hash);
     fs.mkdirSync(hashDir);
     // data file + challenge file = 2 "overhead" files
@@ -191,7 +191,7 @@ class FileBinaryUnitTest {
 
   @test
   async getUsageCountEmptyDir() {
-    const hash = "empty-hash";
+    const hash = "00aa04";
     const hashDir = path.join(this.binary.getParameters().folder, hash);
     fs.mkdirSync(hashDir);
     const count = await this.binary.getUsageCount(hash);
@@ -201,7 +201,7 @@ class FileBinaryUnitTest {
 
   @test
   async cleanHashRemovesDirectory() {
-    const hash = "clean-hash";
+    const hash = "00aa05";
     const hashDir = path.join(this.binary.getParameters().folder, hash);
     fs.mkdirSync(hashDir);
     fs.writeFileSync(path.join(hashDir, "data"), "content");
@@ -215,18 +215,18 @@ class FileBinaryUnitTest {
   @test
   async cleanHashNonExistent() {
     // Should not throw
-    await this.binary._cleanHash("nonexistent");
+    await this.binary._cleanHash("00aa06");
   }
 
   @test
   async cleanUsageNonExistent() {
     // Should not throw
-    await this.binary._cleanUsage("nonexistent", "uuid1", "attr", "Store");
+    await this.binary._cleanUsage("00aa06", "uuid1", "attr", "Store");
   }
 
   @test
   async cleanUsageRemovesMarker() {
-    const hash = "usage-clean";
+    const hash = "00aa07";
     const hashDir = path.join(this.binary.getParameters().folder, hash);
     fs.mkdirSync(hashDir);
     fs.writeFileSync(path.join(hashDir, "data"), "content");
@@ -243,7 +243,7 @@ class FileBinaryUnitTest {
 
   @test
   async cleanUsageWithLeadingUnderscore() {
-    const hash = "usage-clean2";
+    const hash = "00aa08";
     const hashDir = path.join(this.binary.getParameters().folder, hash);
     fs.mkdirSync(hashDir);
     fs.writeFileSync(path.join(hashDir, "data"), "content");
@@ -257,7 +257,7 @@ class FileBinaryUnitTest {
 
   @test
   async cleanUsageCleansHashWhenOnlyThreeFiles() {
-    const hash = "usage-clean3";
+    const hash = "00aa09";
     const hashDir = path.join(this.binary.getParameters().folder, hash);
     fs.mkdirSync(hashDir);
     fs.writeFileSync(path.join(hashDir, "data"), "content");
@@ -271,12 +271,12 @@ class FileBinaryUnitTest {
 
   @test
   async getThrowsBinaryNotFoundForMissing() {
-    await assert.rejects(() => this.binary._get({ hash: "nonexistent" } as any), BinaryNotFoundError);
+    await assert.rejects(() => this.binary._get({ hash: "00aa06" } as any), BinaryNotFoundError);
   }
 
   @test
   async getReturnsReadableStream() {
-    const hash = "readable-hash";
+    const hash = "00aa0a";
     const hashDir = path.join(this.binary.getParameters().folder, hash);
     fs.mkdirSync(hashDir);
     fs.writeFileSync(path.join(hashDir, "data"), "hello binary content");
@@ -311,7 +311,7 @@ class FileBinaryUnitTest {
 
   @test
   async cascadeDeleteCallsCleanUsage() {
-    const hash = "cascade-hash";
+    const hash = "00aa0b";
     const hashDir = path.join(this.binary.getParameters().folder, hash);
     fs.mkdirSync(hashDir);
     fs.writeFileSync(path.join(hashDir, "data"), "content");
@@ -340,7 +340,7 @@ class FileBinaryUnitTest {
 
   @test
   async cleanUsageWithoutAttribute() {
-    const hash = "usage-noattr";
+    const hash = "00aa0c";
     const hashDir = path.join(this.binary.getParameters().folder, hash);
     fs.mkdirSync(hashDir);
     fs.writeFileSync(path.join(hashDir, "data"), "content");
@@ -362,7 +362,7 @@ class FileBinaryUnitTest {
 
   @test
   async cascadeDeleteKeepsSuffixSharingOwners() {
-    const hash = "cascade-suffix";
+    const hash = "00aa0d";
     const hashDir = path.join(this.binary.getParameters().folder, hash);
     fs.mkdirSync(hashDir);
     fs.writeFileSync(path.join(hashDir, "data"), "content");
@@ -389,7 +389,7 @@ class FileBinaryUnitTest {
 
   @test
   async cleanDataMethod() {
-    const hash = "cleandata-hash";
+    const hash = "00aa0e";
     const hashDir = path.join(this.binary.getParameters().folder, hash);
     fs.mkdirSync(hashDir);
     fs.writeFileSync(path.join(hashDir, "data"), "content");
@@ -437,10 +437,10 @@ class FileBinaryUnitTest {
     // Verify the folder has trailing slash and paths are correctly built
     const folder = this.binary.getParameters().folder;
     assert.ok(folder.endsWith("/"));
-    const hashPath = this.binary._getPath("myhash");
-    assert.strictEqual(hashPath, folder + "myhash");
-    const dataPath = this.binary._getPath("myhash", "data");
-    assert.strictEqual(dataPath, folder + "myhash/data");
+    const hashPath = this.binary._getPath("00aa01");
+    assert.strictEqual(hashPath, folder + "00aa01");
+    const dataPath = this.binary._getPath("00aa01", "data");
+    assert.strictEqual(dataPath, folder + "00aa01/data");
   }
 }
 

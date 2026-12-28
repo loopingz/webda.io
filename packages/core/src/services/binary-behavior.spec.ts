@@ -15,6 +15,7 @@ import {
   BinaryService,
   LocalBinaryFile,
   MemoryBinaryFile,
+  checkHash,
   normalizeHash,
   normalizeHashes
 } from "./binary.service.js";
@@ -857,7 +858,7 @@ class BinaryBehaviorTest extends WebdaApplicationTest {
     const b = makeBinaries(parent, service);
 
     const result = await runWithCtx({}, async () => {
-      return b.attachChallenge({ hash: "ne", challenge: "wb-ne" } as any);
+      return b.attachChallenge({ hash: "0e", challenge: "wb-0e" } as any);
     });
     assert.strictEqual(result.url, "https://signed.example/up");
     assert.strictEqual(result.done, false);
@@ -872,10 +873,10 @@ class BinaryBehaviorTest extends WebdaApplicationTest {
     const parent = { instance: makeFakeParent(), attribute: "photos" };
     const service = makeServiceStub();
     const b = makeBinaries(parent, service);
-    b.push(new BinariesItem(b, { hash: "ne", size: 1, name: "n", mimetype: "text/plain" } as any));
+    b.push(new BinariesItem(b, { hash: "0e", size: 1, name: "n", mimetype: "text/plain" } as any));
 
     const result = await runWithCtx({}, async () => {
-      return b.attachChallenge({ hash: "ne", challenge: "wb-ne" } as any);
+      return b.attachChallenge({ hash: "0e", challenge: "wb-0e" } as any);
     });
     assert.strictEqual(result, undefined);
     assert.strictEqual(service.putRedirectUrl.callCount, 0);
@@ -890,10 +891,105 @@ class BinaryBehaviorTest extends WebdaApplicationTest {
     const service = makeServiceStub();
     const b = makeBinaries(parent, service);
 
-    const result = await runWithCtx({ input: { hash: "from-ctx", challenge: "wb-from-ctx" } }, async () => {
+    const result = await runWithCtx({ input: { hash: "f0c7", challenge: "wb-from-ctx" } }, async () => {
       return b.attachChallenge();
     });
     assert.ok(result.url);
+  }
+
+  /**
+   * The hash of a challenge, or of a completion, names the content in every store: a value that is not a hash is
+   * refused (400) before the store is asked anything
+   */
+  @test
+  async challengeAndCompleteRefuseAValueThatIsNotAHash() {
+    const service = makeServiceStub({ completeUpload: sinon.stub().resolves() });
+    const single = makeBinary({ instance: makeFakeParent(), attribute: "image" }, service);
+    const many = makeBinaries({ instance: makeFakeParent(), attribute: "photos" }, service);
+    const hostile: any[] = [
+      "..",
+      "../../escaped",
+      "%2e%2e%2fescaped",
+      "/etc",
+      "abc\0def",
+      "..\\escaped",
+      "a".repeat(5000),
+      "0123456789abcdef0123456789abcdeg",
+      ["0123456789abcdef0123456789abcdef"],
+      { a: 1 },
+      42,
+      "",
+      null,
+      undefined
+    ];
+    await runWithCtx({ input: "42" }, async () => {
+      for (const hash of hostile) {
+        for (const target of [single, many]) {
+          await assert.rejects(
+            () => target.attachChallenge({ hash, challenge: "00", size: 1 } as any),
+            WebdaError.BadRequest,
+            `challenge ${JSON.stringify(hash)?.substring(0, 30)}`
+          );
+          await assert.rejects(
+            () => target.complete(hash),
+            WebdaError.BadRequest,
+            `complete ${JSON.stringify(hash)?.substring(0, 30)}`
+          );
+        }
+      }
+      // A body that is not an object carries no hash
+      await assert.rejects(() => single.attachChallenge(), WebdaError.BadRequest);
+      await assert.rejects(() => many.attachChallenge(), WebdaError.BadRequest);
+    });
+    assert.strictEqual(service.putRedirectUrl.callCount, 0);
+    assert.strictEqual(service.completeUpload.callCount, 0);
+    // Hexadecimal of any case and of the length of a known digest is a hash
+    for (const hash of ["0a", "D41D8CD98F00B204E9800998ECF8427E", "f".repeat(128)]) {
+      checkHash(hash);
+    }
+    assert.throws(() => checkHash("f".repeat(129)), WebdaError.BadRequest);
+  }
+
+  /**
+   * The index of a collection item is a position: anything else names no item (404 to read, 400 to change)
+   */
+  @test
+  async binariesRefuseAnIndexThatIsNotAPosition() {
+    const parent = { instance: makeFakeParent(), attribute: "photos" };
+    const service = makeServiceStub();
+    const b = makeBinaries(parent, service);
+    b.push(new BinariesItem(b, { hash: "0e", size: 1, name: "p.bin", mimetype: "text/plain" } as any));
+    const hostile: any[] = [
+      "abc",
+      "1.5",
+      0.5,
+      NaN,
+      "-1",
+      "1e0",
+      "0x0",
+      " 0",
+      "",
+      "__proto__",
+      "length",
+      [0],
+      { a: 1 },
+      null,
+      undefined,
+      1,
+      "9".repeat(400)
+    ];
+    await runWithCtx({ input: {} }, async () => {
+      for (const index of hostile) {
+        const label = `index ${JSON.stringify(index)?.substring(0, 30)}`;
+        await assert.rejects(() => b.get(index), WebdaError.NotFound, label);
+        await assert.rejects(() => b.getUrl(index), WebdaError.NotFound, label);
+        await assert.rejects(() => b.deleteAt(index, "0e"), WebdaError.BadRequest, label);
+        await assert.rejects(() => b.setMetadata(index, "0e", {} as any), WebdaError.BadRequest, label);
+      }
+    });
+    assert.strictEqual(service.getRedirectUrlFromObject.callCount, 0);
+    assert.strictEqual(service.delete.callCount, 0);
+    assert.strictEqual(b.length, 1);
   }
 
   /**

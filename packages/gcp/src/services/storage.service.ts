@@ -25,7 +25,7 @@ import { GoogleAuth, PassThroughClient } from "google-auth-library";
 import { createReadStream } from "fs";
 import * as mime from "mime-types";
 import { Readable, Stream, Writable } from "node:stream";
-import { WebdaError } from "@webda/core";
+import { checkHash, WebdaError } from "@webda/core";
 import { pipeline } from "node:stream/promises";
 
 /**
@@ -552,7 +552,9 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
       return;
     }
     const marker = this._getKey(hash, this.usageMarker(model, property, uuid));
-    const legacy = this._getKey(hash, this.legacyUsageMarker(property, uuid));
+    // The identifier was never encoded in a legacy name: one that would name a key outside of the hash is ignored
+    const legacyName = this.legacyUsageMarker(property, uuid);
+    const legacy = this.isKeySuffix(legacyName) ? this._getKey(hash, legacyName) : undefined;
     let files: File[] = (await this.getStorageBucket().getFiles({ prefix: this._getKey(hash, "") }))[0];
     const removed = new Set([marker]);
     // A legacy marker is shared by every model with this uuid and property: removed only when written for this model
@@ -560,7 +562,7 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
     if (legacyFile) {
       const [meta] = await legacyFile.getMetadata();
       if (meta?.metadata?.webdaModel === model) {
-        removed.add(legacy);
+        removed.add(legacyFile.name);
       }
     }
     await Promise.all(files.filter(f => removed.has(f.name)).map(f => f.delete()));
@@ -657,6 +659,7 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
     if (!info && !context) throw new WebdaError.BadRequest("Upload information is required");
     const body = info ?? (await context!.getInput());
     if (!body.hash || !body.challenge) throw new WebdaError.BadRequest("Upload hash and challenge are required");
+    checkHash(body.hash);
     this.checkMap(<any>object, property);
     const uuid = object.getUUID();
     const base64String = Buffer.from(body.hash, "hex").toString("base64");

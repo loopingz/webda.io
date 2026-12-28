@@ -173,7 +173,7 @@ class StorageTest extends WebdaApplicationTest {
       throw new Error("Fake");
     });
     // Should not throw
-    await this.binary.cascadeDelete(<any>{ hash: "pp" }, "pp", "images", "Webda/User");
+    await this.binary.cascadeDelete(<any>{ hash: "bb" }, "pp", "images", "Webda/User");
   }
 
   @test

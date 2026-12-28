@@ -18,6 +18,7 @@ import {
   CoreModel,
   CoreModelWithBinary,
   lookupMimeType,
+  checkHash as checkBinaryHash,
   normalizeHash,
   normalizeHashes,
   OperationContext,
@@ -531,13 +532,11 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
   }
 
   /**
-   * Reject a hash that is not hexadecimal: it names S3 keys
-   * @param hash - the binary hash
+   * Reject a hash that is not hexadecimal of a bounded length: it names S3 keys
+   * @param hash - the binary hash, already in lower case
    */
   protected checkHash(hash: string): void {
-    if (typeof hash !== "string" || !/^[0-9a-f]+$/.test(hash)) {
-      throw new WebdaError.BadRequest("Invalid hash");
-    }
+    checkBinaryHash(hash);
   }
 
   /**
@@ -952,7 +951,12 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
       Key: this._getKey(hash, this.usageMarker(model, attribute, uuid))
     });
     // A legacy marker is shared by every model with this uuid and attribute: removed only when written for this model
-    const legacy = this._getKey(hash, this.legacyUsageMarker(attribute, uuid));
+    const legacyName = this.legacyUsageMarker(attribute, uuid);
+    if (!this.isKeySuffix(legacyName)) {
+      // The identifier was never encoded in a legacy name: this one would name a key outside of the hash
+      return;
+    }
+    const legacy = this._getKey(hash, legacyName);
     const head = await this.exists(legacy);
     if (head && (head.Metadata?.["x-amz-meta-store"] ?? head.Metadata?.["store"]) === model) {
       await this._s3.deleteObject({ Bucket: this.parameters.bucket, Key: legacy });

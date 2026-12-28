@@ -2,7 +2,8 @@ import { posix } from "path";
 import { useModelId } from "../application/hooks.js";
 import { Readable } from "node:stream";
 import { OperationContext } from "../contexts/operationcontext.js";
-import { BinaryMap, CoreModelWithBinary, BinaryParameters, BinaryService } from "./binary.service.js";
+import { BinaryMap, CoreModelWithBinary, BinaryParameters, BinaryService, checkHash } from "./binary.service.js";
+import * as WebdaError from "../errors/errors.js";
 import {
   ContentStorage,
   ContentStorages,
@@ -135,12 +136,29 @@ export abstract class CloudBinary<T extends CloudBinaryParameters = CloudBinaryP
   }
 
   /**
-   * Return the S3 key
+   * Whether a name can follow `<prefix>/<hash>/` in a key: a string without `.` or `..` segment, which would name
+   * an object outside of the hash once the key is normalised
+   * @param suffix - the name, possibly built from an object identifier
+   * @returns true if the key stays under the hash
+   */
+  protected isKeySuffix(suffix: unknown): suffix is string {
+    return typeof suffix === "string" && !suffix.split("/").some(segment => segment === "." || segment === "..");
+  }
+
+  /**
+   * Return the object key of a hash: `<prefix>/<hash>/<suffix>`
+   *
+   * Every key of a content is built here, so this is where the hash is validated and where a suffix that would
+   * leave `<prefix>/<hash>/` once normalised (a `.` or `..` segment) is refused
    * @param hash - the hash value
    * @param suffix - the suffix to append
    * @returns the result string
    */
   _getKey(hash: string, suffix: string = "data"): string {
+    checkHash(hash);
+    if (!this.isKeySuffix(suffix)) {
+      throw new WebdaError.BadRequest("Invalid binary key");
+    }
     // Object storage keys always use "/", whatever the platform
     return posix.join(this.parameters.prefix || "", hash, suffix);
   }

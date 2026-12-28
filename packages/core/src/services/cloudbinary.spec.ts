@@ -10,6 +10,7 @@ import { MemoryRepository } from "@webda/models";
 import { registerRepository } from "@webda/models";
 import { ContentStorages } from "@webda/utils";
 import { Readable } from "node:stream";
+import * as WebdaError from "../errors/errors.js";
 
 class CloudBinaryFakeService extends CloudBinary {
   readonly schemes = ["fake"];
@@ -76,9 +77,9 @@ export class FakeCloudBinaryTest extends WebdaApplicationTest {
     await service.cascadeDelete(binaryMap, "plop", "images", "Test/Model");
     stub.restore();
 
-    assert.strictEqual(service._getKey("hash"), "hash/data");
+    assert.strictEqual(service._getKey("0a5b"), "0a5b/data");
     service.getParameters().prefix = "prefix";
-    assert.strictEqual(service._getKey("hash", "plop"), "prefix/hash/plop");
+    assert.strictEqual(service._getKey("0a5b", "plop"), "prefix/0a5b/plop");
 
     assert.strictEqual(new CloudBinaryParameters().load({}).prefix, "");
 
@@ -127,6 +128,46 @@ export class FakeCloudBinaryTest extends WebdaApplicationTest {
     await service.init();
     assert.throws(() => ContentStorages.resolve("fake:/key"));
     await service.stop();
+  }
+
+  /**
+   * Every key of a content is `<prefix>/<hash>/<suffix>`: a value that is not a hash, or a suffix that would leave
+   * the hash once the key is normalised, builds no key
+   */
+  @test
+  async keysStayUnderTheHash() {
+    const service = new CloudBinaryFakeService("keys-fake", new CloudBinaryParameters().load({ prefix: "prefix" }));
+    const hash = "d41d8cd98f00b204e9800998ecf8427e";
+    const hostile: any[] = [
+      "..",
+      "../other",
+      "%2e%2e%2fother",
+      "/absolute",
+      "abc\0def",
+      "..\\other",
+      "abc/def",
+      "a".repeat(5000),
+      `${hash}z`,
+      [hash],
+      { a: 1 },
+      42,
+      "",
+      null,
+      undefined
+    ];
+    for (const value of hostile) {
+      const label = `${JSON.stringify(value)?.substring(0, 30)}`;
+      assert.throws(() => service._getKey(value), WebdaError.BadRequest, `hash ${label}`);
+      assert.throws(() => service._getKey(value, ""), WebdaError.BadRequest, `prefix of ${label}`);
+    }
+    for (const suffix of ["..", ".", "../other/data", "images_a/../../other/data", "a/./b", 42, null, ["data"]]) {
+      assert.throws(() => service._getKey(hash, suffix as any), WebdaError.BadRequest, `suffix ${suffix}`);
+    }
+    assert.strictEqual(service._getKey(hash), `prefix/${hash}/data`);
+    assert.strictEqual(service._getKey(hash, ""), `prefix/${hash}`);
+    // Names holding dots or slashes that are no `.` or `..` segment stay keys under the hash
+    assert.strictEqual(service._getKey(hash, "images_a..b/c.d"), `prefix/${hash}/images_a..b/c.d`);
+    assert.strictEqual(service._getKey(hash.toUpperCase(), "@m_a_.."), `prefix/${hash.toUpperCase()}/@m_a_..`);
   }
 
   /**

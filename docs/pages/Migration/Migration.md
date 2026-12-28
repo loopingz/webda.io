@@ -403,6 +403,13 @@ the command. Run your scripts once, and check the ones that pass a file as posit
 `-d <name>` selects the deployment before and after the command: `webda serve -d production` applies it, where the first
 versions of Webda 4 ignored it.
 
+## Binary hashes name the stored content
+
+The hash of a binary is checked wherever a path or an object key is built from it: `CloudBinary._getKey`,
+`FileBinary._getPath` and the `attachChallenge` and `complete` actions answer 400 to anything but a hexadecimal string
+of at most 128 characters. The hashes computed by Webda (md5) are unaffected. A binary service of yours that extends
+`CloudBinary` and names its content differently must build its keys itself.
+
 ## Exclusions of the operations lists
 
 The `!` exclusions of the `operations` of a transport or of the `AuditService` were ignored once the application was

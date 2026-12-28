@@ -60,7 +60,7 @@ pnpm add @webda/oidc
 | Service | Main parameters |
 |---|---|
 | `Webda/OIDCIssuer` | `issuer` (required), `name`, `tokenTtl` (300), `algorithm` (`RS256`), `audiences` (`["*"]`) |
-| `Webda/OIDCVerifier` | `audience`, `trustedIssuers` (`issuer`, `namespace`, `session`, `claims`, `principal`, `groups`, `audiences`, `algorithms`, `jwksUri`, `maxTokenAge`), `clockTolerance` (30), `maxTokenAge` (3600), `jwksCacheTtl` (600), `maxResponseSize` (1 MiB) |
+| `Webda/OIDCVerifier` | `audience`, `trustedIssuers` (`issuer`, `namespace`, `session`, `userSpace`, `claims`, `principal`, `groups`, `audiences`, `algorithms`, `jwksUri`, `maxTokenAge`), `clockTolerance` (30), `maxTokenAge` (3600), `jwksCacheTtl` (600), `maxResponseSize` (1 MiB) |
 | `Webda/OIDCClient` | `source` (`self`, `file`, `gcp-metadata`, `github-actions`), `tokenFile`, `refreshMargin` (60) |
 
 ## Usage

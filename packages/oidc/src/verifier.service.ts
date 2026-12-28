@@ -86,6 +86,14 @@ export interface TrustedIssuer {
    * @default "application"
    */
   session?: "application" | "user";
+  /**
+   * Name of the space of users an issuer with `session: "user"` belongs to. Two such issuers must have the same one:
+   * the same `sub` is then the same local user, whichever issuer signed the token. Declare it only for issuers that
+   * share their users, such as two servers on the same user store
+   *
+   * @example "company"
+   */
+  userSpace?: string;
 }
 
 /**
@@ -187,7 +195,7 @@ export class OIDCVerifierParameters extends ServiceParameters {
 /**
  * Normalized trusted issuer
  */
-type IssuerConfig = Required<Omit<TrustedIssuer, "jwksUri" | "namespace">> &
+type IssuerConfig = Required<Omit<TrustedIssuer, "jwksUri" | "namespace" | "userSpace">> &
   Pick<TrustedIssuer, "jwksUri" | "namespace">;
 
 /**
@@ -430,6 +438,16 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
         retryAt: 0
       });
     }
+    const userIssuers = trustedIssuers.filter(({ session }) => session === "user");
+    if (
+      userIssuers.length > 1 &&
+      userIssuers.some(({ userSpace }) => !userSpace || userSpace !== userIssuers[0].userSpace)
+    ) {
+      throw new OIDCConfigurationError(
+        `${this.getName()}: issuers ${userIssuers.map(({ issuer }) => issuer).join(", ")} have session "user": the ` +
+          `same subject is the same local user. Set the same userSpace on each if they share their users`
+      );
+    }
     this.issuers = issuers;
     // Fail closed: the scope of a user token is enforced even without a TokenService
     if ([...issuers.values()].some(state => state.config.session === "user")) {
@@ -442,6 +460,16 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
     });
     registerBearerResolver(this);
     return this;
+  }
+
+  /**
+   * Return the namespaces of the application issuers: `@webda/iam` reports the attachments that use none
+   * @returns the namespaces
+   */
+  getApplicationNamespaces(): string[] {
+    return [...this.issuers.values()]
+      .filter(({ config }) => config.session === "application")
+      .map(({ config }) => config.namespace!);
   }
 
   /**
@@ -634,6 +662,10 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
     });
     if (!name) {
       throw new Error("empty principal");
+    }
+    // Every lone surrogate has the same encoding
+    if (/\p{Cs}/u.test(name)) {
+      throw new Error("principal is not well-formed Unicode");
     }
     const encoded = name.replace(/[^A-Za-z0-9:._/@-]+/g, part =>
       [...Buffer.from(part, "utf8")].map(byte => `%${byte.toString(16).toUpperCase().padStart(2, "0")}`).join("")

@@ -432,8 +432,21 @@ class OIDCVerifierTest extends OIDCTest {
       [
         { issuer: ISSUER, namespace: "idp" },
         { issuer: "https://other.example.com", namespace: "idp" }
+      ],
+      // The same subject of two user issuers is the same local user: each of them must say so
+      [
+        { issuer: ISSUER, session: "user" },
+        { issuer: "https://other.example.com", session: "user" }
+      ],
+      [
+        { issuer: ISSUER, session: "user", userSpace: "company" },
+        { issuer: "https://other.example.com", session: "user" }
+      ],
+      [
+        { issuer: ISSUER, session: "user", userSpace: "company" },
+        { issuer: "https://other.example.com", session: "user", userSpace: "partner" }
       ]
-    ];
+    ] as any[];
     for (const trustedIssuers of invalid) {
       await assert.rejects(() => this.addVerifier({ trustedIssuers }), OIDCConfigurationError);
     }
@@ -447,11 +460,20 @@ class OIDCVerifierTest extends OIDCTest {
         { issuer: "kubernetes/serviceaccount", namespace: "k8s", jwksUri: "https://k8s.example.com/openid/v1/jwks" },
         { issuer: "http://localhost:8080", namespace: "local" },
         // The users of an issuer are not applications: no namespace is needed
-        { issuer: "https://login.example.com", session: "user" },
-        { issuer: "https://sso.example.com", session: "user" }
+        { issuer: "https://login.example.com", session: "user", userSpace: "company" },
+        { issuer: "https://sso.example.com", session: "user", userSpace: "company" }
       ]
     });
+    assert.deepStrictEqual(verifier.getApplicationNamespaces(), ["k8s", "local"]);
     await verifier.stop();
+  }
+
+  @test
+  async illFormedNamesAreRefused() {
+    const { config } = (this.verifier as any).issuers.get(ISSUER);
+    for (const sub of ["\ud800", "a\udc01"]) {
+      assert.throws(() => (this.verifier as any).buildPrincipal(config, { sub }), /well-formed/);
+    }
   }
 
   @test

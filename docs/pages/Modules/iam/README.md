@@ -61,6 +61,10 @@ A `scope`, a configured statement or a stored `deny` that names no registered op
 
 `user:<uuid>`, `group:<name>` (from `User.getGroups()`), `authenticated`, `anonymous`.
 
+Applications authenticated by `@webda/oidc`: `app:<namespace>/<name>`, `app-issuer:<issuer>`, `app-group:<group>`,
+`authenticated-app`. The namespace is the one of the trusted issuer: a `deny` attached to a name without a known one stops
+the start in the configuration, and is logged as an ERROR when it is stored.
+
 A logged-in caller whose user record cannot be loaded is refused; it is never treated as group-less.
 
 ## Conditions

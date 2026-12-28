@@ -21,6 +21,9 @@ import {
   attachmentsFromConfig,
   compileAttachments,
   compilePolicies,
+  formerDenies,
+  formerPrincipals,
+  isFormerPrincipal,
   PolicyAttachment,
   PolicyDocument,
   PolicyRow,
@@ -155,6 +158,17 @@ function frozenClone<T>(value: T): T {
 }
 
 /**
+ * Return the namespaces of the applications of this instance, given by the services that authenticate them
+ * (`getApplicationNamespaces()`, as the `OIDCVerifier` of `@webda/oidc`)
+ * @returns the namespaces, empty when no service has any
+ */
+function getApplicationNamespaces(): Set<string> {
+  return new Set(
+    Object.values<any>(useCore().getServices()).flatMap(service => service?.getApplicationNamespaces?.() ?? [])
+  );
+}
+
+/**
  * The current user's IAM view, cached on the context while loading
  */
 type IAMUserCache = { uuid: string; user: Promise<IAMRequestContext["user"] | undefined> };
@@ -179,6 +193,10 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
    * Policies of the last build that are stored
    */
   protected storedPolicies: PolicyDocument[] = [];
+  /**
+   * Attachments of the last build whose `deny` statements name an application without the namespace of its issuer
+   */
+  protected formerAttachments: PolicyAttachment[] = [];
   /**
    * Names of the configuration policies
    */
@@ -244,7 +262,8 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
    * Listeners and the periodic rebuild start first: when the first build fails, init() throws but a later
    * successful rebuild (after the stored policy is fixed) still recovers; until then in-scope calls are refused
    * @returns this
-   * @throws PolicyCompileError when the first build fails
+   * @throws PolicyCompileError when the first build fails, or when the configuration denies something to an
+   * application named without the namespace of its issuer
    */
   async init(): Promise<this> {
     await super.init();
@@ -272,6 +291,15 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
     let engine: PolicyEngine;
     try {
       engine = await this.build();
+      const former = this.formerAttachments.find(({ principal, policy }) =>
+        this.parameters.attachments[principal]?.includes(policy)
+      );
+      if (former) {
+        throw new PolicyCompileError(
+          `The attachment of ${former.principal} to ${former.policy} denies operations to an application named without ` +
+            `the namespace of its issuer: attach app:<namespace>/<name>, or remove it`
+        );
+      }
     } catch (err) {
       useLog(
         "ERROR",
@@ -641,7 +669,8 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
             `app:${application.principal}`,
             `app-issuer:${application.issuer}`,
             ...application.groups.map(group => `app-group:${group}`),
-            "authenticated-app"
+            "authenticated-app",
+            ...(this.formerAttachments.length ? formerPrincipals(application.principal, application.subject) : [])
           ]
         : ["anonymous"];
     let http: IAMRequestContext["http"];
@@ -718,7 +747,23 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
     const known = new Set([...this.configNames, ...policies.map(policy => policy.name)]);
     const { rows: links, ignored } = compileAttachments(attachments, known);
     ignored.forEach(a => useLog("WARN", `IAM attachment of ${a.principal} to ${a.policy} ignored`));
-    return PolicyEngine.build(rows, links);
+    const namespaces = getApplicationNamespaces();
+    const former = attachments.filter(a => known.has(a.policy) && isFormerPrincipal(a.principal, namespaces));
+    const denies = former.filter(a => formerDenies([a], rows).rows.length > 0);
+    for (const a of former) {
+      if (denies.includes(a)) {
+        useLog(
+          "ERROR",
+          `IAM attachment of ${a.principal} to ${a.policy} has no known namespace: its deny statements still apply to ` +
+            `the applications that had this name, attach app:<namespace>/<name> instead`
+        );
+      } else {
+        useLog("WARN", `IAM attachment of ${a.principal} to ${a.policy} has no known namespace: it gives nothing`);
+      }
+    }
+    this.formerAttachments = denies;
+    const kept = formerDenies(denies, rows);
+    return PolicyEngine.build([...rows, ...kept.rows], [...links, ...kept.links]);
   }
 
   /**

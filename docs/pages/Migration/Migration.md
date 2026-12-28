@@ -427,15 +427,27 @@ unusual characters replaced by `_`. A principal now belongs to its issuer:
 To migrate, give each issuer a namespace and rename the principals in the `attachments` of the `IAMService`, in the
 `IAMPolicyAttachment` objects and in the conditions that read `application.principal`:
 
-| Before                                                        | After                                                                              |
-| ------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| Webda issuer, `sub: app:orders`, principal `app:orders`       | `namespace: "internal"`, `principal: "${webda_app}"`: `app:internal/orders`       |
-| `principal: "gha:${repository}"`, `app:gha:loopingz/orders`  | `namespace: "gha"`, `principal: "${repository}"`: `app:gha/loopingz/orders`       |
-| no `principal`, `sub: system:serviceaccount:prod:orders`      | `namespace: "k8s"`: `app:k8s/system:serviceaccount:prod:orders`                   |
-| a subject with a space, `team a`, principal `app:team_a`      | `app:<namespace>/team%20a`                                                         |
+| Before                                                      | After                                                                       |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------- |
+| Webda issuer, `sub: app:orders`, principal `app:orders`     | `namespace: "internal"`, `principal: "${webda_app}"`: `app:internal/orders` |
+| `principal: "gha:${repository}"`, `app:gha:loopingz/orders` | `namespace: "gha"`, `principal: "${repository}"`: `app:gha/loopingz/orders` |
+| no `principal`, `sub: system:serviceaccount:prod:orders`    | `namespace: "k8s"`: `app:k8s/system:serviceaccount:prod:orders`             |
+| a subject with a space, `team a`, principal `app:team_a`    | `app:<namespace>/team%20a`                                                  |
 
-Until an attachment is renamed its application is refused, never allowed more. See
-[OIDC](../Security/OIDC.md#oidcverifier).
+An attachment that is not renamed gives nothing: the application only keeps what its other principals allow
+(`app-issuer:`, `app-group:`, `authenticated-app`). What such an attachment **denied** needs your attention, since the
+new name of the application does not have it:
+
+- In the `attachments` of the configuration, the application does not start while a policy with a `deny` statement is
+  attached to a name without a known namespace.
+- For a stored `IAMPolicyAttachment`, an ERROR is logged at each build of the policies, and the `deny` statements keep
+  applying to the applications that had this name: the name inside the namespace, `<namespace>:<name>`, or the subject.
+  Another name, given by a `principal` template you replaced, cannot be recognised: rename every attachment reported.
+
+See [OIDC](../Security/OIDC.md#oidcverifier).
+
+Two trusted issuers with `session: "user"` give the same local user for the same subject. The service does not start with
+several of them unless each has the same `userSpace`: set it only when these issuers share their users.
 
 The verifier also reads at most `maxResponseSize` (1 MiB) of a discovery or JWKS document, and stops contacting an
 issuer that fails for 5 seconds, doubled at each failure up to 5 minutes.
@@ -444,7 +456,9 @@ issuer that fails for 5 seconds, doubled at each failure up to 5 minutes.
 
 A pattern of `allowedSubjects` now has to match the whole subject distinguished name, where it used to match any part
 of it: `CN=alice` no longer accepts `CN=alice2` nor `O=Webda, CN=alice`. Write the whole name, or say where the rest
-goes: `O=Webda, .*`, `.*, CN=alice`. A pattern already written with `^` and `$` keeps its meaning.
+goes: `O=Webda, .*`, `.*, CN=alice`. Inside a value, a comma now reads `\2C` and an equals sign `\3D`, so that a value
+is never taken for another attribute: the organization `Acme, Inc` is `O=Acme\\2C Inc` in a pattern, which JSON
+writes `"O=Acme\\\\2C Inc"`. A warning is logged for a pattern that does not start with an attribute.
 
 ## Node.js
 

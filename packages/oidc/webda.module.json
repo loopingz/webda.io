@@ -214,6 +214,11 @@
                   "user"
                 ],
                 "type": "string"
+              },
+              "userSpace": {
+                "description": "Name of the space of users an issuer with `session: \"user\"` belongs to. Two such issuers must have the same one:\nthe same `sub` is then the same local user, whichever issuer signed the token. Declare it only for issuers that\nshare their users, such as two servers on the same user store",
+                "example": "company",
+                "type": "string"
               }
             },
             "required": [

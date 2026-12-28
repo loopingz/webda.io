@@ -108,7 +108,7 @@ verified certificates to users through an `Ident` `<uid>:certificate`.
       "allowedSubjects": ["O=Webda, .*"], // regexps matching the whole subject DN, optional
       "autoRegister": false, // default false
       "roles": { "OU=admins": ["admin"] }, // optional
-      "cacheTtl": 60000 // ms, default 60000, 0 disables
+      "cacheTtl": 5000 // ms, default 5000, 0 disables
     }
   }
 }

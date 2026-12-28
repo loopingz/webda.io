@@ -67,6 +67,11 @@ class Forwarding extends Service {
   getClientEvents(): string[] {
     return ["shared", "Store.PartialUpdated"];
   }
+
+  /** @override */
+  getClusterEvents(): string[] {
+    return ["instances"];
+  }
 }
 
 /**
@@ -304,10 +309,12 @@ class ClusterServiceTest extends ClusterTest {
     const store: any = useService("Models" as any);
     const repository: any = (SharedModel as any).getRepository();
     service.on("shared", (data: any) => received.push(["service", data]));
+    service.on("instances", (data: any) => received.push(["service", data]));
     store.on("Store.Updated", (data: any) => received.push(["store", data]));
     repository.on("Shared", (data: any) => received.push(["model", data]));
     for (const [type, emitter, event] of [
       ["service", service, "shared"],
+      ["service", service, "instances"],
       ["store", store, "Store.Updated"],
       ["model", repository, "Shared"]
     ] as [string, any, string][]) {

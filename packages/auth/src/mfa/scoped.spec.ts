@@ -45,7 +45,12 @@ class ScopedMfaTest extends AuthTest {
         Authentication: { type: "Webda/Authentication", userModel: "Webda/MfaUser" },
         TokenService: { type: "Webda/TokenService" },
         totp: { type: "Webda/TotpService" },
-        email: { type: "Webda/EmailPasswordProvider", mailer: "DefinedMailer", verification: "none" }
+        email: {
+          type: "Webda/EmailPasswordProvider",
+          mailer: "DefinedMailer",
+          baseUrl: "https://api.test",
+          verification: "none"
+        }
       }
     };
   }

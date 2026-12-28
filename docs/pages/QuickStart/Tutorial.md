@@ -232,6 +232,7 @@ memory. With `verification` set to `none`, accounts are created immediately with
     "emailAuth": {
       "type": "Webda/EmailPasswordProvider",
       "verification": "none",
+      "baseUrl": "http://localhost:18080",
       "redirects": {
         "failure": "http://localhost:18080/",
         "recover": "http://localhost:18080/"
@@ -241,7 +242,8 @@ memory. With `verification` set to `none`, accounts are created immediately with
 }
 ```
 
-The `redirects` are pages of your front-end, used by the links sent by email. Users and idents are the `Webda/User`
+`baseUrl` is the public address of your API: the links sent by email start with it. The `redirects` are pages of
+your front-end, where these links lead. Users and idents are the `Webda/User`
 and `Webda/Ident` models, stored in the `Registry` store unless you map them to another store.
 
 Some of the operations added:

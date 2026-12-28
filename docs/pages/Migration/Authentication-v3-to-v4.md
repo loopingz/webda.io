@@ -27,6 +27,8 @@ service, `Webda/EmailPasswordProvider`.
     "emailAuth": {
       "type": "Webda/EmailPasswordProvider",
       "verification": "before",
+      // public address of the API root: the emailed links start with it, required to send mails
+      "baseUrl": "https://api.example.com",
       // example values: pages of your front-end, required (no defaults)
       "redirects": {
         "verified": "https://app.example.com/email-verified",
@@ -43,7 +45,7 @@ service, `Webda/EmailPasswordProvider`.
 `verification` is `"none"`: the provider refuses to start without them. The recovery mail links to
 `GET <url>/recover?token=...`, redirected to `redirects.recover?token=...`.
 
-New in v4: `redirects.recover`, `redirects.confirm`, `linking`, `registration`, `allowedEmailDomains`, `trustEmailVerification`,
+New in v4: `baseUrl`, `redirects.recover`, `redirects.confirm`, `linking`, `registration`, `allowedEmailDomains`, `trustEmailVerification`,
 `throttle.lockout`, `password.verifier`.
 
 ## Route map

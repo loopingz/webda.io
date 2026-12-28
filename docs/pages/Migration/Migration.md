@@ -391,6 +391,19 @@ const { results } = await Ident.query("_user = ?", [userId]);
 const others = results.filter(ident => ident.provider !== "email" && ident.email !== address);
 ```
 
+## Address of the emailed links
+
+`EmailPasswordProvider` builds the links of its mails (registration, verification, recovery) from its `baseUrl`
+parameter only: the public address of the API root, with the API prefix when there is one. It used to take the host of
+the request when `baseUrl` was not set, and the recovery link was then relative. The provider now refuses to start when
+a mailer is configured and `baseUrl` is not:
+
+```jsonc
+"emailAuth": { "type": "Webda/EmailPasswordProvider", "baseUrl": "https://api.example.com" }
+```
+
+`url` stays the path of the routes of the provider (`/auth/email`).
+
 ## Bodies that cannot be read
 
 An operation used to run without input when its body could not be read. It now answers 400 (malformed JSON), 408, 413 or

@@ -384,7 +384,7 @@
             "type": "array"
           },
           "baseUrl": {
-            "description": "Optional canonical origin (e.g. \"https://api.example.com\") used to build emailed verification and recovery links\ninstead of trusting the request Host header",
+            "description": "Public address of the API root (e.g. \"https://api.example.com\", with the API prefix when there is one): emailed\nlinks are `<baseUrl><url>/...`. Required to send any mail: a link is never built from the request",
             "type": "string"
           },
           "deviceCookie": {
@@ -453,7 +453,7 @@
           },
           "url": {
             "default": "/auth/email",
-            "description": "Base url for emailed links",
+            "description": "Path of the routes of this provider, relative to the API root",
             "type": "string"
           },
           "verification": {

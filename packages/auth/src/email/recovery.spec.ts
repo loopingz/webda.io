@@ -135,7 +135,10 @@ class RecoveryTest extends EmailTest {
   async redirectsAreRequired() {
     const { EmailPasswordProvider, EmailPasswordParameters } = await import("./emailpassword.service.js");
     const make = (params: any) =>
-      new EmailPasswordProvider("check", new EmailPasswordParameters().load({ mailer: "DefinedMailer", ...params }));
+      new EmailPasswordProvider(
+        "check",
+        new EmailPasswordParameters().load({ mailer: "DefinedMailer", baseUrl: "https://api.test", ...params })
+      );
     const all = { failure: "/ko", recover: "/rec", verified: "/ok", register: "/reg" };
     await make({ redirects: all }).init();
     await make({ verification: "none", redirects: { failure: "/ko", recover: "/rec" } }).init();
@@ -443,13 +446,14 @@ class RecoveryTest extends EmailTest {
       "UNAUTHORIZED"
     );
 
-    // Configured baseUrl overrides request Host header in buildLink
+    // The configured baseUrl is the origin of the links
+    const baseUrl = this.email.getParameters().baseUrl;
     this.email.getParameters().baseUrl = "https://canonical.example.com";
     try {
       const link = this.email.buildLink("/recover", "tok123");
       assert.strictEqual(link, "https://canonical.example.com/auth/email/recover?token=tok123");
     } finally {
-      delete this.email.getParameters().baseUrl;
+      this.email.getParameters().baseUrl = baseUrl;
     }
 
     // Repeated wrong current-password guesses in changePassword trigger throttling

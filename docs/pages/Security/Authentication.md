@@ -90,8 +90,11 @@ pnpm add @webda/auth
         "recover": "https://app.example.com/reset-password", // GET recovery link, receives ?token=...
         "confirm": "https://app.example.com/login" // optional: verify link without the matching session (default: failure)
       },
-      // base url of emailed links, default "/auth/email"; prefer an absolute url
-      "url": "https://api.example.com/auth/email",
+      // path of the provider routes, default "/auth/email"
+      "url": "/auth/email",
+      // public address of the API root (with the API prefix if any): emailed links are <baseUrl><url>/...
+      // required as soon as a mailer is configured
+      "baseUrl": "https://api.example.com",
       "allowedEmailDomains": ["example.com"], // optional
       "trustEmailVerification": true // optional, boolean | string[]
     }
@@ -1001,10 +1004,19 @@ The provider sends through the configured `Mailer` with these templates and repl
   proven by somebody else and does not log in to this account any more. Without this template the mail is not sent (logged)
 - `EMAIL_RECOVERY`: password recovery link
 
-`url` is the full link (`<url>/verify?token=...` or `<url>/recover?token=...`), `token` the raw token, `to` the address.
-A relative `url` parameter is made absolute from the request when one is available; configure an absolute `url` so
-links are correct whatever triggered the mail.
-Emailed tokens are purpose-scoped JWTs (audience `webda-email`): register and verify 24 h, recover 1 h.
+`url` is the full link (`<baseUrl><url>/verify?token=...` or `<baseUrl><url>/recover?token=...`), `token` the raw
+token, `to` the address.
+
+The links are built from the `baseUrl` parameter only, never from the request that triggers the mail (its `Host`
+header is chosen by the caller). `baseUrl` is the public address of the API root, with the API prefix when there is
+one (`https://api.example.com`, `https://example.com/api`): an http(s) url without credentials, query or fragment.
+The provider refuses to start with a mailer and without `baseUrl`. Without a mailer (`verification: "none"`) and
+without `baseUrl`, no mail is sent: `Auth.Password.StartRecovery` answers 204 and does nothing.
+
+Emailed tokens are purpose-scoped JWTs (audience `webda-email`): register and verify 24 h, recover 1 h. A register
+token is bound to its address and stops working once the address has an owner; a verify token is bound to its address
+and user and only works in a session of that user; a recover token is bound to its user and to the password it
+replaces, so it works once.
 
 ## Known limitations
 

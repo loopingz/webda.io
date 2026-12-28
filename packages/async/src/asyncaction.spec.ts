@@ -12,7 +12,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import * as crypto from "node:crypto";
 import * as sinon from "sinon";
-import { AsyncTest } from "../test/fixture.js";
+import { AsyncTest, jobHeaders } from "../test/fixture.js";
 import { AsyncAction, AsyncOperationAction, AsyncWebdaAction, getActionOperationContext } from "./asyncaction.model.js";
 
 @suite
@@ -30,7 +30,17 @@ class AsyncActionTest extends AsyncTest {
     context.getHttpContext()!.headers["x-job-hash"] = "hash";
     context.getHttpContext()!.headers["x-job-time"] = "time";
     await assert.rejects(() => action.checkAct(context, "get_binary"), /Invalid Job HMAC/);
+    // The signature of the previous protocol covered the time only
     context.getHttpContext()!.headers["x-job-hash"] = crypto.createHmac("sha256", "test").update("time").digest("hex");
+    await assert.rejects(() => action.checkAct(context, "get_binary"), /Invalid Job HMAC/);
+    const headers = jobHeaders(action, (await context.getHttpContext()!.getRawBody()) ?? "", "get_binary");
+    context.getHttpContext()!.headers["x-job-hash"] = headers["X-Job-Hash"];
+    context.getHttpContext()!.headers["x-job-time"] = headers["X-Job-Time"];
+    // A signature is the one of a purpose
+    await assert.rejects(() => action.checkAct(context, "status"), /Invalid Job HMAC/);
+    await assert.rejects(() => action.checkAct(context, "attach_binary"), /Invalid Job HMAC/);
+    await action.checkAct(context, "get_binary");
+    // Asked again for the same request, it is not verified twice
     await action.checkAct(context, "get_binary");
     const verify = sinon.stub(action, "verifyJobRequest").rejects("non-error");
     verify.callsFake(async () => {
@@ -108,36 +118,150 @@ class AsyncActionTest extends AsyncTest {
     }
   }
 
+  /**
+   * A status report as a job runner sends it
+   *
+   * @param headers - the headers of the request
+   * @param body - the report
+   * @returns the context of the request
+   */
+  async report(headers: Record<string, string>, body?: any) {
+    const context = await this.newWebContext(new HttpContext("test.webda.io", "POST", "/", "https", 443, headers));
+    context.getHttpContext().setBody(body);
+    return context;
+  }
+
   @test
   async statusAction() {
     const action = await AsyncAction.create(<any>{ uuid: "status", __secretKey: "secret", status: "RUNNING" });
-    const time = Date.now().toString();
-    const context = await this.newWebContext(
-      new HttpContext("test.webda.io", "POST", "/", "https", 443, {
-        "X-Job-Time": time,
-        "X-Job-Hash": crypto.createHmac("sha256", "secret").update(time).digest("hex")
-      })
-    );
-    context.getHttpContext().setBody({ status: "SUCCESS", results: { ok: true } });
+    const report = { status: "SUCCESS", results: { ok: true } };
+    const headers = jobHeaders(action, report);
+    const context = await this.report(headers, report);
     await action.statusAction(context);
     const res = JSON.parse(<string>context.getResponseBody());
     assert.strictEqual(res.status, "SUCCESS");
     assert.strictEqual(res.logs, undefined);
+    assert.strictEqual(res.__secretKey, undefined);
+    assert.strictEqual(res.__lastJobTime, undefined);
     assert.deepStrictEqual((await AsyncAction.ref(action.uuid).get()).results, { ok: true });
 
-    // Stale numeric timestamp is rejected
-    const staleTime = (Date.now() - 600_000).toString();
-    const staleCtx = await this.newWebContext(
-      new HttpContext("test.webda.io", "POST", "/", "https", 443, {
-        "X-Job-Time": staleTime,
-        "X-Job-Hash": crypto.createHmac("sha256", "secret").update(staleTime).digest("hex")
-      })
-    );
-    await assert.rejects(() => action.checkAct(staleCtx, "status"), /Invalid Job HMAC/);
+    // A time out of the window is refused, in the past and in the future
+    for (const offset of [-600_000, 600_000]) {
+      const time = (Date.now() + offset).toString();
+      const stale = await this.report(jobHeaders(action, report, "status", time), report);
+      await assert.rejects(() => action.checkAct(stale, "status"), /Invalid Job HMAC/);
+    }
+    // A report is an object
+    for (const body of ["text", [1], null]) {
+      const invalid = await this.report(jobHeaders(action, JSON.stringify(body)), JSON.stringify(body));
+      await assert.rejects(() => action.statusAction(invalid), WebdaError.BadRequest);
+    }
 
     // Missing secret key is rejected
     action.__secretKey = "";
-    await assert.rejects(() => action.checkAct(context, "status"), /Invalid Job HMAC/);
+    await assert.rejects(async () => action.checkAct(await this.report(headers, report), "status"), /Invalid Job HMAC/);
+  }
+
+  @test
+  async signatureIsValidForOneRequest() {
+    const stored = async () => (await AsyncAction.ref("replay").get()) as AsyncAction;
+    await AsyncAction.create(<any>{ uuid: "replay", __secretKey: "secret", status: "STARTING" });
+    const report = { status: "RUNNING" };
+    const headers = jobHeaders(await stored(), report);
+    await (await stored()).statusAction(await this.report(headers, report));
+    assert.strictEqual((await stored()).status, "RUNNING");
+
+    // The same headers again: with the same report, with another one, with none
+    for (const body of [report, { status: "SUCCESS", results: { forged: true }, logs: ["forged"] }, undefined]) {
+      const action = await stored();
+      await assert.rejects(async () => action.statusAction(await this.report(headers, body)), /Invalid Job HMAC/);
+    }
+    // Headers that were never used do not sign another report, another job or another purpose
+    const fresh = jobHeaders(await stored(), report);
+    await assert.rejects(
+      async () => (await stored()).statusAction(await this.report(fresh, { status: "SUCCESS" })),
+      /Invalid Job HMAC/
+    );
+    const other = await AsyncAction.create(<any>{ uuid: "other", __secretKey: "secret", status: "STARTING" });
+    await assert.rejects(async () => other.statusAction(await this.report(fresh, report)), /Invalid Job HMAC/);
+    await assert.rejects(
+      async () => (await stored()).checkAct(await this.report(fresh, report), "attach_binary"),
+      /Invalid Job HMAC/
+    );
+    // A time that is not a timestamp in milliseconds, or an earlier one than the last accepted
+    for (const time of [
+      "1",
+      "time",
+      "1e12",
+      `${Date.now()}0`,
+      `${Date.now()}`.substring(0, 10),
+      headers["X-Job-Time"]
+    ]) {
+      const action = await stored();
+      await assert.rejects(
+        async () => action.statusAction(await this.report(jobHeaders(action, report, "status", time), report)),
+        /Invalid Job HMAC/,
+        time
+      );
+    }
+    const earlier = (Number(headers["X-Job-Time"]) - 1).toString();
+    await assert.rejects(
+      async () =>
+        (await stored()).statusAction(await this.report(jobHeaders(await stored(), report, "status", earlier), report)),
+      /Invalid Job HMAC/
+    );
+    const state = await stored();
+    assert.strictEqual(state.status, "RUNNING");
+    assert.strictEqual(state.results, undefined);
+    assert.strictEqual(state.logs, undefined);
+
+    // Two requests with the same valid signature reaching two replicas: one is accepted
+    const [first, second] = [await stored(), await stored()];
+    const results = await Promise.allSettled([
+      (async () => first.checkAct(await this.report(fresh, report), "status"))(),
+      (async () => second.checkAct(await this.report(fresh, report), "status"))()
+    ]);
+    assert.deepStrictEqual(results.map(r => r.status).sort(), ["fulfilled", "rejected"]);
+    // An action that was not prepared for a job has no signature
+    const action = await stored();
+    (action as any).__lastJobTime = undefined;
+    await assert.rejects(
+      async () => action.checkAct(await this.report(jobHeaders(action, report), report), "status"),
+      /Invalid Job HMAC/
+    );
+  }
+
+  @test
+  async jobDefinition() {
+    const session = new Session();
+    session.login("launcher", "ident");
+    const context = new SimpleOperationContext();
+    context.setSession(session);
+    context.setInput(Buffer.from(JSON.stringify({ card: "4111" })));
+    const action = new AsyncOperationAction("Billing.Charge", context as any);
+    Object.assign(action, { uuid: "definition", __secretKey: "secret", status: "STARTING", logs: ["line"] });
+    await action.save();
+    const send = async (report: any) => {
+      const stored = (await AsyncOperationAction.ref("definition").get()) as AsyncOperationAction;
+      const ctx = await this.report(jobHeaders(stored, report), report);
+      await stored.statusAction(ctx);
+      return <string>ctx.getResponseBody();
+    };
+    // The report that starts the job receives what it runs with, never the secret
+    const started = await send({ status: "RUNNING" });
+    assert.strictEqual(JSON.parse(started).operationId, "Billing.Charge");
+    assert.strictEqual(JSON.parse(started).context.session.userId, "launcher");
+    assert.ok(!started.includes("secret"), started);
+    // The following ones do not receive the launcher session and input again
+    for (const report of [{ logs: ["progress"] }, { status: "SUCCESS", results: { done: true } }]) {
+      const answer = await send(report);
+      assert.strictEqual(JSON.parse(answer).operationId, "Billing.Charge");
+      assert.strictEqual(JSON.parse(answer).context, undefined);
+      assert.ok(!answer.includes("launcher") && !answer.includes("secret") && !answer.includes("4111"), answer);
+    }
+    // An action without context has none to give
+    assert.strictEqual(new AsyncWebdaAction("service", "method").getJobDefinition(true).context, undefined);
+    assert.strictEqual(new AsyncWebdaAction("service", "method").getJobDefinition(true).serviceName, "service");
   }
 
   @test

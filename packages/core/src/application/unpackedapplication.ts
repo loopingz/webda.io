@@ -1,5 +1,6 @@
 import { WorkerOutput } from "@webda/workout";
 import { deepmerge } from "deepmerge-ts";
+import { mergeConfigurations } from "./configurationmerge.js";
 import * as fs from "fs";
 import { Application, resolveModuleFile } from "./application.js";
 import {
@@ -211,7 +212,7 @@ export class UnpackedApplication extends Application {
       if (includeConfiguration.imports?.length) {
         this.log("WARN", `Imported configuration '${importFile}' has nested imports that will be skipped`);
       }
-      configuration = deepmerge(includeConfiguration, configuration);
+      configuration = mergeConfigurations(includeConfiguration, configuration);
     }
     configuration.$import = effectiveImports;
     // Ensure default values

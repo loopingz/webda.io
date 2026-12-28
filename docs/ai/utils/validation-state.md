@@ -51,12 +51,12 @@ console.log(validator.validate("invalid"));          // false
 
 #### Auto-Added Anchors
 
-Patterns automatically get `^` and `$` anchors if not present:
+A pattern, and each of its alternatives (`a|b`), must match the entire string:
 
 ```typescript
 const validator = new RegExpValidator("\\d+");
 
-// Internally becomes: /^\d+$/
+// Internally becomes: /^(?:\d+)$/
 console.log(validator.validate("123"));    // true
 console.log(validator.validate("abc123")); // false (must match entire string)
 ```

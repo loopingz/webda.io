@@ -96,7 +96,7 @@ webda -d functions azure template --output dist/functions-arm.json
 webda -d functions deploy
 ```
 
-The archive contains the packaged application and production dependencies, a `host.json`, and a Node v4 bootstrap registering Webda's catch-all HTTP handler. Existing `local.settings.json` files are excluded. Webda cron annotations become NCRONTAB timer triggers. Additional Service Bus queue, Blob and timer bindings can be declared in `triggers`; their events are dispatched to DI services implementing `AzureEventsHandler`. Exceptions propagate to the host's retry policy when an event cannot be handled.
+The archive contains the packaged application and production dependencies, a `host.json`, and a Node v4 bootstrap registering Webda's catch-all HTTP handler. Existing `local.settings.json` files are excluded, and the files that hold keys (see [Files left out of a package](./Deployments.md#files-left-out-of-a-package)). Webda cron annotations become NCRONTAB timer triggers. Additional Service Bus queue, Blob and timer bindings can be declared in `triggers`; their events are dispatched to DI services implementing `AzureEventsHandler`. Exceptions propagate to the host's retry policy when an event cannot be handled.
 
 The HTTP adapter preserves headers, status, cookies and binary bytes. It boots the packaged application once per worker and runs concurrent invocations in Webda's request contexts. It also installs `AzureFunctionServer` in the packaged configuration when absent. `AzureFunctionsPackager` can be used as a packaging-only deployment unit.
 

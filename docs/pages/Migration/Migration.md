@@ -1306,6 +1306,50 @@ the command. Run your scripts once, and check the ones that pass a file as posit
 `-d <name>` selects the deployment before and after the command: `webda serve -d production` applies it, where the first
 versions of Webda 4 ignored it.
 
+## Key files are not packaged
+
+`webda package` and the container, Lambda and Azure packages no longer contain the usual key files: `keys.json`, `.env*`,
+`.npmrc`, `.netrc`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `id_rsa`, the `*.pem` that hold a private key, the JSON key of a Google
+service account… An application that reads one of them from its package must get it from the platform at
+runtime, or name it in the `files` of its `package.json` or in the `keyFiles` package option. A link that leaves the
+application stops the packaging, and a file that only its owner can read is not made readable by everybody. See
+[Files left out of a package](../Deployments/Deployments.md#files-left-out-of-a-package).
+
+If a package made before contains such a file, replace the keys: whoever could read the package has them.
+
+## YAML configuration files
+
+The aliases (`*name`) and the merge keys (`<<`) of a YAML file were ignored without a message: a service with
+`operations: *ops` ran with the default value, every operation. They are now resolved, so **a parameter that had no effect
+applies after the upgrade**. Look for `*` and `<<` in your YAML files.
+
+`webda config encrypt` encrypts a secret that comes from an alias or a merge key where it is written, and `--check` reports
+it. A secret whose text is also the name of a key cannot be encrypted: the command fails and names it. Both now refuse a
+secret written as a number: put it between quotes.
+
+A file that cannot be read entirely now stops the application, where it was read in part: a syntax error, a key written
+twice, an alias without anchor, or a text with braces that is not quoted (`name: {{ value }}`).
+
+A YAML file is now merged like a JSON one: a deployment, a `$import` or a source of the configuration service that set one
+parameter of a service in YAML replaced the whole service, and the whole `parameters`, so that `operations: ["Post.Get"]` of
+`webda.config` became every operation without a message. The objects are now merged, and the lists of a deployment still replace
+the ones of `webda.config`. **The values of the base that a YAML file removed this way apply again**: write in the deployment
+the ones you want to change. Look at the result with `webda -d <name> package --config-only -o <file>`.
+
+`toJSON()` on a list or map of a YAML file loaded with `FileUtils.load` returns its value, without the name of its key.
+
+## Strings of the JSON files with comments
+
+In a `.jsonc` file with a comment, `\n`, `\t` and `\u0041` were read as the letters `n`, `t` and `u0041`. They are now read as in
+JSON. A string that JSON does not accept, with a line break or `\d`, is refused: write `\n` or `\\d`.
+
+## Patterns with alternatives
+
+`RegExpValidator`, `RegExpStringValidator` and `OriginFilter` compare a pattern with the whole value. In a pattern such as
+`https://a\.com|https://b\.com`, this was not true for each alternative: `https://a.com.example.org` was accepted. If you
+relied on it, write the longer pattern: `https://a\.com.*|https://b\.com`. The login redirects (`authorized_uris`) and
+the CORS filter of `website` do not use these patterns.
+
 ## Binary hashes name the stored content
 
 The hash of a binary is checked wherever a path or an object key is built from it: `CloudBinary._getKey`,

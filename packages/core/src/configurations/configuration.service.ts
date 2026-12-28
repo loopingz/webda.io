@@ -2,10 +2,10 @@ import * as WebdaError from "../errors/errors.js";
 import { Service } from "../services/service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { useCore, useDynamicService } from "../core/hooks.js";
-import { deepmerge } from "deepmerge-ts";
 import type { Core } from "../core/core.js";
 import { Duration } from "@webda/utils";
 import { CryptoService } from "../services/cryptoservice.service.js";
+import { mergeConfigurations } from "../application/configurationmerge.js";
 import { useApplication } from "../application/hooks.js";
 import type { LoadedModule } from "../application/iconfiguration.js";
 import { Command } from "../services/command.js";
@@ -236,7 +236,7 @@ class ConfigurationService<
   protected async loadConfiguration(): Promise<{ [key: string]: any }> {
     let finalConfig: any = this.parameters.default || { services: {}, parameters: {} };
     for (const source of this.sources) {
-      finalConfig = deepmerge(finalConfig, await source.service.getConfiguration(source.id));
+      finalConfig = mergeConfigurations(finalConfig, await source.service.getConfiguration(source.id));
     }
     // Prevent reconfiguring ourself
     if (finalConfig.services[this.getName()]) {
@@ -289,7 +289,7 @@ class ConfigurationService<
    */
   protected decryptConfiguration(configuration: any, core: Core): Promise<any> {
     return CryptoService.decryptConfiguration(configuration, [], {
-      settings: deepmerge(
+      settings: mergeConfigurations(
         core.applicationConfiguration?.parameters?.configurationEncryption ?? {},
         configuration?.parameters?.configurationEncryption ?? {}
       ),
@@ -314,7 +314,7 @@ class ConfigurationService<
           core.updateConfiguration(await this.decryptConfiguration(configuration, core));
         }
       }
-      configuration = deepmerge(configuration || {}, await service.getConfiguration(id));
+      configuration = mergeConfigurations(configuration || {}, await service.getConfiguration(id));
     }
     // Store the configuration
     this.serializedConfiguration = JSON.stringify(configuration);

@@ -319,7 +319,39 @@ later, half-way through. Change the limit with `parameters.maxInputDepth`:
 }
 ```
 
-The messages of a streamed input are not sanitized, so the limit does not apply to them, nor to a value read with the
+A Markdown text (`@sanitize markdown`) that would take too much to parse is refused with a `400` that names its attribute
+(`notes: Markdown nests more than 100 block quotes and lists on a line`), before it is parsed. The answer only depends on
+what the request holds:
+
+- a text has 262,144 characters at most;
+- a line can be in 100 block quotes and list items;
+- the work and the memory the texts take are estimated from their lists, their headings, their number of paragraphs and the
+  delimiters of each paragraph (`[`, `<`, `` ` ``, `*`...). Ordinary documents of this length are accepted: a changelog
+  with 5,000 links, a list of 5,000 items. A single table with more than about 1,000 rows full of links and code is
+  refused, and so is a text with thousands of nested lists or empty lines;
+- the texts of a request share the work, whatever the number of its operations (GraphQL mutations, `Sync.Push`). A text that is
+  refused takes nothing from the others. A text with raw HTML or an unsafe link counts twice or more, as it is parsed again
+  once it is corrected.
+
+The process answers nothing else while it parses. With these limits, the slowest requests we found take 0.75 second, the
+parser keeps up to 125 MB, and the process grows by up to 280 MB with what is not collected yet (measured on a recent
+laptop). As a last resort, it is stopped after 2 seconds: on a slower server, this can decide before the estimate.
+
+An application that stores long documents raises all these limits, but the 100 levels, with one parameter:
+
+```json
+{
+  "parameters": {
+    "maxMarkdownLength": 1048576
+  }
+}
+```
+
+The time and the memory a request can take grow in proportion: with 1,048,576 characters, 3 seconds and 500 MB kept, and the
+parser is stopped after 8 seconds. A lower value only shortens the texts: the limits of the request stay the same. Any client that can write such an attribute can use them: check the heap of the process
+(`--max-old-space-size`), and how many of these requests a client can send.
+
+The messages of a streamed input are not sanitized, so these limits do not apply to them, nor to a value read with the
 `raw` option of `getInput()`.
 
 An input that does not match its schema is a `400` whose `details.errors` lists the first 100 validation errors; the

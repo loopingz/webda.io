@@ -1,8 +1,9 @@
 import type sanitize from "sanitize-html";
 import { resolveInputSchema } from "../rest/binding.js";
 import { BadRequest, NotImplemented } from "../errors/errors.js";
-import { useParameters } from "../application/hooks.js";
 import { useModelMetadata } from "../core/hooks.js";
+import { useContext } from "./execution.js";
+import { getInputLimit, getMarkdownBudget, type MarkdownBudget, MarkdownTooComplex } from "./markdownbudget.js";
 
 /**
  * sanitize-html, imported with the first input to sanitize: it loads an HTML and CSS parsing stack
@@ -54,20 +55,6 @@ export class InputTooDeep extends BadRequest {
   constructor(maxDepth: number) {
     super(`Input nests more than ${maxDepth} levels`);
   }
-}
-
-/**
- * The levels of nesting a client input can have: `parameters.maxInputDepth` of the application
- * @returns the configured limit, the default one without application or when it is not a positive number
- */
-function getMaxInputDepth(): number {
-  let configured: unknown;
-  try {
-    configured = useParameters()?.maxInputDepth;
-  } catch {
-    // Outside an application
-  }
-  return typeof configured === "number" && configured > 0 ? configured : DEFAULT_MAX_INPUT_DEPTH;
 }
 
 /**
@@ -166,6 +153,12 @@ const SAFE_MARKDOWN_SCHEME = /^(https?|mailto|tel)$/i;
 const MAX_MARKDOWN_PASSES = 3;
 
 /**
+ * Emphasis is not parsed: it changes neither the raw HTML nor the destinations of a text, and pairing its delimiters is
+ * quadratic
+ */
+const MARKDOWN_OPTIONS = { extensions: [{ disable: { null: ["attention"] } }] };
+
+/**
  * A sanitization mode and the path it applies to
  */
 type ModePattern = {
@@ -200,11 +193,13 @@ function hasUnsafeScheme(destination: string): boolean {
 /**
  * The edits that neutralize the active content of a Markdown source: raw HTML and unsafe destinations
  * @param value - the Markdown source, without byte order mark
+ * @param budget - what is left to parse it
  * @returns the replacements, as `[start, end, text]`
+ * @throws MarkdownTooComplex when it takes too much to parse
  */
-function markdownEdits(value: string): [number, number, string][] {
+function markdownEdits(value: string, budget: MarkdownBudget): [number, number, string][] {
   const edits: [number, number, string][] = [];
-  for (const [kind, token] of markdown.events(value)) {
+  for (const [kind, token] of budget.parse(value, markdown.events)) {
     if (kind !== "enter") {
       continue;
     }
@@ -229,15 +224,20 @@ function markdownEdits(value: string): [number, number, string][] {
 /**
  * Sanitize a Markdown source, micromark and sanitize-html being loaded
  * @param value - the Markdown source
+ * @param budget - what is left to parse it
  * @returns the source, without raw HTML nor unsafe destination
+ * @throws MarkdownTooComplex when it takes too much to parse
  */
-function sanitizeMarkdownText(value: string): string {
+function sanitizeMarkdownText(value: string, budget: MarkdownBudget): string {
   // micromark drops a leading byte order mark, and counts its offsets without it
   const bom = value.charCodeAt(0) === 0xfeff ? value[0] : "";
   let text = value.slice(bom.length);
+  if (text === "") {
+    return value;
+  }
   // One parse more than the passes: the text is only returned once a parse finds nothing left to neutralize
   for (let pass = 0; pass <= MAX_MARKDOWN_PASSES; pass++) {
-    const edits = markdownEdits(text);
+    const edits = markdownEdits(text, budget);
     if (edits.length === 0) {
       return bom + text;
     }
@@ -275,7 +275,7 @@ async function loadMarkdown(): Promise<void> {
        */
       events: function events(value: string) {
         return postprocess(
-          parse()
+          parse(MARKDOWN_OPTIONS)
             .document()
             .write(preprocess()(value, undefined, true))
         ) as any;
@@ -305,11 +305,12 @@ async function loadMarkdown(): Promise<void> {
  * @param value - the Markdown source
  * @returns the sanitized source
  * @throws SanitizerUnavailable when micromark or micromark-util-decode-string is not installed
+ * @throws MarkdownTooComplex when it takes too much to parse
  */
 export async function sanitizeMarkdown(value: string): Promise<string> {
   sanitizeHtml ??= (await import("sanitize-html")).default;
   await loadMarkdown();
-  return sanitizeMarkdownText(value);
+  return sanitizeMarkdownText(value, getMarkdownBudget(useContext()));
 }
 
 /**
@@ -413,6 +414,10 @@ type SanitizeState = {
    * A Markdown text was met while micromark was not loaded: the pass is to be run again once it is
    */
   markdownNeeded: boolean;
+  /**
+   * What is left to parse the Markdown texts
+   */
+  budget: MarkdownBudget;
 };
 
 /**
@@ -441,7 +446,7 @@ function sanitizeText(
         state.markdownNeeded = true;
         return value;
       }
-      return sanitizeMarkdownText(value);
+      return sanitizeMarkdownText(value, state.budget);
     default:
       return sanitizeHtml(value, options);
   }
@@ -525,6 +530,7 @@ function closeFrame(frame: SanitizeFrame): any {
  * @param state - what the pass could not do
  * @returns the sanitized value
  * @throws InputTooDeep when the value nests more levels
+ * @throws MarkdownTooComplex when a Markdown text takes too much to parse, naming its path
  */
 function sanitizeValue(
   value: any,
@@ -577,7 +583,15 @@ function sanitizeValue(
     if (frame.path.raw.includes(String(key))) {
       frame.next++;
     } else if (typeof child === "string") {
-      replace(frame, sanitizeText(child, getMode(path), options, state));
+      let text: string;
+      try {
+        text = sanitizeText(child, getMode(path), options, state);
+      } catch (err) {
+        if (!(err instanceof MarkdownTooComplex)) throw err;
+        const keys = frames.map(({ items, entries, next }) => (items ? next : entries[next][0]));
+        throw new MarkdownTooComplex(err.reason, keys.join("."));
+      }
+      replace(frame, text);
     } else {
       const opened = openFrame(child, path);
       if (!opened) {
@@ -596,15 +610,21 @@ function sanitizeValue(
  * keys.
  * @param value - the parsed JSON value
  * @param options - the sanitize-html options, and the paths sanitized another way
+ * @param context - the context of the request, whose Markdown texts share a budget (default the current one)
  * @returns the sanitized value
  * @throws SanitizerUnavailable when a text is Markdown and micromark is not installed
  * @throws InputTooDeep when the value nests more arrays and objects than `parameters.maxInputDepth`
+ * @throws MarkdownTooComplex when a Markdown text takes too much to parse, naming its path
  */
-export async function sanitizeInputWith<T = any>(value: T, options: SanitizeInputOptions): Promise<T> {
+export async function sanitizeInputWith<T = any>(
+  value: T,
+  options: SanitizeInputOptions,
+  context: object = useContext()
+): Promise<T> {
   const patterns = compileModes(options.modes);
   sanitizeHtml ??= (await import("sanitize-html")).default;
-  const state: SanitizeState = { markdownNeeded: false };
-  const maxDepth = getMaxInputDepth();
+  const state: SanitizeState = { markdownNeeded: false, budget: getMarkdownBudget(context) };
+  const maxDepth = getInputLimit("maxInputDepth", DEFAULT_MAX_INPUT_DEPTH);
   const result = sanitizeValue(value, options, patterns, maxDepth, state);
   if (!state.markdownNeeded) {
     return result as T;
@@ -645,11 +665,20 @@ export function getSanitizeMode(modes: SanitizeModes, path: string[]): string | 
  * For a value that is compared with stored texts rather than stored itself: the literal of a query.
  * @param value - the text
  * @param mode - its mode, undefined for the default
+ * @param attribute - the path of the text, named when it is refused
+ * @param context - the context of the request, whose Markdown texts share a budget (default the current one)
  * @returns the sanitized text
  * @throws SanitizerUnavailable when the mode is `markdown` and micromark is not installed
+ * @throws MarkdownTooComplex when the mode is `markdown` and the text takes too much to parse
  */
-export async function sanitizeString(value: string, mode?: string): Promise<string> {
-  return (await sanitizeInput({ value }, mode ? { modes: { value: mode } } : {})).value;
+export async function sanitizeString(
+  value: string,
+  mode?: string,
+  attribute?: string,
+  context?: object
+): Promise<string> {
+  const options = mode ? { modes: { value: mode } } : {};
+  return (await MarkdownTooComplex.at(attribute, () => sanitizeInput({ value }, options, context))).value;
 }
 
 /**
@@ -674,11 +703,17 @@ export function getModelSanitizeModes(model: any): SanitizeModes {
  * keys.
  * @param value - the parsed JSON value
  * @param options - sanitize-html options replacing the defaults, and the paths sanitized another way
+ * @param context - the context of the request, whose Markdown texts share a budget (default the current one)
  * @returns the sanitized value
  * @throws InputTooDeep when the value nests more arrays and objects than `parameters.maxInputDepth`
+ * @throws MarkdownTooComplex when a Markdown text takes too much to parse, naming its path
  */
-export async function sanitizeInput<T = any>(value: T, options: SanitizeInputOptions = {}): Promise<T> {
-  return sanitizeInputWith(value, { ...DEFAULT_SANITIZE_OPTIONS, ...options });
+export async function sanitizeInput<T = any>(
+  value: T,
+  options: SanitizeInputOptions = {},
+  context?: object
+): Promise<T> {
+  return sanitizeInputWith(value, { ...DEFAULT_SANITIZE_OPTIONS, ...options }, context);
 }
 
 /**

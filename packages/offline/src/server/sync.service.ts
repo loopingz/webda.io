@@ -874,6 +874,8 @@ export class SyncService extends Service<SyncServiceParameters> {
     } catch (err) {
       if (WebdaError.isNotFound(err)) return this.rejected(mutationId, "NOT_FOUND", "Object not found");
       if (err instanceof WebdaError.Forbidden) return this.rejected(mutationId, "FORBIDDEN", err.message);
+      // The client can correct it: a text that takes too much to parse, an input that nests too much...
+      if (err instanceof WebdaError.BadRequest) return this.rejected(mutationId, "VALIDATION", err.message);
       this.log("ERROR", "Sync.Push mutation failed", err);
       return this.rejected(mutationId, "INTERNAL", "Internal error");
     }

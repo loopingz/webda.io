@@ -1,7 +1,7 @@
 import { Action, CoreModel, type IOperationContext, type MfaState } from "@webda/core";
 import { useWorkflowControls } from "../hooks.js";
-import type { FlowDefinitionData, FlowError, Journal } from "../graph.js";
-import { operationsOf, statementIdOf } from "../interpreter.js";
+import { sameError, type FlowDefinitionData, type FlowError, type Journal, type TaskOptions } from "../graph.js";
+import { statementIdOf, statementsOf } from "../interpreter.js";
 
 /**
  * Status of a workflow instance
@@ -36,6 +36,10 @@ export interface WorkflowLauncher {
    * MFA verification timestamp of the launcher session
    */
   mfaAt?: number;
+  /**
+   * Principal of the application that launched it, when no user did: the steps run without identity
+   */
+  application?: string;
   /**
    * Launched by the system
    */
@@ -85,14 +89,51 @@ export interface WorkflowPublicError {
 /**
  * Public form of an error
  * @param error - the error
- * @returns its code and operation, and its message unless a step run as the system raised it
+ * @param system - whether a step run as the system raised it
+ * @returns its code and operation, and its message unless the system raised it
  */
-export function publicError(error?: FlowError): { error?: WorkflowPublicError; errorMessage?: string } {
+export function publicError(
+  error: FlowError | undefined,
+  system: boolean
+): { error?: WorkflowPublicError; errorMessage?: string } {
   if (!error) return {};
   return {
     error: { code: error.code, operation: error.operation },
-    ...(error.system ? {} : { errorMessage: error.message })
+    ...(system ? {} : { errorMessage: error.message })
   };
+}
+
+/**
+ * Whether the error of a step may come from the system
+ *
+ * The errors stored before they were marked are told by the step: run as the system, or a child flow whose own step
+ * failed, that nothing tells the identity of.
+ * @param error - the error
+ * @param operation - the operation of the step
+ * @param options - the options of the step, with the defaults of the flow
+ * @returns true when it does, or when nothing tells
+ */
+export function isSystemStepError(error: FlowError, operation: string, options?: TaskOptions): boolean {
+  return error.system ?? (!!options?.useSystem || error.operation !== operation);
+}
+
+/**
+ * Whether the error of an instance may come from the system
+ * @param instance - the instance
+ * @returns true when the step that raised it ran as the system, or when nothing tells
+ */
+export function isSystemError(
+  instance: Pick<WorkflowInstance, "definition" | "journal"> & { error?: FlowError }
+): boolean {
+  const { error, definition, journal } = instance;
+  if (!error) return false;
+  if (error.system !== undefined) return error.system;
+  const statements = statementsOf(definition);
+  return Object.entries(journal).some(([key, entry]) => {
+    if (!("error" in entry) || !sameError(entry.error, error)) return false;
+    const stmt = statements.get(statementIdOf(key));
+    return isSystemStepError(entry.error, stmt?.operation, { ...definition.options, ...stmt?.options });
+  });
 }
 
 /**
@@ -167,6 +208,18 @@ export interface WorkflowInstanceDTO {
    */
   parent?: { instance: string; key: string };
   /**
+   * First instance of the tree of a child flow
+   */
+  root?: string;
+  /**
+   * Number of flows between the first instance and this one
+   */
+  depth?: number;
+  /**
+   * Number of child flows of the whole tree, on its first instance
+   */
+  descendants?: number;
+  /**
    * Creation time (ms)
    */
   createdAt: number;
@@ -230,6 +283,18 @@ export default class WorkflowInstance extends CoreModel {
    */
   parent?: { instance: string; key: string };
   /**
+   * First instance of the tree of a child flow, awaited or started
+   */
+  root?: string;
+  /**
+   * Number of flows between the first instance and this one
+   */
+  depth?: number;
+  /**
+   * Number of child flows of the whole tree, on its first instance
+   */
+  descendants?: number;
+  /**
    * Creation time (ms)
    */
   createdAt: number;
@@ -257,15 +322,15 @@ export default class WorkflowInstance extends CoreModel {
   toDTO(): any;
   toDTO(): any {
     const { definition, input, journal, error, ...dto } = super.toDTO() as any;
-    const operations = operationsOf(this.definition ?? { body: [] });
+    const statements = statementsOf(this.definition ?? { body: [] });
     return {
       ...dto,
-      ...publicError(error),
+      ...publicError(error, isSystemError(this)),
       steps: Object.entries(this.journal ?? {})
         .sort(([, a], [, b]) => (a.seq ?? a.at ?? 0) - (b.seq ?? b.at ?? 0))
         .map(([key, entry]) => ({
           key,
-          operation: operations.get(statementIdOf(key)),
+          operation: statements.get(statementIdOf(key))?.operation,
           status: "error" in entry ? "ERROR" : "SUCCESS",
           at: entry.at
         }))

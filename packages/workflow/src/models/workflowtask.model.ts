@@ -1,6 +1,6 @@
 import { CoreModel, type IOperationContext } from "@webda/core";
 import type { FlowError, TaskOptions } from "../graph.js";
-import { canReadWorkflow, publicError, type WorkflowPublicError } from "./workflowinstance.model.js";
+import { canReadWorkflow, isSystemStepError, publicError, type WorkflowPublicError } from "./workflowinstance.model.js";
 
 /**
  * Status of a task attempt
@@ -189,7 +189,7 @@ export default class WorkflowTask extends CoreModel {
   toDTO(): any;
   toDTO(): any {
     const { input, output, options, error, owner, leaseUntil, signaled, ...dto } = super.toDTO() as any;
-    return { ...dto, ...publicError(error) };
+    return { ...dto, ...publicError(error, !!error && isSystemStepError(error, this.operation, options)) };
   }
 }
 

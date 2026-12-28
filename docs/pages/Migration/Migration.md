@@ -297,21 +297,43 @@ a method of the class, `constructor` or `__proto__` is ignored.
 The rights of `@webda/workflow` are narrower than in the first release candidates of Webda 4. See
 [Rights](../Modules/workflow/README.md#rights) and [Limits](../Modules/workflow/README.md#limits).
 
-- **A flow needs a signed-in user.** Add `@Public()` to its method, or `public: true` to its definition, to let anybody
+The instances already running follow these rules too: a wait that has `allow` stops accepting its launcher, and an
+anonymous instance cannot start a child flow that is not public.
+
+- **A signal names who it is for.** The wait of an instance launched by a user or an application only takes a signal that
+  names its launcher or the instance, whoever sends it, except the launcher itself. Change every webhook, service and
+  approver that signals the flow of a user:
+
+  ```ts
+  // Before
+  await workflowService.signal("payment.done", order.uuid, receipt);
+  // After: the user who launched the flow, or the uuid of the instance as fourth argument
+  await workflowService.signal("payment.done", order.uuid, receipt, undefined, order.owner);
+  ```
+
+  ```http
+  POST /workflows/signal
+  { "event": "payment.done", "key": "order-42", "payload": {}, "launcher": "alice" }
+  ```
+
+  Without a name, the signal is not delivered: the system gets `{ "delivered": 0, "needsName": true }`, and the log has a
+  warning with the event and the key. The signals of the launcher, and those to the instances launched by the system, do
+  not change.
+
+- **A flow needs a signed-in user or application.** Add `@Public()` to its method, or `public: true` to its definition, to let anybody
   launch it.
 - **The launcher is no longer accepted by a wait that has `allow`.** Add it to the list if it may send the signal.
-- **`Workflow.Signal` answers `409`** when several launchers wait for the same key: name the `launcher` or the `instance`.
-  A signal that the current waits refuse is now kept until `signalTtl`.
+- **A signal that the current waits refuse is kept** until `signalTtl`.
 - **`migrate(version)` with another version than the current one is for the system**: call it within `runAsSystem`. The
   versions of a deleted stored workflow are forgotten.
 - **The clients no longer receive** the `definition`, `input` and `journal` of a `WorkflowInstance`, nor the `input`,
   `output`, `options`, `owner` and `leaseUntil` of a `WorkflowTask`, and cannot filter on them. Read `steps` instead of
-  the journal, and `errorMessage` instead of `error.message`. The server code reads the objects as before.
+  the journal, and `errorMessage` instead of `error.message` (GraphQL has neither). The server code reads the objects as before.
 - **Reading a stored `Workflow` needs the `storedWorkflowRole`**, as writing it does.
 - **Save again the stored workflows with crons**: those saved before keep all the rights of their last saver, and log a
   warning at each launch. `WorkflowService.storedRunAs()` returns the identity, not the user id.
-- **The output counts in `maxContextSize`**, with the input and the journal, and an instance has at most `maxSteps`
-  steps. Raise the parameters for the flows that need more.
+- **The output counts in `maxContextSize`**, with the input and the journal, an instance has at most `maxSteps`
+  steps, and a launch at most `maxDepth` levels and `maxDescendants` child flows. Raise the parameters for the flows that need more.
 
 ## Input is validated against the model schema
 

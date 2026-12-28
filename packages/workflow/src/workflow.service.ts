@@ -26,6 +26,7 @@ import { createHash, randomUUID } from "node:crypto";
 import {
   BUILTINS,
   flowVersion,
+  sameError,
   type FlowDefinition,
   type FlowDefinitionData,
   type FlowError,
@@ -33,7 +34,7 @@ import {
 } from "./graph.js";
 import { keysOf, MAX_FLOW_STEPS, run, statementIdOf, type RunResult, type ScheduledTask } from "./interpreter.js";
 import { setWorkflowControls, type WorkflowControls } from "./hooks.js";
-import { WorkflowInstance, type WorkflowLauncher } from "./models/workflowinstance.model.js";
+import { isSystemError, WorkflowInstance, type WorkflowLauncher } from "./models/workflowinstance.model.js";
 import { WorkflowTask, type WorkflowTaskStatus } from "./models/workflowtask.model.js";
 import { WorkflowSignal } from "./models/workflowsignal.model.js";
 import { Workflow as StoredWorkflow, type StoredWorkflowSession } from "./models/workflow.model.js";
@@ -88,6 +89,11 @@ export const NO_TIMEOUT = Number.MAX_SAFE_INTEGER;
  * Built-ins an instance waits on: when all its pending tasks are of these, it is WAITING
  */
 const WAITING_OPERATIONS: string[] = [BUILTINS.Sleep, BUILTINS.WaitForEvent];
+
+/**
+ * Query of the waits on an event and a key
+ */
+const WAITS = "status = 'WAITING_EVENT' AND event = ? AND eventKey = ?";
 
 /**
  * Statement kinds of a flow graph, with their expression fields
@@ -224,6 +230,16 @@ export class WorkflowServiceParameters extends ServiceParameters {
    */
   maxSteps: number;
   /**
+   * Maximum number of flows between the first launch and a child flow, awaited or started
+   * @default 16
+   */
+  maxDepth: number;
+  /**
+   * Maximum number of child flows of a launch, awaited or started, those of its child flows included
+   * @default 1000
+   */
+  maxDescendants: number;
+  /**
    * Run the worker loop on this replica
    * @default true
    */
@@ -290,6 +306,8 @@ export class WorkflowServiceParameters extends ServiceParameters {
     this.leaseDuration ??= 60000;
     this.maxContextSize ??= 262144;
     this.maxSteps ??= MAX_FLOW_STEPS;
+    this.maxDepth ??= 16;
+    this.maxDescendants ??= 1000;
     this.worker ??= true;
     this.allowStoredSystem ??= false;
     this.sweepInterval ??= 60000;
@@ -313,22 +331,26 @@ function isActive(instance?: WorkflowInstance): boolean {
 }
 
 /**
- * Whether two flow errors are the same
- * @param a - an error
- * @param b - another error
- * @returns true when code, message and operation match
- */
-function sameError(a?: FlowError, b?: FlowError): boolean {
-  return !!a && !!b && a.code === b.code && a.message === b.message && a.operation === b.operation;
-}
-
-/**
  * Size of a value once stored
  * @param value - the value
  * @returns its bytes of JSON
  */
 function jsonSize(value: any): number {
   return Buffer.byteLength(JSON.stringify(value) ?? "");
+}
+
+/**
+ * Place of a child flow in the tree of its first launch
+ */
+interface TreePlace {
+  /**
+   * Uuid of the first instance
+   */
+  root: string;
+  /**
+   * Number of flows between the first instance and this one
+   */
+  depth: number;
 }
 
 /**
@@ -359,13 +381,27 @@ function isTarget(instance: WorkflowInstance, target: SignalTarget): boolean {
 }
 
 /**
- * Who launched an instance: each anonymous launch is somebody else
- * @param instance - the instance
- * @returns a key, the same for two instances of the same launcher
+ * Whether a signal is for an instance
+ *
+ * A user chooses the input of the flow, so the key it waits for: the wait of a user only takes the signals that name it,
+ * and those the user sends.
+ * @param instance - the instance waiting
+ * @param target - what the sender named
+ * @param sender - user id of the sender, undefined for the system
+ * @returns true when the signal is for it
  */
-function launcherKey(instance: WorkflowInstance): string {
-  if (instance.launcher?.system) return "system";
-  return instance.launcher?.userId ? `user:${instance.launcher.userId}` : `instance:${instance.uuid}`;
+function isReached(instance: WorkflowInstance, target: SignalTarget, sender?: string): boolean {
+  if (isNamed(target)) return isTarget(instance, target);
+  return !!instance.launcher?.system || (!!sender && sender === instance.launcher?.userId);
+}
+
+/**
+ * Whether the sender of a signal named somebody
+ * @param target - what the sender named
+ * @returns true when it named an instance or a launcher
+ */
+function isNamed(target: SignalTarget): boolean {
+  return (target.instance ?? target.launcher ?? undefined) !== undefined;
 }
 
 /**
@@ -758,7 +794,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     if (context && !context.isGlobalContext() && context.getCurrentUserId()) {
       target.updatedBy = context.getCurrentUserId();
       const { scopes, clientId } = context.getSession();
-      target.updatedAs = { scopes, clientId };
+      target.updatedAs = { userId: target.updatedBy, scopes, clientId };
     }
   }
 
@@ -863,13 +899,15 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     const local = [...this.storedFlows.values()].find(f => f.flowId === flowId);
     if (local) {
       if (!local.updatedBy) return undefined;
-      if (!local.updatedAs) {
+      // Saved before the limits were recorded, or since by a replica that does not record them
+      const limits = local.updatedAs?.userId === local.updatedBy ? local.updatedAs : undefined;
+      if (!limits) {
         this.log(
           "WARN",
           `${flowId} was saved without the scopes of its session: it runs with all the rights of ${local.updatedBy}, save it again`
         );
       }
-      return { userId: local.updatedBy, scopes: local.updatedAs?.scopes, clientId: local.updatedAs?.clientId };
+      return { userId: local.updatedBy, scopes: limits?.scopes, clientId: limits?.clientId };
     }
     const operation: any = listFullOperations()[flowId];
     const service: any = operation?.service ? useDynamicService(operation.service) : undefined;
@@ -880,7 +918,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
 
   /**
    * Identity of a new instance: a stored flow never runs as the system, it runs as its last saver. A flow needs a
-   * signed-in user or the system, unless it is `public`
+   * signed-in user or application, or the system, unless it is `public`
    * @param def - the flow
    * @param launcher - the identity of the caller (launch) or of the parent instance (child flows)
    * @returns the launcher of the instance
@@ -888,7 +926,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
    * @throws Unauthorized when nobody is signed in and the flow is not public
    */
   protected instanceLauncher(def: FlowDefinition, launcher: WorkflowLauncher): WorkflowLauncher {
-    if (!launcher?.system && !launcher?.userId && def.public !== true) {
+    if (!launcher?.system && !launcher?.userId && !launcher?.application && def.public !== true) {
       throw new WebdaError.Unauthorized(`${def.id} needs an authenticated caller`);
     }
     if (!launcher?.system || def.source !== "stored") return launcher;
@@ -1116,6 +1154,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
         : {
             userId: context.getCurrentUserId() || undefined,
             identId: session.identUsed,
+            application: session.application?.principal,
             scopes: session.scopes,
             clientId: session.clientId
           }
@@ -1129,18 +1168,19 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
    * @param def - the flow definition, pinned in the instance
    * @param input - the flow input
    * @param launcher - the identity of the steps
-   * @param options - the parent of an awaited child, a fixed uuid (created once)
+   * @param options - the parent of an awaited child, a fixed uuid (created once), the place of a child in its tree
    * @param options.parent - parent instance and task key
    * @param options.parent.instance - parent instance uuid
    * @param options.parent.key - task key in the parent
    * @param options.uuid - uuid of the instance: an existing one is not created again
+   * @param options.tree - place of a child flow in its tree
    * @returns the instance
    */
   protected async createInstance(
     def: FlowDefinition,
     input: Record<string, any>,
     launcher: WorkflowLauncher,
-    options: { parent?: { instance: string; key: string }; uuid?: string } = {}
+    options: { parent?: { instance: string; key: string }; uuid?: string; tree?: TreePlace } = {}
   ): Promise<WorkflowInstance> {
     const now = Date.now();
     if (options.uuid && (await WorkflowInstance.ref(options.uuid).exists())) {
@@ -1149,6 +1189,8 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     const instance = await WorkflowInstance.create({
       ...(options.uuid ? { uuid: options.uuid } : {}),
       ...(options.parent ? { parent: options.parent } : {}),
+      ...options.tree,
+      descendants: 0,
       flowId: def.id,
       version: def.version,
       definition: def,
@@ -1162,6 +1204,32 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     } as any);
     await this.advance(instance.uuid);
     return instance;
+  }
+
+  /**
+   * Take a place for a new child flow in the tree of its parent
+   *
+   * The child flows of a launch are counted together on its first instance, by an atomic increment: two workers never
+   * exceed the limit.
+   * @param parent - the instance awaiting or starting the child
+   * @returns the place of the child
+   * @throws TaskError TreeLimit when the tree is too deep or has too many flows
+   */
+  protected async placeInTree(parent: WorkflowInstance): Promise<TreePlace> {
+    return runAsSystem(async () => {
+      const depth = (parent.depth ?? 0) + 1;
+      if (depth > this.parameters.maxDepth) {
+        throw new TaskError("TreeLimit", `The child flows are over ${this.parameters.maxDepth} levels`, false);
+      }
+      // The first instance may have been removed since
+      const root = parent.root && (await WorkflowInstance.ref(parent.root).exists()) ? parent.root : parent.uuid;
+      await WorkflowInstance.ref(root).incrementAttribute("descendants" as any);
+      const { descendants } = (await WorkflowInstance.ref(root).get()) as WorkflowInstance;
+      if (descendants! > this.parameters.maxDescendants) {
+        throw new TaskError("TreeLimit", `A launch is over ${this.parameters.maxDescendants} child flows`, false);
+      }
+      return { root, depth };
+    });
   }
 
   /**
@@ -1492,7 +1560,10 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
         const launcher = await this.childLauncher(def, instance.launcher, input);
         // The same uuid for every attempt: a child started twice is created once
         const uuid = taskUuid(task.uuid, "start", 1);
-        await runAsSystem(() => this.createInstance(def, input, launcher, { uuid }));
+        if (!(await runAsSystem(() => WorkflowInstance.ref(uuid).exists()))) {
+          const tree = await this.placeInTree(instance);
+          await runAsSystem(() => this.createInstance(def, input, launcher, { uuid, tree }));
+        }
         return { uuid };
       }
     }
@@ -1759,8 +1830,10 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     });
     if (!task) return false;
     let launcher: WorkflowLauncher;
+    let tree: TreePlace;
     try {
       launcher = await this.childLauncher(def, instance.launcher, scheduled.input ?? {});
+      tree = await this.placeInTree(instance);
     } catch (err) {
       // Refused: the task fails like any task, the flow can catch it
       if (await this.claim(task, { signaled: true, error: this.toFlowError(err, scheduled.operation) })) {
@@ -1771,7 +1844,8 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     }
     await this.createInstance(def, scheduled.input ?? {}, launcher, {
       parent: { instance: instance.uuid, key: scheduled.key },
-      uuid: child
+      uuid: child,
+      tree
     });
     return ((await WorkflowTask.ref(task.uuid).get()) as WorkflowTask).status !== "WAITING_CHILD";
   }
@@ -1797,10 +1871,13 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
           ? { signaled: true, output: child.output }
           : {
               signaled: true,
-              error: child.error ?? {
-                code: "Cancelled",
-                message: "The child flow was cancelled",
-                operation: child.flowId
+              error: {
+                ...(child.error ?? {
+                  code: "Cancelled",
+                  message: "The child flow was cancelled",
+                  operation: child.flowId
+                }),
+                system: isSystemError(child)
               }
             };
       if (await this.claim(row, outcome)) {
@@ -1939,14 +2016,14 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
    * Deliver a signal: resolve the waits on `(event, key)` whose instance accepts the caller, or buffer it when there is
    * none
    *
-   * A key can come from the input of a flow, so another user can wait for it: name the `instance` or the `launcher` the
-   * signal is for. Without them, a signal that several launchers wait for is refused.
+   * A user chooses the input of the flow it launches, so the key of its waits: name the `instance` or the `launcher` the
+   * signal is for. Without them, it only resolves the waits of the instances launched by the system or by the sender.
    * @param event - event name
    * @param key - business key
    * @param payload - the result of the waits
    * @param instance - uuid of the only instance it is for
    * @param launcher - user id of the only launcher it is for
-   * @returns the number of waits resolved, and the other users who launched them
+   * @returns the number of waits resolved; `needsName` tells the system that only waits that need a name are left
    */
   @Operation({
     id: "Workflow.Signal",
@@ -1960,7 +2037,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     payload?: any,
     instance?: string,
     launcher?: string
-  ): Promise<{ delivered: number; launchers?: string[] }> {
+  ): Promise<{ delivered: number; needsName?: boolean }> {
     const context = useContext<OperationContext>();
     if (!context.isGlobalContext() && !context.getCurrentUserId()) {
       throw new WebdaError.Unauthorized("Workflow.Signal needs an authenticated caller");
@@ -1968,25 +2045,51 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     if (Buffer.byteLength(JSON.stringify(payload ?? null)) > this.parameters.maxSignalPayload) {
       throw new WebdaError.BadRequest(`Workflow.Signal payload is over ${this.parameters.maxSignalPayload} bytes`);
     }
-    const target: SignalTarget = { instance, launcher };
+    const target: SignalTarget = { instance: instance ?? undefined, launcher: launcher ?? undefined };
     const waits = await this.acceptedWaits(context, event, key, target);
-    const resolved: WorkflowInstance[] = [];
+    let delivered = 0;
+    let needsName = false;
     if (waits.length === 0) {
       // Waits that refuse the sender change nothing for it: its signal is kept for the wait it is for, and the pending
       // waits cannot be probed
       const buffered = await this.bufferSignal(context, event, key, payload, target);
       // A wait created meanwhile looked for buffered signals before this one was saved
-      const consumer = await this.deliverBuffered(buffered);
-      if (consumer) resolved.push(consumer);
+      if (await this.deliverBuffered(buffered)) {
+        delivered++;
+      } else if (!isNamed(target)) {
+        needsName = await this.waitsNeedName(context, event, key);
+      }
     }
     // Resolved by a concurrent signal: not delivered, not buffered
     for (const wait of waits) {
-      if (await runAsSystem(() => this.resolveWait(wait.task, payload))) resolved.push(wait.instance);
+      if (await runAsSystem(() => this.resolveWait(wait.task, payload))) delivered++;
     }
-    const launchers = new Set(resolved.map(({ launcher: { userId } }) => userId));
-    launchers.delete(undefined);
-    launchers.delete(context.getCurrentUserId());
-    return { delivered: resolved.length, ...(launchers.size ? { launchers: [...launchers] as string[] } : {}) };
+    if (needsName) {
+      this.log(
+        "WARN",
+        `Workflow.Signal ${event}/${key} is not delivered: only instances launched by a user wait for it, name the launcher or the instance`
+      );
+    }
+    // Another sender than the system must not learn that somebody waits
+    return { delivered, ...(needsName && context.isGlobalContext() ? { needsName } : {}) };
+  }
+
+  /**
+   * Whether waits would take a signal of this sender if it named them
+   * @param context - the sender
+   * @param event - event name
+   * @param key - business key
+   * @returns true when there is one
+   */
+  protected async waitsNeedName(context: OperationContext, event: string, key: string): Promise<boolean> {
+    const userId = context.isGlobalContext() ? undefined : context.getCurrentUserId();
+    return runAsSystem(async () => {
+      for await (const task of WorkflowTask.iterate(WAITS, [event, key]) as AsyncIterable<WorkflowTask>) {
+        if (userId && !task.allow?.includes(userId)) continue;
+        if (isActive((await WorkflowInstance.ref(task.instance).get()) as WorkflowInstance)) return true;
+      }
+      return false;
+    });
   }
 
   /**
@@ -1995,8 +2098,8 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
    * @param event - event name
    * @param key - business key
    * @param target - what the sender named
-   * @returns the waits that accept the sender, among the instances it named
-   * @throws Conflict when they are of several launchers: the sender has to name one
+   * @returns the waits that accept the sender, among the instances the signal is for
+   * @throws Conflict when they are of the system and of the sender: it has to name one
    */
   protected async acceptedWaits(
     context: OperationContext,
@@ -2005,28 +2108,53 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     target: SignalTarget
   ): Promise<{ instance: WorkflowInstance; task: WorkflowTask }[]> {
     const accepted: { instance: WorkflowInstance; task: WorkflowTask }[] = [];
-    for (const wait of await runAsSystem(() => this.waitsFor(event, key))) {
-      if (isTarget(wait.instance, target) && (await this.canSignal(context, wait.instance, wait.task))) {
+    const sender = context.isGlobalContext() ? undefined : context.getCurrentUserId();
+    for (const wait of await runAsSystem(() => this.waitsFor(event, key, target, sender))) {
+      if (isReached(wait.instance, target, sender) && (await this.canSignal(context, wait.instance, wait.task))) {
         accepted.push(wait);
       }
     }
-    if (new Set(accepted.map(wait => launcherKey(wait.instance))).size > 1) {
+    if (new Set(accepted.map(wait => !!wait.instance.launcher?.system)).size > 1) {
       throw new WebdaError.Conflict(
-        `Workflow.Signal: several launchers wait for ${event}/${key}, name the instance or the launcher`
+        `Workflow.Signal: instances of the system and yours wait for ${event}/${key}, name the instance or the launcher`
       );
     }
     return accepted;
   }
 
   /**
-   * The waits on `(event, key)` of active instances
+   * The waits on `(event, key)` of the active instances a signal may be for
+   *
+   * What the signal is for is in the query: the waits of the others, whatever their number, are not read.
    * @param event - event name
    * @param key - business key
+   * @param target - what the sender named
+   * @param sender - user id of the sender, undefined for the system
    * @returns the waits and their instance
    */
-  protected async waitsFor(event: string, key: string): Promise<{ instance: WorkflowInstance; task: WorkflowTask }[]> {
-    const tasks = (await WorkflowTask.query(`status = 'WAITING_EVENT' AND event = ? AND eventKey = ?`, [event, key]))
-      .results as WorkflowTask[];
+  protected async waitsFor(
+    event: string,
+    key: string,
+    target: SignalTarget,
+    sender?: string
+  ): Promise<{ instance: WorkflowInstance; task: WorkflowTask }[]> {
+    const params: string[] = [event, key];
+    let query = WAITS;
+    if (target.instance !== undefined) {
+      query += " AND instance = ?";
+      params.push(target.instance);
+    }
+    if (target.launcher !== undefined) {
+      query += " AND launcherId = ?";
+      params.push(target.launcher);
+    }
+    if (!isNamed(target)) {
+      query += sender ? " AND (launcherId IS NULL OR launcherId = ?)" : " AND launcherId IS NULL";
+      if (sender) params.push(sender);
+    }
+    // Every page is read before the first wait is resolved
+    const tasks: WorkflowTask[] = [];
+    for await (const task of WorkflowTask.iterate(query, params)) tasks.push(task as WorkflowTask);
     const waits: { instance: WorkflowInstance; task: WorkflowTask }[] = [];
     for (const task of tasks) {
       const instance = (await WorkflowInstance.ref(task.instance).get()) as WorkflowInstance;
@@ -2104,10 +2232,10 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
   /**
    * Deliver a just buffered signal to a wait created while it was being saved
    * @param signal - the buffered signal
-   * @returns the instance that consumed it, if any
-   * @throws Conflict when several launchers wait for it now: it is not kept
+   * @returns true when a wait consumed it
+   * @throws Conflict when the system and the sender wait for it now: it is not kept
    */
-  protected async deliverBuffered(signal: WorkflowSignal): Promise<WorkflowInstance | undefined> {
+  protected async deliverBuffered(signal: WorkflowSignal): Promise<boolean> {
     const target = { instance: signal.targetInstance, launcher: signal.targetLauncher };
     return runAsSystem(async () => {
       const waits = await this.acceptedWaits(this.senderContext(signal), signal.event, signal.key, target).catch(
@@ -2117,9 +2245,9 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
         }
       );
       for (const { instance, task } of waits) {
-        if (await this.consumeSignal(signal, instance, task, true)) return instance;
+        if (await this.consumeSignal(signal, instance, task, true)) return true;
       }
-      return undefined;
+      return false;
     });
   }
 
@@ -2130,8 +2258,14 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
    * @returns true when a signal was consumed
    */
   protected async consumeBuffered(instance: WorkflowInstance, task: WorkflowTask): Promise<boolean> {
-    // Only the senders `canSignal` accepts: the signals of the others are not read
-    const senders = [...new Set(task.allow ?? [instance.launcher?.userId])].filter(id => id);
+    // Only the senders `canSignal` accepts, and the signals that are for this instance: the others are not read
+    const launcher = instance.launcher?.userId;
+    const senders = [...new Set(task.allow ?? [launcher])].filter(id => id) as string[];
+    const named = launcher
+      ? "((targetInstance = ? AND (targetLauncher IS NULL OR targetLauncher = ?)) OR (targetInstance IS NULL AND targetLauncher = ?))"
+      : "(targetInstance = ? AND targetLauncher IS NULL)";
+    const names = launcher ? [instance.uuid, launcher, launcher] : [instance.uuid];
+    const unnamed = "(targetInstance IS NULL AND targetLauncher IS NULL)";
     const read = async (filter: string, ...values: unknown[]): Promise<WorkflowSignal[]> =>
       (
         await WorkflowSignal.query(`event = ? AND key = ? AND expiresAt > ? AND ${filter}`, [
@@ -2141,11 +2275,16 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
           ...values
         ])
       ).results as WorkflowSignal[];
+    const mine = (own: boolean) => `(${named}${own ? ` OR ${unnamed}` : ""})`;
+    const system = !!instance.launcher?.system;
     const tried = new Set<string>();
     for (;;) {
-      const pages = await Promise.all([read("system = TRUE"), ...senders.map(id => read("senderId = ?", id))]);
+      const pages = await Promise.all([
+        read(`system = TRUE AND ${mine(system)}`, ...names),
+        ...senders.map(id => read(`senderId = ? AND ${mine(system || id === launcher)}`, id, ...names))
+      ]);
       const signals = pages.flat().filter(({ uuid }) => !tried.has(uuid));
-      if (!signals.length) return false;
+      if (!signals.length) break;
       for (const signal of signals.sort((a, b) => a.createdAt - b.createdAt)) {
         // Advanced by the caller (advance)
         if (await this.consumeSignal(signal, instance, task, false)) return true;
@@ -2153,6 +2292,17 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
         tried.add(signal.uuid);
       }
     }
+    if (!system) {
+      const others = senders.filter(id => id !== launcher);
+      const accepted = ["system = TRUE", ...others.map(() => "senderId = ?")].join(" OR ");
+      if ((await read(`${unnamed} AND (${accepted}) LIMIT 1`, ...others)).length) {
+        this.log(
+          "WARN",
+          `The signal ${task.event}/${task.eventKey} sent before is not given to the instance ${instance.uuid}: it names neither its launcher nor the instance`
+        );
+      }
+    }
+    return false;
   }
 
   /**
@@ -2181,7 +2331,8 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     advance: boolean
   ): Promise<boolean> {
     if (signal.expiresAt <= Date.now()) return false;
-    if (!isTarget(instance, { instance: signal.targetInstance, launcher: signal.targetLauncher })) return false;
+    const target = { instance: signal.targetInstance, launcher: signal.targetLauncher };
+    if (!isReached(instance, target, signal.senderId)) return false;
     if (!(await this.canSignal(this.senderContext(signal), instance, task))) return false;
     try {
       // Consumed once: a concurrent consumer fails the condition

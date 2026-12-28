@@ -14,18 +14,19 @@ import {
 import { useRepository } from "@webda/models";
 import * as assert from "assert";
 import { vi } from "vitest";
-import type { FlowDefinition, Stmt } from "./graph.js";
+import type { Stmt } from "./graph.js";
 import { Public } from "./authoring.js";
 import { Workflow } from "./models/workflow.model.js";
 import { WorkflowInstance } from "./models/workflowinstance.model.js";
 import { WorkflowSignal } from "./models/workflowsignal.model.js";
 import { WorkflowTask } from "./models/workflowtask.model.js";
-import { task, WorkflowTestBase } from "../test/fixture.js";
+import { task } from "../test/fixture.js";
+import { SignalTargetsTestBase } from "../test/targets.js";
 
 const HOUR = 3600_000;
 
 @suite
-class RightsTest extends WorkflowTestBase {
+class RightsTest extends SignalTargetsTestBase {
   count = 0;
 
   /**
@@ -86,23 +87,6 @@ class RightsTest extends WorkflowTestBase {
     return (await WorkflowInstance.query(`flowId = '${name}'`)).results[0] as WorkflowInstance;
   }
 
-  /**
-   * A flow returning the payload of a wait whose key is its input
-   * @param wait - other fields of the wait
-   * @param before - statements before the wait
-   * @returns the flow
-   */
-  waiting(wait: any = {}, before: Stmt[] = []): FlowDefinition {
-    return this.flow(
-      [
-        ...before,
-        task("w/wait", "Wait.ForEvent", { obj: { name: { lit: "paid" }, key: { var: "order" }, ...wait } }, "paid"),
-        { kind: "return", id: "w/ret", value: { var: "paid" } }
-      ],
-      ["order"]
-    );
-  }
-
   @test
   async cronKeepsTheLimitsOfTheSession() {
     const data = {
@@ -124,6 +108,12 @@ class RightsTest extends WorkflowTestBase {
     instance = await this.runCron(full.name);
     assert.strictEqual(instance.output, "admin");
     assert.strictEqual(warn.mock.calls.filter(c => c[0] === "WARN").length, 0);
+    // Saved since by a replica that does not record the limits: they are the ones of somebody else
+    await (useRepository(Workflow as any) as any).repository.patch(limited.uuid, { updatedBy: "bob" });
+    await this.service["reloadStored"]();
+    assert.strictEqual(this.service.storedRunAs(limited.name)!.userId, "bob");
+    assert.strictEqual(warn.mock.calls.filter(c => c[0] === "WARN").length, 1);
+    warn.mockClear();
     // Saved before the limits were recorded
     const old = await this.save(data);
     await (useRepository(Workflow as any) as any).repository.patch(old.uuid, { updatedAs: null });
@@ -186,13 +176,14 @@ class RightsTest extends WorkflowTestBase {
     assert.deepStrictEqual(await this.signal(undefined, "paid", "o1", 1, { launcher: "alice" }), { delivered: 0 });
     const early = await this.launch(def, { order: "o1" }, "alice");
     assert.strictEqual((await this.instance(early)).output, 1);
-    // Two launchers wait: the signal is refused, not given to one of them, and naming the launcher is enough
+    // Without a name, nobody gets it; naming the launcher is enough
     const first = await this.launch(def, { order: "o1" }, "alice");
-    await assert.rejects(() => this.signal(undefined, "paid", "o1", 2), /several launchers/);
-    assert.deepStrictEqual(await this.signal(undefined, "paid", "o1", 2, { launcher: "alice" }), {
-      delivered: 1,
-      launchers: ["alice"]
-    });
+    const log = vi.spyOn(this.service as any, "log");
+    assert.deepStrictEqual(await this.signal(undefined, "paid", "o1", 2), { delivered: 0, needsName: true });
+    assert.match(String(log.mock.calls.find(c => c[0] === "WARN")?.[1]), /name the launcher or the instance/);
+    log.mockRestore();
+    await WorkflowSignal.ref((await WorkflowSignal.query("")).results[0].uuid).delete();
+    assert.deepStrictEqual(await this.signal(undefined, "paid", "o1", 2, { launcher: "alice" }), { delivered: 1 });
     assert.strictEqual((await this.instance(first)).output, 2);
     const second = await this.launch(def, { order: "o1" }, "alice");
     const third = await this.launch(def, { order: "o1" }, "alice");
@@ -226,7 +217,10 @@ class RightsTest extends WorkflowTestBase {
       } as any)
     )) as WorkflowSignal;
     const [wait] = await this.tasks(other);
-    assert.strictEqual(await this.service["consumeSignal"](signal, await this.instance(other), wait, true), false);
+    const consume = async () => this.service["consumeSignal"](signal, await this.instance(other), wait, true);
+    assert.strictEqual(await consume(), false);
+    signal.targetLauncher = "mallory";
+    assert.strictEqual(await consume(), false);
   }
 
   @test
@@ -260,36 +254,151 @@ class RightsTest extends WorkflowTestBase {
   }
 
   @test
-  async systemAndAnonymousLaunchersAreNotMixed() {
-    const system = await this.launch(this.waiting(), { order: "undefined" });
-    const open = this.flow([task("w/wait", "Wait.ForEvent", { lit: { name: "paid" } })], [], { public: true });
-    const uuid = await this.launchAnonymous(open.id);
-    await assert.rejects(() => this.signal(undefined, "paid", "undefined", 1), /several launchers/);
-    assert.deepStrictEqual(await this.signal(undefined, "paid", "undefined", 1, { instance: uuid }), { delivered: 1 });
-    await this.launchAnonymous(open.id);
-    await this.signal(undefined, "paid", "undefined", 1, { instance: system });
-    await this.launchAnonymous(open.id);
-    await assert.rejects(() => this.signal(undefined, "paid", "undefined", 1), /several launchers/);
+  async anUnnamedSignalPassesOverTheWaitsOfTheUsers() {
+    const secret = { card: "4242" };
+    const other = await this.launch(this.waiting(), { order: "o1" }, "mallory");
+    // An anonymous launcher is nobody the system can mean
+    const open = this.flow([task("w/wait", "Wait.ForEvent", { lit: { name: "paid", key: "o1" } })], [], {
+      public: true
+    });
+    const anonymous = await this.launchAnonymous(open.id);
+    assert.deepStrictEqual(await this.signal(undefined, "paid", "o1", secret), { delivered: 0, needsName: true });
+    // It is kept for the instance of the system, whatever waits before
+    const kept = await this.launch(this.waiting(), { order: "o1" });
+    assert.deepStrictEqual((await this.instance(kept)).output, secret);
+    // The waits of the users neither take it nor refuse it
+    const system = await this.launch(this.waiting(), { order: "o1" });
+    assert.deepStrictEqual(await this.signal(undefined, "paid", "o1", secret), { delivered: 1 });
+    assert.deepStrictEqual((await this.instance(system)).output, secret);
+    for (const uuid of [other, anonymous]) assert.strictEqual((await this.instance(uuid)).status, "WAITING");
+    assert.deepStrictEqual(await this.signal(undefined, "paid", "o1", 1, { instance: anonymous }), { delivered: 1 });
+    assert.deepStrictEqual(await this.signal("mallory", "paid", "o1", 1), { delivered: 1 });
+    // Nobody waits: nothing to name
+    assert.deepStrictEqual(await this.signal(undefined, "paid", "o1", 1), { delivered: 0 });
   }
 
   @test
-  async severalLaunchersWaitWhileTheSignalIsBuffered() {
-    const def = this.waiting();
+  async anApproverNamesTheLauncher() {
+    const def = this.waiting({ allow: { lit: ["boss"] } });
+    const uuid = await this.launch(def, { order: "o1" }, "mallory");
+    const log = vi.spyOn(this.service as any, "log");
+    const warnings = () => log.mock.calls.filter(c => c[0] === "WARN").length;
+    // The answer says nothing of the waits to a user, the log does when the user would be accepted
+    assert.deepStrictEqual(await this.signal("bob", "paid", "o1", 1), { delivered: 0 });
+    assert.strictEqual(warnings(), 0);
+    assert.deepStrictEqual(await this.signal("boss", "paid", "o1", 1), { delivered: 0 });
+    assert.strictEqual(warnings(), 1);
+    // Nor does a wait that comes later take it
+    const later = await this.launch(def, { order: "o1" }, "mallory");
+    assert.strictEqual(warnings(), 2);
+    log.mockRestore();
+    for (const id of [uuid, later]) assert.strictEqual((await this.instance(id)).status, "WAITING");
+    assert.deepStrictEqual(await this.signal("boss", "paid", "o1", 1, { launcher: "mallory" }), { delivered: 2 });
+    // The wait of an instance that ended needs nothing
+    const ended = await this.launch(def, { order: "o2" }, "mallory");
+    await WorkflowInstance.ref(ended).patch({ status: "ERROR" } as any);
+    assert.deepStrictEqual(await this.signal(undefined, "paid", "o2", 1), { delivered: 0 });
+  }
+
+  @test
+  async aSignalForTheSystemAndItsSenderNamesOne() {
+    const def = this.waiting({ allow: { lit: ["boss"] } });
+    await this.launch(def, { order: "o1" });
+    const own = await this.launch(this.waiting(), { order: "o1" }, "boss");
+    await assert.rejects(() => this.signal("boss", "paid", "o1", 1), /yours/);
+    assert.deepStrictEqual(await this.signal("boss", "paid", "o1", 1, { launcher: "boss" }), { delivered: 1 });
+    assert.strictEqual((await this.instance(own)).output, 1);
+    // The same when they start to wait while the signal is being kept
     const consume = vi.spyOn(this.service as any, "consumeBuffered").mockResolvedValue(false);
     const original = this.service["bufferSignal"].bind(this.service);
     this.service["bufferSignal"] = async (...args: Parameters<typeof original>) => {
       const signal = await original(...args);
-      await this.launch(def, { order: "o1" }, "alice");
-      await this.launch(def, { order: "o1" }, "mallory");
+      await this.launch(def, { order: "o3" });
+      await this.launch(this.waiting(), { order: "o3" }, "boss");
       return signal;
     };
     try {
-      await assert.rejects(() => this.signal(undefined, "paid", "o1", 1), /several launchers/);
+      await assert.rejects(() => this.signal("boss", "paid", "o3", 1), /yours/);
     } finally {
       delete this.service["bufferSignal"];
       consume.mockRestore();
     }
     assert.strictEqual((await WorkflowSignal.query("")).results.length, 0);
+  }
+
+  @test
+  async aTargetBehindAPageOfWaits() {
+    this.smallPages();
+    try {
+      await this.behindOthers();
+    } finally {
+      vi.restoreAllMocks();
+    }
+  }
+
+  @test
+  async oneLaunchHasALimitedTreeOfFlows() {
+    this.service.getParameters().maxDescendants = 2;
+    await this.startsFour();
+    // A flow that awaits itself, one that starts itself twice
+    this.service.getParameters().maxDescendants = 1000;
+    this.service.getParameters().maxDepth = 3;
+    const self = `Flows.Test${this.flowCount + 1}`;
+    let uuid = await this.launch(this.flow([task("s", self)]), {}, "alice");
+    const count = async (id: string) =>
+      (await WorkflowInstance.query(`flowId = '${id}'`)).results as WorkflowInstance[];
+    assert.strictEqual((await this.instance(uuid)).error?.code, "TreeLimit");
+    assert.deepStrictEqual((await count(self)).map(i => i.depth ?? 0).sort(), [0, 1, 2, 3]);
+    assert.strictEqual((await this.instance(uuid)).descendants, 3);
+    const twice = `Flows.Test${this.flowCount + 1}`;
+    const start = { lit: { flow: twice } };
+    uuid = await this.launch(
+      this.flow([task("a", "Workflow.Start", start), task("b", "Workflow.Start", start)]),
+      {},
+      "alice"
+    );
+    await this.drain();
+    const tree = await count(twice);
+    assert.strictEqual(tree.length, 1 + 2 + 4 + 8);
+    assert.ok(tree.every(i => i.uuid === uuid || i.root === uuid));
+  }
+
+  @test
+  async aTreeGoesOnWithoutItsFirstInstance() {
+    const child = this.flow([]);
+    const uuid = await this.launch(this.flow([task("a", "Workflow.Start", { lit: { flow: child.id } })]), {}, "alice");
+    await WorkflowInstance.ref(uuid).patch({ root: "removed", depth: 1 } as any);
+    const [row] = await this.tasks(uuid);
+    await this.drain();
+    const [started] = (await WorkflowInstance.query(`flowId = '${child.id}'`)).results as WorkflowInstance[];
+    assert.strictEqual(started.root, uuid);
+    assert.strictEqual(started.depth, 2);
+    // Another attempt finds the child
+    await this.service["runTask"](row, await this.instance(uuid), new AbortController());
+    assert.strictEqual((await this.instance(uuid)).descendants, 1);
+  }
+
+  @test
+  async anApplicationMayLaunch() {
+    const child = this.flow([{ kind: "return", id: "c/ret", value: { lit: 1 } }]);
+    const def = this.flow([
+      task("a/child", child.id, { lit: {} }),
+      task("a/who", "FlowTest.WhoAmI", { lit: {} }, "me"),
+      { kind: "return", id: "a/ret", value: { var: "me" } }
+    ]);
+    const ctx = new SimpleOperationContext();
+    const session = new Session();
+    session.loginApplication({ principal: "ci", issuer: "https://issuer", subject: "job" });
+    ctx.setSession(session);
+    ctx.setInput(Buffer.from("{}"));
+    await ctx.init();
+    await callOperation(ctx, def.id);
+    const { uuid } = JSON.parse(ctx.getOutput());
+    await this.drain();
+    const instance = await this.instance(uuid);
+    assert.deepStrictEqual({ ...instance.launcher }, { application: "ci" });
+    assert.strictEqual(instance.status, "SUCCESS");
+    assert.strictEqual(instance.output ?? undefined, undefined);
   }
 
   @test
@@ -306,7 +415,7 @@ class RightsTest extends WorkflowTestBase {
       const closed = await this.launch(this.waiting({ allow }), { order: "o2" }, "alice");
       assert.deepStrictEqual((await this.tasks(closed))[0].allow, []);
       assert.deepStrictEqual(await this.signal("alice", "paid", "o2", 1), { delivered: 0 });
-      assert.strictEqual((await this.signal(undefined, "paid", "o2", 3)).delivered, 1);
+      assert.strictEqual((await this.signal(undefined, "paid", "o2", 3, { launcher: "alice" })).delivered, 1);
       assert.strictEqual((await this.instance(closed)).output, 3);
     }
   }
@@ -383,6 +492,30 @@ class RightsTest extends WorkflowTestBase {
       assert.strictEqual(res.error?.code, "Error");
       assert.ok(!JSON.stringify(res).includes("boom"));
       for (const row of await this.tasks(uuid)) assert.ok(!JSON.stringify(row.toDTO()).includes("boom"));
+    }
+    // Errors stored before they were marked: hidden when the step ran as the system, or when nothing tells
+    const boom = { code: "Error", message: "boom", operation: "FlowTest.Fail" };
+    const shown = (stmt: any, options?: any, entry: any = boom) => {
+      const instance = new WorkflowInstance();
+      const definition = { body: [{ kind: "task", id: "a", ...stmt }], options };
+      Object.assign(instance, { definition, journal: { "a@": { error: entry }, "b@": { result: 1 } }, error: boom });
+      return (instance.toDTO() as any).errorMessage;
+    };
+    const fail = { operation: "FlowTest.Fail" };
+    assert.strictEqual(shown(fail), "boom");
+    assert.strictEqual(shown({ ...fail, options: { useSystem: true } }), undefined);
+    assert.strictEqual(shown(fail, { useSystem: true }), undefined);
+    assert.strictEqual(shown({ ...fail, options: { useSystem: false } }, { useSystem: true }), "boom");
+    assert.strictEqual(shown({ operation: system.id }), undefined);
+    assert.strictEqual(shown({ id: "removed" }), undefined);
+    assert.strictEqual(shown({ operation: system.id }, {}, { ...boom, system: false }), "boom");
+    for (const [options, message] of [
+      [{ useSystem: true }, undefined],
+      [{}, "boom"]
+    ] as const) {
+      const row = new WorkflowTask();
+      Object.assign(row, { operation: "FlowTest.Fail", options, error: boom });
+      assert.strictEqual((row.toDTO() as any).errorMessage, message);
     }
     // Entries of older versions of the engine
     const old = new WorkflowInstance();

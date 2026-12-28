@@ -15,6 +15,12 @@ const FORBIDDEN_KEYS = new Set(["__proto__", "constructor", "prototype"]);
  */
 export class ValueSizes {
   /**
+   * Create a new ValueSizes instance
+   * @param onText - told the characters each operation on strings reads or builds
+   */
+  constructor(public onText: (chars: number) => void = () => {}) {}
+
+  /**
    * Size and depth of the objects already measured
    */
   protected known = new WeakMap<object, { size: number; depth: number }>();
@@ -54,16 +60,18 @@ export class ValueSizes {
 }
 
 /**
- * Check an operand can be converted to a string
+ * Count an operand about to be converted, and check its string is not too long
  * @param value - the operand
  * @param sizes - the sizes already measured
  * @returns the operand
  * @throws Error when its string would be too long
  */
 function convertible(value: any, sizes: ValueSizes): any {
-  if (value !== null && typeof value === "object" && sizes.of(value) > MAX_EXPR_STRING_LENGTH) {
+  const size = sizes.of(value);
+  if (typeof value === "object" && size > MAX_EXPR_STRING_LENGTH) {
     throw new Error("Expression string length limit exceeded");
   }
+  sizes.onText(size);
   return value;
 }
 
@@ -96,7 +104,10 @@ function binary(op: BinaryOp, a: any, b: any, sizes: ValueSizes): any {
     op === "==" || op === "!="
       ? (a ?? undefined) !== undefined && (b ?? undefined) !== undefined && typeof a !== typeof b
       : op !== "===" && op !== "!==";
-  if (converted) {
+  if (typeof a === "string" && typeof b === "string") {
+    // Built by "+", or compared
+    sizes.onText(op === "+" ? a.length + b.length : Math.min(a.length, b.length));
+  } else if (converted) {
     convertible(a, sizes);
     convertible(b, sizes);
   }
@@ -207,6 +218,7 @@ export function evaluate(expr: Expr, scope: Record<string, any>, sizes: ValueSiz
   if ("tpl" in e) {
     let out = "";
     for (const part of e.tpl as (string | Expr)[]) {
+      if (typeof part === "string") sizes.onText(part.length);
       const piece = typeof part === "string" ? part : String(convertible(evaluate(part, scope, sizes), sizes));
       if (out.length + piece.length > MAX_EXPR_STRING_LENGTH) {
         throw new Error("Expression string length limit exceeded");

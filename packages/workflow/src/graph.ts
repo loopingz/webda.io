@@ -421,6 +421,16 @@ export interface FlowError {
 }
 
 /**
+ * Whether two flow errors are the same
+ * @param a - an error
+ * @param b - another error
+ * @returns true when code, message and operation match
+ */
+export function sameError(a?: FlowError, b?: FlowError): boolean {
+  return !!a && !!b && a.code === b.code && a.message === b.message && a.operation === b.operation;
+}
+
+/**
  * Outcome of a task
  */
 export type JournalEntry = ({ result: any } | { error: FlowError }) & {

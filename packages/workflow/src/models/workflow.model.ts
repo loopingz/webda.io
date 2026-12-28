@@ -25,6 +25,10 @@ export interface StoredWorkflowCron {
  */
 export interface StoredWorkflowSession {
   /**
+   * User the limits are for: they are ignored when it is not the last saver
+   */
+  userId: string;
+  /**
    * Granted scopes, when restricted
    */
   scopes?: string[];

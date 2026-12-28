@@ -22,9 +22,9 @@ export const MAX_FLOW_VALUE_SIZE = 262144;
 const NODES_PER_STEP = 100;
 
 /**
- * Characters of a task input scheduled in one step
+ * Characters read or built in one step
  */
-const INPUT_PER_STEP = 1024;
+const CHARS_PER_STEP = 1024;
 
 /**
  * What a flow may use
@@ -32,7 +32,7 @@ const INPUT_PER_STEP = 1024;
 export interface RunLimits {
   /**
    * Steps of the flow since its start: a statement, a turn of a loop, a branch, and one more for each 100 nodes of an
-   * expression and each KiB of the input of a task to run
+   * expression, each KiB of the strings it builds, compares or converts, and each KiB of the input of a task to run
    * @default 100000
    */
   maxSteps?: number;
@@ -143,7 +143,16 @@ class Replay {
   /**
    * Sizes of the values
    */
-  protected sizes = new ValueSizes();
+  protected sizes = new ValueSizes(chars => {
+    this.chars += chars;
+    if (this.chars < CHARS_PER_STEP) return;
+    this.step(Math.floor(this.chars / CHARS_PER_STEP));
+    this.chars %= CHARS_PER_STEP;
+  });
+  /**
+   * Characters read or built since the last step they took
+   */
+  protected chars = 0;
   /**
    * Number of nodes of the expressions evaluated
    */
@@ -219,6 +228,7 @@ class Replay {
     try {
       value = evaluate(expr, scope, this.sizes);
     } catch (err) {
+      if (err instanceof FlowLimit) throw err;
       return this.fail("ExpressionError", (err as Error).message);
     }
     return this.sized(value);
@@ -341,7 +351,7 @@ class Replay {
     const outcome = this.journal[key];
     if (outcome === undefined) {
       const input = this.value(stmt.input, scope);
-      this.step(Math.floor(this.sizes.of(input) / INPUT_PER_STEP));
+      this.step(Math.floor(this.sizes.of(input) / CHARS_PER_STEP));
       return {
         type: "pending",
         schedule: [
@@ -497,21 +507,21 @@ export function run(
  * @returns the ids
  */
 export function keysOf(def: Pick<FlowDefinition, "body">): Set<string> {
-  return new Set(operationsOf(def).keys());
+  return new Set(statementsOf(def).keys());
 }
 
 /**
- * Operations of the statements of a definition, nested ones included
+ * Statements of a definition, nested ones included
  * @param def - the flow definition
  * @param def.body - its statements
- * @returns the operation by statement id, undefined for a statement that is not a task
+ * @returns the statements by id
  */
-export function operationsOf(def: { body: any[] }): Map<string, string | undefined> {
-  const ids = new Map<string, string | undefined>();
+export function statementsOf(def: { body: any[] }): Map<string, any> {
+  const ids = new Map<string, any>();
   const walk = (stmts: any[] | undefined) => {
     for (const stmt of stmts ?? []) {
       if (!stmt || typeof stmt !== "object") continue;
-      ids.set(stmt.id, stmt.operation);
+      ids.set(stmt.id, stmt);
       walk(stmt.then);
       walk(stmt.else);
       walk(stmt.body);

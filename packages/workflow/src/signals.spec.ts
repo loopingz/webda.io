@@ -135,10 +135,9 @@ class SignalsTest extends WorkflowTestBase {
     assert.deepStrictEqual(await this.signal("bob", "approval", "o1", { n: 1 }), { delivered: 0 });
     assert.strictEqual((await this.instance(uuid)).status, "WAITING");
     assert.strictEqual((await this.buffered()).length, 1);
-    // The system may signal, and is told who it answered
-    assert.deepStrictEqual(await this.signal(undefined, "approval", "o1", { n: 1 }), {
-      delivered: 1,
-      launchers: ["alice"]
+    // The system may signal, and names the launcher
+    assert.deepStrictEqual(await this.signal(undefined, "approval", "o1", { n: 1 }, { launcher: "alice" }), {
+      delivered: 1
     });
   }
 
@@ -148,9 +147,8 @@ class SignalsTest extends WorkflowTestBase {
     const uuid = await this.launch(def, { order: "o1" }, "alice");
     assert.deepStrictEqual((await this.tasks(uuid))[0].allow, ["carol"]);
     assert.deepStrictEqual(await this.signal("bob", "approval", "o1", { n: 1 }), { delivered: 0 });
-    assert.deepStrictEqual(await this.signal("carol", "approval", "o1", { n: 1 }), {
-      delivered: 1,
-      launchers: ["alice"]
+    assert.deepStrictEqual(await this.signal("carol", "approval", "o1", { n: 1 }, { launcher: "alice" }), {
+      delivered: 1
     });
     await this.drain();
     assert.strictEqual((await this.instance(uuid)).output, 2);
@@ -299,7 +297,9 @@ class SignalsTest extends WorkflowTestBase {
   async bufferedSignalsConsumedOldestFirst() {
     const def = this.flow(approvalFlow(), ["order"]);
     // From the system, then from alice, before any wait
-    assert.deepStrictEqual(await this.signal(undefined, "approval", "o1", { n: 10 }), { delivered: 0 });
+    assert.deepStrictEqual(await this.signal(undefined, "approval", "o1", { n: 10 }, { launcher: "alice" }), {
+      delivered: 0
+    });
     assert.deepStrictEqual(await this.signal("alice", "approval", "o1", { n: 1 }), { delivered: 0 });
     const [system] = await this.buffered();
     assert.strictEqual(system.system, true);
@@ -396,6 +396,7 @@ class SignalsTest extends WorkflowTestBase {
         payload: { n },
         senderId,
         system: senderId ? undefined : true,
+        targetLauncher: "alice",
         createdAt: n,
         expiresAt: Date.now() + 3600_000
       } as any)

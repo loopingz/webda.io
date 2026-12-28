@@ -95,6 +95,33 @@ class LimitsTest {
   }
 
   @test
+  stringsTakeSteps() {
+    const big = "x".repeat(250_000);
+    const x = { var: "x" };
+    for (const value of [
+      { op: "+", args: [x, { lit: "" }] },
+      { op: "===", args: [x, { lit: big }] },
+      { op: "-", args: [x, { lit: 1 }] },
+      { op: "+", args: [{ lit: [big] }, { lit: "" }] },
+      { tpl: [big] },
+      { tpl: [x] }
+    ]) {
+      const body = [
+        { kind: "assign", id: "x", name: "x", value: { lit: big } },
+        {
+          kind: "forOf",
+          id: "f",
+          item: "i",
+          items: { lit: [1, 2, 3] },
+          body: [{ kind: "assign", id: "a", name: "a", value }]
+        }
+      ];
+      assert.strictEqual(outcome(body, { maxSteps: 600 }), "StepLimit", JSON.stringify(value).substring(0, 50));
+      assert.strictEqual(outcome(body, { maxSteps: 800, maxSize: 300_000 }), "done");
+    }
+  }
+
+  @test
   aLargeValueIsNotConvertedToAString() {
     const scope: Record<string, any> = { x: ["0123456789"], small: [1] };
     for (let i = 0; i < 60; i++) scope.x = [scope.x, scope.x];

@@ -221,6 +221,8 @@ export class WorkflowTestBase extends WebdaApplicationTest {
     delete guarded.permissionQuery;
     this.service.getParameters().maxContextSize = 262144;
     this.service.getParameters().maxSteps = 100000;
+    this.service.getParameters().maxDepth = 16;
+    this.service.getParameters().maxDescendants = 1000;
     this.service.getParameters().signalTtl = "1d";
     this.service.getParameters().maxSignalPayload = 65536;
     this.service.getParameters().maxBufferedSignals = 100;
@@ -336,7 +338,7 @@ export class WorkflowTestBase extends WebdaApplicationTest {
     key: string,
     payload?: any,
     target: { instance?: string; launcher?: string } = {}
-  ): Promise<{ delivered: number; launchers?: string[] }> {
+  ): Promise<{ delivered: number; needsName?: boolean }> {
     const input = { event, key, payload, ...target };
     const ctx = userId ? await this.userContext(userId, input) : useSystem(input);
     await callOperation(ctx, "Workflow.Signal");

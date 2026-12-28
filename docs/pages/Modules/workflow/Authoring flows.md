@@ -69,7 +69,8 @@ error is logged; when several do, the startup stops with an error naming the flo
 `Workflow` holding the same graph resolves its typed calls the same way when it is saved and registered.
 
 **`Wait.ForEvent`.** With `allow`, only these users and the system may send the signal: add the launcher to the list if
-it may. A `key` that comes from the input must be checked by the flow, see [Rights](./README.md#rights).
+it may. The sender names the launcher or the instance, unless the flow is launched by the system. See
+[Rights](./README.md#rights).
 
 **Task options** are an object literal of literals: `retries`, `backoff` (`"fixed"` / `"exponential"`), `delay` and
 `timeout` (Duration syntax), `useSystem`.
@@ -106,7 +107,7 @@ label is a letter followed by letters, digits, `_` or `-`, unique in the flow.
 
 ## `@Public`
 
-A flow needs a signed-in user. `@Public()` from `@webda/workflow` lets anybody launch it. See
+A flow needs a signed-in user or application. `@Public()` from `@webda/workflow` lets anybody launch it. See
 [Rights](./README.md#rights).
 
 ## `@Cron`

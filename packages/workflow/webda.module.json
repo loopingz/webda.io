@@ -137,6 +137,16 @@
             "description": "Maximum size of what an instance stores: its input, its journal and its output or error together (bytes of JSON).\nIt also limits each value the flow computes and the input of each task",
             "type": "number"
           },
+          "maxDepth": {
+            "default": 16,
+            "description": "Maximum number of flows between the first launch and a child flow, awaited or started",
+            "type": "number"
+          },
+          "maxDescendants": {
+            "default": 1000,
+            "description": "Maximum number of child flows of a launch, awaited or started, those of its child flows included",
+            "type": "number"
+          },
           "maxSignalPayload": {
             "default": 65536,
             "description": "Maximum size of a signal payload (bytes of JSON)",
@@ -309,8 +319,15 @@
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "userId": {
+                  "description": "User the limits are for: they are ignored when it is not the last saver",
+                  "type": "string"
                 }
               },
+              "required": [
+                "userId"
+              ],
               "type": "object"
             },
             "TaskOptions": {
@@ -463,8 +480,15 @@
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "userId": {
+                  "description": "User the limits are for: they are ignored when it is not the last saver",
+                  "type": "string"
                 }
               },
+              "required": [
+                "userId"
+              ],
               "type": "object"
             },
             "TaskOptions": {
@@ -617,8 +641,15 @@
                     "type": "string"
                   },
                   "type": "array"
+                },
+                "userId": {
+                  "description": "User the limits are for: they are ignored when it is not the last saver",
+                  "type": "string"
                 }
               },
+              "required": [
+                "userId"
+              ],
               "type": "object"
             },
             "TaskOptions": {
@@ -791,6 +822,15 @@
         "parent": {
           "type": "{ instance: string; key: string }"
         },
+        "root": {
+          "type": "string"
+        },
+        "depth": {
+          "type": "number"
+        },
+        "descendants": {
+          "type": "number"
+        },
         "createdAt": {
           "type": "number"
         },
@@ -810,6 +850,10 @@
               "additionalProperties": false,
               "description": "Who launched a workflow: the steps run as this identity",
               "properties": {
+                "application": {
+                  "description": "Principal of the application that launched it, when no user did: the steps run without identity",
+                  "type": "string"
+                },
                 "clientId": {
                   "description": "OAuth client id of the launcher session, when applicable",
                   "type": "string"
@@ -923,6 +967,14 @@
               "description": "Creation time (ms)",
               "type": "number"
             },
+            "depth": {
+              "description": "Number of flows between the first instance and this one",
+              "type": "number"
+            },
+            "descendants": {
+              "description": "Number of child flows of the whole tree, on its first instance",
+              "type": "number"
+            },
             "error": {
               "$ref": "#/definitions/WorkflowPublicError",
               "description": "Uncaught error, once ERROR"
@@ -949,6 +1001,10 @@
             "revision": {
               "description": "Revision of the instance",
               "type": "number"
+            },
+            "root": {
+              "description": "First instance of the tree of a child flow",
+              "type": "string"
             },
             "status": {
               "description": "Current status",
@@ -1180,6 +1236,10 @@
               "additionalProperties": false,
               "description": "Who launched a workflow: the steps run as this identity",
               "properties": {
+                "application": {
+                  "description": "Principal of the application that launched it, when no user did: the steps run without identity",
+                  "type": "string"
+                },
                 "clientId": {
                   "description": "OAuth client id of the launcher session, when applicable",
                   "type": "string"
@@ -1248,6 +1308,14 @@
               "$ref": "#/definitions/FlowDefinitionData",
               "description": "The definition the instance runs, pinned at launch"
             },
+            "depth": {
+              "description": "Number of flows between the first instance and this one",
+              "type": "number"
+            },
+            "descendants": {
+              "description": "Number of child flows of the whole tree, on its first instance",
+              "type": "number"
+            },
             "error": {
               "$ref": "#/definitions/FlowError",
               "description": "Uncaught error, once ERROR"
@@ -1278,6 +1346,10 @@
             "revision": {
               "description": "Revision of the instance, incremented by every write (compare-and-set)",
               "type": "number"
+            },
+            "root": {
+              "description": "First instance of the tree of a child flow, awaited or started",
+              "type": "string"
             },
             "status": {
               "description": "Current status",
@@ -1505,6 +1577,10 @@
               "additionalProperties": false,
               "description": "Who launched a workflow: the steps run as this identity",
               "properties": {
+                "application": {
+                  "description": "Principal of the application that launched it, when no user did: the steps run without identity",
+                  "type": "string"
+                },
                 "clientId": {
                   "description": "OAuth client id of the launcher session, when applicable",
                   "type": "string"
@@ -1573,6 +1649,14 @@
               "$ref": "#/definitions/FlowDefinitionData",
               "description": "The definition the instance runs, pinned at launch"
             },
+            "depth": {
+              "description": "Number of flows between the first instance and this one",
+              "type": "number"
+            },
+            "descendants": {
+              "description": "Number of child flows of the whole tree, on its first instance",
+              "type": "number"
+            },
             "error": {
               "$ref": "#/definitions/FlowError",
               "description": "Uncaught error, once ERROR"
@@ -1603,6 +1687,10 @@
             "revision": {
               "description": "Revision of the instance, incremented by every write (compare-and-set)",
               "type": "number"
+            },
+            "root": {
+              "description": "First instance of the tree of a child flow, awaited or started",
+              "type": "string"
             },
             "status": {
               "description": "Current status",
@@ -2661,11 +2749,9 @@
         "delivered": {
           "type": "number"
         },
-        "launchers": {
-          "items": {
-            "type": "string"
-          },
-          "type": "array"
+        "needsName": {
+          "default": false,
+          "type": "boolean"
         }
       },
       "required": [

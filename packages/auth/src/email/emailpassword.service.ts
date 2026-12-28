@@ -128,6 +128,10 @@ const DUMMY_HASH = "$2b$10$Loq148myoR.Yp2D2x5zkj.Z0FQq2afzaddIc2PGWzzdJCOEL.FZ4W
  * @returns true for an http(s) url without credentials, query or fragment
  */
 function isPublicAddress(address: string): boolean {
+  // A URL parser reads a backslash as a slash, a mail client may not
+  if (address.includes("\\")) {
+    return false;
+  }
   let url: URL;
   try {
     url = new URL(address);
@@ -235,7 +239,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     const base = this.linkBase();
     if (base !== undefined && !isPublicAddress(base)) {
       throw new Error(
-        `EmailPasswordProvider '${this.getName()}': 'baseUrl' must be an http(s) address without credentials, query or fragment`
+        `EmailPasswordProvider '${this.getName()}': 'baseUrl' must be an http(s) address without credentials, query, fragment or backslash`
       );
     }
     // The address in a mail cannot come from the request that triggers it
@@ -279,7 +283,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     if (/^\w+:\/\//.test(url)) {
       return url;
     }
-    return baseUrl ? `${baseUrl}${url}` : undefined;
+    return baseUrl ? `${baseUrl.replace(/\/+$/, "")}/${url.replace(/^\/+/, "")}` : undefined;
   }
 
   /**

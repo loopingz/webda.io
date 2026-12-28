@@ -117,7 +117,7 @@ class EmailLinksTest extends EmailTest {
       params.baseUrl = baseUrl;
       await assert.rejects(() => this.email.init(), /'baseUrl' must be an http\(s\) address/, baseUrl);
     }
-    for (const baseUrl of ["https://api.example.com?x=1", "https://api.example.com#x"]) {
+    for (const baseUrl of ["https://api.example.com?x=1", "https://api.example.com#x", "https://api.example.com\\v1"]) {
       params.baseUrl = baseUrl;
       await assert.rejects(() => this.email.init(), /'baseUrl' must be an http\(s\) address/, baseUrl);
     }
@@ -137,6 +137,17 @@ class EmailLinksTest extends EmailTest {
     );
     params.url = "javascript://api.example.com/auth/email";
     await assert.rejects(() => this.email.init(), /'baseUrl' must be an http\(s\) address/);
+  }
+
+  @test
+  oneSlashBetweenTheAddressAndTheUrl() {
+    const params = this.email.getParameters();
+    for (const baseUrl of ["https://api.example.com", "https://api.example.com/"]) {
+      for (const url of ["auth/email", "/auth/email", "//auth/email"]) {
+        Object.assign(params, { baseUrl, url });
+        assert.strictEqual(this.email.buildLink("/verify", "t"), "https://api.example.com/auth/email/verify?token=t");
+      }
+    }
   }
 
   @test

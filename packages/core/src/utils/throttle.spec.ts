@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { AttemptLedger, attemptDelay, countAttempt } from "./throttle.js";
+import { AttemptLedger, attemptDelay, countAttempt, uncountAttempt } from "./throttle.js";
 
 /**
  * In-memory record behind the reference interface countAttempt uses, each call resolving on a later tick as a store
@@ -140,6 +140,74 @@ class ThrottleTest {
       () => countAttempt(ref, "_attempts", "_lastAttemptAt", { failedBeforeDelay: 3 }),
       /store unreachable/
     );
+  }
+
+  @test
+  async attemptGivenBack() {
+    const params = { failedBeforeDelay: 2, lockout: HOUR, delay: 1000 };
+    const attempt = (ref: any, before: any) => countAttempt(ref, "_attempts", "_lastAttemptAt", params, before);
+    const giveBack = (ref: any, before: any) => uncountAttempt(ref, "_attempts", "_lastAttemptAt", params, before);
+    const record: any = {};
+    const ref = memoryRef(record);
+    // Free attempts, taken in parallel
+    await Promise.all([attempt(ref, {}), attempt(ref, {})]);
+    await Promise.all([giveBack(ref, {}), giveBack(ref, undefined)]);
+    assert.strictEqual(record._attempts, 0);
+    // A success cleared the count meanwhile: no attempt is earned
+    await attempt(ref, {});
+    record._attempts = 0;
+    await giveBack(ref, {});
+    assert.strictEqual(record._attempts, 0);
+    // After a delay: the count and the time of the last checked attempt come back
+    const before = { _attempts: 4, _lastAttemptAt: Date.now() - HOUR };
+    Object.assign(record, before);
+    assert.strictEqual(await attempt(ref, before), false);
+    await giveBack(ref, before);
+    assert.deepStrictEqual(record, before);
+    delete record._lastAttemptAt;
+    assert.strictEqual(await attempt(ref, { _attempts: 4 }), false);
+    await giveBack(ref, { _attempts: 4 });
+    assert.deepStrictEqual(record, { _attempts: 4, _lastAttemptAt: 0 });
+    // Another attempt was counted since: its delay stays
+    record._attempts = 6;
+    record._lastAttemptAt = 12;
+    await giveBack(ref, before);
+    assert.deepStrictEqual(record, { _attempts: 6, _lastAttemptAt: 12 });
+    // A store failure is not a condition that no longer holds
+    ref.patch = async () => {
+      throw new Error("store unreachable");
+    };
+    await assert.rejects(() => giveBack(ref, before), /store unreachable/);
+    await assert.rejects(() => uncountAttempt(ref, "_attempts", "_lastAttemptAt", {}, {}), /store unreachable/);
+  }
+
+  @test
+  ledgerTakesBackExactlyWhatItCounted() {
+    const ledger = new AttemptLedger();
+    const params = { failedBeforeDelay: 3, lockout: 3000, delay: 1000 };
+    for (let i = 0; i < 3; i++) {
+      ledger.count("a", params, 0);
+    }
+    // One attempt is forgotten per second. Taking attempts back does not make it forget faster, nor wait longer
+    for (let i = 0; i < 50; i++) {
+      assert.strictEqual(ledger.isDelayed("a", params, 1001), false);
+      assert.strictEqual(ledger.count("a", params, 1001), false);
+      ledger.uncount("a");
+    }
+    assert.strictEqual(ledger.isDelayed("a", params, 999), true);
+    // Two attempts in parallel, both taken back
+    ledger.count("b", params, 0);
+    ledger.count("b", params, 0);
+    ledger.count("b", params, 0);
+    ledger.uncount("b");
+    ledger.uncount("b");
+    ledger.uncount("b");
+    ledger.count("c", params, 0);
+    ledger.uncount("c");
+    // Nothing is left of a key that only succeeded, and keys are not kept as they are
+    assert.strictEqual(ledger.size, 1);
+    ledger.count("x".repeat(100000), params, 0);
+    assert.ok([...(ledger as any).entries.keys()].every(key => key.length === 43));
   }
 
   @test

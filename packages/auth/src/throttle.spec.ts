@@ -63,7 +63,10 @@ class ThrottleTest {
     await assert.rejects(() => a.patch({ _loginAttempts: 9 }, "_loginAttempts", 0), /Condition failed/);
     await assert.rejects(() => phantoms.ref("b@x.com").patch({ _loginAttempts: 9 }, "_loginAttempts", 1), /Condition/);
     assert.deepStrictEqual(await a.get(), { _loginAttempts: 4, _lastLoginAttemptAt: 6 });
-    // Bounded: the oldest record is dropped, and counted from scratch like one never seen
+    // The emails themselves are not kept, whatever their length
+    await phantoms.ref("x".repeat(100000)).get();
+    assert.ok([...(phantoms as any).records.keys()].every(key => key.length === 43));
+    // Bounded: the oldest records are dropped, and counted from scratch like one never seen
     await phantoms.ref("c@x.com").get();
     assert.deepStrictEqual(await a.get(), {});
     // The same rule as a stored ident applies

@@ -1,6 +1,7 @@
+import { createHash } from "node:crypto";
 import type { Ident, IdentThrottle } from "@webda/core";
 // Generic attempt counting lives in core, shared with the MFA behavior
-export { countAttempt, type ThrottleParameters } from "@webda/core";
+export { countAttempt, uncountAttempt, type ThrottleParameters } from "@webda/core";
 
 /** Login failure state of an ident: its top-level `_loginAttempts` / `_lastLoginAttemptAt` attributes */
 export type LoginAttempts = Pick<Ident, "_loginAttempts" | "_lastLoginAttemptAt">;
@@ -62,7 +63,7 @@ export function markSent(t: IdentThrottle | undefined, now: number = Date.now())
  * dropped past `capacity`.
  */
 export class PhantomAttempts {
-  /** Counters by email */
+  /** Counters by digest of the email: its length does not matter */
   protected records = new Map<string, Record<string, number>>();
 
   /**
@@ -77,13 +78,14 @@ export class PhantomAttempts {
    * @returns the counters of an email, created when missing
    */
   protected record(email: string): Record<string, number> {
-    let record = this.records.get(email);
+    const id = createHash("sha256").update(email).digest("base64url");
+    let record = this.records.get(id);
     if (!record) {
       if (this.records.size >= this.capacity) {
         this.records.delete(this.records.keys().next().value as string);
       }
       record = {};
-      this.records.set(email, record);
+      this.records.set(id, record);
     }
     return record;
   }

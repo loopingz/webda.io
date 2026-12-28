@@ -62,12 +62,24 @@ pnpm add @webda/auth
         "delay": 1000, // first delay in ms, doubled by each further failure
         "lockout": 900000, // longest delay in ms (15 min)
         "accountFailedBeforeDelay": 30, // failures on one account from unknown addresses (default 10 x failedBeforeDelay)
-        "sourceFailedBeforeDelay": 30 // failures of one address on all accounts (default 10 x failedBeforeDelay)
+        "sourceFailedBeforeDelay": 30, // failures of one address on all accounts (default 10 x failedBeforeDelay)
+        "networkFailedBeforeDelay": 300, // the same for an IPv6 /48 network (default 10 x sourceFailedBeforeDelay)
+        "registrationsBeforeDelay": 30 // registrations of one address (default 10 x failedBeforeDelay)
       },
       "hashing": {
+        "algorithm": "scrypt", // "bcrypt" while instances that only know bcrypt still run
         "cost": 15, // log2 of the scrypt work factor (32 MiB per hash)
         "concurrency": 2, // hashes computed at once, keep it below UV_THREADPOOL_SIZE (default 4)
-        "queue": 64 // hashes waiting; one more answers 503 PASSWORD_BUSY
+        "parallelization": 3, // scrypt p: multiplies the time, not the memory
+        "queue": 32, // hashes waiting; one more answers 503 PASSWORD_BUSY
+        "reserved": 8, // places of the queue for the addresses and browsers already known (default queue / 4)
+        "perSource": 8 // places of the queue one address may take (default queue / 4)
+      },
+      "deviceCookie": {
+        // recognizes a browser that logged in; set sameSite to "none" like the session cookie for a cross-site API
+        "name": "webda-device",
+        "maxAge": 7776000, // seconds (90 days)
+        "sameSite": "lax"
       },
       // Pages of YOUR front-end (example values, there are no defaults). init() fails naming a missing key:
       // failure and recover are always required, verified and register unless verification is "none"
@@ -205,23 +217,34 @@ account: after a number of free attempts, a delay is asked between two attempts.
 with each further failure and never exceeds `lockout` (15 min). An attempt made too early answers `THROTTLED` (429)
 without checking the password, and does not extend the delay. When the delay ends, one attempt is checked.
 
-A failed login is counted three times:
+A failed login is counted several times:
 
-| Count                                                 | Free attempts                   | Kept in                                             |
-| ----------------------------------------------------- | ------------------------------- | --------------------------------------------------- |
-| One address on one account                            | `failedBeforeDelay` (3)         | the memory of the process                           |
-| One address on all the accounts it never logged in to | `sourceFailedBeforeDelay` (30)  | the memory of the process                           |
-| All the addresses that never logged in to the account | `accountFailedBeforeDelay` (30) | the ident (`_loginAttempts`, `_lastLoginAttemptAt`) |
+| Count                                                                     | Free attempts                    | Kept in                                             |
+| ------------------------------------------------------------------------- | -------------------------------- | --------------------------------------------------- |
+| One address on one account                                                | `failedBeforeDelay` (3)          | the memory of the process                           |
+| One address on all the accounts it never logged in to                     | `sourceFailedBeforeDelay` (30)   | the memory of the process                           |
+| One IPv6 /48 network on all the accounts its addresses never logged in to | `networkFailedBeforeDelay` (300) | the memory of the process                           |
+| All the addresses that never logged in to the account                     | `accountFailedBeforeDelay` (30)  | the ident (`_loginAttempts`, `_lastLoginAttemptAt`) |
+| One browser that already logged in to the account, instead of the others  | `failedBeforeDelay` (3)          | the memory of the process                           |
 
-- **The owner is not kept out by others.** The last 8 addresses that logged in to an account, or recovered it, are
-  remembered on the user (`__knownSources`, as digests). Only the first count applies to them. An owner who comes from a
-  new address while the account is under attack may have to wait: a password recovery makes the address known.
+- **A browser that already logged in is not kept out by others**, even behind an address shared with them. A login or a
+  registration with a password sets a signed cookie (`webda-device`, `HttpOnly`) for this account: the attempts sent with
+  it only have their own count. It logs nobody in, and is no longer recognized once the password changes.
+- The last 8 addresses that logged in to an account, registered it or recovered it are remembered on the user
+  (`__knownSources`, as digests keyed with the keys of the application). Without the cookie, only the first count
+  applies to them: somebody failing from the same address on the same account still delays the owner there.
+- An owner with a new browser on a new address may have to wait while the account is under attack: a password
+  recovery makes the address known.
+- **Registrations are counted too**: past `registrationsBeforeDelay` (30) from one address, or 10 times more from one
+  IPv6 /48 network, `Auth.Email.Register` answers `THROTTLED`.
 - **An unknown email answers like an existing one**: it is counted the same way and a password hash is computed too.
 - An address is an IPv4 address, or the /64 network of an IPv6 address. Behind a reverse proxy, set the `trustedProxies`
   of the `HttpServer`: otherwise all the clients share the address of the proxy, and its count.
-- With several instances, the first two counts are per instance; the third is shared through the store. Add
+- With several instances, the counts kept in memory are per instance; the one of the ident is shared through the store. Add
   [`@webda/fail2ban`](../Modules/fail2ban/README.md) to ban an address on all of them.
-- A success, or a successful `Auth.Password.Recover`, clears the counts of the account.
+- A success from an address that was not known, or a successful `Auth.Password.Recover`, clears the count of the account.
+- `Authentication.LoginFailed` is emitted with `throttled: true` for an attempt refused because of the failures of the
+  same address. An attempt refused because of the failures of others emits nothing: its address did nothing.
 
 `User.Password.Change` and `Auth.Password.Change` count the checks of the current password on the user
 (`_passwordAttempts`, `_lastPasswordAttemptAt`), with `failedBeforeDelay`, `delay` and `lockout`. A model of yours that
@@ -231,12 +254,23 @@ Recovery and verification tokens are signed: they cannot be guessed, and their a
 ### Password hashes
 
 Passwords are hashed with scrypt (`node:crypto`), in the thread pool of Node.js: a login does not block the other
-requests. `hashing.concurrency` hashes are computed at once and `hashing.queue` wait for their turn. Past that, the
-operation answers `PASSWORD_BUSY` (503) and the attempt is not held against the address.
+requests. The defaults, `cost: 15` with `parallelization: 3`, are one of the settings the
+[OWASP password storage recommendations](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)
+give as equivalent; the others are 17 with 1, 16 with 2, 14 with 5 and 13 with 10. A hash needs 2^`cost` KiB of memory:
+32 MiB for 15, 128 MiB for 17, times `hashing.concurrency`.
 
-The bcrypt hashes of the earlier versions are still verified. A hash made with bcrypt or with another `cost` is replaced
-at the next successful login; the sessions of the user stay valid. Until then, an account with a bcrypt hash does not take
-exactly the same time to answer as an unknown email.
+`hashing.concurrency` hashes are computed at once and `hashing.queue` wait for their turn: with a hash of 200 ms, a full
+queue of 32 is about 3 seconds. An address takes at most `hashing.perSource` places, and the last `hashing.reserved`
+places are for the browsers and addresses that already logged in to the account, which are also served first. Without a
+place, the operation answers `PASSWORD_BUSY` (503) and the attempt is held against nobody.
+
+The bcrypt hashes of the earlier versions are still verified. A hash made with another algorithm, `cost` or
+`parallelization` is replaced at the next successful login; the sessions of the user stay valid. Until then, an account
+with a bcrypt hash does not take exactly the same time to answer as an unknown email.
+
+A version of the application that only knows bcrypt refuses the passwords hashed with scrypt. Set `hashing.algorithm` to
+`"bcrypt"` while such instances still run on the same data, see the
+[migration guide](../Migration/Migration.md#password-checks).
 
 The hashing options are process-wide, like the [password policy](#password-policy).
 
@@ -725,26 +759,26 @@ Other rules:
 
 Listen on the `Authentication` service. All payloads include `context`.
 
-| Event                           | Payload                                                                                                                                        |
-| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Authentication.Register`       | `user`, `data`, `identId`, `identity`                                                                                                          |
-| `Authentication.Login`          | `userId`, `user`, `identId`, `ident`, `provider`, `identity`                                                                                   |
-| `Authentication.LoginFailed`    | `user` (undefined for an unknown email)                                                                                                        |
-| `Authentication.Logout`         | -                                                                                                                                              |
-| `Authentication.GetMe`          | `user`                                                                                                                                         |
-| `Authentication.PasswordCreate` | `user`, `password`                                                                                                                             |
-| `Authentication.PasswordUpdate` | `user`, `password`                                                                                                                             |
-| `Authentication.Linked`         | `user`, `ident`                                                                                                                                |
-| `Authentication.Unlinked`       | `user`, `ident` (projection: `uuid`, `provider`, `providerUid`, `email`, `verifiedAt`, `lastUsedAt`, `userId`; no provider tokens nor profile) |
-| `Authentication.MfaEnabled`     | `user`, `userId`, `method`                                                                                                                     |
-| `Authentication.MfaDisabled`    | `user`, `userId`, `method`                                                                                                                     |
-| `Authentication.MfaVerified`    | `user`, `userId`, `method`, `stepUp` (true when a logged session verified again)                                                               |
-| `Authentication.MfaFailed`      | `user`, `userId`, `method`                                                                                                                     |
+| Event                           | Payload                                                                                                                                           |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Authentication.Register`       | `user`, `data`, `identId`, `identity`                                                                                                             |
+| `Authentication.Login`          | `userId`, `user`, `identId`, `ident`, `provider`, `identity`                                                                                      |
+| `Authentication.LoginFailed`    | `user` (undefined for an unknown email), `throttled` (true when refused without checking the password, see [Login throttling](#login-throttling)) |
+| `Authentication.Logout`         | -                                                                                                                                                 |
+| `Authentication.GetMe`          | `user`                                                                                                                                            |
+| `Authentication.PasswordCreate` | `user`, `password`                                                                                                                                |
+| `Authentication.PasswordUpdate` | `user`, `password`                                                                                                                                |
+| `Authentication.Linked`         | `user`, `ident`                                                                                                                                   |
+| `Authentication.Unlinked`       | `user`, `ident` (projection: `uuid`, `provider`, `providerUid`, `email`, `verifiedAt`, `lastUsedAt`, `userId`; no provider tokens nor profile)    |
+| `Authentication.MfaEnabled`     | `user`, `userId`, `method`                                                                                                                        |
+| `Authentication.MfaDisabled`    | `user`, `userId`, `method`                                                                                                                        |
+| `Authentication.MfaVerified`    | `user`, `userId`, `method`, `stepUp` (true when a logged session verified again)                                                                  |
+| `Authentication.MfaFailed`      | `user`, `userId`, `method`                                                                                                                        |
 
 The `identity` of `Authentication.Register` and `Authentication.Login` never carries the provider `tokens` (see
 [OAuth providers](#oauth-providers)). `Authentication.Register` is emitted before the new user is saved: it can still
 change it. `Authentication.LoginFailed`
-carries `{ context, user }` only (`user` is undefined for an unknown email).
+carries `{ context, user, throttled }` only (`user` is undefined for an unknown email).
 
 ## Errors
 

@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { AttemptLedger, Ident, Password, runAsSystem, usePasswordHashing } from "@webda/core";
+import { AttemptLedger, Ident, Password, PasswordBusy, runAsSystem, useCrypto, usePasswordHashing } from "@webda/core";
 import { EmailTest } from "../test/emailtest.js";
 import { PhantomAttempts } from "../throttle.js";
 import { signEmailToken } from "./tokens.js";
@@ -18,12 +18,15 @@ class LoginThrottleTest extends EmailTest {
    * @param email - email
    * @param password - password
    * @param ip - client address
+   * @param device - device cookie
    * @returns 200 or the status of the error
    */
-  async login(email: string, password: string = "wrong-password", ip?: string): Promise<number> {
+  async login(email: string, password: string = "wrong-password", ip?: string, device?: string): Promise<number> {
     this.clientIp = ip;
     try {
-      await this.op("Auth.Email.Login", { email, password });
+      const cookie = device ? { cookie: `webda-device=${device}` } : {};
+      const headers = { "content-type": "application/json", ...cookie };
+      await this.op("Auth.Email.Login", { email, password }, undefined, headers);
       return 200;
     } catch (err: any) {
       return err.getResponseCode();
@@ -49,7 +52,9 @@ class LoginThrottleTest extends EmailTest {
   async beforeEach() {
     await super.beforeEach();
     // The service outlives a test: each one starts with nothing counted and its own account
-    (this.email as any).attempts = new AttemptLedger();
+    for (const ledger of ["attempts", "sources", "devices", "registrations"]) {
+      (this.email as any)[ledger] = new AttemptLedger();
+    }
     (this.email as any).phantoms = new PhantomAttempts();
     EMAIL = `owner${accounts++}@x.com`;
   }
@@ -60,6 +65,171 @@ class LoginThrottleTest extends EmailTest {
   async register(): Promise<void> {
     this.clientIp = undefined;
     await this.op("Auth.Email.Register", { email: EMAIL, password: PASSWORD });
+  }
+
+  /**
+   * Return the stored user of the test
+   * @returns the stored user of the test
+   */
+  async storedUser(): Promise<any> {
+    const ident = await Ident.ref(Ident.key(EMAIL, "email")).get();
+    return this.auth.getUserModel().ref(ident.getUser().toString()).get();
+  }
+
+  @test
+  async registrationsAreCountedPerSource() {
+    this.email.getParameters().throttle.registrationsBeforeDelay = 2;
+    const register = async (name: string, ip?: string, password = PASSWORD) => {
+      this.clientIp = ip;
+      try {
+        await this.op("Auth.Email.Register", { email: `${accounts++}-${name}@x.com`, password });
+        return 200;
+      } catch (err: any) {
+        return err.getResponseCode();
+      }
+    };
+    // Refused by the policy: nothing was hashed, nothing is counted
+    assert.strictEqual(await register("short", "198.51.100.1", "short"), 400);
+    assert.strictEqual(await register("a", "198.51.100.1"), 200);
+    assert.strictEqual(await register("b", "198.51.100.1"), 200);
+    assert.strictEqual(await register("c", "198.51.100.1"), 429);
+    assert.strictEqual(await register("d", "198.51.100.2"), 200);
+    // An IPv6 network: 10 times more, whatever the /64
+    const codes: number[] = [];
+    for (let i = 0; i < 21; i++) {
+      codes.push(await register("v6", `2001:db8:1:${i}::1`));
+    }
+    assert.deepStrictEqual([codes.filter(c => c === 200).length, codes[20]], [20, 429]);
+    assert.strictEqual(await register("v6", "2001:db8:2:1::1"), 200);
+    // Without address there is no source to count
+    for (let i = 0; i < 3; i++) {
+      assert.strictEqual(await register("none"), 200);
+    }
+  }
+
+  @test
+  async registeringMakesTheSourceKnown() {
+    this.email.getParameters().throttle.accountFailedBeforeDelay = 2;
+    this.clientIp = "192.0.2.10";
+    await this.op("Auth.Email.Register", { email: EMAIL, password: PASSWORD });
+    assert.ok(this.responseCookies["webda-device"].value);
+    await this.logins(3, EMAIL, "198.51.100.%");
+    assert.strictEqual(await this.login(EMAIL, PASSWORD, "198.51.100.200"), 429);
+    assert.strictEqual(await this.login(EMAIL, PASSWORD, "192.0.2.10"), 200);
+  }
+
+  @test
+  async refusedAttemptsStoreNothing() {
+    this.email.getParameters().throttle.sourceFailedBeforeDelay = 2;
+    const { attempts, sources, phantoms } = this.email as any;
+    await this.logins(2, "first%@x.com", "198.51.100.1");
+    const kept = [attempts.size, sources.size, phantoms.records.size];
+    assert.deepStrictEqual([...new Set(await this.logins(20, "other%@x.com", "198.51.100.1"))], [429]);
+    assert.deepStrictEqual([attempts.size, sources.size], kept.slice(0, 2));
+    // The accounts tried do not take the place of the sources
+    (this.email as any).attempts = new AttemptLedger(1);
+    await this.logins(5, "again%@x.com", "203.0.113.%");
+    assert.strictEqual(await this.login("last@x.com", undefined, "198.51.100.1"), 429);
+  }
+
+  @test
+  async oneNetworkIsDelayed() {
+    this.email.getParameters().throttle.networkFailedBeforeDelay = 3;
+    const events: any[] = [];
+    const listener = (evt: any) => void events.push(evt);
+    this.auth.on("Authentication.LoginFailed", listener);
+    assert.deepStrictEqual(await this.logins(5, "user%@x.com", "2001:db8:1:%::1"), [403, 403, 403, 429, 429]);
+    assert.strictEqual(await this.login("user1@x.com", undefined, "2001:db8:2:1::1"), 403);
+    this.auth.off("Authentication.LoginFailed", listener);
+    // The other addresses of the network filled this count: nothing is reported against this one
+    assert.deepStrictEqual(
+      events.map(evt => evt.throttled),
+      [undefined, undefined, undefined, undefined]
+    );
+  }
+
+  @test
+  async onlyTheOwnRefusalsOfAnAddressAreReported() {
+    await this.register();
+    this.email.getParameters().throttle.accountFailedBeforeDelay = 4;
+    this.email.getParameters().throttle.sourceFailedBeforeDelay = 5;
+    let events: any[] = [];
+    const listener = (evt: any) => void events.push(evt);
+    this.auth.on("Authentication.LoginFailed", listener);
+    const reported = () => {
+      const res = events.map(evt => [!!evt.throttled, !!evt.user, evt.context.getHttpContext().getClientIp()]);
+      events = [];
+      return res;
+    };
+    // This address on this account
+    await this.logins(4, EMAIL, "198.51.100.1");
+    assert.deepStrictEqual(reported().slice(-1), [[true, true, "198.51.100.1"]]);
+    // This address on many accounts
+    await this.logins(3, "nobody%@x.com", "198.51.100.1");
+    assert.deepStrictEqual(reported(), [
+      [false, false, "198.51.100.1"],
+      [false, false, "198.51.100.1"],
+      [true, false, "198.51.100.1"]
+    ]);
+    // The account count, filled by others: the address that is refused did nothing
+    assert.deepStrictEqual(await this.logins(2, EMAIL, "203.0.113.%"), [403, 429]);
+    assert.deepStrictEqual(reported(), [[false, true, "203.0.113.0"]]);
+    // Without address there is nobody to report
+    this.email.getParameters().throttle.accountFailedBeforeDelay = 100;
+    assert.deepStrictEqual(await this.logins(4, "nobody@x.com"), [403, 403, 403, 429]);
+    assert.strictEqual(reported().length, 3);
+    this.auth.off("Authentication.LoginFailed", listener);
+  }
+
+  @test
+  async deviceKeepsTheOwnerIn() {
+    await this.register();
+    const shared = "198.51.100.1";
+    assert.strictEqual(await this.login(EMAIL, PASSWORD, shared), 200);
+    const { value: device, options } = this.responseCookies["webda-device"];
+    assert.ok(options.httpOnly);
+    assert.strictEqual(options.maxAge, 7776000);
+    // Somebody else fails from the same address: it is delayed, the browser of the owner is not
+    await this.logins(4, EMAIL, shared);
+    assert.strictEqual(await this.login(EMAIL, PASSWORD, shared), 429);
+    assert.strictEqual(await this.login(EMAIL, PASSWORD, shared, device), 200);
+    // and its success does not give attempts back to the others
+    assert.strictEqual(await this.login(EMAIL, PASSWORD, shared), 429);
+    // Its own failures are counted, from wherever it comes
+    const codes: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      codes.push(await this.login(EMAIL, undefined, `203.0.113.${i}`, device));
+    }
+    assert.deepStrictEqual(codes, [403, 403, 403, 429]);
+    // It is a device of this account only, and nobody can make one
+    assert.strictEqual(await this.login(EMAIL, PASSWORD, shared, `${device.slice(0, -4)}AAAA`), 429);
+    const first = EMAIL;
+    EMAIL = `owner${accounts++}@x.com`;
+    await this.register();
+    const other = this.responseCookies["webda-device"].value;
+    assert.strictEqual(await this.login(first, PASSWORD, shared, other), 429);
+  }
+
+  @test
+  async deviceEndsWithThePassword() {
+    this.clientIp = "192.0.2.10";
+    const ctx = await this.ctx();
+    await this.op("Auth.Email.Register", { email: EMAIL, password: PASSWORD }, ctx);
+    const before = this.responseCookies["webda-device"].value;
+    this.elapse(5);
+    await this.op("Auth.Password.Change", { current: PASSWORD, next: "another-password" }, ctx);
+    const after = this.responseCookies["webda-device"].value;
+    this.email.getParameters().throttle.accountFailedBeforeDelay = 1;
+    await this.logins(1, EMAIL, "198.51.100.1");
+    assert.strictEqual(await this.login(EMAIL, "another-password", "203.0.113.1", before), 429);
+    assert.strictEqual(await this.login(EMAIL, "another-password", "203.0.113.1", after), 200);
+    // A password that never changed, as in earlier data
+    const user = await this.storedUser();
+    delete user.password.changedAt;
+    await runAsSystem(() => user.save());
+    assert.strictEqual(await this.login(EMAIL, "another-password", "203.0.113.2", after), 200);
+    // Outside of a web request there is no cookie to set
+    await (this.email as any).rememberDevice({}, user);
   }
 
   @test
@@ -181,7 +351,7 @@ class LoginThrottleTest extends EmailTest {
     assert.ok((await ref.get()).password.__hash.startsWith("$2"));
     assert.strictEqual(await this.login(EMAIL, PASSWORD, "192.0.2.10"), 200);
     const upgraded: any = await ref.get();
-    assert.ok(upgraded.password.__hash.startsWith("$scrypt$ln=15,r=8,p=1$"));
+    assert.ok(upgraded.password.__hash.startsWith("$scrypt$ln=10,r=8,p=3$"));
     // Same password: the sessions opened with it stay valid
     assert.strictEqual(upgraded.password.changedAt, 7);
     assert.strictEqual(await this.login(EMAIL, PASSWORD, "192.0.2.10"), 200);
@@ -209,6 +379,34 @@ class LoginThrottleTest extends EmailTest {
       Password.prototype.upgrade = upgrade;
     }
     assert.ok(await (await ref.get()).password.verify("another-password"));
+  }
+
+  @test
+  async upgradeIsAConditionalWrite() {
+    await this.register();
+    const user = await this.storedUser();
+    user.password.setHash(EARLIER_HASH, 7);
+    await runAsSystem(() => user.save());
+    const repository: any = user.getRepository();
+    const patch = repository.patch;
+    let changed = false;
+    repository.patch = async function changeMeanwhile(key: any, data: any, ...condition: any[]) {
+      if (data.password && !changed) {
+        // The password changes after the stored hash was read again
+        changed = true;
+        const changing: any = await user.ref().get();
+        await changing.password.set("another-password");
+        await changing.save();
+      }
+      return patch.call(this, key, data, ...condition);
+    };
+    try {
+      assert.strictEqual(await this.login(EMAIL, PASSWORD), 200);
+    } finally {
+      repository.patch = patch;
+    }
+    assert.ok(changed);
+    assert.ok(await (await this.storedUser()).password.verify("another-password"));
   }
 
   @test
@@ -269,7 +467,9 @@ class LoginThrottleTest extends EmailTest {
     const ident = await Ident.ref(Ident.key(EMAIL, "email")).get();
     const user: any = await this.auth.getUserModel().ref(ident.getUser().toString()).get();
     assert.strictEqual(user.__knownSources.length, 8);
-    assert.ok(!JSON.stringify(user.__knownSources).includes("192.0.2"));
+    // Keyed digests: trying every address does not find it
+    assert.ok(user.__knownSources.every((tag: string) => /^\w+\.[0-9a-f]{64}$/.test(tag)));
+    assert.ok(await useCrypto().hmacVerify(`known-source\n${user.getUUID()}\n192.0.2.10`, user.__knownSources[7]));
     // A request without address is never a known source
     assert.strictEqual(await this.login(EMAIL, PASSWORD), 200);
     assert.strictEqual((await this.auth.getUserModel().ref(user.getUUID()).get()).__knownSources.length, 8);
@@ -280,7 +480,7 @@ class LoginThrottleTest extends EmailTest {
     await this.register();
     this.email.getParameters().hashing = { cost: 12, concurrency: 1, queue: 0 };
     this.email.resolve();
-    assert.deepStrictEqual(usePasswordHashing(), { cost: 12, concurrency: 1, queue: 0 });
+    assert.strictEqual(usePasswordHashing().queue, 0);
     this.clientIp = "198.51.100.1";
     for (let i = 0; i < 4; i++) {
       const burst = await Promise.allSettled([
@@ -293,9 +493,33 @@ class LoginThrottleTest extends EmailTest {
       assert.strictEqual(codes.filter(c => c === 503).length, 2, codes.join());
       assert.ok(!codes.includes(429), codes.join());
     }
+    // The account is not either, once it is delayed
+    assert.strictEqual(await this.login(EMAIL, PASSWORD, "192.0.2.77"), 200);
+    this.email.getParameters().throttle.accountFailedBeforeDelay = 1;
+    await this.logins(1, EMAIL, "198.51.100.1");
+    this.elapse(900001);
+    const verify = Password.prototype.verify;
+    Password.prototype.verify = async () => {
+      throw new PasswordBusy();
+    };
+    try {
+      assert.strictEqual(await this.login(EMAIL, PASSWORD, "203.0.113.1"), 503);
+      assert.strictEqual(await this.login(EMAIL, PASSWORD, "192.0.2.77"), 503);
+    } finally {
+      Password.prototype.verify = verify;
+    }
+    assert.strictEqual(await this.login(EMAIL, PASSWORD, "203.0.113.2"), 200);
     // What was refused as busy is not held against the account or the source
     assert.strictEqual(await this.login(EMAIL, PASSWORD, "198.51.100.1"), 200);
     await this.email.stop();
-    assert.deepStrictEqual(usePasswordHashing(), { cost: 15, concurrency: 2, queue: 64 });
+    assert.deepStrictEqual(usePasswordHashing(), {
+      algorithm: "scrypt",
+      cost: 15,
+      parallelization: 3,
+      concurrency: 2,
+      queue: 32,
+      reserved: 8,
+      perSource: 8
+    });
   }
 }

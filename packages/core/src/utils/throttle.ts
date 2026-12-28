@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { runAsSystem } from "../contexts/execution.js";
 
 /** Throttle configuration options */
@@ -92,23 +93,108 @@ export async function countAttempt(
 }
 
 /**
+ * Give back an attempt counted by {@link countAttempt} that was not checked in the end (the server was busy)
+ * @param ref - model reference given to countAttempt
+ * @param attrCount - attribute counting the attempts
+ * @param attrTs - attribute holding the timestamp of the last counted attempt
+ * @param params - throttle parameters
+ * @param before - the record, or its two attributes, as it was before countAttempt
+ */
+export async function uncountAttempt(
+  ref: any,
+  attrCount: string,
+  attrTs: string,
+  params: ThrottleParameters,
+  before: any
+): Promise<void> {
+  const count: number = before?.[attrCount] ?? 0;
+  await runAsSystem(async () => {
+    if (count < (params.failedBeforeDelay ?? 5)) {
+      await ref.incrementAttribute(attrCount, -1);
+      // A success cleared the count meanwhile: it never goes below zero, that would be a free attempt more
+      await ref.patch({ [attrCount]: 0 }, attrCount, -1).catch(ignoreConditionFailure);
+      return;
+    }
+    // The delay runs from the last attempt that was checked, unless another one was counted since
+    await ref
+      .patch({ [attrCount]: count, [attrTs]: before[attrTs] ?? 0 }, attrCount, count + 1)
+      .catch(ignoreConditionFailure);
+  });
+}
+
+/**
+ * Ignore the failure of a conditional write whose condition no longer holds
+ * @param err - error thrown by the write
+ * @throws any other error
+ */
+function ignoreConditionFailure(err: unknown): void {
+  if (!isConditionFailure(err)) {
+    throw err;
+  }
+}
+
+/** Count and timestamp of the last counted attempt of a key */
+interface LedgerEntry {
+  /** Attempts counted */
+  count: number;
+  /** Timestamp of the last one */
+  at: number;
+  /** Entry before the last attempt, to take it back */
+  previous?: LedgerEntry;
+}
+
+/**
  * Attempts counted in the memory of this process, for keys too many to be stored (a source address, an account seen
  * from a source)
  *
  * Same rule as {@link countAttempt}: free attempts, then a delay doubling with each counted attempt. A count is also
  * forgotten at the pace of `failedBeforeDelay` attempts per `lockout`, so a key that stops failing recovers. The
  * check and the count are one synchronous step: parallel requests of this process cannot all pass. The least
- * recently counted keys are dropped past `capacity`.
+ * recently counted keys are dropped past `capacity`. Keys are kept as digests: their length does not matter.
  */
 export class AttemptLedger {
-  /** Count and timestamp of the last counted attempt, by key, least recently counted first */
-  protected entries = new Map<string, { count: number; at: number }>();
+  /** Entries by digest of the key, least recently counted first */
+  protected entries = new Map<string, LedgerEntry>();
 
   /**
    * Create a new AttemptLedger
    * @param capacity - keys kept
    */
   constructor(protected capacity: number = 10000) {}
+
+  /**
+   * Return what a key is kept as
+   * @param key - counted key
+   * @returns its digest
+   */
+  protected digest(key: string): string {
+    return createHash("sha256").update(key).digest("base64url");
+  }
+
+  /**
+   * Return the count of a key, less what was forgotten since its last attempt
+   * @param entry - entry of the key
+   * @param params - throttle parameters
+   * @param now - clock
+   * @returns the count, 0 without entry
+   */
+  protected remaining(entry: LedgerEntry | undefined, params: ThrottleParameters, now: number): number {
+    const pace = (params.failedBeforeDelay ?? 5) / (params.lockout ?? 900000);
+    return entry ? Math.max(0, entry.count - (now - entry.at) * pace) : 0;
+  }
+
+  /**
+   * Check whether an attempt would be refused, without counting it
+   * @param key - counted key
+   * @param params - throttle parameters
+   * @param now - clock
+   * @returns true while the key must wait
+   */
+  isDelayed(key: string, params: ThrottleParameters = {}, now: number = Date.now()): boolean {
+    const entry = this.entries.get(this.digest(key));
+    // A count partly forgotten has not earned an attempt back yet
+    return !!entry && entry.at + attemptDelay(Math.ceil(this.remaining(entry, params, now)), params) > now;
+  }
 
   /**
    * Count an attempt before it is checked
@@ -118,30 +204,39 @@ export class AttemptLedger {
    * @returns true if this attempt must be refused without checking anything (it is then not counted)
    */
   count(key: string, params: ThrottleParameters = {}, now: number = Date.now()): boolean {
-    const entry = this.entries.get(key);
-    const pace = (params.failedBeforeDelay ?? 5) / (params.lockout ?? 900000);
-    const count = entry ? Math.max(0, entry.count - (now - entry.at) * pace) : 0;
-    // A count partly forgotten has not earned an attempt back yet
-    if (entry && entry.at + attemptDelay(Math.ceil(count), params) > now) {
+    if (this.isDelayed(key, params, now)) {
       return true;
     }
-    this.entries.delete(key);
+    const id = this.digest(key);
+    const entry = this.entries.get(id);
+    this.entries.delete(id);
     if (this.entries.size >= this.capacity) {
       this.entries.delete(this.entries.keys().next().value as string);
     }
-    this.entries.set(key, { count: count + 1, at: now });
+    this.entries.set(id, {
+      count: this.remaining(entry, params, now) + 1,
+      at: now,
+      previous: entry && { count: entry.count, at: entry.at }
+    });
     return false;
   }
 
   /**
-   * Take back the last counted attempt of a key: it succeeded
+   * Take back the last counted attempt of a key: it succeeded, or was not checked
    * @param key - counted key
    */
   uncount(key: string): void {
-    const entry = this.entries.get(key);
-    if (entry) {
-      entry.count = Math.max(0, entry.count - 1);
+    const id = this.digest(key);
+    const entry = this.entries.get(id);
+    if (!entry) {
+      return;
     }
+    if (entry.count <= 1) {
+      this.entries.delete(id);
+      return;
+    }
+    // Without parallel attempts, the entry is exactly what it was
+    this.entries.set(id, entry.previous ?? { count: entry.count - 1, at: entry.at });
   }
 
   /**
@@ -149,7 +244,7 @@ export class AttemptLedger {
    * @param key - counted key
    */
   clear(key: string): void {
-    this.entries.delete(key);
+    this.entries.delete(this.digest(key));
   }
 
   /**

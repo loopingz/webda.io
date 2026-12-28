@@ -5214,6 +5214,9 @@
             "string"
           ]
         },
+        "__credentialChangedAt": {
+          "type": "number"
+        },
         "keys": {
           "type": "UserKeys"
         },
@@ -5493,7 +5496,7 @@
             "Password": {
               "WebdaBehavior": "Webda/Password",
               "additionalProperties": false,
-              "description": "Password credential of a user: hash and change timestamp\n\nHashes are scrypt (`$scrypt$ln=15,r=8,p=1$salt$key`), computed off the event loop, a bounded number at a time (see\n{@link PasswordHashing}). A bcrypt hash stored by an earlier version still verifies; {@link Password.upgrade}\nreplaces it at the next login.",
+              "description": "Password credential of a user: hash and change timestamp\n\nHashes are scrypt (`$scrypt$ln=15,r=8,p=3$salt$key`), computed off the event loop, a bounded number at a time (see\n{@link PasswordHashing}). A bcrypt hash stored by an earlier version still verifies; {@link Password.upgrade}\nreplaces it at the next login.",
               "properties": {
                 "changedAt": {
                   "description": "Last change, ms since epoch",
@@ -6044,7 +6047,7 @@
             "Password": {
               "WebdaBehavior": "Webda/Password",
               "additionalProperties": false,
-              "description": "Password credential of a user: hash and change timestamp\n\nHashes are scrypt (`$scrypt$ln=15,r=8,p=1$salt$key`), computed off the event loop, a bounded number at a time (see\n{@link PasswordHashing}). A bcrypt hash stored by an earlier version still verifies; {@link Password.upgrade}\nreplaces it at the next login.",
+              "description": "Password credential of a user: hash and change timestamp\n\nHashes are scrypt (`$scrypt$ln=15,r=8,p=3$salt$key`), computed off the event loop, a bounded number at a time (see\n{@link PasswordHashing}). A bcrypt hash stored by an earlier version still verifies; {@link Password.upgrade}\nreplaces it at the next login.",
               "properties": {
                 "changedAt": {
                   "description": "Last change, ms since epoch",
@@ -6490,7 +6493,7 @@
             "Password": {
               "WebdaBehavior": "Webda/Password",
               "additionalProperties": false,
-              "description": "Password credential of a user: hash and change timestamp\n\nHashes are scrypt (`$scrypt$ln=15,r=8,p=1$salt$key`), computed off the event loop, a bounded number at a time (see\n{@link PasswordHashing}). A bcrypt hash stored by an earlier version still verifies; {@link Password.upgrade}\nreplaces it at the next login.",
+              "description": "Password credential of a user: hash and change timestamp\n\nHashes are scrypt (`$scrypt$ln=15,r=8,p=3$salt$key`), computed off the event loop, a bounded number at a time (see\n{@link PasswordHashing}). A bcrypt hash stored by an earlier version still verifies; {@link Password.upgrade}\nreplaces it at the next login.",
               "properties": {
                 "__hash": {
                   "description": "scrypt hash (or bcrypt hash of an earlier version), never output",
@@ -6713,8 +6716,13 @@
           },
           "description": "User model",
           "properties": {
+            "__credentialChangedAt": {
+              "description": "`password.changedAt`, at the top level where a write can be conditioned on it: a hash computed from the previous\npassword never replaces a new one",
+              "serverOnly": true,
+              "type": "number"
+            },
             "__knownSources": {
-              "description": "Tags of the last sources (client addresses) that logged in to this account: a failed login from one of them is\nnot counted with those of the sources that never did",
+              "description": "Keyed digests of the last sources (client addresses) that logged in to this account: a failed login from one of\nthem is not counted with those of the sources that never did",
               "items": {
                 "type": "string"
               },
@@ -6825,6 +6833,9 @@
         },
         "ServerOnly": {
           "properties": {
+            "__credentialChangedAt": {
+              "serverOnly": true
+            },
             "__knownSources": {
               "serverOnly": true
             },

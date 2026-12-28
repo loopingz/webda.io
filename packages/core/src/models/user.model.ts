@@ -79,11 +79,18 @@ export class User extends UuidModel {
   _lastPasswordAttemptAt?: number;
 
   /**
-   * Tags of the last sources (client addresses) that logged in to this account: a failed login from one of them is
-   * not counted with those of the sources that never did
+   * Keyed digests of the last sources (client addresses) that logged in to this account: a failed login from one of
+   * them is not counted with those of the sources that never did
    * @serverOnly
    */
   __knownSources?: string[];
+
+  /**
+   * `password.changedAt`, at the top level where a write can be conditioned on it: a hash computed from the previous
+   * password never replaces a new one
+   * @serverOnly
+   */
+  __credentialChangedAt?: number;
 
   /**
    * End-to-end encryption keys: public keys, encrypted keyring and its escrows, devices

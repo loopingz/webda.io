@@ -32,7 +32,7 @@ class PasswordTest extends WebdaApplicationTest {
     assert.ok(!pwd.hasPassword());
     await pwd.set("longenough");
     assert.ok(pwd.hasPassword());
-    assert.ok(pwd.__hash.startsWith("$scrypt$ln=15,r=8,p=1$"));
+    assert.ok(pwd.__hash.startsWith("$scrypt$ln=15,r=8,p=3$"));
     assert.ok(!pwd.needsUpgrade());
     assert.ok(pwd.changedAt <= Date.now());
     assert.ok(await pwd.verify("longenough"));
@@ -173,12 +173,91 @@ class PasswordTest extends WebdaApplicationTest {
     assert.ok(await pwd.verify("longenough"));
     // Another cost: the hash still verifies, and is to be replaced
     registerPasswordHashing({ cost: 12 });
-    assert.deepStrictEqual(usePasswordHashing(), { cost: 12, concurrency: 2, queue: 64 });
+    assert.deepStrictEqual(usePasswordHashing(), {
+      algorithm: "scrypt",
+      cost: 12,
+      parallelization: 3,
+      concurrency: 2,
+      queue: 32,
+      reserved: 8,
+      perSource: 8
+    });
     assert.ok(pwd.needsUpgrade());
     assert.ok(await pwd.verify("longenough"));
     await pwd.upgrade("longenough");
     assert.ok(pwd.__hash.startsWith("$scrypt$ln=12,"));
     assert.ok(await pwd.verify("longenough"));
+    registerPasswordHashing({ cost: 12, parallelization: 1 });
+    assert.ok(pwd.needsUpgrade());
+    assert.ok(await pwd.verify("longenough"));
+  }
+
+  @test
+  async bcryptIsKeptWhileAFleetIsUpgraded() {
+    const pwd = new Password();
+    await pwd.set("longenough");
+    registerPasswordHashing({ algorithm: "bcrypt" });
+    // A hash of the new version is still verified, and goes back to what the earlier one reads
+    assert.ok(await pwd.verify("longenough"));
+    assert.ok(pwd.needsUpgrade());
+    await pwd.upgrade("longenough");
+    assert.ok(await bcrypt.compare("longenough", pwd.__hash));
+    assert.ok(!pwd.needsUpgrade());
+    pwd.setHash(bcrypt.hashSync("longenough", 4));
+    assert.ok(!pwd.needsUpgrade());
+    await pwd.set("another-one");
+    assert.ok(await bcrypt.compare("another-one", pwd.__hash));
+    assert.strictEqual(await verifyDummyPassword("longenough"), false);
+  }
+
+  @test
+  async queueIsShared() {
+    registerPasswordHashing({ cost: 10, concurrency: 1, queue: 6, reserved: 2, perSource: 2 });
+    const pwd = new Password();
+    await pwd.set("longenough");
+    const order: string[] = [];
+    const ask = async (name: string, caller?: any) => {
+      try {
+        await pwd.verify("longenough", caller);
+        order.push(name);
+      } catch (err) {
+        assert.ok(err instanceof PasswordBusy);
+        order.push(`${name} busy`);
+      }
+    };
+    await Promise.all([
+      ask("running"),
+      ask("a1", { source: "a" }),
+      ask("a2", { source: "a" }),
+      // The same source does not take more places
+      ask("a3", { source: "a" }),
+      ask("b1", { source: "b" }),
+      ask("anyone"),
+      // The last places are for the ones who logged in before
+      ask("c1", { source: "c" }),
+      ask("known1", { source: "k", known: true }),
+      ask("known2", { source: "k", known: true }),
+      ask("known3", { source: "other", known: true })
+    ]);
+    const served = order.filter(name => !name.endsWith("busy"));
+    assert.deepStrictEqual(served, ["running", "known1", "known2", "a1", "a2", "b1", "anyone"]);
+    assert.deepStrictEqual(order.filter(name => name.endsWith("busy")).sort(), ["a3 busy", "c1 busy", "known3 busy"]);
+  }
+
+  @test
+  async busyChangeIsNotCounted() {
+    const user = await this.createUser();
+    registerPasswordHashing({ cost: 10, concurrency: 1, queue: 0 });
+    const running = verifyDummyPassword("longenough");
+    await assert.rejects(() => user.password.change("current-pass", "another-pass"), PasswordBusy);
+    await running;
+    assert.strictEqual((await User.ref("pwd-user").get())._passwordAttempts, 0);
+    // Without user there is nothing to give back
+    const pwd = new Password();
+    await pwd.set("longenough");
+    const again = verifyDummyPassword("longenough");
+    await assert.rejects(() => pwd.change("longenough", "another-pass"), PasswordBusy);
+    await again;
   }
 
   @test

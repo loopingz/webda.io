@@ -13,6 +13,8 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { FileUtils } from "@webda/utils";
+import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { vi } from "vitest";
 import { WebdaApplicationTest } from "../test/index.js";
 import { PACKAGED_CONFIGURATION, PACKAGED_MARKER } from "./packager.js";
@@ -58,6 +60,11 @@ class ApplicationPackagerTest extends WebdaApplicationTest {
   getApp(): any {
     return {
       applicationPath: this.appPath,
+      completeNamespace: (type: string) => type,
+      getSchema: (type: string) =>
+        type === "Webda/MemoryStore"
+          ? { type: "object", properties: { key: { type: "string", "x-webda-secret": true } } }
+          : undefined,
       getCurrentDeployment: () => "Prod",
       getDeployment: () => ({ units: [{ name: "Stack", type: "Webda/CloudFormationDeployer" }] }),
       getLoadedModules: () => [],
@@ -68,7 +75,7 @@ class ApplicationPackagerTest extends WebdaApplicationTest {
         version: 4,
         parameters: { apiUrl: "https://api.prod" },
         services: {
-          store: { type: "Webda/MemoryStore" },
+          store: { type: "Webda/MemoryStore", key: "plain-store-key" },
           Stack: { type: "Webda/CloudFormationDeployer" },
           packager: { type: "Webda/ApplicationPackager" }
         },
@@ -115,20 +122,126 @@ class ApplicationPackagerTest extends WebdaApplicationTest {
     assert.ok(existsSync(join(this.appPath, "dist/webda", PACKAGED_CONFIGURATION)));
   }
 
+  /**
+   * Run `package --config-only` without output
+   * @param packager - the packager
+   * @param isTTY - whether the output is a terminal
+   * @returns the result, or the error, with what is written on the standard error and on the output
+   */
+  async show(packager: ApplicationPackager, isTTY: boolean) {
+    const previous = Object.getOwnPropertyDescriptor(process.stdout, "isTTY");
+    Object.defineProperty(process.stdout, "isTTY", { value: isTTY, configurable: true });
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    const logger = new MemoryLogger(useWorkerOutput(), "TRACE", 2000, true);
+    try {
+      const [result] = await Promise.allSettled([packager.package(undefined, true)]);
+      return {
+        result: result.status === "fulfilled" ? result.value : undefined,
+        error: result.status === "rejected" ? result.reason : undefined,
+        stderr: stderr.mock.calls.map(([text]) => String(text)).join(""),
+        output: logger.getMessages().filter(message => message.type === "output")
+      };
+    } finally {
+      logger.close();
+      stderr.mockRestore();
+      if (previous) {
+        Object.defineProperty(process.stdout, "isTTY", previous);
+      } else {
+        delete (process.stdout as any).isTTY;
+      }
+    }
+  }
+
+  @test
+  async configOnlyMasksTheSecretsOfTheOutput() {
+    const packager = this.getPackager();
+    const terminal = await this.show(packager, true);
+    const shown = String(terminal.result);
+    assert.ok(!shown.includes("plain-store-key"));
+    assert.strictEqual(JSON.parse(shown).services.store.key, "********");
+    assert.strictEqual(terminal.output.length, 1);
+    assert.match(terminal.stderr, /1 secret\(s\) masked.*--output <file>.*\n$/);
+
+    // Redirected, the file would be a configuration with a public secret
+    const redirected = await this.show(packager, false);
+    assert.strictEqual(redirected.error.getCode(), "PACKAGE_MASKED_OUTPUT");
+    assert.match(redirected.error.message, /-o <file>/);
+    assert.deepStrictEqual(redirected.output, []);
+
+    // Nothing to mask: any output
+    const app = this.getApp();
+    const configuration = app.getConfiguration();
+    delete configuration.services.store.key;
+    configuration.services.unknown = { type: "App/NoSchema" };
+    app.getConfiguration = () => configuration;
+    // @ts-ignore protected
+    vi.spyOn(packager, "getApplication").mockReturnValue(app);
+    const log = vi.spyOn(packager, "log").mockImplementation(() => {});
+    const clean = await this.show(packager, false);
+    assert.deepStrictEqual(Object.keys(JSON.parse(String(clean.result)).services), ["store", "unknown"]);
+    assert.strictEqual(clean.stderr, "");
+    assert.ok(log.mock.calls.some(([level, message]) => level === "WARN" && message.includes("App/NoSchema")));
+    // @ts-ignore protected
+    vi.spyOn(packager, "getApplication").mockReturnValue(this.getApp());
+
+    // A file is made to run the application, a package too
+    await packager.package("deployed.json", true);
+    assert.ok(readFileSync(join(this.appPath, "deployed.json"), "utf-8").includes("plain-store-key"));
+    await packager.package("dist/webda");
+    assert.ok(
+      readFileSync(join(this.appPath, "dist/webda", PACKAGED_CONFIGURATION), "utf-8").includes("plain-store-key")
+    );
+  }
+
   @test
   async configOnly() {
     const packager = this.getPackager();
-    const json = await packager.package(undefined, true);
-    const configuration = JSON.parse(json);
+    const configuration = JSON.parse(String((await this.show(packager, true)).result));
     assert.deepStrictEqual(Object.keys(configuration.services), ["store"]);
-    // The output is runnable: it carries the packaged marker
+    // The packaged marker of a configuration that runs
     assert.strictEqual(configuration.$packaged.deployment, "Prod");
     assert.strictEqual(configuration.$packaged.package.name, "app");
     assert.strictEqual(configuration.cachedModules.moddas["App/Local"].Import, "lib/app:Local");
     assert.ok(!existsSync(join(this.appPath, "dist")), "nothing written without output");
 
     await packager.package("prod.json", true);
+    configuration.services.store.key = "plain-store-key";
     assert.deepStrictEqual(JSON.parse(readFileSync(join(this.appPath, "prod.json"), "utf-8")), configuration);
+  }
+
+  @test
+  async configOnlyOfAYAMLFile() {
+    const app = this.getApp();
+    write(
+      join(this.appPath, "webda.config.yaml"),
+      `services:
+  store:
+    type: Webda/MemoryStore
+    server:
+      user: me
+      password: plain-password
+    keys:
+      - id: 1
+        secret: plain-list-secret
+`
+    );
+    const { services } = FileUtils.load(join(this.appPath, "webda.config.yaml"));
+    app.getConfiguration = () => ({ ...this.getApp().getConfiguration(), services });
+    app.getSchema = () => ({ type: "object", "x-webda-secret": ["server.password", "keys.secret"] });
+    const packager = this.getPackager();
+    // @ts-ignore protected
+    vi.spyOn(packager, "getApplication").mockReturnValue(app);
+    const store = (password: string, secret: string) => ({
+      store: { type: "Webda/MemoryStore", server: { user: "me", password }, keys: [{ id: 1, secret }] }
+    });
+    const terminal = await this.show(packager, true);
+    assert.deepStrictEqual(JSON.parse(String(terminal.result)).services, store("********", "********"));
+    assert.strictEqual((await this.show(packager, false)).error?.getCode(), "PACKAGE_MASKED_OUTPUT");
+    await packager.package("prod.json", true);
+    assert.deepStrictEqual(
+      JSON.parse(readFileSync(join(this.appPath, "prod.json"), "utf-8")).services,
+      store("plain-password", "plain-list-secret")
+    );
   }
 
   @test

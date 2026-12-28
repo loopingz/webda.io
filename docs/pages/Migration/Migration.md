@@ -245,6 +245,12 @@ file, the stop included. Remove the file to start empty. When lines of the file 
 not entries (the fragments of a key holding a line feed), the store starts without them, keeps a copy of the file beside
 it (`<path>.<hash>.bak`) and says so in a `WARN`. See [Stores](../Modules/core/Stores.md).
 
+It also happens when you add a key to a file that is not encrypted, or start with the `.registry` file of another machine: its
+default key is the id of the machine. A file in clear that holds no record, as `webda package` left, is accepted with a key.
+
+`persistence.key` accepts a `SecretString`, and `webda config encrypt --check` reports a key that is not encrypted. `persist()`
+on a store that did not start throws `PERSISTENCE_NOT_LOADED`.
+
 ## Queries from the code are not filtered
 
 In Webda 3, a query with a context (`store.query(query, context)`, `Model.query(query, true, context)`) only returned
@@ -1011,6 +1017,70 @@ instead of `Post.*`. More generally, a rule that names an operation that does no
 
 What was declared on `Posts.Query` for the other transports (`permission`, `maxMfaAge`, `featureFlag`) now applies to
 GraphQL too.
+
+## `webda debug` listens on this machine only
+
+The application server of `webda debug` listened on every network interface. It now listens on `127.0.0.1`. In a
+container, or to call it from another device, run `webda debug --bind 0.0.0.0`. `webda serve` does not change.
+
+## Encrypted values of a YAML configuration
+
+The `crypt:` and `scrypt:` values below a service of a `webda.config.yaml` were not decrypted: the service used the
+encrypted text as its secret. They are now decrypted as in a JSON file, so **the secret of the service changes** and what it
+protected with the former one is refused or unreadable:
+
+- the sessions and the tokens signed with it: the users sign in again;
+- the persistence file of a `MemoryStore`, the default `Registry` included: the application does not start, see
+  [Persistence file](#persistence-file-of-the-memorystore);
+- the data that a service encrypted with it in a store;
+- the keys of the `CryptoService`, when `asymetricOptions.privateKeyEncoding.passphrase` was encrypted: the application does
+  not start (`No stored key can be used`) and the keys are kept. All the keys share one passphrase: keep the former text, encrypted
+  as below, and protect the stored keys with `keysEncrypter` or `WEBDA_KEYS_SECRET`.
+
+**The former secret is the `crypt:` text itself, so whoever could read the configuration file has it**, and could sign a
+session with it. Do not keep it for the sessions. To read a file or data written with it, encrypt this text again, for the time
+of the migration only:
+
+```yaml
+persistence:
+  path: ./data/registry
+  # The text that was in the file, after sencrypt:<encrypter>:
+  key: "sencrypt:local:scrypt:local:v2:..."
+```
+
+Run `webda config encrypt`, start the application, move the data to a store with a new key, then remove the former one. A
+field that accepts a `SecretString` takes `encrypt:local:<former text>` too.
+
+Two other effects of the decryption:
+
+- a `crypt:` value becomes a `SecretString`. A service that only accepts a text needs `scrypt:`, encrypted from `sencrypt:`;
+- a value encrypted with a key that the machine does not have stops the start: `Cannot decrypt the value at
+services.Mailer.auth.pass with encrypter 'local'`. Encrypt it again with an encrypter that every machine can read.
+
+## Secrets masked in the outputs
+
+`webda package --config-only > file` fails, without writing anything, when the configuration has a value in a `@secret` or
+`SecretString` field: use `--output <file>`, which keeps the values. On a terminal, the command shows `********` in place of
+these values. An application does not start when one of these fields has the value `********`. The debug dashboard and API mask the same fields, and the deployers log the size of the input of a command
+instead of its content.
+
+## Shell completion in a new folder
+
+Tab completes the `webda` commands only in a folder where you already ran one, as completing runs the code of the
+application. See [Shell completion](../Modules/core/CLI.md#shell-completion).
+
+## Files written by `webdac`
+
+`webdac build` does not write a generated file through a symbolic link that leads out of the application, and never
+replaces the target of a link with the executable of `webda.cli`: remove the link. The migration of the code only saves the
+files under the folder of `tsconfig.json`, outside `node_modules`: it lists the other files it would have changed, run it
+in their project. The output of TypeScript (`outDir`, usually `lib`) is not checked: do not make it a link.
+
+## Options of a rendered template
+
+The compiled templates are shared by all the calls. An engine registered with `registerTemplateEngine` now receives the
+`partials` found in the folders, or the `part`, when it compiles or loads a template, and the options of the call
+(`locale`, `partials`…) only when it renders: read them from the second argument of the compiled template.
 
 ## Requests sent by another site
 

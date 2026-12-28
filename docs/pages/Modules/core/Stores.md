@@ -162,7 +162,8 @@ written as a JSON string after a NUL character. The last line, without line feed
 content is compressed (`compressionLevel`, 9 by default, 0 to disable) and the file is readable by its owner only (mode
 `0600`). Earlier versions of Webda read this file.
 
-With a `key` (or `keyEnv`, the name of an environment variable holding it), the content is encrypted with `cipher`
+With a `key` (or `keyEnv`, the name of an environment variable holding it; `key` can be an encrypted value, see
+[Configuration Secrets](../../Security/ConfigurationSecrets.md)), the content is encrypted with `cipher`
 (`aes-256-ctr` by default) and the last line also holds an authentication code (HMAC-SHA256) of the entries. Use a long
 random key: the encryption key is its SHA-256 hash.
 
@@ -171,7 +172,8 @@ with another key, or encrypted while no key is configured (and the reverse). It 
 `PERSISTENCE_UNREADABLE` and never writes the file, not even when it stops; restore the file, or remove it to start empty.
 
 A file written by an earlier version has no last line of this kind. It is read, with a `WARN` when it is encrypted
-since nothing authenticates it: start the store on a file you trust. Lines that are not entries are left out, and a copy
+since nothing authenticates it: start the store on a file you trust. With a key, a file in clear that holds no entry is an
+empty store. Lines that are not entries are left out, and a copy
 of the file is then kept beside it, named in a `WARN`.
 
 ## Using a model in a service

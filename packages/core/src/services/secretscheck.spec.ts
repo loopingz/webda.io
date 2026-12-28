@@ -8,7 +8,14 @@ import { WebdaApplicationTest } from "../test/application.js";
 import { FakeService, TestApplication } from "../test/objects.js";
 import { useApplication } from "../application/hooks.js";
 import { CryptoService } from "./cryptoservice.service.js";
-import { findConfigurationSecrets, findUnencryptedSecrets, secretPathExcluder } from "./secretscheck.js";
+import {
+  findConfigurationSecrets,
+  findUnencryptedSecrets,
+  getSecretSchemas,
+  MASKED_SECRET,
+  maskConfigurationSecrets,
+  secretPathExcluder
+} from "./secretscheck.js";
 const { __dirname } = getCommonJS(import.meta.url);
 
 /**
@@ -54,6 +61,47 @@ const SCHEMA: JSONSchema7 = {
     Kube: { type: "object" }
   }
 };
+
+@suite
+class MaskConfigurationSecretsTest {
+  @test
+  masksACopy() {
+    const app = {
+      getSchema: (type: string) => (type === "Webda/Mail" ? SCHEMA : undefined),
+      completeNamespace: (type: string) => (type.includes("/") ? type : `App/${type}`)
+    } as any;
+    const configuration = {
+      parameters: { apiUrl: "http://localhost" },
+      services: {
+        mail: {
+          type: "Mail",
+          name: "smtp",
+          apiKey: PLAIN[0],
+          keys: [PLAIN[1], "crypt:local:v2:abc"],
+          server: { host: "smtp.local", password: 123456 },
+          labels: { a: "crypt:none:public" },
+          port: 25
+        },
+        other: { type: "App/Unknown", apiKey: "no schema" }
+      }
+    };
+    const source = JSON.stringify(configuration);
+    const result = maskConfigurationSecrets(configuration, getSecretSchemas(app));
+    assert.strictEqual(result.masked, 4);
+    assert.deepStrictEqual(result.unknownTypes, ["App/Unknown"]);
+    assert.deepStrictEqual(result.configuration.services.mail, {
+      type: "Mail",
+      name: "smtp",
+      apiKey: MASKED_SECRET,
+      keys: [MASKED_SECRET, "crypt:local:v2:abc"],
+      server: { host: "smtp.local", password: MASKED_SECRET },
+      labels: { a: MASKED_SECRET },
+      port: 25
+    });
+    assert.deepStrictEqual(result.configuration.services.other, configuration.services.other);
+    assert.strictEqual(JSON.stringify(configuration), source, "the source is not modified");
+  }
+}
 
 @suite
 class FindUnencryptedSecretsTest {

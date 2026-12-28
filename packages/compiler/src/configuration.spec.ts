@@ -1,7 +1,16 @@
 import { suite, test } from "@webda/test";
 import { FileUtils } from "@webda/utils";
 import * as assert from "assert";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import * as path from "node:path";
 import { ConfigSchemaApplication, generateConfigurationSchemas } from "./configuration.js";
@@ -162,6 +171,45 @@ class ConfigurationSchemaTest {
     assert.strictEqual(deploymentSchema.properties.$schema.type, "string");
     assert.ok(deploymentSchema.properties.services);
     assert.ok(deploymentSchema.properties.units);
+  }
+
+  @test
+  writesOnlyInsideTheProject() {
+    const project = path.join(this.tempDir, "project");
+    const other = path.join(this.tempDir, "other");
+    mkdirSync(project);
+    mkdirSync(other);
+    const configFile = path.join(project, "webda.config.json");
+    const deployment = JSON.stringify({ version: 4, services: {}, units: [] });
+    writeFileSync(configFile, "{}");
+    writeFileSync(path.join(other, "prod.json"), deployment);
+
+    // The deployments of another folder keep their content
+    symlinkSync(other, path.join(project, "deployments"), "junction");
+    generateConfigurationSchemas(createMockApp(), undefined, undefined, false, configFile);
+    assert.strictEqual(readFileSync(path.join(other, "prod.json"), "utf-8"), deployment);
+    assert.match(readFileSync(configFile, "utf-8"), /\$schema/);
+
+    // Nothing is generated through a linked folder
+    rmSync(path.join(project, ".webda"), { recursive: true });
+    symlinkSync(other, path.join(project, ".webda"), "junction");
+    assert.throws(
+      () => generateConfigurationSchemas(createMockApp(), undefined, undefined, false, configFile),
+      /leads out of/
+    );
+    assert.deepStrictEqual(readdirSync(other), ["prod.json"]);
+  }
+
+  // Windows asks for a permission to link a file
+  @test({ execution: process.platform === "win32" ? "skip" : "default" })
+  leavesALinkedConfigurationAlone() {
+    const project = path.join(this.tempDir, "project");
+    mkdirSync(project);
+    const shared = path.join(this.tempDir, "shared.json");
+    writeFileSync(shared, "{}");
+    symlinkSync(shared, path.join(project, "webda.config.json"));
+    generateConfigurationSchemas(createMockApp(), undefined, undefined, false, path.join(project, "webda.config.json"));
+    assert.strictEqual(readFileSync(shared, "utf-8"), "{}");
   }
 
   @test

@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { isAbsolute, join, relative } from "node:path";
 import { parseImportDescriptor } from "@webda/utils";
 import { useLog } from "@webda/workout";
+import { requireInside } from "./inside.js";
 
 /**
  * Read `webda.config.json#session` (a model id like `MyApp/Session`),
@@ -39,8 +40,8 @@ export function generateSessionTypes(projectRoot: string): void {
 
   const { file: importFile, exportName } = parseImportDescriptor(importDescriptor);
   const outDir = join(projectRoot, ".webda");
+  const outPath = requireInside(projectRoot, join(outDir, "session-types.d.ts"));
   if (!existsSync(outDir)) mkdirSync(outDir, { recursive: true });
-  const outPath = join(outDir, "session-types.d.ts");
 
   let importTarget: string;
   if (importFile.startsWith(".") || isAbsolute(importFile)) {

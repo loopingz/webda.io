@@ -12,6 +12,7 @@ import {
   KEYS_PREVIOUS_SECRET_ENV,
   KEYS_SECRET_ENV,
   parseEncryptedValue,
+  SecretString,
   useCrypto
 } from "./cryptoservice.service.js";
 import { CryptoServiceParameters } from "./icryptoservice.js";
@@ -671,7 +672,16 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
    * @returns the started service
    */
   async start(): Promise<any> {
-    return (await this.newService()).init();
+    return this.startWith({});
+  }
+
+  /**
+   * Start another instance with its own parameters
+   * @param params - the parameters
+   * @returns the service
+   */
+  async startWith(params: any): Promise<any> {
+    return (await this.newService(params)).init();
   }
 
   @test
@@ -839,6 +849,32 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
     await useRegistry().delete("keys");
     await useRegistry().put("keys", { current: "a b", "key_a b": legacyKeySet() } as any);
     await assert.rejects(() => this.start(), /No stored key can be used. Their ids are invalid/);
+  }
+
+  @test
+  async anotherPassphraseReplacesNoKey() {
+    const asymetricOptions = (passphrase: any) => ({
+      modulusLength: 2048,
+      publicKeyEncoding: { type: "spki", format: "pem" },
+      privateKeyEncoding: { type: "pkcs8", format: "pem", cipher: "aes-256-cbc", passphrase }
+    });
+    // Read as a text from a YAML file by the previous versions
+    const former = "crypt:local:v2:text";
+    await useRegistry().delete("keys");
+    const writer = await this.startWith({ asymetricOptions: asymetricOptions(former) });
+    const token = await writer.encrypt("value");
+    const stored = JSON.stringify(await useRegistry().get("keys"));
+    for (const passphrase of [new SecretString("decrypted", "local"), undefined]) {
+      await assert.rejects(
+        () => this.startWith({ asymetricOptions: asymetricOptions(passphrase) }),
+        (err: Error) =>
+          err instanceof FatalInitError && /No stored key can be used.*passphrase does not open/.test(err.message)
+      );
+    }
+    assert.strictEqual(JSON.stringify(await useRegistry().get("keys")), stored);
+    // The former text, encrypted again
+    const reader = await this.startWith({ asymetricOptions: asymetricOptions(new SecretString(former, "local")) });
+    assert.strictEqual(await reader.decrypt(token), "value");
   }
 
   @test

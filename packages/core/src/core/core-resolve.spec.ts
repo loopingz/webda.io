@@ -1,5 +1,9 @@
 import { suite, test } from "@webda/test";
+import { FileUtils } from "@webda/utils";
 import * as assert from "assert";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { WebdaApplicationTest } from "../test/application.js";
 import { TestApplication } from "../test/objects.js";
 import { UnpackedConfiguration } from "../application/iconfiguration.js";
@@ -29,6 +33,90 @@ class ProbeService extends Service<ServiceParameters> {
     await super.init();
     this.initCalled = true;
     return this;
+  }
+}
+
+/**
+ * A configuration copied from an output where the secrets are masked
+ */
+@suite
+class MaskedConfigurationTest extends WebdaApplicationTest {
+  getTestConfiguration(): string | Partial<UnpackedConfiguration> | undefined {
+    return {
+      parameters: { ignoreBeans: true, shared: "********" },
+      services: {
+        Probe: { type: "WebdaTest/ProbeService", token: "********", label: "********" },
+        Other: { type: "WebdaTest/ProbeService", shared: "value" }
+      }
+    };
+  }
+
+  async tweakApp(app: TestApplication): Promise<void> {
+    await super.tweakApp(app);
+    app.addModda("WebdaTest/ProbeService", ProbeService);
+    app["baseConfiguration"].cachedModules.schemas["WebdaTest/ProbeService"] = {
+      type: "object",
+      "x-webda-secret": ["token", "shared"]
+    } as any;
+  }
+
+  async beforeAll(): Promise<void> {
+    await super.beforeAll(false);
+  }
+
+  get expected(): string {
+    return "services.Probe.token, parameters.shared";
+  }
+
+  @test
+  async refusesToStart(): Promise<void> {
+    await assert.rejects(
+      () => useCore().resolve(),
+      (err: any) =>
+        err.getCode() === "MASKED_SECRET" && err.message.includes(this.expected) && !err.message.includes("label")
+    );
+    assert.strictEqual(useCore().getServices().Probe, undefined, "no service is created");
+  }
+}
+
+/**
+ * The same with a YAML file, whose maps are not plain objects
+ */
+@suite
+class MaskedYAMLConfigurationTest extends MaskedConfigurationTest {
+  async tweakApp(app: TestApplication): Promise<void> {
+    await super.tweakApp(app);
+    app["baseConfiguration"].cachedModules.schemas["WebdaTest/ProbeService"]["x-webda-secret"] = [
+      "jwt.key",
+      "clients.secret",
+      "opted.out"
+    ];
+    const folder = mkdtempSync(join(tmpdir(), "webda-masked-"));
+    try {
+      const file = join(folder, "webda.config.yaml");
+      writeFileSync(
+        file,
+        `services:
+  Probe:
+    type: WebdaTest/ProbeService
+    label: "********"
+    jwt:
+      key: "********"
+    clients:
+      - secret: mine
+      - secret: "********"
+    opted:
+      out: crypt:none:********
+`
+      );
+      app["baseConfiguration"].services = FileUtils.load(file).services;
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  }
+
+  get expected(): string {
+    return "The value of services.Probe.jwt.key, services.Probe.clients[1].secret, services.Probe.opted.out is";
   }
 }
 

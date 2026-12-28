@@ -9,6 +9,7 @@ import { listDeploymentFiles } from "./configuration.js";
 import type { WebdaProject } from "./definition.js";
 import { DEPENDENCY_SECTIONS, findPackage, writeModule } from "./module.js";
 import { build } from "./schema-backend.js";
+import { requireInside } from "./inside.js";
 
 /** Packages whose version decides whether a cached build is still valid. */
 const GENERATOR_PACKAGES = ["@webda/compiler", "@webda/content-mapper"];
@@ -411,7 +412,7 @@ export class Compiler {
     webdaCache.dependencyDigest = getDependencyDigest(this.project.getAppPath());
     webdaCache.configurationDigest = getConfigurationDigest(this.project.getAppPath());
     webdaCache.generator = { ...getGeneratorVersions(this.project.getAppPath(), this.resolveGenerator) };
-    FileUtils.save(webdaCache, f, "json");
+    FileUtils.save(webdaCache, requireInside(this.project.getAppPath(), f), "json");
   }
 
   /**

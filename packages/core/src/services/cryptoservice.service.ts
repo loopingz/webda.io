@@ -33,18 +33,16 @@ import { Route } from "../rest/irest.js";
 import { useRegistry } from "../models/registry.model.js";
 import { useApplication } from "../application/hooks.js";
 import { runAsSystem } from "../contexts/execution.js";
+import { isConfigurationObject } from "../application/configurationobject.js";
 import {
+  classifySecret,
   findConfigurationSecrets,
+  getSecretSchemas,
+  MASKED_SECRET,
   OPT_OUT_ENCRYPTER,
   secretPathExcluder,
-  type SecretFinding,
-  classifySecret
+  type SecretFinding
 } from "./secretscheck.js";
-
-/**
- * Masked representation of a secret
- */
-const SECRET_MASK = "********";
 
 /**
  * A secret value decrypted from a `crypt:<encrypter>:<data>` configuration string
@@ -116,7 +114,7 @@ export class SecretString {
     if (Array.isArray(value)) {
       return value.map(v => SecretString.unwrap(v)) as T;
     }
-    if (isPlainObject(value)) {
+    if (isConfigurationObject(value)) {
       const res: any = {};
       for (const [key, v] of Object.entries(value)) {
         res[key] = SecretString.unwrap(v);
@@ -138,14 +136,14 @@ export class SecretString {
    * @returns the result string
    */
   toString(): string {
-    return SECRET_MASK;
+    return MASKED_SECRET;
   }
   /**
    * Return a masked representation to prevent secret leakage through JSON
    * @returns the result string
    */
   toJSON(): string {
-    return SECRET_MASK;
+    return MASKED_SECRET;
   }
   /**
    * Custom inspect handler to mask the secret in Node.js util.inspect
@@ -155,24 +153,8 @@ export class SecretString {
    * @returns the result
    */
   [util.inspect.custom](depth, options, inspect) {
-    return SECRET_MASK;
+    return MASKED_SECRET;
   }
-}
-
-/**
- * Check if a value is a plain object or an object without prototype
- *
- * Class instances (SecretString, Duration...) are not plain objects.
- *
- * @param value - the value to test
- * @returns true for a plain object
- */
-function isPlainObject(value: any): value is Record<string, any> {
-  if (value === null || typeof value !== "object") {
-    return false;
-  }
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
 }
 
 /**
@@ -1121,6 +1103,11 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       const privateKey = createPrivateKey({ key: key.privateKey, format: "pem", passphrase });
       matches = createPublicKey(privateKey as any).equals(createPublicKey(key.publicKey));
     } catch {
+      if (/^-----BEGIN ENCRYPTED|^Proc-Type: 4,ENCRYPTED/m.test(key.privateKey)) {
+        throw new Error(
+          `Invalid key ${id}: asymetricOptions.privateKeyEncoding.passphrase does not open its private key, set the one that wrote it`
+        );
+      }
       throw new Error(`Invalid key ${id}: publicKey and privateKey must be a key pair in PEM format`);
     }
     if (!matches) {
@@ -2464,6 +2451,9 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
           `or set ${SETTINGS_PATH}.default to encrypt the whole value with the default encrypter`
       );
     }
+    if (plain === MASKED_SECRET) {
+      throw new Error(`The value at ${formatPath(path)} is ${MASKED_SECRET}, the mask of a secret: set the secret`);
+    }
     const encrypted = await (await CryptoService.useEncrypter(encrypter, pass, path)).encrypt(plain);
     return `${parsed.plain ? "s" : ""}crypt:${encrypter}:${encrypted}`;
   }
@@ -2498,8 +2488,8 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * - `crypt:<encrypter>:<data>` becomes a {@link SecretString}
    * - `scrypt:<encrypter>:<data>` becomes a plain string, for a module that cannot handle SecretString
    *
-   * The input is not modified: a decrypted copy is returned. Only plain objects and
-   * arrays are traversed.
+   * The input is not modified: a decrypted copy is returned. Only the objects and
+   * arrays of a configuration are traversed, not the class instances.
    *
    * A value still marked `encrypt:` is kept as is, with a warning.
    *
@@ -2531,7 +2521,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       }
       return res;
     }
-    if (isPlainObject(data)) {
+    if (isConfigurationObject(data)) {
       const res: any = {};
       for (const i of Object.keys(data)) {
         res[i] = await CryptoService.decryptValues(data[i], pass, [...path, i]);
@@ -2733,12 +2723,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     const { findings, unknownTypes } = findConfigurationSecrets(
       { services: data?.services, parameters: data?.parameters, resources: data?.resources, units: data?.units },
       {
-        getSchema: type => app.getSchema(type),
-        // Same resolution as the services: the application namespace, then Webda
-        completeNamespace: type => {
-          const namespaced = app.completeNamespace(type);
-          return app.getSchema(namespaced) || type.includes("/") ? namespaced : `Webda/${type}`;
-        },
+        ...getSecretSchemas(app),
         getType: name => services[name]?.type,
         inheritingServices: services
       }

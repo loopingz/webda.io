@@ -1,13 +1,23 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import * as crypto from "node:crypto";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { runWithInstanceStorage } from "../core/instancestorage.js";
 import { FatalInitError } from "../errors/errors.js";
+import { SecretString } from "../services/cryptoservice.service.js";
 import { WebdaApplicationTest } from "../test/application.js";
 import { decodePersistedEntry, encodePersistedEntry, MemoryStore, MemoryStoreParameters } from "./memory.service.js";
 
@@ -432,6 +442,109 @@ class MemoryPersistenceTest extends WebdaApplicationTest {
         const store = this.store(persistence);
         await store.init();
         assert.strictEqual(store.storage.size, 0);
+      }
+    }
+  }
+
+  @test
+  async clearFileWithoutEntryIsAnEmptyStore() {
+    const file = join(this.dir, "data");
+    // Left by an earlier version that packaged the application without its key
+    for (const content of [gzipSync(""), Buffer.from("{}"), gzipSync("{}")]) {
+      writeFileSync(file, content);
+      const store = this.store({ key: "secret" });
+      await store.init();
+      assert.strictEqual(store.storage.size, 0);
+      await store.stop();
+      await this.assertUnreadable({}, /encrypted and no key is set/);
+    }
+    // Lines without entry are not nothing
+    writeFileSync(file, "a line of another program\n");
+    await this.assertUnreadable({ key: "secret" }, /truncated|not encrypted/);
+  }
+
+  @test
+  async errorsDoNotQuoteTheFile() {
+    for (const content of ['{"k": private', 'k1\t{}\nk2\t{"private":']) {
+      writeFileSync(join(this.dir, "data"), content);
+      await this.assertUnreadable({}, /^(?!.*(private|k2)).*(not a JSON object|truncated)/);
+    }
+  }
+
+  @test
+  async objectsOfTheFirstFormat() {
+    writeFileSync(join(this.dir, "data"), JSON.stringify({ k1: '{"uuid":"k1"}', k2: { uuid: "k2" } }));
+    const store = this.store();
+    await store.init();
+    assert.deepStrictEqual([...store.storage.values()], ['{"uuid":"k1"}', '{"uuid":"k2"}']);
+  }
+
+  @test
+  async unreachableFileIsRefused() {
+    const file = join(this.dir, "data");
+    const advice = (err: any) =>
+      err instanceof FatalInitError && /Check the rights/.test(err.message) && !/key/.test(err.message);
+    mkdirSync(file);
+    await assert.rejects(() => this.store().init(), advice);
+    rmSync(file, { recursive: true });
+    // Windows reports a missing file
+    if (process.platform !== "win32") {
+      writeFileSync(file, "");
+      await assert.rejects(() => this.store({}, "data/file").init(), advice);
+    }
+  }
+
+  @test
+  async storeThatDidNotStartWritesNothing() {
+    const file = join(this.dir, "data");
+    const store = this.store({ key: "secret" });
+    await store.stop();
+    await assert.rejects(() => store.persist(), { code: "PERSISTENCE_NOT_LOADED" });
+    assert.strictEqual(existsSync(file), false);
+    await this.roundTrip([["k", "{}"]], { key: "secret" });
+    const content = readFileSync(file);
+    await this.store({ key: "secret" }).stop();
+    assert.ok(readFileSync(file).equals(content));
+  }
+
+  @test
+  async decryptedConfigurationKey() {
+    const text = "scrypt:local:v2:text";
+    await this.roundTrip([["k", "{}"]], { key: text });
+    const store = this.store({ key: new SecretString(text, "local") });
+    await store.init();
+    assert.strictEqual(store.storage.get("k"), "{}");
+    await this.assertUnreadable({ key: new SecretString("other", "local") }, /not encrypted with the configured key/);
+  }
+
+  @test
+  async anyKeyIsReadBack() {
+    const alphabet = [
+      "\t",
+      "\n",
+      "\r",
+      "\\",
+      "\0",
+      "\x1f",
+      '"',
+      "{",
+      "}",
+      "a",
+      "é",
+      "\u2028",
+      "\ufeff",
+      "\ud83d\ude00"
+    ];
+    for (const first of ["", "{", "\t", "\ufeff", "a"]) {
+      const entries = new Map([[first, "{}"]]);
+      for (let i = 0; i < 300; i++) {
+        const length = crypto.randomInt(1, 12);
+        const key = Array.from({ length }, () => alphabet[crypto.randomInt(alphabet.length)]).join("");
+        entries.set(key, JSON.stringify({ uuid: key }));
+      }
+      for (const persistence of [{ compressionLevel: 0 }, {}, { key: "secret" }]) {
+        rmSync(join(this.dir, "data"), { force: true });
+        assert.deepStrictEqual(await this.roundTrip([...entries], persistence), [...entries]);
       }
     }
   }

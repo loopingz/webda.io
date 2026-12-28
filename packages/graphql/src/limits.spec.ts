@@ -1,6 +1,6 @@
 import { describe, it, vi } from "vitest";
 import * as assert from "assert";
-import { MemoryRepository, OwnerModel, registerRepository, User, WebdaError } from "@webda/core";
+import { HttpContext, MemoryRepository, OwnerModel, registerRepository, User, WebdaError } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
 import { useWorkerOutput } from "@webda/workout";
 import {
@@ -389,16 +389,24 @@ describe("GraphQL request limits", () => {
 
   it("refuses a body over the limit without parsing it", async () => {
     const { svc } = service({ limits: limitsWith({ requestSize: 1000 }) });
-    const limits: (number | undefined)[] = [];
-    const read = (text: string) =>
+    const given: unknown[] = [];
+    const read = (text: string, headers: Record<string, string> = {}) =>
       (svc as any).readRequest({
-        getRawInputAsString: async (limit?: number) => {
-          limits.push(limit);
+        getHttpContext: () => new HttpContext("localhost", "POST", "/graphql", "http", 80, headers),
+        getRawInputAsString: async (...args: unknown[]) => {
+          given.push(args);
           return text;
         }
       });
     assert.deepStrictEqual(await read(`{"query":"{ hello }"}`), { query: "{ hello }" });
-    assert.deepStrictEqual(limits, [1000]);
+    // The limit of the server still applies: it is not replaced by this one
+    assert.deepStrictEqual(given.splice(0), [[]]);
+    // Announced too large: not even read
+    await assert.rejects(
+      () => read("{}", { "content-length": "1001" }),
+      (err: any) => err.getResponseCode() === 413
+    );
+    assert.deepStrictEqual(given, []);
     const parse = vi.spyOn(JSON, "parse");
     try {
       // Bytes, not characters

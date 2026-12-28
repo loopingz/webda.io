@@ -123,7 +123,7 @@ A request is refused before anything runs (`QUERY_TOO_COMPLEX`) when it is over 
 
 | Limit | Default | Counts |
 | --- | --- | --- |
-| `requestSize` | `1048576` | Bytes of the body of a request: a larger one is answered 413 before it is parsed |
+| `requestSize` | `1048576` | Bytes of the body of a request: a larger one is answered 413 before it is parsed. A lower `requestLimit` of the server applies |
 | `querySize` | `100000` | Characters of the query text |
 | `depth` | `20` | Nesting of the fields, fragments followed (an inline fragment is not a level) |
 | `fields` | `1000` | Fields selected, fragments expanded where they are spread |

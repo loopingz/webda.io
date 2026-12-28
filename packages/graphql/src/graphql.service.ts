@@ -2469,9 +2469,13 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   protected async readRequest(ctx: WebContext<any>): Promise<any> {
     try {
       const { requestSize } = this.parameters.limits;
-      const body = await ctx.getRawInputAsString(requestSize);
-      // The body may have been read before, with another limit
-      if (Buffer.byteLength(body) > requestSize) throw new WebdaError.HttpError("Request oversized", 413);
+      const refuse = () => {
+        throw new WebdaError.HttpError("Request oversized", 413);
+      };
+      if (Number(ctx.getHttpContext().getUniqueHeader("content-length")) > requestSize) refuse();
+      // Without a limit of its own: a lower `requestLimit` of the server applies
+      const body = await ctx.getRawInputAsString();
+      if (Buffer.byteLength(body) > requestSize) refuse();
       return JSON.parse(body);
     } catch (err) {
       if (!(err instanceof SyntaxError)) throw err;

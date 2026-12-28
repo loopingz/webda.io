@@ -631,7 +631,13 @@ class GraphQLSanitizeTest extends WebdaApplicationTest {
       const res = await this.send("POST", "/graphql", body);
       assert.strictEqual(res?.data, undefined);
     }
-    assert.strictEqual(await (this.service as any).readRequest({ getRawInputAsString: async () => "" }), undefined);
+    assert.strictEqual(
+      await (this.service as any).readRequest({
+        getHttpContext: () => ({ getUniqueHeader: () => undefined }),
+        getRawInputAsString: async () => ""
+      }),
+      undefined
+    );
   }
 
   @test

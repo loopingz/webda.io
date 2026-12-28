@@ -167,13 +167,13 @@ export type UnpackedConfiguration = {
      */
     maxInputDepth?: number;
     /**
-     * Milliseconds the Markdown texts (`@sanitize markdown`) of a client request can take to parse, all together:
-     * beyond it, they are refused with a 400. A last resort: a text that takes long is refused before, on what it
-     * holds
+     * Characters of a Markdown text (`@sanitize markdown`) of a client input: beyond it, the request is refused with
+     * a 400. The work, the memory and the time the Markdown texts of a request can take grow with it: raise it only
+     * for an application that stores long documents
      *
-     * @default 10000
+     * @default 262144
      */
-    maxMarkdownTime?: number;
+    maxMarkdownLength?: number;
     /**
      * Dry run configuration for operations
      */

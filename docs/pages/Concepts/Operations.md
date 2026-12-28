@@ -301,15 +301,32 @@ A Markdown text (`@sanitize markdown`) that would take too much to parse is refu
 (`notes: Markdown nests more than 100 block quotes and lists on a line`), before it is parsed. The answer only depends on
 what the request holds:
 
+- a text has 262,144 characters at most;
 - a line can be in 100 block quotes and list items;
-- the work and the memory a text takes are estimated from its lists, its underlined headings, its number of paragraphs and
-  the delimiters of each paragraph (`*`, `_`, `[`, `` ` ``, `<`...). An ordinary document of 1 MB is accepted. A single
-  paragraph with 7,000 emphasis markers is refused, and so is a text with thousands of nested lists;
-- the texts of a request share twice the work of one, whatever the number of its operations (GraphQL mutations, `Sync.Push`). A
-  text that is refused takes nothing from the others.
+- the work and the memory the texts take are estimated from their lists, their headings, their number of paragraphs and the
+  delimiters of each paragraph (`[`, `<`, `` ` ``, `*`...). Ordinary documents of this length are accepted: a changelog
+  with 5,000 links, a list of 5,000 items. A single table with more than about 1,000 rows full of links and code is
+  refused, and so is a text with thousands of nested lists or empty lines;
+- the texts of a request share the work, whatever the number of its operations (GraphQL mutations, `Sync.Push`). A text that is
+  refused takes nothing from the others. A text with raw HTML or an unsafe link counts twice or more, as it is parsed again
+  once it is corrected.
 
-As a last resort, the parser is stopped when the texts of a request take more than `parameters.maxMarkdownTime`, 10,000 ms
-by default. The process answers nothing else while it parses.
+The process answers nothing else while it parses. With these limits, the slowest requests we found take 0.7 second and the
+parser keeps up to 125 MB (measured on a recent laptop). As a last resort, it is stopped after 2 seconds.
+
+An application that stores long documents raises all these limits, but the 100 levels, with one parameter:
+
+```json
+{
+  "parameters": {
+    "maxMarkdownLength": 1048576
+  }
+}
+```
+
+The time and the memory a request can take grow in proportion: with 1,048,576 characters, 3 seconds and 500 MB, and the
+parser is stopped after 8 seconds. Any client that can write such an attribute can use them: check the heap of the process
+(`--max-old-space-size`), and how many of these requests a client can send.
 
 The messages of a streamed input are not sanitized, so these limits do not apply to them, nor to a value read with the
 `raw` option of `getInput()`.

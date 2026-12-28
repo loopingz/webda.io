@@ -153,6 +153,12 @@ const SAFE_MARKDOWN_SCHEME = /^(https?|mailto|tel)$/i;
 const MAX_MARKDOWN_PASSES = 3;
 
 /**
+ * Emphasis is not parsed: it changes neither the raw HTML nor the destinations of a text, and pairing its delimiters is
+ * quadratic
+ */
+const MARKDOWN_OPTIONS = { extensions: [{ disable: { null: ["attention"] } }] };
+
+/**
  * A sanitization mode and the path it applies to
  */
 type ModePattern = {
@@ -266,7 +272,7 @@ async function loadMarkdown(): Promise<void> {
        */
       events: function events(value: string) {
         return postprocess(
-          parse()
+          parse(MARKDOWN_OPTIONS)
             .document()
             .write(preprocess()(value, undefined, true))
         ) as any;

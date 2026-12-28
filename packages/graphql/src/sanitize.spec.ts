@@ -400,7 +400,7 @@ class GraphQLSanitizeTest extends WebdaApplicationTest {
 
   @test
   async markdownThatTakesTooMuch() {
-    const heavy = "a\n=\n".repeat(4500);
+    const heavy = "a\n=\n".repeat(1000);
     const message = "body: The Markdown texts of the request are too long to parse together";
     // The mutations of a request share the work
     const mutations = Array.from({ length: 9 }, (_, i) => `m${i}: createArticle(Article: $input) { uuid }`).join(" ");

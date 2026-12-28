@@ -11,27 +11,27 @@ import { measureMarkdown } from "./markdowncost.js";
 export const MAX_MARKDOWN_DEPTH = 100;
 
 /**
- * Work of the parser for one Markdown text, in the units of `measureMarkdown`: about 3 seconds at most. The
- * documentation of a large project, 1 MB in one text, is a third of it
+ * Characters of one Markdown text when `parameters.maxMarkdownLength` does not say otherwise. The limits below are the
+ * ones for this length, and grow with it
  */
-export const MAX_MARKDOWN_WORK = 5e8;
+export const DEFAULT_MAX_MARKDOWN_LENGTH = 256 * 1024;
 
 /**
- * Bytes the parser can keep for one Markdown text: past the heap of the process, it would stop
+ * Work of the parser for all the Markdown texts of a request, in the units of `measureMarkdown`: less than a second. A
+ * text that is edited is parsed, and counted, again
  */
-export const MAX_MARKDOWN_MEMORY = 8e8;
+export const MAX_MARKDOWN_WORK = 1.25e8;
 
 /**
- * Work of the parser for all the Markdown texts of a request. A text is parsed again after it is edited, so one text
- * can take it alone
+ * Bytes the parser can keep for one Markdown text, released before the next one
  */
-export const MAX_REQUEST_MARKDOWN_WORK = 1e9;
+export const MAX_MARKDOWN_MEMORY = 1e8;
 
 /**
- * Milliseconds the Markdown texts of a request can take to parse when `parameters.maxMarkdownTime` does not say
- * otherwise: a last resort, far above what the limits on the work accept
+ * Milliseconds the Markdown texts of a request can take to parse: a last resort, above what the limit on the work
+ * accepts
  */
-export const DEFAULT_MAX_MARKDOWN_TIME = 10000;
+export const MAX_MARKDOWN_TIME = 2000;
 
 /**
  * Length under which a text is parsed directly: `node:vm` would take longer than the parse, which cannot last
@@ -75,7 +75,7 @@ export class MarkdownTooComplex extends BadRequest {
  * @param defaultValue - the limit without application, or when the parameter is not a positive number
  * @returns the limit
  */
-export function getInputLimit(name: "maxInputDepth" | "maxMarkdownTime", defaultValue: number): number {
+export function getInputLimit(name: "maxInputDepth" | "maxMarkdownLength", defaultValue: number): number {
   let configured: unknown;
   try {
     configured = useParameters()?.[name];
@@ -100,13 +100,21 @@ let parseContext: ReturnType<typeof createContext>;
  */
 export class MarkdownBudget {
   /**
+   * The characters of one text
+   */
+  private readonly maxLength: number = getInputLimit("maxMarkdownLength", DEFAULT_MAX_MARKDOWN_LENGTH);
+  /**
+   * What the other limits are multiplied by
+   */
+  private readonly scale: number = this.maxLength / DEFAULT_MAX_MARKDOWN_LENGTH;
+  /**
    * The work left, in the units of `measureMarkdown`
    */
-  private work: number = MAX_REQUEST_MARKDOWN_WORK;
+  private work: number = MAX_MARKDOWN_WORK * this.scale;
   /**
    * The milliseconds the texts can take
    */
-  private readonly maxTime: number = getInputLimit("maxMarkdownTime", DEFAULT_MAX_MARKDOWN_TIME);
+  private readonly maxTime: number = Math.ceil(MAX_MARKDOWN_TIME * this.scale);
   /**
    * The milliseconds left
    */
@@ -123,14 +131,15 @@ export class MarkdownBudget {
    * @throws MarkdownTooComplex when the text, or the request with it, takes too much
    */
   parse<T>(value: string, parse: (value: string) => T): T {
+    if (value.length > this.maxLength) {
+      throw new MarkdownTooComplex(`Markdown is longer than ${this.maxLength} characters`);
+    }
     const { depth, work, memory } = measureMarkdown(value, MAX_MARKDOWN_DEPTH);
     if (depth > MAX_MARKDOWN_DEPTH) {
       throw new MarkdownTooComplex(`Markdown nests more than ${MAX_MARKDOWN_DEPTH} block quotes and lists on a line`);
     }
-    if (work > MAX_MARKDOWN_WORK || memory > MAX_MARKDOWN_MEMORY) {
-      throw new MarkdownTooComplex(
-        "Markdown is too long, or has too many lists or delimiters: split it in several texts"
-      );
+    if (work > MAX_MARKDOWN_WORK * this.scale || memory > MAX_MARKDOWN_MEMORY * this.scale) {
+      throw new MarkdownTooComplex("Markdown has too many lists, lines or delimiters");
     }
     // Nothing is spent by a text that is refused: the next ones of the request can still be parsed
     if (work > this.work) {

@@ -367,9 +367,9 @@ See [Open objects](../Concepts/Models/Models.md#open-objects).
 
 ## Markdown that takes long to parse
 
-A text tagged `@sanitize markdown` is a `400` when a line is in more than 100 block quotes and lists, or when it holds too
-many lists, or too many delimiters in one paragraph. Ordinary documents of 1 MB are accepted. The texts of a request also
-share a limit. See [Input limits](../Concepts/Operations.md#input-limits).
+A text tagged `@sanitize markdown` is a `400` when it is longer than 262,144 characters, when a line is in more than 100
+block quotes and lists, or when it holds too many lists, paragraphs, or delimiters in one paragraph. The texts of a request
+also share a limit. An application that stores longer documents raises `parameters.maxMarkdownLength`. See [Input limits](../Concepts/Operations.md#input-limits).
 
 `Sync.Push` answers such a text, and any other bad request of a mutation, with the code `VALIDATION` and its message, for
 that mutation only; it was `INTERNAL`.

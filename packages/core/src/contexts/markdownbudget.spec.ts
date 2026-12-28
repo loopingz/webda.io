@@ -3,10 +3,12 @@ import * as assert from "assert";
 import { runWithInstanceStorage } from "../core/instancestorage.js";
 import { runWithContext } from "./execution.js";
 import {
+  DEFAULT_MAX_MARKDOWN_LENGTH,
   getMarkdownBudget,
   MarkdownBudget,
   MarkdownTooComplex,
   MAX_MARKDOWN_DEPTH,
+  MAX_MARKDOWN_MEMORY,
   MAX_MARKDOWN_WORK,
   renewMarkdownBudget,
   shareMarkdownBudget
@@ -80,9 +82,21 @@ class MarkdownCostTest {
     assert.ok(Math.abs(memory("a\n\n".repeat(20000)) / memory("a\n\n".repeat(10000)) - 2) < 0.1);
     // Twice the text, four times the work
     for (const text of [
-      "*a_ ",
+      "a_b <b> ",
       "[a][b]",
-      "&amp;",
+      "*a* &amp;",
+      "`a` ",
+      // Looked for until the end of the paragraph
+      "\\`` ",
+      "[a](b[a](b",
+      "[a](b (",
+      "[a]( b (",
+      "[a](b\\) (",
+      "[a](<b c> (",
+      "[a](b(c) (",
+      // Links and images in each other
+      "![a`b",
+      "[a <b> ",
       "<!--",
       "<?",
       "a\n=\n",
@@ -101,6 +115,19 @@ class MarkdownCostTest {
       const ratio = work(text.repeat(40000)) / work(text.repeat(20000));
       assert.ok(ratio < 2.1, `${JSON.stringify(text)}: ${ratio}`);
     }
+    // The title of a link can only follow a destination that is not closed
+    const closed = work("[a](b(c)) (".repeat(1000));
+    for (const open of ["[a](b(c) (", "[a]( bcd (", "[a](bcd\n(", "[a](b\\) (", "[a](<b c> ("]) {
+      assert.ok(work(open.repeat(1000)) > 2 * closed, open);
+    }
+    // Only what is still open counts
+    const closedImages = work("![`a`](b) ".repeat(1000));
+    assert.ok(work("![`a](b) ".repeat(1000)) > 2 * closedImages);
+    assert.ok(work("![a [b] `c](b) ".repeat(1000)) > 2 * closedImages);
+    // Each length of a run of backticks can miss its end
+    const runs = (size: (i: number) => number) =>
+      work(Array.from({ length: 200 }, (_, i) => "`".repeat(size(i)) + " a").join(" ") + "a".repeat(20000));
+    assert.ok(runs(i => i + 1) > 10 * runs(() => 100));
   }
 }
 
@@ -125,22 +152,63 @@ class MarkdownBudgetTest {
       await sanitizeMarkdown(text.repeat(MAX_MARKDOWN_DEPTH) + "a");
       await assert.rejects(() => sanitizeMarkdown(text.repeat(MAX_MARKDOWN_DEPTH + 1) + "a"), refused(depth));
     }
-    for (const text of ["*a_ ", "[a][b]", "!<!--", "a\n=\n", "- \n- ", "a\n\n".repeat(2)]) {
+    for (const text of ["a_b <b> ", "[a][b]", "!<!--", "a\n=\n", "- \n- ", "a\n\n".repeat(2)]) {
       await assert.rejects(
         () => sanitizeMarkdown(fill(text, 250000)),
-        refused(/^Markdown is too long, or has too many lists or delimiters: split it in several texts$/)
+        refused(/^Markdown has too many lists, lines or delimiters$/)
       );
     }
   }
 
   @test
-  async aLongDocumentIsAccepted() {
-    const text = fill(SECTION, 1000000);
-    const { depth, work } = measureMarkdown(text, MAX_MARKDOWN_DEPTH);
-    assert.ok(depth < 10, `${depth}`);
-    assert.ok(work < MAX_MARKDOWN_WORK, `${work}`);
+  async longDocumentsAreAccepted() {
+    const row = "| `max_size` | `number` | The *size* of a [page](https://webda.io/a_b), see **limits** |\n";
+    const documents = {
+      sections: SECTION.repeat(Math.floor(250000 / SECTION.length)),
+      table: "| Name | Type | Description |\n| --- | --- | --- |\n" + row.repeat(1000),
+      list: "- an item of the list with some words\n".repeat(5000),
+      nested: "- an item\n  - a nested one\n  - another one\n".repeat(1000),
+      numbers: Array.from({ length: 5000 }, (_, i) => `${i + 1}. an item of the list\n`).join(""),
+      changelog: "* a fix ([#123](https://github.com/a/b/issues/123))\n".repeat(5000),
+      chinese: "这是一个用中文写的段落，包含**重点**和[链接](https://webda.io)。它有几句话。\n\n".repeat(4000),
+      emphasis: "*a* **b** _c_ ".repeat(10000),
+      code: "```json\n" + '{ "a_b": ["c", 1], "d": "*" },\n'.repeat(1000) + "```\n"
+    };
+    for (const [name, text] of Object.entries(documents)) {
+      const { depth, work, memory } = measureMarkdown(text, MAX_MARKDOWN_DEPTH);
+      assert.ok(depth < 10, `${name}: ${depth}`);
+      assert.ok(work < MAX_MARKDOWN_WORK, `${name}: ${work}`);
+      assert.ok(memory < MAX_MARKDOWN_MEMORY, `${name}: ${memory}`);
+    }
     const document = fill(SECTION, 100000);
     assert.strictEqual(await sanitizeMarkdown(document), document);
+  }
+
+  @test
+  async oneParameterRaisesTheLimits() {
+    const parse = (value: string) => value.length;
+    const long = "a".repeat(DEFAULT_MAX_MARKDOWN_LENGTH);
+    assert.strictEqual(new MarkdownBudget().parse(long, parse), long.length);
+    await assert.rejects(
+      () => sanitizeInput({ notes: long + "a" }, { modes: { notes: "markdown" } }),
+      refused(/^notes: Markdown is longer than 262144 characters$/)
+    );
+    const text = SECTION.repeat(Math.floor(900000 / SECTION.length));
+    await this.request(async () => assert.strictEqual(new MarkdownBudget().parse(text, parse), text.length), {
+      maxMarkdownLength: 1048576
+    });
+  }
+
+  @test
+  async emphasisHidesNothing() {
+    for (const [text, expected] of [
+      ["*<b>*", "*&lt;b>*"],
+      ["**[a](javascript:b)**", "**[a](#)**"],
+      ["_<javascript:a>_", "_&lt;javascript:a>_"],
+      ["*a **b* c** `*<b>*`", "*a **b* c** `*<b>*`"]
+    ]) {
+      assert.strictEqual(await sanitizeMarkdown(text), expected);
+    }
   }
 
   @test
@@ -171,7 +239,7 @@ class MarkdownBudgetTest {
   @test
   async theTextsOfARequestShareTheWork() {
     // Not parsed: only the work is counted
-    const text = fill("*a_ ", 12000);
+    const text = fill("a\n=\n", 4000);
     const { work } = measureMarkdown(text, MAX_MARKDOWN_DEPTH);
     assert.ok(work < MAX_MARKDOWN_WORK);
     const budget = new MarkdownBudget();
@@ -183,7 +251,7 @@ class MarkdownBudgetTest {
       },
       refused(/^The Markdown texts of the request are too long to parse together$/)
     );
-    assert.strictEqual(parsed, Math.floor(1e9 / work));
+    assert.strictEqual(parsed, Math.floor(MAX_MARKDOWN_WORK / work));
     // A refused text spends nothing: the others are still parsed
     assert.strictEqual(budget.parse("a", parse), parsed);
   }
@@ -213,7 +281,7 @@ class MarkdownBudgetTest {
         assert.throws(() => new MarkdownBudget().parse(long, fail), failure);
         assert.throws(() => new MarkdownBudget().parse("a", fail), failure);
       },
-      { maxMarkdownTime: 50 }
+      { maxMarkdownLength: 6553 }
     );
   }
 
@@ -235,7 +303,7 @@ class MarkdownBudgetTest {
     // Whatever the function that sanitizes
     await this.request(async () => {
       let sanitized = 0;
-      const text = fill("a\n=\n", 12000);
+      const text = fill("a\n=\n", 4000);
       await assert.rejects(
         async () => {
           for (; sanitized < 60; sanitized += 3) {

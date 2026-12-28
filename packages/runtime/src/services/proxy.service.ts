@@ -6,6 +6,7 @@ import {
   HttpContext,
   Route,
   runWithContext,
+  lastForwardedValue,
   runWithInstanceStorage,
   SecretString,
   Service,
@@ -606,10 +607,11 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
       const protocol = context.getProtocol();
       const forwarded: Record<string, string | string[]> = {
         "X-Rewrite-URL": context.getRelativeUri(),
-        // Keep the values set by an upstream proxy, they describe the original request
-        "X-Forwarded-Host": context.getHeader("x-forwarded-host", `${context.getHost()}`),
-        "X-Forwarded-Proto": context.getHeader("x-forwarded-proto", protocol.substring(0, protocol.length - 1)),
-        "X-Forwarded-Port": context.getHeader("x-forwarded-port", `${context.getPortNumber()}`),
+        // Keep the values of the closest upstream proxy, they describe the original request: the backend must read the same
+        "X-Forwarded-Host": lastForwardedValue(context.getHeader("x-forwarded-host")) ?? `${context.getHost()}`,
+        "X-Forwarded-Proto":
+          lastForwardedValue(context.getHeader("x-forwarded-proto")) ?? protocol.substring(0, protocol.length - 1),
+        "X-Forwarded-Port": lastForwardedValue(context.getHeader("x-forwarded-port")) ?? `${context.getPortNumber()}`,
         ...(xff ? { "X-Forwarded-For": xff } : {})
       };
       Object.assign(headers, lowercaseHeaders(forwarded));

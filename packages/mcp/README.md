@@ -28,7 +28,7 @@ This module is part of Webda Application Framework that allows you to quickly de
 - **Partial query results**: a Query tool takes a WebdaQL filter, or `SELECT title, status WHERE ...` to get only those fields plus the primary key. A field list keeps tool results small.
 - **Resources**: models with a `{Model}.Get` operation, as `webda://{Model}/{pk...}` resource templates (for example `webda://Post/{slug}`).
 - **Progress**: `AsyncGenerator` operations stream their chunks as MCP progress notifications.
-- **Truncated outputs**: tool outputs larger than `maxOutputBytes` are truncated with a notice and returned with `isError: true`.
+- **Truncated outputs**: tool outputs larger than `maxOutputBytes` are truncated with a notice and returned with `isError: true`. An `AsyncGenerator` operation is stopped as soon as its chunks pass the limit: the client gets what was read until then, and the notice says that the operation failed. The progress messages count too: they stop once they would pass the limit.
 
 ## Install
 
@@ -50,7 +50,7 @@ pnpm add @webda/mcp
       "allowedOrigins": [], // extra Origin values accepted besides the request host
       "allowedHosts": ["localhost", "127.0.0.1", "::1"], // Host header hostnames accepted (any port); "*" disables the check
       "maxSessions": 1000, // cap on open MCP HTTP sessions; at the cap the least recently used one is closed
-      "maxOutputBytes": 1048576 // larger tool/resource outputs are truncated with a notice
+      "maxOutputBytes": 1048576 // larger tool/resource outputs are truncated with a notice, streaming operations stopped
       // "serverName": "my-app", // defaults to the application package name
       // "serverVersion": "1.0.0", // defaults to the application package version
       // "stdio": { "user": "<userId>" }, // default --user for `webda mcp`
@@ -71,7 +71,11 @@ pnpm add @webda/mcp
 | `allowedOrigins`      | string[]                        | `[]`                                | Extra `Origin` values accepted besides the request host                                                                                                     |
 | `allowedHosts`        | string[]                        | `["localhost", "127.0.0.1", "::1"]` | Hostnames accepted on the `Host` header (any port); `"*"` disables the check                                                                                |
 | `maxSessions`         | number                          | `1000`                              | Cap on open HTTP sessions; at the cap a new `initialize` closes the least recently used session, whose next request gets `404` (clients then re-initialize) |
-| `maxOutputBytes`      | number                          | `1048576`                           | Larger tool/resource outputs are truncated with a notice                                                                                                    |
+| `maxOutputBytes`      | number                          | `1048576`                           | Larger tool/resource outputs are truncated with a notice; a streaming operation is stopped                                                                  |
+| `maxSessionCalls`     | number                          | `16`                                | Operations (tool calls and resource reads) running at the same time for one MCP session (see [Running calls](#running-calls))                               |
+| `maxCallerCalls`      | number                          | `25`                                | Operations running at the same time for one user, whatever its sessions, or for the anonymous callers of one network                                        |
+| `maxAnonymousCalls`   | number                          | `100`                               | Operations running at the same time for all the anonymous callers together                                                                                  |
+| `abandonDelay`        | number                          | `30`                                | Seconds before a stopped operation that still runs leaves its place to the other callers, and that a client has to read each 64 KB of its answer            |
 | `serverName`          | string                          | application package name            | Server name announced to clients                                                                                                                            |
 | `serverVersion`       | string                          | application package version         | Server version announced to clients                                                                                                                         |
 | `stdio.user`          | string                          | none                                | Default `--user` for `webda mcp`                                                                                                                            |
@@ -224,12 +228,38 @@ export class PostService extends Service {
 }
 ```
 
+## Running calls
+
+A call over `maxSessionCalls`, `maxCallerCalls` or `maxAnonymousCalls` is refused, not queued: the tool result is an error starting with `TOO_MANY_REQUESTS`, a resource read a JSON-RPC error. `maxCallerCalls` counts the anonymous callers by network, an IPv4 address or an IPv6 `/64`, so that one of them does not take every place; an IPv6 `/48` has twice as many. Behind a reverse proxy, list it in the HttpServer `trustedProxies` parameter: otherwise all the clients have its address, and share these places. A warning in the log, once a minute at most, names the network that is refused.
+
+A call counts until its operation is over and its answer delivered. The answer is written as fast as the client reads it; a client that does not read 64 KB in `abandonDelay` seconds is disconnected. Plan about seven times `maxOutputBytes` of memory for each place.
+
+A streaming operation is stopped, and its `finally` blocks run, when:
+
+- its output passes `maxOutputBytes`;
+- the client cancels the call, closes the MCP session, or closes the connection waiting for the answer. The last one is not a cancellation for the MCP specification, but the sessions of this module cannot be resumed (it configures no event store): the answer could not be delivered anymore, so the call is stopped at once.
+
+An operation that was stopped has failed: its transaction is rolled back and `Webda.OperationFailure` is emitted. The client of an output that was cut is told not to count on its changes: a store without transactions keeps what was written before.
+
+It stops at its next `yield`. What it streamed is dropped at once when nobody waits for it. If it still runs `abandonDelay` seconds later, a warning names it in the log and the other callers get its place, but it counts in `maxCallerCalls` until its end: a caller cannot leave more and more of them behind. One that waits for something else can listen to the `signal` of its context, also aborted at the end of the session, to stop sooner:
+
+```typescript
+async *watch() {
+  // Only an MCP call has a signal
+  const { signal } = useContext<McpOperationContext>();
+  for await (const [event] of on(this.events, "change", { signal })) yield event;
+}
+```
+
+An operation that is not a generator runs to its end, and counts in the same way when its client leaves.
+
 ## Security
 
 - Permissions apply per caller: an operation is run with the caller's session and `tools/list` is filtered to what that caller may call.
 - HTTP sessions are random ids bound to the user who created them; another user presenting the id is rejected with `403`.
 - Every HTTP request is checked against `allowedHosts` and `Origin` (request host plus `allowedOrigins`) to prevent DNS rebinding.
 - Open sessions are capped by `maxSessions`; at the cap the least recently used session is closed rather than refusing new ones, so nobody can lock the endpoint by opening sessions.
+- Running operations are capped per session, per user or anonymous network, and for all anonymous callers (see [Running calls](#running-calls)); known users do not use the places of the anonymous callers.
 - With the default authenticator, HTTP callers are anonymous in practice (see [Who is the HTTP caller?](#who-is-the-http-caller)).
 - `webda mcp` over stdio trusts whoever launches it: that process acts with the permissions of `--user` (or anonymous permissions without it).
 - With `McpOAuthAuthenticator`, callers present an OAuth bearer token whose scope limits the tools they see and call (see [OAuth](#oauth)).

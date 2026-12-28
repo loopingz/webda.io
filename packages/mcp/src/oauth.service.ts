@@ -10,6 +10,8 @@ import {
   unregisterProtectedResource,
   useService,
   type Session,
+  requestHost,
+  type RequestHeaders,
   type WebContext
 } from "@webda/core";
 import type { McpAuthenticator } from "./auth.js";
@@ -151,7 +153,7 @@ export class McpOAuthAuthenticator<T extends McpOAuthAuthenticatorParameters = M
    */
   protected absolute(ctx: WebContext, path: string): string {
     const http = ctx.getHttpContext();
-    const host = (http.getUniqueHeader("x-forwarded-host") || http.getUniqueHeader("host") || "").split(",")[0].trim();
+    const host = requestHost(http.getHeaders() as RequestHeaders);
     if (host && !/[/\\@?#\s]/.test(host)) {
       try {
         return `${new URL(`${http.getProtocol() || "http:"}//${host}`).origin}${http.prefix}${path}`;

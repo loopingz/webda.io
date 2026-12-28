@@ -1,7 +1,13 @@
 import { describe, it } from "vitest";
 import * as assert from "assert";
 import * as WebdaError from "../errors/errors.js";
-import { createHttpContext, requestConnection, resolveClientAddress, resolveRequestOrigin } from "./forwarded.js";
+import {
+  createHttpContext,
+  requestConnection,
+  requestHost,
+  resolveClientAddress,
+  resolveRequestOrigin
+} from "./forwarded.js";
 
 /** Trusts the 10.0.0.0/8 addresses */
 const trusted = (ip: string | undefined) => ip?.startsWith("10.") ?? false;
@@ -140,6 +146,12 @@ describe("forwarded headers", () => {
       ),
       { peer: "203.0.113.7", scheme: "https", host: "b.example.com:443", port: 443 }
     );
+  });
+
+  it("reads the host as the closest proxy forwards it", () => {
+    assert.strictEqual(requestHost({ host: "a:80", "x-forwarded-host": "b, c:8443" }), "c:8443");
+    assert.strictEqual(requestHost({ host: "a:80", "x-forwarded-host": "" }), "a:80");
+    assert.strictEqual(requestHost({}), undefined);
   });
 
   it("builds the context of a request", () => {

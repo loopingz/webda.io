@@ -3,6 +3,7 @@ import * as assert from "assert";
 import {
   callOperation,
   checkModelPermission,
+  endCertifiedSessions,
   HttpContext,
   listOperationAuthorizers,
   listProtectedResources,
@@ -11,6 +12,7 @@ import {
   registerUserResolver,
   RevokedAccess,
   Session,
+  setCertificateCheck,
   unregisterOperationAuthorizer,
   useContext,
   useInstanceStorage,
@@ -275,6 +277,27 @@ class McpOAuthTest extends McpOAuthBase {
     }
   }
 
+  @test
+  async aCallEndsWithItsClientCertificate() {
+    const http: any = useService("HttpServer" as any);
+    const certificate: any = { subject: { CN: "alice" }, verified: true };
+    const check = { outdated: false };
+    setCertificateCheck(certificate, check);
+    http.extractClientCertificate = () => certificate;
+    fixtureGate.release = undefined;
+    try {
+      const token = await this.bearer(["Fixture.*"], undefined, `mcp-cert-${Date.now()}`);
+      const answer = this.rawCall(token, this.callRequest("Fixture.Gate")).then(res => res.text());
+      for (let i = 0; i < 500 && !fixtureGate.release; i++) await new Promise(r => setTimeout(r, 10));
+      assert.ok(fixtureGate.release, "the tool runs");
+      endCertifiedSessions(check);
+      assert.ok((await answer).includes("Session ended"));
+    } finally {
+      delete http.extractClientCertificate;
+      fixtureGate.open();
+    }
+  }
+
   @test({ timeout: 90000 })
   async whatStillRunsIsRefusedOnceTheSessionIsOver() {
     const parameters: any = useService("SessionManager").getParameters();
@@ -368,6 +391,16 @@ class McpOAuthTest extends McpOAuthBase {
   @test
   async registersResource() {
     assert.ok(listProtectedResources().some(r => r.path === "/mcp" && r.uri === undefined));
+  }
+
+  @test
+  async urlsNameTheHostOfTheClosestProxy() {
+    const auth = useService("McpAuth") as McpOAuthAuthenticator;
+    const http = new HttpContext("public.example", "POST", "/mcp", "https", 443, {
+      host: "internal:8080",
+      "x-forwarded-host": "client.example, public.example"
+    });
+    assert.ok(auth.resourceMetadataUrl({ getHttpContext: () => http } as any).startsWith("https://public.example/"));
   }
 
   @test

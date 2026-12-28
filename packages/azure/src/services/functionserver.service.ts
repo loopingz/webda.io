@@ -148,15 +148,6 @@ export class AzureFunctionServer extends Service<AzureFunctionServerParameters> 
             await emitCoreEvent("Webda.Request", { context });
             if (this.parameters.requestIdHeader)
               context.setHeader(this.parameters.requestIdHeader, invocation.invocationId);
-            const origin = headers.origin;
-            if (origin) {
-              if (!(await useRouter()["checkCORSRequest"](context))) {
-                // No Access-Control-* for a refused origin, but the answer still depends on it
-                context.setHeader("Vary", "Origin");
-                throw new WebdaError.Unauthorized("Origin not allowed");
-              }
-              // Access-Control-Allow-Origin/-Credentials are set by the Router
-            }
             if (url.protocol === "https:")
               context.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
             await useRouter().execute(context);

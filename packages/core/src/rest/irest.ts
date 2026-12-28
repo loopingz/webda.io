@@ -179,6 +179,10 @@ export interface RequestFilter<T extends IWebContext = IWebContext> {
    *
    * Called for authentication/authorization checks on every incoming request.
    *
+   * A filter that verified a credential the sender added on purpose (a signature, an API key) reports it with
+   * `context.setExtension("explicitCredentials", true)`: the router then does not ask the request for an allowed
+   * `Origin`, unless it also carries a cookie or a client certificate.
+   *
    * @param context - The current request context
    * @param type - Always `"AUTH"` for request filters
    * @returns `true` to allow the request, `false` to reject it

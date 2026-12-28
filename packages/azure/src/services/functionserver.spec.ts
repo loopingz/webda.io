@@ -21,7 +21,6 @@ import { pipeline } from "node:stream/promises";
 
 const runtime = vi.hoisted(() => ({
   execute: vi.fn(),
-  cors: vi.fn(async () => true),
   event: vi.fn(async () => true),
   cron: vi.fn(async () => {}),
   http: vi.fn(),
@@ -31,7 +30,7 @@ const runtime = vi.hoisted(() => ({
 }));
 vi.mock("@webda/core", async original => ({
   ...(await original<typeof import("@webda/core")>()),
-  useRouter: () => ({ execute: runtime.execute, checkCORSRequest: runtime.cors })
+  useRouter: () => ({ execute: runtime.execute })
 }));
 vi.mock("@azure/functions", () => ({
   app: { http: runtime.http, timer: runtime.timer, storageBlob: runtime.blob, serviceBusQueue: runtime.queue }
@@ -121,12 +120,6 @@ class FunctionServerTest extends AzureTest {
       expect(traced[3].request.clientIp).toBeUndefined();
       await service.handleRequest(request(), {} as any);
       expect(traced[4].request.clientIp).toBeUndefined();
-      // Refused origin is traced with 401
-      runtime.cors.mockResolvedValueOnce(false);
-      const refused = request();
-      refused.headers.set("origin", "https://evil.test");
-      expect((await service.handleRequest(refused, {} as any)).status).toBe(401);
-      expect(traced[5].statuses).toEqual([401]);
     } finally {
       registerRequestTracer(undefined);
     }
@@ -239,11 +232,6 @@ class FunctionServerTest extends AzureTest {
       runtime.execute.mockRejectedValueOnce(error);
       expect((await service.handleRequest(request, {} as any)).status).toBe(expected);
     }
-    runtime.cors.mockResolvedValueOnce(false);
-    const refused = await service.handleRequest(request, {} as any);
-    expect(refused.status).toBe(401);
-    expect(refused.headers).toMatchObject({ Vary: "Origin" });
-    expect(Object.keys(refused.headers).filter(h => h.toLowerCase().startsWith("access-control"))).toEqual([]);
     await service.handleEvent("servicebus", { event: true }, {} as any);
     expect(runtime.event).toHaveBeenCalledWith("servicebus", { event: true }, {});
     runtime.event.mockResolvedValueOnce(false);

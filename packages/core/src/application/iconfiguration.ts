@@ -136,6 +136,13 @@ export type UnpackedConfiguration = {
      */
     website?: string | string[];
     /**
+     * Origins allowed to send a state-changing request with the credentials a browser adds by itself, without the
+     * CORS headers of `website`
+     *
+     * {@link CorsOriginFilter}
+     */
+    csrfOrigins?: string | string[];
+    /**
      * Serve statically a website
      */
     static?: StaticWebsite;

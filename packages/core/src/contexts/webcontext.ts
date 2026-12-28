@@ -232,6 +232,16 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
   }
 
   /**
+   * Answer without any cookie: the ones set so far are dropped and the session is not saved
+   *
+   * For a request that is refused, so that it cannot replace a cookie of the browser it comes from
+   */
+  discardCookies(): void {
+    this._cookie = undefined;
+    this._sessionSaved = true;
+  }
+
+  /**
    * Whether the response has been ended
    * @returns the result
    */

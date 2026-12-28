@@ -467,6 +467,8 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
         if (!fullKey.canRequest(context)) {
           throw new WebdaError.Forbidden("Key not allowed to request");
         }
+        // Signed with an API key: nothing a browser adds by itself, the router does not ask for an Origin
+        context.setExtension("explicitCredentials", true);
       } catch (err) {
         this.log("TRACE", err);
         if (err instanceof WebdaError.Forbidden) {

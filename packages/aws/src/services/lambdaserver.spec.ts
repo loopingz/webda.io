@@ -1,4 +1,5 @@
 import {
+  CorsOriginFilter,
   HttpContext,
   registerRequestTracer,
   Route,
@@ -44,6 +45,14 @@ class ExceptionExecutor extends Service {
   @Route("/route/string{?test?}")
   async onString(ctx: WebContext) {
     ctx.write(`CodeCoverage${ctx.getParameters().test || ""}`);
+  }
+
+  /**
+   * @param ctx - the context
+   */
+  @Route("/route/change", ["POST"])
+  async onChange(ctx: WebContext) {
+    ctx.write("changed");
   }
 
   /**
@@ -238,7 +247,7 @@ class LambdaHandlerTest extends WebdaApplicationTest {
     this.evt.httpMethod = "OPTIONS";
     this.evt.headers["Access-Control-Request-Headers"] = "X-Api-Key";
     const res = await this.handler.handleRequest(this.evt, this.context);
-    assert.strictEqual(res.statusCode, 401);
+    assert.strictEqual(res.statusCode, 404);
     assert.deepStrictEqual(
       Object.keys(res.headers).filter(h => h.toLowerCase().startsWith("access-control")),
       []
@@ -397,9 +406,48 @@ class LambdaHandlerTest extends WebdaApplicationTest {
   @test
   async handleRequestOriginCSRF() {
     this.evt.headers.Origin = "https://test3.webda.io";
-    this.evt.headers.Host = "test3.webda.io";
-    const res = await this.handler.handleRequest(this.evt, this.context);
-    assert.strictEqual(res.statusCode, 401);
+    this.evt.headers.Host = "test4.webda.io";
+    // Read without CORS header, as on the other servers: the page of the other site does not see the answer
+    const read = await this.handler.handleRequest(this.evt, this.context);
+    assert.strictEqual(read.statusCode, 200);
+    assert.strictEqual(read.headers["Access-Control-Allow-Origin"], undefined);
+    assert.strictEqual(read.headers["Vary"], "Origin");
+    // Nothing changes, no cookie included
+    this.evt.httpMethod = "POST";
+    this.evt.path = this.evt.resource = "/route/change";
+    const refused = await this.handler.handleRequest(this.evt, this.context);
+    assert.strictEqual(refused.statusCode, 403);
+    assert.deepStrictEqual(refused.multiValueHeaders["Set-Cookie"], []);
+  }
+
+  @test
+  async acceptedOrigins() {
+    const router: any = useRouter();
+    const { csrfOrigins } = router;
+    router.csrfOrigins = new CorsOriginFilter(["https://forms.example.com"]);
+    try {
+      this.evt.httpMethod = "POST";
+      this.evt.path = this.evt.resource = "/route/change";
+      this.evt.headers.Host = "api.example.com";
+      // Its own pages, a form of csrfOrigins, a front-end the CORS filters accept
+      for (const [origin, cors] of [
+        ["https://api.example.com", undefined],
+        ["https://forms.example.com", undefined],
+        ["https://test.webda.io", "https://test.webda.io"]
+      ]) {
+        this.evt.headers.Origin = origin;
+        const res = await this.handler.handleRequest(this.evt, this.context);
+        assert.strictEqual(res.statusCode, 200, origin);
+        assert.strictEqual(res.body, "changed");
+        assert.strictEqual(res.headers["Access-Control-Allow-Origin"], cors);
+      }
+      for (const origin of ["http://api.example.com", "https://api.example.com:8443", "null"]) {
+        this.evt.headers.Origin = origin;
+        assert.strictEqual((await this.handler.handleRequest(this.evt, this.context)).statusCode, 403, origin);
+      }
+    } finally {
+      router.csrfOrigins = csrfOrigins;
+    }
   }
 
   @test
@@ -564,9 +612,11 @@ class LambdaHandlerTest extends WebdaApplicationTest {
     const traced = this.recordTraces();
     try {
       this.evt.headers.Origin = "https://evil.example";
+      this.evt.httpMethod = "POST";
+      this.evt.path = this.evt.resource = "/route/change";
       const res = await this.handler.handleRequest(this.evt, this.context);
-      assert.strictEqual(res.statusCode, 401);
-      assert.deepStrictEqual(traced[0].statuses, [401]);
+      assert.strictEqual(res.statusCode, 403);
+      assert.deepStrictEqual(traced[0].statuses, [403]);
     } finally {
       registerRequestTracer(undefined);
     }

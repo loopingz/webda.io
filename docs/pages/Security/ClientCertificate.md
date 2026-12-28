@@ -148,8 +148,10 @@ then the matching certificate adds `mtls` for that request.
 :::warning
 
 Browsers present client certificates automatically, cross-site requests included: like a cookie without `SameSite`, a
-certificate session is an ambient credential. For browser clients keep an origin check (`csrfOrigins`) on the
-state-changing routes, or reserve certificate authentication to non-browser clients.
+certificate session is an ambient credential. The router therefore applies its
+[origin check](./CORS.md#requests-sent-by-another-site) to every request that presents a verified certificate: a
+state-changing request or a WebSocket whose `Origin` is neither the API's own, nor one of `website`, nor one of
+`csrfOrigins`, is refused with 403. Clients that are not browsers send no `Origin` and are not concerned.
 
 :::
 

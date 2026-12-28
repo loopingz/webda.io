@@ -310,22 +310,12 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
           }
           const origin = headers.Origin || headers.origin;
           try {
-            // Set predefined headers for CORS
-            if (origin) {
-              if (!(await useRouter()["checkCORSRequest"](ctx))) {
-                // Prevent CSRF
-                this.log("INFO", "CSRF denied from", origin);
-                ctx.statusCode = 401;
-                ctx.setHeader("Vary", "Origin");
-                return;
-              }
-              // Access-Control-Allow-Origin/-Credentials are set by the Router
-            }
             if (protocol === "https") {
               // Add the HSTS header
               ctx.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
             }
-            if (method === "OPTIONS" && origin) {
+            // The Router decides which origins may send the request and sets the other CORS headers
+            if (method === "OPTIONS" && origin && (await useRouter()["checkCORSRequest"](ctx))) {
               // Might want to customize this one
               ctx.setHeader("Access-Control-Max-Age", 3600);
               // Echo the requested headers and add the Router ones (Router.getCorsAllowedHeaders)

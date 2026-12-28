@@ -206,6 +206,16 @@ export class RouterParameters extends ServiceParameters {
    * {@link CorsOriginFilter}
    */
   website?: string | string[];
+  /**
+   * Origins, besides the API's own and the CORS ones, allowed to send a state-changing request or open a WebSocket
+   * with the credentials a browser adds by itself (session cookie, client certificate)
+   *
+   * Same syntax as `website`. Unlike `website` they get no CORS header: a page of these origins can post a form to
+   * the API, not read its answers.
+   *
+   * {@link CorsOriginFilter}
+   */
+  csrfOrigins?: string | string[];
 
   /**
    * Load parameters and normalize aliases
@@ -216,6 +226,9 @@ export class RouterParameters extends ServiceParameters {
     super.load(params);
     if (typeof this.website === "string") {
       this.website = [this.website];
+    }
+    if (typeof this.csrfOrigins === "string") {
+      this.csrfOrigins = [this.csrfOrigins];
     }
     if (this.aliases) {
       const normalized: Record<string, RouteAliasDefinition> = {};
@@ -274,6 +287,10 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
    */
   private _requestCORSFilters: CORSFilter[] = [];
   /**
+   * Origins of the `csrfOrigins` parameter
+   */
+  protected csrfOrigins: CorsOriginFilter = new CorsOriginFilter([]);
+  /**
    * Request headers a browser is allowed to send cross-origin (`Access-Control-Allow-Headers`)
    */
   private _corsAllowedHeaders: string[] = ["Content-Type", "Authorization", "X-Requested-With"];
@@ -310,6 +327,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
     if (this.parameters.website?.length) {
       this.registerCORSFilter(new CorsOriginFilter([].concat(this.parameters.website)));
     }
+    this.csrfOrigins = new CorsOriginFilter(this.parameters.csrfOrigins ?? []);
     // Discover routes + filters once every service is resolved and initialized
     useCoreEvents("Webda.Init.Services", services => {
       const list = Object.values(services) as unknown as Service[];
@@ -1165,6 +1183,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
     const resolved = this.resolveAlias(ctx, method, url);
     if (resolved) {
       if (resolved.mode === "redirect") {
+        await this.discardForeignCookies(ctx);
         const redirectUrl = httpContext.getAbsoluteUrl(resolved.url);
         const code = resolved.redirectCode || 302;
         ctx.writeHead(code, { Location: redirectUrl });
@@ -1180,6 +1199,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
       ctx.setParameters(match.parameters);
     }
     if (!match) {
+      await this.discardForeignCookies(ctx);
       this.writeNotFound(ctx, method, targetUrl);
       return;
     }
@@ -1218,30 +1238,103 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
   }
 
   /**
-   * Verify if a request can be done
+   * Verify if a request can be done: the request filters, then the origin of the request
    *
-   * @param context Context of the request
+   * Every transport asks it before it runs a request or accepts a WebSocket. The answer to a refused request sets no
+   * cookie.
    * @param ctx - the operation context
    * @returns true if the condition is met
    */
   async checkRequest(ctx: IWebContext): Promise<boolean> {
-    const httpCtx = ctx.getHttpContext();
-    const method = httpCtx.getMethod();
-    const origin = httpCtx.getUniqueHeader("origin");
-    const session = ctx.getSession();
-    const isWebSocket = httpCtx.getUniqueHeader("upgrade", "").toLowerCase() === "websocket";
-    const isCookieAuth =
-      Boolean(session?.isLogged()) && !session.stateless && !httpCtx.getUniqueHeader("authorization");
-    if (origin && isCookieAuth && (method !== "GET" || isWebSocket) && method !== "OPTIONS") {
-      if (origin === "null" || (origin !== httpCtx.getOrigin() && !(await this.checkCORSRequest(ctx)))) {
-        return false;
-      }
-    }
     // Do not need to filter on OPTIONS as CORS is for that
-    if (ctx.getHttpContext().getMethod() === "OPTIONS" || this._requestFilters.length === 0) {
+    if (ctx.getHttpContext().getMethod() === "OPTIONS") {
       return true;
     }
-    return (await Promise.all(this._requestFilters.map(filter => filter.checkRequest(ctx, "AUTH")))).some(v => v);
+    let allowed: boolean;
+    try {
+      allowed =
+        this._requestFilters.length === 0 ||
+        (await Promise.all(this._requestFilters.map(filter => filter.checkRequest(ctx, "AUTH")))).some(v => v);
+    } catch (err) {
+      await this.discardForeignCookies(ctx);
+      throw err;
+    }
+    if (allowed && (await this.checkRequestOrigin(ctx))) {
+      return true;
+    }
+    this.discardCookies(ctx);
+    return false;
+  }
+
+  /**
+   * Answer a request without any cookie
+   * @param ctx - the operation context, that has no response cookies on every transport
+   */
+  protected discardCookies(ctx: IWebContext): void {
+    (<Partial<WebContext>>(<unknown>ctx)).discardCookies?.();
+  }
+
+  /**
+   * Answer without any cookie a request that another site makes a browser send
+   *
+   * It arrives without the `SameSite` cookies of the browser, so the cookie of the anonymous session it gets would
+   * replace the one of the user.
+   * @param ctx - the operation context
+   */
+  protected async discardForeignCookies(ctx: IWebContext): Promise<void> {
+    if (!(await this.checkRequestOrigin(ctx))) {
+      this.discardCookies(ctx);
+    }
+  }
+
+  /**
+   * Refuse the request a page of another site makes a browser send
+   *
+   * A browser adds the session cookie and the client certificate by itself, whoever wrote the page. So a request
+   * that changes something (any method but GET and HEAD) or opens a WebSocket must come from the API's own origin,
+   * from an origin of `csrfOrigins` or from one the CORS filters accept. It is decided from the `Origin` header,
+   * that browsers send with these requests, and from `Sec-Fetch-Site` when there is no `Origin`; neither the
+   * content type nor the login state of the session matter. A request with neither header does not come from a
+   * browser and is accepted. A request that only carries credentials its sender chose to add
+   * ({@link hasOnlyExplicitCredentials}) is not concerned.
+   * @param ctx - the operation context
+   * @returns false when the request must be refused
+   */
+  protected async checkRequestOrigin(ctx: IWebContext): Promise<boolean> {
+    const httpCtx = ctx.getHttpContext();
+    const method: string = httpCtx.getMethod();
+    const isWebSocket = httpCtx.getUniqueHeader("upgrade", "").toLowerCase() === "websocket";
+    if ((method === "GET" || method === "HEAD") && !isWebSocket) {
+      return true;
+    }
+    if (this.hasOnlyExplicitCredentials(ctx)) {
+      return true;
+    }
+    const origin = httpCtx.getUniqueHeader("origin");
+    if (!origin) {
+      const site = httpCtx.getUniqueHeader("sec-fetch-site");
+      return !site || site === "same-origin" || site === "none";
+    }
+    if (origin === "null") {
+      return false;
+    }
+    return origin === httpCtx.getOrigin() || this.csrfOrigins.matches(origin) || this.checkCORSRequest(ctx);
+  }
+
+  /**
+   * Whether the request is authenticated by what its sender added on purpose (a Bearer token, or a signature a
+   * request filter verified and reported with the `explicitCredentials` extension of the context), and carries
+   * nothing a browser adds by itself: no cookie, no client certificate
+   * @param ctx - the operation context
+   * @returns true when no ambient credential takes part in the request
+   */
+  protected hasOnlyExplicitCredentials(ctx: IWebContext): boolean {
+    const httpCtx = ctx.getHttpContext();
+    if (httpCtx.getClientCertificate()?.verified || Object.keys(httpCtx.getCookies() ?? {}).length > 0) {
+      return false;
+    }
+    // A stateless session comes from a Bearer token
+    return Boolean(ctx.getSession()?.stateless || ctx.getExtension("explicitCredentials"));
   }
 
   /**

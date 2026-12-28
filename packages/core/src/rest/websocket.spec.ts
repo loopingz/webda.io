@@ -458,7 +458,7 @@ class WebSocketOperationTest extends WebdaApplicationTest {
     );
     assert.strictEqual(status, 403);
     assert.strictEqual(state.started, 0, "the operation must not run");
-    const good = new WebSocket(`ws://${url}/ws/connect`, { origin: "http://good.example" });
+    const good = new WebSocket(`ws://${url}/ws/connect`, { origin: `http://${url}` });
     const { messages } = watch(good);
     await new Promise(r => good.on("open", r));
     await until(() => messages.length === 1);

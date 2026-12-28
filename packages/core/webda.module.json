@@ -1280,13 +1280,6 @@
             ],
             "type": "string"
           },
-          "csrfOrigins": {
-            "description": "Allowed origin for referer that match\nany of this regexp\n\n{@link OriginFilter }",
-            "items": {
-              "type": "string"
-            },
-            "type": "array"
-          },
           "defaultHeaders": {
             "$ref": "#/definitions/defaultHeaders",
             "description": "Default headers to send to the client\n\nHaving a Cache-Control: private will prevent caching for API\nIf you overwrite this parameter, you will need to add it back"
@@ -2355,6 +2348,20 @@
             "example": {
               "/me": "/users/${user.id}"
             }
+          },
+          "csrfOrigins": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              }
+            ],
+            "description": "Origins, besides the API's own and the CORS ones, allowed to send a state-changing request or open a WebSocket\nwith the credentials a browser adds by itself (session cookie, client certificate)\n\nSame syntax as `website`. Unlike `website` they get no CORS header: a page of these origins can post a form to\nthe API, not read its answers.\n\n{@link CorsOriginFilter}"
           },
           "overrideWarning": {
             "description": "Display a WARNING if a route is overriden",

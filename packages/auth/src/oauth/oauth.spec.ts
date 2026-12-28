@@ -389,6 +389,16 @@ class OAuthProviderTest extends AuthTest {
       (await this.route(browser, "callback", { code, state: t.state })).location,
       `${KO}?reason=STATE_MISMATCH`
     );
+    // A login starts while the stored keys cannot be read
+    const crypto: any = useCrypto();
+    const { keysRead } = crypto;
+    crypto.keysRead = Date.now() - 600_000;
+    try {
+      await assert.rejects(() => crypto.encrypt("stored"), /Cannot encrypt/);
+      assert.ok((await this.start(browser)).state);
+    } finally {
+      crypto.keysRead = keysRead;
+    }
     // The same content encrypted for something else
     const e = await this.start(browser);
     const context = (this.fake as any).getPendingContext();

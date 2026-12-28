@@ -21,7 +21,7 @@ import { CryptoServiceParameters, JWTOptions, KeysDefinition } from "./icryptose
 import { AuthenticatedEncryption } from "./authenticatedencryption.js";
 import { checkKid, parsePkiValue, PKI_MIN_BITS, PkiKeyring, pkiEncrypter } from "./pki.encrypter.js";
 import type { ConfigurationEncryption } from "../application/iconfiguration.js";
-import { CodeError, FatalInitError, isNotFound } from "../errors/errors.js";
+import { CodeError, FatalInitError, isNotFound, ServiceUnavailable } from "../errors/errors.js";
 import { getMachineId, useCore, useService } from "../core/hooks.js";
 import { useLog, useOutput } from "../loggers/hooks.js";
 import { Service } from "./service.js";
@@ -402,6 +402,14 @@ const REFUSED_WRAPPERS = ["self", "local", OPT_OUT_ENCRYPTER];
  */
 const KEY_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 /**
+ * Ids that `keysMigration` can name
+ */
+const NAMED_KEY_ID = /^[A-Za-z0-9._-]{1,64}$/;
+/**
+ * Ignored keys described in the logs
+ */
+const IGNORED_KEYS_LOGGED = 10;
+/**
  * Bytes of the shortest symmetric key accepted
  */
 const MIN_SYMMETRIC_BYTES = 16;
@@ -505,6 +513,45 @@ export type StoredKey = Omit<KeysDefinition, "privateKey" | "symetric"> & {
 };
 
 /**
+ * What decides whether a stored key is trusted
+ */
+interface KeysTrust {
+  /**
+   * Ids of the keys this application did not wrap
+   */
+  foreign: string[];
+  /**
+   * Ids named by `keysMigration`, undefined when it is off
+   */
+  named?: string[];
+  /**
+   * Digests of the keys already migrated
+   */
+  digests: Record<string, string>;
+  /**
+   * First run of the migration: it accepts every key
+   */
+  first: boolean;
+}
+
+/**
+ * A stored key is not trusted, or none is
+ */
+class UntrustedKeyError extends Error {
+  /**
+   * Create a new UntrustedKeyError
+   * @param message - the reason
+   * @param acceptable - the operator can accept the key by naming it
+   */
+  constructor(
+    message: string,
+    readonly acceptable: boolean = false
+  ) {
+    super(message);
+  }
+}
+
+/**
  * Keys registry type definition
  */
 export type KeysRegistry = {
@@ -530,6 +577,11 @@ export type KeysRegistry = {
    * Digests of the keys that `keysMigration` accepted, by id, wrapped as the keys are
    */
   migration?: string;
+  /**
+   * The key the stores are being encrypted again with, by its creation time, and since when: from then on no instance
+   * encrypts data at rest with an older one
+   */
+  replacing?: { created: number; at: number };
   /**
    * Current key
    */
@@ -744,6 +796,18 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * Digests of the keys accepted by `keysMigration` and not wrapped yet, by id
    */
   protected migrating: Record<string, string> = {};
+  /**
+   * Stored keys that are not trusted, by id: they are kept in the store and never used
+   */
+  protected ignored: Map<string, UntrustedKeyError> = new Map();
+  /**
+   * Time before which the keys that are not trusted are not logged again
+   */
+  protected nextUntrustedLog: number = 0;
+  /**
+   * Creation time of the key that replaces the older ones, see {@link KeysRegistry.replacing}
+   */
+  protected replacing?: number;
   /**
    * The service is starting: `keysMigration` accepts keys that are not recorded yet
    */
@@ -1081,6 +1145,11 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       // A key removed meanwhile is not put back
       wrapped = this.unprotected.filter(id => stored[`key_${id}`]);
       const patch: Record<string, any> = {};
+      if (this.getKeysMigration()?.length && Object.keys(this.migrating).length) {
+        // The last re-encryption could not read what these keys encrypted
+        patch.reencrypted = null;
+        this.reencrypted = undefined;
+      }
       for (const id of wrapped) {
         patch[`key_${id}`] = await this.wrapKey(id, this.keys[id]);
       }
@@ -1130,39 +1199,115 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   }
 
   /**
-   * Check the keys that this application did not wrap: only the ones found by the first run of the migration, or
-   * named by the operator, are accepted
+   * Find the stored keys that this application did not wrap, and what makes them acceptable
    * @param stored - the stored keys
-   * @param keys - the same keys, read
-   * @param foreign - ids of the keys stored in clear or wrapped by another encrypter
-   * @returns the digests of the accepted keys, by id
+   * @param ids - their ids
+   * @returns what decides whether each is trusted
    */
-  protected async checkMigratedKeys(
-    stored: KeysRegistry,
-    keys: Record<string, KeysDefinition>,
-    foreign: string[]
-  ): Promise<Record<string, string>> {
+  protected async getKeysTrust(stored: KeysRegistry, ids: string[]): Promise<KeysTrust> {
+    const wrapper = this.getKeysWrapper();
+    const isWrapped = (id: string) => typeof stored[`key_${id}`].wrapped === "string";
+    const mixed = ids.some(isWrapped);
+    const foreign = ids.filter(id => {
+      if (wrapper) {
+        return !isWrapped(id) || ![wrapper, ENV_WRAPPER].includes(CryptoService.getWrapperName(stored[`key_${id}`]));
+      }
+      // Without a wrapper, a key in clear next to wrapped ones is only known when it was there before them
+      const known =
+        this.hasKey(id) &&
+        CryptoService.getKeyDigest(this.keys[id]) === CryptoService.getKeyDigest(stored[`key_${id}`] as KeysDefinition);
+      return mixed && !isWrapped(id) && !known;
+    });
     const named = this.getKeysMigration();
-    if (!named) {
-      throw new Error(
-        `Keys stored in clear are refused as the keys are wrapped: ${foreign.join(", ")}. To wrap the existing keys, start once with ${KEYS_MIGRATION_ENV}=true`
+    const record = wrapper && foreign.length ? await this.readMigration(stored) : undefined;
+    return {
+      foreign,
+      named,
+      digests: record?.digests ?? {},
+      first: this.starting && named?.length === 0 && !record && foreign.length === ids.length
+    };
+  }
+
+  /**
+   * Name of the encrypter that wrapped a stored key
+   * @param stored - the stored key
+   * @returns the name
+   */
+  protected static getWrapperName(stored: StoredKey): string {
+    return stored.wrapped.split(":")[0];
+  }
+
+  /**
+   * Read a stored key that this application did not wrap: only the ones found by the first run of the migration, or
+   * named by the operator, are accepted
+   * @param id - the key id
+   * @param stored - the stored key
+   * @param trust - what makes it acceptable
+   * @returns the key, and its digest
+   * @throws UntrustedKeyError when it is not accepted
+   */
+  protected async readForeignKey(
+    id: string,
+    stored: StoredKey,
+    trust: KeysTrust
+  ): Promise<{ key: KeysDefinition; outdated: boolean; digest: string }> {
+    const wrapper = this.getKeysWrapper();
+    if (!wrapper) {
+      throw new UntrustedKeyError(
+        `it is stored in clear next to wrapped keys: set keysEncrypter or ${KEYS_SECRET_ENV} as on the other instances`
       );
     }
-    const record = await this.readMigration(stored);
-    const first = !named.length && !record && foreign.length === Object.keys(keys).length;
-    const digests = Object.fromEntries(foreign.map(id => [id, CryptoService.getKeyDigest(keys[id])]));
-    const refused = foreign.filter(id =>
-      record && Object.hasOwn(record.digests, id)
-        ? record.digests[id] !== digests[id]
-        : !this.starting || !(first || named.includes(id))
+    const name = typeof stored.wrapped === "string" ? CryptoService.getWrapperName(stored) : undefined;
+    const reason = name === undefined ? "it is stored in clear" : `it is wrapped by '${name}', not by '${wrapper}'`;
+    const nameable = NAMED_KEY_ID.test(id);
+    if (name !== undefined && !trust.named) {
+      throw new UntrustedKeyError(reason, nameable && !REFUSED_WRAPPERS.includes(name));
+    }
+    const read = await this.readStoredKey(id, stored);
+    const digest = CryptoService.getKeyDigest(read.key);
+    const recorded = Object.hasOwn(trust.digests, id) ? trust.digests[id] : undefined;
+    if (recorded !== undefined && recorded !== digest) {
+      throw new UntrustedKeyError(`${reason}, and is not the key that was wrapped under this id`);
+    }
+    if (trust.named && (recorded || (this.starting && (trust.first || trust.named.includes(id))))) {
+      return { ...read, digest };
+    }
+    throw new UntrustedKeyError(reason, nameable);
+  }
+
+  /**
+   * What the operator checks before accepting keys, and how
+   * @param ids - the key ids
+   * @returns the instructions, empty without key
+   */
+  protected static getAcceptanceAdvice(ids: string[]): string {
+    if (!ids.length) {
+      return "";
+    }
+    const times = ids.map(id => {
+      const time = parseKeyTime(id) * 1000;
+      return `${id} ${time <= 8.64e15 ? `on ${new Date(time).toISOString()}` : "at an unknown time"}`;
+    });
+    return (
+      ` Check that an instance of your application without this wrapper, as the previous version, was running when the key was created (${times.join(", ")}).` +
+      ` Only then, start one instance once with ${KEYS_MIGRATION_ENV}=${ids.join(",")}: what the key encrypted is readable again.` +
+      ` Otherwise somebody else wrote it in the store`
     );
-    if (refused.length) {
-      const ids = refused.join(",");
-      throw new Error(
-        `Keys added since the keys were wrapped are refused: ${ids}. Only if an instance of your application without the wrapper created them, start once with ${KEYS_MIGRATION_ENV}=${ids}, otherwise remove them`
-      );
+  }
+
+  /**
+   * Log at ERROR what is not trusted, once per `keysRefresh` at most
+   * @param messages - the messages
+   */
+  protected logUntrusted(messages: string[]) {
+    if (!messages.length || this.now() < this.nextUntrustedLog) {
+      return;
     }
-    return digests;
+    this.nextUntrustedLog = this.now() + this.parameters.keysRefresh * 1000;
+    messages.slice(0, IGNORED_KEYS_LOGGED).forEach(message => this.log("ERROR", message));
+    if (messages.length > IGNORED_KEYS_LOGGED) {
+      this.log("ERROR", `${messages.length - IGNORED_KEYS_LOGGED} other stored keys are ignored`);
+    }
   }
 
   /**
@@ -1173,7 +1318,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     try {
       return await this.load();
     } catch (err) {
-      this.log("WARN", `Cannot read the keys, keeping the loaded ones: ${err.message}`);
+      this.logUntrusted([`Cannot read the keys, keeping the loaded ones: ${err.message}`]);
       return false;
     }
   }
@@ -1666,35 +1811,61 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
 
   /**
    * Set the keys from their registry format
+   *
+   * A key of the registry that is not trusted is ignored: it stays in the store, and the newest trusted key is used
+   * when it is the current one. A keys file is used as a whole or not at all.
    * @param load - the keys
    * @param order - the {@link loadOrder} of their read, ignored when newer keys are loaded
+   * @throws UntrustedKeyError when no stored key is trusted
    */
   protected async setKeys(load: KeysRegistry, order: number = ++this.loadOrder) {
     const read: [string, KeysDefinition][] = [];
     const unprotected: string[] = [];
-    const foreign: string[] = [];
-    const wrapper = this.parameters.keysFile ? undefined : this.getKeysWrapper();
-    const removing = Object.keys(load)
-      .filter(name => name.startsWith("key_") && !load[name])
+    const digests: [string, string][] = [];
+    const ignored = new Map<string, UntrustedKeyError>();
+    const stored = Object.keys(load)
+      .filter(name => name.startsWith("key_"))
       .map(name => name.substring(4));
-    for (const k of Object.keys(load).filter(name => name.startsWith("key_") && load[name])) {
-      const id = k.substring(4);
-      if (!KEY_ID.test(id) && (id === load.current || load[k].v !== undefined)) {
-        throw new Error(
-          `Invalid key id '${id}': letters, digits, '-' and '_' only. Make another key the current one, this one still reads`
-        );
-      }
-      const { key, outdated } = await this.readStoredKey(id, load[k]);
-      read.push([id, key]);
-      if (outdated) {
-        unprotected.push(id);
-      }
-      if (wrapper && ![wrapper, ENV_WRAPPER].includes(load[k].wrapped?.split(":")[0])) {
-        foreign.push(id);
+    const removing = stored.filter(id => !load[`key_${id}`]);
+    const ids = stored.filter(id => load[`key_${id}`]);
+    const trust = this.parameters.keysFile ? undefined : await this.getKeysTrust(load, ids);
+    for (const id of ids) {
+      const value = load[`key_${id}`];
+      try {
+        if (!KEY_ID.test(id) && (value.v !== undefined || (id === load.current && !trust))) {
+          throw new Error(
+            `Invalid key id '${id}': letters, digits, '-' and '_' only. Make another key the current one, this one still reads`
+          );
+        }
+        let result: { key: KeysDefinition; outdated: boolean };
+        if (trust?.foreign.includes(id)) {
+          const { digest, ...accepted } = await this.readForeignKey(id, value, trust);
+          digests.push([id, digest]);
+          result = accepted;
+        } else {
+          result = await this.readStoredKey(id, value);
+        }
+        read.push([id, result.key]);
+        if (result.outdated) {
+          unprotected.push(id);
+        }
+      } catch (err) {
+        if (!trust) {
+          throw err;
+        }
+        ignored.set(id, err instanceof UntrustedKeyError ? err : new UntrustedKeyError(err.message));
       }
     }
+    const usable = read.map(([id]) => id).filter(id => KEY_ID.test(id));
+    if (ids.length && !usable.length) {
+      const reasons = [...ignored].map(([id, { message }]) => `key ${JSON.stringify(id)}: ${message}`);
+      const acceptable = [...ignored.keys()].filter(id => ignored.get(id).acceptable);
+      throw new UntrustedKeyError(
+        `No stored key can be used. ${reasons.slice(0, IGNORED_KEYS_LOGGED).join(". ") || "Their ids are invalid"}.` +
+          CryptoService.getAcceptanceAdvice(acceptable)
+      );
+    }
     const keys = Object.fromEntries(read);
-    const migrating = foreign.length ? await this.checkMigratedKeys(load, keys, foreign) : {};
     if (order < this.loadedOrder) {
       return;
     }
@@ -1704,13 +1875,27 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     }
     this.keys = keys;
     this.unprotected = unprotected;
-    this.migrating = migrating;
+    this.migrating = Object.fromEntries(digests);
+    this.ignored = ignored;
     this.removing = removing;
     this.derivedKeys.clear();
     this.reencrypted = typeof load.reencrypted === "number" ? load.reencrypted : undefined;
+    this.replacing = typeof load.replacing?.created === "number" ? load.replacing.created : undefined;
     this.storedCurrent = load.current;
-    this.current = load.current.startsWith("init-") ? undefined : load.current;
+    this.current = `${load.current}`.startsWith("init-") ? undefined : `${load.current}`;
+    if (trust && this.current && usable.length && !usable.includes(this.current)) {
+      this.current = usable.reduce((newest, id) =>
+        (this.getKeyCreation(id) ?? 0) > (this.getKeyCreation(newest) ?? 0) ? id : newest
+      );
+    }
     this.age = parseInt(this.current, 36);
+    this.logUntrusted(
+      [...ignored].map(
+        ([id, { message, acceptable }]) =>
+          `Key ${JSON.stringify(id)} is ignored: ${message}. The other keys are used, and it stays in the store: what it encrypted cannot be read meanwhile.` +
+          CryptoService.getAcceptanceAdvice(acceptable ? [id] : [])
+      )
+    );
   }
 
   /**
@@ -1893,7 +2078,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     // The file is the source of truth: a key removed from it is not accepted anymore
     await this.refreshKeys();
     if (!this.hasKey(keyId)) {
-      if (this.parameters.keysFile || !this.canBeNewKey(keyId)) {
+      if (this.parameters.keysFile || this.ignored.has(keyId) || !this.canBeNewKey(keyId)) {
         return false;
       }
       await this.refreshing;
@@ -1905,6 +2090,19 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       }
     }
     return allowExpired || !this.isKeyExpired(keyId);
+  }
+
+  /**
+   * Error of a value encrypted with a key that is not loaded
+   * @param id - the key id
+   * @returns the error
+   */
+  protected getUnknownKeyError(id: string): Error {
+    return new Error(
+      this.ignored.has(id)
+        ? `Key ${id} is stored but ignored, as it is not trusted: the CryptoService logs why, and how to accept it`
+        : "Unknown key"
+    );
   }
 
   /**
@@ -2021,14 +2219,17 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * AES-256-GCM with a key derived from the current symmetric key. With a context, the value only decrypts with
    * the same context: bind a stored value to its record and attribute so it means nothing anywhere else.
    *
-   * It fails once the stored keys could not be read for too long: another instance may have removed the loaded key,
-   * and nobody could read the value.
+   * It fails with a `ServiceUnavailable` once the stored keys could not be read for too long: another instance may
+   * have removed the loaded key, and nobody could read the value. A value that only lives for minutes, as a cookie or
+   * a continuation token, is not lost data: say so with `shortLived` and it is encrypted with the loaded key.
    * @param data - the data to process
    * @param context - what the value is bound to
+   * @param options - the options
+   * @param options.shortLived - the value is not stored, and losing it is harmless
    * @returns `v2.<key id>.<encrypted value>`
    */
-  public async encrypt(data: any, context?: string): Promise<string> {
-    const id = await this.getEncryptingKey();
+  public async encrypt(data: any, context?: string, options?: { shortLived?: boolean }): Promise<string> {
+    const id = options?.shortLived ? (await this.getCurrentKeys()).id : await this.getStorageKey();
     const encrypted = AuthenticatedEncryption.encrypt(
       this.deriveKey(id, "encrypt"),
       JSON.stringify(data),
@@ -2046,23 +2247,28 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   }
 
   /**
-   * Get the key to encrypt with, known to be stored recently
+   * Get the key to encrypt stored data with: known to be stored recently, and not being replaced
    * @returns the id of the current key
    */
-  protected async getEncryptingKey(): Promise<string> {
-    const { id } = await this.getCurrentKeys();
+  protected async getStorageKey(): Promise<string> {
+    await this.getCurrentKeys();
     const isStale = () => this.now() - this.keysRead > this.getEncryptionDelay() * 1000;
-    if (!isStale()) {
-      return id;
-    }
-    // Read by another call
-    await this.refreshing;
     if (isStale()) {
-      throw new Error(
+      // Read by another call
+      await this.refreshing;
+    }
+    const id = this.current;
+    if (isStale()) {
+      throw new ServiceUnavailable(
         `Cannot encrypt: the stored keys could not be read for ${this.getEncryptionDelay()}s, key ${id} may have been removed`
       );
     }
-    return this.current;
+    if (this.getKeyCreation(id) < Math.max(this.replacing ?? 0, this.reencrypted ?? 0)) {
+      throw new ServiceUnavailable(
+        `Cannot encrypt: key ${id} was replaced by a newer key that this instance does not accept, and can be removed`
+      );
+    }
+    return id;
   }
 
   /**
@@ -2733,7 +2939,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       const id = token.substring(ENCRYPTED_PREFIX.length, separator);
       const encrypted = token.substring(separator + 1);
       if (!id || !encrypted || !(await this.checkKey(id, true))) {
-        throw new Error("Unknown key");
+        throw this.getUnknownKeyError(id);
       }
       return JSON.parse(
         AuthenticatedEncryption.decrypt(
@@ -2762,7 +2968,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     }
     const id = kid.substring(1);
     if (!(await this.checkKey(id, true))) {
-      throw new Error("Unknown key");
+      throw this.getUnknownKeyError(id);
     }
     if (this.parameters.legacyEncryption === false) {
       throw new Error("The value has the format of the previous versions, which legacyEncryption refuses");
@@ -3177,11 +3383,32 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    */
   protected async waitForCurrentKey(): Promise<void> {
     const created = this.getKeyCreation(this.current);
-    const wait = created === undefined ? 0 : created + 2 * this.getEncryptionDelay() + 1 - this.now() / 1000;
+    if (created === undefined) {
+      return;
+    }
+    const since = this.parameters.keysFile ? created : await this.announceReplacement(created);
+    const wait = since + 2 * this.getEncryptionDelay() + 1 - this.now() / 1000;
     if (wait > 0) {
       this.log("INFO", `Waiting ${Math.ceil(wait)}s for the other instances to use key ${this.current}`);
       await this.sleep(wait * 1000);
     }
+  }
+
+  /**
+   * Tell the instances that data at rest must not be encrypted with an older key anymore: one that does not accept the
+   * current key would go on with a key that is about to be removed
+   * @param created - creation time of the current key
+   * @returns the time it was first told, in seconds
+   */
+  protected async announceReplacement(created: number): Promise<number> {
+    const now = this.now() / 1000;
+    const { replacing } = await useRegistry().get<KeysRegistry>("keys");
+    this.replacing = created;
+    if (replacing?.created === created) {
+      return Math.min(replacing.at, now);
+    }
+    await useRegistry().setAttribute("keys", "replacing", { created, at: now });
+    return now;
   }
 
   /**
@@ -3267,7 +3494,10 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    */
   getNextId(): { id: string; age: number } {
     // A clock behind the one that created the current key still gives a newer id
-    const age = Math.max(Math.floor(this.now() / 1000), (this.age || 0) + 1);
+    let age = Math.max(Math.floor(this.now() / 1000), (this.age || 0) + 1);
+    while (this.ignored.has(age.toString(36))) {
+      age++;
+    }
     return { age, id: age.toString(36) };
   }
 
@@ -3324,7 +3554,8 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       if (await registry.exists("keys")) {
         let created: boolean;
         await this.patchKeys(async stored => {
-          created = stored.current === expected && !this.isWrappedByOthers(stored);
+          // A key stored under this id is never overwritten, trusted or not
+          created = stored.current === expected && !stored[`key_${id}`] && !this.isWrappedByOthers(stored);
           if (created && expected) {
             // A key is only added to keys this instance accepts
             await this.setKeys(stored);
@@ -3337,6 +3568,8 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       } else {
         // Refused when another instance created the entry meanwhile
         await registry.ref("keys").create({ ...next, revision: getUuid("base64") } as any);
+        this.replacing = this.reencrypted = undefined;
+        this.ignored.clear();
       }
       this.loadedOrder = ++this.loadOrder;
       this.keys ??= {};

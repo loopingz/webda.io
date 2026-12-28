@@ -42,8 +42,8 @@ given to every instance. With an empty or short value, or keys that cannot be un
 for ever.** Keep a copy of it outside of the application, away from the backups of the database.
 
 A wrapped key holds its id, its creation time and its format, and its public key must be the one of its private key: an
-altered key is refused, and so is a key stored in clear once a wrapper is configured. A running instance that reads such
-a key logs a warning and keeps the keys it has. With `pki`, anyone who has the public key can wrap a key: it hides the
+altered key is not trusted, and neither is a key stored in clear once a wrapper is configured. See
+[Keys that are not trusted](#keys-that-are-not-trusted). With `pki`, anyone who has the public key can wrap a key: it hides the
 keys from who reads the database, it does not stop who can write in it. Use `WEBDA_KEYS_SECRET` or a key management
 service for that.
 
@@ -67,17 +67,35 @@ An application that already has keys in clear needs one explicit step:
 The same step changes one `keysEncrypter` for another: both must be able to decrypt during step 4.
 
 The migration accepts the keys its first start finds, and records their digests in the `keys` entry, wrapped as the
-keys are. While it stays on, each start logs a warning, a key added or changed later is refused, and a recorded key that
-comes back with a backup is accepted. The record lives in the Registry: who can replace the whole `keys` entry can make
-the next start look like the first one, so turn the migration off as soon as the keys are wrapped.
-
-A key in clear can also come from your own application: an instance of the previous version, without the wrapper, that
-called `rotate()` after the migration. The other instances refuse it, with its id in the message. Its data would be lost
-with it: when you know that one of your instances created it, stop that instance and start once with
-`WEBDA_KEYS_MIGRATION=<id>` (several ids are separated by commas). Otherwise remove the `key_<id>` attribute, and set
-`current` back to one of the other keys.
+keys are. While it stays on, each start logs a warning, a key added or changed later is not trusted, and a recorded key
+that comes back with a backup is accepted. The record lives in the Registry: who can replace the whole `keys` entry can
+make the next start look like the first one, so turn the migration off as soon as the keys are wrapped.
 
 An instance without the wrapper never adds a key to wrapped ones: it logs a warning and leaves the rotation to the others.
+
+#### Keys that are not trusted
+
+A key of the Registry that is in clear next to wrapped ones, altered, or unusable is **ignored**. It never disables the
+others: running and starting instances sign and encrypt with the newest trusted key, even when `current` names the
+ignored one. An instance only refuses to start when no stored key is trusted.
+
+An ignored key stays in the Registry as it is: it is never removed, wrapped nor overwritten. A value encrypted with it
+cannot be read meanwhile, with an error that names the key, and `webda crypto reencrypt` counts it as a failure, so no
+older key is removed on its account. An `ERROR` is logged at start, then once per `keysRefresh` at most, with the reason
+and what to do.
+
+The usual cause is an instance of the previous version, without the wrapper, that called `rotate()` after the migration:
+
+1. stop that instance;
+2. check that it was running when the key was created: the message gives the date, which is also the id of the key. If no
+   instance of yours could have created it, somebody else wrote in the Registry: do not accept the key, and look for how;
+3. start **one** instance once with the `WEBDA_KEYS_MIGRATION=<id>` of the message (several ids are separated by commas).
+   It wraps the key, and the other instances read its values at their next read of the keys;
+4. remove the variable, and run `webda crypto reencrypt`.
+
+A key ignored because it cannot be unwrapped needs the secret that wrapped it, in `WEBDA_KEYS_SECRET_PREVIOUS`.
+
+A `keysFile` is used as a whole or not at all: it is yours, not the store's.
 
 #### Change `WEBDA_KEYS_SECRET`
 
@@ -171,8 +189,12 @@ verifying and decrypting with the keys it has, and tries again every quarter of 
 
 It only keeps **encrypting** for two `keysRefresh` after its last successful read (2 minutes by default, 10 seconds at
 least): `encrypt()` then fails with `Cannot encrypt: the stored keys could not be read`, until a read succeeds. The key it
-has may have been removed meanwhile, and nobody could read the value. The commands below wait twice that delay before they
-remove a key.
+has may have been removed meanwhile, and nobody could read the value. The error is a `ServiceUnavailable` (503). The
+commands below wait twice that delay before they remove a key.
+
+This only concerns the data you keep. Sessions, tokens, HMACs, continuation tokens and the cookies of a login in progress
+go on during the whole outage. For a value of your own that lives for minutes and is not stored, say so:
+`encrypt(data, context, { shortLived: true })`.
 
 A new key encrypts and signs `HS*` tokens at once. The `RS*`/`PS*`/`ES*` tokens are verified by others, with the JWKS:
 the new key is published at once, and the previous one keeps signing until each instance had the time to read the new
@@ -213,6 +235,10 @@ A read can therefore write to the store:
   these writes in the audit log of your database
 - with a read-only replica or account the write fails: the value is still returned, and only the command, run with an
   account that can write, encrypts it again
+
+Before it starts, the command tells the instances through the Registry that the older keys are being replaced, once for
+each new key, and waits four times `keysRefresh` (4 minutes by default). An instance that does not accept the new key, as
+it was not given its secret, then stops encrypting stored data instead of using a key that can be removed.
 
 The command reads the stores until a pass finds nothing left to change, `keysRefresh` seconds apart for the requests
 that read a record before it was changed. It then records with the keys that their data is encrypted again, which
@@ -280,7 +306,8 @@ With a symmetric algorithm the purpose selects the signing key; with an asymmetr
 ## Encryption
 
 `encrypt(data, context?)` returns `v2.<key id>.<value>`: the JSON of the data encrypted with AES-256-GCM (random
-nonce, key derived from the current symmetric key). `decrypt(value, context?)` fails for an altered value, an unknown
+nonce, key derived from the current symmetric key). By default the value is one you store, see
+[Rotation](#rotation) for `{ shortLived: true }`. `decrypt(value, context?)` fails for an altered value, an unknown
 key or another context. Give a context to bind a stored value to its place, as `EncryptedField` does with the model,
 the key of the record and the attribute: copied elsewhere, the value does not decrypt.
 
@@ -364,8 +391,8 @@ To go back, stop every instance, then:
   re-encrypted since the upgrade, and the new version reads all of them when you upgrade again;
 - keys wrapped: **copy the current `keys` entry and keep it**, as it holds the only copy of the keys created since the
   backup, then replace the entry with the backup. To upgrade again, stop the previous version, put the attributes of the
-  copy back over the entry (`current` included), and start once with `WEBDA_KEYS_MIGRATION=true`, or with the ids named in
-  the error if the previous version created keys.
+  copy back over the entry (`current` included), and start once with `WEBDA_KEYS_MIGRATION=true`. If the previous version
+  created keys, they are [ignored](#keys-that-are-not-trusted) until you name them.
 
 The sessions opened since the upgrade are lost, and the previous version cannot read the encrypted values written since:
 restore the backup of the data if it must, and decide before you open the application to its users.

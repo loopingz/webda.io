@@ -400,6 +400,16 @@ class AuthorizeTest extends OAuthTest {
       return readPending(c, "p");
     };
     assert.deepStrictEqual(await read(set.value), pending);
+    // Also while the stored keys cannot be read
+    const crypto: any = useCrypto();
+    const { keysRead } = crypto;
+    crypto.keysRead = Date.now() - 600_000;
+    try {
+      await assert.rejects(() => crypto.encrypt("stored"), /Cannot encrypt/);
+      assert.strictEqual(await writePending(await this.ctx(), "p", "/oauth", pending), true);
+    } finally {
+      crypto.keysRead = keysRead;
+    }
     // Reading does not clear
     const c2 = await this.ctx();
     c2.getHttpContext().getCookies = () => ({ p: set.value });

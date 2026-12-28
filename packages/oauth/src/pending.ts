@@ -99,7 +99,7 @@ export async function writePending(
     ctx.cookie(cookieName, "", options);
     return true;
   }
-  const value = await useCrypto().encrypt(pending, PENDING_CONTEXT);
+  const value = await useCrypto().encrypt(pending, PENDING_CONTEXT, { shortLived: true });
   if (value.length + cookieName.length + options.path!.length + COOKIE_ATTRIBUTES > MAX_COOKIE) return false;
   SecureCookie.sendCookie(ctx, cookieName, value, options);
   return true;

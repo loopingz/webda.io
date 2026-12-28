@@ -477,7 +477,11 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
     // The keys stored in clear are refused, except by the migration step that wraps them
     await assert.rejects(
       async () => (await this.newService()).init(),
-      new RegExp(`Keys stored in clear are refused .*${first}.*${KEYS_MIGRATION_ENV}=true`)
+      (err: Error) =>
+        err instanceof FatalInitError &&
+        err.message.includes(`No stored key can be used. key "${first}": it is stored in clear.`) &&
+        err.message.includes(`start one instance once with ${KEYS_MIGRATION_ENV}=${first}:`) &&
+        !err.message.includes("=true")
     );
     assert.ok((await this.stored(first)).privateKey);
     process.env[KEYS_MIGRATION_ENV] = "true";
@@ -515,14 +519,11 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
     // The secrets of a key are bound to its id
     const registry = await useRegistry().get<any>("keys");
     await useRegistry().setAttribute("keys", "key_zzzzzzzz", registry[`key_${service.current}`]);
-    await assert.rejects(
-      () => (other as CryptoService).load(),
-      /Cannot unwrap key zzzzzzzz: Wrong key or altered data/
-    );
-    // The keys already loaded are kept when the stored ones cannot be read
-    other.nextRefresh = 0;
-    assert.strictEqual((await other.getCurrentKeys()).id, service.current);
-    assert.ok(this.logs.some(l => l.includes("Cannot read the keys, keeping the loaded ones: Cannot unwrap key")));
+    this.logs.length = 0;
+    other.nextUntrustedLog = 0;
+    await other.load();
+    assert.deepStrictEqual(Object.keys(other.keys), [service.current]);
+    assert.ok(this.logs.some(l => /^ERROR Key "zzzzzzzz" is ignored: Cannot unwrap key zzzzzzzz: Wrong key/.test(l)));
     await useRegistry().removeAttribute("keys", "key_zzzzzzzz");
     // Without the secret, with another one, or with a weak one, the service does not start
     const secret = process.env[KEYS_SECRET_ENV];
@@ -561,13 +562,25 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
     const refused = async (id: string, key: any, message: RegExp) => {
       const before = await this.stored(id);
       await useRegistry().setAttribute("keys", `key_${id}`, key);
-      await assert.rejects(() => service.load(), message);
-      await assert.rejects(async () => (await this.newService()).init(), message);
+      // The only key: nothing is left. Next to a good one, it is ignored
+      if (id === first) {
+        await assert.rejects(() => service.load(), message);
+        await assert.rejects(async () => (await this.newService()).init(), message);
+      } else {
+        for (const instance of [service, await this.newService()]) {
+          this.logs.length = 0;
+          instance.nextUntrustedLog = 0;
+          await instance.load();
+          assert.strictEqual(instance.current, first);
+          assert.deepStrictEqual(Object.keys(instance.keys), [first]);
+          assert.ok(this.logs.some(l => l.startsWith(`ERROR Key "${id}" is ignored`) && message.test(l)));
+        }
+      }
       if (before) await useRegistry().setAttribute("keys", `key_${id}`, before);
       else await useRegistry().removeAttribute("keys", `key_${id}`);
     };
     const id = (parseInt(first, 36) + 1).toString(36);
-    await refused(id, added, /Keys stored in clear are refused/);
+    await refused(id, added, /it is stored in clear/);
     await refused(first, { ...good, publicKey: added.publicKey }, /publicKey is not the one of privateKey/);
     await refused(first, { ...good, created: good.created + 1 }, /it was altered/);
     await refused(first, { ...good, v: undefined }, /it was altered/);
@@ -604,11 +617,20 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
         writeFileSync(file, JSON.stringify({ current: "k1", key_k1: { ...key, symetric: good, ...change } }));
         await assert.rejects(async () => (await this.newService({ keysFile: file })).init(), message);
         await useRegistry().setAttribute("keys", "key_1", { ...key, symetric: good, ...change });
-        await assert.rejects(() => crypto.load(), message);
-        await assert.rejects(async () => (await this.newService()).init(), message);
+        // One unusable key does not disable the others
+        for (const instance of [crypto, await this.newService()] as any[]) {
+          const { current } = await useRegistry().get<any>("keys");
+          instance.nextUntrustedLog = 0;
+          this.logs.length = 0;
+          await instance.load();
+          assert.strictEqual(instance.current, current);
+          assert.ok(!Object.hasOwn(instance.keys, "1"));
+          assert.ok(this.logs.some(l => l.startsWith("ERROR") && message.test(l)));
+        }
       }
       await useRegistry().setAttribute("keys", "key_1", { ...key, symetric: undefined });
-      await assert.rejects(() => crypto.load(), /symetric must be 16 random bytes at least/);
+      await crypto.load();
+      assert.ok(!Object.hasOwn(crypto.keys, "1"));
       await useRegistry().removeAttribute("keys", "key_1");
       writeFileSync(file, JSON.stringify({ current: "k1", key_k1: { ...key, symetric: good } }));
       await (await this.newService({ keysFile: file })).init();
@@ -644,70 +666,179 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
     }
   }
 
+  /**
+   * Start an instance
+   * @returns the started service
+   */
+  async start(): Promise<any> {
+    return (await this.newService()).init();
+  }
+
   @test
   async migrationAcceptsTheKeysOfItsFirstRun() {
-    const crypto = useCrypto();
-    const first = crypto.current;
+    const first = useCrypto().current;
     const clear = await this.stored(first);
+    const set = (name: string, value: any) => useRegistry().setAttribute("keys", name as any, value);
     process.env[KEYS_SECRET_ENV] = randomBytes(32).toString("base64");
     process.env[KEYS_MIGRATION_ENV] = "true";
-    const start = async () => {
-      const started: any = await this.newService();
-      await started.init();
-      return started;
-    };
-    const service = await start();
+    const service = await this.start();
     assert.strictEqual(service.current, first);
-    // Left on: a key added later is refused by the running instances and by the next start
+    // Left on: a key added later is ignored by the running instances and by the next start
     const id = (parseInt(first, 36) + 1).toString(36);
-    await useRegistry().setAttribute("keys", `key_${id}`, legacyKeySet());
-    const refused = new RegExp(`Keys added since the keys were wrapped are refused: ${id}\\.`);
-    await assert.rejects(() => service.load(), refused);
-    await assert.rejects(start, (err: Error) => err instanceof FatalInitError && refused.test(err.message));
-    // Also under the id of a key that was migrated
-    await useRegistry().removeAttribute("keys", `key_${id}`);
-    const wrapped = await this.stored(first);
-    await useRegistry().setAttribute("keys", `key_${first}`, { ...legacyKeySet(), created: clear.created, v: 2 });
-    await assert.rejects(start, /Keys added since the keys were wrapped are refused/);
-    process.env[KEYS_MIGRATION_ENV] = first;
-    await assert.rejects(start, /Keys added since the keys were wrapped are refused/);
-    // The key that was migrated itself comes back with a backup
-    process.env[KEYS_MIGRATION_ENV] = "true";
-    await useRegistry().setAttribute("keys", `key_${first}`, clear);
-    await service.load();
-    await start();
-    assert.ok((await this.stored(first)).wrapped);
+    const added = legacyKeySet();
+    await set(`key_${id}`, added);
+    const ignored = async (instance: any) => {
+      await instance.load();
+      assert.deepStrictEqual(Object.keys(instance.keys), [first]);
+      assert.deepStrictEqual(await this.stored(id), added);
+    };
+    await ignored(service);
+    await ignored(await this.start());
     // Without the record, or with one that is not ours, nothing else is accepted
     const { migration } = await useRegistry().get<any>("keys");
-    await useRegistry().setAttribute("keys", `key_${id}`, legacyKeySet());
-    await useRegistry().setAttribute("keys", "migration", undefined);
-    await assert.rejects(start, refused);
-    await useRegistry().setAttribute("keys", "migration", "env:AAAA");
-    await assert.rejects(start, refused);
+    await set("migration", undefined);
+    await ignored(await this.start());
+    await set("migration", "env:AAAA");
+    await ignored(await this.start());
     assert.ok(this.logs.some(l => l.includes("The record of the migrated keys cannot be read")));
-    await useRegistry().setAttribute("keys", "migration", migration);
+    await set("migration", migration);
     // Off
-    delete process.env[KEYS_MIGRATION_ENV];
-    await assert.rejects(start, /Keys stored in clear are refused/);
-    process.env[KEYS_MIGRATION_ENV] = "false";
-    await assert.rejects(start, /Keys stored in clear are refused/);
+    for (const off of ["false", ""]) {
+      process.env[KEYS_MIGRATION_ENV] = off;
+      await ignored(await this.start());
+    }
+    // Under the id of a key that was migrated: another key is never accepted, the same one comes back with a backup
+    const wrapped = await this.stored(first);
+    await useRegistry().removeAttribute("keys", `key_${id}` as any);
+    await set(`key_${first}`, { ...legacyKeySet(), created: clear.created, v: 2 });
+    for (const value of ["true", first]) {
+      process.env[KEYS_MIGRATION_ENV] = value;
+      await assert.rejects(
+        () => this.start(),
+        (err: Error) =>
+          /is not the key that was wrapped under this id/.test(err.message) && !err.message.includes("once with")
+      );
+    }
+    await set(`key_${first}`, clear);
+    process.env[KEYS_MIGRATION_ENV] = "true";
+    await service.load();
+    await this.start();
+    assert.ok((await this.stored(first)).wrapped);
+    await set(`key_${first}`, wrapped);
     // The operator names it: an instance without the wrapper created it. Only at start
+    await set(`key_${id}`, added);
+    await set("reencrypted", parseInt(id, 36) + 1);
     process.env[KEYS_MIGRATION_ENV] = `other, ${id}`;
-    await assert.rejects(() => service.load(), refused);
-    const adopted = await start();
+    await ignored(service);
+    const adopted = await this.start();
     assert.deepStrictEqual(Object.keys(adopted.keys).sort(), [first, id].sort());
     assert.ok((await this.stored(id)).wrapped);
+    // What it encrypted was not re-encrypted: it is not removed
+    assert.deepStrictEqual(await adopted.retireKeys({ all: true }), []);
     delete process.env[KEYS_MIGRATION_ENV];
-    assert.deepStrictEqual(await (await start()).decrypt(await adopted.encrypt(SECRET)), SECRET);
+    const next = await this.start();
+    assert.deepStrictEqual(await next.retireKeys({ all: true }), []);
+    assert.deepStrictEqual(await next.decrypt(legacyEncrypt(SECRET, id, added.symetric)), SECRET);
     // The record follows the secret
     process.env[KEYS_PREVIOUS_SECRET_ENV] = process.env[KEYS_SECRET_ENV];
     process.env[KEYS_SECRET_ENV] = randomBytes(32).toString("base64");
-    await start();
+    await this.start();
     delete process.env[KEYS_PREVIOUS_SECRET_ENV];
-    await useRegistry().setAttribute("keys", `key_${first}`, clear);
+    await set(`key_${first}`, clear);
     process.env[KEYS_MIGRATION_ENV] = "true";
-    await start();
+    await this.start();
     assert.ok((await this.stored(first)).wrapped);
+  }
+
+  @test
+  async anUntrustedKeyDisablesNothing() {
+    const first = useCrypto().current;
+    process.env[KEYS_SECRET_ENV] = randomBytes(32).toString("base64");
+    const running = await this.migrate();
+    running.parameters.keysMigration = undefined;
+    // An instance of the previous version makes its own key current
+    const id = (parseInt(first, 36) + 1).toString(36);
+    const key = legacyKeySet();
+    const value = legacyEncrypt(SECRET, id, key.symetric);
+    await useRegistry().patch("keys", { current: id, [`key_${id}`]: key } as any);
+    this.logs.length = 0;
+    await running.load();
+    const started = await this.start();
+    for (const instance of [running, started]) {
+      assert.strictEqual(instance.current, first);
+      assert.ok((await instance.encrypt(SECRET)).startsWith(`v2.${first}.`));
+      assert.strictEqual(instance.getJWTHeader(await instance.jwtSign({})).kid, `H${first}`);
+      await assert.rejects(() => instance.decrypt(value), new RegExp(`Key ${id} is stored but ignored`));
+      await assert.rejects(() => instance.decrypt(`v2.${id}.AAAA`), new RegExp(`Key ${id} is stored but ignored`));
+      await assert.rejects(
+        () => instance.jwtVerify(jwt.sign({ a: 1 }, key.symetric, { keyid: `S${id}` })),
+        /Unknown key/
+      );
+    }
+    // What to do, once per period
+    const errors = () => this.logs.filter(l => l.startsWith("ERROR"));
+    assert.strictEqual(errors().length, 2);
+    for (const error of errors()) {
+      assert.ok(error.includes(`Key "${id}" is ignored: it is stored in clear.`), error);
+      assert.ok(error.includes(`${KEYS_MIGRATION_ENV}=${id}:`), error);
+      assert.ok(error.includes(`was created (${id} on ${new Date(parseInt(id, 36) * 1000).toISOString()})`), error);
+      assert.ok(!error.includes("=true"), error);
+    }
+    await running.load();
+    assert.strictEqual(errors().length, 2);
+    // A rotation makes a trusted key current, and touches the other one no more than a removal does
+    running.now = () => (parseInt(id, 36) - 1) * 1000;
+    await running.rotate();
+    delete running.now;
+    assert.ok(parseInt(running.current, 36) > parseInt(id, 36));
+    await running.retireKeys({ all: true, force: true });
+    assert.deepStrictEqual(await this.stored(id), key);
+    assert.strictEqual((await useRegistry().get<any>("keys")).current, running.current);
+    // The current key is gone: the newest one replaces it
+    await useRegistry().setAttribute("keys", "current", "gone");
+    await started.load();
+    assert.strictEqual(started.current, running.current);
+    // Many of them, and ids that cannot be named
+    for (let i = 0; i < 12; i++) {
+      await useRegistry().setAttribute("keys", `key_${i} ,x` as any, key);
+    }
+    this.logs.length = 0;
+    started.nextUntrustedLog = 0;
+    await started.load();
+    assert.strictEqual(errors().length, 11);
+    assert.ok(errors()[10].includes("3 other stored keys are ignored"));
+    assert.ok(!errors().some(l => l.includes(" ,x:")));
+    // An id too large for a date
+    assert.match((CryptoService as any).getAcceptanceAdvice(["zzzzzzzzzzz"]), /zzzzzzzzzzz at an unknown time/);
+  }
+
+  @test
+  async aKeyInClearNextToWrappedOnesNeedsTheWrapper() {
+    const crypto: any = useCrypto();
+    const first = crypto.current;
+    // Read before a wrapped key appears: still used by the instances without wrapper
+    const id = (parseInt(first, 36) + 1).toString(36);
+    await useRegistry().setAttribute("keys", `key_${id}` as any, { publicKey: "", wrapped: "env:AAAA" });
+    await crypto.load();
+    assert.strictEqual(crypto.current, first);
+    // Unknown until then: it can be anything
+    await assert.rejects(
+      () => this.start(),
+      (err: Error) =>
+        err instanceof FatalInitError &&
+        err.message.includes(`key "${first}": it is stored in clear next to wrapped keys: set keysEncrypter`)
+    );
+    // Without a usable current key nor creation times, any key
+    for (const current of ["gone", 5]) {
+      await useRegistry().delete("keys");
+      const named = { key_One: { ...legacyKeySet(), v: 2 }, key_Two: { ...legacyKeySet(), v: 2 } };
+      await useRegistry().put("keys", { current, ...named } as any);
+      assert.strictEqual((await this.start()).current, "One");
+    }
+    // Only ids that cannot sign
+    await useRegistry().delete("keys");
+    await useRegistry().put("keys", { current: "a b", "key_a b": legacyKeySet() } as any);
+    await assert.rejects(() => this.start(), /No stored key can be used. Their ids are invalid/);
   }
 
   @test
@@ -1094,7 +1225,8 @@ class EncryptedFieldBindingTest extends CryptoStateTest {
     const bound = new EncryptedField().bind(() => ({ instance: ident, path: "__profile.bound" }));
     await bound.set("bound");
     await Ident.ref(key).patch({ __profile: { bound } } as any);
-    (crypto as any).getNextId = () => ({ id: (parseInt(crypto.current, 36) + 1).toString(36), age: 0 });
+    const age = parseInt(crypto.current, 36) + 1;
+    (crypto as any).getNextId = () => ({ id: age.toString(36), age });
     try {
       await crypto.rotate();
     } finally {
@@ -1204,6 +1336,44 @@ class CryptoUpgradeTest extends CryptoStateTest {
       new Uint8Array(raw.subarray(0, 16))
     );
     assert.deepStrictEqual(JSON.parse(decipher.update(new Uint8Array(raw.subarray(16))).toString()), SECRET);
+  }
+
+  @test
+  async valuesOfAnExpiredKeyStayReadable() {
+    const { id, key, session, ciphertext } = await this.previousVersion();
+    const crypto = await this.restart();
+    const stored = async () => (await Ident.ref(Ident.key("up1", "google")).get()).tokens;
+    const now = Date.now() + 31 * 86400 * 1000;
+    this.stub(crypto, "now").callsFake(() => now);
+    crypto.nextRefresh = 0;
+    // Past its lifespan the key verifies nothing
+    assert.strictEqual(await crypto.checkKey(id), false);
+    assert.deepStrictEqual(await this.loadCookie(session), {});
+    const mac = `${id}.${createHmac("sha256", key.symetric).update("data").digest("hex")}`;
+    assert.strictEqual(await crypto.hmacVerify("data", mac), false);
+    // And decrypts what it encrypted, until it was encrypted again
+    assert.deepStrictEqual(await crypto.decrypt(ciphertext), SECRET);
+    assert.deepStrictEqual(await (await stored()).get(), SECRET);
+    assert.deepStrictEqual(await crypto.retireKeys(), []);
+    assert.strictEqual((await crypto.reencryptStores()).complete, true);
+    assert.deepStrictEqual(await crypto.retireKeys(), [id]);
+    assert.deepStrictEqual(await (await stored()).get(), SECRET);
+  }
+
+  @test
+  async aValueWrittenByThePreviousVersion() {
+    // Produced by the release before this format
+    const symetric = "j5nZl++hTMji8aG9LWMAI7xzKZCYmJx1wT6RRJqCtZ0=";
+    const { publicKey, privateKey } = legacyKeySet();
+    await useRegistry().delete("keys");
+    await useRegistry().put("keys", { current: "tqqo9l", key_tqqo9l: { publicKey, privateKey, symetric } } as any);
+    const crypto = await this.restart();
+    assert.deepStrictEqual(
+      await crypto.decrypt(
+        "eyJhbGciOiJIUzI1NiIsImtpZCI6IlN0cXFvOWwifQ.bVZwNmNZWEIxYjlDbEVtdDlXcE9oZGR2YThOTUFQdTVSZ2pRL0N3QmM0a1NEd2pjQTdveHJzSXBnTmRNdUNuV0RKSmtDS2pnQmFqN1UrcHEyNmdvU0MxSUFiY2s.9oQVGuYm6dduSHO_oQkuFyi8FQgwtQ6nGjh1c2z41lU"
+      ),
+      { access_token: "plain-access-value", list: [1, "é"] }
+    );
   }
 
   @test

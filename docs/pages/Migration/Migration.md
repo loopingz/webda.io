@@ -419,7 +419,8 @@ applied, see [key rotation](../Concepts/Services/CryptoService.md#rotation):
   [what it writes](../Concepts/Services/CryptoService.md#rotation) for audits and read-only replicas. A store of your
   own must implement `compareAndSet`, otherwise its values are only encrypted again when they are written
 - `encrypt()` fails when the stored keys could not be read for two `keysRefresh` (2 minutes by default): the key it would
-  use may have been removed. Signing, verifying and decrypting go on
+  use may have been removed. Signing, verifying and decrypting go on. Pass `{ shortLived: true }` as third argument for a
+  value that is not stored, as a cookie
 
 ## Tokens, HMACs and encrypted values of the CryptoService
 
@@ -434,7 +435,8 @@ apart. Each use now has its own derived key, see [Tokens](../Concepts/Services/C
   Registry with the encrypted data before: the previous version reads neither the sessions nor the values of the new one,
   see
   [Upgrade and rollback](../Concepts/Services/CryptoService.md#upgrade-and-rollback)
-- the application does not start with a key that is not usable: a symmetric key that is not the base64 of 16 bytes at least, a
+- a key that is not usable is ignored, with an `ERROR` in the logs, and the application does not start when none is left.
+  A key is not usable with: a symmetric key that is not the base64 of 16 bytes at least, a
   public key that is not the one of the private key, or a current key whose id has other characters than letters,
   digits, `-` and `_`
 - `jwtVerify(token)` only accepts the algorithm, audience and issuer the service is configured with: pass

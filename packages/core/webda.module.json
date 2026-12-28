@@ -761,7 +761,7 @@
             "type": "number"
           },
           "keysEncrypter": {
-            "description": "Name of the configuration encrypter that wraps the private and symmetric keys stored in the registry\n\nAny registered encrypter that holds a secret outside of the store: `pki`, or the one of a key management\nservice, not `self`, `local` nor `none`. Without it, the keys are wrapped with the environment variable\n`WEBDA_KEYS_SECRET` when it is set, and stored in clear otherwise. With a wrapper, the keys stored in clear are\nrefused, unless `keysMigration` is on.",
+            "description": "Name of the configuration encrypter that wraps the private and symmetric keys stored in the registry\n\nAny registered encrypter that holds a secret outside of the store: `pki`, or the one of a key management\nservice, not `self`, `local` nor `none`. Without it, the keys are wrapped with the environment variable\n`WEBDA_KEYS_SECRET` when it is set, and stored in clear otherwise. With a wrapper, the keys stored in clear are\nignored, unless `keysMigration` is on.",
             "type": "string"
           },
           "keysFile": {
@@ -769,7 +769,7 @@
             "type": "string"
           },
           "keysMigration": {
-            "description": "Accept the keys stored in clear, or wrapped by another encrypter, and wrap them at start\n\nFor the one start that enables or changes `keysEncrypter`: turn it off after. `true` accepts the keys found by the\nfirst start only, and records them. A key added later is refused, unless its id is given here: `\"<id>,<id>\"`.\nThe environment variable `WEBDA_KEYS_MIGRATION` takes the same values.",
+            "description": "Accept the keys stored in clear, or wrapped by another encrypter, and wrap them at start\n\nFor the one start that enables or changes `keysEncrypter`: turn it off after. `true` accepts the keys found by the\nfirst start only, and records them. A key added later is ignored, unless its id is given here: `\"<id>,<id>\"`.\nThe environment variable `WEBDA_KEYS_MIGRATION` takes the same values.",
             "type": [
               "string",
               "boolean"

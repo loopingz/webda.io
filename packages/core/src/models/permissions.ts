@@ -687,7 +687,7 @@ export async function sealContinuationToken(
     p: ""
   };
   const base = JSON.stringify(payload).length;
-  return useCrypto().encrypt({ ...payload, p: "=".repeat((64 - (base % 64)) % 64) }, TOKEN_TYPE);
+  return useCrypto().encrypt({ ...payload, p: "=".repeat((64 - (base % 64)) % 64) }, TOKEN_TYPE, { shortLived: true });
 }
 
 /**

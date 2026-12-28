@@ -681,7 +681,8 @@ export abstract class OAuthProvider<
         codeChallengeMethod: "S256",
         nonce: pending.nonce
       });
-      this.sendPendingCookie(ctx, pending.redirectUri, await useCrypto().encrypt(pending, this.getPendingContext()));
+      const value = await useCrypto().encrypt(pending, this.getPendingContext(), { shortLived: true });
+      this.sendPendingCookie(ctx, pending.redirectUri, value);
       this.redirect(ctx, url);
     } catch (err) {
       this.log("ERROR", `Cannot start ${this.providerName} login:`, safeErrorReason(err));

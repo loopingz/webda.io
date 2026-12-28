@@ -443,19 +443,19 @@ What to check:
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below
 were removed; `webda` names the replacement when it receives one of them:
 
-| Webda 3                             | Webda 4                                                                                                      |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `webda build` (compile)             | `webdac build`. `webda build` only runs the build hooks of the services                                      |
-| `webda config -d <name> <file>`     | `webda -d <name> package --configOnly --output <file>`                                                       |
-| `webda config-encrypt <file>`       | `webda config encrypt --file <file>`                                                                         |
-| `webda launch <Service> <method>`   | none: declare the method with `@Command` or `@Operation` and call it by its command name                     |
-| `webda operations <file>`           | `webdac build` writes `.webda/operations.json`                                                               |
-| `webda rotate-keys`                 | none: the `CryptoService` rotates its keys with `autoRotate`. `webda crypto generate-keys` writes a key file |
-| `webda stores`                      | none                                                                                                         |
-| `--notty`                           | `--no-tty`                                                                                                   |
-| `--log-level <level>`, `--logLevel` | the environment variable `LOG_LEVEL=<level>`                                                                 |
-| `--no-compile`, `--noCompile`       | none: `webda` does not compile the application                                                               |
-| `--app-path <folder>`               | run the command in the folder, or set `WEBDA_APP_PATH=<folder>`                                              |
+| Webda 3                             | Webda 4                                                                                             |
+| ----------------------------------- | --------------------------------------------------------------------------------------------------- |
+| `webda build` (compile)             | `webdac build`. `webda build` only runs the build hooks of the services                             |
+| `webda config -d <name> <file>`     | `webda -d <name> package --configOnly --output <file>`                                              |
+| `webda config-encrypt <file>`       | `webda config encrypt --file <file>`                                                                |
+| `webda launch <Service> <method>`   | none: declare the method with `@Command` or `@Operation` and call it by its command name            |
+| `webda operations <file>`           | `webdac build` writes `.webda/operations.json`                                                      |
+| `webda rotate-keys`                 | `webda crypto rotate`. The `CryptoService` also rotates its keys by itself, every `autoRotate` days |
+| `webda stores`                      | none                                                                                                |
+| `--notty`                           | `--no-tty`                                                                                          |
+| `--log-level <level>`, `--logLevel` | the environment variable `LOG_LEVEL=<level>`                                                        |
+| `--no-compile`, `--noCompile`       | none: `webda` does not compile the application                                                      |
+| `--app-path <folder>`               | run the command in the folder, or set `WEBDA_APP_PATH=<folder>`                                     |
 
 **An argument that a command does not declare is now an error.** `webda` ignored unknown options and extra positional
 arguments: a script passing a stale one ran with another meaning and exited with `0`. It now exits with `1` without running
@@ -471,6 +471,22 @@ The hash of a binary is checked wherever a path or an object key is built from i
 `FileBinary._getPath` and the `attachChallenge` and `complete` actions answer 400 to anything but a hexadecimal string
 of at most 128 characters. The hashes computed by Webda (md5) are unaffected. A binary service of yours that extends
 `CloudBinary` and names its content differently must build its keys itself.
+
+## Keys of the CryptoService rotate and end
+
+`autoRotate` and `keyLifespan` were documented but had no effect: a key signed and verified for ever. They are now
+applied, see [key rotation](../Concepts/Services/CryptoService.md#rotation):
+
+- the current key is replaced when it is older than `autoRotate` (30 days by default; `0` keeps the Webda 3 behavior)
+- a replaced key verifies no token and no HMAC `keyLifespan` hours after its replacement (720 by default, `0` for
+  never): a token or a session that must live longer needs a longer `keyLifespan`
+- a replaced key still decrypts until the data it encrypted was encrypted again: schedule `webda crypto reencrypt`
+  once per rotation period, or set `retireWithoutReencryption` if the application stores no `EncryptedField`
+- `CryptoService.rotate()` no longer fails with `keysFile`: it writes the new key in the file
+- `hmac(data, keyId)` throws `Unknown key` for a key that is unknown or past its lifespan
+- reading an `EncryptedField` can write to the store, as the system, to encrypt the value with the current key: see
+  [what it writes](../Concepts/Services/CryptoService.md#rotation) for audits and read-only replicas. A store of your
+  own must implement `compareAndSet`, otherwise its values are only encrypted again when they are written
 
 ## Exclusions of the operations lists
 

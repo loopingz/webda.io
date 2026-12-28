@@ -450,6 +450,58 @@ export async function checkCountClassFilter(
 }
 
 /**
+ * Check `compareAndSet()` replaces a string only when the stored object still holds the expected one
+ *
+ * @param repo - the repository to check
+ * @param data - the attributes a new object needs, its key included
+ * @param attribute - an attribute the store keeps as JSON
+ */
+export async function checkCompareAndSet(
+  repo: Repository<any>,
+  data: Record<string, any>,
+  attribute: string = "note"
+): Promise<void> {
+  const content = { deep: { text: "one", other: "kept" }, list: [{ text: "a" }, { text: "b" }], "a.b": "dotted" };
+  const created: any = await repo.create({ ...data, [attribute]: structuredClone(content) });
+  const key = repo.getPrimaryKey(created);
+  const stored = async () => JSON.parse(JSON.stringify(((await repo.get(key)) as any)[attribute]));
+  const path = [attribute, "deep", "text"];
+  assert.strictEqual(await repo.compareAndSet!(key, path, "one", "two"), true);
+  assert.deepStrictEqual(await stored(), { ...content, deep: { text: "two", other: "kept" } }, "only that string");
+  // Changed since it was read, missing, not a string, or in an object that is gone
+  assert.strictEqual(await repo.compareAndSet!(key, path, "one", "three"), false, "another value");
+  assert.strictEqual(await repo.compareAndSet!(key, [attribute, "none", "text"], "one", "three"), false, "no parent");
+  assert.strictEqual(await repo.compareAndSet!(key, [attribute, "deep", "none"], "one", "three"), false, "no value");
+  assert.strictEqual(await repo.compareAndSet!(key, [attribute, "deep"], "one", "three"), false, "an object");
+  const gone: any = await repo.create({ ...data, uuid: "compare-and-set-gone", [attribute]: content });
+  await repo.delete(repo.getPrimaryKey(gone));
+  assert.strictEqual(await repo.compareAndSet!(repo.getPrimaryKey(gone), path, "one", "three"), false, "no object");
+  assert.deepStrictEqual(await stored(), { ...content, deep: { text: "two", other: "kept" } }, "nothing written");
+  // Concurrent writers: one wins
+  const results = await Promise.all(
+    ["x", "y", "z"].map(value =>
+      // A store detecting the conflict itself may raise it
+      repo.compareAndSet!(key, path, "two", value).catch(() => false)
+    )
+  );
+  assert.strictEqual(results.filter(r => r).length, 1, "one writer wins");
+  // Items of an array, and names holding a dot, are replaced or refused: never something else
+  const { text } = (await stored()).deep;
+  const item = await repo.compareAndSet!(key, [attribute, "list", 1, "text"], "b", "c");
+  const dotted = await repo.compareAndSet!(key, [attribute, "a.b"], "dotted", "new");
+  const replaced = (from: string, to: string) =>
+    new Map<unknown, string>([
+      [true, to],
+      [undefined, from]
+    ]);
+  assert.deepStrictEqual(await stored(), {
+    deep: { text, other: "kept" },
+    list: [{ text: "a" }, { text: replaced("b", "c").get(item) }],
+    "a.b": replaced("dotted", "new").get(dotted)
+  });
+}
+
+/**
  * Options of {@link checkTimestamps}
  */
 export interface TimestampsOptions {

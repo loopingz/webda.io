@@ -77,7 +77,9 @@ class CryptoServiceTest extends WebdaApplicationTest {
   @test
   async failedRotation() {
     // Check failed rotate
-    await useRegistry().put("keys", { current: "123" });
+    // An id close to this time: the keys the next tests create after it are not past their lifespan. No key has it
+    await useRegistry().delete("keys");
+    await useRegistry().put("keys", { current: (Math.floor(Date.now() / 1000) + 3).toString(36) });
     await assert.rejects(() => useCrypto().rotate(), /Current key does not match/);
   }
 
@@ -98,8 +100,9 @@ class CryptoServiceTest extends WebdaApplicationTest {
   async jwks() {
     const crypto = useCrypto();
     this.stub(crypto, "getNextId").callsFake(this.nextIdStub(crypto));
-    // Start from a valid current key whatever the previous tests did
+    // Start from a valid current key whatever the previous tests did, and from the keys of the registry
     await crypto.rotate();
+    await crypto.load();
     const ctx = await this.newContext();
     await crypto.serveJWKS(ctx);
     let body = JSON.parse(<string>ctx.getResponseBody());
@@ -113,8 +116,9 @@ class CryptoServiceTest extends WebdaApplicationTest {
     await crypto.serveJWKS(ctx2);
     body = JSON.parse(<string>ctx2.getResponseBody());
     assert.strictEqual(body.keys.length, count + 1);
-    // The published kid is the one written by jwtSign
-    assert.strictEqual(jose.decodeProtectedHeader(newToken).kid, `A${crypto.current}`);
+    // The published kid is the one written by jwtSign: the previous key signs until the new one is known everywhere
+    assert.ok(body.keys.some(k => k.kid === `A${crypto.current}`));
+    assert.strictEqual(jose.decodeProtectedHeader(newToken).kid, jose.decodeProtectedHeader(oldToken).kid);
     // A third-party library verifies both the old and the new tokens from the published set
     const keySet = jose.createLocalJWKSet(body);
     assert.strictEqual((await jose.jwtVerify(oldToken, keySet)).payload.sub, "old");
@@ -458,9 +462,15 @@ class CryptoServiceKeysFileTest extends WebdaApplicationTest {
   async noRotation() {
     this.writeKeys({ current: "k1", key_k1: newKeySet() });
     const crypto = await this.newService({ autoCreate: true, autoRotate: 1 });
-    await assert.rejects(() => crypto.rotate(), /keysFile/);
+    // The service never writes the file by itself
+    await crypto.getCurrentKeys();
     assert.strictEqual(crypto.current, "k1");
     assert.deepStrictEqual(Object.keys(crypto.keys), ["k1"]);
+    // The operator command does
+    await crypto.rotate();
+    assert.notStrictEqual(crypto.current, "k1");
+    assert.deepStrictEqual(Object.keys(crypto.keys).sort(), ["k1", crypto.current].sort());
+    assert.strictEqual(JSON.parse(readFileSync(this.file, "utf-8")).current, crypto.current);
   }
 
   @test
@@ -854,6 +864,7 @@ class CryptoConfigurationTest {
 
     // 2. getCurrentKeys with keys set and current undefined (line 756)
     svc.current = undefined;
+    svc.nextRefresh = Infinity;
     await assert.rejects(() => svc.getCurrentKeys(), /No current key/);
 
     // 3. load() when keysFile is set (line 619)

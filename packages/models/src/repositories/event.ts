@@ -480,6 +480,19 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     await this.repository.delete(uuid, conditionField, condition);
     await this.emit("Deleted", { object_id: uuid } as any);
   }
+  /**
+   * No event: what the object means does not change
+   * @override
+   */
+  async compareAndSet(
+    primaryKey: PrimaryKeyType<InstanceType<T>> | string,
+    path: (string | number)[],
+    expected: string,
+    value: string
+  ): Promise<boolean | undefined> {
+    return this.repository.compareAndSet?.(primaryKey, path, expected, value);
+  }
+
   /** @override */
   async exists(uuid: PrimaryKeyType<InstanceType<T>>): Promise<boolean> {
     const res = await this.repository.exists(uuid);

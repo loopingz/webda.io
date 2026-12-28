@@ -362,7 +362,12 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
     }
     const session = context.getSession();
     let secret: unknown = Reflect.get(session, sessionKey);
-    if (secret === undefined || secret === null) {
+    // A secret bound to a key the CryptoService retired is replaced
+    if (
+      secret === undefined ||
+      secret === null ||
+      (typeof secret === "string" && !(await this.cryptoService.checkKey(secret.split(".")[0])))
+    ) {
       secret = `${this.cryptoService.current}.${randomBytes(16).toString("base64")}`;
       Reflect.set(session, sessionKey, secret);
     }

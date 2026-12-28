@@ -268,7 +268,7 @@
             "description": "Options of the redaction filter",
             "properties": {
               "allowKeys": {
-                "description": "Keys that are never considered sensitive, to turn a built-in key off",
+                "description": "Keys that are never considered sensitive, to turn a built-in key off: only the whole key is compared",
                 "items": {
                   "type": "string"
                 },
@@ -290,7 +290,7 @@
                 "type": "boolean"
               },
               "keys": {
-                "description": "Additional sensitive keys: the value of such a key is never printed\n\nCompared without case and without `-`, `_`, `.`, `:` and spaces",
+                "description": "Additional sensitive keys: the value of such a key is never printed\n\nCompared without case and without `-`, `_`, `.`, `:` and spaces, with the last words of a key: `employeeId` also\nhides `manager_employee_id`",
                 "items": {
                   "type": "string"
                 },
@@ -1286,7 +1286,7 @@
             "description": "Options of the redaction filter",
             "properties": {
               "allowKeys": {
-                "description": "Keys that are never considered sensitive, to turn a built-in key off",
+                "description": "Keys that are never considered sensitive, to turn a built-in key off: only the whole key is compared",
                 "items": {
                   "type": "string"
                 },
@@ -1308,7 +1308,7 @@
                 "type": "boolean"
               },
               "keys": {
-                "description": "Additional sensitive keys: the value of such a key is never printed\n\nCompared without case and without `-`, `_`, `.`, `:` and spaces",
+                "description": "Additional sensitive keys: the value of such a key is never printed\n\nCompared without case and without `-`, `_`, `.`, `:` and spaces, with the last words of a key: `employeeId` also\nhides `manager_employee_id`",
                 "items": {
                   "type": "string"
                 },
@@ -1668,7 +1668,7 @@
             "description": "Options of the redaction filter",
             "properties": {
               "allowKeys": {
-                "description": "Keys that are never considered sensitive, to turn a built-in key off",
+                "description": "Keys that are never considered sensitive, to turn a built-in key off: only the whole key is compared",
                 "items": {
                   "type": "string"
                 },
@@ -1690,7 +1690,7 @@
                 "type": "boolean"
               },
               "keys": {
-                "description": "Additional sensitive keys: the value of such a key is never printed\n\nCompared without case and without `-`, `_`, `.`, `:` and spaces",
+                "description": "Additional sensitive keys: the value of such a key is never printed\n\nCompared without case and without `-`, `_`, `.`, `:` and spaces, with the last words of a key: `employeeId` also\nhides `manager_employee_id`",
                 "items": {
                   "type": "string"
                 },

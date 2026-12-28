@@ -172,6 +172,9 @@ describe("Redactor strings", () => {
       "token:true:".repeat(4e4),
       "token:[REDACTED:x]".repeat(2e4),
       '"value":"'.repeat(4e4),
+      '"value":{'.repeat(4e4),
+      '"name":"password","value":{'.repeat(2e4),
+      '"name":"password",{'.repeat(2e4),
       '"name":"password",'.repeat(2e4),
       "4%20".repeat(1e5)
     ];
@@ -219,10 +222,74 @@ describe("Redactor keys", () => {
     expect(redactor.getKeyKind("card")).toBe("card");
     expect(redactor.getKeyKind("creditCardNumber")).toBe("card");
     expect(redactor.getKeyKind("SSN")).toBe("ssn");
-    for (const key of ["session", "name", "keyboard", "author", "x".repeat(65) + "password"]) {
+    for (const key of ["session", "name", "名", "keyboard", "author", "x".repeat(65) + "password"]) {
       expect(redactor.getKeyKind(key)).toBeUndefined();
     }
     expect(new Redactor().getKeyKind("session")).toBe("secret");
+  });
+
+  const HIDDEN = {
+    secret:
+      "newPassword user_password PGPASSWORD mypassword DB-PASSWD passwordHash password_2 passwordConfirmation " +
+      "user[password] user%5Bpassword%5D x-webda-secret clientSecret _clientSecret secretKey SECRET_KEY_BASE secretHash " +
+      "SecretString secretOrPublicKey secretAccessKey AWS_SECRET_ACCESS_KEY accessKeyId bearerToken access_token " +
+      "sessionToken id_token idTokenValue X-Amz-Security-Token csrftoken tokens apiKey APIKey OPENAI_API_KEY x-api-key " +
+      "private_key privateKeyPem sessionId session.id userSession x-auth registryAuth authHeader proxy-authorization " +
+      "set-cookie cookieHeader cookies credentials awsCredentials x-hub-signature-256 userPin pin_code pinNumber " +
+      "smsOtp userJWT connect.sid db_pass dbPass DB_PASS adminPwd",
+    card: "card user_card_number userCardNumber cardNumber2 creditCard creditcardnumber customerPAN card_no cvv2 cardCvc",
+    ssn:
+      "ssn customerSsn customer_ssn customer-ssn userSSN userSSNs customerssn SSNNumber ssn_number ssnNo taxId " +
+      "tax_id_number employeeTIN taxpayerId socialSecurityNumber social_security_number social-security-no SocialSecurity"
+  };
+
+  const READABLE =
+    "passwordPolicy password_length passwordResetUrl cardinality cardType cardHolderName discard discardNumber " +
+    "dashboard postcard ssnFieldLabel ssnLast4 tokenCount token_type token_uri tokenUrl tokenTtl tokenFile " +
+    "tokenBodyFields tokenQueryParam token_lifetime_seconds tokenNumber secretVersion secretRef secretName " +
+    "cookieName cookieOptions credentialProfiles credential_source " +
+    "sessionTimeout sessionIdContext maxSessions sessionNumber authMethod authSource authenticator author " +
+    "authorizationServers authorized_uris oauth oauth2 googleOAuth requireAuthentication rejectUnauthorized " +
+    "unauthenticated www-authenticate signatureVersion apiKeyName privateKeyEncoding privateKeyEngine publicKey " +
+    "publicKeys primaryKey partitionKey foreignKeys keySeparator keyId keyring siteKey eventKey kmsKeyId " +
+    "pinned mapping spanId panel company expand sidebar inside routing martin syntaxId SyntaxID taxRate " +
+    "bypass compass compassPoint passed passThrough jwtOptions totpEnabledAt totpLastStep keepCardLast4";
+
+  it("reads the words of a key: the last ones decide", () => {
+    const redactor = new Redactor();
+    for (const kind of ["secret", "card", "ssn"] as const) {
+      for (const key of HIDDEN[kind].split(" ")) {
+        expect(redactor.getKeyKind(key), key).toBe(kind);
+        const marker = `[REDACTED:${kind}]`;
+        expect(redactor.redact({ [key]: "x1y2z3" }), key).toEqual({ [key]: marker });
+        if (!/(?:token|cookie)s$/.test(key)) {
+          expect(redactor.redact({ [key]: 123456789, a: 1 }), key).toEqual({ [key]: marker, a: 1 });
+          expect(redactor.redactString(JSON.stringify({ [key]: 123456789 })), key).not.toContain("6789");
+          expect(redactor.redactString(`${key}: 123456789`), key).not.toContain("6789");
+        }
+        expect(redactor.redact({ [key]: 123456789n }), key).toEqual({ [key]: marker });
+        expect(redactor.redactString(JSON.stringify({ [key]: "123456789" })), key).not.toContain("6789");
+        expect(redactor.redactString(`${key}=123456789`), key).not.toContain("6789");
+      }
+    }
+    for (const key of READABLE.split(" ")) {
+      expect(redactor.getKeyKind(key), key).toBeUndefined();
+      const text = `${key}=x1y2 ${key}: 12 {"${key}":"x1y2"}`;
+      expect(redactor.redactString(text)).toBe(text);
+    }
+    for (const key of ["maxTokens", "prompt_tokens", "tokens", "secrets"]) {
+      const usage = { [key]: 512 };
+      expect(redactor.redact(usage)).toBe(usage);
+    }
+  });
+
+  it("reads the words of the configured keys too", () => {
+    const redactor = new Redactor({ keys: ["employeeId", "badges"], allowKeys: ["userSession"] });
+    expect(redactor.getKeyKind("manager_employee_id")).toBe("secret");
+    expect(redactor.getKeyKind("employeeIdFormat")).toBeUndefined();
+    expect(redactor.redact({ badges: 12 })).toEqual({ badges: "[REDACTED:secret]" });
+    expect(redactor.getKeyKind("user-session")).toBeUndefined();
+    expect(redactor.getKeyKind("session")).toBe("secret");
   });
 
   it("forgets the keys it has seen when there are too many", () => {
@@ -708,6 +775,7 @@ describe("Redactor numbers after a key", () => {
   it("hides a number under a card or ssn key even when it is not a valid one", () => {
     const redactor = new Redactor();
     expect(redactor.redactString("card: 4539 5787 6362 1487, x")).toBe("card: [REDACTED:card], x");
+    expect(redactor.redactString("card: 4111.1111.1111.1112. x")).toBe("card: [REDACTED:card]. x");
     expect(redactor.redactString("ssn=000 97 8745 x")).toBe("ssn=[REDACTED:ssn] x");
     expect(redactor.redactString("credit_card_count: 12 4")).toBe("credit_card_count: 12 4");
   });
@@ -778,6 +846,27 @@ describe("Redactor name and value pairs", () => {
     }
   });
 
+  it("hides it in JSON text whatever its shape and what is between", () => {
+    for (const pair of [
+      { name: "password", meta: { name: "x", tags: { a: 1 } }, value: "hunter2x" },
+      { name: "password", value: { a: 'hun"}ter', b: ["hunter", { c: "hunter" }] } },
+      { value: { a: "hun}ter", b: ["hunter"] }, name: "password" },
+      { name: "password", value: ["hunter", { a: "]hunter" }] },
+      { value: `hunter${"x".repeat(9000)}hunter`, name: "password" },
+      { value: 123456789, name: "customerSsn" },
+      { name: "customerSsn", value: 123456789 }
+    ]) {
+      const json = JSON.stringify([pair, { name: "city", value: "Paris" }]);
+      const indented = JSON.stringify(pair, null, 1) + "Paris";
+      for (const text of [json, JSON.stringify({ body: json }), indented, inspect(pair, { depth: 5 }) + "Paris"]) {
+        const safe = redactor.redactString(text);
+        expect(safe).not.toMatch(/hun|ter|6789/);
+        expect(safe).toContain("Paris");
+      }
+    }
+    expect(redactor.redactString('{"name":"password","value":{"a":"hunter')).not.toContain("hunter");
+  });
+
   it("leaves the other pairs alone", () => {
     for (const list of [
       [{ name: "city", value: "Paris" }],
@@ -790,8 +879,18 @@ describe("Redactor name and value pairs", () => {
       expect(redactor.redact(list)).toBe(list);
       expect(redactor.redactString(JSON.stringify(list))).toBe(JSON.stringify(list));
     }
-    const long = `{"value":"${"x".repeat(5000)}","name":"password"}`;
-    expect(redactor.redactString(long)).toBe(long);
+    for (const text of [
+      '[{"name":"password"},{"name":"city","value":"Paris"}]',
+      '{"name":"password","meta":{"value":"x1"}}',
+      '{"value":{"a":"x1"},"name":"city"}',
+      '{"value":"x1","meta":{"name":"password"}}',
+      'name="password" name="city" value="Paris"',
+      `{"name":"password","about":"${"a ".repeat(300)}","value":"x1"}`,
+      '{"value":,"name":"city"}',
+      `{"name":"${"a ".repeat(100)}","value":"x1","名":"x1"}`
+    ]) {
+      expect(redactor.redactString(text)).toBe(text);
+    }
     const custom = new Redactor({ keys: ["value"] });
     expect(custom.redact({ name: "city", value: "x1" })).toEqual({ name: "city", value: "[REDACTED:secret]" });
   });

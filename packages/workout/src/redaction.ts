@@ -27,11 +27,12 @@ export interface RedactionOptions {
   /**
    * Additional sensitive keys: the value of such a key is never printed
    *
-   * Compared without case and without `-`, `_`, `.`, `:` and spaces
+   * Compared without case and without `-`, `_`, `.`, `:` and spaces, with the last words of a key: `employeeId` also
+   * hides `manager_employee_id`
    */
   keys?: string[];
   /**
-   * Keys that are never considered sensitive, to turn a built-in key off
+   * Keys that are never considered sensitive, to turn a built-in key off: only the whole key is compared
    */
   allowKeys?: string[];
   /**
@@ -103,49 +104,45 @@ interface StringPattern {
 /** Kind of a sensitive key */
 type KeyKind = "secret" | "card" | "ssn";
 
-/** Keys that are sensitive when they are the whole name */
-const EXACT_KEYS = new Map<string, KeyKind>();
-for (const key of (
-  "pass pwd auth xauth jwt bearer otp otpcode mfacode totp pin pincode sid session sig signature " +
-  "pgpass dbpass userpass rootpass adminpass"
-).split(" ")) {
-  EXACT_KEYS.set(key, "secret");
-}
-for (const key of "card pan cvv cvc cvv2 cvc2 ccnumber ccnum cardno".split(" ")) {
-  EXACT_KEYS.set(key, "card");
-}
-for (const key of ["ssn", "ssns", "taxid", "tin", "itin"]) {
-  EXACT_KEYS.set(key, "ssn");
+/** Names of what is sensitive, as the last words of a key */
+const KEY_WORDS = new Map<string, KeyKind>();
+for (const [kind, names] of [
+  [
+    "secret",
+    "pass pwd auth xauth jwt bearer otp otpcode mfacode totp pin pincode sid session sig signature " +
+      "pgpass dbpass userpass rootpass adminpass userpwd dbpwd accesskeyid secretkey secretorpublickey " +
+      "cookieheader authheader authorizationheader"
+  ],
+  ["card", "card pan cvv cvc ccnumber ccnum"],
+  ["ssn", "ssn ssns taxid taxpayerid tin itin"]
+] as [KeyKind, string][]) {
+  for (const name of names.split(" ")) {
+    KEY_WORDS.set(name, kind);
+  }
 }
 
-/** Keys that are sensitive when the name contains them */
-const CONTAINED_KEYS: [string, KeyKind][] = [
-  ["password", "secret"],
-  ["passwd", "secret"],
-  ["passphrase", "secret"],
-  ["secret", "secret"],
-  ["token", "secret"],
-  ["authorization", "secret"],
-  ["cookie", "secret"],
-  ["apikey", "secret"],
-  ["privatekey", "secret"],
-  ["encryptionkey", "secret"],
-  ["signingkey", "secret"],
-  ["accesskey", "secret"],
-  ["credential", "secret"],
-  ["sessionid", "secret"],
-  ["signature", "secret"],
-  ["creditcard", "card"],
-  ["cardnumber", "card"],
-  ["socialsecurity", "ssn"]
+/** Names that no other word ends with: found without a separator too, as in `PGPASSWORD` */
+const KEY_ENDS: [RegExp, KeyKind][] = [
+  [
+    /(?:password|passwd|passphrase|secret|token|authorization|cookie|(?:api|private|encryption|signing|access)key|credential|sessionid|signature)s?$/,
+    "secret"
+  ],
+  [/(?:creditcard|(?<!dis)cardnumber)s?$/, "card"],
+  [/(?:ssn|socialsecurity(?:number|num|no)?)$/, "ssn"]
 ];
 
-/** Keys that name a password by their end: the separator, or the capital, tells `dbPass` from `bypass` */
-const PASS_KEY = /[-_.: ]pass$|[-_.: ]pwd$|[a-z0-9]P(?:ass|wd)$|[-_.: ]P(?:ASS|WD)$/;
+/** Words of a key: `userSSNs`, `APIKey`, `client_secret`; `OAuth` is one */
+const KEY_WORD = /OAuth|[A-Z]{2,}s(?![a-z])|[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+/g;
 
-/** Names, normalised, whose value is a secret even when it is a number: the others hold a count or a version */
-const NUMBER_KEY =
-  /(?:password|passwd|passphrase|creditcard|cardnumber)$|^(?:secret|token|apikey|xapikey|privatekey|credentials?)$/;
+/** Last words that say which one it is or how it is written: the value is still what the words before name */
+const KEY_DETAIL =
+  /^(?:\d+|v|values?|text|string|str|plain|raw|data|json|pem|der|binary|base|b|hash|hashed|digest|salt|encoded|encrypted|old|new|current|previous|next|confirm|confirmation|repeat)$/;
+
+/** Last words that make a number of a card, not of a password */
+const KEY_NUMBER = /^(?:numbers?|num|no)$/;
+
+/** Names, in the plural, of what is counted: `maxTokens: 512` */
+const COUNTED_KEY = /(?:password|passwd|passphrase|secret|token|cookie|key|sessionid|signature)s$/i;
 
 /** Names, normalised, that announce a password: any word after them is one */
 const PASSWORD_KEY = /pass(?:word|wd|phrase)?$|pwd$/;
@@ -173,7 +170,7 @@ const NUMBER_SEPARATOR = `(?:[ \\t+\\u00a0\\u2007-\\u200d\\u202f\\u2060\\ufeff${
 const NUMBER_START = "(?=\\d)(?:(?<=%[\\dA-Fa-f]{2})|(?<!\\d|%|%[\\dA-Fa-f])|(?<=%[Bb])(?=[\\d -]{13,24}\\^))";
 
 /** Groups of digits and what separates them, from an index */
-const NUMBER_RUN = new RegExp(`\\d+(?:${NUMBER_SEPARATOR}{1,3}\\d+)*`, "y");
+const NUMBER_RUN = new RegExp(`\\d+(?:(?:${NUMBER_SEPARATOR}{1,3}|\\.)\\d+)*`, "y");
 
 /** One separator, or one group of digits */
 const NUMBER_PART = new RegExp(`${NUMBER_SEPARATOR}|\\d+`, "g");
@@ -376,6 +373,65 @@ function endOfQuoted(value: string, start: number, quote: string, escapes: numbe
     }
   }
   return value.length;
+}
+
+/**
+ * Find the object or the array written at an index
+ * @param value - the string
+ * @param from - where to look for it, spaces skipped
+ * @returns where it starts and ends, the end of the string if it is not closed or too deep, undefined if there is none
+ */
+function findStructure(value: string, from: number): [number, number] | undefined {
+  let start = from;
+  while (start - from < 4 && value[start] === " ") {
+    start++;
+  }
+  if ((value[start] !== "{" && value[start] !== "[") || value.startsWith("[REDACTED:", start)) {
+    return undefined;
+  }
+  let depth = 0;
+  const part = /[{}[\]"']/g;
+  part.lastIndex = start;
+  // A bound on the depth: a value in a value is read once per level
+  for (let match = part.exec(value); match && depth <= 10; match = part.exec(value)) {
+    const at = match.index;
+    if (match[0] === "{" || match[0] === "[") {
+      depth++;
+    } else if (match[0] === "}" || match[0] === "]") {
+      if (--depth === 0) {
+        return [start, at + 1];
+      }
+    } else {
+      let escapes = 0;
+      while (value.charCodeAt(at - escapes - 1) === 92) {
+        escapes++;
+      }
+      part.lastIndex = endOfQuoted(value, at + 1, match[0], escapes) + escapes + 1;
+    }
+  }
+  return [start, value.length];
+}
+
+/**
+ * Count the objects opened between two indexes
+ * @param value - the string
+ * @param from - the first index
+ * @param to - the last one
+ * @returns 0 if both are in the same object, more if the second is in an object inside, -1 if they are apart
+ */
+function nestingAfter(value: string, from: number, to: number): number {
+  if (to - from > 512) {
+    return -1;
+  }
+  let depth = 0;
+  for (let i = from; i < to; i++) {
+    if (value[i] === "{") {
+      depth++;
+    } else if (value[i] === "}" && --depth < 0) {
+      return -1;
+    }
+  }
+  return depth;
 }
 
 /**
@@ -633,13 +689,8 @@ export class Redactor {
       return this.keyCache.get(key);
     }
     let kind: KeyKind | undefined;
-    if (key.length <= 64) {
-      const normalized = Redactor.normalizeKey(key);
-      if (!this.allowKeys.has(normalized)) {
-        kind = EXACT_KEYS.get(normalized) ?? (this.extraKeys.has(normalized) ? "secret" : undefined);
-        kind ??= CONTAINED_KEYS.find(([part]) => normalized.includes(part))?.[1];
-        kind ??= PASS_KEY.test(key) ? "secret" : undefined;
-      }
+    if (key.length <= 64 && !this.allowKeys.has(Redactor.normalizeKey(key))) {
+      kind = this.extraKeys.has(Redactor.normalizeKey(key)) ? "secret" : this.readKeyWords(key);
     }
     if (this.keyCache.size >= 5000) {
       this.keyCache.clear();
@@ -649,13 +700,41 @@ export class Redactor {
   }
 
   /**
-   * Tell if a number under a sensitive key is hidden: a password can be one, `tokens: 12` is a count
+   * Find what a key holds from its last words: `customerSsn` is a social security number, `ssnLabel` is not
    * @param key - the key
-   * @returns true if the name is the one of a secret, not of something about it
+   * @returns the kind of data it holds, undefined if it is not sensitive
+   */
+  protected readKeyWords(key: string): KeyKind | undefined {
+    const words: string[] = key.replace(/%[\dA-Fa-f]{2}/g, " ").match(KEY_WORD) ?? [];
+    let isNumber = false;
+    for (; words.length; words.pop()) {
+      const name = words.join("").toLowerCase();
+      let kind = KEY_ENDS.find(([end]) => end.test(name))?.[1];
+      let found = name;
+      for (let i = 0, start = 0; !kind && i < words.length; start += words[i++].length) {
+        found = name.substring(start);
+        kind = this.extraKeys.has(found) ? "secret" : KEY_WORDS.get(found);
+      }
+      if (kind) {
+        return isNumber && kind === "secret" && found !== "pin" ? undefined : kind;
+      }
+      const last = words.at(-1)!.toLowerCase();
+      if (KEY_NUMBER.test(last)) {
+        isNumber = true;
+      } else if (!KEY_DETAIL.test(last)) {
+        return undefined;
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Tell if a number under a sensitive key is hidden: `token: 12` is, `tokens: 12` is a count
+   * @param key - the key
+   * @returns false if the name is a plural
    */
   protected isNumberHidden(key: string): boolean {
-    const normalized = Redactor.normalizeKey(key);
-    return EXACT_KEYS.has(normalized) || this.extraKeys.has(normalized) || NUMBER_KEY.test(normalized);
+    return !COUNTED_KEY.test(key) || this.extraKeys.has(Redactor.normalizeKey(key));
   }
 
   /**
@@ -765,22 +844,31 @@ export class Redactor {
       }
       let key = value.substring(nameStart, nameEnd);
       let kind = key === "" ? undefined : this.getKeyKind(key);
+      let isPair = false;
       if (!kind) {
         const role = key.toLowerCase();
         if (role === "name" || role === "key") {
           const name = this.readQuoted(value, at + 1, 64);
-          named = name && this.getKeyKind(name.text) ? { name: name.text, end: name.end } : undefined;
+          if (name && this.getKeyKind(name.text)) {
+            named = { name: name.text, end: name.end };
+          } else if (named && nestingAfter(value, named.end, at) <= 0) {
+            // The name of an object inside the pair is not the one of the pair
+            named = undefined;
+          }
         } else if (role === "value") {
-          const near = named && at - named.end <= 128 && !/[{}]/.test(value.substring(named.end, at));
-          key = (near ? named!.name : this.findNameAfter(value, at + 1)) ?? "";
-          named = undefined;
+          const nesting = named ? nestingAfter(value, named.end, at) : -1;
+          key = (nesting === 0 ? named!.name : this.findNameAfter(value, at + 1)) ?? "";
+          named = nesting > 0 ? named : undefined;
           kind = key === "" ? undefined : this.getKeyKind(key);
+          isPair = true;
         }
       }
       if (!kind) {
         continue;
       }
-      const range = this.findValue(value, at, key, spaced, quoted ? "" : value[nameStart - 1], kind);
+      const range =
+        (isPair ? findStructure(value, at + 1) : undefined) ??
+        this.findValue(value, at, key, spaced, quoted ? "" : value[nameStart - 1], kind);
       if (range) {
         result += `${value.substring(written, range[0])}[REDACTED:${kind}]`;
         written = separator.lastIndex = range[1];
@@ -813,9 +901,15 @@ export class Redactor {
    * @returns the name, undefined if there is none
    */
   protected findNameAfter(value: string, from: number): string | undefined {
-    const text = this.readQuoted(value, from, 4096);
-    const number = text ? undefined : /^\s{0,4}[\w.-]{1,64}/.exec(value.substring(from, from + 70));
-    NAME_AFTER.lastIndex = text ? text.end : from + (number?.[0].length ?? 0);
+    const structure = findStructure(value, from);
+    if (structure) {
+      NAME_AFTER.lastIndex = structure[1];
+    } else {
+      const [blank, escapes, quote] = /^\s{0,4}(\\{0,16})(["']?)/.exec(value.substring(from, from + 24))!;
+      NAME_AFTER.lastIndex = quote
+        ? endOfQuoted(value, from + blank.length, quote, escapes.length)
+        : from + /^\s{0,4}[\w.-]{0,64}/.exec(value.substring(from, from + 70))![0].length;
+    }
     return NAME_AFTER.exec(value)?.[1];
   }
 

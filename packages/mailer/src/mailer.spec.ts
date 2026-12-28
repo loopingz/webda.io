@@ -10,11 +10,13 @@ import {
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import type { TestApplication } from "@webda/core/lib/test/objects.js";
 import * as assert from "assert";
-import { readFileSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import * as http from "http";
 import juice from "juice";
 import { resolve } from "path";
 import * as sinon from "sinon";
 import { Mailer, MailerParameters } from "./index.js";
+import { inlineLocalStylesheets } from "./mailer.service.js";
 
 /**
  * Replacements used to take the snapshots with the previous email-templates based mailer
@@ -26,18 +28,6 @@ const REPLACEMENTS = {
 };
 
 const TEMPLATES = ["PASSPORT_EMAIL_RECOVERY", "PASSPORT_EMAIL_REGISTER"];
-
-/**
- * Remove the network dependent Google Fonts parts: the baseline inlined the fetched stylesheet as a
- * `<style>@font-face…</style>` block, offline rendering keeps the `<link>`
- * @param html - the html to normalise
- * @returns the html without Google Fonts
- */
-function normalise(html: string): string {
-  return html
-    .replace(/<style>(?:(?!<\/style>)[\s\S])*@font-face[\s\S]*?<\/style>\n?/g, "")
-    .replace(/<link[^>]*fonts\.googleapis\.com[^>]*>\n?/g, "");
-}
 
 /**
  * Read a snapshot
@@ -55,7 +45,6 @@ class MailerTestBase extends WebdaApplicationTest {
   mailer;
   lastOptions;
   lastCallback;
-  warn: sinon.SinonStub;
 
   /**
    * Services to add to the mailer
@@ -94,10 +83,9 @@ class MailerTestBase extends WebdaApplicationTest {
 
   async beforeEach() {
     await super.beforeEach();
-    // web-resource-inliner (juice) warns on the fixtures `styles.css` link it cannot resolve
-    this.warn = sinon.stub(console, "warn");
     this.lastOptions = this.lastCallback = undefined;
     this.mailer = useService("TrueMailer");
+    this.mailer.parameters.emailTemplateOptions.juiceResources = undefined;
     // Mocking the transporter
     this.mailer._transporter = {
       sendMail: (options, callback) => {
@@ -121,11 +109,7 @@ class MailerTestBase extends WebdaApplicationTest {
       await this.mailer.send({ template, to: "a@b.c", replacements: structuredClone(REPLACEMENTS) });
       const { subject, html, text } = this.lastOptions;
       const expected = snapshot(template);
-      assert.deepStrictEqual(
-        { subject, html: normalise(html), text },
-        { ...expected, html: normalise(expected.html) },
-        template
-      );
+      assert.deepStrictEqual({ subject, html, text }, expected, template);
     }
   }
 }
@@ -281,8 +265,13 @@ class MailerTest extends MailerTestBase {
 
   @test
   async snapshotMatches() {
+    const log = sinon.spy(this.mailer, "log");
     await this.checkSnapshots();
-    assert.ok(this.warn.getCalls().some(call => String(call.args[0]).includes("styles.css")));
+    // A stylesheet that is not a file of the templates folder stays a link, and is reported
+    for (const href of ["styles.css", "https://fonts.googleapis.com/css?family=Roboto"]) {
+      assert.ok(log.getCalls().some(call => call.args[0] === "WARN" && String(call.args[1]).includes(`'${href}'`)));
+      assert.ok(this.lastOptions.html.includes(`href="${href}"`), href);
+    }
   }
 
   @test
@@ -302,19 +291,111 @@ class MailerTest extends MailerTestBase {
   }
 
   @test
-  async juiceOptionsDeepMerged() {
-    const spy = sinon.spy(juice, "juiceResources");
+  async juiceOptionsMerged() {
+    const spy = sinon.spy(juice, "juiceDocument");
     this.mailer.parameters.emailTemplateOptions.juiceResources = {
       removeStyleTags: true,
-      webResources: { links: false }
+      webResources: { links: false, images: true }
     };
     await this.mailer.send({ template: "STYLED" });
     const options = spy.firstCall.args[1];
     assert.strictEqual(options.applyStyleTags, false);
     assert.strictEqual(options.removeStyleTags, true);
-    assert.strictEqual(options.webResources.images, false);
-    assert.strictEqual(options.webResources.links, false);
-    assert.strictEqual(options.webResources.relativeTo, resolve("test/templates"));
+    assert.strictEqual(options.webResources, undefined);
+  }
+
+  @test
+  async inlinesStylesheetsOfTheTemplatesFolder() {
+    await this.mailer.send({ template: "LINKED", replacements: { name: "<b>n</b>" } });
+    const html: string = this.lastOptions.html;
+    assert.ok(html.includes('<style media="screen">\np.a{color:blue}\n\n</style>'), html);
+    assert.ok(html.includes("<style>\np{margin:0}\n\n</style>"), html);
+    // Only stylesheet links with an address are replaced
+    assert.ok(html.includes('<link rel="icon" href="LINKED/style.css">'), html);
+    assert.ok(html.includes('<link rel="stylesheet">'), html);
+    assert.ok(html.includes('<link href="LINKED/style.css">'), html);
+    assert.ok(html.includes("&lt;b&gt;n&lt;&#x2F;b&gt;"), html);
+    // Another folder can be named, and the links can all be kept
+    this.mailer.parameters.emailTemplateOptions.juiceResources = { webResources: { relativeTo: "test" } };
+    await this.mailer.send({ template: "LINKED" });
+    assert.ok(!this.lastOptions.html.includes("p.a{color:blue}"), this.lastOptions.html);
+    this.mailer.parameters.emailTemplateOptions.juiceResources = { webResources: { links: false } };
+    await this.mailer.send({ template: "LINKED" });
+    assert.ok(this.lastOptions.html.includes('href="LINKED/style.css" media="screen"'), this.lastOptions.html);
+  }
+
+  @test
+  async neverFetchesNorReadsOutsideTheTemplatesFolder() {
+    const hits: string[] = [];
+    const server = http.createServer((req, res) => {
+      hits.push(`${req.method} ${req.url}`);
+      res.writeHead(200, { "content-type": "text/css" });
+      res.end(".remote-marker{color:blue}");
+    });
+    await new Promise<void>(ok => server.listen(22010, "127.0.0.1", ok));
+    const outside = resolve("test/outside.css");
+    const kept = [
+      "http://127.0.0.1:22010/remote.css",
+      "//127.0.0.1:22010/protocol-relative.css",
+      "\\\\127.0.0.1\\share\\unc.css",
+      "../outside.css",
+      "LINKED/../../outside.css",
+      outside,
+      `file://${outside}`,
+      "RAW/html.mustache",
+      "missing.css",
+      "LINKED/style.css\u0000.css"
+    ];
+    const content =
+      kept.map(href => `<link rel="stylesheet" href="${href}">`).join("") +
+      '<link rel="stylesheet" href="LINKED/style.css?v=1#top">';
+    try {
+      await this.mailer.send({ template: "RAW", replacements: { content, name: content } });
+    } finally {
+      await new Promise(ok => server.close(ok));
+    }
+    const html: string = this.lastOptions.html;
+    assert.deepStrictEqual(hits, []);
+    for (const marker of ["outside-marker", "remote-marker", "{{{content}}}"]) {
+      assert.ok(!html.includes(marker), marker);
+    }
+    for (const href of kept) {
+      assert.ok(html.includes(`<link rel="stylesheet" href="${href}">`), href);
+    }
+    // A value the template author inserts unescaped can only name a stylesheet of the templates folder
+    assert.strictEqual(html.split("p.a{color:blue}").length, 2);
+    // The same value in an escaped placeholder is text
+    assert.ok(html.includes("&lt;link rel&#x3D;&quot;stylesheet&quot;"), html);
+  }
+
+  @test
+  async symbolicLinkOutOfTheFolderIsNotRead() {
+    const folder = mkdtempSync(resolve("test/tmp-"));
+    try {
+      writeFileSync(resolve(folder, "own.css"), ".own{}");
+      try {
+        symlinkSync(resolve("test/outside.css"), resolve(folder, "leak.css"));
+      } catch {
+        // Symbolic links need a privilege on some systems
+        writeFileSync(resolve(folder, "leak.txt"), "");
+      }
+      const skipped: string[] = [];
+      const html = await inlineLocalStylesheets(
+        '<link rel="stylesheet" href="own.css"><link rel="stylesheet" href="leak.css">',
+        folder,
+        href => skipped.push(href)
+      );
+      assert.strictEqual(html, '<style>\n.own{}\n</style><link rel="stylesheet" href="leak.css">');
+      assert.deepStrictEqual(skipped, ["leak.css"]);
+      // Without a callback, a link that is kept is silent
+      assert.strictEqual(
+        await inlineLocalStylesheets('<link rel="stylesheet" href="leak.css">', folder),
+        '<link rel="stylesheet" href="leak.css">'
+      );
+      assert.strictEqual(await inlineLocalStylesheets("<p>no link</p>", folder), "<p>no link</p>");
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
   }
 
   @test
@@ -364,7 +445,7 @@ class MailerTest extends MailerTestBase {
 
   @test
   async juiceErrorPropagates() {
-    sinon.stub(juice, "juiceResources").callsFake((_html, _options, callback) => callback(new Error("juice failure")));
+    sinon.stub(juice, "juiceDocument").throws(new Error("juice failure"));
     await assert.rejects(() => this.mailer.send({ template: "STYLED" }), /juice failure/);
     assert.strictEqual(this.lastOptions, undefined);
   }

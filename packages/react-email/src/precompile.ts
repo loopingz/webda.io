@@ -124,7 +124,10 @@ function collect(source: string): Candidate[] {
 /**
  * Precompile react-email templates into mustache templates
  *
- * Each string or number `PreviewProps` key is replaced by a `{{{key}}}` placeholder before rendering.
+ * Each string or number `PreviewProps` key is replaced by a placeholder before rendering. In the html part it is
+ * `{{key}}`, whose value is html-escaped when the template is rendered, unless the component names the key in
+ * `UnescapedProps`: only such a key is written `{{{key}}}`, and its value must never come from a user. The text and
+ * subject parts are not html: their placeholders are `{{{key}}}`.
  * Templates with other kinds of props are skipped: they need the runtime react-email engine.
  * A locale variant (`<name>/<locale>/email.tsx` or `<name>.<locale>.tsx`) also gets its `locale` prop, as at runtime.
  *
@@ -163,6 +166,12 @@ export async function precompile(options: PrecompileOptions): Promise<Precompile
         pretty: options.pretty ?? true,
         fixApostrophes: options.fixApostrophes ?? true
       });
+      const unescaped = new Set(component.UnescapedProps ?? []);
+      for (const key of Object.keys(placeholders)) {
+        if (!unescaped.has(key)) {
+          rendered.html = rendered.html.replaceAll(placeholders[key], `{{${key}}}`);
+        }
+      }
       const folder = join(output, template);
       mkdirSync(folder, { recursive: true });
       writeFileSync(join(folder, "html.mustache"), rendered.html);

@@ -133,7 +133,16 @@ webda react-email build --source ./emails --output ./templates/emails
 
 Parameters: `source` (default `./emails`), `output` (default `./templates`), `pretty` (default `true`), `fixApostrophes` (default `true`) and `sourceMap`; the command takes `--source`, `--output`, `--pretty` and `--fixApostrophes` (`--no-fixApostrophes` keeps `&#x27;`). Both return a non-zero exit code when a template fails. Under plain node the `.tsx` sources need `tsx` installed, or a `sourceMap` to their compiled files (see [Loading the sources](#loading-the-sources)).
 
-Each string or number key of `PreviewProps` becomes a `{{{key}}}` placeholder before rendering, so the variables are flat. A template whose `PreviewProps` holds another kind of value (array, object, boolean) is skipped with a `WARN`: use the runtime mode for it.
+Each string or number key of `PreviewProps` becomes a placeholder before rendering, so the variables are flat. A template whose `PreviewProps` holds another kind of value (array, object, boolean) is skipped with a `WARN`: use the runtime mode for it.
+
+In `html.mustache` the placeholder is `{{key}}`: the value is html-escaped when the mail is rendered, as React does in runtime mode, so a value that comes from a user is text and never markup. A prop the email inserts as html (with `dangerouslySetInnerHTML`) has to be named by the component, and only then is written `{{{key}}}`:
+
+```tsx
+Welcome.PreviewProps = { firstName: "Marie", signature: "<i>The team</i>" };
+Welcome.UnescapedProps = ["signature"]; // never a value a user can set
+```
+
+`text.mustache` and `subject.mustache` are not html: their placeholders stay `{{{key}}}`.
 
 A locale variant (`emails/event-confirmation/fr-FR/email.tsx` or `emails/event-confirmation.fr-FR.tsx`) also receives its `locale` prop, as in runtime mode.
 

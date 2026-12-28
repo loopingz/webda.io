@@ -33,7 +33,12 @@ class PrecompileTest {
     const output = await this.makeOutput();
     await precompile({ source, output });
     const legacy = await legacyRender(await importEmail(resolve(source, "event-confirmation/email.tsx")));
-    assert.strictEqual(await readFile(resolve(output, "event-confirmation/html.mustache"), "utf8"), legacy.html);
+    // The legacy script wrote unescaped placeholders in the html: they are now escaped ones
+    assert.ok(legacy.html.includes("{{{firstName}}}"));
+    assert.strictEqual(
+      await readFile(resolve(output, "event-confirmation/html.mustache"), "utf8"),
+      legacy.html.replace(/\{\{\{(\w+)\}\}\}/g, "{{$1}}")
+    );
     assert.strictEqual(await readFile(resolve(output, "event-confirmation/text.mustache"), "utf8"), legacy.text);
     assert.strictEqual(await readFile(resolve(output, "event-confirmation/subject.mustache"), "utf8"), legacy.subject);
   }
@@ -47,6 +52,44 @@ class PrecompileTest {
     });
     assert.match(rendered.html, /Hi\s*(<!-- -->)?\s*Ada/);
     assert.strictEqual(rendered.subject, "You're registered! See you at the event");
+  }
+
+  @test
+  async htmlPlaceholdersAreEscaped() {
+    const root = await this.makeOutput();
+    await this.writeTree(resolve(root, "emails"), {
+      "hello/email.tsx": [
+        "export default function Hello({ name, url, signature }) {",
+        "  return <div><a href={url}>Hi {name}</a><div dangerouslySetInnerHTML={{ __html: signature }} /></div>;",
+        "}",
+        'Hello.PreviewProps = { name: "Marie", url: "https://x.io", signature: "<i>team</i>" };',
+        'Hello.UnescapedProps = ["signature"];',
+        "Hello.Subject = p => `Hi ${p.name}`;",
+        ""
+      ].join("\n")
+    });
+    const output = resolve(root, "out");
+    await precompile({ source: resolve(root, "emails"), output });
+    const html = await readFile(resolve(output, "hello/html.mustache"), "utf8");
+    // Only the key the component marks is inserted as raw html
+    assert.deepStrictEqual(html.match(/\{\{\{?\w+\}?\}\}/g)?.sort(), ["{{name}}", "{{url}}", "{{{signature}}}"].sort());
+    assert.strictEqual(await readFile(resolve(output, "hello/subject.mustache"), "utf8"), "Hi {{{name}}}");
+    const markup = '<b id="injected">x</b><link rel="stylesheet" href="http://127.0.0.1:22011/remote.css">';
+    const rendered = await new TemplateRenderer({ folders: [output] }).renderAll("hello", {
+      name: markup,
+      url: 'https://x.io/?a=1&b="2"',
+      signature: "<i>team</i>"
+    });
+    assert.ok(!rendered.html.includes("<b id") && !rendered.html.includes("<link"), rendered.html);
+    assert.ok(rendered.html.includes("&lt;b id&#x3D;&quot;injected&quot;&gt;"), rendered.html);
+    assert.ok(
+      rendered.html.includes('href="https:&#x2F;&#x2F;x.io&#x2F;?a&#x3D;1&amp;b&#x3D;&quot;2&quot;"'),
+      rendered.html
+    );
+    assert.ok(rendered.html.includes("<i>team</i>"), rendered.html);
+    // The subject and the text are not html: the value is not escaped there
+    assert.strictEqual(rendered.subject, `Hi ${markup}`);
+    assert.ok(rendered.text.includes(markup), rendered.text);
   }
 
   @test

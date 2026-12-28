@@ -412,6 +412,16 @@ transport. Review these lists before the upgrade.
 The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
 posts, its subscriptions and the relations to them.
 
+## Mail templates
+
+- `webda react-email build` writes `{{key}}` in `html.mustache` where it wrote `{{{key}}}`: the value is html-escaped
+  when the mail is rendered. Build the templates again. A prop that holds html on purpose is named in the
+  `UnescapedProps` of the email, see [Precompile mode](../Modules/react-email/README.md#precompile-mode).
+- `Webda/Mailer` no longer downloads the stylesheets the html links to, and only inlines a `<link rel="stylesheet">`
+  that names a `.css` file of the templates folder. A link to a remote stylesheet (a web font) stays a link in the mail:
+  copy the stylesheet into the templates folder to have it inlined. Of `emailTemplateOptions.juiceResources.webResources`
+  only `relativeTo` and `links` remain.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

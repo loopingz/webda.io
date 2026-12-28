@@ -1,6 +1,8 @@
-import { CloudEvent, EmitterFunction, emitterFor, httpTransport } from "cloudevents";
-import { Filter, FilterImplementation, FiltersHelper } from "./filters/index.js";
+import { checkOutboundUrl, type OutboundPolicy, outboundRequest } from "@webda/utils";
+import { CloudEvent, EmitterFunction, emitterFor, type Message } from "cloudevents";
+import { Filter, FilterImplementation, FiltersHelper, serializeFilters } from "./filters/index.js";
 import { randomUUID } from "crypto";
+import { setImmediate as nextTurn } from "node:timers/promises";
 
 /**
  * For HTTP, the following settings properties SHOULD be supported by all implementations.
@@ -195,20 +197,89 @@ export default interface Subscription {
 }
 
 /**
+ * A definition once built: its filter, or why it is refused
+ */
+type CompiledFilters = { filter?: FilterImplementation<Filter>; error?: unknown };
+
+/**
+ * Characters of the definitions kept in {@link compiledFilters} at most
+ */
+const MAX_COMPILED_SIZE = 262144;
+/**
+ * The filters built last, by definition, the oldest used first
+ *
+ * An application can load its subscriptions from the store for each event: they are not built again. They are kept
+ * outside of the objects, so they are neither stored nor serialized with them.
+ */
+const compiledFilters = new Map<string, CompiledFilters>();
+/**
+ * Characters of the definitions in {@link compiledFilters}
+ */
+let compiledSize = 0;
+
+/**
+ * Get the implementation of the filters of a subscription
+ * @param filters - the filters
+ * @returns the implementation
+ * @throws Error when the definition is refused
+ */
+function compile(filters: Filter[]): FilterImplementation<Filter> {
+  const definition = serializeFilters(filters);
+  let compiled = compiledFilters.get(definition);
+  if (compiled) {
+    compiledFilters.delete(definition);
+  } else {
+    compiled = {};
+    try {
+      // From the text: the filters keep their definition, and the subscription can change its own
+      compiled.filter = FiltersHelper.get({ all: JSON.parse(definition) });
+    } catch (error) {
+      compiled.error = error;
+    }
+    compiledSize += definition.length;
+  }
+  compiledFilters.set(definition, compiled);
+  for (const oldest of compiledFilters.keys()) {
+    if (compiledSize <= MAX_COMPILED_SIZE) break;
+    compiledFilters.delete(oldest);
+    compiledSize -= oldest.length;
+  }
+  if (!compiled.filter) {
+    throw compiled.error;
+  }
+  return compiled.filter;
+}
+
+/**
+ * The last evaluation asked by `emit()`
+ */
+let evaluation: Promise<unknown> = Promise.resolve();
+
+/**
+ * Evaluate the filters of a subscription in its own turn of the event loop
+ *
+ * One evaluation is bounded, the number of subscriptions an event is emitted to is not: whether the application emits
+ * to them one by one or all at once, the other work of the process runs between two of them.
+ * @param match - the evaluation
+ * @returns its result
+ */
+function inTurn(match: () => boolean): Promise<boolean> {
+  const result = evaluation.then(() => nextTurn()).then(match);
+  evaluation = result.catch(() => {});
+  return result;
+}
+
+/**
  * Subscription Mixin to add default behavior to a subscription
+ *
+ * Each subscription matches with its own `filters` and delivers to its own `sink`, with its own
+ * `protocolsettings`. The sink is an address chosen by the subscriber: it is reached under the
+ * {@link OutboundPolicy} of `getSinkPolicy()`, `https` and public addresses only by default.
+ *
  * @param clazz - the base class to extend
  * @returns the extended class with subscription behavior
  */
 export function SubscriptionMixIn(clazz: any) {
-  /**
-   * Filter implementation
-   */
-  let resolvedFilters: FilterImplementation<Filter>;
-
-  /**
-   * Emitter
-   */
-  let emitter: EmitterFunction;
   return class extends clazz implements Subscription {
     /**
      * Unique identifier
@@ -251,6 +322,9 @@ export function SubscriptionMixIn(clazz: any) {
 
     /**
      * Verify that an event match its filters
+     *
+     * The work is bounded, see `FilterBudget`: over it the event does not match. Prefer `emit()` for many
+     * subscriptions: it leaves the event loop between two of them, a loop on `match()` does not.
      * @param event - the cloud event to check
      * @returns true if the event matches all filters
      */
@@ -259,8 +333,56 @@ export function SubscriptionMixIn(clazz: any) {
       if (this.types && !this.types.includes(event.type)) {
         return false;
       }
-      resolvedFilters ??= FiltersHelper.get({ all: this.filters });
-      return resolvedFilters.match(event);
+      return compile(this.filters ?? []).match(event);
+    }
+
+    /**
+     * What the sink of the subscription is allowed to be
+     *
+     * The sink is typed by the subscriber and requested by the server: by default it must be an
+     * `https` URL of a public address. Override it to accept more, for sinks inside a private
+     * network: `{ protocols: ["http:", "https:"], allowedNetworks: ["10.0.0.0/8"] }`, or less, with
+     * `allowedHosts`.
+     *
+     * Give a constant, and call `checkOutboundPolicy()` of `@webda/utils` on it in the `init()` of the service that
+     * delivers the events: a mistake in it then stops the application instead of every delivery.
+     *
+     * @returns the policy
+     */
+    getSinkPolicy(): OutboundPolicy {
+      return {};
+    }
+
+    /**
+     * Check the sink against the policy, as far as it can be without resolving its name
+     *
+     * Call it when the subscription is created or updated to refuse it early; the address the name
+     * resolves to is checked on every delivery.
+     *
+     * An error with the code `POLICY_INVALID` is a mistake of `getSinkPolicy()`, and names the network that is wrong:
+     * do not show it to the subscriber.
+     *
+     * @throws OutboundError when the protocol is not supported or the policy refuses the sink
+     */
+    checkSink(): void {
+      if (this.protocol !== "HTTP") {
+        throw new Error("Unsupported protocol");
+      }
+      checkOutboundUrl(this.sink, this.getSinkPolicy());
+    }
+
+    /**
+     * Whether the subscription may receive an event, on top of its filters
+     *
+     * The filters are written by the subscriber: they say what the subscriber wants, not what it is
+     * allowed to see. Override it to ask the permission of the owner of the subscription on what the
+     * event is about; an event refused here is not delivered.
+     *
+     * @param _event - the event about to be delivered
+     * @returns true to deliver the event
+     */
+    async canReceive(_event: CloudEvent): Promise<boolean> {
+      return true;
     }
 
     /**
@@ -268,10 +390,23 @@ export function SubscriptionMixIn(clazz: any) {
      * @returns the emitter function for the configured protocol
      */
     createEmitter(): EmitterFunction {
-      if (this.protocol === "HTTP" && /^https?:\/\//i.test(this.sink)) {
-        return emitterFor(httpTransport(this.sink), this.protocolsettings as any);
-      }
-      throw new Error("Unsupported protocol");
+      this.checkSink();
+      const sink = this.sink;
+      const policy = this.getSinkPolicy();
+      const settings: HttpSettings = { ...(this.protocolsettings as HttpSettings) };
+      return emitterFor((message: Message) =>
+        outboundRequest(
+          sink,
+          {
+            method: settings.method === "PUT" ? "PUT" : "POST",
+            // The headers of the event win over the ones of the subscription
+            headers: { ...settings.headers, ...(message.headers as Record<string, string>) },
+            body: message.body as string,
+            discardBody: true
+          },
+          policy
+        )
+      );
     }
 
     /**
@@ -280,11 +415,10 @@ export function SubscriptionMixIn(clazz: any) {
      */
     async emit(event: CloudEvent) {
       // Ensure the subscription match the event
-      if (!this.match(event)) {
+      if (!(await inTurn(() => this.match(event))) || !(await this.canReceive(event))) {
         return;
       }
-      emitter ??= this.createEmitter();
-      await emitter(event);
+      await this.createEmitter()(event);
     }
   };
 }

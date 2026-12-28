@@ -128,7 +128,10 @@ class KnativeBrokerPubSubTest extends WebdaApplicationTest {
       () => pubsub.consume(async () => {}),
       (err: WebdaError.CodeError) => err.getCode() === "KNATIVE_RECEIVER_MISSING"
     );
-    const receiver = new CloudEventsReceiver("CloudEventsReceiver", new CloudEventsReceiverParameters().load({}));
+    const receiver = new CloudEventsReceiver(
+      "CloudEventsReceiver",
+      new CloudEventsReceiverParameters().load({ bearerToken: "broker-secret" })
+    );
     this.registerService(receiver);
     await receiver.resolve().init();
     const events: CloudEvent[] = [];

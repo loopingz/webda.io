@@ -509,6 +509,21 @@ The proxy of `@webda/runtime` is stricter on what it forwards and no longer hide
   they were the proxied path with its query string and the configured backend URL. Update the dashboards that
   grouped by path, and drop the old series.
 
+## CloudEvents receiver and subscriptions
+
+`Webda/CloudEventsReceiver` refuses to start until its configuration says who may post events: `bearerToken`,
+`requireAuthentication`, `allowedUsers`, or `allowAnonymous: true` to keep the route open to whoever reaches it (the
+former default). See [Who may send events](../Modules/cloudevents/README.md#who-may-send-events).
+
+A subscription built with `SubscriptionMixIn` delivers to an `https` sink of a public address only, without following a
+redirection. Override `getSinkPolicy()` for `http` sinks or sinks inside a private network. `protocolsettings.method` is
+now applied. See [Subscriptions](../Modules/cloudevents/README.md#subscriptions).
+
+The filters are bounded in size, number and nesting. `LIKE` matches `_` with exactly one character and only matches a
+string, with a pattern of at most 256 characters and a value of at most 65536. A function the dialect does not define is
+refused, and an expression that fails on an event does not match it instead of throwing. All the filters of a definition
+share one budget of work for an event, and do not match when it runs out. See [Filters](../Modules/cloudevents/README.md#filters).
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

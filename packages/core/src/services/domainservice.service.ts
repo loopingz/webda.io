@@ -15,7 +15,7 @@ import { ServiceParameters } from "../services/serviceparameters.js";
 import { useApplication } from "../application/hooks.js";
 import { useModelMetadata } from "../core/hooks.js";
 import { useInstanceStorage } from "../core/instancestorage.js";
-import { ARGUMENTS_KEYWORD, registerOperation } from "../core/operations.js";
+import { ARGUMENTS_KEYWORD, registerOperation, splitKeyArguments } from "../core/operations.js";
 import { hasSchema, registerSchema } from "../schemas/hooks.js";
 import { bindRestInput } from "../rest/binding.js";
 import {
@@ -573,25 +573,29 @@ export class DomainService<
 
   /**
    * Get a model operation implementation
-   * @param uuid - the model primary key
+   * @param key - the primary key, one argument per key field
    * @returns the model instance
    */
-  async modelGet(uuid: string): Promise<Model> {
+  async modelGet(...key: string[]): Promise<Model> {
     const context = useContext<OperationContext>();
-    const { model } = context.getExtension<{ model: ModelClass<Model> }>("operationContext");
-    const object = await this.loadModel(model, uuid);
+    const { model, pkFields = ["uuid"] } = context.getExtension<{ model: ModelClass<Model>; pkFields?: string[] }>(
+      "operationContext"
+    );
+    const object = await this.loadModel(model, splitKeyArguments(pkFields, key).key);
     await this.checkPermission(object, context, "get", model);
     return object;
   }
 
   /**
    * Delete a model operation implementation
-   * @param uuid - the model primary key
+   * @param key - the primary key, one argument per key field
    */
-  async modelDelete(uuid: string): Promise<void> {
+  async modelDelete(...key: string[]): Promise<void> {
     const context = useContext<OperationContext>();
-    const { model } = context.getExtension<{ model: ModelClass<Model> }>("operationContext");
-    const object = await this.loadModel(model, uuid);
+    const { model, pkFields = ["uuid"] } = context.getExtension<{ model: ModelClass<Model>; pkFields?: string[] }>(
+      "operationContext"
+    );
+    const object = await this.loadModel(model, splitKeyArguments(pkFields, key).key);
     await this.checkPermission(object, context, "delete", model);
     // Object can decide to not delete but mark as deleted
     await object.delete();
@@ -711,7 +715,7 @@ export class DomainService<
     const handler = action.handler || action.name;
     if (!action.global) {
       // The key fields precede the declared action arguments
-      const uuid = pkFields.length === 1 ? args[0] : Object.fromEntries(pkFields.map((field, i) => [field, args[i]]));
+      const uuid = splitKeyArguments(pkFields, args).key;
       // A missing object and an object the caller cannot read answer the same NotFound
       const object = await this.loadModel(model, uuid);
       await this.checkPermission(object, context, action.name, model);

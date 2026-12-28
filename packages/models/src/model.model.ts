@@ -8,7 +8,7 @@ import {
   WEBDA_STORAGE,
   ModelClass
 } from "./storable.js";
-import { DirtyState, WEBDA_DIRTY } from "@webda/utils";
+import { DirtyState, WEBDA_DIRTY, encodePrimaryKey } from "@webda/utils";
 import type { Helpers, ModelPatch, SelfDTO } from "./types.js";
 import { randomUUID } from "crypto";
 import { type ModelRef, RelationRole } from "./relations.js";
@@ -201,7 +201,10 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
       result[k] = this[k];
     }
     result.toString = () => {
-      return this[WEBDA_PRIMARY_KEY].map(k => `${this[k]}`).join(this[WEBDA_PRIMARY_KEY_SEPARATOR] || "_");
+      return encodePrimaryKey(
+        this[WEBDA_PRIMARY_KEY].map(k => this[k]),
+        this[WEBDA_PRIMARY_KEY_SEPARATOR] || "_"
+      );
     };
     return result as any;
   }

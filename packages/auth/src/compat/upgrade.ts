@@ -201,6 +201,7 @@ export async function upgradeIdent(
  * @param IdentModel - ident model of the application
  * @param query - optional WebdaQL filter, e.g. `"_user = 'uid'"`
  * @returns the v3 idents
+ * @throws Error on a record that names no provider user, neither as a v3 key nor as a current one
  */
 export async function* legacyIdents(
   IdentModel: ModelClass<Ident> = Ident as any,
@@ -209,6 +210,8 @@ export async function* legacyIdents(
   for await (const ident of IdentModel.iterate(query)) {
     if (ident.getLegacyUID()) {
       yield ident;
+    } else if (!ident.providerUid) {
+      throw new Error(`Invalid ident key: ${(ident as any).uuid}`);
     }
   }
 }

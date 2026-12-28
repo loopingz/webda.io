@@ -227,22 +227,14 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   }
 
   /**
-   * Return the DynamoDB key of an object or primary key
-   * @param primaryKey - the object or primary key
-   * @returns the string key
-   */
-  protected getKey(primaryKey: any): string {
-    return this.getPrimaryKey(primaryKey).toString();
-  }
-
-  /**
    * Convert a model or plain object to a DynamoDB item
    * @param data - the object to convert
+   * @param key - its DynamoDB key, the string form of its primary key by default
    * @returns the item
    */
-  toItem(data: any): any {
+  toItem(data: any, key: string = this.getUID(data)): any {
     const item = cleanObject(data);
-    item[KEY_ATTRIBUTE] = this.getKey(data);
+    item[KEY_ATTRIBUTE] = key;
     item[TYPE_ATTRIBUTE] = (data as any)?.constructor?.Metadata?.Identifier ?? (this.model as any).Metadata?.Identifier;
     if (item[TYPE_ATTRIBUTE] === undefined) {
       delete item[TYPE_ATTRIBUTE];
@@ -305,6 +297,21 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   }
 
   /**
+   * Restrict a write to the item of a key, never the one of another key stored under the same former string form
+   * @param params - the DynamoDB parameters, changed in place
+   * @param located - the key given by `writeAt()`
+   * @returns the parameters
+   */
+  protected withKeyCondition(params: any, located: any): any {
+    Object.entries(this.storedKeyFields(located)).forEach(([field, value], i) => {
+      params.ExpressionAttributeNames = { ...params.ExpressionAttributeNames, [`#key${i}`]: field };
+      params.ExpressionAttributeValues = { ...params.ExpressionAttributeValues, [`:key${i}`]: value };
+      params.ConditionExpression = `${params.ConditionExpression ? `${params.ConditionExpression} AND ` : ""}#key${i} = :key${i}`;
+    });
+    return params;
+  }
+
+  /**
    * Build a document path expression for an attribute like `team.id`
    * @param attribute - the attribute path
    * @param names - expression attribute names to fill
@@ -321,13 +328,20 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       .join(".");
   }
 
-  /** @override */
-  async get(primaryKey: any): Promise<any> {
-    const key = this.getKey(primaryKey);
+  /**
+   * Read an item
+   * @param located - the key of the item
+   * @param consistent - whether to see the last write, at twice the cost
+   * @returns the model instance
+   * @throws ModelNotFoundError when the item does not exist
+   */
+  protected async readItem(located: any, consistent: boolean): Promise<any> {
+    const key = this.getPrimaryKey(located).toString();
     const item = (
       await this.client.get({
         TableName: this.table,
-        Key: { [KEY_ATTRIBUTE]: key }
+        Key: { [KEY_ATTRIBUTE]: key },
+        ...(consistent ? { ConsistentRead: true } : {})
       })
     ).Item;
     if (!item) {
@@ -337,16 +351,29 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   }
 
   /** @override */
+  protected async readEntry(located: any): Promise<any> {
+    return this.readItem(located, true);
+  }
+
+  /** @override */
+  async get(primaryKey: any): Promise<any> {
+    return this.readAt(primaryKey, located => this.readItem(located, false));
+  }
+
+  /** @override */
   async exists(primaryKey: any): Promise<boolean> {
-    const item = (
-      await this.client.get({
-        TableName: this.table,
-        Key: { [KEY_ATTRIBUTE]: this.getKey(primaryKey) },
-        ProjectionExpression: "#k",
-        ExpressionAttributeNames: { "#k": KEY_ATTRIBUTE }
-      })
-    ).Item;
-    return item !== undefined;
+    return this.existsAt(primaryKey, async located => {
+      const key = this.getPrimaryKey(located).toString();
+      const item = (
+        await this.client.get({
+          TableName: this.table,
+          Key: { [KEY_ATTRIBUTE]: key },
+          ProjectionExpression: "#k",
+          ExpressionAttributeNames: { "#k": KEY_ATTRIBUTE }
+        })
+      ).Item;
+      return item !== undefined;
+    });
   }
 
   /** @override */
@@ -356,94 +383,100 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     if (save === false) {
       return item;
     }
-    const key = this.getKey(item);
-    try {
-      await this.client.put({
-        TableName: this.table,
-        Item: this.toItem(item),
-        ConditionExpression: "attribute_not_exists(#k)",
-        ExpressionAttributeNames: { "#k": KEY_ATTRIBUTE }
-      });
-    } catch (err) {
-      if (err instanceof ConditionalCheckFailedException) {
-        throw new Error(`Already exists: ${key}`);
+    await this.createAt(item, async located => {
+      const key = this.getPrimaryKey(located).toString();
+      try {
+        await this.client.put({
+          TableName: this.table,
+          Item: this.toItem(item, key),
+          ConditionExpression: "attribute_not_exists(#k)",
+          ExpressionAttributeNames: { "#k": KEY_ATTRIBUTE }
+        });
+      } catch (err) {
+        if (err instanceof ConditionalCheckFailedException) {
+          throw new Error(`Already exists: ${key}`);
+        }
+        throw err;
       }
-      throw err;
-    }
+    });
     return item;
   }
 
   /** @override */
   async update(data: any, conditionField?: any, condition?: any): Promise<void> {
-    const key = this.getKey(data);
-    const params: any = {
-      TableName: this.table,
-      Item: this.toItem(data),
-      ConditionExpression: "attribute_exists(#k)",
-      ExpressionAttributeNames: { "#k": KEY_ATTRIBUTE }
-    };
-    if (conditionField) {
-      this.setWriteCondition(params, condition, conditionField);
-    }
-    try {
-      await this.client.put(params);
-    } catch (err) {
-      if (err instanceof ConditionalCheckFailedException) {
-        if (!conditionField) {
-          throw new StoreNotFoundError(key as any, this.storeName);
-        }
-        throw new UpdateConditionFailError(key as any, conditionField, condition);
+    await this.writeAt(data, async located => {
+      const key = this.getPrimaryKey(located).toString();
+      const params: any = {
+        TableName: this.table,
+        Item: this.toItem(data, key),
+        ConditionExpression: "attribute_exists(#k)",
+        ExpressionAttributeNames: { "#k": KEY_ATTRIBUTE }
+      };
+      if (conditionField) {
+        this.setWriteCondition(params, condition, conditionField);
       }
-      throw err;
-    }
+      try {
+        await this.client.put(this.withKeyCondition(params, located));
+      } catch (err) {
+        if (err instanceof ConditionalCheckFailedException) {
+          if (!conditionField) {
+            throw new StoreNotFoundError(key as any, this.storeName);
+          }
+          throw new UpdateConditionFailError(key as any, conditionField, condition);
+        }
+        throw err;
+      }
+    });
   }
 
   /** @override */
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
-    const key = this.getKey(primaryKey);
-    const object = cleanObject(data);
-    const sets: string[] = [];
-    const ExpressionAttributeValues = {};
-    const ExpressionAttributeNames = { "#k": KEY_ATTRIBUTE };
-    let i = 1;
-    for (const attr in object) {
-      if (attr === KEY_ATTRIBUTE || this.pks.includes(attr) || object[attr] === undefined) {
-        continue;
-      }
-      sets.push(`#a${i} = :v${i}`);
-      ExpressionAttributeValues[`:v${i}`] = object[attr];
-      ExpressionAttributeNames[`#a${i}`] = attr;
-      i++;
-    }
-    if (!sets.length) {
-      return;
-    }
-    const params: any = {
-      TableName: this.table,
-      Key: { [KEY_ATTRIBUTE]: key },
-      UpdateExpression: "SET " + sets.join(", "),
-      ConditionExpression: "attribute_exists(#k)",
-      ExpressionAttributeValues,
-      ExpressionAttributeNames,
-      // The stored type, to rewrite a legacy one
-      ReturnValues: "ALL_NEW"
-    };
-    // The Write Condition checks the value before writing
-    if (conditionField) {
-      this.setWriteCondition(params, condition, conditionField);
-    }
-    try {
-      const res = await this.client.update(params);
-      await this.rewriteLegacyType(key, res.Attributes?.[TYPE_ATTRIBUTE]);
-    } catch (err) {
-      if (err instanceof ConditionalCheckFailedException) {
-        if (!conditionField) {
-          throw new StoreNotFoundError(key as any, this.storeName);
+    await this.writeAt(primaryKey, async located => {
+      const key = this.getPrimaryKey(located).toString();
+      const object = cleanObject(data);
+      const sets: string[] = [];
+      const ExpressionAttributeValues = {};
+      const ExpressionAttributeNames = { "#k": KEY_ATTRIBUTE };
+      let i = 1;
+      for (const attr in object) {
+        if (attr === KEY_ATTRIBUTE || this.pks.includes(attr) || object[attr] === undefined) {
+          continue;
         }
-        throw new UpdateConditionFailError(key as any, conditionField, condition);
+        sets.push(`#a${i} = :v${i}`);
+        ExpressionAttributeValues[`:v${i}`] = object[attr];
+        ExpressionAttributeNames[`#a${i}`] = attr;
+        i++;
       }
-      throw err;
-    }
+      if (!sets.length) {
+        return;
+      }
+      const params: any = {
+        TableName: this.table,
+        Key: { [KEY_ATTRIBUTE]: key },
+        UpdateExpression: "SET " + sets.join(", "),
+        ConditionExpression: "attribute_exists(#k)",
+        ExpressionAttributeValues,
+        ExpressionAttributeNames,
+        // The stored type, to rewrite a legacy one
+        ReturnValues: "ALL_NEW"
+      };
+      // The Write Condition checks the value before writing
+      if (conditionField) {
+        this.setWriteCondition(params, condition, conditionField);
+      }
+      try {
+        const res = await this.client.update(this.withKeyCondition(params, located));
+        await this.rewriteLegacyType(located, res.Attributes?.[TYPE_ATTRIBUTE]);
+      } catch (err) {
+        if (err instanceof ConditionalCheckFailedException) {
+          if (!conditionField) {
+            throw new StoreNotFoundError(key as any, this.storeName);
+          }
+          throw new UpdateConditionFailError(key as any, conditionField, condition);
+        }
+        throw err;
+      }
+    });
   }
 
   /**
@@ -451,10 +484,10 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
    *
    * DynamoDB cannot map a stored value in an update expression: the type returned by the update is rewritten by a
    * second update, conditioned on the type it replaces. Untyped, current and unknown types are left as they are.
-   * @param key - the item key
+   * @param located - the key given by `writeAt()`
    * @param stored - the stored `__type`
    */
-  protected async rewriteLegacyType(key: string, stored: unknown): Promise<void> {
+  protected async rewriteLegacyType(located: any, stored: unknown): Promise<void> {
     if (typeof stored !== "string" || stored === "") {
       return;
     }
@@ -463,14 +496,15 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       return;
     }
     try {
-      await this.client.update({
+      const params = {
         TableName: this.table,
-        Key: { [KEY_ATTRIBUTE]: key },
+        Key: { [KEY_ATTRIBUTE]: this.getPrimaryKey(located).toString() },
         UpdateExpression: "SET #t = :current",
         ConditionExpression: "#t = :stored",
         ExpressionAttributeNames: { "#t": TYPE_ATTRIBUTE },
         ExpressionAttributeValues: { ":current": current, ":stored": stored }
-      });
+      };
+      await this.client.update(this.withKeyCondition(params, located));
     } catch (err) {
       // Rewritten or deleted meanwhile: nothing left to do
       if (!(err instanceof ConditionalCheckFailedException)) {
@@ -481,22 +515,30 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
 
   /** @override */
   async delete(primaryKey: any, conditionField?: any, condition?: any): Promise<void> {
-    const key = this.getKey(primaryKey);
-    const params: any = {
-      TableName: this.table,
-      Key: { [KEY_ATTRIBUTE]: key }
-    };
-    if (conditionField) {
-      this.setWriteCondition(params, condition, conditionField);
-    }
-    try {
-      await this.client.delete(params);
-    } catch (err) {
-      if (err instanceof ConditionalCheckFailedException) {
-        throw new UpdateConditionFailError(key as any, conditionField, condition);
+    const deleted = this.writeAt(primaryKey, async located => {
+      const key = this.getPrimaryKey(located).toString();
+      const params: any = {
+        TableName: this.table,
+        Key: { [KEY_ATTRIBUTE]: key }
+      };
+      if (conditionField) {
+        this.setWriteCondition(params, condition, conditionField);
       }
-      throw err;
-    }
+      try {
+        await this.client.delete(this.withKeyCondition(params, located));
+      } catch (err) {
+        if (err instanceof ConditionalCheckFailedException) {
+          throw conditionField
+            ? new UpdateConditionFailError(key as any, conditionField, condition)
+            : new StoreNotFoundError(key as any, this.storeName);
+        }
+        throw err;
+      }
+    });
+    await deleted.catch(err => {
+      // Deleting a missing item is not an error
+      if (conditionField || !(err instanceof StoreNotFoundError)) throw err;
+    });
   }
 
   /**
@@ -521,29 +563,31 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
 
   /** @override */
   async removeAttribute(primaryKey: any, attribute: any, conditionField?: any, condition?: any): Promise<void> {
-    const key = this.getKey(primaryKey);
-    const ExpressionAttributeNames = { "#k": KEY_ATTRIBUTE };
-    const params: any = {
-      TableName: this.table,
-      Key: { [KEY_ATTRIBUTE]: key },
-      UpdateExpression: `REMOVE ${this.attributePath(String(attribute), ExpressionAttributeNames, "r")}`,
-      ConditionExpression: "attribute_exists(#k)",
-      ExpressionAttributeNames
-    };
-    if (conditionField) {
-      this.setWriteCondition(params, condition, conditionField);
-    }
-    try {
-      await this.client.update(this.withUpdateDate(params));
-    } catch (err) {
-      if (err instanceof ConditionalCheckFailedException) {
-        if (!conditionField) {
-          throw new StoreNotFoundError(key as any, this.storeName);
-        }
-        throw new UpdateConditionFailError(key as any, conditionField, condition);
+    await this.writeAt(primaryKey, async located => {
+      const key = this.getPrimaryKey(located).toString();
+      const ExpressionAttributeNames = { "#k": KEY_ATTRIBUTE };
+      const params: any = {
+        TableName: this.table,
+        Key: { [KEY_ATTRIBUTE]: key },
+        UpdateExpression: `REMOVE ${this.attributePath(String(attribute), ExpressionAttributeNames, "r")}`,
+        ConditionExpression: "attribute_exists(#k)",
+        ExpressionAttributeNames
+      };
+      if (conditionField) {
+        this.setWriteCondition(params, condition, conditionField);
       }
-      throw err;
-    }
+      try {
+        await this.client.update(this.withKeyCondition(this.withUpdateDate(params), located));
+      } catch (err) {
+        if (err instanceof ConditionalCheckFailedException) {
+          if (!conditionField) {
+            throw new StoreNotFoundError(key as any, this.storeName);
+          }
+          throw new UpdateConditionFailError(key as any, conditionField, condition);
+        }
+        throw err;
+      }
+    });
   }
 
   /** @override */
@@ -564,7 +608,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     try {
       await this.client.update({
         TableName: this.table,
-        Key: { [KEY_ATTRIBUTE]: this.getKey(primaryKey) },
+        Key: { [KEY_ATTRIBUTE]: this.getPrimaryKey(primaryKey).toString() },
         UpdateExpression: `SET ${target} = :value`,
         ConditionExpression: `${target} = :expected`,
         ExpressionAttributeNames: names,
@@ -581,43 +625,45 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
 
   /** @override */
   async incrementAttributes(primaryKey: any, info: any, conditionField?: any, condition?: any): Promise<void> {
-    const key = this.getKey(primaryKey);
-    const entries: Array<{ property: string; value: number }> = Array.isArray(info)
-      ? info.map((e: any) =>
-          typeof e === "string" ? { property: e, value: 1 } : { property: e.property, value: e.value ?? 1 }
-        )
-      : Object.entries(info).map(([property, value]) => ({ property: String(property), value: value as number }));
-    if (!entries.length) {
-      return;
-    }
-    const ExpressionAttributeNames = { "#k": KEY_ATTRIBUTE };
-    const ExpressionAttributeValues = {};
-    const adds = entries.map((p, i) => {
-      ExpressionAttributeValues[`:v${i}`] = p.value;
-      return `${this.attributePath(p.property, ExpressionAttributeNames, `a${i}_`)} :v${i}`;
-    });
-    const params: any = {
-      TableName: this.table,
-      Key: { [KEY_ATTRIBUTE]: key },
-      UpdateExpression: "ADD " + adds.join(", "),
-      ConditionExpression: "attribute_exists(#k)",
-      ExpressionAttributeValues,
-      ExpressionAttributeNames
-    };
-    if (conditionField) {
-      this.setWriteCondition(params, condition, conditionField);
-    }
-    try {
-      await this.client.update(this.withUpdateDate(params));
-    } catch (err) {
-      if (err instanceof ConditionalCheckFailedException) {
-        if (!conditionField) {
-          throw new StoreNotFoundError(key as any, this.storeName);
-        }
-        throw new UpdateConditionFailError(key as any, conditionField, condition);
+    await this.writeAt(primaryKey, async located => {
+      const key = this.getPrimaryKey(located).toString();
+      const entries: Array<{ property: string; value: number }> = Array.isArray(info)
+        ? info.map((e: any) =>
+            typeof e === "string" ? { property: e, value: 1 } : { property: e.property, value: e.value ?? 1 }
+          )
+        : Object.entries(info).map(([property, value]) => ({ property: String(property), value: value as number }));
+      if (!entries.length) {
+        return;
       }
-      throw err;
-    }
+      const ExpressionAttributeNames = { "#k": KEY_ATTRIBUTE };
+      const ExpressionAttributeValues = {};
+      const adds = entries.map((p, i) => {
+        ExpressionAttributeValues[`:v${i}`] = p.value;
+        return `${this.attributePath(p.property, ExpressionAttributeNames, `a${i}_`)} :v${i}`;
+      });
+      const params: any = {
+        TableName: this.table,
+        Key: { [KEY_ATTRIBUTE]: key },
+        UpdateExpression: "ADD " + adds.join(", "),
+        ConditionExpression: "attribute_exists(#k)",
+        ExpressionAttributeValues,
+        ExpressionAttributeNames
+      };
+      if (conditionField) {
+        this.setWriteCondition(params, condition, conditionField);
+      }
+      try {
+        await this.client.update(this.withKeyCondition(this.withUpdateDate(params), located));
+      } catch (err) {
+        if (err instanceof ConditionalCheckFailedException) {
+          if (!conditionField) {
+            throw new StoreNotFoundError(key as any, this.storeName);
+          }
+          throw new UpdateConditionFailError(key as any, conditionField, condition);
+        }
+        throw err;
+      }
+    });
   }
 
   /** @override */
@@ -629,46 +675,48 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     itemWriteConditionField?: any,
     itemWriteCondition?: any
   ): Promise<void> {
-    const key = this.getKey(primaryKey);
-    const prop = String(collection);
-    const ExpressionAttributeNames: any = { "#k": KEY_ATTRIBUTE, "#col": prop };
-    const ExpressionAttributeValues: any = {};
-    const params: any = {
-      TableName: this.table,
-      Key: { [KEY_ATTRIBUTE]: key },
-      ConditionExpression: "attribute_exists(#k)",
-      ExpressionAttributeNames,
-      ExpressionAttributeValues
-    };
-    if (index === undefined) {
-      params.UpdateExpression = "SET #col = list_append(if_not_exists(#col, :empty_list), :item)";
-      ExpressionAttributeValues[":item"] = [cleanObject(item)];
-      ExpressionAttributeValues[":empty_list"] = [];
-    } else {
-      if (!/^\d+$/.test(String(index))) {
-        throw new Error("Invalid collection index");
+    await this.writeAt(primaryKey, async located => {
+      const key = this.getPrimaryKey(located).toString();
+      const prop = String(collection);
+      const ExpressionAttributeNames: any = { "#k": KEY_ATTRIBUTE, "#col": prop };
+      const ExpressionAttributeValues: any = {};
+      const params: any = {
+        TableName: this.table,
+        Key: { [KEY_ATTRIBUTE]: key },
+        ConditionExpression: "attribute_exists(#k)",
+        ExpressionAttributeNames,
+        ExpressionAttributeValues
+      };
+      if (index === undefined) {
+        params.UpdateExpression = "SET #col = list_append(if_not_exists(#col, :empty_list), :item)";
+        ExpressionAttributeValues[":item"] = [cleanObject(item)];
+        ExpressionAttributeValues[":empty_list"] = [];
+      } else {
+        if (!/^\d+$/.test(String(index))) {
+          throw new Error("Invalid collection index");
+        }
+        params.UpdateExpression = `SET #col[${index}] = :item`;
+        ExpressionAttributeValues[":item"] = cleanObject(item);
+        if (itemWriteCondition !== undefined) {
+          ExpressionAttributeValues[":condValue"] = itemWriteCondition;
+          ExpressionAttributeNames["#field"] = itemWriteConditionField;
+          params.ConditionExpression += ` AND #col[${index}].#field = :condValue`;
+        }
       }
-      params.UpdateExpression = `SET #col[${index}] = :item`;
-      ExpressionAttributeValues[":item"] = cleanObject(item);
-      if (itemWriteCondition !== undefined) {
-        ExpressionAttributeValues[":condValue"] = itemWriteCondition;
-        ExpressionAttributeNames["#field"] = itemWriteConditionField;
-        params.ConditionExpression += ` AND #col[${index}].#field = :condValue`;
-      }
-    }
-    try {
-      await this.client.update(this.withUpdateDate(params));
-    } catch (err) {
-      if (err instanceof ConditionalCheckFailedException) {
-        if (itemWriteCondition === undefined) {
+      try {
+        await this.client.update(this.withKeyCondition(this.withUpdateDate(params), located));
+      } catch (err) {
+        if (err instanceof ConditionalCheckFailedException) {
+          if (itemWriteCondition === undefined) {
+            throw new StoreNotFoundError(key as any, this.storeName);
+          }
+          throw new UpdateConditionFailError(key as any, itemWriteConditionField, itemWriteCondition);
+        } else if (err.name === "ValidationException") {
           throw new StoreNotFoundError(key as any, this.storeName);
         }
-        throw new UpdateConditionFailError(key as any, itemWriteConditionField, itemWriteCondition);
-      } else if (err.name === "ValidationException") {
-        throw new StoreNotFoundError(key as any, this.storeName);
+        throw err;
       }
-      throw err;
-    }
+    });
   }
 
   /** @override */
@@ -682,33 +730,35 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     if (!/^\d+$/.test(String(index))) {
       throw new Error("Invalid collection index");
     }
-    const key = this.getKey(primaryKey);
-    const ExpressionAttributeNames: any = { "#k": KEY_ATTRIBUTE, "#col": String(collection) };
-    const params: any = {
-      TableName: this.table,
-      Key: { [KEY_ATTRIBUTE]: key },
-      UpdateExpression: `REMOVE #col[${index}]`,
-      ConditionExpression: "attribute_exists(#k)",
-      ExpressionAttributeNames
-    };
-    if (itemWriteCondition !== undefined) {
-      params.ExpressionAttributeValues = { ":condValue": itemWriteCondition };
-      ExpressionAttributeNames["#field"] = itemWriteConditionField;
-      params.ConditionExpression += ` AND #col[${index}].#field = :condValue`;
-    }
-    try {
-      await this.client.update(this.withUpdateDate(params));
-    } catch (err) {
-      if (err instanceof ConditionalCheckFailedException) {
-        if (itemWriteCondition === undefined) {
+    await this.writeAt(primaryKey, async located => {
+      const key = this.getPrimaryKey(located).toString();
+      const ExpressionAttributeNames: any = { "#k": KEY_ATTRIBUTE, "#col": String(collection) };
+      const params: any = {
+        TableName: this.table,
+        Key: { [KEY_ATTRIBUTE]: key },
+        UpdateExpression: `REMOVE #col[${index}]`,
+        ConditionExpression: "attribute_exists(#k)",
+        ExpressionAttributeNames
+      };
+      if (itemWriteCondition !== undefined) {
+        params.ExpressionAttributeValues = { ":condValue": itemWriteCondition };
+        ExpressionAttributeNames["#field"] = itemWriteConditionField;
+        params.ConditionExpression += ` AND #col[${index}].#field = :condValue`;
+      }
+      try {
+        await this.client.update(this.withKeyCondition(this.withUpdateDate(params), located));
+      } catch (err) {
+        if (err instanceof ConditionalCheckFailedException) {
+          if (itemWriteCondition === undefined) {
+            throw new StoreNotFoundError(key as any, this.storeName);
+          }
+          throw new UpdateConditionFailError(key as any, itemWriteConditionField, itemWriteCondition);
+        } else if (err.name === "ValidationException") {
           throw new StoreNotFoundError(key as any, this.storeName);
         }
-        throw new UpdateConditionFailError(key as any, itemWriteConditionField, itemWriteCondition);
-      } else if (err.name === "ValidationException") {
-        throw new StoreNotFoundError(key as any, this.storeName);
+        throw err;
       }
-      throw err;
-    }
+    });
   }
 
   /**

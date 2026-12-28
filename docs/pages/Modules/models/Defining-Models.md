@@ -68,7 +68,7 @@ export class UserFollow extends Model {
 }
 ```
 
-When `getPrimaryKey()` is called on a composite-key model, it returns an object `{ follower, following }`. Its `.toString()` concatenates the values with `_` (configurable via `[WEBDA_PRIMARY_KEY_SEPARATOR]`).
+When `getPrimaryKey()` is called on a composite-key model, it returns an object `{ follower, following }`. Its `.toString()` joins the values with `_` (configurable via `[WEBDA_PRIMARY_KEY_SEPARATOR]`); a `_` or a `%` inside a value is written `%5F` or `%25`, so the string always gives back the same fields (`repository.parseUID()`), see [UID](../../Concepts/Models/Models.md#uid).
 
 ## Field validation via JSDoc
 

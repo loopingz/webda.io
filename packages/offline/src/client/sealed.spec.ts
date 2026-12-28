@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { encodePrimaryKey } from "@webda/models";
 import { OfflineClient, type ChangeEvent } from "./client.js";
 import { isSealed, sealedFields, type SealedContext, type SealedOpener, type SealedValue } from "./sealed.js";
 import { MemoryStorage } from "./storage/memory.js";
@@ -139,6 +140,11 @@ describe("Sealed fields", () => {
     await notes.create({ a: "x", b: 2, title: "t", content: envelope("v") });
     expect((await notes.get({ a: "x", b: 2 })).content).toEqual({ body: "v" });
     expect(vault.contexts[0].uuid).toBe("x_2");
+    // The separator and the escape character inside a field are written as the server writes them
+    await notes.create({ a: "p_q", b: "50%", title: "t", content: envelope("w") });
+    await notes.get({ a: "p_q", b: "50%" });
+    expect(vault.contexts[1].uuid).toBe(encodePrimaryKey(["p_q", "50%"]));
+    expect(vault.contexts[1].uuid).toBe("p%5Fq_50%25");
     const custom = setup({
       sealed: {
         fields: { "App/Note": ["content"] },

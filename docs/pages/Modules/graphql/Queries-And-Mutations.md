@@ -16,7 +16,7 @@ For every Webda model exposed through `GraphQLService`, the service auto-generat
 { User(uuid: "550e8400-...") { uuid username email } }
 ```
 
-The argument name matches the primary key field. For composite keys (multiple `WEBDA_PRIMARY_KEY` fields), all key fields are separate arguments.
+The argument name matches the primary key field. For composite keys (multiple `WEBDA_PRIMARY_KEY` fields), every key field is a separate, required argument: `{ UserFollow(follower: "…", following: "…") { createdAt } }`. The subscriptions on one object take the same arguments. The authorizers receive these fields under their names, as on REST.
 
 ### List all (with optional filtering)
 
@@ -103,7 +103,7 @@ mutation {
 }
 ```
 
-The `uuid` argument corresponds to the primary key. For composite keys, pass all key fields.
+The `uuid` argument corresponds to the primary key. For a composite key, pass one argument per key field (`deleteUserFollow(follower: "…", following: "…")`), or `uuid` with the JSON array of the field values (`"[\"…\",\"…\"]"`).
 
 ### Delete
 

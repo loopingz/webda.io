@@ -4,7 +4,8 @@ import {
   FieldValue,
   Firestore,
   OrderByDirection,
-  Timestamp
+  Timestamp,
+  Transaction
 } from "@google-cloud/firestore";
 import {
   EventRepository,
@@ -271,19 +272,61 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     throw err;
   }
 
+  /**
+   * Read, in the transaction that writes it, the document of a key: never the one of another key stored under the
+   * same former string form
+   * @param transaction - the transaction
+   * @param docRef - the document reference
+   * @param located - the key given by `writeAt()`
+   * @returns the document data
+   * @throws StoreNotFoundError when the document does not exist for this key
+   */
+  protected async readLocated(transaction: Transaction, docRef: DocumentReference, located: any): Promise<any> {
+    const data = (await transaction.get(docRef)).data();
+    if (!data || !this.holdsLocated(located, () => this.fromFirestore(data))) {
+      throw new StoreNotFoundError(docRef.id as any, this.collection);
+    }
+    return data;
+  }
+
+  /**
+   * Update fields of a document without reading them: in a transaction only when its key has to be checked
+   * @param primaryKey - the object or primary key
+   * @param values - the fields to update
+   */
+  protected async updateFields(primaryKey: any, values: any): Promise<void> {
+    await this.writeAt(primaryKey, async located => {
+      const docRef = this.getDocumentRef(located);
+      if (Object.keys(this.storedKeyFields(located)).length) {
+        await this.firestore.runTransaction(async t => {
+          await this.readLocated(t, docRef, located);
+          t.update(docRef, values);
+        });
+        return;
+      }
+      try {
+        await docRef.update(values);
+      } catch (err) {
+        this.translateError(docRef.id, err);
+      }
+    });
+  }
+
   /** @override */
   async get(primaryKey: any): Promise<any> {
-    const ref = this.getDocumentRef(primaryKey);
-    const doc = (await ref.get()).data();
-    if (!doc) {
-      throw new ModelNotFoundError(String(ref.id));
-    }
-    return this.fromFirestore(doc);
+    return this.readAt(primaryKey, async located => {
+      const ref = this.getDocumentRef(located);
+      const doc = (await ref.get()).data();
+      if (!doc) {
+        throw new ModelNotFoundError(String(ref.id));
+      }
+      return this.fromFirestore(doc);
+    });
   }
 
   /** @override */
   async exists(primaryKey: any): Promise<boolean> {
-    return (await this.getDocumentRef(primaryKey).get()).exists;
+    return this.existsAt(primaryKey, async located => (await this.getDocumentRef(located).get()).exists);
   }
 
   /** @override */
@@ -292,7 +335,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     const item = this.buildItem(data);
     if (save !== false) {
       try {
-        await this.getDocumentRef(item).create(toFirestore(item));
+        await this.createAt(item, located => this.getDocumentRef(located).create(toFirestore(item)));
       } catch (err) {
         if (typeof err === "object" && err !== null && "code" in err && err.code === ALREADY_EXISTS) {
           throw new Error(`Already exists: ${this.getPrimaryKey(item).toString()}`);
@@ -319,14 +362,13 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     condition?: any
   ): Promise<void> {
     const update = toFirestore(data);
-    const docRef = this.getDocumentRef(primaryKey);
-    await this.firestore.runTransaction(async t => {
-      const doc = await t.get(docRef);
-      if (!doc.exists) {
-        throw new StoreNotFoundError(docRef.id as any, this.collection);
-      }
-      this.checkFirestoreCondition(docRef.id, doc.data()!, conditionField, condition);
-      t.set(docRef, update, { merge });
+    await this.writeAt(primaryKey, async located => {
+      const docRef = this.getDocumentRef(located);
+      await this.firestore.runTransaction(async t => {
+        const stored = await this.readLocated(t, docRef, located);
+        this.checkFirestoreCondition(docRef.id, stored, conditionField, condition);
+        t.set(docRef, update, { merge });
+      });
     });
   }
 
@@ -342,26 +384,35 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
 
   /** @override */
   async delete(primaryKey: any, conditionField?: any, condition?: any): Promise<void> {
-    const docRef = this.getDocumentRef(primaryKey);
-    await this.firestore.runTransaction(async t => {
-      const doc = await t.get(docRef);
-      if (conditionField) {
-        this.checkFirestoreCondition(docRef.id, doc.data()!, conditionField, condition);
-      }
-      t.delete(docRef);
+    const deleted = this.writeAt(primaryKey, async located => {
+      const docRef = this.getDocumentRef(located);
+      await this.firestore.runTransaction(async t => {
+        const data = await this.readLocated(t, docRef, located).catch(err => {
+          // A conditional delete of a missing document is a failed condition
+          if (conditionField && err instanceof StoreNotFoundError) {
+            throw new UpdateConditionFailError(docRef.id as any, conditionField, condition);
+          }
+          throw err;
+        });
+        this.checkFirestoreCondition(docRef.id, data, conditionField, condition);
+        t.delete(docRef);
+      });
+    });
+    await deleted.catch(err => {
+      // Deleting a missing document is not an error
+      if (conditionField || !(err instanceof StoreNotFoundError)) throw err;
     });
   }
 
   /** @override */
   async removeAttribute(primaryKey: any, attribute: any, conditionField?: any, condition?: any): Promise<void> {
-    const docRef = this.getDocumentRef(primaryKey);
-    await this.firestore.runTransaction(async t => {
-      const doc = await t.get(docRef);
-      if (!doc.exists) {
-        throw new StoreNotFoundError(docRef.id as any, this.collection);
-      }
-      this.checkFirestoreCondition(docRef.id, doc.data()!, conditionField, condition);
-      t.update(docRef, { [attribute]: FieldValue.delete(), ...this.updateDate() });
+    await this.writeAt(primaryKey, async located => {
+      const docRef = this.getDocumentRef(located);
+      await this.firestore.runTransaction(async t => {
+        const data = await this.readLocated(t, docRef, located);
+        this.checkFirestoreCondition(docRef.id, data, conditionField, condition);
+        t.update(docRef, { [attribute]: FieldValue.delete(), ...this.updateDate() });
+      });
     });
   }
 
@@ -407,7 +458,6 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
 
   /** @override */
   async incrementAttributes(primaryKey: any, info: any, _conditionField?: any, _condition?: any): Promise<void> {
-    const docRef = this.getDocumentRef(primaryKey);
     const entries: Array<{ property: string; value: number }> = Array.isArray(info)
       ? info.map((e: any) =>
           typeof e === "string" ? { property: e, value: 1 } : { property: e.property, value: e.value ?? 1 }
@@ -417,11 +467,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     entries.forEach(p => {
       args[p.property] = FieldValue.increment(p.value);
     });
-    try {
-      await docRef.update(args);
-    } catch (err) {
-      this.translateError(docRef.id, err);
-    }
+    await this.updateFields(primaryKey, args);
   }
 
   /** @override */
@@ -433,32 +479,26 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     itemWriteConditionField?: any,
     itemWriteCondition?: any
   ): Promise<void> {
-    const docRef = this.getDocumentRef(primaryKey);
     const prop = String(collection);
     if (index !== undefined) {
       if (!Number.isSafeInteger(index) || index < 0) {
         throw new WebdaError.BadRequest("Collection index must be a non-negative safe integer");
       }
-      await this.firestore.runTransaction(async t => {
-        const doc = await t.get(docRef);
-        if (!doc.exists) {
-          throw new StoreNotFoundError(docRef.id as any, this.collection);
-        }
-        const data = doc.data()!;
-        const items = Object.prototype.hasOwnProperty.call(data, prop) ? data[prop] : [];
-        if (!Array.isArray(items)) throw new WebdaError.BadRequest("Collection must be an array");
-        if (itemWriteCondition !== undefined) {
-          this.checkFirestoreCondition(docRef.id, items[index], itemWriteConditionField, itemWriteCondition);
-        }
-        items[index] = toFirestore(item);
-        t.update(docRef, { [prop]: items, ...this.updateDate() });
+      await this.writeAt(primaryKey, async located => {
+        const docRef = this.getDocumentRef(located);
+        await this.firestore.runTransaction(async t => {
+          const data = await this.readLocated(t, docRef, located);
+          const items = Object.prototype.hasOwnProperty.call(data, prop) ? data[prop] : [];
+          if (!Array.isArray(items)) throw new WebdaError.BadRequest("Collection must be an array");
+          if (itemWriteCondition !== undefined) {
+            this.checkFirestoreCondition(docRef.id, items[index], itemWriteConditionField, itemWriteCondition);
+          }
+          items[index] = toFirestore(item);
+          t.update(docRef, { [prop]: items, ...this.updateDate() });
+        });
       });
     } else {
-      try {
-        await docRef.update({ [prop]: FieldValue.arrayUnion(toFirestore(item)), ...this.updateDate() });
-      } catch (err) {
-        this.translateError(docRef.id, err);
-      }
+      await this.updateFields(primaryKey, { [prop]: FieldValue.arrayUnion(toFirestore(item)), ...this.updateDate() });
     }
   }
 
@@ -470,23 +510,21 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     itemWriteConditionField?: any,
     itemWriteCondition?: any
   ): Promise<void> {
-    const docRef = this.getDocumentRef(primaryKey);
-    const prop = String(collection);
-    await this.firestore.runTransaction(async t => {
-      const doc = await t.get(docRef);
-      if (!doc.exists) {
-        throw new StoreNotFoundError(docRef.id as any, this.collection);
-      }
-      const data = doc.data()!;
-      const items: any[] = Array.isArray(data[prop]) ? data[prop] : [];
-      if (index < 0 || index >= items.length) {
-        return;
-      }
-      if (itemWriteCondition !== undefined) {
-        this.checkFirestoreCondition(docRef.id, items[index], itemWriteConditionField, itemWriteCondition);
-      }
-      items.splice(index, 1);
-      t.update(docRef, { [prop]: items, ...this.updateDate() });
+    await this.writeAt(primaryKey, async located => {
+      const docRef = this.getDocumentRef(located);
+      const prop = String(collection);
+      await this.firestore.runTransaction(async t => {
+        const data = await this.readLocated(t, docRef, located);
+        const items: any[] = Array.isArray(data[prop]) ? data[prop] : [];
+        if (index < 0 || index >= items.length) {
+          return;
+        }
+        if (itemWriteCondition !== undefined) {
+          this.checkFirestoreCondition(docRef.id, items[index], itemWriteConditionField, itemWriteCondition);
+        }
+        items.splice(index, 1);
+        t.update(docRef, { [prop]: items, ...this.updateDate() });
+      });
     });
   }
 

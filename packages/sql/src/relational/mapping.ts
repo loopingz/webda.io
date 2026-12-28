@@ -1,4 +1,5 @@
 import { WebdaError } from "@webda/core";
+import { decodePrimaryKey, encodePrimaryKey } from "@webda/models";
 import { KEY_COLUMN, POSITION_COLUMN, TYPE_COLUMN } from "@webda/sql-schema";
 import type { ColumnPlan, RelationPlan, RelationalSchemaPlan, TablePlan } from "@webda/sql-schema";
 
@@ -449,8 +450,8 @@ export class TableMapping {
       if (value === undefined || value === null) {
         return null;
       }
-      const parts = String(value).split(this.relations.get(column.field)!.keySeparator!);
-      return parts[siblings.indexOf(column)] ?? null;
+      const parts = decodePrimaryKey(String(value), siblings.length, this.relations.get(column.field)!.keySeparator!);
+      return parts?.[siblings.indexOf(column)] ?? null;
     }
     return this.encode(value, column);
   }
@@ -495,12 +496,17 @@ export class TableMapping {
         return String(item);
       }
       const record = item as Record<string, unknown>;
-      return targets.map(c => String(record[c.keyPart ?? "uuid"])).join(separator);
+      const values = targets.map(c => record[c.keyPart ?? "uuid"]);
+      return targets.length === 1 ? String(values[0]) : encodePrimaryKey(values, separator);
     };
     const row = (item: unknown): Record<string, unknown> => {
-      const parts = keyOf(item).split(separator);
+      const key = keyOf(item);
+      const parts = targets.length === 1 ? [key] : decodePrimaryKey(key, targets.length, separator);
+      if (!parts) {
+        throw new WebdaError.BadRequest(`${relation.attribute} holds a value that is not a key of its target`);
+      }
       const out: Record<string, unknown> = { ...owner };
-      targets.forEach((column, i) => (out[column.name] = targets.length === 1 ? parts.join(separator) : parts[i]));
+      targets.forEach((column, i) => (out[column.name] = parts[i]));
       if (typeof item === "object" && item !== null) {
         const record = item as Record<string, unknown>;
         const taken = new Set([...targets.map(c => c.keyPart ?? "uuid"), ...fields.map(c => c.field)]);
@@ -556,7 +562,7 @@ export class TableMapping {
     for (const field of references) {
       const parts = this.byField.get(field)!.map(c => row[c.name]);
       if (parts.some(p => p !== undefined && p !== null)) {
-        out[field] = parts.join(this.relations.get(field)!.keySeparator!);
+        out[field] = encodePrimaryKey(parts, this.relations.get(field)!.keySeparator!);
       }
     }
     for (const [attribute, rows] of junctionRows) {
@@ -587,7 +593,13 @@ export class TableMapping {
     const fields = table.columns.filter(c => c.role === "field");
     const attributes = table.columns.find(c => c.role === "attributes");
     const separator = relation.keySeparator ?? "_";
-    const key = (row: Record<string, unknown>) => targets.map(c => String(row[c.name])).join(separator);
+    const key = (row: Record<string, unknown>) =>
+      targets.length === 1
+        ? String(row[targets[0].name])
+        : encodePrimaryKey(
+            targets.map(c => row[c.name]),
+            separator
+          );
     const item = (row: Record<string, unknown>): Record<string, unknown> => {
       const out: Record<string, unknown> = {};
       for (const column of targets) {

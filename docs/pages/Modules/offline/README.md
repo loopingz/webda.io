@@ -261,7 +261,8 @@ await notes.patch(uuid, { content: await vault.seal(value, { modelType: "MyApp/N
   `vault.seal(value, { modelType, uuid, field })`; the pushed envelope must be sealed to the active key of the
   recipient, as `<Model>.<Field>.Set` checks.
 - The envelope is bound to its record: `uuid` of the AAD is the single key field, or the fields of a composite key
-  joined with `_` (the default model separator); `uuidOf(model, pkFields, object)` overrides it.
+  joined with `_` (the default model separator, `_` and `%` inside a field written `%5F` and `%25` as the server
+  does); `uuidOf(model, pkFields, object)` overrides it, and is needed for a model with another separator.
 
 ## Encrypted local replica
 

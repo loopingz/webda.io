@@ -132,6 +132,11 @@ describe("GraphQLTransport", () => {
       extra: true
     });
     expect(reshape({ company: null }, USER)).toEqual({ company: null });
+    // A composite key is written as the server writes it, with the default separator when none is given
+    const pair: GraphQLSelection = {
+      pair: { select: { a: 1, b: 1 }, link: { model: "Test/Pair", pk: ["a", "b"], as: "id" } }
+    };
+    expect(reshape({ pair: { a: "x_y", b: "z" } }, pair)).toEqual({ pair: "x%5Fy_z" });
     expect(reshape([{ uuid: "a" }], USER)).toEqual([{ uuid: "a" }]);
     expect(reshape("scalar", USER)).toBe("scalar");
   });

@@ -10,6 +10,7 @@ export * from "./freeze.js";
 export * from "./glob.js";
 export * from "./outbound.js";
 export * from "./packages.js";
+export * from "./primarykey.js";
 export * from "./regexp.js";
 export * from "./serializers.js";
 export * from "./state.js";

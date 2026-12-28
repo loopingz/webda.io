@@ -327,6 +327,12 @@ export class Account extends UuidModel {
 
 See [Open objects](../Concepts/Models/Models.md#open-objects).
 
+## Markdown that takes long to parse
+
+The attributes tagged `@sanitize markdown` of one input can take 1 second to parse, all together: beyond it, the request is
+a `400`. An ordinary document of 100 KB takes about a quarter of it. An application that receives larger ones can raise
+`parameters.maxMarkdownTime`, see [Input limits](../Concepts/Operations.md#input-limits).
+
 ## Bodies that cannot be read
 
 An operation used to run without input when its body could not be read. It now answers 400 (malformed JSON), 408, 413 or

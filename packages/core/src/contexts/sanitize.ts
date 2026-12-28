@@ -1,3 +1,4 @@
+import { createContext, Script } from "node:vm";
 import type sanitize from "sanitize-html";
 import { resolveInputSchema } from "../rest/binding.js";
 import { BadRequest, NotImplemented } from "../errors/errors.js";
@@ -57,18 +58,91 @@ export class InputTooDeep extends BadRequest {
 }
 
 /**
- * The levels of nesting a client input can have: `parameters.maxInputDepth` of the application
- * @returns the configured limit, the default one without application or when it is not a positive number
+ * Milliseconds the Markdown texts of an input can take to parse when `parameters.maxMarkdownTime` does not say
+ * otherwise
  */
-function getMaxInputDepth(): number {
+export const DEFAULT_MAX_MARKDOWN_TIME = 1000;
+
+/**
+ * The Markdown texts of a client input take more than `parameters.maxMarkdownTime` to parse
+ */
+export class MarkdownTooComplex extends BadRequest {
+  /**
+   * Create a new MarkdownTooComplex
+   * @param maxTime - the milliseconds the texts can take
+   */
+  constructor(maxTime: number) {
+    super(`Markdown takes more than ${maxTime} ms to parse: shorten it or nest it less`);
+  }
+}
+
+/**
+ * A limit on the client input, read from the parameters of the application
+ * @param name - the parameter
+ * @param defaultValue - the limit without application, or when the parameter is not a positive number
+ * @returns the limit
+ */
+function getInputLimit(name: "maxInputDepth" | "maxMarkdownTime", defaultValue: number): number {
   let configured: unknown;
   try {
-    configured = useParameters()?.maxInputDepth;
+    configured = useParameters()?.[name];
   } catch {
     // Outside an application
   }
-  return typeof configured === "number" && configured > 0 ? configured : DEFAULT_MAX_INPUT_DEPTH;
+  return typeof configured === "number" && configured > 0 ? configured : defaultValue;
 }
+
+/**
+ * The time left to parse Markdown, shared by the texts sanitized together
+ */
+export class MarkdownTime {
+  /**
+   * The milliseconds the texts can take, all together
+   */
+  readonly max: number = getInputLimit("maxMarkdownTime", DEFAULT_MAX_MARKDOWN_TIME);
+  /**
+   * The milliseconds left
+   */
+  private left: number = this.max;
+
+  /**
+   * Run a synchronous parse, stopped when no time is left
+   *
+   * The cost of a parse cannot be told from the size of the text, and nothing else can stop synchronous code: the
+   * timeout of `node:vm` does. The code still runs in the current realm, called from an empty one.
+   * @param parse - the parse
+   * @returns what it returns
+   * @throws MarkdownTooComplex when no time is left
+   */
+  run<T>(parse: () => T): T {
+    // A timeout of `node:vm` is a positive integer
+    const timeout = Math.ceil(this.left);
+    if (timeout <= 0) {
+      throw new MarkdownTooComplex(this.max);
+    }
+    const start = performance.now();
+    parseContext ??= createContext({});
+    parseContext.parse = parse;
+    try {
+      return PARSE_SCRIPT.runInContext(parseContext, { timeout });
+    } catch (err) {
+      throw err?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT" ? new MarkdownTooComplex(this.max) : err;
+    } finally {
+      parseContext.parse = undefined;
+      this.left -= performance.now() - start;
+    }
+  }
+}
+
+/**
+ * Calls the parse of a {@link MarkdownTime}
+ */
+const PARSE_SCRIPT = new Script("parse()");
+
+/**
+ * The context {@link PARSE_SCRIPT} runs in, created with the first Markdown text
+ */
+let parseContext: ReturnType<typeof createContext>;
 
 /**
  * The micromark functions the `markdown` mode needs, imported with the first Markdown text to sanitize
@@ -200,11 +274,13 @@ function hasUnsafeScheme(destination: string): boolean {
 /**
  * The edits that neutralize the active content of a Markdown source: raw HTML and unsafe destinations
  * @param value - the Markdown source, without byte order mark
+ * @param time - the time left to parse it
  * @returns the replacements, as `[start, end, text]`
+ * @throws MarkdownTooComplex when no time is left
  */
-function markdownEdits(value: string): [number, number, string][] {
+function markdownEdits(value: string, time: MarkdownTime): [number, number, string][] {
   const edits: [number, number, string][] = [];
-  for (const [kind, token] of markdown.events(value)) {
+  for (const [kind, token] of time.run(() => markdown.events(value))) {
     if (kind !== "enter") {
       continue;
     }
@@ -229,15 +305,17 @@ function markdownEdits(value: string): [number, number, string][] {
 /**
  * Sanitize a Markdown source, micromark and sanitize-html being loaded
  * @param value - the Markdown source
+ * @param time - the time left to parse it
  * @returns the source, without raw HTML nor unsafe destination
+ * @throws MarkdownTooComplex when no time is left
  */
-function sanitizeMarkdownText(value: string): string {
+function sanitizeMarkdownText(value: string, time: MarkdownTime): string {
   // micromark drops a leading byte order mark, and counts its offsets without it
   const bom = value.charCodeAt(0) === 0xfeff ? value[0] : "";
   let text = value.slice(bom.length);
   // One parse more than the passes: the text is only returned once a parse finds nothing left to neutralize
   for (let pass = 0; pass <= MAX_MARKDOWN_PASSES; pass++) {
-    const edits = markdownEdits(text);
+    const edits = markdownEdits(text, time);
     if (edits.length === 0) {
       return bom + text;
     }
@@ -305,11 +383,12 @@ async function loadMarkdown(): Promise<void> {
  * @param value - the Markdown source
  * @returns the sanitized source
  * @throws SanitizerUnavailable when micromark or micromark-util-decode-string is not installed
+ * @throws MarkdownTooComplex when it takes more than `parameters.maxMarkdownTime` to parse
  */
 export async function sanitizeMarkdown(value: string): Promise<string> {
   sanitizeHtml ??= (await import("sanitize-html")).default;
   await loadMarkdown();
-  return sanitizeMarkdownText(value);
+  return sanitizeMarkdownText(value, new MarkdownTime());
 }
 
 /**
@@ -413,6 +492,10 @@ type SanitizeState = {
    * A Markdown text was met while micromark was not loaded: the pass is to be run again once it is
    */
   markdownNeeded: boolean;
+  /**
+   * The time left to parse the Markdown texts
+   */
+  time: MarkdownTime;
 };
 
 /**
@@ -441,7 +524,7 @@ function sanitizeText(
         state.markdownNeeded = true;
         return value;
       }
-      return sanitizeMarkdownText(value);
+      return sanitizeMarkdownText(value, state.time);
     default:
       return sanitizeHtml(value, options);
   }
@@ -596,15 +679,21 @@ function sanitizeValue(
  * keys.
  * @param value - the parsed JSON value
  * @param options - the sanitize-html options, and the paths sanitized another way
+ * @param time - the time left to parse the Markdown texts, when other values share it
  * @returns the sanitized value
  * @throws SanitizerUnavailable when a text is Markdown and micromark is not installed
  * @throws InputTooDeep when the value nests more arrays and objects than `parameters.maxInputDepth`
+ * @throws MarkdownTooComplex when the Markdown texts take more than `parameters.maxMarkdownTime` to parse
  */
-export async function sanitizeInputWith<T = any>(value: T, options: SanitizeInputOptions): Promise<T> {
+export async function sanitizeInputWith<T = any>(
+  value: T,
+  options: SanitizeInputOptions,
+  time: MarkdownTime = new MarkdownTime()
+): Promise<T> {
   const patterns = compileModes(options.modes);
   sanitizeHtml ??= (await import("sanitize-html")).default;
-  const state: SanitizeState = { markdownNeeded: false };
-  const maxDepth = getMaxInputDepth();
+  const state: SanitizeState = { markdownNeeded: false, time };
+  const maxDepth = getInputLimit("maxInputDepth", DEFAULT_MAX_INPUT_DEPTH);
   const result = sanitizeValue(value, options, patterns, maxDepth, state);
   if (!state.markdownNeeded) {
     return result as T;
@@ -645,11 +734,13 @@ export function getSanitizeMode(modes: SanitizeModes, path: string[]): string | 
  * For a value that is compared with stored texts rather than stored itself: the literal of a query.
  * @param value - the text
  * @param mode - its mode, undefined for the default
+ * @param time - the time left to parse Markdown, when other texts share it
  * @returns the sanitized text
  * @throws SanitizerUnavailable when the mode is `markdown` and micromark is not installed
+ * @throws MarkdownTooComplex when the mode is `markdown` and no time is left to parse the text
  */
-export async function sanitizeString(value: string, mode?: string): Promise<string> {
-  return (await sanitizeInput({ value }, mode ? { modes: { value: mode } } : {})).value;
+export async function sanitizeString(value: string, mode?: string, time?: MarkdownTime): Promise<string> {
+  return (await sanitizeInput({ value }, mode ? { modes: { value: mode } } : {}, time)).value;
 }
 
 /**
@@ -674,11 +765,17 @@ export function getModelSanitizeModes(model: any): SanitizeModes {
  * keys.
  * @param value - the parsed JSON value
  * @param options - sanitize-html options replacing the defaults, and the paths sanitized another way
+ * @param time - the time left to parse the Markdown texts, when other values share it
  * @returns the sanitized value
  * @throws InputTooDeep when the value nests more arrays and objects than `parameters.maxInputDepth`
+ * @throws MarkdownTooComplex when the Markdown texts take more than `parameters.maxMarkdownTime` to parse
  */
-export async function sanitizeInput<T = any>(value: T, options: SanitizeInputOptions = {}): Promise<T> {
-  return sanitizeInputWith(value, { ...DEFAULT_SANITIZE_OPTIONS, ...options });
+export async function sanitizeInput<T = any>(
+  value: T,
+  options: SanitizeInputOptions = {},
+  time?: MarkdownTime
+): Promise<T> {
+  return sanitizeInputWith(value, { ...DEFAULT_SANITIZE_OPTIONS, ...options }, time);
 }
 
 /**

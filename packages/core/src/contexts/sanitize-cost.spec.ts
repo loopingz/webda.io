@@ -6,6 +6,9 @@ import {
   DEFAULT_SANITIZE_OPTIONS,
   getSanitizeMode,
   InputTooDeep,
+  DEFAULT_MAX_MARKDOWN_TIME,
+  MarkdownTime,
+  MarkdownTooComplex,
   isUnsafeKey,
   sanitizeInput,
   type SanitizeInputOptions,
@@ -39,14 +42,24 @@ function measure(value: any): { levels: number; leaf: any } {
 }
 
 /**
+ * Run with application parameters
+ * @param parameters - the parameters
+ * @param callback - what to run
+ * @returns what the callback returns
+ */
+function withParameters<T>(parameters: any, callback: () => Promise<T>): Promise<T> {
+  const application = { getConfiguration: () => ({ parameters }) };
+  return runWithInstanceStorage({ application } as any, callback);
+}
+
+/**
  * Run with a `maxInputDepth` parameter
  * @param maxInputDepth - the value of the parameter
  * @param callback - what to run
  * @returns what the callback returns
  */
 function withMaxInputDepth<T>(maxInputDepth: any, callback: () => Promise<T>): Promise<T> {
-  const application = { getConfiguration: () => ({ parameters: { maxInputDepth } }) };
-  return runWithInstanceStorage({ application } as any, callback);
+  return withParameters({ maxInputDepth }, callback);
 }
 
 /**
@@ -260,6 +273,55 @@ class SanitizeCostTest {
     const double = await slicedCharacters(() => sanitizeMarkdown(paragraph.repeat(400)));
     assert.ok(double <= single * 2 + 100, `${single} then ${double}`);
     assert.strictEqual(await sanitizeMarkdown("a <b> c [d](javascript:e) f"), "a &lt;b> c [d](#) f");
+  }
+
+  /** A Markdown text that takes too long to parse is refused, the parser being stopped */
+  @test
+  async markdownTimeIsLimited() {
+    const refused = (err: any) =>
+      err instanceof MarkdownTooComplex && err.getResponseCode() === 400 && /more than 50 ms/.test(err.message);
+    await withParameters({ maxMarkdownTime: 50 }, async () => {
+      // Minutes without the limit
+      await assert.rejects(() => sanitizeMarkdown("* http://a**".repeat(20000)), refused);
+      await assert.rejects(() => sanitizeInput({ a: ">".repeat(200000) }, { modes: { a: "markdown" } }), refused);
+      // The next text is parsed as usual
+      assert.strictEqual(await sanitizeMarkdown("a <b> c"), "a &lt;b> c");
+    });
+  }
+
+  /** The texts sanitized together share the time */
+  @test
+  async markdownTimeIsShared() {
+    const texts = Array(5000).fill("> ".repeat(2000));
+    await withParameters({ maxMarkdownTime: 50 }, async () => {
+      await assert.rejects(() => sanitizeInput({ texts }, { modes: { "texts.*": "markdown" } }), MarkdownTooComplex);
+      const time = new MarkdownTime();
+      await assert.rejects(async () => {
+        for (const text of texts) await sanitizeString(text, "markdown", time);
+      }, MarkdownTooComplex);
+      // Nothing is parsed once the time is spent
+      await assert.rejects(() => sanitizeString("a", "markdown", time), MarkdownTooComplex);
+      assert.strictEqual(await sanitizeString("a", undefined, time), "a");
+    });
+  }
+
+  /** The default limit applies without a valid parameter, and an error of the parser is not hidden */
+  @test
+  async markdownTimeDefaults() {
+    assert.strictEqual(new MarkdownTime().max, DEFAULT_MAX_MARKDOWN_TIME);
+    for (const maxMarkdownTime of [0, -1, "10"]) {
+      await withParameters({ maxMarkdownTime }, async () =>
+        assert.strictEqual(new MarkdownTime().max, DEFAULT_MAX_MARKDOWN_TIME)
+      );
+    }
+    const failure = new Error("parser");
+    assert.throws(
+      () =>
+        new MarkdownTime().run(() => {
+          throw failure;
+        }),
+      failure
+    );
   }
 
   /** An input nesting more than the limit is refused, whatever its depth, and never overflows the stack */

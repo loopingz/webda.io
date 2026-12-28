@@ -167,6 +167,13 @@ export type UnpackedConfiguration = {
      */
     maxInputDepth?: number;
     /**
+     * Milliseconds the Markdown texts (`@sanitize markdown`) of a client input can take to parse, all together:
+     * beyond it, the request is refused with a 400
+     *
+     * @default 1000
+     */
+    maxMarkdownTime?: number;
+    /**
      * Dry run configuration for operations
      */
     dryRun?: {

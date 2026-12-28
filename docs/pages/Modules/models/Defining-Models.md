@@ -208,6 +208,7 @@ Sanitizing a text twice gives the same text, so a stored text can be sent back i
 
 Limits to know:
 
+- the Markdown texts of an input can take 1 second to parse, all together, or the request is a `400`: see [Input limits](../../Concepts/Operations.md#input-limits);
 - it follows CommonMark as micromark parses it. A renderer with other rules (a different flavor, syntax extensions that give other constructs a meaning) can read the same source differently;
 - it is defense in depth: the renderer must still not enable raw HTML, or must sanitize its output;
 - it is not for MDX, where the source is code.

@@ -297,7 +297,12 @@ later, half-way through. Change the limit with `parameters.maxInputDepth`:
 }
 ```
 
-The messages of a streamed input are not sanitized, so the limit does not apply to them, nor to a value read with the
+The Markdown texts of an input (`@sanitize markdown`) can take 1,000 ms to parse, all together: beyond it, the parser is
+stopped and the request is refused with a `400` (`Markdown takes more than 1000 ms to parse`). The time does not only depend
+on the size: a deeply nested text takes much longer than an ordinary one. Change the limit with
+`parameters.maxMarkdownTime`, in milliseconds: the process answers nothing else while it parses.
+
+The messages of a streamed input are not sanitized, so these limits do not apply to them, nor to a value read with the
 `raw` option of `getInput()`.
 
 An input that does not match its schema is a `400` whose `details.errors` lists the first 100 validation errors; the

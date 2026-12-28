@@ -9,7 +9,7 @@ import * as WebdaError from "../errors/errors.js";
 import { excerpt } from "../errors/excerpt.js";
 import { useApplication, useModel } from "../application/hooks.js";
 import { useDynamicService, useModelMetadata } from "../core/hooks.js";
-import { getModelSanitizeModes, getSanitizeMode, sanitizeString } from "../contexts/sanitize.js";
+import { getModelSanitizeModes, getSanitizeMode, MarkdownTime, sanitizeString } from "../contexts/sanitize.js";
 import { isInstanceRestricted, isModelRestricted } from "./restrict.js";
 import type { CryptoService } from "../services/cryptoservice.service.js";
 
@@ -819,8 +819,10 @@ function checkClientQuery(model: any, query: string): QueryValidator {
  * @param query - the parsed client query, modified in place
  * @returns true when a literal was changed
  * @throws SanitizerUnavailable when a literal is compared with a `markdown` attribute and micromark is not installed
+ * @throws MarkdownTooComplex when the Markdown literals take more than `parameters.maxMarkdownTime` to parse
  */
 export async function sanitizeQueryLiterals(model: any, query: QueryValidator): Promise<boolean> {
+  const time = new MarkdownTime();
   const modes = getModelSanitizeModes(model);
   let changed = false;
   /**
@@ -833,7 +835,7 @@ export async function sanitizeQueryLiterals(model: any, query: QueryValidator): 
     if (typeof value !== "string") {
       return value;
     }
-    const sanitized = await sanitizeString(value, getSanitizeMode(modes, path));
+    const sanitized = await sanitizeString(value, getSanitizeMode(modes, path), time);
     changed ||= sanitized !== value;
     return sanitized;
   };

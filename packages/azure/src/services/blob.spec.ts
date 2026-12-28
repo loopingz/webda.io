@@ -57,6 +57,9 @@ vi.mock("@azure/storage-blob", () => {
         etag: value.etag
       };
     },
+    async setMetadata(metadata) {
+      Object.assign(sdk.blobs.get(key)!, { metadata, etag: String(++sdk.version) });
+    },
     async delete(options) {
       if (options?.conditions?.ifMatch && options.conditions.ifMatch !== sdk.blobs.get(key)?.etag)
         throw { statusCode: 412 };

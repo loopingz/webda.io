@@ -332,8 +332,9 @@ The scheme a request is seen with (`getHttpContext().getProtocol()`, the absolut
 cookies) is the one of its connection: `https` on a TLS port and `http` on any other, unless one of the
 `trustedProxies` sends `X-Forwarded-Proto`. It used to be `https` on every HTTP/2 port, a cleartext `h2c` one included,
 and `http` on a TLS port with `http2: false`. An `h2c` port behind a proxy that terminates TLS needs the proxy in
-`trustedProxies` and its `X-Forwarded-Proto` header. Only the first value of `X-Forwarded-Host` and
-`X-Forwarded-Proto` is read, and a scheme that is neither `http` nor `https` is ignored.
+`trustedProxies` and its `X-Forwarded-Proto` header. Only the first value of the `X-Forwarded-*` headers is read, and
+`ws` and `wss` count as `http` and `https`. A malformed `Host`, or a malformed value forwarded by a trusted proxy, is
+refused with a 400.
 
 ## gRPC deadlines and forwarded metadata
 

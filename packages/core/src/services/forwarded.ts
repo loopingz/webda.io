@@ -56,13 +56,56 @@ function firstValue(value: string | string[] | undefined): string | undefined {
 /**
  * The name of a host without its port
  * @param host - a host, with or without port, an IPv6 address in brackets
- * @returns the name
+ * @returns the name, empty when there is only a port
  */
 function hostName(host: string): string {
-  if (host.startsWith("[")) {
-    return host.slice(0, host.indexOf("]") + 1) || host;
+  return /^(\[[^\]]*\]|[^:]*)/.exec(host)![0];
+}
+
+/**
+ * A host name or an IP literal, with an optional port: nothing that would change the meaning of a URL built with it
+ */
+const HOST = /^(\[[0-9a-f:.]+\]|[a-z0-9._-]+)(?::(\d{1,5}))?$/i;
+
+/** Scheme for each value of `X-Forwarded-Proto`: some proxies send the WebSocket one on an upgrade */
+const FORWARDED_SCHEMES = new Map<string, "http" | "https">([
+  ["http", "http"],
+  ["https", "https"],
+  ["ws", "http"],
+  ["wss", "https"]
+]);
+
+/**
+ * Read a host with an optional port
+ * @param value - the value of a `Host` or `X-Forwarded-Host` header
+ * @returns the host and its port, undefined when no URL can be built with them
+ */
+function parseHost(value: string): { hostname: string; port?: number } | undefined {
+  const match = HOST.exec(value);
+  if (!match || !URL.canParse(`http://${value}`)) {
+    return undefined;
   }
-  return host.includes(":") ? host.slice(0, host.indexOf(":")) : host;
+  return { hostname: match[1], port: match[2] === undefined ? undefined : Number(match[2]) };
+}
+
+/**
+ * Read the scheme a proxy forwards
+ * @param value - the `X-Forwarded-Proto` header
+ * @returns the scheme, undefined when it is absent or unknown
+ */
+export function forwardedScheme(value: string | string[] | undefined): "http" | "https" | undefined {
+  return FORWARDED_SCHEMES.get(firstValue(value)?.toLowerCase() ?? "");
+}
+
+/**
+ * Refuse a request whose origin cannot be used
+ * @param reason - what is wrong with it
+ * @param connection - the connection it came from
+ * @throws WebdaError.BadRequest always
+ */
+function refuseOrigin(reason: string, connection: RequestConnection): never {
+  useLog("WARN", `${reason}: ${connection.peer}`);
+  throw new WebdaError.BadRequest(reason);
 }
 
 /**
@@ -103,7 +146,8 @@ export function resolveClientAddress(
  * @param headers - the headers of the request
  * @param isProxyTrusted - tells whether an address is a trusted proxy
  * @returns the origin of the request
- * @throws WebdaError.BadRequest when a forwarded header comes from a peer that is not a trusted proxy
+ * @throws WebdaError.BadRequest when a forwarded header comes from a peer that is not a trusted proxy, or when the
+ * host, or what a trusted proxy forwards, is malformed
  */
 export function resolveRequestOrigin(
   connection: RequestConnection,
@@ -111,19 +155,36 @@ export function resolveRequestOrigin(
   isProxyTrusted: ProxyTrust
 ): RequestOrigin {
   if (FORWARDED_HEADERS.some(name => headers[name]) && !isProxyTrusted(connection.peer)) {
-    useLog("WARN", `X-Forwarded-* headers set from an unknown source: ${connection.peer}`);
-    throw new WebdaError.BadRequest("X-Forwarded-* headers set from an unknown source");
+    refuseOrigin("X-Forwarded-* headers set from an unknown source", connection);
   }
-  const forwardedProto = firstValue(headers["x-forwarded-proto"])?.toLowerCase();
-  const scheme = forwardedProto === "http" || forwardedProto === "https" ? forwardedProto : connection.scheme;
+  // A Host header with nothing but a port names no host
+  const host = parseHost(connection.host && hostName(connection.host) ? connection.host : "localhost");
+  if (!host) {
+    refuseOrigin("Malformed Host header", connection);
+  }
+  const hostHeader = firstValue(headers["x-forwarded-host"]);
+  const portHeader = firstValue(headers["x-forwarded-port"]);
+  const proxyHost = hostHeader === undefined ? undefined : parseHost(hostHeader);
+  const proxyScheme = forwardedScheme(headers["x-forwarded-proto"]);
+  // What a trusted proxy forwards ends up in the URLs the application builds
+  if (
+    (hostHeader !== undefined && !proxyHost) ||
+    (firstValue(headers["x-forwarded-proto"]) !== undefined && !proxyScheme) ||
+    (portHeader !== undefined && !(/^\d{1,5}$/.test(portHeader) && Number(portHeader) <= 65535))
+  ) {
+    refuseOrigin("Malformed X-Forwarded-* headers", connection);
+  }
+  const scheme = proxyScheme ?? connection.scheme;
   let port = connection.port;
-  if (headers["x-forwarded-port"] !== undefined) {
-    port = parseInt(firstValue(headers["x-forwarded-port"]) ?? "");
-  } else if (headers["x-forwarded-proto"] !== undefined) {
+  if (portHeader !== undefined) {
+    port = Number(portHeader);
+  } else if (proxyHost?.port !== undefined) {
+    port = proxyHost.port;
+  } else if (proxyScheme !== undefined) {
     port = scheme === "http" ? 80 : 443;
   }
   return {
-    host: firstValue(headers["x-forwarded-host"]) ?? hostName(connection.host || "localhost"),
+    host: (proxyHost ?? host).hostname,
     scheme,
     port,
     clientIp: resolveClientAddress(connection.peer, headers["x-forwarded-for"], isProxyTrusted)

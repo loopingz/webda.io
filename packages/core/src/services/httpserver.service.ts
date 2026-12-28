@@ -14,7 +14,7 @@ import type { Http2Server, Http2ServerResponse, ServerHttp2Stream } from "node:h
 import { getBodyTimeout, HttpContext } from "../contexts/httpcontext.js";
 import { Socket } from "node:net";
 import { createSubnetChecker } from "./subnetchecker.js";
-import { createHttpContext, requestConnection, resolveClientAddress } from "./forwarded.js";
+import { createHttpContext, forwardedScheme, requestConnection, resolveClientAddress } from "./forwarded.js";
 import { traceRequest, useRequestTracer } from "./requesttracer.js";
 import { useLog } from "@webda/workout";
 import { CancelablePromise, FileSize, State } from "@webda/utils";
@@ -439,14 +439,8 @@ export class HttpServer<
       }
       const headers = Object.fromEntries(Object.entries(req.headers).filter(([k]) => !k.startsWith(":")));
       const defaultScheme = requestConnection(req).scheme;
-      const forwarded = headers["x-forwarded-proto"];
-      const proto = (
-        typeof forwarded === "string" ? forwarded.split(",")[0].trim().toLowerCase() : undefined
-      ) as string;
-      const scheme: "http" | "https" =
-        (proto === "http" || proto === "https") && this.isProxyTrusted(req.socket?.remoteAddress)
-          ? proto
-          : defaultScheme;
+      const proto = forwardedScheme(headers["x-forwarded-proto"]);
+      const scheme = proto && this.isProxyTrusted(req.socket?.remoteAddress) ? proto : defaultScheme;
       let clientIp: string | undefined;
       try {
         clientIp = this.resolveClientIp(req);

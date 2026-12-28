@@ -83,12 +83,18 @@ send a heartbeat more often than that, as most proxies already require. It does 
 upgraded to a WebSocket. Set `keepAliveTimeout` above the idle timeout of the load balancer in front of the server.
 
 An HTTP/1 client can send requests without waiting for their answers (pipelining): they run one after the other. The
-server stops reading the connection while more than about 100 of them wait. The body of a request that is already
-answered can go on for 10 seconds: the connection is then closed, or the stream with HTTP/2.
+server stops reading the connection while more than about 100 of them wait. Until it reads again it does not notice
+that the client left, and `headersTimeout` still runs: a client that pipelines more requests than that behind a long
+one can get a 408.
+
+The body of a request that is already answered can go on for 10 seconds when nobody reads it: the connection is then
+closed, or the stream with HTTP/2. When the application still reads it, the client must send at least 64 KiB every 10
+seconds, not counting the time it waits for the application. Below that the body ends with an `ECONNRESET` error.
 
 `maxConnections` has no default: the number of connections an instance can hold depends on its memory and its file
 descriptor limit, and a value set too low refuses legitimate clients. Set it, or let the load balancer limit the
-connections it opens.
+connections it opens. At worst, a connection full of pipelined requests holds about 7 MB: with 1 GB to spare, 150
+connections are safe whatever the clients send. An ordinary connection takes much less.
 
 A response that the client stops reading (a download it aborts) releases its source, a file or a connection to a
 storage service, at once. A response that fails once its headers are sent is cut (the connection is closed, or the

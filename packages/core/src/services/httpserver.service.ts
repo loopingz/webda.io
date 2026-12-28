@@ -48,9 +48,14 @@ const TLS_GATE_TIMEOUT = 30000;
 const CLOSE_DELAY = 1000;
 
 /**
- * How long the body of an answered request can go on, in milliseconds
+ * How long the body of an answered request can go on when nobody reads it, in milliseconds
  */
 const ANSWERED_BODY_DELAY = 10000;
+
+/**
+ * Bytes a client must send in each `ANSWERED_BODY_DELAY` while the application reads the body of an answered request
+ */
+const MIN_ANSWERED_BODY = 64 * 1024;
 
 /**
  * Pipelined requests that wait on a connection before the server stops reading it
@@ -405,7 +410,8 @@ export class HttpServer<
    */
   private waiting = new WeakMap<Socket, Set<() => void>>();
   /**
-   * How long the body of an answered request can go on, in milliseconds
+   * How long the body of an answered request can go on when nobody reads it, and how often its rate is checked when the
+   * application does, in milliseconds
    */
   protected answeredBodyDelay = ANSWERED_BODY_DELAY;
   /**
@@ -1329,8 +1335,10 @@ export class HttpServer<
   }
 
   /**
-   * Stop reading the body of an answered request: past `requestLimit` when nobody read it, and after a short delay in
-   * all cases, for a client that sends it slowly not to hold its connection
+   * Limit the body of an answered request, for a client that sends it slowly not to hold its connection
+   *
+   * When nobody reads it, it stops past `requestLimit` or after a short delay. When the application does, see
+   * {@link limitSlowBody}.
    *
    * With HTTP/1 Node.js reads it to its end, to reach the next request of the connection: the connection is closed. With
    * HTTP/2 only the stream is.
@@ -1342,11 +1350,11 @@ export class HttpServer<
     // Before the listener of Node.js. An HTTP/2 response only finishes once its stream is closed
     (stream ?? res).prependOnceListener?.("finish", () => {
       if (req.complete || this.abandoned.has(req)) return;
-      const isRead = req.readableFlowing !== null;
-      const timer = setTimeout(() => {
-        // Received since, even if the application did not read it all: the connection can serve the next request
-        if (stream || !req.complete) close();
-      }, this.answeredBodyDelay).unref();
+      if (req.readableFlowing !== null) {
+        this.limitSlowBody(req, stream);
+        return;
+      }
+      const timer = setTimeout(() => close(), this.answeredBodyDelay).unref();
       const ended = () => clearTimeout(timer);
       req.once("end", ended).once("close", ended);
       const limit = this.parameters.requestLimit!;
@@ -1364,7 +1372,6 @@ export class HttpServer<
         total += chunk.length;
         if (total > limit) close();
       };
-      if (isRead) return;
       // Keeps Node.js from reading it
       req.read(0);
       if (Number(req.headers["content-length"]) > limit) {
@@ -1373,6 +1380,44 @@ export class HttpServer<
         req.on("data", count);
       }
     });
+  }
+
+  /**
+   * Stop a client that sends too slowly the body of an answered request that the application reads
+   *
+   * The time that the application takes is not held against the client.
+   * @param req - the incoming message
+   * @param stream - its stream with HTTP/2
+   */
+  private limitSlowBody(req: IncomingMessage, stream?: ServerHttp2Stream): void {
+    let received = 0;
+    let waited = false;
+    const measure = (chunk: Buffer) => {
+      received += chunk.length;
+      // The buffer was full until this chunk was read
+      waited ||= req.readableLength + chunk.length >= req.readableHighWaterMark;
+    };
+    const watch = setInterval(() => {
+      // `complete` tells with HTTP/2 that all was read. The stream, already answered, closes once all is received
+      if (stream ? stream.closed : req.complete) {
+        // The rest only depends on the application
+        stop();
+      } else if (waited || received >= MIN_ANSWERED_BODY || req.readableLength >= req.readableHighWaterMark) {
+        received = 0;
+        waited = false;
+      } else {
+        stop();
+        // Without it the application would wait: an answered request does not always report the end of its connection
+        const err = Object.assign(new Error("Request aborted"), { code: "ECONNRESET" });
+        req.destroy(req.listenerCount("error") > 0 ? err : undefined);
+        if (stream) this.closeStream(stream);
+      }
+    }, this.answeredBodyDelay).unref();
+    const stop = () => {
+      clearInterval(watch);
+      req.off("data", measure);
+    };
+    req.on("data", measure).once("end", stop).once("close", stop);
   }
 
   /**

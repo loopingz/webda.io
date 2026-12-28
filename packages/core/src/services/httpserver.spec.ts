@@ -5,7 +5,7 @@ import * as https from "node:https";
 import * as nodeFs from "node:fs";
 import * as nodeOs from "node:os";
 import * as nodePath from "node:path";
-import { PassThrough, Readable } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import { WebdaApplicationTest } from "../test/index.js";
 import { HttpServer, HttpServerParameters } from "./httpserver.service.js";
 import { InsufficientScope } from "./scopeauthorizer.js";
@@ -2603,6 +2603,205 @@ class HttpServerTest extends WebdaApplicationTest {
     } finally {
       client.destroy();
     }
+  }
+
+  /**
+   * Start uploads that are answered at once, then read by the application, over HTTP/1 and HTTP/2 with a controlled clock
+   * @param read - how the application reads the request
+   * @param run - the scenario
+   */
+  protected async answeredUploads(
+    read: (req: http.IncomingMessage) => void,
+    run: (upload: {
+      protocol: string;
+      client: Writable;
+      request: () => http.IncomingMessage;
+      isClosed: () => boolean;
+      until: (condition: () => boolean) => Promise<void>;
+      elapse: (ms: number) => Promise<void>;
+    }) => Promise<void>
+  ): Promise<void> {
+    const until = async (condition: () => boolean) => {
+      while (!condition()) await new Promise(resolve => setImmediate(resolve));
+    };
+    // The timers only: the sockets need the event loop
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval"] });
+    try {
+      for (const protocol of ["HTTP/1", "HTTP/2"]) {
+        this.replaceServer({ h2c: protocol === "HTTP/2" });
+        let request!: http.IncomingMessage;
+        let answered = false;
+        this.server.registerRequestInterceptor((req, res) => {
+          request = req;
+          ((res as any).stream ?? res).once("finish", () => (answered = true));
+          read(req);
+          res.writeHead(202);
+          res.end();
+          return true;
+        });
+        await this.server.start("127.0.0.1", 0);
+        const { port } = this.server.address() as net.AddressInfo;
+        // Without `Connection: close`, which ends the connection with the answer
+        const agent = new http.Agent({ keepAlive: true });
+        const session = protocol === "HTTP/2" ? http2.connect(`http://127.0.0.1:${port}`) : undefined;
+        const client: Writable & { flushHeaders?: () => void } =
+          session?.request({ ":method": "POST", ":path": "/" }) ??
+          http.request({ host: "127.0.0.1", port, method: "POST", agent });
+        let closed = false;
+        client.on("error", () => {});
+        client.on("close", () => (closed = true));
+        (client as any).resume?.();
+        client.flushHeaders?.();
+        try {
+          await until(() => answered);
+          await run({
+            protocol,
+            client,
+            request: () => request,
+            isClosed: () => closed,
+            until,
+            elapse: async ms => {
+              await vi.advanceTimersByTimeAsync(ms);
+              for (let i = 0; i < 20; i++) await new Promise(resolve => setImmediate(resolve));
+            }
+          });
+        } finally {
+          client.destroy();
+          agent.destroy();
+          session?.destroy();
+          request?.destroy();
+          const stopped = this.server.stop();
+          let done = false;
+          stopped.finally(() => (done = true));
+          while (!done) await vi.advanceTimersByTimeAsync(100);
+        }
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  @test
+  async anUploadReadAfterItsAnswerIsComplete() {
+    let bytes = 0;
+    let outcome = "";
+    await this.answeredUploads(
+      async req => {
+        bytes = 0;
+        outcome = "";
+        try {
+          for await (const chunk of req) bytes += chunk.length;
+          outcome = "end";
+        } catch (err: any) {
+          outcome = err.code;
+        }
+      },
+      async ({ protocol, client, until, elapse }) => {
+        for (let i = 1; i <= 4; i++) {
+          client.write(Buffer.alloc(65536));
+          await until(() => bytes === i * 65536);
+          await elapse(10000);
+          assert.strictEqual(outcome, "", protocol);
+        }
+        client.end();
+        await until(() => outcome !== "");
+        assert.deepStrictEqual([outcome, bytes], ["end", 4 * 65536], protocol);
+      }
+    );
+  }
+
+  @test
+  async anUploadTooSlowAfterItsAnswerIsAnErrorForTheApplication() {
+    let bytes = 0;
+    let outcome = "";
+    await this.answeredUploads(
+      async req => {
+        bytes = 0;
+        outcome = "";
+        try {
+          for await (const chunk of req) bytes += chunk.length;
+          outcome = "end";
+        } catch (err: any) {
+          outcome = err.code;
+        }
+      },
+      async ({ protocol, client, isClosed, until, elapse }) => {
+        client.write(Buffer.alloc(65536));
+        await until(() => bytes === 65536);
+        await elapse(10000);
+        assert.strictEqual(outcome, "", protocol);
+        // The first window does not count for the next one
+        client.write(Buffer.alloc(1000));
+        await until(() => bytes === 66536);
+        await elapse(9000);
+        assert.strictEqual(outcome, "", protocol);
+        await elapse(1000);
+        await until(() => outcome !== "" && isClosed());
+        assert.strictEqual(outcome, "ECONNRESET", protocol);
+      }
+    );
+  }
+
+  @test
+  async anUploadTooSlowIsCutWithoutAnErrorListener() {
+    let bytes = 0;
+    await this.answeredUploads(
+      req => {
+        bytes = 0;
+        req.on("data", chunk => (bytes += chunk.length));
+      },
+      async ({ client, isClosed, until, elapse }) => {
+        client.write("a");
+        await until(() => bytes === 1);
+        await elapse(10000);
+        await until(isClosed);
+      }
+    );
+  }
+
+  @test
+  async anUploadWaitsForAnApplicationSlowerThanItsClient() {
+    let bytes = 0;
+    let ended = false;
+    await this.answeredUploads(
+      req => {
+        bytes = 0;
+        ended = false;
+        req.on("data", chunk => {
+          bytes += chunk.length;
+          req.pause();
+        });
+        req.on("end", () => (ended = true));
+      },
+      async ({ protocol, client, request, isClosed, until, elapse }) => {
+        const size = 1024 * 1024;
+        client.write(Buffer.alloc(size));
+        for (let i = 0; i < 3; i++) {
+          await until(() => request().readableLength >= request().readableHighWaterMark);
+          // One chunk just before the end of the period: the client did not have the time to send more
+          await elapse(9999);
+          const before = bytes;
+          request().resume();
+          await until(() => bytes > before);
+          await elapse(1);
+          assert.ok(!request().destroyed && !isClosed(), protocol);
+        }
+        request().removeAllListeners("data");
+        request().on("data", chunk => (bytes += chunk.length));
+        request().resume();
+        await until(() => bytes === size);
+        // All sent: what the application has not read does not depend on the client
+        request().pause();
+        client.end("last");
+        // An HTTP/2 stream keeps it for the paused request
+        await until(() => request().readableLength + ((request() as any).stream?.readableLength ?? 0) === 4);
+        await elapse(60000);
+        assert.ok(!request().destroyed, protocol);
+        request().resume();
+        await until(() => ended);
+        assert.strictEqual(bytes, size + 4, protocol);
+      }
+    );
   }
 
   @test

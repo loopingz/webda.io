@@ -336,7 +336,8 @@ applied and merged with these defaults: an empty value removes a header.
 A connection without a byte received or sent for 5 minutes is closed (`connectionTimeout`): send a heartbeat on the
 streams that stay silent longer, or raise the value. An HTTP/2 client can keep 100 requests open on one connection
 (`maxConcurrentStreams`), and an HTTP/1 connection is closed after 10000 requests (`maxRequestsPerSocket`). The body of
-a request that is already answered can go on for 10 seconds, even if the application still reads it.
+a request that is already answered can go on for 10 seconds, or as long as the application reads it and the client sends
+at least 64 KiB every 10 seconds.
 
 A path parameter with a malformed percent-encoding and a malformed `Host` header answer 400. A promise rejected
 without a handler is logged and no longer stops the server; an exception that nothing caught still does, unless it is

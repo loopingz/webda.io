@@ -224,6 +224,15 @@
             },
             "type": "array"
           },
+          "banStorage": {
+            "default": "memory",
+            "description": "Where the bans are kept: in the memory of each process, or in the store of the `Webda/Fail2BanEntry` model,\nshared by the instances and the commands. The counters stay in memory",
+            "enum": [
+              "memory",
+              "store"
+            ],
+            "type": "string"
+          },
           "captchaService": {
             "description": "Optional name of the {@link CaptchaService} bean to use (auto-injected by default)",
             "type": "string"
@@ -259,8 +268,13 @@
           },
           "maxCaptchaFailures": {
             "default": 5,
-            "description": "Number of refused CAPTCHA tokens after which a `captcha` ban is no longer liftable until it expires",
+            "description": "Number of refused CAPTCHA tokens after which a `captcha` ban is no longer liftable until it expires. Tokens being\nchecked count too",
             "type": "number"
+          },
+          "operatorPermission": {
+            "description": "WebdaQL query on the session of the callers allowed to list and lift the bans of the running server with the\n`ListBans` and `Unban` operations. Unset, these operations do not exist",
+            "example": "roles CONTAINS 'admin'",
+            "type": "string"
           },
           "requireCaptchaOperations": {
             "description": "Regular expressions of operation IDs that always require a valid CAPTCHA token",
@@ -334,10 +348,224 @@
           }
         }
       },
-      "operations": {}
+      "operations": {
+        "unban": {
+          "permission": "FALSE"
+        },
+        "listBans": {
+          "permission": "FALSE"
+        }
+      }
     }
   },
-  "models": {},
+  "models": {
+    "Webda/Fail2BanEntry": {
+      "Plural": "Fail2BanEntries",
+      "Import": "lib/fail2ban/fail2banentry.model:Fail2BanEntry",
+      "Relations": {},
+      "Ancestors": [],
+      "Subclasses": [],
+      "Reflection": {
+        "uuid": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "reason": {
+          "type": "string"
+        },
+        "action": {
+          "type": "Fail2BanAction"
+        },
+        "bannedAt": {
+          "type": "number"
+        },
+        "expiresAt": {
+          "type": "number"
+        },
+        "strikes": {
+          "type": "number"
+        }
+      },
+      "Schemas": {
+        "Output": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "WebdaModel": true,
+          "additionalProperties": false,
+          "description": "Ban kept in a store, when `banStorage` is `store`. Internal: operators use the\noperations of the service, see `operatorPermission`",
+          "properties": {
+            "action": {
+              "description": "Action required",
+              "enum": [
+                "ban",
+                "captcha"
+              ],
+              "type": "string"
+            },
+            "bannedAt": {
+              "description": "Creation time (ms)",
+              "type": "number"
+            },
+            "expiresAt": {
+              "description": "Expiration time (ms), `0` for a permanent ban",
+              "type": "number"
+            },
+            "key": {
+              "description": "Penalized key (e.g. `\"ip:203.0.113.5\"`, `\"user:alice\"`)",
+              "type": "string"
+            },
+            "reason": {
+              "description": "Rule ID or custom reason that triggered the ban",
+              "type": "string"
+            },
+            "strikes": {
+              "description": "Total strikes recorded when banned",
+              "type": "number"
+            },
+            "uuid": {
+              "description": "Digest of `key`: a key holds characters that some stores do not take in an identifier",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "bannedAt",
+            "expiresAt",
+            "key",
+            "reason",
+            "strikes",
+            "uuid"
+          ],
+          "type": "object",
+          "$webda": "toDTO$auto"
+        },
+        "Input": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "WebdaModel": true,
+          "additionalProperties": false,
+          "description": "Ban kept in a store, when `banStorage` is `store`. Internal: operators use the\noperations of the service, see `operatorPermission`",
+          "properties": {
+            "action": {
+              "description": "Action required",
+              "enum": [
+                "ban",
+                "captcha"
+              ],
+              "type": "string"
+            },
+            "bannedAt": {
+              "description": "Creation time (ms)",
+              "type": "number"
+            },
+            "expiresAt": {
+              "description": "Expiration time (ms), `0` for a permanent ban",
+              "type": "number"
+            },
+            "key": {
+              "description": "Penalized key (e.g. `\"ip:203.0.113.5\"`, `\"user:alice\"`)",
+              "type": "string"
+            },
+            "reason": {
+              "description": "Rule ID or custom reason that triggered the ban",
+              "type": "string"
+            },
+            "strikes": {
+              "description": "Total strikes recorded when banned",
+              "type": "number"
+            },
+            "uuid": {
+              "description": "Digest of `key`: a key holds characters that some stores do not take in an identifier",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "bannedAt",
+            "expiresAt",
+            "key",
+            "reason",
+            "strikes",
+            "uuid"
+          ],
+          "type": "object",
+          "$webda": "fromDto$auto"
+        },
+        "Stored": {
+          "$schema": "http://json-schema.org/draft-07/schema#",
+          "WebdaModel": true,
+          "additionalProperties": false,
+          "description": "Ban kept in a store, when `banStorage` is `store`. Internal: operators use the\noperations of the service, see `operatorPermission`",
+          "properties": {
+            "action": {
+              "description": "Action required",
+              "enum": [
+                "ban",
+                "captcha"
+              ],
+              "type": "string"
+            },
+            "bannedAt": {
+              "description": "Creation time (ms)",
+              "type": "number"
+            },
+            "expiresAt": {
+              "description": "Expiration time (ms), `0` for a permanent ban",
+              "type": "number"
+            },
+            "key": {
+              "description": "Penalized key (e.g. `\"ip:203.0.113.5\"`, `\"user:alice\"`)",
+              "type": "string"
+            },
+            "reason": {
+              "description": "Rule ID or custom reason that triggered the ban",
+              "type": "string"
+            },
+            "strikes": {
+              "description": "Total strikes recorded when banned",
+              "type": "number"
+            },
+            "uuid": {
+              "description": "Digest of `key`: a key holds characters that some stores do not take in an identifier",
+              "type": "string"
+            }
+          },
+          "required": [
+            "action",
+            "bannedAt",
+            "expiresAt",
+            "key",
+            "reason",
+            "strikes",
+            "uuid"
+          ],
+          "type": "object",
+          "$webda": "toJSON$return"
+        }
+      },
+      "Actions": {},
+      "Events": [
+        "Create",
+        "PartialUpdate",
+        "Delete",
+        "Update",
+        "Patch",
+        "Query",
+        "Aggregate",
+        "Created",
+        "PartialUpdated",
+        "Deleted",
+        "Patched",
+        "Updated",
+        "Queried",
+        "Aggregated"
+      ],
+      "PrimaryKey": [
+        "uuid"
+      ],
+      "Identifier": "Webda/Fail2BanEntry"
+    }
+  },
   "schemas": {
     "Webda/BinaryFile": {
       "$schema": "http://json-schema.org/draft-07/schema#",
@@ -376,6 +604,76 @@
       ],
       "type": "object",
       "title": "BinaryFile"
+    },
+    "Fail2BanService.unban.input": {
+      "type": "object",
+      "properties": {
+        "key": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "key"
+      ]
+    },
+    "Fail2BanService.unban.output": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "not": {}
+    },
+    "Fail2BanService.listBans.input": {
+      "type": "object",
+      "properties": {}
+    },
+    "Fail2BanService.listBans.output": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "items": {
+        "$ref": "#/definitions/BanRecord"
+      },
+      "type": "array",
+      "definitions": {
+        "BanRecord": {
+          "additionalProperties": false,
+          "description": "Active ban record stored for a key",
+          "properties": {
+            "action": {
+              "description": "Action required (`\"ban\"` or `\"captcha\"`)",
+              "enum": [
+                "ban",
+                "captcha"
+              ],
+              "type": "string"
+            },
+            "bannedAt": {
+              "description": "Timestamp (epoch ms) when the ban was created",
+              "type": "number"
+            },
+            "expiresAt": {
+              "description": "Timestamp (epoch ms) when the ban expires, or `undefined` if permanent",
+              "type": "number"
+            },
+            "key": {
+              "description": "Penalized key (e.g. `\"ip:203.0.113.5\"`, `\"user:alice\"`)",
+              "type": "string"
+            },
+            "reason": {
+              "description": "Rule ID or custom reason that triggered the ban",
+              "type": "string"
+            },
+            "strikes": {
+              "description": "Total strikes recorded when banned",
+              "type": "number"
+            }
+          },
+          "required": [
+            "action",
+            "bannedAt",
+            "key",
+            "reason",
+            "strikes"
+          ],
+          "type": "object"
+        }
+      }
     }
   },
   "behaviors": {}

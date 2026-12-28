@@ -1,7 +1,9 @@
 import { CacheStorage } from "@webda/cache";
-import { normalizeIp } from "@webda/core";
+import { MemoryStore, Store, normalizeIp } from "@webda/core";
 import type { IWebContext, OperationContext, OperationDefinition } from "@webda/core";
+import { useLog } from "@webda/workout";
 import { isIP } from "node:net";
+import { Fail2BanEntry } from "./fail2banentry.model.js";
 
 /**
  * Scope for tracking abuse keys
@@ -81,8 +83,6 @@ export interface BanRecord {
   expiresAt?: number;
   /** Total strikes recorded when banned */
   strikes: number;
-  /** CAPTCHA tokens refused since the ban: past the limit of the service the ban is no longer liftable */
-  captchaFailures?: number;
 }
 
 /**
@@ -146,9 +146,9 @@ export type KeyExtractor = (context: OperationContext | IWebContext) => string |
  */
 export interface Fail2BanStorage {
   /**
-   * Increment a strike counter within a time window and return the updated count
+   * Increment a strike counter within a time window and return the updated count, atomically
    * @param key - counter key
-   * @param weight - amount to add
+   * @param weight - amount to add: `0` reads the counter, a negative one gives strikes back
    * @param windowMs - window duration in milliseconds
    * @returns updated strike count in the current window
    */
@@ -184,13 +184,21 @@ export interface Fail2BanStorage {
    * @returns array of active ban records
    */
   listBans(): Promise<BanRecord[]>;
+
+  /**
+   * Whether the bans are only visible to this process: the commands then refuse to act, as they would change nothing
+   * for the running server. A storage without this method is a shared one
+   * @returns true when another process does not see the bans
+   */
+  isProcessLocal?(): boolean;
 }
 
 /**
  * Default {@link Fail2BanStorage} implementation, in memory
  *
  * It never holds more than `maxEntries` counters and `maxEntries` bans: expired ones are removed on a regular sweep,
- * and when a new key does not fit, the counter or ban that was written the longest ago is dropped
+ * and when a new key does not fit, the counter written the longest ago, or the ban that expires first, is dropped. A
+ * permanent ban is dropped only when there is no other
  */
 export class CacheFail2BanStorage implements Fail2BanStorage {
   /** Rolling strike counters, least recently written first */
@@ -243,7 +251,7 @@ export class CacheFail2BanStorage implements Fail2BanStorage {
   }
 
   /**
-   * Write an entry as the most recent one, dropping the least recently written ones over the limit
+   * Write an entry as the most recent one, dropping others over the limit
    * @param map - counters or bans
    * @param key - entry key
    * @param value - entry value
@@ -252,9 +260,31 @@ export class CacheFail2BanStorage implements Fail2BanStorage {
   protected write(map: CacheStorage, key: string, value: unknown, now: number): void {
     map.delete(key);
     while (map.size >= Math.max(1, this.maxEntries)) {
-      map.delete(map.keys().next().value!);
+      map.delete(map === this.bans ? this.firstToExpire() : map.keys().next().value!);
     }
     map.set(key, { value, timestamp: now });
+  }
+
+  /**
+   * Ban to drop when another one does not fit
+   * @returns the key of the ban that expires first, or of the oldest one when all are permanent
+   */
+  protected firstToExpire(): string {
+    let first: string | undefined;
+    let expiresAt = Infinity;
+    for (const [key, entry] of this.bans.entries()) {
+      const expiration = entry.value.expiresAt ?? Infinity;
+      if (first === undefined || expiration < expiresAt) {
+        first = key;
+        expiresAt = expiration;
+      }
+    }
+    return first!;
+  }
+
+  /** @override */
+  isProcessLocal(): boolean {
+    return true;
   }
 
   /** @override */
@@ -318,10 +348,108 @@ export class CacheFail2BanStorage implements Fail2BanStorage {
 }
 
 /**
+ * {@link Fail2BanStorage} keeping the bans in the store of {@link Fail2BanEntry}, shared by the instances and the
+ * commands. The counters stay in the memory of each process
+ */
+export class StoreFail2BanStorage extends CacheFail2BanStorage {
+  /** Time of the next removal of the expired bans */
+  protected nextRemoval = 0;
+
+  /** @override */
+  isProcessLocal(): boolean {
+    return Store.storeOf(Fail2BanEntry as any) instanceof MemoryStore;
+  }
+
+  /** @override */
+  async setBan(record: BanRecord): Promise<void> {
+    await this.removeExpired();
+    const { key, reason, action, bannedAt, expiresAt, strikes } = record;
+    const entry: any = {
+      uuid: Fail2BanEntry.idOf(key),
+      key,
+      reason,
+      action,
+      bannedAt,
+      expiresAt: expiresAt ?? 0,
+      strikes
+    };
+    const ref = Fail2BanEntry.ref(Fail2BanEntry.idOf(key) as any);
+    try {
+      await ref.upsert(entry);
+    } catch (err) {
+      // Created by another call since the upsert looked for it
+      if (!(await ref.exists())) {
+        throw err;
+      }
+      await ref.patch(entry);
+    }
+  }
+
+  /** @override */
+  async getBan(key: string): Promise<BanRecord | undefined> {
+    const entry = await Fail2BanEntry.ref(Fail2BanEntry.idOf(key) as any).getOrNull();
+    return entry ? this.toRecord(entry) : undefined;
+  }
+
+  /** @override */
+  async removeBan(key: string): Promise<void> {
+    if (await this.getBan(key)) {
+      await Fail2BanEntry.ref(Fail2BanEntry.idOf(key) as any).delete();
+    }
+  }
+
+  /** @override */
+  async listBans(): Promise<BanRecord[]> {
+    const bans: BanRecord[] = [];
+    for await (const entry of Fail2BanEntry.iterate("")) {
+      const record = this.toRecord(entry as Fail2BanEntry);
+      if (record) {
+        bans.push(record);
+      }
+    }
+    return bans;
+  }
+
+  /**
+   * Active ban of an entry
+   * @param entry - stored entry
+   * @returns the ban, undefined when it has expired
+   */
+  protected toRecord(entry: Fail2BanEntry): BanRecord | undefined {
+    const { key, reason, action, bannedAt, expiresAt, strikes } = entry;
+    if (expiresAt && this.now() >= expiresAt) {
+      return undefined;
+    }
+    return { key, reason, action, bannedAt, expiresAt: expiresAt || undefined, strikes };
+  }
+
+  /**
+   * Remove the expired bans from the store, at most once per `sweepIntervalMs`
+   */
+  protected async removeExpired(): Promise<void> {
+    const now = this.now();
+    if (now < this.nextRemoval) {
+      return;
+    }
+    this.nextRemoval = now + this.sweepIntervalMs;
+    try {
+      for await (const { uuid, expiresAt } of Fail2BanEntry.iterate("expiresAt > 0 AND expiresAt <= ?", [now])) {
+        // Not a ban that was renewed since the query
+        await Fail2BanEntry.getRepository().delete(uuid as any, "expiresAt" as any, expiresAt as any);
+      }
+    } catch (err) {
+      // An expired ban has no effect: the next removal takes it
+      useLog("WARN", "Fail2Ban cannot remove the expired bans", err);
+    }
+  }
+}
+
+/**
  * Address under which a client is counted and banned
  *
  * An IPv6 client usually owns a whole prefix and can change address inside it at will: its addresses are grouped by
- * that prefix. An IPv4 address, or a value that is not an address, is returned in its canonical form
+ * that prefix. The clients behind an IPv4 translator (`64:ff9b::/96`) are told apart by their IPv4 address. An IPv4
+ * address, or a value that is not an address, is returned in its canonical form
  * @param ip - the client address
  * @param ipv6PrefixLength - length of the IPv6 prefix that identifies one client; 128 keeps each address apart
  * @returns the address, or the IPv6 network in CIDR notation (`2001:db8:1:2::/64`)
@@ -335,7 +463,15 @@ export function groupAddress(ip: string, ipv6PrefixLength: number): string {
   const [head, tail] = address.split("::");
   const before = head ? head.split(":") : [];
   const after = tail ? tail.split(":") : [];
-  const groups = [...before, ...new Array(8 - before.length - after.length).fill("0"), ...after].map((group, index) => {
+  const expanded = [...before, ...new Array(8 - before.length - after.length).fill("0"), ...after];
+  if (expanded.slice(0, 6).join(":") === "64:ff9b:0:0:0:0") {
+    return expanded
+      .slice(6)
+      .map(group => parseInt(group, 16))
+      .flatMap(group => [group >> 8, group & 0xff])
+      .join(".");
+  }
+  const groups = expanded.map((group, index) => {
     const bits = Math.min(16, Math.max(0, ipv6PrefixLength - 16 * index));
     return (parseInt(group, 16) & (0xffff << (16 - bits)) & 0xffff).toString(16);
   });

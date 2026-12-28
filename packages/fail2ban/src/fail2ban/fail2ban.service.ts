@@ -3,6 +3,7 @@ import {
   Command,
   Inject,
   IWebContext,
+  Operation,
   OperationAuthorizer,
   OperationContext,
   OperationDefinition,
@@ -33,6 +34,7 @@ import {
   Fail2BanScope,
   Fail2BanStorage,
   KeyExtractor,
+  StoreFail2BanStorage,
   groupAddress
 } from "./types.js";
 
@@ -73,6 +75,11 @@ export const NOT_FOUND_SCAN_RULE: Fail2BanRule = {
   banDurationMs: 600_000,
   action: "captcha"
 };
+
+/**
+ * Time during which the CAPTCHA attempts on a permanent ban are counted: storages take a finite window
+ */
+const PERMANENT_BAN_WINDOW_MS = 30 * 86_400_000;
 
 /**
  * Configuration parameters for {@link Fail2BanService}
@@ -129,10 +136,23 @@ export class Fail2BanServiceParameters extends ServiceParameters {
    */
   authenticationFailureEvents: string[] = ["Authentication.LoginFailed", "Authentication.MfaFailed"];
   /**
-   * Number of refused CAPTCHA tokens after which a `captcha` ban is no longer liftable until it expires
+   * Number of refused CAPTCHA tokens after which a `captcha` ban is no longer liftable until it expires. Tokens being
+   * checked count too
    * @default 5
    */
   maxCaptchaFailures: number = 5;
+  /**
+   * Where the bans are kept: in the memory of each process, or in the store of the `Webda/Fail2BanEntry` model,
+   * shared by the instances and the commands. The counters stay in memory
+   * @default "memory"
+   */
+  banStorage: "memory" | "store" = "memory";
+  /**
+   * WebdaQL query on the session of the callers allowed to list and lift the bans of the running server with the
+   * `ListBans` and `Unban` operations. Unset, these operations do not exist
+   * @example "roles CONTAINS 'admin'"
+   */
+  operatorPermission?: string;
   /**
    * Optional name of the {@link CaptchaService} bean to use (auto-injected by default)
    */
@@ -160,6 +180,7 @@ export class Fail2BanServiceParameters extends ServiceParameters {
     }
     this.authenticationFailureEvents ??= ["Authentication.LoginFailed", "Authentication.MfaFailed"];
     this.maxCaptchaFailures ??= 5;
+    this.banStorage ??= "memory";
     return this;
   }
 }
@@ -224,7 +245,9 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    */
   resolve(): this {
     super.resolve();
-    this.storage ??= new CacheFail2BanStorage(this.parameters.maxCacheEntries);
+    this.storage ??= new (this.parameters.banStorage === "store" ? StoreFail2BanStorage : CacheFail2BanStorage)(
+      this.parameters.maxCacheEntries
+    );
     this.compilePatterns();
     return this;
   }
@@ -236,6 +259,9 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   async init(): Promise<this> {
     await super.init();
     this.destroy();
+    if (this.parameters.banStorage === "store" && this.storage.isProcessLocal?.()) {
+      useLog("WARN", "Fail2Ban bans are lost on restart and not shared: map Webda/Fail2BanEntry to a persistent store");
+    }
     this.banAuthorizer = Object.assign(
       (context: OperationContext, operationId: string, _operation: OperationDefinition, options: { probe: boolean }) =>
         this.guardBans(context, operationId, options),
@@ -269,6 +295,23 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
       }
     }
     return this;
+  }
+
+  /**
+   * Register the operations of the operators, only with an `operatorPermission`
+   * @override
+   */
+  initOperations(): void {
+    const permission = this.parameters.operatorPermission?.trim();
+    if (!permission) {
+      return;
+    }
+    super.initOperations();
+    for (const operation of Object.values(useInstanceStorage().operations!)) {
+      if (operation.service === this.getName() && ["listBans", "unban"].includes(operation.method)) {
+        operation.permission = permission as typeof operation.permission;
+      }
+    }
   }
 
   /**
@@ -540,20 +583,43 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
       if (!ban) {
         continue;
       }
-      if (this.isLiftable(ban)) {
-        const result = await this.captcha.verifyContext(context, {}, undefined, input);
-        if (result.success) {
-          await this.unban(key);
-          continue;
-        }
-        // Only a refused token costs a call to the provider: a ban cannot be used to send it an unbounded number
-        if (!result.errorCodes?.includes("missing-input-response")) {
-          await this.storage.setBan({ ...ban, captchaFailures: (ban.captchaFailures ?? 0) + 1 });
-        }
+      if (!(await this.isLiftable(ban))) {
+        this.rejectWithBan(context, ban, false);
+      }
+      if (!(await this.captcha.extractToken(context, input))) {
         this.rejectWithBan(context, ban, true);
       }
-      this.rejectWithBan(context, ban, false);
+      // Reserved before the provider is called, so parallel tokens cannot exceed the limit
+      if ((await this.countCaptchaAttempt(ban, 1)) > this.parameters.maxCaptchaFailures) {
+        this.rejectWithBan(context, ban, false);
+      }
+      const result = await this.captcha.verifyContext(context, {}, undefined, input);
+      if (!result.success) {
+        this.rejectWithBan(context, ban, true);
+      }
+      await this.countCaptchaAttempt(ban, -1);
+      const current = await this.storage.getBan(key);
+      if (current && (current.bannedAt !== ban.bannedAt || current.reason !== ban.reason)) {
+        this.rejectWithBan(context, current, false);
+      }
+      await this.unban(key);
     }
+  }
+
+  /**
+   * Add to the CAPTCHA attempts used on a ban
+   *
+   * They are apart from the ban record, which is never written back: it may have been lifted in the meantime
+   * @param ban - active ban record
+   * @param weight - `1` to reserve an attempt, `-1` to give it back, `0` to read
+   * @returns the attempts used
+   */
+  protected countCaptchaAttempt(ban: BanRecord, weight: number): Promise<number> {
+    return this.storage.increment(
+      `captcha:${ban.bannedAt}:${ban.key}`,
+      weight,
+      ban.expiresAt === undefined ? PERMANENT_BAN_WINDOW_MS : Math.max(1, ban.expiresAt - Date.now())
+    );
   }
 
   /**
@@ -561,11 +627,11 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    * @param ban - active ban record
    * @returns true for a `captcha` ban, with a provider configured, that has not used its attempts
    */
-  protected isLiftable(ban: BanRecord): boolean {
+  protected async isLiftable(ban: BanRecord): Promise<boolean> {
     return (
       ban.action === "captcha" &&
       Boolean(this.captcha?.hasProvider()) &&
-      (ban.captchaFailures ?? 0) < this.parameters.maxCaptchaFailures
+      (await this.countCaptchaAttempt(ban, 0)) < this.parameters.maxCaptchaFailures
     );
   }
 
@@ -583,7 +649,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
     }
     for (const key of this.collectCandidateKeys(context)) {
       const ban = await this.storage.getBan(key);
-      if (ban && !this.isLiftable(ban)) {
+      if (ban && !(await this.isLiftable(ban))) {
         this.markCounted(context, operationId);
         this.rejectWithBan(context, ban, false);
       }
@@ -941,6 +1007,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    * Remove a ban for a tracking key
    * @param key - tracking key
    */
+  @Operation({ permission: "FALSE", summary: "Lift a ban", tags: ["Fail2Ban"] })
   async unban(key: string): Promise<void> {
     await this.storage.removeBan(this.storageKey(key));
     useLog("INFO", `Fail2Ban unbanned ${key}`);
@@ -968,16 +1035,36 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    * List all active bans
    * @returns array of active ban records
    */
+  @Operation({ permission: "FALSE", summary: "List the active bans", tags: ["Fail2Ban"], dryRun: "execute" })
   async listBans(): Promise<BanRecord[]> {
     return this.storage.listBans();
   }
 
   /**
+   * Tell the operator when a command cannot act on the bans of the running server
+   * @returns true when the bans are in the memory of another process
+   */
+  protected refuseCommand(): boolean {
+    if (!this.storage.isProcessLocal?.()) {
+      return false;
+    }
+    useOutput(
+      "The bans are in the memory of each server process: this command can neither read nor change them. " +
+        'Set "banStorage": "store" with a persistent store, or "operatorPermission" to call the ListBans and Unban ' +
+        "operations of the server."
+    );
+    return true;
+  }
+
+  /**
    * CLI command: display active Fail2Ban bans
-   * @returns exit code 0
+   * @returns exit code 0, or 1 when the bans are in the memory of another process
    */
   @Command("fail2ban status", { description: "List active Fail2Ban bans" })
   async statusCommand(): Promise<number> {
+    if (this.refuseCommand()) {
+      return 1;
+    }
     const bans = await this.listBans();
     if (bans.length === 0) {
       useOutput("No active bans.");
@@ -995,10 +1082,13 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
    * @param key - tracking key (e.g. `ip:1.2.3.4` or `user:alice`)
    * @param durationMs - ban duration in ms (`0` = permanent)
    * @param reason - ban reason
-   * @returns exit code 0
+   * @returns exit code 0, or 1 when the bans are in the memory of another process
    */
   @Command("fail2ban ban", { description: "Ban an IP or user key" })
   async banCommand(key: string, durationMs: number = 900_000, reason: string = "manual"): Promise<number> {
+    if (this.refuseCommand()) {
+      return 1;
+    }
     await this.ban(key, durationMs, reason);
     useOutput(`Banned ${key} (${reason})`);
     return 0;
@@ -1007,10 +1097,17 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   /**
    * CLI command: unban an IP or user key
    * @param key - tracking key
-   * @returns exit code 0
+   * @returns exit code 0, or 1 when the bans are in the memory of another process
    */
   @Command("fail2ban unban", { description: "Unban an IP or user key" })
   async unbanCommand(key: string): Promise<number> {
+    if (this.refuseCommand()) {
+      return 1;
+    }
+    if (!(await this.isBanned(key))) {
+      useOutput(`No active ban for ${key}`);
+      return 0;
+    }
     await this.unban(key);
     useOutput(`Unbanned ${key}`);
     return 0;

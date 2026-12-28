@@ -1,10 +1,23 @@
 import { suite, test } from "@webda/test";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
-import { HttpContext, OperationContext, Service, WebdaError, emitCoreEvent, useCore } from "@webda/core";
+import {
+  HttpContext,
+  OperationContext,
+  Service,
+  Session,
+  SimpleOperationContext,
+  WebdaError,
+  callOperation,
+  emitCoreEvent,
+  useCore,
+  useInstanceStorage
+} from "@webda/core";
+import { TestApplication } from "@webda/core/lib/test/objects.js";
 import * as assert from "node:assert";
 import { CaptchaService } from "../captcha/captcha.service.js";
 import { DEFAULT_FAIL2BAN_RULES, Fail2BanService, NOT_FOUND_SCAN_RULE } from "./fail2ban.service.js";
-import { CacheFail2BanStorage, groupAddress } from "./types.js";
+import { Fail2BanEntry } from "./fail2banentry.model.js";
+import { CacheFail2BanStorage, StoreFail2BanStorage, groupAddress } from "./types.js";
 
 /**
  * Stands for a service that authenticates callers: it only sends the events such a service sends
@@ -42,6 +55,14 @@ class ClockStorage extends CacheFail2BanStorage {
 @suite
 class Fail2BanHardeningTest extends WebdaApplicationTest {
   services: Fail2BanService[] = [];
+
+  /** @override */
+  async tweakApp(app: TestApplication) {
+    await super.tweakApp(app);
+    // The class of the sources, not the one of the last build
+    app.addModel("Webda/Fail2BanEntry", Fail2BanEntry, app.getModel("Webda/Fail2BanEntry").Metadata);
+    Fail2BanEntry.registerSerializer(true, "Webda/Fail2BanEntry");
+  }
 
   async afterEach() {
     this.services.forEach(service => service.destroy());
@@ -455,6 +476,314 @@ class Fail2BanHardeningTest extends WebdaApplicationTest {
       await assert.rejects(() => call("good"), /Access temporarily blocked/);
     }
     assert.strictEqual(verifications, 3);
-    assert.strictEqual((await f2b.getBan(`ip:${ip}`))?.captchaFailures, 2);
+    assert.strictEqual(await f2b.isBanned(`ip:${ip}`), true);
+  }
+
+  /**
+   * Give a service a CAPTCHA provider that answers when the test says so, and accepts the token "good"
+   * @param f2b - the service
+   * @returns the tokens sent to the provider, and a function that lets it answer one of them
+   */
+  captchaOf(f2b: Fail2BanService) {
+    const tokens: string[] = [];
+    const pending: { token: string; answer: () => void }[] = [];
+    const captcha = new CaptchaService("CaptchaService", { provider: "mock" });
+    captcha.resolve();
+    captcha.registerProvider("mock", {
+      name: "mock",
+      async verify(token) {
+        tokens.push(token);
+        await new Promise<void>(resolve => pending.push({ token, answer: resolve }));
+        return { success: token === "good", provider: "mock" };
+      }
+    });
+    f2b.setCaptchaService(captcha);
+    const settle = () => new Promise(resolve => setImmediate(resolve));
+    const answer = async (token: string) => {
+      await settle();
+      pending.filter(entry => entry.token === token).forEach(entry => entry.answer());
+      await settle();
+    };
+    return { tokens, answer };
+  }
+
+  /**
+   * Call an operation from an address
+   * @param f2b - the service
+   * @param ip - client address
+   * @param token - CAPTCHA token
+   * @returns "allowed", or the message of the refusal
+   */
+  async attempt(f2b: Fail2BanService, ip: string, token?: string): Promise<string> {
+    const http = new HttpContext(
+      "test.webda.io",
+      "POST",
+      "/posts",
+      "http",
+      80,
+      token ? { "x-captcha-token": token } : {}
+    );
+    http.setClientIp(ip);
+    const context = await this.newWebContext(http);
+    try {
+      await f2b.guardBans(context, "Posts.Create", { probe: false });
+      await f2b.guardOperation(context, "Posts.Create", {} as any, { probe: false });
+      return "allowed";
+    } catch (err) {
+      return err.message;
+    }
+  }
+
+  @test
+  async parallelTokensCallTheProviderUpToTheLimit() {
+    for (const duration of [60_000, 0]) {
+      const { f2b } = await this.start();
+      const { tokens, answer } = this.captchaOf(f2b);
+      await f2b.ban("ip:203.0.113.40", duration, "test", "captcha");
+      const calls = Promise.all(Array.from({ length: 200 }, () => this.attempt(f2b, "203.0.113.40", "bad")));
+      while (tokens.length < 5) {
+        await answer("none");
+      }
+      await answer("bad");
+      // Any call the limit did not stop would wait for an answer
+      await answer("bad");
+      const results = await calls;
+      assert.strictEqual(tokens.length, 5);
+      assert.strictEqual(results.filter(result => /CAPTCHA verification required/.test(result)).length, 5);
+      assert.strictEqual(results.filter(result => /temporarily blocked/.test(result)).length, 195);
+      // The limit holds afterwards, for a good token too
+      assert.match(await this.attempt(f2b, "203.0.113.40", "good"), /temporarily blocked/);
+      // A new ban has its own attempts
+      await f2b.unban("ip:203.0.113.40");
+      await new Promise(resolve => setTimeout(resolve, 5));
+      await f2b.ban("ip:203.0.113.40", duration, "test", "captcha");
+      const solved = this.attempt(f2b, "203.0.113.40", "good");
+      await answer("good");
+      assert.strictEqual(await solved, "allowed");
+    }
+  }
+
+  @test
+  async aRefusedTokenDoesNotRestoreALiftedBan() {
+    const { f2b } = await this.start();
+    const { answer } = this.captchaOf(f2b);
+    await f2b.ban("ip:203.0.113.41", 60_000, "test", "captcha");
+    const bad = this.attempt(f2b, "203.0.113.41", "bad");
+    await answer("none");
+    const good = this.attempt(f2b, "203.0.113.41", "good");
+    await answer("good");
+    assert.strictEqual(await good, "allowed");
+    await answer("bad");
+    assert.match(await bad, /CAPTCHA verification required/);
+    assert.strictEqual(await f2b.isBanned("ip:203.0.113.41"), false);
+  }
+
+  @test
+  async twoSolvedChallengesLiftTheBanOnce() {
+    const { f2b } = await this.start();
+    const { answer } = this.captchaOf(f2b);
+    await f2b.ban("ip:203.0.113.43", 60_000, "test", "captcha");
+    const calls = [1, 2].map(() => this.attempt(f2b, "203.0.113.43", "good"));
+    await answer("good");
+    assert.deepStrictEqual(await Promise.all(calls), ["allowed", "allowed"]);
+    assert.strictEqual(await f2b.isBanned("ip:203.0.113.43"), false);
+  }
+
+  @test
+  async aSolvedChallengeLiftsOnlyTheBanItAnswers() {
+    const { f2b } = await this.start();
+    const { answer } = this.captchaOf(f2b);
+    await f2b.ban("ip:203.0.113.42", 60_000, "test", "captcha");
+    const good = this.attempt(f2b, "203.0.113.42", "good");
+    await answer("none");
+    // An operator bans the address while the provider checks the token
+    await f2b.ban("ip:203.0.113.42", 0, "manual");
+    await answer("good");
+    assert.match(await good, /temporarily blocked \(manual\)/);
+    assert.strictEqual((await f2b.getBan("ip:203.0.113.42"))?.reason, "manual");
+  }
+
+  /**
+   * Bans in the store of the application, with a clock the test moves
+   * @param shared - whether the store counts as visible to other processes
+   * @returns the storage
+   */
+  stored(shared: boolean = true) {
+    return new (class extends StoreFail2BanStorage {
+      time = Date.now();
+
+      /** @override */
+      protected now(): number {
+        return this.time;
+      }
+
+      /** @override */
+      isProcessLocal(): boolean {
+        return !shared && super.isProcessLocal();
+      }
+    })();
+  }
+
+  @test
+  async bansKeptInAStoreAreSharedByTheInstances() {
+    const [first, second] = [this.stored(), this.stored()];
+    const { f2b: server } = await this.start({ banStorage: "store" }, first);
+    const { f2b: command } = await this.start({ banStorage: "store" }, second);
+    await server.ban("ip:2001:db8::1", 60_000, "test", "captcha", 3);
+    await server.ban("user:alice", 0);
+    const bans = await command.listBans();
+    assert.deepStrictEqual(bans.map(({ key, reason, action, strikes }) => [key, reason, action, strikes]).sort(), [
+      ["ip:2001:db8::/64", "test", "captcha", 3],
+      ["user:alice", "manual", "ban", 0]
+    ]);
+    assert.strictEqual((await command.getBan("user:alice"))?.expiresAt, undefined);
+    // A key can hold a path: some stores name a file after the identifier
+    assert.match(Fail2BanEntry.idOf("user:../alice"), /^[0-9a-f]{64}$/);
+    // Nobody reaches them through the model
+    assert.strictEqual(Fail2BanEntry.canAct(), "Fail2BanEntry is internal");
+    assert.strictEqual(await command.statusCommand(), 0);
+    assert.strictEqual(await command.unbanCommand("ip:2001:db8::2"), 0);
+    assert.strictEqual(await server.isBanned("ip:2001:db8::1"), false);
+    // Lifting what is not banned changes nothing
+    assert.strictEqual(await command.unbanCommand("ip:2001:db8::2"), 0);
+    await command.unban("ip:2001:db8::2");
+
+    // A new ban replaces all of the previous one
+    await server.ban("user:alice", 60_000, "temporary");
+    assert.notStrictEqual((await command.getBan("user:alice"))?.expiresAt, undefined);
+    await server.ban("user:alice", 0, "permanent");
+    await server.ban("user:bob", 60_000);
+    first.time += 61_000;
+    second.time += 61_000;
+    assert.strictEqual(await command.isBanned("user:bob"), false);
+    assert.deepStrictEqual(
+      (await command.listBans()).map(ban => ban.reason),
+      ["permanent"]
+    );
+    // Expired bans leave the store with a later ban
+    assert.strictEqual(await Fail2BanEntry.ref(Fail2BanEntry.idOf("user:bob") as any).exists(), true);
+    await server.ban("user:carol", 600_000);
+    assert.strictEqual(await Fail2BanEntry.ref(Fail2BanEntry.idOf("user:bob") as any).exists(), false);
+    assert.strictEqual(await server.isBanned("user:alice"), true);
+  }
+
+  @test
+  async concurrentBansAndStoreErrors() {
+    const { f2b } = await this.start({ banStorage: "store" }, this.stored());
+    await Promise.all(Array.from({ length: 10 }, () => f2b.ban("ip:203.0.113.50", 60_000)));
+    assert.strictEqual((await f2b.listBans()).filter(ban => ban.key === "ip:203.0.113.50").length, 1);
+
+    const repository = Fail2BanEntry.getRepository() as any;
+    const { create, iterate } = repository;
+    try {
+      repository.create = async () => {
+        throw new Error("Store down");
+      };
+      await assert.rejects(() => f2b.ban("ip:203.0.113.51", 60_000), /Store down/);
+    } finally {
+      repository.create = create;
+    }
+    // The removal of the expired bans is only cleaning
+    const storage = this.stored();
+    f2b.setStorage(storage);
+    try {
+      repository.iterate = () => {
+        throw new Error("Query refused");
+      };
+      await f2b.ban("ip:203.0.113.52", 60_000);
+    } finally {
+      repository.iterate = iterate;
+    }
+    assert.strictEqual(await f2b.isBanned("ip:203.0.113.52"), true);
+  }
+
+  @test
+  async commandsRefuseToActOnTheMemoryOfAnotherProcess() {
+    const { f2b: memory } = await this.start();
+    // The store of the test application is in memory too
+    const { f2b: unmapped } = await this.start({ banStorage: "store" });
+    const { f2b: unmappedToo } = await this.start({ banStorage: "store" }, this.stored(false));
+    for (const f2b of [memory, unmapped, unmappedToo]) {
+      await f2b.ban("ip:203.0.113.60", 60_000);
+      assert.strictEqual(await f2b.statusCommand(), 1);
+      assert.strictEqual(await f2b.banCommand("ip:203.0.113.61"), 1);
+      assert.strictEqual(await f2b.unbanCommand("ip:203.0.113.60"), 1);
+      assert.strictEqual(await f2b.isBanned("ip:203.0.113.60"), true);
+      assert.strictEqual(await f2b.isBanned("ip:203.0.113.61"), false);
+    }
+  }
+
+  @test
+  async operatorsListAndLiftTheBansOfTheServer() {
+    const call = async (operation: string, roles?: string[], input: any = {}) => {
+      const context = new SimpleOperationContext();
+      await context.init();
+      context.setSession(Object.assign(new Session(), roles ? { userId: "u1", roles } : {}));
+      context.setInput(Buffer.from(JSON.stringify(input)));
+      await callOperation(context, operation);
+      return context.getOutput();
+    };
+    const register = async (params: any) => {
+      delete useInstanceStorage().operations["Fail2Ban.ListBans"];
+      delete useInstanceStorage().operations["Fail2Ban.Unban"];
+      const { f2b } = await this.start(params);
+      useCore().getServices()["Fail2Ban"] = f2b;
+      f2b.initOperations();
+      return f2b;
+    };
+    for (const operatorPermission of [undefined, "", "  "]) {
+      await register({ operatorPermission });
+      assert.strictEqual(useInstanceStorage().operations["Fail2Ban.ListBans"], undefined);
+      assert.strictEqual(useInstanceStorage().operations["Fail2Ban.Unban"], undefined);
+    }
+    const others = { ...useInstanceStorage().operations };
+    useInstanceStorage().operations["Other.Unban"] = { service: "Other", method: "unban" } as any;
+    const f2b = await register({ operatorPermission: "roles CONTAINS 'operator'" });
+    assert.strictEqual(useInstanceStorage().operations["Other.Unban"].permission, undefined);
+    delete useInstanceStorage().operations["Other.Unban"];
+    assert.deepStrictEqual(
+      Object.keys(useInstanceStorage().operations).filter(id => !others[id]),
+      ["Fail2Ban.Unban", "Fail2Ban.ListBans"]
+    );
+    await f2b.ban("ip:203.0.113.70", 60_000);
+    for (const roles of [undefined, [], ["user"]]) {
+      await assert.rejects(() => call("Fail2Ban.ListBans", roles), WebdaError.Forbidden);
+      await assert.rejects(() => call("Fail2Ban.Unban", roles, { key: "ip:203.0.113.70" }), WebdaError.Forbidden);
+    }
+    assert.strictEqual(await f2b.isBanned("ip:203.0.113.70"), true);
+    assert.match(String(await call("Fail2Ban.ListBans", ["operator"])), /ip:203\.0\.113\.70/);
+    await assert.rejects(() => call("Fail2Ban.Unban", ["operator"], {}), WebdaError.BadRequest);
+    await call("Fail2Ban.Unban", ["operator"], { key: "ip:203.0.113.70" });
+    assert.strictEqual(await f2b.isBanned("ip:203.0.113.70"), false);
+    // A query that cannot be read lets nobody in
+    await register({ operatorPermission: "roles CONTAINS" });
+    await assert.rejects(() => call("Fail2Ban.ListBans", ["operator"]));
+  }
+
+  @test
+  async aFullStorageDropsTheBanThatExpiresFirst() {
+    const storage = new CacheFail2BanStorage(3);
+    const ban = (key: string, expiresAt?: number) =>
+      storage.setBan({ key, reason: "test", action: "ban", bannedAt: 0, strikes: 0, expiresAt });
+    const later = Date.now() + 600_000;
+    await ban("permanent");
+    await ban("long", later + 2);
+    await ban("short", later + 1);
+    await ban("new", later + 3);
+    const keys = async () => (await storage.listBans()).map(record => record.key).sort();
+    assert.deepStrictEqual(await keys(), ["long", "new", "permanent"]);
+    await ban("permanent2");
+    await ban("permanent3");
+    assert.deepStrictEqual(await keys(), ["permanent", "permanent2", "permanent3"]);
+    await ban("permanent4");
+    assert.deepStrictEqual(await keys(), ["permanent2", "permanent3", "permanent4"]);
+  }
+
+  @test
+  translatedIPv4ClientsAreToldApart() {
+    assert.strictEqual(groupAddress("64:ff9b::203.0.113.5", 64), "203.0.113.5");
+    assert.strictEqual(groupAddress("64:ff9b::c000:0201", 48), "192.0.2.1");
+    assert.strictEqual(groupAddress("64:ff9b::", 64), "0.0.0.0");
+    assert.strictEqual(groupAddress("64:ff9b:0:1::1", 64), "64:ff9b:0:1::/64");
   }
 }

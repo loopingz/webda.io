@@ -1,6 +1,7 @@
 ---
 sidebar_label: "@webda/fail2ban"
 ---
+
 # fail2ban
 
 Fail2Ban abuse detection, IP/user rate-limiting and banning, and abstracted CAPTCHA validation for Webda.
@@ -14,7 +15,7 @@ Fail2Ban abuse detection, IP/user rate-limiting and banning, and abstracted CAPT
   - Extensible via `registerAnalyzer(analyzer)` or subclassing.
   - IPv4 and IPv6 exact & CIDR allowlists (`allowIps`), user allowlists (`allowUsers`), `ignoreOperations`, and `ignorePaths`.
   - Pluggable storage (`Fail2BanStorage`), defaulting to a bounded in-memory one (`CacheFail2BanStorage`).
-  - CLI commands: `webda fail2ban status`, `webda fail2ban ban`, `webda fail2ban unban`.
+  - Operators list and lift the bans with operations of the server or with commands, see [Operators](#operators).
   - A banned caller is refused before the input of the operation is read, unless a CAPTCHA can lift the ban: the token may be in the input, which is then validated first. A rule with `countAllRequests` counts a call once, whatever refuses it (permission, MFA, authorizer, `canAct`) or if it runs, but neither a call with an invalid input nor one stopped by a ban. The strike is recorded before the refusal is answered; a refusal waits at most one second for a slow storage.
 
 - **CaptchaService (`Webda/CaptchaService`)**:
@@ -62,8 +63,15 @@ failures the authentication code reports, so a wrong password counts the same on
 GraphQL, gRPC and MCP, and under any route prefix.
 
 ```jsonc
-{ "id": "auth-bruteforce", "scope": "ip", "match": { "authenticationFailure": true },
-  "maxAttempts": 10, "windowMs": 60000, "banDurationMs": 900000, "action": "captcha" }
+{
+  "id": "auth-bruteforce",
+  "scope": "ip",
+  "match": { "authenticationFailure": true },
+  "maxAttempts": 10,
+  "windowMs": 60000,
+  "banDurationMs": 900000,
+  "action": "captcha"
+}
 ```
 
 - A failure is reported by an event of another service that carries the `context` of the call. The names are in
@@ -75,6 +83,9 @@ GraphQL, gRPC and MCP, and under any route prefix.
   apply to it. A `401` or `403` alone is not counted: most of them are a missing login or a refused permission.
 - The caller is counted, never the account that was tried: a rule with the `user` scope only counts a caller that
   is already logged in, so nobody can lock an account from elsewhere.
+- Only the login and the second factor of `@webda/auth` send these events: a refused Hawk signature or a wrong current
+  password in a password change is not counted unless your code reports it.
+- Calls that are already running when the ban is set go on: a burst of parallel logins can pass once per ban.
 - A rule on `paths` matches the path the server received, prefix included, and only on HTTP: prefer
   `authenticationFailure` or `operations`.
 
@@ -86,8 +97,8 @@ is neither counted nor refused by an `ip` rule. Behind a proxy that is not in `t
 address of the proxy: configure it before enabling this service.
 
 IPv6 clients are counted and banned by network, `ipv6PrefixLength` bits long (default `64`, what one subscriber
-usually gets): the key is `ip:2001:db8:1:2::/64`. `webda fail2ban ban ip:2001:db8:1:2::1` bans that network. Set
-`128` to track each address. `allowIps` takes IPv4 and IPv6 addresses and CIDR ranges; an entry that is neither is
+usually gets): the key is `ip:2001:db8:1:2::/64`. `webda fail2ban ban --key ip:2001:db8:1:2::1` bans that network. Set
+`128` to track each address. Clients behind an IPv4 translator (`64:ff9b::/96`) are counted by their IPv4 address. `allowIps` takes IPv4 and IPv6 addresses and CIDR ranges; an entry that is neither is
 ignored with a warning.
 
 ## Shared addresses
@@ -99,13 +110,56 @@ makes it send. A rule on something a third party can cause therefore lets it get
   the challenge; without one it is a plain ban until it expires;
 - requests for unknown paths are no longer counted by default. The former rule is exported as
   `NOT_FOUND_SCAN_RULE` (`404-scan`): add it to `rules` for an API that browsers do not call;
-- a banned caller is answered `429` before the input is read and without anything being counted or stored. A
-  refused CAPTCHA token is the only thing that calls the provider, and after `maxCaptchaFailures` (default `5`) of
-  them the ban can no longer be lifted until it expires.
+- a banned caller is answered `429` before the input is read. Only a CAPTCHA token calls the provider, and after
+  `maxCaptchaFailures` (default `5`) refused ones the ban can no longer be lifted by a token until it expires, for
+  everybody behind the address. The attempts are reserved before the provider is called and given back when it accepts
+  the token: parallel tokens do not exceed the limit, and one more is refused while the others are checked. On a
+  permanent ban they are counted for 30 days.
 
 ## Storage
 
-The default storage is in memory and per process: with several instances each one counts on its own, so use
-`setStorage()` with a shared one. It keeps at most `maxCacheEntries` counters and as many bans. Expired ones are
-removed once a minute; over the limit, the one written the longest ago is dropped, so a flood of new addresses can
-push out older counters and bans: size it for the traffic you expect.
+Counters and bans are in the memory of each process by default. At most `maxCacheEntries` counters and as many bans are
+kept, and expired ones are removed once a minute. Over the limit, the counter written the longest ago, or the ban that
+expires first, is dropped (a permanent ban only when there is no other): a flood of new addresses can push out older
+ones, so size it for the traffic you expect.
+
+With several instances, or to act on the bans from the command line, keep the bans in a store:
+
+```jsonc
+"Fail2Ban": { "type": "Webda/Fail2BanService", "banStorage": "store" },
+"BanStore": { "type": "Webda/MongoStore", "models": ["Webda/Fail2BanEntry"] } // any persistent store
+```
+
+- A ban set by one instance then applies to all, and survives a restart. Without a persistent store for
+  `Webda/Fail2BanEntry` the bans stay in memory, and the service warns when it starts.
+- The counters stay in each process: an address is banned when one instance has counted `maxAttempts`, and the limit of
+  `maxCaptchaFailures` applies per instance. `setStorage()` takes a storage that shares both; its `increment` must be
+  atomic.
+- Each operation reads the store for the keys of its caller (address, user, both).
+
+## Operators
+
+|                                                  | `banStorage: "memory"`    | `banStorage: "store"` |
+| ------------------------------------------------ | ------------------------- | --------------------- |
+| `Fail2Ban.ListBans`, `Fail2Ban.Unban` operations | the instance that answers | all instances         |
+| `webda fail2ban status`, `ban`, `unban`          | refused, exit code `1`    | all instances         |
+
+The operations take the name of the service and exist only when `operatorPermission` is set, a
+WebdaQL query on the session. They are served by the transports as any other:
+
+```jsonc
+"Fail2Ban": { "type": "Webda/Fail2BanService", "operatorPermission": "roles CONTAINS 'admin'" }
+```
+
+`Unban` takes the `key` of the ban, as `ListBans` returns it (`ip:203.0.113.5`, `user:alice`). In memory with several
+instances, call it on each one. An operator behind a banned address is refused too: add the network of the operators to
+`allowIps`, or use a command.
+
+The commands run in their own process, so they cannot reach bans kept in the memory of a server: they say so and exit
+with `1`. With a store:
+
+```bash
+webda fail2ban status
+webda fail2ban ban --key ip:203.0.113.5 --durationMs 3600000 --reason abuse
+webda fail2ban unban --key ip:203.0.113.5
+```

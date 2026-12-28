@@ -129,7 +129,8 @@ export function mapExpression(expression: WebdaQL.Expression): any {
       case ">=":
         return { [attribute]: { $gte: expression.value } };
       case "!=":
-        return { [attribute]: { $ne: expression.value } };
+        // `$ne` alone also matches a missing or null field
+        return { [attribute]: { $nin: [expression.value, null] } };
       case "IN":
         return { [attribute]: { $in: expression.value } };
       case "LIKE":

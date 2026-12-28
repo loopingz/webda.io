@@ -63,7 +63,7 @@ export function columnLiteral(value: unknown, type: ColumnType): string {
  * Keeps the in-memory semantics of `ComparisonExpression.eval`:
  * - a value of the column type compares natively (`"n" < 2`, `"d" > '2024-01-01'`);
  * - `=` / `!=` with a value of another type compare the text of the column, so the loose `n = '1'` still matches and
- *   `n = 'abc'` never raises a cast error; `!=` is null-safe; a time column reads as its ISO text, so a text that is
+ *   `n = 'abc'` never raises a cast error; a NULL column matches neither; a time column reads as its ISO text, so a text that is
  *   not a date (`_lastUpdate = 'abc'`) matches nothing instead of raising;
  * - an ordering comparison with a value of another type is `FALSE`, as comparing a number with a string is;
  * - `LIKE` works on the text of the column (the ISO text of a time column);
@@ -104,15 +104,10 @@ export class SQLColumnComparisonExpression extends WebdaQL.ComparisonExpression 
       return this.dialect.like(this.text(column), String(this.value));
     }
     if (valueMatchesType(this.value, this.type)) {
-      const literal = columnLiteral(this.value, this.type);
-      return this.operator === "!="
-        ? this.dialect.distinctFrom(column, literal)
-        : `${column} ${this.operator} ${literal}`;
+      return `${column} ${this.operator === "!=" ? "<>" : this.operator} ${columnLiteral(this.value, this.type)}`;
     }
     if (this.operator === "=" || this.operator === "!=") {
-      const text = this.text(column);
-      const literal = sqlString(String(this.value));
-      return this.operator === "=" ? `${text} = ${literal}` : this.dialect.distinctFrom(text, literal);
+      return `${this.text(column)} ${this.operator === "=" ? "=" : "<>"} ${sqlString(String(this.value))}`;
     }
     return "FALSE";
   }

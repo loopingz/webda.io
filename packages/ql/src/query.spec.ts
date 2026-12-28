@@ -550,6 +550,41 @@ class QueryTest {
   }
 
   @test
+  absentValuesFailComparisons() {
+    const target = { a: null, zero: 0, empty: "", nested: {} };
+    // A comparison needs a value: an absent attribute matches none, whatever the operator
+    for (const attribute of ["missing", "a", "nested.missing", "missing.deep"]) {
+      for (const query of [
+        `${attribute} != ''`,
+        `${attribute} != 'x'`,
+        `${attribute} != 0`,
+        `${attribute} = ''`,
+        `${attribute} = 0`,
+        `${attribute} = FALSE`,
+        `${attribute} < 1`,
+        `${attribute} <= 0`,
+        `${attribute} > -1`,
+        `${attribute} >= 0`,
+        `${attribute} IN ['', 0, FALSE]`,
+        `${attribute} LIKE '%'`,
+        `${attribute} CONTAINS ''`
+      ]) {
+        assert.strictEqual(new WebdaQL.QueryValidator(query).eval(target), false, query);
+      }
+      assert.strictEqual(new WebdaQL.QueryValidator(`${attribute} IS NULL`).eval(target), true);
+      assert.strictEqual(new WebdaQL.QueryValidator(`${attribute} != 'x' OR ${attribute} IS NULL`).eval(target), true);
+    }
+    // A value bound to null matches no attribute either
+    const bound = new WebdaQL.ComparisonExpression("=", "a", null);
+    assert.strictEqual(bound.eval(target), false);
+    assert.strictEqual(bound.eval({}), false);
+    // Present falsy values still compare
+    for (const query of ["zero != 1", "zero = 0", "zero <= 0", "zero >= 0", "empty = ''", "empty != 'x'"]) {
+      assert.strictEqual(new WebdaQL.QueryValidator(query).eval(target), true, query);
+    }
+  }
+
+  @test
   isNull() {
     const target = { a: null, b: "x", c: 0, d: false, e: "", nested: { f: null, g: 1 } };
     const cases: { [query: string]: boolean } = {

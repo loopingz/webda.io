@@ -315,6 +315,12 @@ class CosmosTest extends AzureTest {
     await expect(raw.deleteMany("name = 'new'")).rejects.toThrow("deleteMany needs a DELETE statement");
   }
 
+  @test inequalityLeavesAbsentValuesOut() {
+    const { query, parameters } = cosmosQuery(new QL.QueryValidator("name != 'x'").getQuery());
+    expect(query).toBe('SELECT * FROM c WHERE (c["value"]["name"] != @p0 AND NOT IS_NULL(c["value"]["name"]))');
+    expect(parameters).toEqual([{ name: "@p0", value: "x" }]);
+  }
+
   @test emptyBooleanQueriesPreserveTheirMeaning() {
     for (const [filter, expected] of [
       [new QL.BooleanExpression(true), "true"],

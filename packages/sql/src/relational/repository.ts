@@ -465,7 +465,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
           ? new WebdaQL.OrExpression(
               columns.map((c, i) => new SQLColumnComparisonExpression("!=", quoted[i], values[i], c.type, this.sql))
             )
-          : new WebdaQL.BooleanExpression(true);
+          : new SQLConditionExpression(`(${quoted.map(c => `${c} IS NOT NULL`).join(" OR ")})`);
       }
     }
     const text = `(${quoted.map(c => this.sql.castText(c)).join(` || ${sqlString(separator)} || `)})`;

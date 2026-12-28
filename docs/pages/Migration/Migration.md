@@ -412,6 +412,16 @@ transport. Review these lists before the upgrade.
 The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
 posts, its subscriptions and the relations to them.
 
+## Absent values in the queries
+
+A field that is missing or `null` matches no comparison of WebdaQL. Before, `status != 'draft'` returned the objects
+without `status` too, and `count <= 0` matched a `null` in memory but not in a database. This applies to the queries of
+every store, to the permission queries of the models, to the subscriptions, to the operation `permission` and to the
+conditions of the feature flags.
+
+- To keep the objects without the field, write `status != 'draft' OR status IS NULL`.
+- `userId != ''` is now false for an anonymous caller.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

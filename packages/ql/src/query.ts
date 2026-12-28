@@ -909,6 +909,8 @@ export abstract class Expression<T = string> {
  * - `CONTAINS` checks if an array field contains a value (`field CONTAINS 'a'`)
  * - `IS NULL` matches a missing, `undefined` or `null` field (`field IS NULL`)
  * - `IS NOT NULL` matches any other value (`field IS NOT NULL`)
+ *
+ * A missing, `undefined` or `null` field matches `IS NULL` only: every other operator is false on it, `!=` included
  */
 export type ComparisonOperator =
   "=" | "<=" | ">=" | "<" | ">" | "!=" | "LIKE" | "IN" | "CONTAINS" | "IS NULL" | "IS NOT NULL";
@@ -1073,6 +1075,10 @@ export class ComparisonExpression<T extends ComparisonOperator = ComparisonOpera
     ) {
       left = left.toISOString();
     }
+    // A comparison needs a value: an absent attribute is neither equal to nor different from anything
+    if (left === undefined || left === null) {
+      return this.operator === "IS NULL";
+    }
     switch (this.operator) {
       case "=":
         // ignore strong type on purpose
@@ -1088,9 +1094,6 @@ export class ComparisonExpression<T extends ComparisonOperator = ComparisonOpera
       case "!=":
         return left != this.value;
       case "LIKE":
-        if (left === undefined || left === null) {
-          return false;
-        }
         if (typeof left === "string") {
           // Grammar definie value as stringLiteral
           return left.match(ComparisonExpression.likeToRegex(this.value as string)) !== null;
@@ -1104,9 +1107,9 @@ export class ComparisonExpression<T extends ComparisonOperator = ComparisonOpera
         }
         return false;
       case "IS NULL":
-        return left === undefined || left === null;
+        return false;
       case "IS NOT NULL":
-        return left !== undefined && left !== null;
+        return true;
     }
   }
 

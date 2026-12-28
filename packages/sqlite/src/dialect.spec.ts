@@ -70,7 +70,7 @@ describe("SQLiteDialect query translation", () => {
   });
 
   it("uses IS NOT for !=", async () => {
-    expect(await where("s != 'x'")).toBe(`${T("$.s")} IS NOT 'x'`);
+    expect(await where("s != 'x'")).toBe(`(${T("$.s")} IS NOT 'x' AND ${T("$.s")} IS NOT NULL)`);
   });
 
   it("translates CONTAINS with json_each", async () => {

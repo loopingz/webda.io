@@ -37,6 +37,7 @@ const results = Object.values(this.storage).filter(obj => query.filter.eval(obj)
 | ----------------------- | ------------------------------------------------------------ |
 | `status = 'published'`  | `obj.status === 'published'`                                 |
 | `viewCount >= 100`      | `obj.viewCount >= 100`                                       |
+| `status != 'draft'`     | `obj.status` is present and `obj.status != 'draft'`          |
 | `tags CONTAINS 'ts'`    | `Array.isArray(obj.tags) && obj.tags.includes('ts')`         |
 | `title LIKE 'Intro%'`   | `ComparisonExpression.likeToRegex('Intro%').test(obj.title)` |
 | `deletedAt IS NULL`     | `obj.deletedAt === undefined \|\| obj.deletedAt === null`    |
@@ -53,7 +54,7 @@ The MongoDB store (`packages/mongodb/src/mongodb.service.ts`) translates the WQL
 | WQL operator           | MongoDB equivalent                                                            |
 | ---------------------- | ----------------------------------------------------------------------------- |
 | `field = value`        | `{ field: value }`                                                            |
-| `field != value`       | `{ field: { $ne: value } }`                                                   |
+| `field != value`       | `{ field: { $nin: [value, null] } }` (not a null or missing field)            |
 | `field > value`        | `{ field: { $gt: value } }`                                                   |
 | `field >= value`       | `{ field: { $gte: value } }`                                                  |
 | `field < value`        | `{ field: { $lt: value } }`                                                   |
@@ -126,7 +127,7 @@ The PostgreSQL store uses the SQL repository shared with SQLite (`packages/sql/s
 | WQL operator           | SQL equivalent                                                                                            |
 | ---------------------- | --------------------------------------------------------------------------------------------------------- |
 | `field = 'value'`      | `field = 'value'`                                                                                         |
-| `field != value`       | `field IS DISTINCT FROM value` (null-safe)                                                                |
+| `field != value`       | `(field IS DISTINCT FROM value AND field IS NOT NULL)` (not a null or missing field)                      |
 | `field > value`        | `field > value`                                                                                           |
 | `field >= value`       | `field >= value`                                                                                          |
 | `field < value`        | `field < value`                                                                                           |

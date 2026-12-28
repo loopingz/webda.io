@@ -20,6 +20,18 @@ WebdaQL supports comparison operators, logical operators, and special-form opera
 
 All comparison operators work on strings, integers, and booleans.
 
+### Absent values
+
+A field that is missing, `undefined` or `null` has no value to compare: every operator is false on it, `!=` included. Only
+`IS NULL` matches it. Every store follows this rule.
+
+```
+status != 'draft'                        -- not the objects without status
+status != 'draft' OR status IS NULL      -- these too
+```
+
+This matters most in an operation `permission`: `userId != ''` is false for an anonymous caller, who has no `userId`.
+
 ### String comparison
 
 ```

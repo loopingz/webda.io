@@ -431,6 +431,15 @@ it refuses to an anonymous caller. The conditions of IAM and of the feature flag
 their columns. They count the second-factor attempts of the sessions that already verified one, so that wrong codes sent
 with the password alone no longer lock them out.
 
+## Hawk keys
+
+- The Hawk service reads the key on each request: a replaced secret or a deleted key is refused at once on every
+  instance. `getApiKey()` lost its second parameter, which was only there to skip the cache, and `checkNonce()` returns
+  a promise: update the classes overriding them.
+- With several instances, set the `nonceModel` parameter of the Hawk service to `Webda/HawkNonce` to reject a request
+  replayed on another instance, see [Hawk](../Security/Hawk.md#replayed-requests). It is off by default, since it
+  writes one record per request.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

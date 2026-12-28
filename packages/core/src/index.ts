@@ -33,6 +33,7 @@ export * from "./core/hooks.js";
 export * from "./cache/cache.js";
 export * from "./stores/memory.service.js";
 export {
+  UuidModel,
   MemoryRepository,
   EventRepository,
   useRepository,

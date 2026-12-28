@@ -51,11 +51,19 @@ export class CryptoServiceParameters extends ServiceParameters {
   /**
    * Name of the configuration encrypter that wraps the private and symmetric keys stored in the registry
    *
-   * Any registered encrypter: `pki`, or the one of a key management service. Without it, the keys are wrapped
-   * with the environment variable `WEBDA_KEYS_SECRET` when it is set, and stored in clear otherwise. Keys stored
-   * in clear are still read, and wrapped at the next start.
+   * Any registered encrypter that holds a secret outside of the store: `pki`, or the one of a key management
+   * service, not `self`, `local` nor `none`. Without it, the keys are wrapped with the environment variable
+   * `WEBDA_KEYS_SECRET` when it is set, and stored in clear otherwise. With a wrapper, the keys stored in clear are
+   * refused, unless `keysMigration` is on.
    */
   keysEncrypter?: string;
+  /**
+   * Accept the keys stored in clear, or wrapped by another encrypter, and wrap them at start
+   *
+   * For the one start that enables or changes `keysEncrypter`: turn it off after. The environment variable
+   * `WEBDA_KEYS_MIGRATION=true` does the same.
+   */
+  keysMigration?: boolean;
   /**
    * Accept the tokens, HMACs and encrypted values in the format of the previous versions, for the keys created
    * by them

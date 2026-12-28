@@ -123,6 +123,9 @@ A name without `/` gets your package namespace (`Payment` → `MyApp/Payment`), 
 An alias equal to the identifier of another model fails the build. Rows stored as `MyApp/Payment`, `Payment`,
 `payment` or `Legacy/Payment` load as `Transaction`, and `webda migrate` rewrites them to `MyApp/Transaction`.
 
+The values of the `EncryptedField` attributes are bound to the name of the model: the alias also lets the renamed model
+read them. Keep it until `webda crypto reencrypt` completed.
+
 The store parameter `modelAliases` is removed, and so are `defaultModel` and `forceModel`.
 
 ## Unknown and ambiguous types

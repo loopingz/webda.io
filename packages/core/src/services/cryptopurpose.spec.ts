@@ -1,12 +1,19 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import jwt from "jsonwebtoken";
-import { createCipheriv, createHmac, generateKeyPairSync, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, generateKeyPairSync, randomBytes } from "node:crypto";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
-import { CryptoService, KEYS_SECRET_ENV, parseEncryptedValue, useCrypto } from "./cryptoservice.service.js";
+import {
+  CryptoService,
+  KEYS_MIGRATION_ENV,
+  KEYS_PREVIOUS_SECRET_ENV,
+  KEYS_SECRET_ENV,
+  parseEncryptedValue,
+  useCrypto
+} from "./cryptoservice.service.js";
 import { CryptoServiceParameters } from "./icryptoservice.js";
 import { WebdaApplicationTest } from "../test/application.js";
 import { useRegistry } from "../models/registry.model.js";
@@ -16,6 +23,7 @@ import { User } from "../models/user.model.js";
 import { SecureCookie } from "../session/cookie.js";
 import { HttpContext } from "../contexts/httpcontext.js";
 import { useCore } from "../core/hooks.js";
+import { useApplication } from "../application/hooks.js";
 
 const SECRET = { access_token: "plain-access-value" };
 const b64u = (value: string | Buffer) => Buffer.from(value).toString("base64url");
@@ -57,7 +65,7 @@ function legacyEncrypt(data: any, id: string, symetric: string): string {
 class CryptoStateTest extends WebdaApplicationTest {
   self: any;
   logs: string[];
-  secret: string | undefined;
+  env: Record<string, string | undefined>;
 
   getTestConfiguration() {
     return {
@@ -69,8 +77,11 @@ class CryptoStateTest extends WebdaApplicationTest {
   async beforeEach() {
     await super.beforeEach();
     this.logs = [];
-    this.secret = process.env[KEYS_SECRET_ENV];
-    delete process.env[KEYS_SECRET_ENV];
+    this.env = {};
+    for (const name of [KEYS_SECRET_ENV, KEYS_PREVIOUS_SECRET_ENV, KEYS_MIGRATION_ENV]) {
+      this.env[name] = process.env[name];
+      delete process.env[name];
+    }
     this.self = CryptoService.getEncrypter("self");
     // The application is shared by the tests of the suite
     const crypto: any = this.recorded(useCrypto());
@@ -84,7 +95,13 @@ class CryptoStateTest extends WebdaApplicationTest {
       repository.storage.clear();
     }
     Object.assign(crypto, { keys: undefined, current: undefined, age: undefined, storedCurrent: undefined });
-    Object.assign(crypto, { reencrypted: undefined, warned: new Set(), unknownKeyReload: 0, jwks: {}, clearKeys: [] });
+    Object.assign(crypto, {
+      reencrypted: undefined,
+      warned: new Set(),
+      unknownKeyReload: 0,
+      jwks: {},
+      unprotected: []
+    });
     crypto.derivedKeys.clear();
     crypto.unwrapped.clear();
     crypto.nextRefresh = Date.now() + 3600 * 1000;
@@ -92,8 +109,10 @@ class CryptoStateTest extends WebdaApplicationTest {
   }
 
   async afterEach() {
-    if (this.secret === undefined) delete process.env[KEYS_SECRET_ENV];
-    else process.env[KEYS_SECRET_ENV] = this.secret;
+    for (const [name, value] of Object.entries(this.env)) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
     CryptoService.registerEncrypter("self", this.self);
     await super.afterEach();
   }
@@ -423,8 +442,19 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
     await (await this.newService()).init();
     debug.restore();
     process.env[KEYS_SECRET_ENV] = randomBytes(32).toString("base64");
-    await (await this.newService()).init();
+    await this.migrate();
     assert.strictEqual(this.logs.filter(l => l.includes("The keys are stored in clear")).length, 0);
+  }
+
+  /**
+   * Wrap the stored keys as the migration step does
+   * @param params - parameters of the service
+   * @returns the service that wrapped them
+   */
+  async migrate(params: any = {}): Promise<any> {
+    const service = await this.newService({ keysMigration: true, ...params });
+    await service.init();
+    return service;
   }
 
   @test
@@ -432,10 +462,19 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
     const first = useCrypto().current;
     const token = await useCrypto().jwtSign({ sub: "u1" });
     process.env[KEYS_SECRET_ENV] = randomBytes(32).toString("base64");
-    // The keys stored in clear are read, then wrapped
+    // The keys stored in clear are refused, except by the migration step that wraps them
+    await assert.rejects(
+      async () => (await this.newService()).init(),
+      new RegExp(`Keys stored in clear are refused .*${first}.*${KEYS_MIGRATION_ENV}=true`)
+    );
+    assert.ok((await this.stored(first)).privateKey);
+    process.env[KEYS_MIGRATION_ENV] = "true";
+    await (await this.newService()).init();
+    delete process.env[KEYS_MIGRATION_ENV];
+    assert.ok(this.logs.some(l => l.includes(`Keys wrapped in the registry: ${first}`)));
+    assert.ok(this.logs.some(l => l.includes("turn keysMigration")));
     const service: any = await this.newService();
     await service.init();
-    assert.ok(this.logs.some(l => l.includes(`Keys wrapped in the registry: ${first}`)));
     let stored = await this.stored(first);
     assert.deepStrictEqual(Object.keys(stored).sort(), ["created", "publicKey", "v", "wrapped"]);
     assert.ok(stored.wrapped.startsWith("env:"));
@@ -448,7 +487,7 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
     assert.strictEqual(stored.symetric, undefined);
     // Another instance with the secret reads them, once
     const other: any = await this.newService();
-    const unwrap = this.stub(other, "wrapSecret").callThrough();
+    const unwrap = this.stub(other, "unwrapSecret").callThrough();
     await other.init();
     assert.strictEqual((await other.jwtVerify(await service.jwtSign({ sub: "u2" }))).sub, "u2");
     assert.strictEqual(unwrap.callCount, 2);
@@ -470,32 +509,167 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
     assert.strictEqual((await other.getCurrentKeys()).id, service.current);
     assert.ok(this.logs.some(l => l.includes("Cannot read the keys, keeping the loaded ones: Cannot unwrap key")));
     await useRegistry().removeAttribute("keys", "key_zzzzzzzz");
-    // Without the secret, or with a weak one, the service does not start
+    // Without the secret, with another one, or with a weak one, the service does not start
+    const secret = process.env[KEYS_SECRET_ENV];
     delete process.env[KEYS_SECRET_ENV];
     await assert.rejects(
       async () => (await this.newService()).init(),
-      /Cannot unwrap key .*WEBDA_KEYS_SECRET must hold/
+      /Cannot unwrap key .*WEBDA_KEYS_SECRET must hold the secret/
     );
-    process.env[KEYS_SECRET_ENV] = "short";
-    await assert.rejects(async () => (await this.newService()).init(), /WEBDA_KEYS_SECRET must hold 32 characters/);
+    process.env[KEYS_PREVIOUS_SECRET_ENV] = secret;
+    await assert.rejects(async () => (await this.newService()).init(), /WEBDA_KEYS_SECRET_PREVIOUS needs/);
+    delete process.env[KEYS_PREVIOUS_SECRET_ENV];
     process.env[KEYS_SECRET_ENV] = randomBytes(32).toString("base64");
     await assert.rejects(async () => (await this.newService()).init(), /Wrong key or altered data/);
+    // Whatever the registry holds
+    await useRegistry().delete("keys");
+    for (const weak of ["short", ""]) {
+      process.env[KEYS_SECRET_ENV] = weak;
+      await assert.rejects(async () => (await this.newService()).init(), /WEBDA_KEYS_SECRET must hold 32 characters/);
+    }
+  }
+
+  @test
+  async alteredKeysAreRefused() {
+    const crypto = useCrypto();
+    const first = crypto.current;
+    process.env[KEYS_SECRET_ENV] = randomBytes(32).toString("base64");
+    const service = await this.migrate();
+    const good = await this.stored(first);
+    service.parameters.keysMigration = undefined;
+    const added = { ...legacyKeySet(), created: good.created, v: 2 };
+    const refused = async (id: string, key: any, message: RegExp) => {
+      const before = await this.stored(id);
+      await useRegistry().setAttribute("keys", `key_${id}`, key);
+      await assert.rejects(() => service.load(), message);
+      await assert.rejects(async () => (await this.newService()).init(), message);
+      if (before) await useRegistry().setAttribute("keys", `key_${id}`, before);
+      else await useRegistry().removeAttribute("keys", `key_${id}`);
+    };
+    const id = (parseInt(first, 36) + 1).toString(36);
+    await refused(id, added, /Keys stored in clear are refused/);
+    await refused(first, { ...good, publicKey: added.publicKey }, /publicKey is not the one of privateKey/);
+    await refused(first, { ...good, created: good.created + 1 }, /it was altered/);
+    await refused(first, { ...good, v: undefined }, /it was altered/);
+    // Nor a key wrapped by something else than the wrapper of the application
+    for (const name of ["none", "local", "self", "vault"]) {
+      const content = JSON.stringify({ id, ...added });
+      await refused(
+        id,
+        { publicKey: added.publicKey, created: added.created, v: 2, wrapped: `${name}:${content}` },
+        /it is wrapped by/
+      );
+    }
+    await service.load();
+    assert.strictEqual(service.current, first);
+  }
+
+  @test
+  async unusableSecretsAreRefused() {
+    const crypto: any = useCrypto();
+    const key = legacyKeySet();
+    const dir = mkdtempSync(join(tmpdir(), "webda-crypto-check-"));
+    const file = join(dir, "keys.json");
+    try {
+      const good = randomBytes(16).toString("base64");
+      for (const [change, message] of [
+        [{ symetric: "" }, /symetric must be 16 random bytes at least/],
+        [{ symetric: "****" }, /symetric must be 16 random bytes at least/],
+        [{ symetric: "changeme" }, /symetric must be 16 random bytes at least/],
+        [{ symetric: randomBytes(15).toString("base64") }, /symetric must be 16 random bytes at least/],
+        [{ privateKey: "" }, /must be a key pair in PEM format/],
+        [{ publicKey: "text" }, /must be a key pair in PEM format/],
+        [{ publicKey: legacyKeySet().publicKey }, /publicKey is not the one of privateKey/]
+      ] as [any, RegExp][]) {
+        writeFileSync(file, JSON.stringify({ current: "k1", key_k1: { ...key, symetric: good, ...change } }));
+        await assert.rejects(async () => (await this.newService({ keysFile: file })).init(), message);
+        await useRegistry().setAttribute("keys", "key_1", { ...key, symetric: good, ...change });
+        await assert.rejects(() => crypto.load(), message);
+        await assert.rejects(async () => (await this.newService()).init(), message);
+      }
+      await useRegistry().setAttribute("keys", "key_1", { ...key, symetric: undefined });
+      await assert.rejects(() => crypto.load(), /symetric must be 16 random bytes at least/);
+      await useRegistry().removeAttribute("keys", "key_1");
+      writeFileSync(file, JSON.stringify({ current: "k1", key_k1: { ...key, symetric: good } }));
+      await (await this.newService({ keysFile: file })).init();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  @test
+  async keyIds() {
+    const dir = mkdtempSync(join(tmpdir(), "webda-crypto-ids-"));
+    const file = join(dir, "keys.json");
+    try {
+      const old = legacyKeySet();
+      const write = (content: any) => writeFileSync(file, JSON.stringify(content));
+      const service = async () => (await this.newService({ keysFile: file })).init();
+      for (const id of ["2026.01", "a b", "é", "-a", "__proto__", "a".repeat(65)]) {
+        const content = `{"current":${JSON.stringify(id)},${JSON.stringify(`key_${id}`)}:${JSON.stringify(old)}}`;
+        writeFileSync(file, content);
+        await assert.rejects(service, /Invalid key id/, id);
+      }
+      write({ current: "k2", key_k2: old, "key_2026.01": { ...old, v: 2 } });
+      await assert.rejects(service, /Invalid key id '2026.01'/);
+      // The key of a previous version still reads what it produced
+      write({ current: "k2", key_k2: { ...legacyKeySet(), v: 2 }, "key_2026.01": old });
+      const crypto = await service();
+      assert.deepStrictEqual(await crypto.decrypt(legacyEncrypt(SECRET, "2026.01", old.symetric)), SECRET);
+      const mac = `2026.01.${createHmac("sha256", old.symetric).update("data").digest("hex")}`;
+      assert.strictEqual(await crypto.hmacVerify("data", mac), true);
+      assert.deepStrictEqual(await crypto.decrypt(await crypto.encrypt(SECRET)), SECRET);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 
   @test
   async wrappedWithAnEncrypter() {
     const first = useCrypto().current;
     const calls: string[] = [];
-    CryptoService.registerEncrypter("vault", {
+    let give = (data: string) => Buffer.from(data, "base64url").toString();
+    const vault = {
       configure: async (options: any, context: any) => {
         calls.push(`configure ${context.mode}`);
       },
       encrypt: async (data: string) => b64u(data),
-      decrypt: async (data: string) => Buffer.from(data, "base64url").toString()
+      decrypt: async (data: string) => give(data)
+    };
+    CryptoService.registerEncrypter("vault", vault);
+    CryptoService.registerEncrypter("vault2", vault);
+    CryptoService.registerEncrypter("clear", {
+      encrypt: async (data: string) => data,
+      decrypt: async (data: string) => data
     });
     try {
-      const service: any = await this.newService({ keysEncrypter: "vault" });
-      await service.init();
+      // An encrypter without a secret of its own
+      for (const name of ["self", "local", "none"]) {
+        await assert.rejects(
+          () => this.migrate({ keysEncrypter: name }),
+          /it holds no secret kept outside of the store/
+        );
+      }
+      // One that does not give the key back, or does not hide it: the stored key is kept
+      const read = give;
+      for (const broken of [
+        () => {
+          throw new Error("Permission denied");
+        },
+        () => "text",
+        (data: string) => JSON.stringify({ ...JSON.parse(read(data)), symetric: "other" })
+      ]) {
+        give = broken;
+        await assert.rejects(
+          () => this.migrate({ keysEncrypter: "vault" }),
+          /Permission denied|it does not hold a key|does not give it back/
+        );
+      }
+      give = read;
+      await assert.rejects(() => this.migrate({ keysEncrypter: "clear" }), /does not protect key/);
+      await assert.rejects(() => this.migrate({ keysEncrypter: "missing" }), /Unknown encrypter 'missing'/);
+      assert.ok((await this.stored(first)).privateKey);
+      const service: any = await this.migrate({ keysEncrypter: "vault" });
       const stored = await this.stored(first);
       assert.ok(stored.wrapped.startsWith("vault:"));
       assert.ok(calls.includes("configure encrypt"));
@@ -513,21 +687,93 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
       });
       await assert.rejects(() => reader.load(), /it holds the secrets of another key/);
       await useRegistry().setAttribute("keys", `key_${first}`, stored);
-      // An encrypter that is not registered
+      // Another encrypter: with the migration step
+      await assert.rejects(
+        async () => (await this.newService({ keysEncrypter: "vault2" })).init(),
+        /it is wrapped by 'vault', not by 'vault2'/
+      );
+      await this.migrate({ keysEncrypter: "vault2" });
+      assert.ok((await this.stored(first)).wrapped.startsWith("vault2:"));
+      // An encrypter that fails is told as such, not as another instance that rotated
       const missing = await this.newService({ keysEncrypter: "missing" });
-      await assert.rejects(() => missing.rotate(), /The keys were not rotated/);
-      // The stored keys cannot be wrapped: they are still read
-      await useRegistry().delete("keys");
-      const clear = await this.newService();
-      await clear.init();
-      const failing = await this.newService({ keysEncrypter: "missing" });
-      await failing.init();
-      assert.strictEqual(failing.current, clear.current);
-      assert.ok(this.logs.some(l => l.includes("Cannot wrap the keys stored in clear: Unknown encrypter 'missing'")));
-      assert.ok((await this.stored(clear.current)).privateKey);
+      await assert.rejects(() => missing.rotate(), /Unknown encrypter 'missing'/);
     } finally {
-      delete (<any>CryptoService).encrypters.vault;
+      for (const name of ["vault", "vault2", "clear"]) delete (<any>CryptoService).encrypters[name];
     }
+  }
+
+  @test
+  async changingTheEnvironmentSecret() {
+    const [before, after] = [randomBytes(32).toString("base64"), randomBytes(32).toString("base64")];
+    const start = async (secret: string, previous?: string) => {
+      process.env[KEYS_SECRET_ENV] = secret;
+      if (previous) process.env[KEYS_PREVIOUS_SECRET_ENV] = previous;
+      else delete process.env[KEYS_PREVIOUS_SECRET_ENV];
+      const service = await this.newService();
+      await service.init();
+      return service;
+    };
+    const first = useCrypto().current;
+    process.env[KEYS_SECRET_ENV] = before;
+    await this.migrate();
+    const value = await (await start(before)).encrypt(SECRET);
+    // 1. Every instance reads both, and wraps with the old one
+    const wrapped = (await this.stored(first)).wrapped;
+    await start(before, after);
+    assert.strictEqual((await this.stored(first)).wrapped, wrapped);
+    // 2. The new one wraps: the instances of step 1 still start
+    const changed = await start(after, before);
+    assert.notStrictEqual((await this.stored(first)).wrapped, wrapped);
+    await changed.rotate();
+    assert.deepStrictEqual(await (await start(before, after)).decrypt(value), SECRET);
+    // The instance of step 1 wrapped again with its own: step 2 is over when it is stopped
+    await start(after, before);
+    // 3. The old one is not needed anymore
+    const last = await start(after);
+    assert.strictEqual(last.current, changed.current);
+    assert.deepStrictEqual(await last.decrypt(value), SECRET);
+    await assert.rejects(() => start(before), /Cannot unwrap key/);
+  }
+
+  @test
+  async wrappingNeverPutsBackARemovedKey() {
+    const crypto: any = useCrypto();
+    const first = crypto.current;
+    await useRegistry().setAttribute("keys", "current", first);
+    await crypto.rotate();
+    process.env[KEYS_SECRET_ENV] = randomBytes(32).toString("base64");
+    const service: any = await this.newService({ keysMigration: true });
+    await service.load();
+    // The key is removed between the read of the keys and their write
+    const wrap = service.wrapKey.bind(service);
+    const stub = this.stub(service, "wrapKey").callsFake(async (...args: any[]) => {
+      stub.restore();
+      await crypto.retireKeys({ all: true, force: true });
+      return wrap(...args);
+    });
+    await service.wrapStoredKeys();
+    assert.strictEqual(await this.stored(first), undefined);
+    assert.ok((await this.stored(crypto.current)).wrapped);
+    // Everything was removed
+    service.unprotected = [first];
+    await service.wrapStoredKeys();
+    assert.ok(this.logs.some(l => l.includes("Keys wrapped in the registry: none")));
+    // A key whose removal is in progress is ignored
+    await useRegistry().setAttribute("keys", `key_${first}`, null);
+    await service.load();
+    assert.deepStrictEqual(Object.keys(service.keys), [crypto.current]);
+    // Keys stored before the changes were numbered
+    await useRegistry().removeAttribute("keys", "revision");
+    service.unprotected = [crypto.current];
+    await service.wrapStoredKeys();
+    assert.ok((await useRegistry().get<any>("keys")).revision);
+    // The write fails each time
+    service.unprotected = [crypto.current];
+    const patch = this.stub(useRegistry() as any, "patch").callsFake(async () => {
+      throw new Error("Store unavailable");
+    });
+    await assert.rejects(() => service.wrapStoredKeys(), /Store unavailable/);
+    assert.strictEqual(patch.callCount, 5);
   }
 
   @test
@@ -628,8 +874,10 @@ class EncryptedFieldBindingTest extends CryptoStateTest {
     const key = Ident.key("bind3", "google");
     const ident = await this.newIdent("bind3");
     const full = crypto.getFieldContexts(ident, "tokens");
-    assert.strictEqual(full.length, 3);
-    assert.ok(full[0].includes("bind3"));
+    const weak = full.filter(c => !c?.includes("bind3"));
+    assert.ok(full[0].startsWith("field|Webda/Ident|") && full[0].includes("bind3"));
+    assert.strictEqual(weak[0], "field|Webda/Ident||tokens");
+    assert.strictEqual(weak[weak.length - 1], undefined);
     assert.deepStrictEqual(await crypto.decrypt(ident.tokens.__ciphertext, full[0]), SECRET);
     // Encrypted before the record had a key, or outside of a model
     const noKey = Object.assign(Object.create(Ident.prototype), {
@@ -637,17 +885,17 @@ class EncryptedFieldBindingTest extends CryptoStateTest {
         throw new Error("No key");
       }
     });
-    assert.deepStrictEqual(crypto.getFieldContexts(noKey, "tokens"), full.slice(1));
+    assert.deepStrictEqual(crypto.getFieldContexts(noKey, "tokens"), weak);
     noKey.getPrimaryKey = () => undefined;
-    assert.deepStrictEqual(crypto.getFieldContexts(noKey, "tokens"), full.slice(1));
-    for (const context of full.slice(1)) {
-      const weak = await crypto.encrypt(SECRET, context);
-      await Ident.ref(key).patch({ tokens: { __ciphertext: weak } } as any);
+    assert.deepStrictEqual(crypto.getFieldContexts(noKey, "tokens"), weak);
+    for (const context of weak) {
+      const unbound = await crypto.encrypt(SECRET, context);
+      await Ident.ref(key).patch({ tokens: { __ciphertext: unbound } } as any);
       const loaded = await Ident.ref(key).get();
       assert.deepStrictEqual(await loaded.tokens.get(), SECRET);
       // Saved bound to the record
       const stored = (await Ident.ref(key).get()).tokens.__ciphertext;
-      assert.notStrictEqual(stored, weak);
+      assert.notStrictEqual(stored, unbound);
       assert.deepStrictEqual(await crypto.decrypt(stored, full[0]), SECRET);
     }
     // A value of a previous version
@@ -661,6 +909,82 @@ class EncryptedFieldBindingTest extends CryptoStateTest {
     assert.deepStrictEqual(await crypto.decrypt(stored, full[0]), SECRET);
     // Nothing matches
     await assert.rejects(() => crypto.decryptField(stored, ["a", "b"]), /Wrong key or altered data/);
+  }
+
+  @test
+  async renamedModel() {
+    const crypto = useCrypto();
+    const key = Ident.key("rename1", "google");
+    const ident = await this.newIdent("rename1");
+    const current = crypto.getFieldContexts(ident, "tokens")[0];
+    const metadata = (Ident as any).Metadata;
+    const former = await crypto.encrypt(SECRET, current.replace("Webda/Ident", "App/FormerIdent"));
+    const store = () => Ident.ref(key).patch({ tokens: { __ciphertext: former } } as any);
+    await store();
+    // Without an alias: an explicit error, and nothing is written
+    const read = async () => (await Ident.ref(key).get()).tokens.get();
+    await assert.rejects(read, /A renamed model needs a @WebdaAlias/);
+    let report = await crypto.reencryptStores();
+    assert.strictEqual(report.complete, false);
+    assert.match(report.failures[0].reason, /@WebdaAlias/);
+    assert.strictEqual((await Ident.ref(key).get()).tokens.__ciphertext, former);
+    // With it: read, and bound to the new name by a read or by the command
+    (Ident as any).Metadata = { ...metadata, Aliases: ["App/FormerIdent"] };
+    try {
+      assert.deepStrictEqual(await read(), SECRET);
+      await store();
+      report = await crypto.reencryptStores();
+      assert.strictEqual(report.complete, true);
+      assert.strictEqual(report.reencrypted, 1);
+    } finally {
+      (Ident as any).Metadata = metadata;
+    }
+    assert.deepStrictEqual(await read(), SECRET);
+    // A model that extends and replaces another one reads its values
+    class AppIdent extends Ident {}
+    (AppIdent as any).Metadata = { ...metadata, Identifier: "App/Ident", Aliases: undefined };
+    this.stub(useApplication() as any, "getModelId").callsFake(() => "App/Ident");
+    const contexts = crypto.getFieldContexts(new AppIdent(key as any), "tokens");
+    assert.ok(contexts[0].startsWith("field|App/Ident|"));
+    assert.ok(contexts.includes(current));
+  }
+
+  @test
+  async fieldsReadWithoutTheirRecord() {
+    const crypto = useCrypto();
+    const key = Ident.key("nested1", "google");
+    await this.newIdent("nested1");
+    const nested = new EncryptedField();
+    await nested.set("nested");
+    const legacyId = await this.useLegacyKey();
+    const legacy = legacyEncrypt("legacy", legacyId, crypto.keys[legacyId].symetric);
+    await Ident.ref(key).patch({ __profile: { api: nested, old: { __ciphertext: legacy } } } as any);
+    // The application makes a field of it
+    const read = async (name: string) => {
+      const { __profile } = await Ident.ref(key).get();
+      return Object.assign(new EncryptedField(), __profile[name]).get();
+    };
+    const report = await crypto.reencryptStores();
+    assert.strictEqual(report.complete, true);
+    assert.strictEqual(report.reencrypted, 3);
+    assert.strictEqual(await read("api"), "nested");
+    assert.strictEqual(await read("old"), "legacy");
+    // A field bound to its record by the application stays bound
+    const ident = await Ident.ref(key).get();
+    const bound = new EncryptedField().bind(() => ({ instance: ident, path: "__profile.bound" }));
+    await bound.set("bound");
+    await Ident.ref(key).patch({ __profile: { bound } } as any);
+    (crypto as any).getNextId = () => ({ id: (parseInt(crypto.current, 36) + 1).toString(36), age: 0 });
+    try {
+      await crypto.rotate();
+    } finally {
+      delete (crypto as any).getNextId;
+    }
+    const last = await crypto.reencryptStores();
+    assert.strictEqual(last.complete, true);
+    bound.__ciphertext = (await Ident.ref(key).get()).__profile.bound.__ciphertext;
+    assert.strictEqual(await bound.get(), "bound");
+    assert.strictEqual(crypto.needsReencryption(bound.__ciphertext), false);
   }
 
   @test
@@ -693,6 +1017,133 @@ class EncryptedFieldBindingTest extends CryptoStateTest {
     );
     assert.strictEqual((await loaded.mfa.totp.get()).secret, "UNBOUND");
     assert.strictEqual((await crypto.reencryptStores()).reencrypted, 0);
+  }
+}
+
+@suite
+class CryptoUpgradeTest extends CryptoStateTest {
+  /**
+   * What the previous version stored: its keys, a session and an encrypted value
+   * @returns the keys entry, the session cookie and the stored value
+   */
+  async previousVersion() {
+    const id = (Math.floor(Date.now() / 1000) - 3600).toString(36);
+    const key = legacyKeySet();
+    await useRegistry().delete("keys");
+    await useRegistry().put("keys", { current: id, [`key_${id}`]: key });
+    const ciphertext = legacyEncrypt(SECRET, id, key.symetric);
+    await Ident.getRepository().create(
+      new Ident({ ...Ident.key("up1", "google"), tokens: { __ciphertext: ciphertext } } as any)
+    );
+    return { id, key, ciphertext, session: jwt.sign({ userId: "u1" }, key.symetric, { keyid: `S${id}` }) };
+  }
+
+  /**
+   * Restart the service of the application on the stored keys
+   * @returns the service
+   */
+  async restart(): Promise<any> {
+    const crypto: any = useCrypto();
+    Object.assign(crypto, { keys: undefined, current: undefined, age: undefined });
+    crypto.unwrapped.clear();
+    await crypto.init();
+    return crypto;
+  }
+
+  @test
+  async upgradeThenRollback() {
+    const { id, key, session, ciphertext } = await this.previousVersion();
+    const ref = Ident.ref(Ident.key("up1", "google"));
+    // The backup asked before the upgrade
+    const backup = JSON.parse(JSON.stringify(await useRegistry().get("keys")));
+    // A new key replaces the one of the previous version at once, whatever the period
+    useCrypto().getParameters().autoRotate = 0;
+    const crypto = await this.restart();
+    assert.notStrictEqual(crypto.current, id);
+    assert.strictEqual(crypto.keys[crypto.current].v, 2);
+    assert.strictEqual((await this.loadCookie(session)).userId, "u1");
+    assert.deepStrictEqual(await (await ref.get()).tokens.get(), SECRET);
+    assert.ok((await ref.get()).tokens.__ciphertext.startsWith(`v2.${crypto.current}.`));
+    // Once: the next start keeps it
+    const { current } = crypto;
+    assert.strictEqual((await this.restart()).current, current);
+    assert.strictEqual((await crypto.reencryptStores()).complete, true);
+    // Rollback: the backup of the keys and of the data, as the previous version reads them
+    await useRegistry().delete("keys");
+    await useRegistry().put("keys", backup);
+    await ref.patch({ tokens: { __ciphertext: ciphertext } } as any);
+    const restored = await useRegistry().get<any>("keys");
+    const { symetric } = restored[`key_${restored.current}`];
+    assert.strictEqual(symetric, key.symetric);
+    const payload: any = jwt.verify((await ref.get()).tokens.__ciphertext, symetric);
+    const raw = Buffer.from(payload, "base64");
+    const decipher = createDecipheriv(
+      "aes-256-ctr",
+      new Uint8Array(Buffer.from(symetric, "base64")),
+      new Uint8Array(raw.subarray(0, 16))
+    );
+    assert.deepStrictEqual(JSON.parse(decipher.update(new Uint8Array(raw.subarray(16))).toString()), SECRET);
+  }
+
+  @test
+  async keysFileOfThePreviousVersion() {
+    const dir = mkdtempSync(join(tmpdir(), "webda-crypto-upgrade-"));
+    try {
+      const file = join(dir, "keys.json");
+      writeFileSync(file, JSON.stringify({ current: "k1", key_k1: legacyKeySet() }));
+      const service = await this.newService({ keysFile: file });
+      await service.init();
+      assert.strictEqual(service.current, "k1");
+      assert.ok(this.logs.some(l => l.includes("created by a previous version: rotate it with")));
+      await service.rotate();
+      assert.notStrictEqual(service.current, "k1");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  @test
+  async cookiesSignedWithAConfiguredSecret() {
+    const crypto = useCrypto();
+    const secretOrPublicKey = "configured-secret";
+    crypto.getParameters().jwt = { ...crypto.getParameters().jwt, secretOrPublicKey };
+    const before = jwt.sign({ userId: "u1" }, secretOrPublicKey);
+    assert.strictEqual((await this.loadCookie(before)).userId, "u1");
+    // What this version signs says its purpose, even without one
+    const plain = await crypto.jwtSign({ userId: "u1" });
+    assert.strictEqual((jwt.decode(plain) as any).pur, "");
+    assert.strictEqual((await crypto.jwtVerify(plain)).userId, "u1");
+    assert.deepStrictEqual(await this.loadCookie(plain), {});
+    assert.strictEqual(await crypto.jwtVerify(await crypto.jwtSign("text")), "text");
+    crypto.getParameters().legacyTokens = false;
+    assert.deepStrictEqual(await this.loadCookie(before), {});
+    // A token signed with the key of the caller gets no claim
+    const external = await crypto.jwtSign({ sub: "u1" }, { secretOrPublicKey: "external-secret" });
+    assert.strictEqual((jwt.decode(external) as any).pur, undefined);
+  }
+
+  @test
+  async asymmetricTokensWithoutPurposeSayIt() {
+    const crypto = useCrypto();
+    await this.useLegacyKey();
+    const options = { algorithm: "RS256" as const };
+    const token = await crypto.jwtSign({ userId: "u1" }, options);
+    assert.strictEqual((await crypto.jwtVerify(token, options)).pur, "");
+    // Even with a key that accepts the previous formats
+    await assert.rejects(() => crypto.jwtVerify(token, { ...options, purpose: "cookie:webda" }), /jwt purpose invalid/);
+  }
+
+  @test
+  async readNeverFailsBecauseOfTheReencryption() {
+    const { ciphertext } = await this.previousVersion();
+    const crypto = await this.restart();
+    const ident = await Ident.ref(Ident.key("up1", "google")).get();
+    const encrypt = this.stub(crypto, "encrypt").callsFake(async () => {
+      throw new Error("No keys");
+    });
+    assert.deepStrictEqual(await ident.tokens.get(), SECRET);
+    encrypt.restore();
+    assert.strictEqual((await Ident.ref(Ident.key("up1", "google")).get()).tokens.__ciphertext, ciphertext);
   }
 }
 

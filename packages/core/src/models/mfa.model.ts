@@ -291,6 +291,15 @@ export class MFA {
     if (data) {
       Object.assign(this, data);
     }
+    this.bindEncryptedFields();
+  }
+
+  /**
+   * Make the data of every factor an EncryptedField bound to the owner: the stored factors are plain objects
+   *
+   * `webda crypto reencrypt` calls it on the behaviors that hold encrypted fields.
+   */
+  bindEncryptedFields(): void {
     this.factors ??= {};
     for (const [method, entry] of Object.entries(this.factors)) {
       if (entry) {

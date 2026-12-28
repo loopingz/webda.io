@@ -425,17 +425,23 @@ One symmetric key signed every token, computed every HMAC and encrypted every va
 apart. Each use now has its own derived key, see [Tokens](../Concepts/Services/CryptoService.md#tokens):
 
 - what the previous version issued (sessions, tokens, HMACs, `EncryptedField` values) is still accepted for the keys
-  created before the upgrade, until they end their lifespan (60 days with the defaults). Nothing to migrate;
-  `webda crypto reencrypt` moves the encrypted values to the new format. **Deploy every instance of an application
-  together**: an instance of the previous version does not accept the tokens of a new one
+  created before the upgrade, until they end their lifespan (30 days after the upgrade with the defaults). The first
+  start replaces the current key; `webda crypto reencrypt` moves the encrypted values to the new format
+- **stop every instance of the previous version before you start the new one**, and back up the `keys` entry of the
+  Registry with the encrypted data before: neither a rolling deployment nor a rollback without these backups works, see
+  [Upgrade and rollback](../Concepts/Services/CryptoService.md#upgrade-and-rollback)
+- the start is refused with a key that is not usable: a symmetric key that is not the base64 of 16 bytes at least, a
+  public key that is not the one of the private key, or a current key whose id has other characters than letters,
+  digits, `-` and `_`
 - `jwtVerify(token)` only accepts the algorithm, audience and issuer the service is configured with: pass
   `{ algorithm }` to verify a token signed with another algorithm, and `{ audience }` for a token that has one
 - a token signed for the session cookie or for a binary link is no longer accepted by a plain `jwtVerify(token)`, nor
   the reverse. Sign your own single-use tokens with `{ purpose }`
 - `encrypt()` returns `v2.<key id>.<value>` (AES-256-GCM) instead of a JWT, and `symetricCipher` is only used to read
   the previous values. `symetricKeyLength` under 128 is refused
-- an `EncryptedField` value is bound to its record and attribute: copying a ciphertext to another record no longer
-  works, set the value again
+- an `EncryptedField` value is bound to its model, record and attribute: copying a ciphertext to another record no longer
+  works, set the value again. A renamed model needs a `@WebdaAlias`, see
+  [Encryption](../Concepts/Services/CryptoService.md#encryption)
 - the CSRF value of `@webda/hawk` changes once for the sessions opened before the upgrade
 - the Registry keys can be wrapped at rest, and a warning is logged at start when they are not, see
   [Keys at rest](../Concepts/Services/CryptoService.md#keys-at-rest)

@@ -554,6 +554,15 @@ export abstract class OAuthProvider<
   }
 
   /**
+   * What the encrypted pending login is bound to: no other encrypted value, nor the one of another provider, is
+   * accepted in its place
+   * @returns the context
+   */
+  protected getPendingContext(): string {
+    return `oauth-pending-login:${this.providerName}`;
+  }
+
+  /**
    * Set (or clear, without value) the pending login cookie, scoped to the callback path: the path of the effective
    * redirect_uri, which includes any deployment prefix (API Gateway stage, path-stripping proxy) the routes do not see
    * @param ctx - web context
@@ -593,7 +602,7 @@ export abstract class OAuthProvider<
     if (typeof raw !== "string" || !raw) return undefined;
     let pending: PendingLogin;
     try {
-      pending = await useCrypto().decrypt(raw);
+      pending = await useCrypto().decrypt(raw, this.getPendingContext());
     } catch {
       return undefined;
     }
@@ -672,7 +681,7 @@ export abstract class OAuthProvider<
         codeChallengeMethod: "S256",
         nonce: pending.nonce
       });
-      this.sendPendingCookie(ctx, pending.redirectUri, await useCrypto().encrypt(pending));
+      this.sendPendingCookie(ctx, pending.redirectUri, await useCrypto().encrypt(pending, this.getPendingContext()));
       this.redirect(ctx, url);
     } catch (err) {
       this.log("ERROR", `Cannot start ${this.providerName} login:`, safeErrorReason(err));

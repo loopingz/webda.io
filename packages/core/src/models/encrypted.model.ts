@@ -81,10 +81,10 @@ export class EncryptedField<T = any> {
   }
 
   /**
-   * What the value is bound to
+   * What the value is bound to, also asked by `webda crypto reencrypt`
    * @returns the contexts to decrypt with, the one to encrypt with first
    */
-  protected getContexts(): (string | undefined)[] {
+  getContexts(): (string | undefined)[] {
     const parent = (this as any).parent;
     const bound =
       bindings.get(this)?.() ??

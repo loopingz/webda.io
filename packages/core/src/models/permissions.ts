@@ -687,7 +687,7 @@ export async function sealContinuationToken(
     p: ""
   };
   const base = JSON.stringify(payload).length;
-  return useCrypto().encrypt({ ...payload, p: "=".repeat((64 - (base % 64)) % 64) });
+  return useCrypto().encrypt({ ...payload, p: "=".repeat((64 - (base % 64)) % 64) }, TOKEN_TYPE);
 }
 
 /**
@@ -701,7 +701,7 @@ export async function sealContinuationToken(
 export async function unsealContinuationToken(token: string, binding: ContinuationTokenBinding): Promise<string> {
   let data: any;
   try {
-    data = await useCrypto().decrypt(token);
+    data = await useCrypto().decrypt(token, TOKEN_TYPE);
   } catch {
     // Invalid, forged or expired key
   }

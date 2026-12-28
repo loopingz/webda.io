@@ -33,11 +33,50 @@ production, keep the keys out of the database or wrap them:
 | `WEBDA_KEYS_SECRET` environment value | the private and symmetric keys wrapped with AES-256-GCM               |
 | none of them                          | the keys in clear: a warning is logged at start outside of debug mode |
 
-`keysEncrypter` names a registered [configuration encrypter](../../Security/ConfigurationSecrets.md#encrypters):
-`pki`, `gcp`, or your own for another key management service. `WEBDA_KEYS_SECRET` must hold 32 characters at least,
-for example `openssl rand -base64 32`, and be given to every instance. Keys already stored in clear are still read,
-and wrapped at the next start of an instance that has a wrapper; a wrapped key is bound to its id. An instance that
-cannot unwrap the keys does not start.
+`keysEncrypter` names a registered [configuration encrypter](../../Security/ConfigurationSecrets.md#encrypters) that
+holds a secret outside of the store: `pki`, `gcp`, or your own for another key management service. `self`, `local` and
+`none` are refused. `WEBDA_KEYS_SECRET` must hold 32 characters at least, for example `openssl rand -base64 32`, and be
+given to every instance. An empty or short value, or keys that cannot be unwrapped, refuse the start.
+
+**Losing the wrapping secret (or the key of the encrypter) loses the keys, so every session and every encrypted value,
+for ever.** Keep a copy of it outside of the application, away from the backups of the database.
+
+A wrapped key holds its id, its creation time and its format, and its public key must be the one of its private key: an
+altered key is refused, and so is a key stored in clear once a wrapper is configured. A running instance that reads such
+a key logs a warning and keeps the keys it has. With `pki`, anyone who has the public key can wrap a key: it hides the
+keys from who reads the database, it does not stop who can write in it. Use `WEBDA_KEYS_SECRET` or a key management
+service for that.
+
+A service checks each key it reads, from the Registry or from a file, wrapped or not: the symmetric key must be the
+base64 of 16 bytes at least, the public and private keys must be a pair, and the id of a key that signs and encrypts is
+made of letters, digits, `-` and `_`.
+
+#### Wrap the existing keys
+
+An application that already has keys in clear needs one explicit step:
+
+1. back up the `keys` entry of the Registry;
+2. stop every instance: an instance without the secret cannot read the wrapped keys;
+3. configure `keysEncrypter` or `WEBDA_KEYS_SECRET` for every instance;
+4. start **one** instance with `WEBDA_KEYS_MIGRATION=true` (or `keysMigration: true`). It reads each wrapped key back
+   before it replaces the clear one, logs `Keys wrapped in the registry: <ids>`, and does not start if it cannot;
+5. remove `WEBDA_KEYS_MIGRATION`, restart that instance and start the others;
+6. the clear keys are still in the backups of the database: when they matter, follow with `webda crypto rotate --retire`.
+
+The same step changes one `keysEncrypter` for another: both must be able to decrypt during step 4.
+
+#### Change `WEBDA_KEYS_SECRET`
+
+`WEBDA_KEYS_SECRET_PREVIOUS` holds a second secret that only unwraps. No interruption is needed:
+
+1. deploy every instance with `WEBDA_KEYS_SECRET=<old>` and `WEBDA_KEYS_SECRET_PREVIOUS=<new>`: they all read both;
+2. deploy every instance with `WEBDA_KEYS_SECRET=<new>` and `WEBDA_KEYS_SECRET_PREVIOUS=<old>`: they wrap the keys again
+   with the new secret at start. Once no instance of step 1 is left, restart one instance, in case one of them
+   restarted meanwhile and wrapped the keys with the old secret;
+3. deploy every instance without `WEBDA_KEYS_SECRET_PREVIOUS`. An instance that does not start with
+   `Cannot unwrap key` tells that step 2 is not complete: go back to it, nothing is lost;
+4. destroy the old secret. If it leaked with a copy of the database, also run `webda crypto rotate --retire`: the keys
+   themselves are known.
 
 ### Keys file
 
@@ -128,7 +167,8 @@ differ by up to one hour between instances for this; beyond, the key is learnt a
 
 **End of the lifespan.** `keyLifespan` hours after a key was replaced, it verifies no token and no HMAC and is not
 published in the JWKS anymore. Everything it signed stops working: `keyLifespan` must be longer than the longest
-lifetime of your tokens and sessions (the session cookie lasts 7 days by default).
+lifetime of your tokens and sessions (the session cookie lasts 7 days by default; a `cookie.maxAge` above 30 days needs a
+longer `keyLifespan`).
 
 What it **encrypted** is different: an `EncryptedField`, or any value your application stored after `encrypt()`, must
 stay readable. So the key stays in the Registry, for `decrypt()` only, until the data was encrypted again with a
@@ -212,8 +252,8 @@ const token = await useCrypto().jwtSign({ order: "42" }, { purpose: "order-link"
 const { order } = await useCrypto().jwtVerify(token, { purpose: "order-link" });
 ```
 
-With a symmetric algorithm the purpose selects the signing key; with an asymmetric one it is the `pur` claim, which
-the data cannot set. `hmac(data)` and `hmacVerify(data, mac)` use another derived key.
+With a symmetric algorithm the purpose selects the signing key; with an asymmetric one, or with a configured
+`jwt.secretOrPublicKey`, it is the `pur` claim, empty without purpose, which the data cannot set. `hmac(data)` and `hmacVerify(data, mac)` use another derived key.
 
 ## Encryption
 
@@ -222,14 +262,69 @@ nonce, key derived from the current symmetric key). `decrypt(value, context?)` f
 key or another context. Give a context to bind a stored value to its place, as `EncryptedField` does with the model,
 the key of the record and the attribute: copied elsewhere, the value does not decrypt.
 
+One key can encrypt about 2^32 values safely: far more than an application writes in 30 days, but nothing bounds it with
+`autoRotate: 0`. Rotate the key yourself then.
+
+What a value of an `EncryptedField` is bound to survives these changes only:
+
+| Change                                       | What to do                                                                             |
+| -------------------------------------------- | -------------------------------------------------------------------------------------- |
+| the model is renamed                         | declare its former name with `@WebdaAlias`, keep it until `webda crypto reencrypt` ran |
+| the model is replaced by one that extends it | nothing                                                                                |
+| the primary key of a record changes          | read the value from the former record, `set()` it on the new one, for a copy too       |
+| the attribute is renamed                     | read the value from the former attribute, `set()` it on the new one                    |
+| the record gets its key when it is saved     | nothing: the value is bound to the model and attribute, then to its record when read   |
+
+Otherwise `get()` fails with an error that says so, and `webda crypto reencrypt` lists the value: nothing is removed.
+
+A field that is not an attribute of a model, nested in an object or in a behavior of your own, is bound to nothing
+unless you say where it is. `webda crypto reencrypt` keeps it so:
+
+```typescript
+class Connection {
+  secret = new EncryptedField<string>().bind(() => ({
+    instance: this.parent.instance, // the model
+    path: `${this.parent.attribute}.secret` // the path of the field in the record
+  }));
+}
+```
+
+When the stored data of the behavior only becomes fields on first use, add a method `bindEncryptedFields()` that creates
+and binds them all: the command calls it. Call `bind()` before the first `set()` and `get()`, with the path the field has in the stored record. The values already
+stored are bound at their next read or by the command.
+
 ### Formats of the previous versions
 
 Tokens signed with the symmetric key itself (`kid` starting with `S`), HMACs computed with it, asymmetric tokens
 without `pur` claim and values encrypted with AES-CTR inside a token are still accepted, **only for the keys created
-before the upgrade**. Those keys are replaced within `autoRotate` days and end their lifespan `keyLifespan` hours
-later: the compatibility ends by itself, with the defaults 60 days after the upgrade. Keys of a `keysFile` written by
-hand have no such end: generate new ones with `webda crypto rotate`. `legacyTokens: false` refuses those formats
-now. Encrypted values in the previous format are encrypted again when they are read and by `webda crypto reencrypt`.
+before the upgrade**. The first instance that starts replaces the current key at once, whatever `autoRotate`, and the
+previous one ends its lifespan `keyLifespan` hours later: the compatibility ends by itself, 30 days after the upgrade with
+the defaults. `legacyTokens: false` refuses those formats now. Encrypted values in the previous format are encrypted again
+when they are read and by `webda crypto reencrypt`.
+
+It never ends by itself, and needs `legacyTokens: false` once the previous sessions are over and
+`webda crypto reencrypt` completed, with:
+
+- `keyLifespan: 0`;
+- a key of a `keysFile` without `created`: rotate it with `webda crypto rotate`, then remove it;
+- a configured `jwt.secretOrPublicKey`, which has no lifespan: a token without `pur` claim is accepted for any purpose.
+
+A key id with other characters than letters, digits, `-` and `_` (a `2026.01` chosen for a `keysFile`) still reads what it
+produced but cannot stay the current one: rotate before the upgrade.
+
+### Upgrade and rollback
+
+This upgrade is a **maintenance operation**, not a rolling deployment: an instance of the previous version refuses the
+sessions of the new one, cannot decrypt the values it writes, and cannot read wrapped keys.
+
+1. back up the `keys` entry of the Registry (or the `keysFile`) and the encrypted data, together;
+2. stop every instance of the previous version;
+3. start the new version. Wrap the keys in a second time, see [above](#wrap-the-existing-keys);
+4. run `webda crypto reencrypt` and check that it exits with `0`.
+
+To go back, stop every instance, restore **both** backups, then start the previous version: it cannot read the `v2.`
+values nor the wrapped keys. The sessions opened and the encrypted values written since the upgrade are lost, so decide
+before you open the application to its users.
 
 ## Configuration encryption
 

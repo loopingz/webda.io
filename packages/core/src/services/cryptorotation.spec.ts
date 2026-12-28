@@ -354,7 +354,7 @@ class CryptoRotationTest extends ClockedTest {
     const second = (await crypto.getCurrentKeys()).id;
     assert.notStrictEqual(second, first);
 
-    // A key that cannot be removed is kept, and removed later
+    // A key that cannot be removed completely is removed later
     crypto.getParameters().retireWithoutReencryption = true;
     const remove = this.stub(registry, "removeAttribute").callsFake(async () => {
       throw new Error("Store unavailable");
@@ -363,6 +363,10 @@ class CryptoRotationTest extends ClockedTest {
     await crypto.getCurrentKeys();
     assert.ok(this.logs.some(l => l.includes("Cannot maintain the keys, keeping the loaded ones: Store unavailable")));
     assert.ok((await this.storedKeys()).includes(first));
+    // It reads nothing anymore meanwhile
+    this.clock += 61 * 1000;
+    await crypto.getCurrentKeys();
+    assert.ok(!Object.keys(crypto.keys).includes(first));
     remove.restore();
     this.clock += 61 * 1000;
     await crypto.getCurrentKeys();
@@ -1300,7 +1304,7 @@ class CryptoKeysFileRotationTest extends ClockedTest {
 
   @test
   async keysWithoutCreationTime() {
-    writeFileSync(this.file, JSON.stringify({ current: "k2", key_k1: newKeySet(), key_k2: newKeySet() }));
+    writeFileSync(this.file, JSON.stringify({ current: "k2", key_k1: newKeySet(), key_k2: { ...newKeySet(), v: 2 } }));
     const crypto = await this.newInstance({ keysFile: this.file });
     const token = jwt.sign({ sub: "u1" }, crypto.keys.k1.symetric, { keyid: "Sk1" });
     this.clock += 400 * DAY;

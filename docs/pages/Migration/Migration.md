@@ -1790,6 +1790,12 @@ Opening a connection to PostgreSQL, for a store, a queue or a pub/sub, fails aft
 server. Set `connectionTimeoutMillis` in `postgresqlServer` for another limit, `0` for none. Set on a pool, it also limits
 the wait for a connection in use.
 
+## Saving an object in SQLite
+
+The save of an existing object writes what its `toJSON()` gives, like the creation and the other databases. It wrote the
+attributes as they are: a value that `toJSON()` seals was stored in clear, and a changed date was not stored. Save again
+the objects of such a model.
+
 ## Password checks
 
 Passwords are hashed with scrypt instead of bcrypt. The stored bcrypt hashes are still verified and are replaced at the next

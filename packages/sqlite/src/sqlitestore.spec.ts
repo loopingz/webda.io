@@ -6,7 +6,8 @@ import {
   UpdateConditionFailError,
   useApplication,
   useCore,
-  useModel
+  useModel,
+  UuidModel
 } from "@webda/core";
 import {
   checkAggregation,
@@ -941,6 +942,39 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
       await store.stop();
       rmSync(folder, { recursive: true, force: true });
     }
+  }
+
+  @test
+  async savesTheStoredFormOfTheModel() {
+    /** Seals its secret in the store */
+    class Sealed extends UuidModel {
+      secret: string;
+      note: string;
+      at?: Date;
+      /** @returns the stored form */
+      toJSON(): any {
+        return { ...this, secret: `sealed:${this.secret}` };
+      }
+    }
+    Sealed.registerSerializer();
+    (Sealed as any).Metadata = { Identifier: "Test/Sealed", Subclasses: [], Schemas: {} };
+    const sql = new SQLRepository<any>(
+      Sealed as any,
+      ["uuid"],
+      this.client(),
+      "smoke_idents",
+      undefined,
+      undefined,
+      undefined,
+      new SQLiteDialect()
+    );
+    registerRepository(Sealed as any, new EventRepository<any>(Sealed as any, ["uuid"], sql as any) as any);
+    const object: any = new Sealed().load({ uuid: "sealed", secret: "a", note: "1" } as any);
+    await object.save();
+    await Object.assign(object, { secret: "b", at: new Date("2026-01-01T00:00:00Z") }).save();
+    const { rows } = await this.client().query("SELECT data FROM smoke_idents WHERE uuid = 'sealed'");
+    const { secret, note, at } = JSON.parse(rows[0].data);
+    assert.deepStrictEqual({ secret, note, at }, { secret: "sealed:b", note: "1", at: "2026-01-01T00:00:00.000Z" });
   }
 
   @test

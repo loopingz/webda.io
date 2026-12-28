@@ -2,6 +2,7 @@ import { lookup as dnsLookup } from "node:dns";
 import { request as httpRequest, type IncomingMessage } from "node:http";
 import { request as httpsRequest } from "node:https";
 import { BlockList, isIP } from "node:net";
+import { domainToASCII } from "node:url";
 
 /**
  * What a request to an address chosen outside of the configuration is allowed to reach
@@ -284,6 +285,35 @@ export function isOutboundAddressAllowed(address: string, allowedNetworks: strin
 }
 
 /**
+ * The one spelling of a host to decide with: lower case, ASCII (IDNA) form, without the trailing dot of an absolute
+ * name nor the brackets of an IPv6 address
+ *
+ * @param host - a name or an address
+ * @returns the host as the resolver and the address check expect it
+ */
+export function normalizeOutboundHost(host: string): string {
+  const name = host.replace(/^\[(.*)\]$/, "$1").replace(/\.+$/, "");
+  return domainToASCII(name) || name.toLowerCase();
+}
+
+/**
+ * Parse a URL and give its host the spelling of {@link normalizeOutboundHost}
+ *
+ * Decide on the URL returned and connect to it: `localhost.` and `localhost` are the same host.
+ *
+ * @param url - the address, not modified
+ * @returns the parsed URL
+ * @throws TypeError when it is not a URL
+ */
+export function normalizeOutboundUrl(url: string | URL): URL {
+  const target = new URL(url);
+  if (target.hostname.endsWith(".")) {
+    target.hostname = normalizeOutboundHost(target.hostname);
+  }
+  return target;
+}
+
+/**
  * Check the part of a URL that needs no name resolution: scheme, credentials, host list, and the
  * address when the host is one
  *
@@ -292,14 +322,14 @@ export function isOutboundAddressAllowed(address: string, allowedNetworks: strin
  *
  * @param url - the address
  * @param policy - what is accepted
- * @returns the parsed URL
+ * @returns the parsed URL, with a normalised host (see {@link normalizeOutboundUrl})
  * @throws OutboundError when the policy refuses the URL
  */
 export function checkOutboundUrl(url: string | URL, policy: OutboundPolicy = {}): URL {
   checkOutboundPolicy(policy);
   let target: URL;
   try {
-    target = new URL(url);
+    target = normalizeOutboundUrl(url);
   } catch {
     throw new OutboundError("INVALID_URL", "Not a valid URL");
   }
@@ -310,11 +340,12 @@ export function checkOutboundUrl(url: string | URL, policy: OutboundPolicy = {})
   if (target.username || target.password) {
     throw new OutboundError("CREDENTIALS_REFUSED", "Credentials in the URL are not allowed");
   }
-  const host = getHost(target);
+  const host = normalizeOutboundHost(target.hostname);
   if (policy.allowedHosts) {
     const allowed = policy.allowedHosts.some(entry => {
-      const name = entry.toLowerCase();
-      return name.startsWith("*.") ? host.endsWith(name.substring(1)) : host === name;
+      return entry.startsWith("*.")
+        ? host.endsWith(`.${normalizeOutboundHost(entry.substring(2))}`)
+        : host === normalizeOutboundHost(entry);
     });
     if (!allowed) {
       throw new OutboundError("HOST_REFUSED", `Host '${host}' is not allowed`);
@@ -324,16 +355,6 @@ export function checkOutboundUrl(url: string | URL, policy: OutboundPolicy = {})
     throw new OutboundError("ADDRESS_REFUSED", `Address '${host}' is not allowed`);
   }
   return target;
-}
-
-/**
- * Host of a URL as the resolver and the address check expect it
- *
- * @param url - the URL
- * @returns the host in lower case, an IPv6 address without its brackets
- */
-function getHost(url: URL): string {
-  return url.hostname.replace(/^\[(.*)\]$/, "$1").toLowerCase();
 }
 
 /**

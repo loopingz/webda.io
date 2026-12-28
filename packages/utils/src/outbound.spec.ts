@@ -6,6 +6,8 @@ import {
   checkOutboundPolicy,
   checkOutboundUrl,
   isOutboundAddressAllowed,
+  normalizeOutboundHost,
+  normalizeOutboundUrl,
   OutboundError,
   type OutboundLookup,
   type OutboundPolicy,
@@ -158,6 +160,49 @@ class OutboundTest {
     checkOutboundPolicy({ allowedNetworks: ["10.0.0.0/8", "fd00::/8", "10.1.2.3", "0.0.0.0/0"] });
     assert.throws(() => checkOutboundPolicy({ allowedNetworks: <any>"10.0.0.0/8" }), /Invalid network/);
     assert.throws(() => checkOutboundPolicy({ allowedNetworks: <any>[8] }), /Invalid network/);
+  }
+
+  /**
+   * One spelling of a host for every decision and for the connection
+   */
+  @test
+  async normalizedHost() {
+    for (const [url, expected] of [
+      ["https://Example.COM./a?b=c", "https://example.com/a?b=c"],
+      ["https://example.com..:8443/", "https://example.com:8443/"],
+      ["https://b\u00fccher.example./", "https://xn--bcher-kva.example/"],
+      ["https://user:pass@example.com./", "https://user:pass@example.com/"],
+      ["https://127.0.0.1./", "https://127.0.0.1/"],
+      ["https://[::1]/", "https://[::1]/"]
+    ]) {
+      assert.strictEqual(normalizeOutboundUrl(url).href, expected);
+    }
+    const given = new URL("https://example.com./");
+    normalizeOutboundUrl(given);
+    assert.strictEqual(given.hostname, "example.com.", "the given URL is not changed");
+    assert.strictEqual(normalizeOutboundHost("[::1]"), "::1");
+    assert.strictEqual(normalizeOutboundHost("LOCALHOST."), "localhost");
+    assert.strictEqual(normalizeOutboundHost("Not A Host"), "not a host");
+    // The list and the URL can each be written in any form
+    for (const url of ["https://sink.b\u00fccher.example./", "https://SINK.xn--bcher-kva.example/"]) {
+      for (const entry of ["sink.b\u00fccher.example", "Sink.xn--bcher-kva.example.", "*.B\u00dcCHER.example."]) {
+        assert.strictEqual(
+          checkOutboundUrl(url, { allowedHosts: [entry] }).hostname,
+          "sink.xn--bcher-kva.example",
+          `${url} ${entry}`
+        );
+      }
+    }
+    await this.refused("HOST_REFUSED", () =>
+      checkOutboundUrl("https://b\u00fccher.example./", { allowedHosts: ["*.b\u00fccher.example"] })
+    );
+    checkOutboundUrl("https://[2606:4700::1]/", { allowedHosts: ["[2606:4700::1]"] });
+    // The resolver gets the host that was checked
+    const resolver = fixedLookup("10.0.0.1");
+    await this.refused("ADDRESS_REFUSED", () =>
+      outboundRequest("https://Sink.TEST./", {}, { protocols: ["https:"] }, resolver.lookup)
+    );
+    assert.deepStrictEqual(resolver.calls, ["sink.test"]);
   }
 
   @test

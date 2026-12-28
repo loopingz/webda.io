@@ -65,7 +65,11 @@ class PlainNodeTest {
     const legacy = await legacyRender(
       await importEmail(resolve("test/emails-precompile/event-confirmation/email.tsx"))
     );
-    assert.strictEqual(await readFile(resolve(this.output, "event-confirmation/html.mustache"), "utf8"), legacy.html);
+    assert.strictEqual(
+      await readFile(resolve(this.output, "event-confirmation/html.mustache"), "utf8"),
+      // The legacy script wrote unescaped placeholders in the html
+      legacy.html.replace(/\{\{\{(\w+)\}\}\}/g, "{{$1}}")
+    );
   }
 
   @test

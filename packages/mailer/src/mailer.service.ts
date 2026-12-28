@@ -12,7 +12,8 @@ import { TEMPLATE_NOT_FOUND, TemplateRenderer, type TemplateService } from "@web
 import { convert } from "html-to-text";
 import juice from "juice";
 import * as nodemailer from "nodemailer";
-import { resolve } from "path";
+import { realpath, readFile } from "fs/promises";
+import { extname, isAbsolute, relative, resolve, sep } from "path";
 
 /**
  * Parameters for the Mailer service configuration
@@ -51,11 +52,13 @@ export class MailerParameters extends ServiceParameters {
    */
   emailTemplateOptions?: {
     /**
-     * juice `juiceResources` options used to inline the CSS of the html part
+     * juice options used to inline the CSS of the html part, merged over
+     * `{ applyStyleTags: false, removeStyleTags: false }`
      *
-     * Deep merged over the email-templates defaults:
-     * `{ applyStyleTags: false, removeStyleTags: false, webResources: { images: false, relativeTo } }`,
-     * `webResources.relativeTo` being the templates folder
+     * A `<link rel="stylesheet">` of the html is replaced by its content only when it names a `.css` file inside
+     * the templates folder. Nothing is fetched and no other file is read: a link to another address stays a link.
+     * `webResources.relativeTo` names another folder than the templates one, `webResources.links: false` keeps
+     * every link; the other `webResources` options are ignored.
      *
      * @see https://github.com/Automattic/juice
      */
@@ -231,27 +234,81 @@ export interface MailerTemplates {
    */
   renderer: MailerTemplateRenderer;
   /**
-   * Folder used as default juice `webResources.relativeTo`
+   * Folder the stylesheet links of the html are read from
    */
   folder: string;
 }
 
 /**
- * Render `html` with juice, inlining its CSS
- * @param html - the html to inline
- * @param options - juice `juiceResources` options
- * @returns the inlined html
+ * Read an attribute of an html tag
+ * @param tag - the tag source
+ * @param name - the attribute name
+ * @returns the attribute value, undefined when the tag does not have it
  */
-function juiceResources(html: string, options: any): Promise<string> {
-  return new Promise((ok, ko) => {
-    juice.juiceResources(html, options, function onJuiced(err, result) {
-      if (err) {
-        ko(err);
-        return;
-      }
-      ok(result);
-    });
-  });
+function tagAttribute(tag: string, name: string): string | undefined {
+  const match = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s"'>]+))`, "i").exec(tag);
+  return match ? (match[1] ?? match[2] ?? match[3]) : undefined;
+}
+
+/**
+ * Read a stylesheet of the templates folder
+ *
+ * Only a relative path to a `.css` file that stays inside the folder, symbolic links resolved, is read: an address
+ * with a scheme or a host is never fetched, and no other file of the machine is read.
+ * @param folder - the templates folder
+ * @param href - the `href` of the stylesheet link
+ * @returns the stylesheet, undefined when it is not a readable `.css` file of the folder
+ */
+async function readLocalStylesheet(folder: string, href: string): Promise<string | undefined> {
+  if (/^[a-z][a-z0-9+.-]*:/i.test(href) || /^[\\/]{2}/.test(href) || href.includes("\0")) {
+    return undefined;
+  }
+  const path = href.replace(/[?#].*$/s, "").replace(/^[\\/]+/, "");
+  if (extname(path).toLowerCase() !== ".css") {
+    return undefined;
+  }
+  try {
+    const root = await realpath(folder);
+    const inside = relative(root, await realpath(resolve(root, path)));
+    if (inside === ".." || inside.startsWith(`..${sep}`) || isAbsolute(inside)) {
+      return undefined;
+    }
+    return await readFile(resolve(root, inside), "utf8");
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Replace the stylesheet links of `html` that name a `.css` file of the templates folder by its content
+ *
+ * Any other link is left as it is in the html: nothing is fetched and no file outside the folder is read.
+ * @param html - the rendered html
+ * @param folder - the templates folder
+ * @param skipped - called with the `href` of each stylesheet link left as it is
+ * @returns the html with the local stylesheets inlined
+ */
+export async function inlineLocalStylesheets(
+  html: string,
+  folder: string,
+  skipped: (href: string) => void = () => {}
+): Promise<string> {
+  const links = [...new Set(html.match(/<link\b[^>]*>/gi) ?? [])];
+  for (const link of links) {
+    const href = tagAttribute(link, "href");
+    if (href === undefined || !/\bstylesheet\b/i.test(tagAttribute(link, "rel") ?? "")) {
+      continue;
+    }
+    const css = await readLocalStylesheet(folder, href);
+    if (css === undefined) {
+      skipped(href);
+      continue;
+    }
+    const media = tagAttribute(link, "media");
+    const style = `<style${media ? ` media="${media.replace(/"/g, "&quot;")}"` : ""}>\n${css}\n</style>`;
+    html = html.split(link).join(style);
+  }
+  return html;
 }
 
 /** Address fields of a message: each entry is handed to nodemailer as one structured mailbox */
@@ -310,7 +367,7 @@ export class Mailer<T extends MailerParameters = MailerParameters> extends Abstr
   /**
    * Resolve the renderer used for the templates
    *
-   * @returns the renderer and the folder used as juice `relativeTo`
+   * @returns the renderer and the folder the stylesheet links are read from
    */
   protected getTemplates(): MailerTemplates {
     if (this.templatesSource) {
@@ -377,18 +434,15 @@ export class Mailer<T extends MailerParameters = MailerParameters> extends Abstr
       options.subject = result.subject.trim();
     }
     if (result.html) {
-      const juiceOptions = this.parameters.emailTemplateOptions?.juiceResources ?? {};
-      // email-templates@13 defaults, user options deep merged over them
-      options.html = await juiceResources(result.html, {
-        applyStyleTags: false,
-        removeStyleTags: false,
-        ...juiceOptions,
-        webResources: {
-          relativeTo: resolve(folder),
-          images: false,
-          ...juiceOptions.webResources
-        }
-      });
+      const { webResources, ...juiceOptions } = this.parameters.emailTemplateOptions?.juiceResources ?? {};
+      let html = result.html;
+      if (webResources?.links !== false) {
+        html = await inlineLocalStylesheets(html, webResources?.relativeTo ?? folder, href =>
+          this.log("WARN", `Stylesheet '${href}' of mail template '${options.template}' is not inlined`)
+        );
+      }
+      // email-templates@13 defaults, user options merged over them
+      options.html = juice(html, { applyStyleTags: false, removeStyleTags: false, ...juiceOptions });
     }
     if (result.text) {
       options.text = result.text;

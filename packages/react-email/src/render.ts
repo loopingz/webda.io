@@ -26,6 +26,10 @@ export interface RenderEmailOptions {
    * @default true
    */
   fixApostrophes?: boolean;
+  /**
+   * Rewrite of the html before it is pretty printed; the text part is derived from the html before it
+   */
+  transformHtml?: (html: string) => string;
 }
 
 /**
@@ -61,7 +65,8 @@ export async function renderEmail(
 ): Promise<RenderedEmail> {
   const raw = await renderToHtml(createElement(component, props));
   const text = component.Text ? component.Text(props) : toPlainText(raw);
-  let html = options.pretty ? await prettify(raw) : raw;
+  const source = options.transformHtml ? options.transformHtml(raw) : raw;
+  let html = options.pretty ? await prettify(source) : source;
   if (options.fixApostrophes !== false) {
     html = html.replaceAll("&#x27;", "'");
   }

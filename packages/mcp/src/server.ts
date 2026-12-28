@@ -30,6 +30,7 @@ import {
   type McpRequestInfo,
   type RunOptions
 } from "./invoke.js";
+import type { Caller } from "./calls.js";
 import { decodeCursor, encodeCursor, queryFor, ResourceRegistry } from "./resources.js";
 import { ToolRegistry } from "./tools.js";
 
@@ -37,6 +38,11 @@ import { ToolRegistry } from "./tools.js";
  * JSON-RPC error code for a missing resource (MCP spec)
  */
 export const RESOURCE_NOT_FOUND = -32002;
+
+/**
+ * Bytes sent around a progress message: its JSON-RPC version and its event
+ */
+const PROGRESS_OVERHEAD = 48;
 
 /**
  * Number of tools per tools/list page
@@ -177,9 +183,18 @@ export interface McpServerOptions {
    */
   getSignal?: (extra: { authInfo?: AuthInfo }) => AbortSignal | undefined;
   /**
-   * Hook run when an operation starts: throws to refuse it, or returns what to call when it is over
+   * Hook run when the client cancels a call: it gets no answer
    */
-  startCall?: (session: Session) => () => void;
+  onCancel?: (extra: { authInfo?: AuthInfo }) => void;
+  /**
+   * What is known of the connection of a call
+   */
+  getCaller?: (extra: { authInfo?: AuthInfo }) => Omit<Caller, "userId"> | undefined;
+  /**
+   * Hook run when an operation starts: throws to refuse it, or returns what to call when it is over. The signal is
+   * aborted when the call is
+   */
+  startCall?: (caller: Caller, operationId: string, signal: AbortSignal) => () => void;
   /**
    * Hook run before tools/resources requests (tool list change detection)
    */
@@ -236,20 +251,28 @@ export function createMcpServer(options: McpServerOptions): Server {
 
   /**
    * What every operation runs with, whatever the request
+   * @param operationId - the operation
    * @param session - caller session
    * @param extra - the MCP request
    * @param extra.authInfo - what the transport knows of the caller
    * @param extra.signal - aborted when the client cancels the request
    * @returns the options to run the operation
    */
-  const callOptions = (session: Session, extra: { authInfo?: AuthInfo; signal: AbortSignal }): RunOptions => {
+  const callOptions = (
+    operationId: string,
+    session: Session,
+    extra: { authInfo?: AuthInfo; signal: AbortSignal }
+  ): RunOptions => {
     const gone = options.getSignal?.(extra);
+    extra.signal.addEventListener("abort", () => options.onCancel?.(extra), { once: true });
     return {
       session,
       request: options.getRequest?.(extra),
       signal: gone ? AbortSignal.any([extra.signal, gone]) : extra.signal,
       maxOutputBytes: options.maxOutputBytes,
-      onStart: options.startCall && (() => options.startCall!(session))
+      onStart: signal =>
+        options.startCall?.({ userId: session?.userId, ...options.getCaller?.(extra) }, operationId, signal) ??
+        (() => {})
     };
   };
 
@@ -286,25 +309,30 @@ export function createMcpServer(options: McpServerOptions): Server {
     const args = request.params.arguments ?? {};
     const progressToken = request.params._meta?.progressToken;
     const pending: Promise<unknown>[] = [];
+    let progressBytes = 0;
     try {
       const { value, streamed, stopped } = await runOperation(entry.operationId, {
-        ...callOptions(session, extra),
+        ...callOptions(entry.operationId, session, extra),
         input: entry.wrapped ? (args as any).value : args,
         onChunk:
           progressToken === undefined
             ? undefined
-            : (chunk, index) => {
+            : (chunk, index, bytes) => {
                 const total = (chunk as any)?.total;
+                const notification = {
+                  method: "notifications/progress" as const,
+                  params: {
+                    progressToken,
+                    progress: index,
+                    ...(typeof total === "number" ? { total } : {}),
+                    message: JSON.stringify(chunk)
+                  }
+                };
+                progressBytes += Buffer.byteLength(JSON.stringify(notification)) + PROGRESS_OVERHEAD;
+                // The result still holds every chunk: only the progress stops
+                if (bytes + progressBytes > options.maxOutputBytes) return;
                 const sent = extra
-                  .sendNotification({
-                    method: "notifications/progress",
-                    params: {
-                      progressToken,
-                      progress: index,
-                      ...(typeof total === "number" ? { total } : {}),
-                      message: JSON.stringify(chunk)
-                    }
-                  })
+                  .sendNotification(notification)
                   .catch(err => useLog("WARN", "MCP progress notification failed", err));
                 pending.push(sent);
               }
@@ -338,7 +366,7 @@ export function createMcpServer(options: McpServerOptions): Server {
     }
     try {
       const { value, stopped } = await runOperation(match.model.getOperationId, {
-        ...callOptions(options.getSession(extra), extra),
+        ...callOptions(match.model.getOperationId, options.getSession(extra), extra),
         input: match.key
       });
       const { text } = limitOutput(JSON.stringify(value ?? null), options.maxOutputBytes, stopped);
@@ -374,7 +402,7 @@ export function createMcpServer(options: McpServerOptions): Server {
     let value: unknown;
     try {
       ({ value } = await runOperation(model.queryOperationId, {
-        ...callOptions(session, extra),
+        ...callOptions(model.queryOperationId, session, extra),
         input: { query: queryFor(cursor?.token) }
       }));
     } catch (err) {

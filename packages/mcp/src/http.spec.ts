@@ -16,6 +16,7 @@ import {
 } from "../test/fixture.js";
 import { McpService } from "./mcpservice.service.js";
 import { toRequest, writeResponse } from "./bridge.js";
+import { EventEmitter, once } from "node:events";
 import { request } from "node:http";
 
 const INIT = {
@@ -264,6 +265,158 @@ class McpHttpTest extends McpFixtureTest {
   }
 
   @test
+  async aCancelledCallOfABatchLeavesTheOthers() {
+    const { client, transport } = await this.client();
+    await this.noCallLeft();
+    fixtureTrace.reset();
+    const closed = new Promise<void>(resolve => (fixtureTrace.closed = resolve));
+    const post = async (body: unknown) =>
+      fetch(await this.url(), {
+        method: "POST",
+        headers: { ...HEADERS, "mcp-session-id": transport.sessionId! },
+        body: JSON.stringify(body)
+      });
+    const call = (id: number) => ({
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name: "Fixture.Wait", arguments: {}, _meta: { progressToken: id } }
+    });
+    const reader = (await post([call(81), call(82)])).body!.getReader();
+    let text = "";
+    while (!text.includes('"progressToken":81') || !text.includes('"progressToken":82')) {
+      text += Buffer.from((await reader.read()).value!).toString();
+    }
+    await post({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 81 } });
+    await closed;
+    assert.deepStrictEqual(fixtureTrace.steps, ["aborted", "closed"], "only one is stopped");
+    const { calls } = useService<McpService>("Mcp") as any;
+    assert.strictEqual(calls.count("anonymous"), 2, "the connection is still open");
+    await reader.cancel();
+    await this.noCallLeft();
+    assert.strictEqual(fixtureTrace.steps.length, 4);
+    await client.close();
+  }
+
+  /** Wait until every place is given back */
+  async noCallLeft(): Promise<void> {
+    const { calls } = useService<McpService>("Mcp") as any;
+    while (calls.taken.size > 0) await new Promise(resolve => setImmediate(resolve));
+  }
+
+  /**
+   * A response whose client reads when the test says so
+   * @returns the response, as `writeResponse` gets it, and what was written
+   */
+  lateClient() {
+    const written: string[] = [];
+    const out: any = Object.assign(new EventEmitter(), {
+      write: (chunk: Buffer) => {
+        written.push(chunk.toString());
+        out.emit("written");
+        return false;
+      },
+      destroy: () => {
+        out.destroyed = true;
+        out.emit("close");
+      }
+    });
+    return { out, written, ctx: { writeHead: () => {}, getOutputStream: async () => out } as any };
+  }
+
+  @test
+  async writesNoFasterThanTheClientReads() {
+    const { out, written, ctx } = this.lateClient();
+    const chunks = ["a", "b", "c"];
+    const body = new ReadableStream(
+      {
+        /** @param controller - takes the next chunk */
+        pull(controller) {
+          if (chunks.length) controller.enqueue(Buffer.from(chunks.shift()!));
+          else controller.close();
+        }
+      },
+      { highWaterMark: 0 }
+    );
+    let over = false;
+    const first = once(out, "written");
+    const response = writeResponse(ctx, new Response(body)).then(() => (over = true));
+    await first;
+    for (const expected of [["a"], ["a", "b"], ["a", "b", "c"]]) {
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepStrictEqual(written, expected);
+      assert.strictEqual(over, false);
+      const next = expected.length < 3 ? once(out, "written") : undefined;
+      out.emit("drain");
+      await next;
+    }
+    await response;
+    assert.deepStrictEqual([out.listenerCount("drain"), out.listenerCount("close")], [0, 0]);
+  }
+
+  @test
+  async aClientThatReadsNothingIsDisconnected() {
+    const endless = () => new Response(new ReadableStream({ start: c => c.enqueue(Buffer.from("a")) }));
+    let left = 0;
+    const late = this.lateClient();
+    await writeResponse(late.ctx, endless(), { onLeave: () => left++, stallDelay: 1 });
+    assert.strictEqual(late.out.destroyed, true);
+    assert.strictEqual(left, 1);
+    // At once when nothing more has to be written
+    const cancelled = this.lateClient();
+    const controller = new AbortController();
+    cancelled.out.once("written", () => setImmediate(() => controller.abort()));
+    await writeResponse(cancelled.ctx, endless(), { signal: controller.signal });
+    assert.strictEqual(cancelled.out.destroyed, true);
+  }
+
+  @test
+  async aCallKeepsItsPlaceUntilItsAnswerIsDelivered() {
+    const { transport, client } = await this.client();
+    const mcp = useService<McpService>("Mcp") as any;
+    const http = useService("HttpServer" as any) as any;
+    await this.noCallLeft();
+    // The socket of the client is always late
+    let out: any;
+    const seen = new Promise<void>(resolve => {
+      /**
+       * Take the response of the call: the client also opens a stream of notifications
+       * @param req - the request
+       * @param res - its response
+       */
+      const take = (req: any, res: any) => {
+        if (req.method !== "POST") return;
+        http.server.off("request", take);
+        out = res;
+        const { write } = res;
+        res.write = (...args: any[]) => {
+          write.apply(res, args);
+          if (String(args[0]).includes("1.2.3")) resolve();
+          return false;
+        };
+      };
+      http.server.prependListener("request", take);
+    });
+    const res = fetch(await this.url(), {
+      method: "POST",
+      headers: { ...HEADERS, "mcp-session-id": transport.sessionId! },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: { name: "Fixture.Version", arguments: {} }
+      })
+    });
+    await seen;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(mcp.calls.count("anonymous"), 1);
+    out.emit("drain");
+    await (await res).text();
+    await this.noCallLeft();
+    await client.close();
+  }
+
+  @test
   async runningCallsAreLimitedPerSessionAndForAnonymousCallers() {
     fixtureTrace.reset();
     const controller = new AbortController();
@@ -308,8 +461,7 @@ class McpHttpTest extends McpFixtureTest {
     controller.abort();
     await Promise.all(running);
     await closed;
-    const { anonymousCalls } = useService<McpService>("Mcp") as any;
-    while (anonymousCalls.running > 0) await new Promise(resolve => setImmediate(resolve));
+    await this.noCallLeft();
     assert.ok(!(await version(first.client)).isError, "the calls are over");
     await Promise.all([first, second, alice].map(c => c.client.close()));
   }
@@ -325,7 +477,7 @@ class McpHttpTest extends McpFixtureTest {
       }
     });
     const ctx: any = { writeHead: () => {}, getOutputStream: async () => ({ destroyed: true }) };
-    await writeResponse(ctx, new Response(body), undefined, () => left++);
+    await writeResponse(ctx, new Response(body), { onLeave: () => left++ });
     assert.strictEqual(left, 1);
     assert.ok(cancelled);
   }

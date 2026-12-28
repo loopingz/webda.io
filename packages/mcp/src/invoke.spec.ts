@@ -6,7 +6,7 @@ import { McpFixtureTest, registerFixture, fixtureTrace } from "../test/fixture.j
 import {
   CancelledError,
   errorToToolResult,
-  type McpOperationContext,
+  McpOperationContext,
   runOperation,
   toToolResult,
   truncateUtf8
@@ -132,6 +132,31 @@ class InvokeTest extends McpFixtureTest {
       onChunk: () => setImmediate(() => controller.abort())
     });
     await assert.rejects(call, CancelledError);
+  }
+
+  @test
+  async theEndOfTheSessionAbortsTheCall() {
+    const ctx = new McpOperationContext();
+    ctx.setExtension("operationStreaming", true);
+    ctx.write({ a: 1 });
+    const ended = new Error("Session ended");
+    ctx.endSession(ended);
+    assert.strictEqual(ctx.signal.aborted, true);
+    assert.deepStrictEqual(ctx.chunks, []);
+    assert.throws(() => ctx.write({ a: 2 }), ended);
+  }
+
+  @test
+  async chunksAreDroppedOnceNobodyWaits() {
+    const ctx = new McpOperationContext();
+    const controller = new AbortController();
+    ctx.abortWith(controller.signal);
+    ctx.setExtension("operationStreaming", true);
+    ctx.write({ a: 1 });
+    assert.strictEqual(ctx.chunks.length, 1);
+    // The operation is still waiting for something else
+    controller.abort();
+    assert.deepStrictEqual(ctx.chunks, []);
   }
 
   @test

@@ -28,19 +28,60 @@ export function toRequest(ctx: WebContext, body?: string, origin?: URL): Request
 }
 
 /**
+ * Write to a client, and wait until it reads when it is late
+ * @param out - the response
+ * @param chunk - what to write
+ * @param signal - closes the connection of a client that is late
+ * @param stallDelay - milliseconds after which a client that reads nothing is taken for gone, and its connection closed
+ */
+async function writeChunk(
+  out: any,
+  chunk: Uint8Array,
+  signal: AbortSignal | undefined,
+  stallDelay: number
+): Promise<void> {
+  if (out.write(Buffer.from(chunk)) !== false || out.destroyed) {
+    return;
+  }
+  await new Promise<void>(resolve => {
+    /**
+     * What waits to be read would stay in memory
+     */
+    const close = () => {
+      out.destroy();
+    };
+    const timer = setTimeout(close, stallDelay);
+    /**
+     * The client read, or left
+     */
+    const done = () => {
+      clearTimeout(timer);
+      out.off("drain", done);
+      out.off("close", done);
+      signal?.removeEventListener("abort", close);
+      resolve();
+    };
+    out.on("drain", done);
+    out.on("close", done);
+    signal?.addEventListener("abort", close);
+  });
+}
+
+/**
  * Write a web-standard Response into a Webda context, streaming the body
  * chunk by chunk (SSE) and stopping when the client disconnects.
  * The returned promise settles when the body is fully written.
  * @param ctx - the request context
  * @param response - the SDK transport response
- * @param signal - ends the response
- * @param onLeave - called when the client leaves before the end of the response
+ * @param options - what ends the response before its end
+ * @param options.signal - ends the response
+ * @param options.onLeave - called when the client leaves before the end of the response
+ * @param options.stallDelay - milliseconds after which a client that reads nothing is taken for gone
  */
 export async function writeResponse(
   ctx: WebContext,
   response: Response,
-  signal?: AbortSignal,
-  onLeave?: () => void
+  { signal, onLeave, stallDelay = 30_000 }: { signal?: AbortSignal; onLeave?: () => void; stallDelay?: number } = {}
 ): Promise<void> {
   const headers: Record<string, string> = {};
   response.headers.forEach((value, name) => (headers[name] = value));
@@ -67,7 +108,7 @@ export async function writeResponse(
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      out.write(Buffer.from(value));
+      await writeChunk(out, value, signal, stallDelay);
     }
   } catch {
     // client went away; nothing left to write

@@ -39,6 +39,11 @@ export class OutputLimitError extends Error {
 }
 
 /**
+ * Called for every streamed chunk that is kept, with its 1-based index and the size of the result up to it
+ */
+export type ChunkListener = (chunk: unknown, index: number, bytes: number) => void;
+
+/**
  * Operation context used for MCP calls: collects AsyncGenerator chunks
  * instead of concatenating them into the output, and stops on cancellation
  * or once they pass `maxOutputBytes`.
@@ -65,9 +70,9 @@ export class McpOperationContext extends SimpleOperationContext {
    */
   maxOutputBytes: number = Infinity;
   /**
-   * Called for every streamed chunk with its 1-based index
+   * Called for every streamed chunk
    */
-  onChunk?: (chunk: unknown, index: number) => void;
+  onChunk?: ChunkListener;
   /**
    * The MCP HTTP request, reduced to its forwarded headers (see McpService `forwardHeaders`)
    */
@@ -91,14 +96,18 @@ export class McpOperationContext extends SimpleOperationContext {
    */
   abortWith(signal: AbortSignal): void {
     this.signal = AbortSignal.any([this.stop.signal, signal]);
+    // The operation can go on for long before its next chunk
+    signal.addEventListener("abort", () => (this.chunks = []), { once: true });
   }
 
   /**
-   * The session of the caller is over, or its right to call the operation: the next chunk throws
+   * The session of the caller is over, or its right to call the operation: the call is aborted, the next chunk throws
    * @param error - why
    */
   endSession(error: Error): void {
     this.sessionError = error;
+    this.chunks = [];
+    this.stop.abort();
   }
 
   /**
@@ -149,7 +158,7 @@ export class McpOperationContext extends SimpleOperationContext {
       throw new OutputLimitError(this.maxOutputBytes);
     }
     try {
-      this.onChunk?.(chunk, this.chunks.length);
+      this.onChunk?.(chunk, this.chunks.length, this.bytes);
     } catch (err) {
       useLog("WARN", "MCP progress notification failed", err);
     }
@@ -205,9 +214,10 @@ export interface RunOptions {
    */
   maxOutputBytes?: number;
   /**
-   * Called when the operation starts: throws to refuse it, or returns what to call when it is over
+   * Called when the operation starts, with the signal of its context: throws to refuse it, or returns what to call when it
+   * is over
    */
-  onStart?: () => () => void;
+  onStart?: (signal: AbortSignal) => () => void;
   /**
    * The HTTP request of the call, reduced to the forwarded headers
    */
@@ -215,7 +225,7 @@ export interface RunOptions {
   /**
    * Streaming chunk callback
    */
-  onChunk?: (chunk: unknown, index: number) => void;
+  onChunk?: ChunkListener;
 }
 
 /**
@@ -260,7 +270,7 @@ export async function runOperation(
   try {
     await whileSessionLives(ctx, async () => {
       // Until the operation is really over, even when its caller got an answer before
-      const release = options.onStart?.();
+      const release = options.onStart?.(ctx.signal);
       try {
         await callOperation(ctx, operationId);
       } finally {
@@ -311,6 +321,12 @@ export function truncateUtf8(text: string, maxBytes: number): { text: string; tr
 }
 
 /**
+ * What the client of a stopped operation is told: a store without transactions keeps what was written before
+ */
+const STOPPED_NOTICE =
+  "[the operation was stopped before its end and failed: its transaction is rolled back, do not count on any of its changes]";
+
+/**
  * Text of a result, cut with a notice when it is too large
  * @param json - the result
  * @param maxOutputBytes - truncation threshold
@@ -326,8 +342,8 @@ export function limitOutput(
   if (!truncated) {
     return { text, truncated };
   }
-  const notice = `${bytes} bytes exceeds maxOutputBytes ${maxOutputBytes}${stopped ? ", the operation was stopped" : ""}`;
-  return { text: `${text}\n[output truncated: ${notice}]`, truncated };
+  const notice = `${text}\n[output truncated: ${bytes} bytes exceeds maxOutputBytes ${maxOutputBytes}]`;
+  return { text: stopped ? `${notice}\n${STOPPED_NOTICE}` : notice, truncated };
 }
 
 /**

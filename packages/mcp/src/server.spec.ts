@@ -289,11 +289,17 @@ class McpServerTest extends McpFixtureTest {
     // {"items":[...]}: 9 chunks of 111 bytes with their separators fit in 1024 bytes, the tenth does not
     assert.strictEqual(fixtureTrace.produced, 10);
     assert.deepStrictEqual(fixtureTrace.steps, ["closed"]);
-    assert.strictEqual(progress.length, 9);
+    // The progress counts as well: it stops first
+    assert.ok(progress.length > 0 && progress.length < 5, `${progress.length}`);
+    const sent = progress.reduce((size, { message }) => size + message.length, 0);
+    assert.ok(sent < 1024, `${sent}`);
     assert.strictEqual(result.isError, true);
     const text = (result.content[0] as any).text as string;
     assert.ok(text.startsWith('{"items":[{"data":"xxx'));
-    assert.match(text, /\n\[output truncated: 1131 bytes exceeds maxOutputBytes 1024, the operation was stopped\]$/);
+    assert.match(
+      text,
+      /\n\[output truncated: 1131 bytes exceeds maxOutputBytes 1024\]\n\[the operation was stopped before its end and failed: .*do not count on any of its changes\]$/
+    );
   }
 
   @test
@@ -316,7 +322,10 @@ class McpServerTest extends McpFixtureTest {
     }
     assert.strictEqual(fixtureTrace.produced, 10);
     assert.deepStrictEqual(fixtureTrace.steps, ["closed"]);
-    assert.match((read.contents[0] as any).text, /maxOutputBytes 1024, the operation was stopped\]$/);
+    assert.match(
+      (read.contents[0] as any).text,
+      /maxOutputBytes 1024\]\n\[the operation was stopped before its end and failed: /
+    );
   }
 
   @test

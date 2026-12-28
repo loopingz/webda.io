@@ -256,7 +256,7 @@ export class AzureFunctionServer extends Service<AzureFunctionServerParameters> 
   ): Promise<void> {
     let handled = false;
     for (const service of Object.values(useCore().getServices())) {
-      if (typeof (service as unknown as AzureEventsHandler).handleAzureEvent === "function") {
+      if (typeof (service as unknown as AzureEventsHandler)?.handleAzureEvent === "function") {
         handled =
           (await (service as unknown as AzureEventsHandler).handleAzureEvent(source, event, context)) || handled;
       }

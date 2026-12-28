@@ -36,7 +36,7 @@ export async function bootAzureFunctionServer(path = process.cwd()): Promise<Azu
     const core = new Core(application);
     await core.init();
     const server = Object.values(core.getServices()).find(
-      service => service instanceof AzureFunctionServer || service.constructor.name === "AzureFunctionServer"
+      service => service instanceof AzureFunctionServer || service?.constructor.name === "AzureFunctionServer"
     ) as AzureFunctionServer | undefined;
     if (!server)
       throw new WebdaError.CodeError(

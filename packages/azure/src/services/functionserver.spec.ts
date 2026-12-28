@@ -8,6 +8,7 @@ import {
   Service,
   ServiceParameters,
   useContext,
+  useCore,
   useDynamicService,
   useInstanceStorage,
   WebdaError
@@ -247,6 +248,8 @@ class FunctionServerTest extends AzureTest {
     await service.handleEvent("servicebus", { event: true }, {} as any);
     expect(runtime.event).toHaveBeenCalledWith("servicebus", { event: true }, {});
     runtime.event.mockResolvedValueOnce(false);
+    // A service that could not be created is undefined
+    (useCore().getServices() as any).Broken = undefined;
     await expect(service.handleEvent("blob", {}, {} as any)).rejects.toThrow("No Azure blob event handler");
     await expect(service.handleCron("unknown")).rejects.toThrow("does not match");
     runtime.execute.mockImplementationOnce(async context => {

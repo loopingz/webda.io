@@ -80,6 +80,9 @@ An operation with `@Operation({ hidden: true })` (no transport serves it) or `@O
 generated `.proto` file. It is not served either when `protoFile` names it, a file written by hand or generated before
 the option was set: the call fails like the call of a method that does not exist.
 
+When a service of the application cannot be created, the others are served without it, as on the other transports. A
+warning names it at the start, and its methods answer `UNIMPLEMENTED`.
+
 ## Generated messages
 
 `webdac build` writes one message per schema the operations use. A model gets two:

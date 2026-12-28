@@ -248,7 +248,7 @@ export class SdkManifestBuilder {
   protected serviceOf(name: string): any | undefined {
     return Object.values(this.services()).find(service => {
       for (
-        let proto = Object.getPrototypeOf(service);
+        let proto = service && Object.getPrototypeOf(service);
         proto && proto !== Object.prototype;
         proto = Object.getPrototypeOf(proto)
       ) {

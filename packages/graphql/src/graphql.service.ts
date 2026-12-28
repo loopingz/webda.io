@@ -1022,7 +1022,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           if (req.url !== this.parameters.url) return;
           (async () => {
             const httpServer: any = Object.values(useCore().getServices()).find(
-              s => (s as any).server === http && typeof (s as any).getContextFromRequest === "function"
+              s => (s as any)?.server === http && typeof (s as any).getContextFromRequest === "function"
             );
             const context: WebContext = (req.webdaContext ??= await (
               httpServer ?? <any>useCore()

@@ -255,7 +255,13 @@ class StandInBuilder extends SdkManifestBuilder {
   rest = new ResolvedRest();
   graphql = new GraphQLService();
   protected services(): Record<string, any> {
-    return { ...super.services(), graphql: this.graphql, grpc: new GrpcService(), sync: new SyncService() };
+    return {
+      broken: undefined,
+      ...super.services(),
+      graphql: this.graphql,
+      grpc: new GrpcService(),
+      sync: new SyncService()
+    };
   }
   protected restTransport(): any {
     return this.rest;

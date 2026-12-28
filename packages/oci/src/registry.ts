@@ -1,8 +1,18 @@
-import { WebdaError } from "@webda/core";
+import {
+  checkOutboundPolicy,
+  checkOutboundUrl,
+  isOutboundAddressAllowed,
+  normalizeOutboundHost,
+  normalizeOutboundUrl,
+  WebdaError
+} from "@webda/core";
 import { useLog } from "@webda/workout";
-import type { Readable } from "node:stream";
+import { lookup } from "node:dns/promises";
+import { isIP } from "node:net";
+import { Readable } from "node:stream";
 import { type AuthChallenge, parseAuthChallenge, type PlainRegistryCredentials } from "./auth.js";
 import { MANIFEST_ACCEPT, sha256 } from "./oci.js";
+import { getProxy, pinnedFetch, type PinnedRoute } from "./pinned.js";
 import { getRegistryApiHost } from "./reference.js";
 
 /**
@@ -18,10 +28,33 @@ export interface RegistryClientOptions {
    */
   insecure?: boolean;
   /**
+   * Hosts, other than the registry, that a redirection, a token service or an upload location may name: an exact
+   * name, or `*.example.com` for the sub-domains of a name
+   *
+   * Any host with a public address is accepted when it is not set.
+   */
+  allowedHosts?: string[];
+  /**
+   * Networks those hosts may be in on top of the public addresses, in CIDR notation: `10.0.0.0/8`
+   *
+   * The registry itself is reached wherever it is; a host it names is refused on a loopback, link-local or
+   * private address unless a network listed here contains it.
+   */
+  allowedNetworks?: string[];
+  /**
    * fetch implementation, for tests
    */
   fetch?: typeof fetch;
+  /**
+   * Name resolver, for tests
+   */
+  lookup?: (host: string) => Promise<string[]>;
 }
+
+/**
+ * Redirections followed for one request
+ */
+const MAX_REDIRECTIONS = 5;
 
 /**
  * A manifest or index fetched from a registry
@@ -63,6 +96,15 @@ export class RegistryError extends Error {
 }
 
 /**
+ * Resolve a host name
+ * @param host - the host
+ * @returns every address it resolves to
+ */
+async function resolveHost(host: string): Promise<string[]> {
+  return (await lookup(host, { all: true })).map(entry => entry.address);
+}
+
+/**
  * Client of the OCI distribution API (`/v2/`) for one registry
  *
  * Handles the registry token authentication: a request without token gets a 401 with a
@@ -96,10 +138,109 @@ export class RegistryClient {
     public readonly registry: string,
     protected options: RegistryClientOptions = {}
   ) {
+    checkOutboundPolicy({ allowedNetworks: options.allowedNetworks });
     const host = getRegistryApiHost(registry);
     const insecure = options.insecure ?? /^(localhost|127\.0\.0\.1)(:\d+)?$/.test(host);
-    this.baseUrl = `${insecure ? "http" : "https"}://${host}`;
+    this.baseUrl = normalizeOutboundUrl(`${insecure ? "http" : "https"}://${host}`).origin;
     this.fetch = options.fetch ?? fetch;
+  }
+
+  /**
+   * Refuse an address named by the registry that the client must not contact
+   *
+   * The registry is trusted by configuration, at its own origin only. Any other address it names (the target of a
+   * redirection, its token service, an upload location) must use https, or http when the registry itself does,
+   * carry no credentials, be one of `allowedHosts` when the list is set, and resolve only to public addresses or
+   * to `allowedNetworks`.
+   * @param url - the address, normalised ({@link normalizeOutboundUrl}): every decision and the connection use it
+   * @param what - what names it, for the error
+   * @returns the addresses that were checked, the only ones to connect to, or the proxy of the process, which
+   * resolves the name itself; undefined for the registry and for an address
+   * @throws RegistryError when the address is refused
+   */
+  protected async checkTarget(url: URL, what: string): Promise<PinnedRoute | undefined> {
+    const base = new URL(this.baseUrl);
+    if (url.origin === base.origin) {
+      return undefined;
+    }
+    const { allowedHosts, allowedNetworks } = this.options;
+    try {
+      checkOutboundUrl(url, {
+        protocols: base.protocol === "http:" ? ["http:", "https:"] : ["https:"],
+        allowedHosts,
+        allowedNetworks
+      });
+      const host = normalizeOutboundHost(url.hostname);
+      if (isIP(host)) {
+        return undefined;
+      }
+      // `localhost` is this machine, not the one of the proxy
+      const proxy = /(^|\.)localhost$/.test(host) ? undefined : getProxy(url);
+      if (proxy) {
+        return { proxy };
+      }
+      const addresses = await (this.options.lookup ?? resolveHost)(host);
+      const refused = addresses.find(address => !isOutboundAddressAllowed(address, allowedNetworks));
+      if (refused !== undefined || !addresses.length) {
+        useLog("DEBUG", `Registry ${this.registry}: host '${host}' resolves to ${refused ?? "no address"}`);
+        throw new Error(
+          `Host '${host}' resolves to an address that is not allowed (see allowedRegistryNetworks and allowedRegistryHosts)`
+        );
+      }
+      return addresses;
+    } catch (err: any) {
+      throw new RegistryError(`Registry ${this.registry} names a ${what} that is refused: ${err.message}`, 502);
+    }
+  }
+
+  /**
+   * Send a request to the registry or to an address it names
+   *
+   * A redirection of a `GET` or a `HEAD` is followed, at most {@link MAX_REDIRECTIONS} times, to an address
+   * {@link checkTarget} accepts. A redirection of another method is returned as it is.
+   *
+   * @param method - HTTP method
+   * @param url - the address
+   * @param what - what names the address, for the error
+   * @param headers - headers for the origin a request goes to: credentials belong to one origin only
+   * @param body - content of the request
+   * @returns the response, and the origin it comes from
+   */
+  protected async send(
+    method: string,
+    url: URL,
+    what: string,
+    headers: (origin: string) => Record<string, string>,
+    body?: string | Buffer | Readable
+  ): Promise<{ response: Response; origin: string }> {
+    url = normalizeOutboundUrl(url);
+    let route = await this.checkTarget(url, what);
+    for (let redirections = 0; ;) {
+      const init = { method, headers: headers(url.origin), body };
+      const response =
+        route && !this.options.fetch
+          ? await pinnedFetch(url, init, route)
+          : await this.fetch(url, {
+              ...init,
+              redirect: "manual",
+              ...(body instanceof Readable ? { duplex: "half" } : {})
+            } as RequestInit);
+      useLog("TRACE", `${method} ${url.origin}${url.pathname} ${response.status}`);
+      const location = [301, 302, 303, 307, 308].includes(response.status) ? response.headers.get("location") : null;
+      if (!location || (method !== "GET" && method !== "HEAD")) {
+        return { response, origin: url.origin };
+      }
+      await response.body?.cancel();
+      if (++redirections > MAX_REDIRECTIONS) {
+        throw new RegistryError(`Registry ${this.registry} redirects more than ${MAX_REDIRECTIONS} times`, 502);
+      }
+      try {
+        url = normalizeOutboundUrl(new URL(location, url));
+      } catch {
+        throw new RegistryError(`Registry ${this.registry} sent an invalid redirection`, 502);
+      }
+      route = await this.checkTarget(url, "redirection");
+    }
   }
 
   /**
@@ -118,7 +259,12 @@ export class RegistryClient {
     if (!realm) {
       throw new RegistryError(`Registry ${this.registry} sent a bearer challenge without realm`, 401);
     }
-    const url = new URL(realm);
+    let url: URL;
+    try {
+      url = new URL(realm);
+    } catch {
+      throw new RegistryError(`Registry ${this.registry} sent a bearer challenge with an invalid realm`, 401);
+    }
     let response: Response;
     if (credentials?.identityToken) {
       const body = new URLSearchParams({
@@ -128,11 +274,13 @@ export class RegistryClient {
       });
       if (service) body.set("service", service);
       if (scopes.length) body.set("scope", scopes.join(" "));
-      response = await this.fetch(url, {
-        method: "POST",
-        body,
-        headers: { "content-type": "application/x-www-form-urlencoded" }
-      });
+      ({ response } = await this.send(
+        "POST",
+        url,
+        "token service",
+        () => ({ "content-type": "application/x-www-form-urlencoded" }),
+        body.toString()
+      ));
     } else {
       if (service) url.searchParams.set("service", service);
       for (const scope of scopes) {
@@ -142,7 +290,8 @@ export class RegistryClient {
       if (credentials?.username) {
         headers.authorization = `Basic ${Buffer.from(`${credentials.username}:${credentials.password ?? ""}`).toString("base64")}`;
       }
-      response = await this.fetch(url, { headers });
+      const tokenOrigin = normalizeOutboundUrl(url).origin;
+      ({ response } = await this.send("GET", url, "token service", origin => (origin === tokenOrigin ? headers : {})));
     }
     if (!response.ok) {
       throw new RegistryError(
@@ -184,39 +333,34 @@ export class RegistryClient {
   /**
    * Send an API request, authenticating on challenge
    *
+   * The credentials of the registry are only sent to its own origin, and only its own challenges are answered.
+   *
    * @param method - HTTP method
    * @param path - path or absolute URL (upload locations)
    * @param scopes - scopes the request needs
    * @param init - additional request options
    * @param init.headers - request headers
    * @param init.body - factory of the body, called again when the request is replayed
-   * @param init.redirect - redirect mode
    * @returns the response
    */
   async request(
     method: string,
     path: string,
     scopes: string[],
-    init: { headers?: Record<string, string>; body?: () => any; redirect?: RequestRedirect } = {}
+    init: { headers?: Record<string, string>; body?: () => any } = {}
   ): Promise<Response> {
-    const url = path.startsWith("http") ? path : `${this.baseUrl}${path}`;
-    const sameOrigin = !path.startsWith("http") || new URL(url).origin === new URL(this.baseUrl).origin;
+    const registryOrigin = new URL(this.baseUrl).origin;
+    const url = normalizeOutboundUrl(path.startsWith("http") ? path : `${this.baseUrl}${path}`);
     for (let attempt = 0; ; attempt++) {
-      const headers: Record<string, string> = { ...init.headers };
-      const authorization = sameOrigin ? await this.authorization(scopes) : undefined;
-      if (authorization) {
-        headers.authorization = authorization;
-      }
-      const body = init.body?.();
-      const response = await this.fetch(url, {
+      const authorization = url.origin === registryOrigin ? await this.authorization(scopes) : undefined;
+      const { response, origin } = await this.send(
         method,
-        headers,
-        body,
-        redirect: init.redirect ?? "follow",
-        ...(body && typeof body.pipe === "function" ? { duplex: "half" } : {})
-      } as RequestInit);
-      useLog("TRACE", `${method} ${url} ${response.status}`);
-      if (response.status !== 401 || attempt > 0) {
+        url,
+        "location",
+        target => ({ ...init.headers, ...(authorization && target === registryOrigin ? { authorization } : {}) }),
+        init.body?.()
+      );
+      if (response.status !== 401 || attempt > 0 || origin !== registryOrigin) {
         return response;
       }
       const challenge = parseAuthChallenge(response.headers.get("www-authenticate"));

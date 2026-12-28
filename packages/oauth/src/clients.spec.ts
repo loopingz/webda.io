@@ -1,3 +1,5 @@
+import { createServer } from "node:net";
+import { outboundRequest } from "@webda/utils";
 import { describe, it, expect, vi } from "vitest";
 import { ClientRegistry, isPrivateAddress, rateLimitKey } from "./clients.js";
 import { OAuthServerParameters, WEBDA_CLI_CLIENT } from "./parameters.js";
@@ -134,6 +136,54 @@ describe("ClientRegistry", () => {
     expect(fetcher).toHaveBeenCalledTimes(1); // cached
     // Redirects must not be followed
     expect((fetcher.mock.calls[0] as any[])[1]).toMatchObject({ redirect: "error" });
+  });
+
+  it("fetches a metadata document with a request that connects to the checked address", async () => {
+    const url = "https://mcp.example.com/client.json";
+    const doc = { client_id: url, redirect_uris: ["http://127.0.0.1/cb"] };
+    const publicAddress = async () => ["93.184.216.34"];
+    const guarded = vi.fn(async () => ({ status: 200, headers: {}, body: Buffer.from(JSON.stringify(doc)) }));
+    const reg = new ClientRegistry(params(), undefined, publicAddress, guarded as any);
+    expect(await reg.get(url)).toMatchObject({ id: url, metadataDocument: true });
+    expect((guarded.mock.calls[0] as any[])[2]).toEqual({ timeout: 5000, maxResponseSize: 65536 });
+    // A redirection is an answer, not a document
+    const redirected = new ClientRegistry(params(), undefined, publicAddress, (async () => ({
+      status: 302,
+      headers: { location: "https://elsewhere.example.com/" },
+      body: Buffer.alloc(0)
+    })) as any);
+    expect(await redirected.get(url)).toBeUndefined();
+    // A name that answers a private address when the request connects reaches nothing
+    let connections = 0;
+    const server = createServer(socket => {
+      connections++;
+      socket.destroy();
+    });
+    await new Promise<void>(ok => server.listen(22022, "127.0.0.1", ok));
+    try {
+      const rebinding = new ClientRegistry(params(), undefined, publicAddress, (target, init, policy) =>
+        outboundRequest(target, init, policy, ((_host: string, _options: any, callback: any) =>
+          callback(null, [{ address: "127.0.0.1", family: 4 }])) as any)
+      );
+      expect(await rebinding.get("https://rebind.example.com:22022/client.json")).toBeUndefined();
+      expect(connections).toBe(0);
+    } finally {
+      await new Promise(ok => server.close(ok));
+    }
+    // A host listed by the configuration is fetched as it is
+    const listed = vi.fn(
+      async () => new Response(JSON.stringify({ ...doc, client_id: "https://internal.example.com/c" }))
+    );
+    vi.stubGlobal("fetch", listed);
+    try {
+      const trusted = new ClientRegistry(params({ clientMetadataHosts: ["internal.example.com"] }));
+      expect(await trusted.get("https://internal.example.com/c")).toMatchObject({
+        id: "https://internal.example.com/c"
+      });
+      expect(listed).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("does not let a metadata document claim device flow or scopes", async () => {

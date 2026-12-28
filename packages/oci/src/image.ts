@@ -57,6 +57,15 @@ export interface RegistryOptions {
    */
   insecureRegistries?: string[];
   /**
+   * Hosts, other than a registry, that it may redirect to or name as its token service: an exact name, or
+   * `*.example.com`. Any host with a public address when it is not set
+   */
+  allowedRegistryHosts?: string[];
+  /**
+   * Networks those hosts may be in on top of the public addresses, in CIDR notation
+   */
+  allowedRegistryNetworks?: string[];
+  /**
    * fetch implementation, for tests
    */
   fetch?: typeof fetch;
@@ -192,6 +201,8 @@ export function createRegistryClient(registry: string, options: RegistryOptions 
   return new RegistryClient(registry, {
     credentials: resolveCredentials(registry, options.credentials ?? {}, options.dockerConfig ?? readDockerConfig()),
     insecure: options.insecureRegistries?.includes(registry) ? true : undefined,
+    allowedHosts: options.allowedRegistryHosts,
+    allowedNetworks: options.allowedRegistryNetworks,
     fetch: options.fetch
   });
 }

@@ -451,6 +451,34 @@ this address and to contact its administrator, and a warning is logged at startu
 "google": { "type": "Webda/GoogleAuthentication", "redirect_uri": "https://api.example.com/auth/google/callback" }
 ```
 
+## Number of binaries in a collection
+
+A `Binaries` attribute had no limit. It now holds at most 100 binaries, and the upload of one more answers `400`. Raise
+`maxBinaries` on the binary service, or declare `@maxItems` on the attribute of a model that needs more, see
+[Binary](../Concepts/Services/Binary.md#number-of-binaries-in-a-collection). The binaries already stored are kept.
+
+## Direct uploads to Google Cloud Storage
+
+The GCS Storage attached a new binary as soon as its hash was announced, before any content was uploaded. It now attaches
+it when the client calls `complete` after its upload, like the other stores: a client that uploads to the signed URL has
+to call `POST /<plural>/{uuid}/<attribute>/complete/{hash}` afterwards, see
+[Upload sequence](../Concepts/Services/Binary.md#upload-sequence).
+
+## Addresses named by a registry
+
+`webda container` followed any redirection of a registry. It still follows the redirections to a public host over https,
+but refuses a redirection, a token service or an upload location on a loopback, link-local or private address, unless
+it is the registry itself. A registry whose blobs or token service live on a private network needs
+`allowedRegistryNetworks`, see [Addresses named by a registry](../Modules/oci/README.md#addresses-named-by-a-registry).
+The proxy of the process is still used when Node is told to (`NODE_USE_ENV_PROXY=1`): it resolves these hosts itself, and
+is then what keeps them off your private network.
+
+## OAuth client metadata behind a proxy
+
+The OAuth server fetches the metadata document of a client by connecting to an address it checked, without the proxy of
+the process. Where the server has no direct access to the Internet, list the hosts of the clients you accept in
+`clientMetadataHosts`: they are fetched with `fetch`, which uses the proxy.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

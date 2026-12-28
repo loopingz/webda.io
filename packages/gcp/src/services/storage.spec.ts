@@ -151,9 +151,13 @@ class StorageTest extends WebdaApplicationTest {
     assert.strictEqual(res.headers["Content-MD5"], Buffer.from(file.hash, "hex").toString("base64"));
     assert.strictEqual(res.headers["x-goog-meta-proof"], file.challenge);
     assert.ok(res.url.includes(this.binary._getKey(file.hash)));
-    assert.strictEqual(await this.binary.getUsageCount(file.hash), 1);
+    // Announced, not attached before its content is there
+    assert.strictEqual(await this.binary.getUsageCount(file.hash), 0);
     // Simulate the upload done by the client
     await this.binary.putObject(this.binary._getKey(file.hash), await file.get(), { proof: file.challenge });
+    await this.binary.completeUpload(user, "images", file.hash);
+    assert.strictEqual((await User.ref(user.getUUID()).get()).images.hash, file.hash);
+    assert.strictEqual(await this.binary.getUsageCount(file.hash), 1);
     // Same challenge, no need to upload again
     const user2 = await User.create({ uuid: randomUUID(), displayName: "plop2" });
     assert.strictEqual(await this.binary.putRedirectUrl(user2, "images", info), undefined);

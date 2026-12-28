@@ -958,6 +958,7 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
     if (this.find(item => item.hash === hash)) {
       return; // dedup
     }
+    service.checkBinariesCount(<any>parent.instance, parent.attribute, this.length);
     await service.store(parent.instance, parent.attribute, file);
     super.push(new BinariesItem(this, file as unknown as BinaryFileInfo<T>));
   }
@@ -988,6 +989,7 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
     if (this.find(item => item.hash === body.hash)) {
       return; // dedup
     }
+    service.checkBinariesCount(<any>parent.instance, parent.attribute, this.length);
     checkUploadSize(service, body);
     const url = await service.putRedirectUrl(parent.instance, parent.attribute, body, context);
     const md5 = Buffer.from(body.hash, "hex").toString("base64");
@@ -1015,7 +1017,9 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
     if (this.find(item => item.hash === hash)) {
       return; // already linked
     }
-    await this.getService().completeUpload(<any>parent.instance, parent.attribute, hash);
+    const service = this.getService();
+    service.checkBinariesCount(<any>parent.instance, parent.attribute, this.length);
+    await service.completeUpload(<any>parent.instance, parent.attribute, hash);
   }
 
   /**
@@ -1245,6 +1249,13 @@ export class BinaryParameters extends ServiceParameters {
    */
   urlExpiry: number;
   /**
+   * Maximum number of binaries a collection attribute (`Binaries`) holds, when the attribute of the model does not
+   * declare its own with `@maxItems`
+   *
+   * @default 100
+   */
+  maxBinaries: number;
+  /**
    * Define the map of models
    * * indicates all models
    *
@@ -1297,6 +1308,7 @@ export class BinaryParameters extends ServiceParameters {
     this.maxFileSize = new FileSize(params.maxFileSize ?? "10 MB").valueOf();
     this.maxUploadSize = params.maxUploadSize;
     this.urlExpiry ??= 30;
+    this.maxBinaries ??= 100;
     return this;
   }
 }
@@ -1692,6 +1704,33 @@ export abstract class BinaryService<
   }
 
   /**
+   * Maximum number of binaries a collection attribute holds
+   *
+   * @param object - the target object
+   * @param property - the property name
+   * @returns the `@maxItems` the model declares on the attribute, the `maxBinaries` of the service otherwise
+   */
+  getMaxBinaries(object: CoreModelWithBinary, property: string): number {
+    const declared = (<any>object)?.constructor?.Metadata?.Schemas?.Stored?.properties?.[property]?.maxItems;
+    return typeof declared === "number" ? declared : this.parameters.maxBinaries;
+  }
+
+  /**
+   * Refuse a new binary in a collection attribute that is full
+   *
+   * @param object - the target object
+   * @param property - the property name
+   * @param count - number of binaries the attribute holds
+   * @throws WebdaError.BadRequest when the attribute already holds its maximum
+   */
+  checkBinariesCount(object: CoreModelWithBinary, property: string, count: number): void {
+    const max = this.getMaxBinaries(object, property);
+    if (count >= max) {
+      throw new WebdaError.BadRequest(`Too many binaries: '${property}' holds at most ${max}`);
+    }
+  }
+
+  /**
    * Whether the binary attribute is a collection (`BinariesImpl` or a subclass) rather than a single `Binary`
    *
    * Models are hydrated by the compiled `__hydrateBehaviors` (store deserialization, `load`, `patch`), which always
@@ -1816,6 +1855,7 @@ export abstract class BinaryService<
       const current: BinaryFileInfo[] = Array.isArray(storedValue) ? [...(storedValue as BinaryFileInfo[])] : [];
       // Idempotent push: an already linked hash is not appended again
       if (!linked) {
+        this.checkBinariesCount(object, property, current.length);
         current.push(file);
       }
       await object.patch(<any>{ [property]: current });

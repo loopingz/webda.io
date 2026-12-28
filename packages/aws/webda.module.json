@@ -1441,6 +1441,11 @@
             "description": "Use path style url (required by localstack/minio)",
             "type": "boolean"
           },
+          "maxBinaries": {
+            "default": 100,
+            "description": "Maximum number of binaries a collection attribute (`Binaries`) holds, when the attribute of the model does not\ndeclare its own with `@maxItems`",
+            "type": "number"
+          },
           "maxFileSize": {
             "default": "10 MB",
             "description": "Define the maximum filesize to accept as direct upload (in bytes, or a size string like `\"10M\"` / `\"10 MB\"`)\nGet the max file size in bytes",

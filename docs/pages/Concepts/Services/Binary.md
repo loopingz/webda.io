@@ -18,13 +18,17 @@ Attaching a binary to an attribute is a short handshake. The client never gets t
 
 1. **Challenge** - `PUT /<plural>/{uuid}/<attribute>` with `{ hash, challenge, size?, name?, mimetype?, metadata? }`, where `hash` is the md5 of the content and `challenge` the md5 of `"WEBDA" + content`. The answer is `{ done, md5, url?, method?, headers? }`.
    - `done: true`: the content is already stored and the caller proved they have it (challenge matching a server-verified proof), the binary is attached at once with the size of the stored object. Nothing else to do.
-   - otherwise `url` is a presigned URL for a direct upload. S3Binary also records a pending marker for the upload.
+   - otherwise `url` is a presigned URL for a direct upload. S3Binary and the GCS Storage also record a pending marker for the upload.
 2. **PUT** - the client uploads the bytes to `url` with the returned `method` and `headers` (including `Content-MD5` set to `md5`).
 3. **Complete** - `POST /<plural>/{uuid}/<attribute>/complete/{hash}`. The server streams the stored object, checks that md5(bytes) equals `hash` and that md5(`"WEBDA"` + bytes) equals the announced challenge, writes the `vproof_` proof and only then attaches the binary. Without a successful `complete` nothing is linked. `complete` is a no-op when the hash is already linked, and answers `404` when no pending upload exists, `412` when the uploaded object is not there yet (the pending marker stays so the client can retry) and `400` when the size exceeds `maxUploadSize` or the bytes do not match the announced hash or challenge (the pending marker and the unused data are then removed).
 
 The `complete` route is a regular Behavior action: it goes through the model permissions as `<attribute>.complete`, like `<attribute>.attach` or `<attribute>.delete`.
 
 FileBinary uploads through the server, so it attaches right after its own upload; its `complete` resolves once the binary is linked and answers `412` otherwise.
+
+The GCS Storage signs the upload with the announced `Content-MD5` and proof, so the bucket only accepts the announced bytes. Its `complete` reads the metadata of the stored object and attaches it when it carries the announced proof, the announced hash and a size within `maxUploadSize`; it answers `400` otherwise and forgets the announcement. The size is checked again when an existing content is attached. The announcements are kept under `<prefix>/_pending/`: an object lifecycle rule on that prefix removes the ones that are never completed.
+
+A content that GCS received but that was refused, or never completed, stays in the bucket as `<prefix>/<hash>/data`, without any other object under `<prefix>/<hash>/`: removing it during the request could take it from an object that is being attached to it. This storage is the known cost, nothing sweeps it. Do not set a lifecycle rule on the age of the whole `<prefix>/`: a rule does not see the usage markers and would delete the contents in use. To reclaim the space, stop the uploads, then delete the `data` objects that have no other object beside them.
 
 A pending S3 upload that is never completed is swept after `pendingTimeout` seconds: the marker, and the uploaded data when nothing else uses it.
 
@@ -33,8 +37,27 @@ A pending S3 upload that is never completed is swept after `pendingTimeout` seco
 | Parameter        | Default | Description                                                                                                                                                                                                |
 | ---------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `maxUploadSize`  | none    | Maximum size in bytes. When set, the challenge must announce a finite, non-negative `size` no larger than the limit. S3Binary signs the URL with that `ContentLength` and checks the stored size on dedup. |
+| `maxBinaries`    | `100`   | Maximum number of binaries of a `Binaries` attribute that does not declare its own.                                                                                                                        |
 | `urlExpiry`      | `30`    | Lifetime, in seconds, of the presigned URLs.                                                                                                                                                               |
 | `pendingTimeout` | `86400` | S3Binary only: seconds before a pending upload is swept.                                                                                                                                                   |
+
+### Number of binaries in a collection
+
+A `Binaries` attribute holds a limited number of items. Declare it on the attribute of the model with `@maxItems`; an
+attribute without it has the `maxBinaries` of its service:
+
+```ts
+class Post extends Model {
+  /**
+   * @maxItems 20
+   */
+  images: Binaries;
+}
+```
+
+A new binary on a full attribute is refused with `400`, before its content is stored or an upload address is signed.
+A binary the attribute already holds is still acknowledged. The count is read without a lock: concurrent uploads on the
+same object can exceed the limit by the number of requests in flight.
 
 ### Events
 

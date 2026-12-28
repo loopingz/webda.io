@@ -472,7 +472,7 @@ export abstract class OAuthProvider<
   async token(token?: string, tokens?: OAuthTokens, link?: boolean): Promise<AuthResult> {
     const ctx = useContext<any>();
     this.requireJson(ctx);
-    if (link === true && this.isCrossSite(ctx)) {
+    if (link === true && this.isForeignLink(ctx, true)) {
       throw new WebdaError.Forbidden("Another site cannot link an identity");
     }
     if (token !== undefined && (typeof token !== "string" || !token)) {
@@ -516,12 +516,28 @@ export abstract class OAuthProvider<
   }
 
   /**
-   * Whether the browser says that another site makes the request
+   * Whether nothing shows that the application itself asks to link an identity
+   *
+   * An older browser does not send `Sec-Fetch-Site`: the `Origin`, or the `Referer`, must then be the API or one of the
+   * `authorized_uris`. A JSON request with none of them does not come from a page: browsers add an `Origin` to it.
    * @param ctx - context
-   * @returns false when it does not say it
+   * @param json - the request was checked to be JSON
+   * @returns true when the link must be refused
    */
-  protected isCrossSite(ctx: any): boolean {
-    return ctx?.getHttpContext?.()?.getUniqueHeader("sec-fetch-site") === "cross-site";
+  protected isForeignLink(ctx: any, json: boolean): boolean {
+    const http = ctx?.getHttpContext?.();
+    if (!http) return false;
+    const site = http.getUniqueHeader("sec-fetch-site");
+    if (site) return site === "cross-site";
+    const from = http.getUniqueHeader("origin") || http.getUniqueHeader("referer");
+    if (!from) return !json;
+    const origin = parseHttpUrl(from)?.origin;
+    return (
+      !origin ||
+      ![http.getAbsoluteUrl("/"), ...(this.parameters.authorized_uris ?? [])].some(
+        uri => parseHttpUrl(uri)?.origin === origin
+      )
+    );
   }
 
   /**
@@ -722,7 +738,7 @@ export abstract class OAuthProvider<
         }
       }
       const link = ["1", "true"].includes(`${ctx.parameter("link")}`);
-      if (link && this.isCrossSite(ctx)) {
+      if (link && this.isForeignLink(ctx, false)) {
         this.fail(ctx, "LINK_NOT_ALLOWED");
         return;
       }

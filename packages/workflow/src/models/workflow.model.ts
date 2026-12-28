@@ -62,6 +62,10 @@ export default class Workflow extends CoreModel {
    * User id of the last save: the identity of its crons
    */
   updatedBy?: string;
+  /**
+   * Whether that user has an object: the crons then end with it
+   */
+  updatedByHadUser?: boolean;
 
   /**
    * The system always; any authenticated user reads; writes need the stored workflow role

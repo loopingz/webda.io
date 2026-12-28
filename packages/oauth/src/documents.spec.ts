@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { useService } from "@webda/core";
+import { RefreshToken, registerUserResolver, useService } from "@webda/core";
 import {
   type Browser,
   type BrowserResponse,
@@ -252,6 +252,54 @@ class DocumentClientsTest extends OAuthTest {
     const other = await this.tokenRequest({ grant_type: "refresh_token", refresh_token, client_id: `${HOST}/other` });
     assert.strictEqual(other.body.error, "invalid_grant");
     assert.deepStrictEqual(this.hits, []);
+  }
+
+  @test
+  async aDeletedUserHasNoAccessLeft() {
+    const users = new Set(["u1"]);
+    registerUserResolver({ resolve: async (id: string) => (users.has(id) ? { id } : undefined) } as any);
+    try {
+      const { refresh_token, access_token } = await this.tokens("/app");
+      const service = useService("TokenService");
+      const claims: any = await service.verifyAccess(access_token);
+      assert.ok(claims.auth_time);
+      // A consent whose code is not exchanged yet
+      const b = await this.browser();
+      await this.login(b, "u1");
+      b.ctx.getSession().hadUser = true;
+      await this.start(b, "/app");
+      const { csrf } = await this.op(b, "OAuth.Consent.Get");
+      const { redirect } = await this.op(b, "OAuth.Consent.Decide", { allow: true, operations: ["Task.Get"], csrf });
+      // The document cannot be read: the last one answers the refreshes
+      this.answer = () => new Response("", { status: 503 });
+      const { clients } = useService<any>("OAuthServer");
+      clients.cache.clear();
+      const client_id = `${HOST}/app`;
+      const refresh = (token: string) =>
+        this.tokenRequest({ grant_type: "refresh_token", refresh_token: token, client_id });
+      const refreshed = await refresh(refresh_token);
+      assert.strictEqual(refreshed.status, 200, JSON.stringify(refreshed.body));
+      const count = (await RefreshToken.query("")).results.length;
+      // Deleted in the database: no event ended the tokens
+      users.clear();
+      const exchange = await this.tokenRequest({
+        grant_type: "authorization_code",
+        code: query(redirect).code,
+        code_verifier: b.verifier,
+        client_id,
+        redirect_uri: CALLBACK
+      });
+      for (const res of [exchange, await refresh(refreshed.body.refresh_token)]) {
+        assert.strictEqual(res.status, 400, JSON.stringify(res.body));
+        assert.strictEqual(res.body.error, "invalid_grant");
+      }
+      assert.strictEqual((await RefreshToken.query("")).results.length, count);
+      for (const token of [access_token, refreshed.body.access_token]) {
+        assert.strictEqual(await service.verifyAccess(token), undefined);
+      }
+    } finally {
+      registerUserResolver(undefined);
+    }
   }
 
   @test

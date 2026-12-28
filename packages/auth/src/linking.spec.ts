@@ -254,4 +254,25 @@ class LinkingTest extends EmailTest {
       "UNAUTHORIZED"
     );
   }
+
+  @test
+  async aMailerThatThrowsDoesNotFailTheLink() {
+    const a = await this.owner("nomail@x.com");
+    const { send } = this.mailer;
+    try {
+      this.mailer.send = () => {
+        throw new Error("Not configured");
+      };
+      await this.inContext(a.ctx, () => this.auth.complete(google("nomail-1", "nomail-1@x.com"), LINK));
+      this.email.addressReleased("nomail@x.com", "nomail@x.com");
+      this.mailer.send = () => undefined as any;
+      await this.inContext(a.ctx, () => this.auth.complete(google("nomail-2", "nomail-2@x.com"), LINK));
+      this.email.addressReleased("nomail@x.com", "nomail@x.com");
+      await this.email.flushMails();
+    } finally {
+      this.mailer.send = send;
+    }
+    assert.strictEqual(await this.ownerOf("nomail-1"), a.uuid);
+    assert.strictEqual(await this.ownerOf("nomail-2"), a.uuid);
+  }
 }

@@ -3,6 +3,7 @@ import {
   canCallOperation,
   CronService,
   hasSchema,
+  isUserGone,
   Operation,
   listFullOperations,
   registerOperation,
@@ -126,6 +127,10 @@ interface RegisteredStoredFlow {
    * Updated by
    */
   updatedBy?: string;
+  /**
+   * Whether that user has an object
+   */
+  updatedByHadUser?: boolean;
   /**
    * JSON of its crons, to notice a change
    */
@@ -687,7 +692,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
   /**
    * Validate a stored workflow about to be saved and stamp its version and last saver
    * @param workflow - the workflow as it will be saved
-   * @param target - the data written: receives `version` and `updatedBy`
+   * @param target - the data written: receives `version`, `updatedBy` and `updatedByHadUser`
    */
   protected prepareStored(workflow: any, target: any): void {
     this.validateStored(workflow);
@@ -696,6 +701,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     // A save by the system keeps the last saver: its crons never run as the system
     if (context && !context.isGlobalContext() && context.getCurrentUserId()) {
       target.updatedBy = context.getCurrentUserId();
+      target.updatedByHadUser = context.getSession().hadUser;
     }
   }
 
@@ -790,11 +796,11 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
   /**
    * User a stored flow runs as when the system launches it: its last saver
    * @param flowId - the flow id
-   * @returns the user id, undefined when unknown
+   * @returns the user, undefined when unknown
    */
-  storedRunAs(flowId: string): string | undefined {
+  storedRunAs(flowId: string): Pick<WorkflowLauncher, "userId" | "hadUser"> | undefined {
     const local = [...this.storedFlows.values()].find(f => f.flowId === flowId);
-    if (local) return local.updatedBy;
+    if (local) return local.updatedBy ? { userId: local.updatedBy, hadUser: local.updatedByHadUser } : undefined;
     const operation: any = listFullOperations()[flowId];
     const service: any = operation?.service ? useDynamicService(operation.service) : undefined;
     return service && service !== this && typeof service.storedRunAs === "function"
@@ -811,11 +817,11 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
    */
   protected instanceLauncher(def: FlowDefinition, launcher: WorkflowLauncher): WorkflowLauncher {
     if (!launcher?.system || def.source !== "stored") return launcher;
-    const updatedBy = this.storedRunAs(def.id);
-    if (!updatedBy) {
+    const runAs = this.storedRunAs(def.id);
+    if (!runAs) {
       throw new WebdaError.Forbidden(`${def.id} has no user to run as`);
     }
-    return { userId: updatedBy };
+    return runAs;
   }
 
   /**
@@ -838,6 +844,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       throw new TaskError("Forbidden", (err as Error).message, false);
     }
     const ctx = child.system ? useSystem(input) : this.launcherContext(child, input);
+    await this.checkLauncher(ctx);
     if (!(await canCallOperation(ctx, def.id, { input }))) {
       throw new TaskError("Forbidden", `${def.id} PermissionDenied`, false);
     }
@@ -898,6 +905,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     const version = workflow.version || flowVersion(workflow);
     if (known && known.flowId === workflow.name && known.version === version && known.crons === crons) {
       known.updatedBy = workflow.updatedBy;
+      known.updatedByHadUser = workflow.updatedByHadUser;
       return;
     }
     if (known && known.flowId !== workflow.name) {
@@ -928,6 +936,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       flowId: workflow.name,
       version,
       updatedBy: workflow.updatedBy,
+      updatedByHadUser: workflow.updatedByHadUser,
       crons,
       cronIds
     });
@@ -1013,6 +1022,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
         : {
             userId: context.getCurrentUserId() || undefined,
             identId: session.identUsed,
+            hadUser: session.hadUser,
             scopes: session.scopes,
             clientId: session.clientId
           }
@@ -1399,6 +1409,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       options.useSystem || instance.launcher?.system
         ? useSystem(task.input ?? null)
         : this.launcherContext(instance.launcher, task.input);
+    await this.checkLauncher(ctx);
     ctx.setExtension("abortSignal", controller.signal);
     await ctx.init();
     const call = callOperation(ctx, task.operation);
@@ -1432,6 +1443,18 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
   }
 
   /**
+   * Refuse to run as a user deleted since the launch
+   * @param ctx - context of the launcher
+   * @throws TaskError Forbidden, not retried, when the user is gone
+   */
+  protected async checkLauncher(ctx: OperationContext): Promise<void> {
+    const session = ctx.getSession();
+    if (session && (await isUserGone(session))) {
+      throw new TaskError("Forbidden", "The user of the workflow does not exist anymore", false);
+    }
+  }
+
+  /**
    * Build the context of the launcher: the session is rebuilt from the user id, so the permissions are fresh
    * @param launcher - the launcher
    * @param input - the operation input
@@ -1444,6 +1467,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       session.login(launcher.userId, launcher.identId ?? "");
       // Rebuilt, maybe long after the launch: not a login
       delete session.authAt;
+      session.hadUser = launcher.hadUser;
     }
     session.scopes = launcher.scopes;
     session.clientId = launcher.clientId;

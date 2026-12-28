@@ -164,7 +164,16 @@ class OAuthProviderTest extends AuthTest {
    * @returns the authorization url parameters
    */
   async start(browser: Browser, redirect?: string, link?: string): Promise<Record<string, string>> {
-    const { location } = await this.route(browser, "login", { ...(redirect ? { redirect } : {}), link });
+    const from = { "sec-fetch-site": "same-origin" };
+    const { location } = await this.route(
+      browser,
+      "login",
+      { ...(redirect ? { redirect } : {}), link },
+      false,
+      "",
+      "localhost",
+      from
+    );
     assert.ok(location.startsWith("https://idp.example/authorize?"), location);
     return query(location);
   }
@@ -831,6 +840,7 @@ class OAuthProviderTest extends AuthTest {
     // B's identity is not moved to A, the session stays A's
     await assert.rejects(() => link("b1,,0"), { code: "IDENT_LINKED_ELSEWHERE" });
     await assert.rejects(() => link("l1,,0", ctx, { "sec-fetch-site": "cross-site" }), { code: "FORBIDDEN" });
+    await assert.rejects(() => link("l1,,0", ctx, { origin: "https://evil.example" }), { code: "FORBIDDEN" });
     await assert.rejects(async () => link("l1,,0", await this.ctx()), { code: "UNAUTHORIZED" });
     assert.strictEqual(ctx.getCurrentUserId(), userA);
     assert.strictEqual((await link("l1,,0", ctx, { "sec-fetch-site": "same-site" })).user.uuid, userA);
@@ -887,7 +897,32 @@ class OAuthProviderTest extends AuthTest {
     assert.strictEqual(refused.cookie, undefined);
     const other = await this.route(browser, "login", {}, false, "", "localhost", { "sec-fetch-site": "cross-site" });
     assert.ok(other.location.startsWith("https://idp.example/"));
-    const anonymous = await this.route(await this.browser(), "login", { link: "1" });
+    // An older browser says nothing: the page must be one of the application
+    for (const [headers, allowed] of [
+      [{}, false],
+      [{ origin: "null" }, false],
+      [{ referer: "https://evil.example/" }, false],
+      [{ referer: "https://app.example.com/profile" }, true],
+      [{ referer: "http://localhost/profile" }, true],
+      [{ origin: "https://evil.example", referer: "https://app.example.com/profile" }, false]
+    ] as [Record<string, string>, boolean][]) {
+      const { location } = await this.route(browser, "login", { link: "1" }, false, "", "localhost", headers);
+      assert.strictEqual(location.startsWith("https://idp.example/"), allowed, JSON.stringify(headers));
+      if (!allowed) assert.strictEqual(location, `${KO}?reason=LINK_NOT_ALLOWED`);
+    }
+    const parameters: any = this.fake.getParameters();
+    const { authorized_uris } = parameters;
+    delete parameters.authorized_uris;
+    const own = await this.route(browser, "login", { link: "1" }, false, "", "localhost", {
+      referer: "http://localhost/"
+    });
+    parameters.authorized_uris = authorized_uris;
+    assert.ok(own.location.startsWith("https://idp.example/"));
+    // No HTTP request, no other site
+    assert.strictEqual((this.fake as any).isForeignLink({}, false), false);
+    const anonymous = await this.route(await this.browser(), "login", { link: "1" }, false, "", "localhost", {
+      "sec-fetch-site": "same-origin"
+    });
     assert.strictEqual(anonymous.location, `${KO}?reason=LOGIN_REQUIRED`);
   }
 

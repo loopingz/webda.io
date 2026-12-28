@@ -1202,7 +1202,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     if (!mailer) return;
     this.detachMail(
       "EMAIL_ADDRESS_REMOVED",
-      mailer.send({ to, template: "EMAIL_ADDRESS_REMOVED", replacements: { to, email } })
+      (async () => mailer.send({ to, template: "EMAIL_ADDRESS_REMOVED", replacements: { to, email } }))()
     );
   }
 
@@ -1215,7 +1215,11 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     const mailer = useDynamicService<AbstractMailer>(this.parameters.mailer);
     if (!mailer) return;
     const replacements = { to, provider: ident.provider, email: ident.email };
-    this.detachMail("EMAIL_IDENTITY_LINKED", mailer.send({ to, template: "EMAIL_IDENTITY_LINKED", replacements }));
+    // A mailer that throws, or returns no promise, does not fail the login either
+    this.detachMail(
+      "EMAIL_IDENTITY_LINKED",
+      (async () => mailer.send({ to, template: "EMAIL_IDENTITY_LINKED", replacements }))()
+    );
   }
 
   /**

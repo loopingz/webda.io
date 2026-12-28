@@ -16,6 +16,10 @@ export interface GrantIdentity {
    */
   provider?: string;
   /**
+   * Whether the user has an object: the grant then ends with it, see `Session.hadUser`
+   */
+  hadUser?: boolean;
+  /**
    * Amr
    */
   amr: string[];

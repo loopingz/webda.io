@@ -3,6 +3,7 @@ import {
   CoreModel,
   GlobalOperationContext,
   IOperationContext,
+  isUserGone,
   OperationContext,
   Session,
   SimpleOperationContext,
@@ -423,6 +424,18 @@ export function getActionOperationContext(context: any, system: boolean = false)
   return ctx.setInput(
     Buffer.isBuffer(input) ? input : input?.type === "Buffer" ? Buffer.from(input.data) : Buffer.from("{}")
   );
+}
+
+/**
+ * Refuse to run an action as a user deleted since it was launched
+ * @param context - context of the action
+ * @throws Forbidden when the user is gone
+ */
+export async function checkActionUser(context: OperationContext): Promise<void> {
+  const session = context.getSession();
+  if (session && (await isUserGone(session))) {
+    throw new WebdaError.Forbidden("The user who launched the action does not exist anymore");
+  }
 }
 
 export { AsyncAction };

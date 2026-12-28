@@ -125,6 +125,8 @@ class CosmosTest extends AzureTest {
     const read = vi.spyOn((repo as any).repository, "read").mockRejectedValueOnce(new Error("Unavailable"));
     await expect(repo.compareAndSet!("cas", ["note"], "one", "two")).rejects.toThrow("Unavailable");
     read.mockRestore();
+    // The fake container returns every document to a query
+    await repo.delete("cas");
   }
 
   @test async timestamps() {

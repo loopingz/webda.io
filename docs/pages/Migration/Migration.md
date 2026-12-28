@@ -421,6 +421,9 @@ string, are replaced by a marker such as `[REDACTED:secret]`. What you will noti
 
 - a value you used to read in the logs is now a marker: add the key to `allowKeys`, or turn the pattern off, in the
   `redaction` parameter of a logger service — see [Redaction](../Modules/core/Logging.md#redaction);
+- the `value` of a `{ name, value }` or `{ key, value }` object is hidden when the name is the one of a secret, and
+  some lines of numbers are taken for a card number: the [rates](../Modules/workout/README.md#redaction-of-logged-data)
+  are documented;
 - a `Buffer` is logged as its size, an HTTP request or response as its method, path, status and filtered headers, an
   object with `[util.inspect.custom]()` or `toJSON()` as what it returns, and an object past 10 levels, 1000
   keys or 10000 values, or a string past 16384 characters, is cut with a summary;

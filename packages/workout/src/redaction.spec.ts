@@ -124,8 +124,10 @@ describe("Redactor strings", () => {
       customPatternMaxLength: 32
     });
     expect(custom.redactString("id EMP-123456 BADGE-abc")).toBe("id [REDACTED:employee] <badge>");
-    // A match across two pieces is missed: the cap is what bounds the cost
-    expect(custom.redactString(`${"x".repeat(28)} EMP-123456`)).toBe(`${"x".repeat(28)} EMP-123456`);
+    // A piece ends at a space when there is one near its end
+    expect(custom.redactString(`${"x".repeat(28)} EMP-123456`)).toBe(`${"x".repeat(28)} [REDACTED:employee]`);
+    // Another match across two pieces is missed: the cap is what bounds the cost
+    expect(custom.redactString(`${"x".repeat(28)}/EMP-123456`)).toBe(`${"x".repeat(28)}/EMP-123456`);
     expect(() => new Redactor({ patterns: { bad: "(a+)+$" } })).toThrow(/unbounded/);
     expect(() => new Redactor({ patterns: { bad: "(" } })).toThrow();
   });
@@ -165,7 +167,13 @@ describe("Redactor strings", () => {
       "+1".repeat(2e5),
       "GB12".repeat(1e5),
       "123-45-".repeat(6e4),
-      " ".repeat(4e5)
+      " ".repeat(4e5),
+      "token:{".repeat(6e4),
+      "token:true:".repeat(4e4),
+      "token:[REDACTED:x]".repeat(2e4),
+      '"value":"'.repeat(4e4),
+      '"name":"password",'.repeat(2e4),
+      "4%20".repeat(1e5)
     ];
     const all = new Redactor({
       maxStringLength: 1e6,
@@ -175,8 +183,8 @@ describe("Redactor strings", () => {
     for (const text of hostile) {
       all.redactString(text);
     }
-    // A quadratic pattern needs minutes for one of these, a linear one milliseconds
-    expect(Number(process.hrtime.bigint() - start) / 1e9).toBeLessThan(30);
+    // A quadratic pattern needs tens of seconds for one of these, a linear one milliseconds
+    expect(Number(process.hrtime.bigint() - start) / 1e9).toBeLessThan(15);
   });
 
   it("can be turned off", () => {
@@ -611,9 +619,181 @@ describe("Redactor social security numbers in context", () => {
       expect(safe).toContain("[REDACTED:ssn]");
       expect(safe).not.toContain("6789");
     }
-    for (const text of ["1-123-45-6789", "123-45-6789-1", "123-45-67890", "ssn 1234567890", "v 123.45.6789.1"]) {
+    for (const text of ["1-123-45-6789", "123-45-67890", "ssn 1234567890", "v 123.45.6789.1"]) {
       expect(redactor.redactString(text)).toBe(text);
     }
+  });
+});
+
+describe("Redactor numbers after a key", () => {
+  // Digits that are in no marker, separator or key: any of them left in the output is a leak
+  const CARDS = [
+    ["4539", "5787", "6362", "1486"],
+    ["3782", "822463", "10005"],
+    ["3056", "930902", "5904"]
+  ];
+  const SSN = ["536", "97", "8745"];
+  const BLANKS = [" ", "  ", "   ", "\u00a0", "\u202f", "\u2009", "+", "%20", "\u200b"];
+  const DASHES = ["-", " - ", "\u2010", "\u2011", "\u2013", "\u2212", "%2D", "%2d"];
+  const WRITTEN: ((key: string, value: string) => string)[] = [
+    (key, value) => `${key}: ${value}`,
+    (key, value) => `${key}:${value}`,
+    (key, value) => `${key}=${value}`,
+    (key, value) => `${key} = ${value}`,
+    (key, value) => `${key} ${value}`,
+    (key, value) => `${key}="${value}"`,
+    (key, value) => `${key}: '${value}'`,
+    (key, value) => `"${key}": "${value}"`,
+    (key, value) => JSON.stringify({ body: JSON.stringify({ [key]: value }) }),
+    (key, value) => `a=1&${key}=${value}&b=2`,
+    (key, value) => `a%3D1%26${key}%3D${value}%26b%3D2`,
+    (key, value) => `${key}=%20${value}%22`,
+    (key, value) => `x ${key}: ${value} 12/27`
+  ];
+
+  /**
+   * Check that nothing of a number is left
+   * @param redactor - the filter
+   * @param text - the text that holds the number
+   * @param groups - the groups of digits of the number
+   */
+  const check = (redactor: Redactor, text: string, groups: string[]) => {
+    const safe = redactor.redactString(text);
+    for (const group of groups) {
+      expect(safe, `${JSON.stringify(text)} gives ${JSON.stringify(safe)}`).not.toContain(group);
+    }
+    expect(safe).toMatch(/\[REDACTED:[a-z]+(?::\d{4})?\]/);
+    // Every marker is whole
+    expect(safe.replace(/\[REDACTED:[a-z-]+(?::\d{4})?\]/g, "")).not.toContain("REDACTED");
+    expect(redactor.redactString(safe)).toBe(safe);
+  };
+
+  it("leaves no digit of a card number, whatever separates them and whatever the key is", () => {
+    const redactor = new Redactor();
+    const keys = ["card", "cardNumber", "pan", "credit_card", "number", "n", "password", "token", "note"];
+    for (const key of keys) {
+      for (const write of WRITTEN) {
+        for (const groups of CARDS) {
+          for (const separator of ["", ".", ...BLANKS, ...DASHES]) {
+            check(redactor, write(key, groups.join(separator)), groups);
+          }
+        }
+      }
+    }
+  });
+
+  it("leaves no digit of a social security number either", () => {
+    const redactor = new Redactor();
+    for (const key of ["ssn", "SSN", "socialSecurityNumber", "number", "password", "taxId"]) {
+      for (const write of WRITTEN) {
+        for (const separator of [".", " ", "\u00a0", "\u202f", "+", "%20", ...DASHES]) {
+          check(redactor, write(key, SSN.join(separator)), SSN);
+        }
+      }
+    }
+  });
+
+  it("does not break the marker it leaves", () => {
+    const last4 = new Redactor({ keepCardLast4: true });
+    for (const write of WRITTEN.slice(0, 8)) {
+      expect(last4.redactString(write("card", "4539 5787 6362 1486"))).toBe(write("card", "[REDACTED:card:1486]"));
+    }
+    const redactor = new Redactor();
+    expect(redactor.redactString("failed [REDACTED:secret]: reason1")).toBe("failed [REDACTED:secret]: reason1");
+    // What is glued to the marker belongs to the value
+    expect(redactor.redactString("password=4539578763621486hunter")).toBe("password=[REDACTED:secret]");
+    expect(redactor.redactString("(card: 4539578763621486).")).toBe("(card: [REDACTED:card]).");
+  });
+
+  it("hides a number under a card or ssn key even when it is not a valid one", () => {
+    const redactor = new Redactor();
+    expect(redactor.redactString("card: 4539 5787 6362 1487, x")).toBe("card: [REDACTED:card], x");
+    expect(redactor.redactString("ssn=000 97 8745 x")).toBe("ssn=[REDACTED:ssn] x");
+    expect(redactor.redactString("credit_card_count: 12 4")).toBe("credit_card_count: 12 4");
+  });
+
+  it("finds other digits, paddings and groups", () => {
+    const redactor = new Redactor();
+    for (const text of [
+      "４５３９ ５７８７ ６３６２ １４８６",
+      "٤٥٣٩٥٧٨٧٦٣٦٢١٤٨٦",
+      "۴۵۳۹-۵۷۸۷-۶۳۶۲-۱۴۸۶",
+      "0004539578763621486",
+      "4222.2222.2222.2",
+      "SSN No. 536978745",
+      "SSN:\n536978745",
+      "SSNs: 536978745, 219099999",
+      "taxId 536978745",
+      "TIN: 536978745",
+      "123-45-6789-01"
+    ]) {
+      expect(redactor.redactString(text).replace(/\[REDACTED:\w+\]/g, "")).toMatch(/^(?:\D*|-01)$/);
+    }
+    expect(redactor.redactString("%B4539578763621486^DOE/J^2712101")).toBe("%B[REDACTED:card]^DOE/J^2712101");
+    const cut = new Redactor({ maxStringLength: 30 }).redactString(
+      `４５３９５７８７６３６２１４８６ ${"x".repeat(20)}`
+    );
+    expect(cut).toBe("[REDACTED:card] xxxxxxxxxxxxx… [7 more characters]");
+    const untouched = "総額 １２３４５６７８９０";
+    expect(redactor.redactString(untouched)).toBe(untouched);
+  });
+
+  it("shows no part of a number that is cut", () => {
+    const redactor = new Redactor({ maxStringLength: 100 });
+    const text = `${"x".repeat(85)} 4539 5787 6362 1486 end`;
+    const safe = redactor.redactString(text);
+    expect(safe).toMatch(/^x{85} … \[\d+ more characters\]$/);
+    expect(safe).toContain(`[${text.length - 86} more`);
+    expect(redactor.redactString(`${"x".repeat(98)}   ${"y".repeat(9)}`)).toBe(
+      `${"x".repeat(98)}  … [10 more characters]`
+    );
+  });
+});
+
+describe("Redactor name and value pairs", () => {
+  const redactor = new Redactor();
+
+  it("hides the value next to the name of a secret", () => {
+    for (const pair of [
+      { name: "password", value: "hunter2x" },
+      { value: "hunter2x", name: "password" },
+      { key: "DB_PASSWORD", value: "hunter2x" },
+      { Name: "api-key", Value: "hunter2x" },
+      { name: "token", type: "string", value: "hunter2x" },
+      { name: "pin", value: 1234 },
+      { value: 1234, name: "pin" }
+    ]) {
+      const list = [{ name: "a", value: "b" }, pair];
+      const inJson = JSON.stringify(list);
+      for (const safe of [
+        JSON.stringify(redactor.redact(list)),
+        redactor.redactString(inJson),
+        redactor.redactString(JSON.stringify({ body: inJson })),
+        redactor.redactString(inspect(list))
+      ]) {
+        expect(safe).not.toMatch(/hunter|1234/);
+        expect(safe).toContain("[REDACTED:secret]");
+        expect(safe).toMatch(/value\W+b\b/);
+      }
+    }
+  });
+
+  it("leaves the other pairs alone", () => {
+    for (const list of [
+      [{ name: "city", value: "Paris" }],
+      [{ name: "password" }, { value: "x1" }],
+      [{ value: "x1" }, { name: "password" }],
+      [{ name: "tokens", value: 12 }],
+      [{ name: 5, value: "x1" }],
+      [{ name: "password", other: "x1" }]
+    ]) {
+      expect(redactor.redact(list)).toBe(list);
+      expect(redactor.redactString(JSON.stringify(list))).toBe(JSON.stringify(list));
+    }
+    const long = `{"value":"${"x".repeat(5000)}","name":"password"}`;
+    expect(redactor.redactString(long)).toBe(long);
+    const custom = new Redactor({ keys: ["value"] });
+    expect(custom.redact({ name: "city", value: "x1" })).toEqual({ name: "city", value: "[REDACTED:secret]" });
   });
 });
 
@@ -1024,10 +1204,11 @@ describe("Redactor custom patterns", () => {
   it("does not take a slow machine for a slow pattern", () => {
     let calls = 0;
     /**
-     * @returns a time that jumps once
+     * @returns a time where each run is long
      */
-    const clock = () => (++calls === 4 ? 1000 : calls > 4 ? 1000 : 0);
-    expect(isSlowPattern("abc", "g", 100, 25, clock)).toBe(false);
+    const clock = () => (calls += 1000);
+    expect(isSlowPattern("abc", "g", 100, 25, clock, () => 0)).toBe(false);
+    expect(isSlowPattern("abc", "g", 100, 25, clock, clock)).toBe(true);
   });
 });
 

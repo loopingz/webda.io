@@ -92,7 +92,7 @@ interface StringPattern {
   flags?: number;
   /** A string must hold one of these characters for the pattern to match, as bits */
   anyFlag?: number;
-  /** Number of digits a string must hold for the pattern to match */
+  /** Number of digits, less than 9 characters apart, a string must hold for the pattern to match */
   digits?: number;
   /** A string must hold one of these for the pattern to match */
   needles?: string[];
@@ -114,7 +114,9 @@ for (const key of (
 for (const key of "card pan cvv cvc cvv2 cvc2 ccnumber ccnum cardno".split(" ")) {
   EXACT_KEYS.set(key, "card");
 }
-EXACT_KEYS.set("ssn", "ssn");
+for (const key of ["ssn", "ssns", "taxid", "tin", "itin"]) {
+  EXACT_KEYS.set(key, "ssn");
+}
 
 /** Keys that are sensitive when the name contains them */
 const CONTAINED_KEYS: [string, KeyKind][] = [
@@ -161,8 +163,33 @@ const COOKIE_PAIR = /[^\s=;,"']{1,128}=/y;
 /** Value without quotes */
 const PLAIN_VALUE = /[^&#\s"'<>,;]+/y;
 
-/** Characters that separate the groups of a number: blanks and dashes, those of a word processor included */
-const NUMBER_SEPARATORS = " \\t\\u00a0\\u2007-\\u200a\\u202f\\u2010-\\u2015-";
+/** Dashes, those of a word processor and the minus sign included */
+const DASHES = "\\u2010-\\u2015\\u2212-";
+
+/** What separates the groups of a number: blanks, dashes, characters without width, and their form in a URL or a form */
+const NUMBER_SEPARATOR = `(?:[ \\t+\\u00a0\\u2007-\\u200d\\u202f\\u2060\\ufeff${DASHES}]|%20|%2[Dd])`;
+
+/** Where a number can start: after a digit only if it ends a URL escape, and not in an escape, which `%B` of a card track is not */
+const NUMBER_START = "(?=\\d)(?:(?<=%[\\dA-Fa-f]{2})|(?<!\\d|%|%[\\dA-Fa-f])|(?<=%[Bb])(?=[\\d -]{13,24}\\^))";
+
+/** Groups of digits and what separates them, from an index */
+const NUMBER_RUN = new RegExp(`\\d+(?:${NUMBER_SEPARATOR}{1,3}\\d+)*`, "y");
+
+/** One separator, or one group of digits */
+const NUMBER_PART = new RegExp(`${NUMBER_SEPARATOR}|\\d+`, "g");
+
+/** End of a string that can be the start of a number */
+const NUMBER_TAIL = new RegExp(`\\d(?:${NUMBER_SEPARATOR}|\\d|%2?)*$`);
+
+/** Text that a pattern left */
+const MARKER = /\[REDACTED:[\w:-]+\]/y;
+
+/** Digits of a fullwidth, Arabic or Persian keyboard */
+const OTHER_DIGITS = /[\uff10-\uff19\u0660-\u0669\u06f0-\u06f9]/g;
+
+/** Name that follows a value: `"value": "x", "name": "password"` */
+const NAME_AFTER =
+  /\\{0,16}["']?\s{0,4},\s{0,4}\\{0,16}["']?(?:name|key)\\{0,16}["']?\s{0,4}:\s{0,4}\\{0,16}["']([\w .-]{1,64})\\{0,16}["']/iy;
 
 /** Headers whose value is a URL: its query string holds codes and tokens */
 const URL_HEADERS = /^(?:referer|location|content-location|:path)$/i;
@@ -649,8 +676,8 @@ export class Redactor {
    * @returns the groups that are not in a card number, and the markers
    */
   protected replaceCards(run: string): string {
-    const groups = [...run.matchAll(/\d+/g)];
-    const digits = run.replace(/\D+/g, "");
+    const groups = [...run.matchAll(NUMBER_PART)].filter(part => part[0][0] >= "0" && part[0][0] <= "9");
+    const digits = groups.map(group => group[0]).join("");
     let result = "";
     let written = 0;
     // The numbers found that overlap, as one range of the string
@@ -672,7 +699,8 @@ export class Redactor {
         }
         // Fewer than four digits first is a list of small numbers, unless the whole run has the length of a card
         const possible = length >= 13 && (groups[i][0].length >= 4 || length === digits.length);
-        const candidate = digits.substring(offset, offset + length);
+        // A file with columns of fixed width pads it with zeros
+        const candidate = digits.substring(offset, offset + length).replace(/^0+/, "");
         if (!possible || !isCardNumber(candidate)) {
           continue;
         }
@@ -698,7 +726,7 @@ export class Redactor {
    * Replace the values of the sensitive keys written in a string: `key=value`, `key: value`, `"key": "value"`, also in
    * JSON inside a JSON string
    *
-   * It starts from the separators and reads the name before each: a string is read once
+   * It starts from the separators and reads the name before each: the time grows with the length of the string
    * @param value - the string
    * @returns the string without these values
    */
@@ -706,8 +734,15 @@ export class Redactor {
     const separator = /[=:]/g;
     let result = "";
     let written = 0;
+    // The last `"name": "password"`, for the value that comes with it
+    let named: { name: string; end: number } | undefined;
     for (let match = separator.exec(value); match; match = separator.exec(value)) {
       const at = match.index;
+      MARKER.lastIndex = at - "[REDACTED".length;
+      if (at >= "[REDACTED".length && MARKER.test(value)) {
+        separator.lastIndex = MARKER.lastIndex;
+        continue;
+      }
       let nameEnd = at;
       while (nameEnd > written && at - nameEnd < 4 && value[nameEnd - 1] === " ") {
         nameEnd--;
@@ -724,12 +759,28 @@ export class Redactor {
       while (nameStart > written && nameEnd - nameStart <= 64 && isKeyCharacter(value.charCodeAt(nameStart - 1))) {
         nameStart--;
       }
-      const key = value.substring(nameStart, nameEnd);
-      const kind = key === "" ? undefined : this.getKeyKind(key);
+      // What follows a marker is not a key
+      if (value[nameStart - 1] === ":" && value.startsWith("[REDACTED", nameStart - 10)) {
+        continue;
+      }
+      let key = value.substring(nameStart, nameEnd);
+      let kind = key === "" ? undefined : this.getKeyKind(key);
+      if (!kind) {
+        const role = key.toLowerCase();
+        if (role === "name" || role === "key") {
+          const name = this.readQuoted(value, at + 1, 64);
+          named = name && this.getKeyKind(name.text) ? { name: name.text, end: name.end } : undefined;
+        } else if (role === "value") {
+          const near = named && at - named.end <= 128 && !/[{}]/.test(value.substring(named.end, at));
+          key = (near ? named!.name : this.findNameAfter(value, at + 1)) ?? "";
+          named = undefined;
+          kind = key === "" ? undefined : this.getKeyKind(key);
+        }
+      }
       if (!kind) {
         continue;
       }
-      const range = this.findValue(value, at, key, spaced, quoted ? "" : value[nameStart - 1]);
+      const range = this.findValue(value, at, key, spaced, quoted ? "" : value[nameStart - 1], kind);
       if (range) {
         result += `${value.substring(written, range[0])}[REDACTED:${kind}]`;
         written = separator.lastIndex = range[1];
@@ -739,12 +790,43 @@ export class Redactor {
   }
 
   /**
+   * Read a short quoted text
+   * @param value - the string
+   * @param from - where to look for it, spaces skipped
+   * @param limit - its longest length
+   * @returns the text and the index after it, undefined if there is none
+   */
+  protected readQuoted(value: string, from: number, limit: number): { text: string; end: number } | undefined {
+    const part = value.substring(from, from + limit + 40);
+    const open = /^\s{0,4}(\\{0,16})(["'])/.exec(part);
+    if (!open) {
+      return undefined;
+    }
+    const end = endOfQuoted(part, open[0].length, open[2], open[1].length);
+    return end < part.length ? { text: part.substring(open[0].length, end), end: from + end } : undefined;
+  }
+
+  /**
+   * Get the name written after a value
+   * @param value - the string
+   * @param from - where the value starts
+   * @returns the name, undefined if there is none
+   */
+  protected findNameAfter(value: string, from: number): string | undefined {
+    const text = this.readQuoted(value, from, 4096);
+    const number = text ? undefined : /^\s{0,4}[\w.-]{1,64}/.exec(value.substring(from, from + 70));
+    NAME_AFTER.lastIndex = text ? text.end : from + (number?.[0].length ?? 0);
+    return NAME_AFTER.exec(value)?.[1];
+  }
+
+  /**
    * Find the value that follows a sensitive key in a string
    * @param value - the string
    * @param at - index of the separator
    * @param key - the key
    * @param spaced - true if a space is before the separator
    * @param before - the character before the key, if the key is not quoted
+   * @param kind - what the key holds
    * @returns where the value starts and ends, undefined if this is not a value to hide
    */
   protected findValue(
@@ -752,7 +834,8 @@ export class Redactor {
     at: number,
     key: string,
     spaced: boolean,
-    before: string | undefined
+    before: string | undefined,
+    kind: KeyKind
   ): [number, number] | undefined {
     let start = at + 1;
     while (start - at <= 4 && (value[start] === " " || value[start] === "\t")) {
@@ -775,22 +858,44 @@ export class Redactor {
     if (quote === '"' || quote === "'") {
       start += escapes + 1;
       const end = endOfQuoted(value, start, quote, escapes);
-      return end > start ? [start, end] : undefined;
+      MARKER.lastIndex = start;
+      return end > start && !(MARKER.test(value) && MARKER.lastIndex === end) ? [start, end] : undefined;
+    }
+    MARKER.lastIndex = start;
+    if (MARKER.test(value)) {
+      // The start of the value looked like a number: the rest is hidden too
+      PLAIN_VALUE.lastIndex = MARKER.lastIndex;
+      const rest = PLAIN_VALUE.exec(value)?.[0] ?? "";
+      const end = MARKER.lastIndex + rest.replace(/[^\p{L}\p{N}]+$/u, "").length;
+      return end > MARKER.lastIndex ? [start, end] : undefined;
     }
     if (value[start] === "[") {
       if (!/\[\s{0,4}\\{0,16}["']/y.test(value.substring(start, start + 24))) {
-        // A marker, or what inspect shows of an object
+        // What inspect shows of an object
         return undefined;
       }
       const end = value.indexOf("]", start);
       return [start, end < 0 ? value.length : end + 1];
     }
-    PLAIN_VALUE.lastIndex = start;
-    const text = PLAIN_VALUE.exec(value)?.[0];
-    if (!text || text[0] === "{") {
+    const isTight = !isColon && !spaced && start === at + 1;
+    // Before the value is read: these can be repeated many times in it
+    if (
+      value[start] === "{" ||
+      (!isTight && /^(?:true|false|null|undefined)\b/.test(value.substring(start, start + 10)))
+    ) {
       return undefined;
     }
-    if (!isColon && !spaced && start === at + 1) {
+    PLAIN_VALUE.lastIndex = start;
+    const text = PLAIN_VALUE.exec(value)?.[0];
+    if (!text) {
+      return undefined;
+    }
+    NUMBER_RUN.lastIndex = start;
+    if (kind !== "secret" && this.isNumberHidden(key) && NUMBER_RUN.test(value)) {
+      // All its groups, also when it is not a number that exists
+      return [start, Math.max(NUMBER_RUN.lastIndex, isTight ? start + text.length : 0)];
+    }
+    if (isTight) {
       return [start, start + text.length];
     }
     const name = Redactor.normalizeKey(key);
@@ -806,9 +911,6 @@ export class Redactor {
       if (COOKIE_PAIR.test(value)) {
         return this.findEndOfLine(value, start, before);
       }
-    }
-    if (/^(?:true|false|null|undefined)\b/.test(text)) {
-      return undefined;
     }
     // A count, or the line and column of a file named after a key
     if (/^\d+(?:[.:]\d+)*[)\]}]*$/.test(text) && !this.isNumberHidden(key)) {
@@ -898,12 +1000,6 @@ export class Redactor {
           /\d/.test(user) && /[a-z]/i.test(user) ? `${scheme}[REDACTED:credential]@` : match
       },
       {
-        name: "keyValue",
-        anyFlag: COLON | EQUAL,
-        regexp: /^[\s\S]+$/,
-        replace: value => this.redactPairs(value)
-      },
-      {
         name: "aws",
         regexp: /(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])/g,
         flags: LETTER_A,
@@ -941,16 +1037,19 @@ export class Redactor {
       {
         name: "card",
         // Not the decimals of a ratio
-        regexp: new RegExp(`(?<!\\d|(?<!\\d)0\\.)\\d(?:[${NUMBER_SEPARATORS}]{0,2}\\d){12,}`, "g"),
+        regexp: new RegExp(`${NUMBER_START}(?<!(?<!\\d)0\\.)\\d(?:${NUMBER_SEPARATOR}{0,3}\\d){12,}`, "g"),
         digits: 13,
         replace: match => this.replaceCards(match)
       },
       {
         name: "card",
         // Dots separate too many other numbers: only the groups of a card are read
-        regexp: /(?<![\d.])\d{4}\.(?:\d{4}\.\d{4}\.\d{4}|\d{6}\.\d{4,5})(?!\.?\d)/g,
+        regexp: new RegExp(
+          `${NUMBER_START}(?<!\\d\\.)\\d{4}\\.(?:\\d{4}\\.\\d{4}\\.(?:\\d{4}(?:\\.\\d{3})?|\\d)|\\d{6}\\.\\d{4,5})(?!\\.?\\d)`,
+          "g"
+        ),
         flags: DOT,
-        digits: 14,
+        digits: 13,
         replace: match => {
           const digits = match.replaceAll(".", "");
           return isCardNumber(digits) ? this.cardMarker(digits) : match;
@@ -958,23 +1057,33 @@ export class Redactor {
       },
       {
         name: "ssn",
-        regexp:
-          /(?<!\d[-.\u2010-\u2015]?)(\d{3})([- .\u00a0\u202f\u2010-\u2015])(\d{2})\2(\d{4})(?![-.\u2010-\u2015]?\d)/g,
+        regexp: new RegExp(
+          `(?=\\d)(?:(?<=%[\\dA-Fa-f]{2})|(?<!%|%[\\dA-Fa-f]|\\d[.${DASHES}]?))(\\d{3})( ?[${DASHES}] ?|[ .+\\u00a0\\u202f]|%20|%2[Dd])(\\d{2})\\2(\\d{4})(?!\\d|\\.\\d|[${DASHES}]\\d{3})`,
+          "g"
+        ),
         digits: 9,
         replace: (match, area, _sep, group, serial) => (isSsn(area, group, serial) ? "[REDACTED:ssn]" : match)
       },
       {
         name: "ssn",
         // Nine digits are any number, unless the text says what they are
-        regexp: /\b(ssn|social[ _-]?security(?:[ _-]?(?:number|num|no))?)([^\w\n]{1,6}|\s{1,2}is\s{1,2})\d{9}(?!\d)/gi,
+        regexp:
+          /\b(?:ssns?|social[ _-]?security|tax[ _-]?id|itin|tin)(?:[ _-]?(?:numbers?|num|no)\b)?(?:\W{1,6}|\s{1,2}is\s{1,2})\d{9}(?!\d)(?:[,;]? ?\d{9}(?!\d))*/gi,
         digits: 9,
-        replace: (_match, name, separator) => `${name}${separator}[REDACTED:ssn]`
+        replace: match => match.replace(/\d{9}/g, "[REDACTED:ssn]")
       },
       {
         name: "ssnBare",
         regexp: /(?<!\d)(\d{3})(\d{2})(\d{4})(?!\d)/g,
         digits: 9,
         replace: (match, area, group, serial) => (isSsn(area, group, serial) ? "[REDACTED:ssn]" : match)
+      },
+      {
+        name: "keyValue",
+        // After the patterns of numbers: a value ends at a space, a number does not
+        anyFlag: COLON | EQUAL,
+        regexp: /^[\s\S]+$/,
+        replace: value => this.redactPairs(value)
       },
       {
         name: "iban",
@@ -1017,15 +1126,38 @@ export class Redactor {
     if (result.length > this.options.maxStringLength) {
       cut = result.length - this.options.maxStringLength;
       result = result.substring(0, this.options.maxStringLength);
+      // Half a number is not recognised
+      const tail = NUMBER_TAIL.exec(result.slice(-256))?.[0].length ?? 0;
+      if (tail) {
+        result = result.substring(0, result.length - tail);
+        cut += tail;
+      }
     }
     let flags = 0;
+    // The most digits that are near each other: the lines of a stack are not
     let digits = 0;
+    let near = 0;
+    let lastDigit = 0;
+    let otherDigits = 0;
     for (let i = 0; i < result.length; i++) {
       const code = result.charCodeAt(i);
       if (code >= 48 && code <= 57) {
-        digits++;
+        near = i - lastDigit < 9 ? near + 1 : 1;
+        lastDigit = i;
+        digits = near > digits ? near : digits;
       } else if (code < 128) {
         flags |= CHAR_FLAGS[code];
+      } else if (
+        code >= 0xff10 ? code <= 0xff19 : (code >= 0x660 && code <= 0x669) || (code >= 0x6f0 && code <= 0x6f9)
+      ) {
+        otherDigits++;
+      }
+    }
+    if (otherDigits >= 9) {
+      const usual = result.replace(OTHER_DIGITS, digit => String.fromCharCode(48 + (digit.charCodeAt(0) & 0xf)));
+      const safe = this.redactString(usual);
+      if (safe !== usual) {
+        return cut ? `${safe}… [${cut} more characters]` : safe;
       }
     }
     const patterns = this.patterns;
@@ -1060,8 +1192,14 @@ export class Redactor {
   protected applyCustomPatterns(value: string): string {
     const size = this.options.customPatternMaxLength;
     let result = "";
-    for (let i = 0; i < value.length; i += size) {
-      let piece = value.substring(i, i + size);
+    for (let i = 0, end: number; i < value.length; i = end) {
+      end = i + size;
+      if (end < value.length) {
+        // A match without a space is not cut when a space is near
+        const space = value.lastIndexOf(" ", end - 1);
+        end = space > end - Math.min(128, size / 2) ? space + 1 : end;
+      }
+      let piece = value.substring(i, end);
       for (const pattern of this.customPatterns) {
         piece = piece.replace(pattern.regexp, pattern.replace);
       }
@@ -1322,6 +1460,25 @@ export class Redactor {
   }
 
   /**
+   * Get the name of the secret an object holds as `{ name: "password", value: "..." }`
+   * @param source - the object
+   * @param keys - its keys
+   * @returns the name, undefined if it is not the one of a secret
+   */
+  protected getPairName(source: any, keys: (string | symbol)[]): string | undefined {
+    if (!keys.includes("value") && !keys.includes("Value")) {
+      return undefined;
+    }
+    for (const key of ["name", "key", "Name", "Key"]) {
+      const name = Object.getOwnPropertyDescriptor(source, key)?.value;
+      if (typeof name === "string" && this.getKeyKind(name)) {
+        return name;
+      }
+    }
+    return undefined;
+  }
+
+  /**
    * Filter the properties of an object
    * @param original - the object that was logged
    * @param source - the object to read: the original or its JSON form
@@ -1334,6 +1491,7 @@ export class Redactor {
     const keys = getKeys(source);
     const limit = Math.min(keys.length, this.options.maxKeys);
     const values: any[] = new Array(limit);
+    const pairName = this.getPairName(source, keys);
     let changed = converted || keys.length > limit;
     for (let i = 0; i < limit; i++) {
       const key = keys[i];
@@ -1351,7 +1509,8 @@ export class Redactor {
           continue;
         }
       }
-      values[i] = this.walkEntry(key, read, depth, state);
+      const isPair = pairName !== undefined && typeof key === "string" && key.toLowerCase() === "value";
+      values[i] = this.walkEntry(isPair ? pairName : key, read, depth, state);
       changed ||= values[i] !== read;
     }
     if (!changed) {

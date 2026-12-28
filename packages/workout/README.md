@@ -126,8 +126,11 @@ single word made of letters is kept, `Invalid token: expected string` being a se
 | `email`, `phone`                             | _opt-in_ — e-mail addresses, international and US phone numbers                          | `[REDACTED:email]`             |
 | `entropy`                                    | _opt-in_ — 32 characters or more that look random                                        | `[REDACTED:token]`             |
 
-**Card numbers and what surrounds them.** The digits of a card can be separated by spaces, dashes, or dots in the usual
-groups. Next to other digits (`4111 1111 1111 1111 12/27 123`, an amount or a date before) every sequence of groups
+In an object `{ name: "password", value: "…" }`, or `{ key: …, value: … }`, the value is hidden as if the name was its
+key, also in JSON text.
+
+**Card numbers and what surrounds them.** The digits of a card can be separated by spaces, dashes, a `+`, `%20` or
+`%2D` (up to three of these in a row), or by dots in the usual groups. They can be fullwidth, Arabic or Persian digits. Next to other digits (`4111 1111 1111 1111 12/27 123`, an amount or a date before) every sequence of groups
 that can be a card is tried, and every digit that belongs to one that fits is hidden, so a digit group next to the card
 can be hidden with it. With `keepCardLast4`, nothing is kept when two readings overlap. The price is that another
 number is sometimes hidden. Measured on random numbers:
@@ -137,13 +140,16 @@ number is sometimes hidden. Measured on random numbers:
 | 16 random digits, alone or in 4 groups                     | 4%                |
 | 13, 15, 18 or 19 random digits                             | 2 to 3.5%         |
 | 24 random digits in groups of 4                            | 12%               |
+| a line of 8 numbers of 4 to 6 digits                       | 17 to 20%         |
+| a line of 10 columns of 4 digits, with spaces or tabs      | 26%               |
 | UUID, 40 hexadecimal digits                                | less than 0.1%    |
 | timestamps (ISO, milliseconds, microseconds), `0.…` ratios | 0                 |
 | 8 numbers under 1000 in a row                              | less than 0.1%    |
 | the 69,000 lines printed by the tests of `@webda/core`     | 0 card number     |
 
 Three groups of 3, 2 and 4 digits with the same separator are hidden as a social security number nine times out of ten:
-nothing else tells them apart.
+nothing else tells them apart. If you log tables of numbers, set `patterns: { card: false }` on the output that prints
+them, and only there.
 
 **Structured values.** Errors keep their class: message, stack, `cause`, `errors` and own properties are filtered.
 `Map`, `Set`, `URL`, `URLSearchParams` and `Headers` are filtered; a `Buffer`, `Uint8Array` or `ArrayBuffer` is logged
@@ -161,7 +167,7 @@ A record that no logger prints (below the level of every logger) is not filtered
 logger that keeps records, such as `MemoryLogger`, shows what is added to it later.
 
 On a laptop, a record printed by one logger costs about 0.3 µs more with a plain message, 0.6 µs more with a small
-object and 2 µs more with an error; a record that no logger prints about 0.05 µs more.
+object and 3 µs more with an error; a record that no logger prints about 0.05 µs more.
 
 ### Configure it
 
@@ -194,8 +200,10 @@ send. Three things bound it:
 
 - a pattern that repeats a group with an unbounded repetition inside (`(a+)+`) is refused;
 - when the filter is created, each pattern is timed on hostile strings built from its own characters: it is refused if
-  it takes more than 25 ms on one of them. This takes a fraction of a second per pattern, at the start only;
-- it runs on pieces of `customPatternMaxLength` (1024) characters. A match that spans two pieces is missed.
+  it takes more than 25 ms on one of them. This takes a fraction of a second per pattern on a laptop, seconds on a
+  small share of a processor, at the start only;
+- it runs on pieces of `customPatternMaxLength` (1024) characters. A piece ends at a space when there is one
+  near its end; another match that spans two pieces is missed.
 
 This is a measure, not a proof: a pattern can pass and still be slow on a text that was not tried, and nothing stops it
 once it runs. Prefer patterns with fixed lengths and without alternatives that start alike.
@@ -206,8 +214,11 @@ In a Webda application the same options are the `redaction` parameter of a logge
 ### What it cannot do
 
 It is a safety net, not a guarantee. It knows key names and formats, not your data: a secret under a key it does not
-know (`{ value: "…" }`, `{ name: "password", value: "…" }`, `["Cookie", "…"]`), in a format it does not know, split over
-two log calls or two arguments, or encoded (URL-encoded, base64) is logged. So is a card number glued to other digits,
+know (`{ value: "…" }`, `["Cookie", "…"]`), in a format it does not know, split over
+two log calls or two arguments, or encoded (base64, or URL-encoded as in `token%3Dabc`: only card and social security numbers are found there) is
+logged. So is a card number glued to other digits, separated by `_`, `/`, line feeds or HTML entities, or written in
+groups of one, two or three digits next to another number, a UATP card (it starts with 1), nine digits without
+separators when the text does not say that they are a social security number,
 a password in a URL when it holds both `@` and `/`, and a token made only of lowercase letters after `Bearer` in a
 sentence. A number that looks like a card number is hidden even when it is not one.
 Raw program output (`useOutput`), titles, group names and progress titles are not filtered. Do not log secrets, and

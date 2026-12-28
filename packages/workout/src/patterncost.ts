@@ -91,6 +91,7 @@ function getRepeatedTexts(source: string): string[] {
  * @param maxLength - length of the longest string it will run on
  * @param budget - milliseconds one run can take
  * @param now - clock, in milliseconds
+ * @param cpu - clock of the processor time of this thread, in milliseconds, which does not count what other programs take
  * @returns true if a run took longer than the budget
  */
 export function isSlowPattern(
@@ -98,18 +99,23 @@ export function isSlowPattern(
   flags: string,
   maxLength: number,
   budget: number,
-  now: () => number = () => performance.now()
+  now: () => number = () => performance.now(),
+  cpu: () => number = () => {
+    const { user, system } = process.threadCpuUsage();
+    return (user + system) / 1000;
+  }
 ): boolean {
   /**
    * Time one run
    * @param regexp - the pattern
    * @param text - the hostile string
+   * @param clock - the clock to read
    * @returns milliseconds
    */
-  const measure = (regexp: RegExp, text: string) => {
-    const start = now();
+  const measure = (regexp: RegExp, text: string, clock: () => number) => {
+    const start = clock();
     text.replace(regexp, "");
-    return now() - start;
+    return clock() - start;
   };
   const texts = getRepeatedTexts(source);
   for (const part of getParts(source)) {
@@ -124,12 +130,8 @@ export function isSlowPattern(
       for (const ending of ENDINGS) {
         for (let length = 4; length <= maxLength; length = length < 32 ? length + 1 : Math.ceil(length * 1.1)) {
           const hostile = text.repeat(Math.ceil(length / text.length)) + ending;
-          // Another process can take the time of one run, not of three
-          if (
-            measure(regexp, hostile) > budget &&
-            measure(regexp, hostile) > budget &&
-            measure(regexp, hostile) > budget
-          ) {
+          // The processor time is slower to read: only when the time that passed is too long
+          if (measure(regexp, hostile, now) > budget && measure(regexp, hostile, cpu) > budget) {
             return true;
           }
         }

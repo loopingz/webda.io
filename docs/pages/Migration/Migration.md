@@ -419,6 +419,34 @@ transport. Review these lists before the upgrade.
 The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
 posts, its subscriptions and the relations to them.
 
+## ProxyService
+
+The proxy of `@webda/runtime` is stricter on what it forwards and no longer hides the failures of its backend. See
+[ProxyService](../Modules/runtime/README.md#proxyservice).
+
+- A request whose path has a `.` or `..` segment (in any encoding), a backslash, whitespace or `#` gets a 400. Such
+  a path was resolved before, and could leave the path of `backend`. So does a path with a `%` that does not start an
+  escape (send `%25`), or an encoded control character.
+- `Forwarded`, `X-Real-IP`, `X-Original-*` and the `X-Forwarded-*` headers other than `-For`, `-Host`, `-Proto` and
+  `-Port` are no longer forwarded to the backend. Override `getRequestHeaders` if it needs one of them.
+- The proxy sets `Content-Length` or `Transfer-Encoding` from the body it sends: those of the client, or given to
+  `rawProxy` by a subclass, are ignored. The body of a `GET` was not forwarded, its length is not anymore either. A
+  body with another transfer coding than `chunked` gets a 501.
+- A header whose name only differs from one the proxy sets or removes by its separators (`X_Forwarded_For`) is not
+  forwarded.
+- A backend that cannot be reached gets the client a 502, where it got an empty 204. `timeout` (30 seconds by
+  default) now applies: a backend that has not sent its response headers by then gets the client a 504. Raise it for
+  slow backends, `0` removes the limit.
+- The hop-by-hop headers of the backend response are no longer sent to the client, nor a `Set-Cookie` of the session
+  cookie of the application (set `forwardCredentials` for a backend that manages this cookie).
+- WebSocket upgrades under the URL of the proxy are proxied, after the same checks as an HTTP request. A subclass that
+  added controls in `proxyRoute` should move them to `authorize(ctx)`, which covers both.
+- `HttpServer` answers a request that offers HTTP/2 with `Upgrade: h2c` over HTTP/1.1, instead of giving it to the
+  `upgrade` listeners of the server.
+- The `handler` label of the `proxy_request_*` metrics is the `url` of the proxy and `host` the origin of the backend:
+  they were the proxied path with its query string and the configured backend URL. Update the dashboards that
+  grouped by path, and drop the old series.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

@@ -221,6 +221,11 @@
             "description": "Helper to refuse any request if user is not auth",
             "type": "boolean"
           },
+          "timeout": {
+            "default": 30000,
+            "description": "Time the backend has to answer, in milliseconds: to send its response headers, or to accept a WebSocket upgrade",
+            "type": "number"
+          },
           "type": {
             "description": "Type of the service",
             "type": "string"

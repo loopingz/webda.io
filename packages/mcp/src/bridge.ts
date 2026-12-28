@@ -28,19 +28,24 @@ export function toRequest(ctx: WebContext, body?: string, origin?: URL): Request
 }
 
 /**
+ * Bytes written before waiting for the client: each part it reads shows that it is still there
+ */
+const SLICE_BYTES = 65_536;
+
+/**
  * Write to a client, and wait until it reads when it is late
  * @param out - the response
- * @param chunk - what to write
+ * @param slice - what to write
  * @param signal - closes the connection of a client that is late
- * @param stallDelay - milliseconds after which a client that reads nothing is taken for gone, and its connection closed
+ * @param stallDelay - milliseconds the client has to read it, or it is taken for gone and its connection closed
  */
-async function writeChunk(
+async function writeSlice(
   out: any,
-  chunk: Uint8Array,
+  slice: Uint8Array,
   signal: AbortSignal | undefined,
   stallDelay: number
 ): Promise<void> {
-  if (out.write(Buffer.from(chunk)) !== false || out.destroyed) {
+  if (out.write(slice) !== false || out.destroyed) {
     return;
   }
   await new Promise<void>(resolve => {
@@ -76,7 +81,7 @@ async function writeChunk(
  * @param options - what ends the response before its end
  * @param options.signal - ends the response
  * @param options.onLeave - called when the client leaves before the end of the response
- * @param options.stallDelay - milliseconds after which a client that reads nothing is taken for gone
+ * @param options.stallDelay - milliseconds the client has to read each {@link SLICE_BYTES}, or it is taken for gone
  */
 export async function writeResponse(
   ctx: WebContext,
@@ -108,7 +113,10 @@ export async function writeResponse(
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
-      await writeChunk(out, value, signal, stallDelay);
+      const bytes = Buffer.from(value);
+      for (let at = 0; at < bytes.length && !out.destroyed; at += SLICE_BYTES) {
+        await writeSlice(out, bytes.subarray(at, at + SLICE_BYTES), signal, stallDelay);
+      }
     }
   } catch {
     // client went away; nothing left to write

@@ -90,8 +90,8 @@ export class McpServiceParameters extends OperationsTransportParameters {
    */
   maxCallerCalls: number;
   /**
-   * Seconds after which an operation that was stopped but still runs does not count anymore, and
-   * after which a client that reads nothing of its answer is disconnected
+   * Seconds after which an operation that was stopped but still runs only counts for its caller,
+   * and that a client has to read each 64 KB of its answer before it is disconnected
    * @default 30
    */
   abandonDelay: number;

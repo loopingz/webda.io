@@ -90,7 +90,7 @@
         "properties": {
           "abandonDelay": {
             "default": 30,
-            "description": "Seconds after which an operation that was stopped but still runs does not count anymore, and\nafter which a client that reads nothing of its answer is disconnected",
+            "description": "Seconds after which an operation that was stopped but still runs only counts for its caller,\nand that a client has to read each 64 KB of its answer before it is disconnected",
             "type": "number"
           },
           "allowedHosts": {

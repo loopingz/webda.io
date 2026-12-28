@@ -18,6 +18,7 @@ import { McpService } from "./mcpservice.service.js";
 import { toRequest, writeResponse } from "./bridge.js";
 import { EventEmitter, once } from "node:events";
 import { request } from "node:http";
+import { vi } from "vitest";
 
 const INIT = {
   jsonrpc: "2.0",
@@ -352,6 +353,33 @@ class McpHttpTest extends McpFixtureTest {
     }
     await response;
     assert.deepStrictEqual([out.listenerCount("drain"), out.listenerCount("close")], [0, 0]);
+  }
+
+  @test
+  async eachPartThatIsReadIsProgress() {
+    const { out, written, ctx } = this.lateClient();
+    vi.useFakeTimers();
+    try {
+      const response = writeResponse(ctx, new Response("a".repeat(300_000)), { stallDelay: 1000 });
+      const parts = Math.ceil(300_000 / 65_536);
+      for (let i = 1; i <= parts; i++) {
+        await vi.advanceTimersByTimeAsync(999);
+        assert.strictEqual(written.length, i);
+        assert.strictEqual(!!out.destroyed, false);
+        out.emit("drain");
+      }
+      await response;
+      assert.strictEqual(written.join("").length, 300_000);
+
+      const stalled = this.lateClient();
+      const cut = writeResponse(stalled.ctx, new Response("a".repeat(300_000)), { stallDelay: 1000 });
+      await vi.advanceTimersByTimeAsync(1000);
+      await cut;
+      assert.strictEqual(stalled.out.destroyed, true);
+      assert.strictEqual(stalled.written.length, 1, "nothing is written once it is gone");
+    } finally {
+      vi.useRealTimers();
+    }
   }
 
   @test

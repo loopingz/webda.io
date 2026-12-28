@@ -70,7 +70,7 @@ pnpm add @webda/mcp
 | `maxSessionCalls`     | number                          | `16`                                | Operations (tool calls and resource reads) running at the same time for one MCP session (see [Running calls](#running-calls))                               |
 | `maxCallerCalls`      | number                          | `25`                                | Operations running at the same time for one user, whatever its sessions, or for the anonymous callers of one network                                        |
 | `maxAnonymousCalls`   | number                          | `100`                               | Operations running at the same time for all the anonymous callers together                                                                                  |
-| `abandonDelay`        | number                          | `30`                                | Seconds before a stopped operation that still runs gives its place back, and before a client that reads nothing is disconnected                             |
+| `abandonDelay`        | number                          | `30`                                | Seconds before a stopped operation that still runs leaves its place to the other callers, and that a client has to read each 64 KB of its answer            |
 | `serverName`          | string                          | application package name            | Server name announced to clients                                                                                                                            |
 | `serverVersion`       | string                          | application package version         | Server version announced to clients                                                                                                                         |
 | `stdio.user`          | string                          | none                                | Default `--user` for `webda mcp`                                                                                                                            |
@@ -224,9 +224,9 @@ export class PostService extends Service {
 
 ## Running calls
 
-A call over `maxSessionCalls`, `maxCallerCalls` or `maxAnonymousCalls` is refused, not queued: the tool result is an error starting with `TOO_MANY_REQUESTS`, a resource read a JSON-RPC error. `maxCallerCalls` counts the anonymous callers by network, an IPv4 address or an IPv6 `/64`, so that one of them does not take every place. Behind a reverse proxy, list it in the HttpServer `trustedProxies` parameter: otherwise all the clients have its address, and share these places.
+A call over `maxSessionCalls`, `maxCallerCalls` or `maxAnonymousCalls` is refused, not queued: the tool result is an error starting with `TOO_MANY_REQUESTS`, a resource read a JSON-RPC error. `maxCallerCalls` counts the anonymous callers by network, an IPv4 address or an IPv6 `/64`, so that one of them does not take every place; an IPv6 `/48` has twice as many. Behind a reverse proxy, list it in the HttpServer `trustedProxies` parameter: otherwise all the clients have its address, and share these places. A warning in the log, once a minute at most, names the network that is refused.
 
-A call counts until its operation is over and its answer delivered. The answer is written as fast as the client reads it; a client that reads nothing for `abandonDelay` seconds is disconnected.
+A call counts until its operation is over and its answer delivered. The answer is written as fast as the client reads it; a client that does not read 64 KB in `abandonDelay` seconds is disconnected. Plan about seven times `maxOutputBytes` of memory for each place.
 
 A streaming operation is stopped, and its `finally` blocks run, when:
 
@@ -235,7 +235,7 @@ A streaming operation is stopped, and its `finally` blocks run, when:
 
 An operation that was stopped has failed: its transaction is rolled back and `Webda.OperationFailure` is emitted. The client of an output that was cut is told not to count on its changes: a store without transactions keeps what was written before.
 
-It stops at its next `yield`. What it streamed is dropped at once when nobody waits for it. If it still runs `abandonDelay` seconds later, its place is given back and a warning names it in the log: it may still run. One that waits for something else can listen to the `signal` of its context, also aborted at the end of the session, to stop sooner:
+It stops at its next `yield`. What it streamed is dropped at once when nobody waits for it. If it still runs `abandonDelay` seconds later, a warning names it in the log and the other callers get its place, but it counts in `maxCallerCalls` until its end: a caller cannot leave more and more of them behind. One that waits for something else can listen to the `signal` of its context, also aborted at the end of the session, to stop sooner:
 
 ```typescript
 async *watch() {
@@ -245,7 +245,7 @@ async *watch() {
 }
 ```
 
-An operation that is not a generator runs to its end.
+An operation that is not a generator runs to its end, and counts in the same way when its client leaves.
 
 ## Security
 

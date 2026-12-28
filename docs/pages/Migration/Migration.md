@@ -442,8 +442,8 @@ See [Open connections](../Security/CookieConfiguration.md#open-connections).
 `@webda/mcp` stops a streaming operation when its output passes `maxOutputBytes` (1 MiB by default) or when its client
 closes the connection. It used to run to its end, all its output kept in memory. A session can run 16 operations at the
 same time, a user or the anonymous callers of one network 25, and all the anonymous callers together 100: a call over the
-limit gets a `TOO_MANY_REQUESTS` error. A call counts until its answer is delivered, and a client that reads nothing for
-`abandonDelay` (30 seconds) is disconnected. The progress messages count in `maxOutputBytes`.
+limit gets a `TOO_MANY_REQUESTS` error. A call counts until its answer is delivered, and a client that does not read
+64 KB in `abandonDelay` (30 seconds) is disconnected. The progress messages count in `maxOutputBytes`.
 
 What to check: a streaming operation called for its effects more than for its output should return a result instead of
 streaming, or it is stopped, and its transaction rolled back, before its end. Raise `maxSessionCalls`,

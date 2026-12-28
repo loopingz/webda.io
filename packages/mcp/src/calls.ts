@@ -39,19 +39,30 @@ export interface CallLimits {
 }
 
 /**
- * The network an anonymous client is counted under: its address, or its /64 for IPv6, in which it can change address
- * at will. The clients behind an IPv4 translator (`64:ff9b::/96`) are told apart
- * @param ip - the client address
- * @returns the network
+ * What a call counts for, and its limit
  */
-export function networkOf(ip: string): string {
+type Place = [key: unknown, max: number];
+
+/**
+ * Milliseconds between two warnings about the refused anonymous callers
+ */
+const REFUSED_WARNING_DELAY = 60_000;
+
+/**
+ * The networks an anonymous client is counted under: its address, or for IPv6 its /64, in which it can change address at
+ * will, then its /48, the largest block a site usually gets. The clients behind an IPv4 translator (`64:ff9b::/96`) are
+ * told apart
+ * @param ip - the client address
+ * @returns the networks, the smallest first
+ */
+export function networksOf(ip: string): string[] {
   const address = normalizeIp(ip).split("%")[0];
   if (isIP(address) !== 6 || /^64:ff9b::[^:]*(?::[^:]*)?$/.test(address)) {
-    return address;
+    return [address];
   }
   const [head, tail] = address.split("::").map(part => (part ? part.split(":") : []));
   const groups = tail ? [...head, ...Array(8 - head.length - tail.length).fill("0"), ...tail] : head;
-  return `${groups.slice(0, 4).join(":")}::/64`;
+  return [4, 3].map(length => `${groups.slice(0, length).join(":")}::/${16 * length}`);
 }
 
 /**
@@ -63,11 +74,15 @@ export class RunningCalls {
    * The places taken, by session, by caller and for the anonymous callers
    */
   private readonly taken = new Map<unknown, number>();
+  /**
+   * When the last warning about the refused anonymous callers was logged
+   */
+  private warnedAt = -Infinity;
 
   /**
    * Create a new RunningCalls instance
    * @param limits - how many calls can run at the same time
-   * @param abandonDelay - milliseconds after which an operation that goes on without its client loses its place
+   * @param abandonDelay - milliseconds after which an operation that goes on without its client only counts for its caller
    */
   constructor(
     private readonly limits: CallLimits,
@@ -93,21 +108,31 @@ export class RunningCalls {
    * @throws TooManyRequests when there is none left
    */
   start(session: object, caller: Caller, operationId: string, signal: AbortSignal): () => void {
-    const places: [unknown, number][] = [[session, this.limits.session]];
+    const shared: Place[] = [[session, this.limits.session]];
+    const own: Place[] = [];
     if (caller.userId) {
-      places.push([`user:${caller.userId}`, this.limits.caller]);
+      own.push([`user:${caller.userId}`, this.limits.caller]);
     } else {
-      places.push(["anonymous", this.limits.anonymous]);
-      if (caller.address) places.push([`network:${networkOf(caller.address)}`, this.limits.caller]);
+      shared.push(["anonymous", this.limits.anonymous]);
+      if (caller.address) {
+        // A site has twice the places of one of its networks
+        own.push(
+          ...networksOf(caller.address).map((network, i): Place => [`network:${network}`, (i + 1) * this.limits.caller])
+        );
+      }
     }
-    if (places.some(([key, max]) => this.count(key) >= max)) {
+    const isFull = ([key, max]: Place) => this.count(key) >= max;
+    if ([...shared, ...own].some(isFull)) {
+      const full = own.find(isFull);
+      if (full && !caller.userId) this.warnRefused(full);
       throw new WebdaError.TooManyRequests("Too many running calls, try again once one of them is over");
     }
-    for (const [key] of places) this.taken.set(key, this.count(key) + 1);
+    for (const [key] of [...shared, ...own]) this.taken.set(key, this.count(key) + 1);
     /**
-     * Give the place back, once
+     * Give places back, once
+     * @param places - the places
      */
-    const release = () => {
+    const release = (places: Place[]) => {
       for (const [key] of places.splice(0)) {
         const left = this.count(key) - 1;
         if (left > 0) this.taken.set(key, left);
@@ -116,21 +141,45 @@ export class RunningCalls {
     };
     let timer: NodeJS.Timeout | undefined;
     /**
-     * Nobody waits for the operation anymore
+     * Nobody waits for the operation anymore. The other callers do not wait for its end, its own caller does: it cannot
+     * start more and more of them
      */
     const abandon = () => {
       timer = setTimeout(() => {
-        useLog("WARN", `MCP call of ${operationId} was stopped but the operation may still run: it ignores its signal`);
-        release();
+        useLog("WARN", `MCP call of ${operationId} was stopped, but its operation still runs`);
+        release(shared);
       }, this.abandonDelay);
       timer.unref();
     };
-    signal.addEventListener("abort", abandon, { once: true });
+    if (signal.aborted) abandon();
+    else signal.addEventListener("abort", abandon, { once: true });
+    /**
+     * Give all the places back
+     */
+    const end = () => {
+      release(shared);
+      release(own);
+    };
     return () => {
       signal.removeEventListener("abort", abandon);
       clearTimeout(timer);
-      if (caller.delivered) void caller.delivered.then(release);
-      else release();
+      if (caller.delivered) void caller.delivered.then(end);
+      else end();
     };
+  }
+
+  /**
+   * Warn that the anonymous callers of a network are refused, once a minute at most
+   * @param place - the network and its limit
+   */
+  private warnRefused(place: Place): void {
+    const [network, max] = place;
+    const now = performance.now();
+    if (now - this.warnedAt < REFUSED_WARNING_DELAY) return;
+    this.warnedAt = now;
+    useLog(
+      "WARN",
+      `MCP calls are refused: the anonymous callers already run ${max} (${network}). If this address is a reverse proxy or a load balancer, add it to the trustedProxies parameter of the HttpServer and make it send X-Forwarded-For; otherwise see maxCallerCalls`
+    );
   }
 }

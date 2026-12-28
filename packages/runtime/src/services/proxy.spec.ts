@@ -17,11 +17,27 @@ import {
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import { ProxyParameters, ProxyService, resolveBackendUrl } from "./proxy.service.js";
 
-const PORT = 21620;
-const BACKEND_PORT = 21621;
-const CLOSED_PORT = 21622;
-const RAW_PORT = 21623;
-const PREFIX_BACKEND_PORT = 21624;
+/**
+ * @param server - a server
+ * @returns its port, once it listens on a free one
+ */
+async function listen(server: net.Server): Promise<number> {
+  await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
+  return (server.address() as net.AddressInfo).port;
+}
+
+const backendServer = http.createServer();
+const rawServer = net.createServer();
+const prefixBackendServer = http.createServer();
+const closedServer = net.createServer();
+const BACKEND_PORT = await listen(backendServer);
+const RAW_PORT = await listen(rawServer);
+const PREFIX_BACKEND_PORT = await listen(prefixBackendServer);
+// A port nothing listens on
+const CLOSED_PORT = await listen(closedServer);
+await new Promise(resolve => closedServer.close(resolve));
+// Port of the application under test
+let PORT = 0;
 const BACKEND = `http://127.0.0.1:${BACKEND_PORT}`;
 const UPGRADE = {
   connection: "Upgrade",
@@ -134,7 +150,7 @@ async function until(check: () => boolean): Promise<void> {
 class ProxyServiceTest extends WebdaApplicationTest {
   backend: http.Server;
   seen: { method: string; url: string; headers: http.IncomingHttpHeaders; body: string }[] = [];
-  upgrades: { url: string; headers: http.IncomingHttpHeaders; closed: boolean; socket: Duplex }[] = [];
+  upgrades: { url: string; headers: http.IncomingHttpHeaders; closed: boolean; ended: boolean; socket: Duplex }[] = [];
   wss: WebSocketServer;
   raw: net.Server;
   streams: { closed: boolean }[] = [];
@@ -187,18 +203,17 @@ class ProxyServiceTest extends WebdaApplicationTest {
       const user = context.getHttpContext().getUniqueHeader("x-test-user");
       if (user) context.getSession<any>().login(user, user);
     });
-    this.backend = http.createServer((req, res) => this.serve(req, res));
+    this.backend = backendServer.on("request", (req, res) => this.serve(req, res));
     this.wss = new WebSocketServer({ noServer: true });
     // A backend that answers with a status line no HTTP server can send back
-    this.raw = net.createServer(socket => {
+    this.raw = rawServer.on("connection", socket => {
       socket.on("error", () => {}).on("data", () => socket.end("HTTP/1.1 099 Odd\r\nContent-Length: 0\r\n\r\n"));
     });
-    await new Promise<void>(resolve => this.raw.listen(RAW_PORT, "127.0.0.1", resolve));
     this.backend.on("upgrade", (req, socket, head) => this.serveUpgrade(req, socket, head));
-    await new Promise<void>(resolve => this.backend.listen(BACKEND_PORT, "127.0.0.1", resolve));
     const server = useService("HttpServer" as any) as any;
-    await server.start("127.0.0.1", PORT);
+    await server.start("127.0.0.1", 0);
     await until(() => server.server?.listening);
+    PORT = server.server.address().port;
   }
 
   async afterAll(): Promise<void> {
@@ -309,7 +324,8 @@ class ProxyServiceTest extends WebdaApplicationTest {
    * @param head - first bytes after the request
    */
   serveUpgrade(req: http.IncomingMessage, socket: Duplex, head: Buffer): void {
-    const record = { url: req.url!, headers: req.headers, closed: false, socket };
+    const record = { url: req.url!, headers: req.headers, closed: false, ended: false, socket };
+    socket.on("end", () => (record.ended = true));
     this.upgrades.push(record);
     socket.on("close", () => (record.closed = true)).on("error", () => {});
     if (req.url!.startsWith("/public/ws/echo")) {
@@ -322,6 +338,10 @@ class ProxyServiceTest extends WebdaApplicationTest {
         () => this.wss.handleUpgrade(req, socket, head, ws => ws.on("message", data => ws.send(`echo:${data}`))),
         150
       );
+    } else if (req.url === "/public/ws/deaf") {
+      // Accepts, then never closes its side
+      socket.write("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n");
+      socket.resume();
     } else if (req.url === "/public/ws/refuse") {
       socket.end(
         "HTTP/1.1 403 Forbidden\r\nContent-Length: 6\r\nX-Reason: no\r\nAccess-Control-Allow-Origin: *\r\n\r\ndenied"
@@ -362,6 +382,10 @@ class ProxyServiceTest extends WebdaApplicationTest {
       ["/proxy", "/public/"],
       ["/proxy?x=1", "/public/?x=1"],
       ["/proxy/a%2Fb%20c/%C3%A9", "/public/a%2Fb%20c/%C3%A9"],
+      [
+        "/proxy/100%25/a%5cb/a%3f/%E2%82%AC/%F0%9F%98%80/%E0%A4%B9%D0%90/x%2520y",
+        "/public/100%25/a%5cb/a%3f/%E2%82%AC/%F0%9F%98%80/%E0%A4%B9%D0%90/x%2520y"
+      ],
       ["/proxy/a.b/..c/.hidden/d..", "/public/a.b/..c/.hidden/d.."],
       ["/proxy/x?next=../../up&u=%2e%2e", "/public/x?next=../../up&u=%2e%2e"],
       ["/root/file.txt", "/file.txt"]
@@ -393,7 +417,25 @@ class ProxyServiceTest extends WebdaApplicationTest {
       "/proxy/..;/admin",
       "/proxy/..;v=1/admin",
       "/root/../admin",
-      "/root/%2e%2e/admin"
+      "/root/%2e%2e/admin",
+      // Escapes whose own digits are escaped, and what a lenient or legacy decoder reads as a dot
+      "/proxy/%25%32%65%25%32%65/admin",
+      "/proxy/%25%32%65%25%32%65%25%32%66admin",
+      "/proxy/.%25%32%65/admin",
+      "/proxy/%%32%65%%32%65/admin",
+      "/proxy/%2%65%2%65/admin",
+      "/proxy/..%00/admin",
+      "/proxy/..%09/admin",
+      "/proxy/%c0%ae%c0%ae/admin",
+      "/proxy/%e0%80%ae%e0%80%ae/admin",
+      "/proxy/%f0%80%80%ae/admin",
+      "/proxy/%u002e%u002e/admin",
+      "/proxy/%25u002e%25u002e/admin",
+      "/proxy/..%3bx/admin",
+      "/proxy/x/..%3fx",
+      "/proxy/..%23/admin",
+      "/proxy/..%20/admin",
+      "/proxy/100%"
     ]) {
       const answer = await this.through(path);
       assert.strictEqual(answer.status, 400, path);
@@ -632,7 +674,8 @@ class ProxyServiceTest extends WebdaApplicationTest {
     assert.strictEqual(await status("/proxy/../ws/echo"), 400);
     assert.strictEqual(await status("/proxy/%2e%2e/ws/echo"), 400);
     assert.strictEqual(await status("/proxy/ws/echo", UPGRADE, "POST"), 400);
-    assert.strictEqual(await status("/proxy/ws/echo", { ...UPGRADE, upgrade: "h2c" }), 400);
+    assert.strictEqual(await status("/proxy/ws/echo", { ...UPGRADE, upgrade: "foo" }), 400);
+    assert.strictEqual(await status("/proxy/%25%32%65%25%32%65/ws/echo"), 400);
     assert.strictEqual(await status("/members/ws/echo"), 401);
     assert.strictEqual((await request("/members/file")).status, 401);
     assert.strictEqual(
@@ -659,7 +702,11 @@ class ProxyServiceTest extends WebdaApplicationTest {
     const server = (useService("HttpServer" as any) as any).server as http.Server;
     const listeners = server.listenerCount("upgrade");
     const proxies = Object.values((this.webda as any).getServices()).filter(s => s instanceof ProxyService);
-    assert.strictEqual(listeners, proxies.length);
+    assert.ok(proxies.length > 1);
+    assert.strictEqual(listeners, 1);
+    // With no other listener nothing else can answer
+    assert.strictEqual(((await upgrade("/other")) as Answer).status, 404);
+    assert.strictEqual(((await upgrade("/proxyfoo/ws")) as Answer).status, 404);
     const other = (req: http.IncomingMessage, socket: Duplex) => {
       if (!req.url!.startsWith("/proxy/")) socket.end("HTTP/1.1 418 Teapot\r\nContent-Length: 0\r\n\r\n");
     };
@@ -676,6 +723,21 @@ class ProxyServiceTest extends WebdaApplicationTest {
     }
     await emitCoreEvent("Webda.Init.Http" as any, server as any);
     assert.strictEqual(server.listenerCount("upgrade"), listeners);
+    // A stopped proxy no longer serves upgrades, and the listener leaves with the last one
+    const services = proxies as any[];
+    for (const service of services) {
+      await service.stop();
+    }
+    assert.strictEqual(server.listenerCount("upgrade"), 0);
+    const count = this.upgrades.length;
+    assert.notStrictEqual(await upgrade("/proxy/ws/echo"), "upgraded");
+    assert.strictEqual(this.upgrades.length, count);
+    for (const service of services) {
+      service.resolve();
+    }
+    await emitCoreEvent("Webda.Init.Http" as any, server as any);
+    assert.strictEqual(server.listenerCount("upgrade"), 1);
+    assert.strictEqual(await upgrade("/proxy/ws/echo"), "upgraded");
   }
 
   @test
@@ -894,6 +956,144 @@ class ProxyServiceTest extends WebdaApplicationTest {
       }
     }
   }
+
+  @test
+  async neverForwardsTheForwardingHeadersOfTheCaller() {
+    const forged = {
+      forwarded: "for=10.0.0.1;host=admin",
+      "x-real-ip": "10.0.0.1",
+      "x-forwarded-prefix": "/evil",
+      "x-forwarded-scheme": "https",
+      "x-forwarded-server": "s",
+      "x-original-url": "/admin",
+      "x-original-host": "admin",
+      "x-rewrite-url": "/admin"
+    };
+    const expected = {
+      "x-forwarded-for": "127.0.0.1",
+      "x-forwarded-host": `127.0.0.1:${PORT}`,
+      "x-forwarded-proto": "http",
+      "x-forwarded-port": `${PORT}`
+    };
+    /**
+     * @param headers - what the backend received
+     * @returns its forwarding headers
+     */
+    const forwarding = (headers: http.IncomingHttpHeaders) =>
+      Object.fromEntries(
+        Object.entries(headers).filter(([k]) => /^(forwarded|x-real|x-forwarded|x-original|x-rewrite)/.test(k))
+      );
+    await request("/proxy/h?a=1", { method: "POST", headers: forged });
+    assert.deepStrictEqual(forwarding(this.seen[this.seen.length - 1].headers), {
+      ...expected,
+      "x-rewrite-url": "/proxy/h?a=1"
+    });
+    const count = this.upgrades.length;
+    assert.strictEqual(await upgrade("/proxy/ws/echo", { ...UPGRADE, ...forged }), "upgraded");
+    await until(() => this.upgrades.length > count);
+    assert.deepStrictEqual(forwarding(this.upgrades[count].headers), {
+      ...expected,
+      "x-rewrite-url": "/proxy/ws/echo"
+    });
+    // A proxy that adds no header still removes them, and keeps what the HTTP server checked
+    const quiet: any = Object.create(ProxyService.prototype);
+    quiet.parameters = { proxyHeaders: false };
+    const context = new HttpContext("app", "GET", "/", "http", 80, {
+      ...forged,
+      "x-forwarded-for": "10.1.1.1",
+      accept: "*/*"
+    });
+    assert.deepStrictEqual(quiet.getRequestHeaders(context), { "x-forwarded-for": "10.1.1.1", accept: "*/*" });
+  }
+
+  @test
+  async dropsANamelessCookieOfTheBackend() {
+    const service = useService("Proxy" as any) as any;
+    assert.deepStrictEqual(
+      service.filterHeaders({ "set-cookie": ["=webda=nameless", " = x", "=", "novalue", "other=1"] }),
+      { "set-cookie": ["novalue", "other=1"] }
+    );
+  }
+
+  @test
+  async refusesAtOnceAnUpgradeThatIsNotAWebSocket() {
+    for (const path of ["/other", "/proxyx/file", "/proxy/file"]) {
+      assert.strictEqual(((await upgrade(path, { ...UPGRADE, upgrade: "foo" })) as Answer).status, 400, path);
+      assert.strictEqual(((await upgrade(path, { ...UPGRADE, upgrade: "foo" }, "POST")) as Answer).status, 400, path);
+    }
+    // Answered once, whatever the number of proxies
+    const raw = net.connect(PORT, "127.0.0.1");
+    let answer = "";
+    raw.on("data", chunk => (answer += chunk));
+    raw.write("GET /other HTTP/1.1\r\nHost: app\r\nConnection: Upgrade\r\nUpgrade: foo\r\n\r\n");
+    await new Promise(resolve => raw.on("close", resolve));
+    assert.strictEqual(answer.split("HTTP/1.1").length - 1, 1, answer);
+    // A client that only offers HTTP/2 gets the answer of any other request
+    const h2c = { connection: "Upgrade, HTTP2-Settings", upgrade: "h2c", "http2-settings": "AAMAAABk" };
+    assert.strictEqual(((await upgrade("/other", h2c)) as Answer).status, 404);
+    assert.strictEqual(((await upgrade("/proxy/file", h2c)) as Answer).status, 200);
+    const { headers } = this.seen[this.seen.length - 1];
+    assert.strictEqual(headers.upgrade, undefined);
+    assert.strictEqual(headers["http2-settings"], undefined);
+  }
+
+  @test
+  async closesBothSidesWhenTheClientEndsAnEstablishedWebSocket() {
+    const { socket, received, backend } = await this.pendingUpgrade("/proxy/ws/deaf");
+    await until(() => received().includes("101 Switching Protocols"));
+    let closed = false;
+    socket.on("close", () => (closed = true));
+    socket.end();
+    await until(() => closed && backend.ended);
+  }
+
+  @test
+  async rawProxyWSHandlesTheErrorsOfTheSocketItIsGiven() {
+    const service = useService("Down" as any) as any;
+    const socket: any = new EventEmitter();
+    socket.written = "";
+    socket.end = (data: string, done: () => void) => {
+      socket.written += data;
+      done();
+    };
+    socket.destroy = () => (socket.destroyed = true);
+    const context: any = { getHttpContext: () => new HttpContext("app", "GET", "/down/ws") };
+    const errors = await this.errorsOf("Down", async () => {
+      await service.rawProxyWS(context, `http://127.0.0.1:${CLOSED_PORT}/ws`, socket);
+      assert.strictEqual(socket.listenerCount("error"), 1);
+      socket.emit("error", new Error("reset"));
+      assert.strictEqual(socket.destroyed, true);
+      socket.destroyed = false;
+      await until(() => socket.written !== "");
+    });
+    assert.match(socket.written, /^HTTP\/1.1 502 /);
+    assert.strictEqual(errors.length, 1);
+  }
+
+  @test
+  async leavesAnUpgradeTheRouterGivesToAnotherService() {
+    const router = useService("Router" as any) as any;
+    router.addRouteToRouter("/proxy/special", {
+      _method: async (ctx: any) => ctx.write("special"),
+      executor: "Other",
+      methods: ["GET"]
+    });
+    router.remapRoutes();
+    assert.strictEqual((await request("/proxy/special")).body, "special");
+    const server = (useService("HttpServer" as any) as any).server as http.Server;
+    const other = (req: http.IncomingMessage, socket: Duplex) => {
+      if (req.url === "/proxy/special") socket.end("HTTP/1.1 418 Teapot\r\nContent-Length: 0\r\n\r\n");
+    };
+    server.on("upgrade", other);
+    const count = this.upgrades.length;
+    try {
+      assert.strictEqual(((await upgrade("/proxy/special")) as Answer).status, 418);
+    } finally {
+      server.off("upgrade", other);
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+    assert.strictEqual(this.upgrades.length, count);
+  }
 }
 
 @suite
@@ -919,7 +1119,7 @@ class ProxyRoutePrefixTest extends WebdaApplicationTest {
 
   async beforeAll(): Promise<void> {
     await super.beforeAll();
-    this.backend = http.createServer((req, res) => {
+    this.backend = prefixBackendServer.on("request", (req, res) => {
       this.seen.push(req.url!);
       res.end("ok");
     });
@@ -927,10 +1127,10 @@ class ProxyRoutePrefixTest extends WebdaApplicationTest {
       this.seen.push(req.url!);
       socket.end("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n");
     });
-    await new Promise<void>(resolve => this.backend.listen(PREFIX_BACKEND_PORT, "127.0.0.1", resolve));
     const server = useService("HttpServer" as any) as any;
-    await server.start("127.0.0.1", PORT);
+    await server.start("127.0.0.1", 0);
     await until(() => server.server?.listening);
+    PORT = server.server.address().port;
   }
 
   async afterAll(): Promise<void> {

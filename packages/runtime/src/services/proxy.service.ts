@@ -20,6 +20,7 @@ import {
 } from "@webda/core";
 import * as http from "http";
 import * as https from "https";
+import type { Socket } from "net";
 import type { Duplex } from "stream";
 
 /**
@@ -84,6 +85,70 @@ export function getConnectionHeaders(headers: { [key: string]: any }): string[] 
 }
 
 /**
+ * Sockets that already have the error listener of {@link guardSocket}
+ */
+const guardedSockets = new WeakSet<Duplex>();
+
+/**
+ * Destroy a socket on its errors
+ *
+ * Node.js removes its error listener from an upgraded socket: without one, a connection reset is an uncaught
+ * exception
+ * @param socket - socket of an upgrade request
+ */
+function guardSocket(socket: Duplex): void {
+  if (!guardedSockets.has(socket)) {
+    guardedSockets.add(socket);
+    socket.on("error", () => socket.destroy());
+  }
+}
+
+/**
+ * Answer an upgrade request with an HTTP error and close its connection
+ * @param socket - socket of the upgrade request
+ * @param status - HTTP status
+ */
+function refuseUpgrade(socket: Duplex, status: number): void {
+  closeSoon(
+    socket,
+    `HTTP/1.1 ${status} ${http.STATUS_CODES[status] || "Refused"}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`
+  );
+}
+
+/**
+ * Whether an upgrade request asks for a WebSocket
+ * @param req - a request with an `Upgrade` header
+ * @returns true when it asks for a WebSocket
+ */
+function isWebSocketUpgrade(req: http.IncomingMessage): boolean {
+  return req.method === "GET" && req.headers.upgrade?.toLowerCase() === "websocket";
+}
+
+/**
+ * Instance storage of an application
+ */
+type InstanceStorage = ReturnType<typeof useInstanceStorage>;
+
+/**
+ * The upgrade listener of each HTTP server, with the proxies it serves and the storage to run each in
+ */
+const upgradeListeners = new WeakMap<
+  object,
+  { listener: (...args: any[]) => void; proxies: Map<ProxyService, InstanceStorage> }
+>();
+
+/**
+ * Headers by which a proxy describes the request it received: a backend trusts them, so none is forwarded from
+ * the request, except the four the HTTP server only accepts from a trusted proxy
+ */
+const FORWARDING_HEADERS = /^(forwarded|x-real-ip|x-rewrite-url|x-forwarded-.*|x-original-.*)$/;
+
+/**
+ * Forwarding headers the HTTP server refuses from a client that is not a trusted proxy
+ */
+const CHECKED_FORWARDING_HEADERS = ["x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "x-forwarded-port"];
+
+/**
  * Client credentials, only forwarded when `forwardCredentials` is set
  */
 export const CREDENTIAL_HEADERS = ["authorization", "cookie"];
@@ -124,9 +189,11 @@ function closeSoon(socket: Duplex, data?: string): void {
  * Build the backend URL of a request: the path and query of the request under the configured backend
  *
  * The scheme, host, port and credentials only come from the backend, and the path is sent as received under the
- * backend one: a dot segment (`.` or `..`) is refused in every encoding a backend may decode (`%2e`, an encoded
- * separator, nested encodings, a path parameter `..;x`), and so are the characters a URL parser rewrites, drops or
- * takes for a delimiter (backslash, whitespace, control characters, `#`)
+ * backend one. The path is refused when any decoder could read a dot segment (`.` or `..`) in it: it is
+ * percent-decoded until it no longer changes, so an escape whose own characters are escaped is seen, and a
+ * separator or what may end a segment (`..;x`, `?`, `#`, a space) can be encoded too. A path is also refused for
+ * what a URL parser or a legacy decoder rewrites: a backslash, whitespace, `#`, a `%` that does not start an escape
+ * (`%u002e` included), and, encoded or not, a control character or an overlong UTF-8 sequence
  * @param backend - configured backend URL
  * @param subUrl - path and query of the request, relative to the proxy
  * @returns the URL to request
@@ -136,20 +203,26 @@ export function resolveBackendUrl(backend: string, subUrl: string = "/"): URL {
   const base = new URL(backend);
   const queryIndex = subUrl.indexOf("?");
   let path = queryIndex < 0 ? subUrl : subUrl.substring(0, queryIndex);
-  if (/[\u0000-\u0020\u007f#]/.test(subUrl) || path.includes("\\")) {
+  if (/[\u0000-\u0020\u007f#]/.test(subUrl) || /\\|%(?![0-9a-f]{2})/i.test(path)) {
     throw new WebdaError.BadRequest("Invalid character in the proxied path");
   }
   if (!path.startsWith("/")) {
     path = "/" + path;
   }
   let decoded = path;
-  for (let depth = 0; /%(2e|2f|5c|25)/i.test(decoded); depth++) {
+  for (let depth = 0; /%[0-9a-f]{2}/i.test(decoded); depth++) {
     if (depth === MAX_ENCODING_DEPTH) {
       throw new WebdaError.BadRequest("Too many encodings in the proxied path");
     }
-    decoded = decoded.replace(/%(2e|2f|5c|25)/gi, (_, code) => String.fromCharCode(parseInt(code, 16)));
+    decoded = decoded.replace(/%([0-9a-f]{2})/gi, (_, code) => String.fromCharCode(parseInt(code, 16)));
   }
-  if (decoded.split(/[\\/]/).some(segment => [".", ".."].includes(segment.split(";")[0]))) {
+  // Decoded bytes: control characters, the lead bytes of an overlong UTF-8 sequence, then a `%u` escape
+  if (
+    /[\u0000-\u001f\u007f\u00c0\u00c1]|\u00e0[\u0080-\u009f]|\u00f0[\u0080-\u008f]|%[uU][0-9a-fA-F]{4}/.test(decoded)
+  ) {
+    throw new WebdaError.BadRequest("Invalid encoding in the proxied path");
+  }
+  if (decoded.split(/[\\/]/).some(segment => [".", ".."].includes(segment.split(/[;?#]/)[0].trim()))) {
     throw new WebdaError.BadRequest("Dot segment in the proxied path");
   }
   const target = new URL(
@@ -278,9 +351,9 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
   protected upgradeEvents?: () => void;
 
   /**
-   * HTTP servers whose upgrades this service already serves
+   * HTTP servers whose upgrades this service serves
    */
-  protected upgradeServers = new WeakSet<object>();
+  protected upgradeServers = new Set<http.Server>();
 
   /**
    * Serve the WebSocket upgrades of every HTTP server once it listens
@@ -302,27 +375,96 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
   async stop(): Promise<void> {
     this.upgradeEvents?.();
     this.upgradeEvents = undefined;
+    for (const server of this.upgradeServers) {
+      const entry = upgradeListeners.get(server);
+      entry?.proxies.delete(this);
+      if (entry?.proxies.size === 0) {
+        server.off("upgrade", entry.listener);
+        upgradeListeners.delete(server);
+      }
+    }
+    this.upgradeServers.clear();
     await super.stop();
   }
 
   /**
-   * Serve the WebSocket upgrades of an HTTP server (once per server)
+   * Serve the WebSocket upgrades of an HTTP server
+   *
+   * The proxies of a server share one listener, so a request is answered once
    * @param server - the server emitted by Webda.Init.Http
    * @param storage - the instance storage to run the upgrades in
    */
-  protected attachUpgrade(server: http.Server, storage: ReturnType<typeof useInstanceStorage>): void {
-    if (this.upgradeServers.has(server)) {
-      return;
+  protected attachUpgrade(server: http.Server, storage: InstanceStorage): void {
+    let entry = upgradeListeners.get(server);
+    if (!entry) {
+      const proxies = new Map<ProxyService, InstanceStorage>();
+      entry = {
+        proxies,
+        listener: (req: http.IncomingMessage, socket: Duplex, head: Buffer) =>
+          ProxyService.dispatchUpgrade(server, proxies, req, socket, head)
+      };
+      upgradeListeners.set(server, entry);
+      server.on("upgrade", entry.listener);
     }
+    entry.proxies.set(this, storage);
     this.upgradeServers.add(server);
-    server.on("upgrade", (req: http.IncomingMessage, socket: Duplex, head: Buffer) => {
-      runWithInstanceStorage(storage, () => {
-        this.proxyWS(req, socket, head, server).catch(err => {
-          this.onError(err);
+  }
+
+  /**
+   * Give an upgrade request to the proxy that serves its URL
+   *
+   * Node.js hands every request with an `Upgrade` header to the upgrade listeners and no longer answers it. A
+   * request no proxy serves is left to the other listeners when it asks for a WebSocket, and refused here
+   * otherwise or when there is no other listener: its connection would stay open, unanswered
+   * @param server - the server that received the request
+   * @param proxies - the proxies of this server, with the instance storage of each
+   * @param req - upgrade request
+   * @param socket - its socket
+   * @param head - first packet of the upgraded stream
+   */
+  protected static dispatchUpgrade(
+    server: http.Server,
+    proxies: Map<ProxyService, InstanceStorage>,
+    req: http.IncomingMessage,
+    socket: Duplex,
+    head: Buffer
+  ): void {
+    for (const [proxy, storage] of proxies) {
+      const served = runWithInstanceStorage(storage, () => {
+        if (!proxy.servesUpgrade(req)) {
+          return false;
+        }
+        proxy.proxyWS(req, socket, head, server).catch(err => {
+          proxy.onError(err);
           socket.destroy();
         });
+        return true;
       });
-    });
+      if (served) {
+        return;
+      }
+    }
+    const websocket = isWebSocketUpgrade(req);
+    if (!websocket || server.listenerCount("upgrade") === 1) {
+      guardSocket(socket);
+      refuseUpgrade(socket, websocket ? 404 : 400);
+    }
+  }
+
+  /**
+   * Whether an upgrade request is for this proxy: its URL is under the proxy one, and the router gives it to no
+   * other service (a more specific route declared under the URL of the proxy wins, as for an HTTP request)
+   * @param req - upgrade request
+   * @returns true when this proxy answers the request
+   */
+  protected servesUpgrade(req: http.IncomingMessage): boolean {
+    // Always set on the request a server received
+    const url = req.url as string;
+    if (this.getPrefix(url) === undefined) {
+      return false;
+    }
+    const route = useRouter().getRouteFromUrl(undefined as any, req.method as any, url);
+    return route === undefined || route.executor === this.getName();
   }
 
   /**
@@ -360,11 +502,16 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
   /**
    * Whether a `Set-Cookie` header of the backend writes the session cookie of this application
    * @param setCookie - value of the header
-   * @returns true for the session cookie or one of its numbered parts
+   * @returns true for the session cookie or one of its numbered parts, and for a cookie without a name: a
+   * browser sends its value back as if it were a whole cookie
    */
   protected isSessionCookie(setCookie: string): boolean {
     const session: string | undefined = useDynamicService<any>("SessionManager")?.getParameters().cookie?.name;
-    const name = setCookie.split("=")[0].trim();
+    const separator = setCookie.indexOf("=");
+    const name = setCookie.substring(0, separator).trim();
+    if (separator >= 0 && name === "") {
+      return true;
+    }
     return session !== undefined && name.startsWith(session) && /^\d*$/.test(name.substring(session.length));
   }
 
@@ -414,7 +561,8 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
    * Build request headers to forward, adding X-Forwarded-* if configured
    *
    * Keys are lowercased. Hop-by-hop headers (and those the client lists in `Connection`) are dropped,
-   * and so are `Authorization` and `Cookie` unless `forwardCredentials` is set
+   * and so are `Authorization` and `Cookie` unless `forwardCredentials` is set, and the forwarding headers a
+   * client can set freely (`Forwarded`, `X-Real-IP`, `X-Original-*`, `X-Rewrite-URL`, other `X-Forwarded-*`)
    * @param context - the original HTTP context from the client
    * @returns header map to send to the backend including proxy headers
    */
@@ -422,7 +570,8 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
     const headers: { [key: string]: any } = lowercaseHeaders(context.getHeaders());
     const stripped = [
       ...getConnectionHeaders(headers),
-      ...(this.parameters.forwardCredentials ? [] : CREDENTIAL_HEADERS)
+      ...(this.parameters.forwardCredentials ? [] : CREDENTIAL_HEADERS),
+      ...Object.keys(headers).filter(k => FORWARDING_HEADERS.test(k) && !CHECKED_FORWARDING_HEADERS.includes(k))
     ];
     for (const name of stripped) {
       delete headers[name];
@@ -502,10 +651,7 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
    * @param status - HTTP status
    */
   protected refuseUpgrade(socket: Duplex, status: number): void {
-    closeSoon(
-      socket,
-      `HTTP/1.1 ${status} ${http.STATUS_CODES[status] || "Refused"}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`
-    );
+    refuseUpgrade(socket, status);
   }
 
   /**
@@ -527,10 +673,8 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
       return;
     }
     const rest = url.substring(prefix.length);
-    // Node.js removes its error listener from an upgraded socket: without one, a connection reset is an
-    // uncaught exception
-    socket.on("error", () => socket.destroy());
-    if (req.method !== "GET" || req.headers.upgrade?.toLowerCase() !== "websocket") {
+    guardSocket(socket);
+    if (!isWebSocketUpgrade(req)) {
       return this.refuseUpgrade(socket, 400);
     }
     const httpServer: any = Object.values(useCore().getServices()).find(
@@ -591,14 +735,16 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
    * Low-level WebSocket proxy: requests the upgrade from the backend, then pipes both sockets to each other
    *
    * A backend that refuses the upgrade has its answer relayed, one that fails or does not answer in time gets
-   * the client a 502 or a 504. Once upgraded, each socket closes with the other
+   * the client a 502 or a 504. Once upgraded, each socket closes with the other, and when the other ends its
+   * side: a peer that never closes would otherwise keep both connections
    * @param context - web context for header forwarding
    * @param url - full backend WebSocket URL
-   * @param socket - client-side duplex socket from the HTTP upgrade
+   * @param socket - client-side socket from the HTTP upgrade
    * @param head - first packet of the upgraded stream, received with the upgrade request
    */
   async rawProxyWS(context: WebContext, url: string, socket: Duplex, head?: Buffer) {
     const target = new URL(url);
+    guardSocket(socket);
     this.log("DEBUG", "Proxying upgrade request", `${target.origin}${target.pathname}`);
     const proxyReq = this.createWSRequest(url, context);
     let backend: Duplex | undefined;
@@ -670,6 +816,9 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
       proxySocket.setTimeout(0);
       proxySocket.setNoDelay(true);
       proxySocket.setKeepAlive(true, 0);
+      (socket as Socket).setKeepAlive(true, 0);
+      proxySocket.on("end", () => closeSoon(socket));
+      socket.on("end", () => closeSoon(proxySocket));
       if (proxyHead.length) {
         proxySocket.unshift(proxyHead);
       }

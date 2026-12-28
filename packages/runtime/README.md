@@ -80,7 +80,8 @@ pnpm add @webda/runtime
 The path and the query string of the request, after `url`, are appended as received to the path of `backend`. The
 scheme, host, port and credentials of the backend request only come from `backend`. A request whose path has a `.`
 or `..` segment gets a 400 and is not forwarded, whatever its encoding (`%2e`, an encoded `/` or `\`, several
-encodings, `..;x`), and so does a path with a backslash, whitespace, a control character or `#`.
+encodings, `..;x`), and so does a path with a backslash, whitespace, `#`, a `%` that does not start an escape (send
+`%25`), a control character or an overlong UTF-8 sequence, encoded or not, or more than four levels of encoding.
 
 #### Authorization
 
@@ -94,7 +95,13 @@ A WebSocket upgrade under `url` is proxied when the application is served by `Ht
 checks as an HTTP request, including the origin check of the router for a caller authenticated by its session cookie,
 and is refused with the same status (400, 401, 403). When the backend refuses the upgrade its answer is relayed; when
 it fails or does not accept within `timeout` the client gets a 502 or a 504. Once the connection is established it has
-no timeout, and each side is closed when the other one closes.
+no timeout, and each side is closed when the other one closes or ends its side.
+
+An upgrade goes to the service whose route matches the URL, as an HTTP request does: a more specific route another
+service declares under `url` is not proxied. The aliases of the router do not apply to upgrades. An upgrade no proxy
+serves gets a 404 when nothing else listens for upgrades on the server, and is left to the other listeners otherwise.
+An upgrade to another protocol than WebSocket gets a 400; a request that only offers HTTP/2 (`Upgrade: h2c`) is
+answered by `HttpServer` as any other request.
 
 #### Request headers
 
@@ -104,8 +111,11 @@ same name. It never forwards hop-by-hop headers (`connection`, `keep-alive`, `pr
 `trailer`, `upgrade`, ... and the headers listed in `Connection`). `Host` is the host of the backend.
 
 The client address is appended to `X-Forwarded-For`. `X-Forwarded-Host`, `-Proto` and `-Port` describe the request
-received, or repeat the values of an upstream proxy: `HttpServer` refuses with a 400 the `X-Forwarded-*` headers of a
-client that is not one of its `trustedProxies`, so they never come from the caller.
+received, or repeat the values of an upstream proxy: `HttpServer` refuses these four headers with a 400 when the client
+is not one of its `trustedProxies`. The other headers of this kind are never forwarded, even from a trusted proxy:
+`Forwarded`, `X-Real-IP`, `X-Original-*`, any other `X-Forwarded-*`, and `X-Rewrite-URL`, which the proxy sets itself.
+A subclass can add them in `getRequestHeaders`. A header specific to a provider (such as a CDN client address) is
+forwarded as received: the backend must not trust it unless the upstream proxy always sets it.
 
 The client `Authorization` and `Cookie` headers are not forwarded either: they carry the caller's credentials for
 this application. Set `forwardCredentials: true` only when the backend must receive them and is trusted with them:
@@ -126,7 +136,8 @@ The status, the headers and the body of the backend are sent to the client, exce
 - the `Access-Control-*` headers: CORS is decided by this application;
 - the headers of the backend connection: hop-by-hop headers, those listed in `Connection`, `Transfer-Encoding`;
 - a `Set-Cookie` of the session cookie of this application, unless `forwardCredentials` is set. The other cookies of
-  the backend are set on the domain of the application.
+  the backend are set on the domain of the application. A `Set-Cookie` without a name is dropped the same way, as a
+  browser can send it back as the session cookie.
 
 The proxy does not follow redirects and does not rewrite `Location`: a redirect of the backend is sent to the client
 as is. The `Cache-Control: private` header of the framework is sent beside the `Cache-Control` of the backend. The

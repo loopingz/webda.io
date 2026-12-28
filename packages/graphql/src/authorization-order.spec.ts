@@ -212,9 +212,11 @@ class GraphQLAuthorizationOrderTest extends WebdaApplicationTest {
           `query ${k} { Memos(query: $v) { results { name } } }`
         ]) {
           const answer = await this.gql(query, { v: value });
+          // The limits of a request come first and are the same for every caller: a filter of this size is not read
+          const refusedByLimits = value === HUGE && query.includes("Memos(query:");
           assert.strictEqual(
             answer.errors?.[0].extensions?.code,
-            "PERMISSION_DENIED",
+            refusedByLimits ? "QUERY_TOO_COMPLEX" : "PERMISSION_DENIED",
             JSON.stringify([query, answer]).slice(0, 500)
           );
         }

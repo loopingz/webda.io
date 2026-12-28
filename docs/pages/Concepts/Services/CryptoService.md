@@ -375,9 +375,10 @@ produced but cannot stay the current one: rotate before the upgrade.
 
 ### Upgrade and rollback
 
-Prefer a **maintenance operation** to a rolling deployment: an instance of the previous version refuses the sessions of
-the new one, cannot decrypt the values it writes, and cannot use wrapped keys. The new version reads everything the
-previous one writes, so nothing is lost if both run for a while.
+**Stop every instance of the previous version before you start the new one**, a rolling deployment does not work: an instance
+of the previous version refuses the sessions of the new one, cannot decrypt the values it writes, and cannot use wrapped
+keys. The new version reads everything the previous one wrote. For the other steps, see
+[Upgrade in order](../../Migration/Migration.md#upgrade-in-order).
 
 1. back up the `keys` entry of the Registry (or the `keysFile`) and the encrypted data, together;
 2. stop every instance of the previous version;

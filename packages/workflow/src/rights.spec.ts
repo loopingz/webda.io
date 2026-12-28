@@ -398,15 +398,42 @@ class RightsTest extends SignalTargetsTestBase {
   async aFailureOfTheStoreIsNotTheErrorOfTheStep() {
     const child = this.flow([{ kind: "return", id: "c", value: { lit: 1 } }]);
     const parent = this.flow([task("p", child.id, { lit: {} }, "r"), { kind: "return", id: "r", value: { var: "r" } }]);
+    const { maxDescendants } = this.service.getParameters();
+    this.service.getParameters().maxDescendants = 0;
     const count = vi.spyOn(WorkflowInstance, "count").mockRejectedValueOnce(new Error("connection lost"));
     await assert.rejects(() => this.launch(parent, {}, "alice"), /connection lost/);
     count.mockRestore();
+    this.service.getParameters().maxDescendants = maxDescendants;
     const [instance] = (await WorkflowInstance.query(`flowId = '${parent.id}'`)).results as WorkflowInstance[];
     assert.strictEqual(instance.status, "RUNNING");
     await WorkflowInstance.ref(instance.uuid).patch({ updatedAt: 1 } as any);
     await this.service["sweep"]();
     await this.drain();
     assert.strictEqual((await this.instance(instance.uuid)).output, 1);
+  }
+
+  @test
+  async theStoreIsScannedOnceTheLimitCanBeReached() {
+    this.service.getParameters().maxDescendants = 2;
+    const child = this.flow([{ kind: "return", id: "c", value: { lit: 1 } }]);
+    const count = vi.spyOn(WorkflowInstance, "count");
+    const tasks = ["a", "b"].map(id => task(id, child.id));
+    const uuid = await this.launch(this.flow(tasks), {}, "alice");
+    assert.strictEqual((await this.instance(uuid)).status, "SUCCESS");
+    assert.strictEqual(count.mock.calls.length, 0);
+    assert.ok(!("descendants" in (await this.instance(uuid)).toDTO()));
+    await this.launch(this.flow([...tasks, task("c", child.id)]), {}, "alice");
+    assert.strictEqual(count.mock.calls.length, 1);
+    // The first instance was removed: nothing else tells how many run
+    const orphan = await this.launch(
+      this.flow([task("s", "Workflow.Start", { lit: { flow: child.id } })]),
+      {},
+      "alice"
+    );
+    await WorkflowInstance.ref(orphan).patch({ root: "removed" } as any);
+    await this.drain();
+    assert.strictEqual(count.mock.calls.length, 2);
+    count.mockRestore();
   }
 
   @test

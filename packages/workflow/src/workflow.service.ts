@@ -1234,7 +1234,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
   /**
    * Take a place for a new child flow in the tree of its parent
    *
-   * The active instances are counted in the store: nothing has to be kept right when one ends, fails, is cancelled or
+   * The limit is on the active instances counted in the store: nothing has to be kept right when one ends, fails, is cancelled or
    * resumes. Steps that run at the same time do not see the child of each other, and can go over the limit by as many.
    * @param parent - the instance awaiting or starting the child
    * @param awaited - whether the parent waits for the child
@@ -1248,8 +1248,17 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       throw new TaskError("TreeLimit", `Over ${maxDepth} levels of flows wait for each other`, false);
     }
     const root = parent.root ?? parent.uuid;
-    const value = await runAsSystem(() => this.countActive(root, maxDescendants));
-    if (value >= maxDescendants) {
+    const full = await runAsSystem(async () => {
+      const ref = WorkflowInstance.ref(root);
+      if (await ref.exists()) {
+        // Never less than the unfinished ones: the store is only scanned once this many have been launched
+        await ref.incrementAttribute("descendants" as any);
+        const { descendants } = (await ref.get()) as WorkflowInstance;
+        if (descendants! <= maxDescendants) return false;
+      }
+      return (await this.countActive(root, maxDescendants)) >= maxDescendants;
+    });
+    if (full) {
       throw new TaskError("TreeLimit", `A launch has ${maxDescendants} child flows that are not finished`, false);
     }
     return { root, depth };

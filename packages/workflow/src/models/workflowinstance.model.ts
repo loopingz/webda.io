@@ -287,6 +287,10 @@ export default class WorkflowInstance extends CoreModel {
    */
   depth?: number;
   /**
+   * Number of child flows its tree has tried to launch, on the first instance: at least those not finished
+   */
+  descendants?: number;
+  /**
    * Creation time (ms)
    */
   createdAt: number;
@@ -313,7 +317,7 @@ export default class WorkflowInstance extends CoreModel {
   toDTO(): WorkflowInstanceDTO;
   toDTO(): any;
   toDTO(): any {
-    const { definition, input, journal, error, ...dto } = super.toDTO() as any;
+    const { definition, input, journal, error, descendants, ...dto } = super.toDTO() as any;
     const statements = statementsOf(this.definition ?? { body: [] });
     return {
       ...dto,

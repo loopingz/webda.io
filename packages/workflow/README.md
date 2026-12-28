@@ -130,6 +130,50 @@ Both are for one instance. Two limits are for the child flows of a launch, and o
 A flow that starts its successor with `Workflow.Start` and ends goes on without limit, and so does a loop whose children
 end. The step that would go over one of them fails with `TreeLimit`.
 
+## Indexes and clean-up
+
+The engine finds the tasks of an instance and, once a launch has started `maxDescendants` child flows, counts those not
+finished. Without an index, each one scans the table. Create them once, with the name of your table or collection
+(`workflows` here):
+
+```sql
+-- SQLite
+CREATE INDEX IF NOT EXISTS workflows_root ON workflows ((CASE json_type(data, '$.root') WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE CAST(data ->> '$.root' AS TEXT) END));
+CREATE INDEX IF NOT EXISTS workflows_instance ON workflows ((CASE json_type(data, '$.instance') WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE CAST(data ->> '$.instance' AS TEXT) END));
+```
+
+```sql
+-- PostgreSQL, outside of a transaction
+CREATE INDEX CONCURRENTLY IF NOT EXISTS workflows_root ON workflows ((data#>>'{root}'));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS workflows_instance ON workflows ((data#>>'{instance}'));
+```
+
+```js
+// MongoDB
+db.workflows.createIndex({ root: 1, status: 1 });
+db.workflows.createIndex({ instance: 1, key: 1 });
+```
+
+The finished instances and their tasks are kept: remove the old ones, from a cron for example. An instance removed cannot
+be retried.
+
+```ts
+await runAsSystem(async () => {
+  const before = Date.now() - 90 * 86_400_000;
+  const finished = "(status = 'SUCCESS' OR status = 'ERROR' OR status = 'CANCELLED') AND updatedAt < ? LIMIT 100";
+  for (;;) {
+    const { results } = await WorkflowInstance.query(finished, [before]);
+    if (!results.length) break;
+    for (const { uuid } of results) {
+      for (const row of (await WorkflowTask.query("instance = ?", [uuid])).results) {
+        await WorkflowTask.ref(row.uuid).delete();
+      }
+      await WorkflowInstance.ref(uuid).delete();
+    }
+  }
+});
+```
+
 <!-- README_FOOTER -->
 
 ## Sponsors

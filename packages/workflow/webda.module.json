@@ -828,6 +828,9 @@
         "depth": {
           "type": "number"
         },
+        "descendants": {
+          "type": "number"
+        },
         "createdAt": {
           "type": "number"
         },
@@ -1305,6 +1308,10 @@
               "description": "Number of instances that wait for this one, one through the other",
               "type": "number"
             },
+            "descendants": {
+              "description": "Number of child flows its tree has tried to launch, on the first instance: at least those not finished",
+              "type": "number"
+            },
             "error": {
               "$ref": "#/definitions/FlowError",
               "description": "Uncaught error, once ERROR"
@@ -1640,6 +1647,10 @@
             },
             "depth": {
               "description": "Number of instances that wait for this one, one through the other",
+              "type": "number"
+            },
+            "descendants": {
+              "description": "Number of child flows its tree has tried to launch, on the first instance: at least those not finished",
               "type": "number"
             },
             "error": {

@@ -1,9 +1,13 @@
 // organize-imports-ignore
 import { suite, test } from "@webda/test";
-import { useCore } from "@webda/core";
+import { runAsSystem, useCore } from "@webda/core";
 import { useRepository } from "@webda/models";
+import { parse } from "@webda/ql";
 import * as assert from "assert";
+import { readFileSync } from "fs";
 import { vi } from "vitest";
+import { task } from "../test/fixture.js";
+import { WorkflowInstance } from "./models/workflowinstance.model.js";
 import { WorkflowTask } from "./models/workflowtask.model.js";
 import { SignalTargetsTestBase } from "../test/targets.js";
 import { SQLiteStore, SQLiteStoreParameters } from "../test/sqlite.js";
@@ -47,5 +51,45 @@ class SQLTest extends SignalTargetsTestBase {
   async childFlowsAreCountedByTheStore() {
     this.service.getParameters().maxDescendants = 2;
     await this.startsFour();
+  }
+
+  @test
+  async theDocumentedIndexesAreUsed() {
+    const readme = readFileSync("README.md", "utf8");
+    const sql = readme.match(/```sql\n-- SQLite\n([^`]*)```/)![1];
+    const client = this.store.getClient()!;
+    for (const statement of sql.split(";").filter(s => s.trim())) await client.query(statement);
+    const plan = async (model: any, filter: string) => {
+      const query = (useRepository(model) as any).repository.buildCountSQL(parse(filter).filter);
+      return JSON.stringify((await client.query(`EXPLAIN QUERY PLAN ${query}`)).rows);
+    };
+    const active = "root = 'r' AND (status = 'RUNNING' OR status = 'WAITING')";
+    assert.match(await plan(WorkflowInstance, active), /workflows_root/);
+    assert.match(await plan(WorkflowTask, "instance = 'i' AND key = 'k'"), /workflows_instance/);
+  }
+
+  @test
+  async finishedInstancesAreRemoved() {
+    const flow = this.flow([task("a", "Date.Now")]);
+    const [old, recent] = [await this.launch(flow, {}, "alice"), await this.launch(flow, {}, "alice")];
+    await this.drain();
+    await WorkflowInstance.ref(old).patch({ updatedAt: 1 } as any);
+    const before = Date.now() - 3_600_000;
+    await runAsSystem(async () => {
+      const finished = "(status = 'SUCCESS' OR status = 'ERROR' OR status = 'CANCELLED') AND updatedAt < ? LIMIT 100";
+      for (;;) {
+        const { results } = await WorkflowInstance.query(finished, [before]);
+        if (!results.length) break;
+        for (const { uuid } of results as WorkflowInstance[]) {
+          for (const row of (await WorkflowTask.query("instance = ?", [uuid])).results as WorkflowTask[]) {
+            await WorkflowTask.ref(row.uuid).delete();
+          }
+          await WorkflowInstance.ref(uuid).delete();
+        }
+      }
+    });
+    assert.strictEqual(await WorkflowInstance.ref(old).exists(), false);
+    assert.strictEqual((await this.tasks(old)).length, 0);
+    assert.strictEqual((await this.tasks(recent)).length, 1);
   }
 }

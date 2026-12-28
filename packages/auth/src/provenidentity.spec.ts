@@ -173,18 +173,16 @@ class ProvenIdentityTest extends EmailTest {
   }
 
   /**
-   * Ask for a recovery and follow the link
+   * Ask for a recovery
    * @param email - address
-   * @returns whether a link was sent
+   * @returns the mail, undefined when none was sent
    */
-  async recoverWith(email: string): Promise<boolean> {
+  async recoveryMail(email: string): Promise<any> {
     await this.tick();
     this.mailer.sent = [];
     await this.op("Auth.Password.StartRecovery", { email });
     await this.email.flushMails();
-    if (!this.mailer.sent.length) return false;
-    await this.op("Auth.Password.Recover", { token: this.tokenOf(this.lastMailUrl()), password: "new-password" });
-    return true;
+    return this.mailer.sent[0];
   }
 
   /** Move the clock past the instant a session was authenticated at */
@@ -431,19 +429,13 @@ class ProvenIdentityTest extends EmailTest {
     const email = "vouched@x.com";
     const holder = await this.holder(email, "vouched-other");
     const ctx = holder.ctx;
-    // The first proof: only this identity stays, in a new session
-    await this.tick();
     const linked: any = await this.inContext(ctx, () => this.auth.complete(google("vouched-sub", email)));
-    assert.deepStrictEqual(linked.accountReset, {
-      unlinked: ["email"],
-      mfaRemoved: true,
-      keysArchived: true
-    });
-    assert.strictEqual((await this.op<any[]>("Auth.Idents", {}, ctx)).length, 2);
-    assert.ok((await this.reload(ctx)).isLogged());
+    assert.strictEqual(linked.accountReset, undefined);
+    assert.ok((await this.ident(email)).isVerified());
+    // Without second factor, for the logins below
     await runAsSystem(async () => {
       const user: any = await this.user(holder.uuid);
-      user.keys.restoreArchive();
+      user.mfa.reset();
       await user.save();
     });
     this.events = [];
@@ -649,58 +641,80 @@ class ProvenIdentityTest extends EmailTest {
       const kept = others.map(o => `${o}+`);
       const whole = { idents: ["email-", ...kept].sort(), mfa: true, keys: true };
       const left = { idents: kept.sort(), mfa: true, keys: true };
+      const verified = { ...whole, idents: ["email+", ...kept].sort() };
       const make = () => this.stale(`stale${n++}`, others);
+      const follow = async (route: "recoverRedirect" | "verifyRedirect", token: string) => {
+        const page: any = Object.assign(await this.ctx(), { parameter: () => token });
+        await this.inContext(page, () => (this.email as any)[route](page));
+        return page.getResponseHeaders().Location;
+      };
+      // The account keeps the rest, and its owner is told by the address he proved
+      const taken = async (a: any, by: string) => {
+        assert.notStrictEqual(by, a.uuid);
+        assert.strictEqual((await this.ident(a.first)).getUser().toString(), by);
+        assert.deepStrictEqual(await this.stateOf(a.uuid), left);
+        assert.strictEqual((await this.user(a.uuid)).email, others.includes("email") ? a.proven : undefined);
+        await this.email.flushMails();
+        const told: any = this.mailer.sent.find((m: any) => m.template === "EMAIL_ADDRESS_REMOVED");
+        assert.deepStrictEqual([told.to, told.replacements], [a.proven, { to: a.proven, email: a.first }]);
+        this.mailer.sent = [];
+      };
 
-      // Owner, verification: one more address, nothing removed
+      // Owner: the password still logs in
       let a = await make();
-      let session = a.ctx.getSession();
+      const session = a.ctx.getSession();
+      const again = await this.ctx();
+      const login: any = await this.op("Auth.Email.Login", { email: a.first, password: "owner-password" }, again);
+      assert.strictEqual(login.status, "mfa_required");
+      assert.strictEqual(again.getSession().userId, a.uuid);
+      // verification: only with a session of the account, one more proven address, nothing removed
       await this.op("Auth.Email.StartVerification", { email: a.first }, a.ctx);
       const verify = this.tokenOf(this.lastMailUrl());
-      // needs a session of that account
-      await assert.rejects(async () => this.op("Auth.Email.Verify", { token: verify }, await this.ctx()));
+      await assert.rejects(
+        async () => this.op("Auth.Email.Verify", { token: verify }, await this.ctx()),
+        /Login required/
+      );
+      assert.match(await follow("verifyRedirect", verify), /^https:\/\/app\/confirm\?reason=LOGIN_REQUIRED&/);
+      assert.deepStrictEqual(await this.stateOf(a.uuid), whole);
       assert.deepStrictEqual(await this.op("Auth.Email.Verify", { token: verify }, a.ctx), { status: "verified" });
       assert.strictEqual(a.ctx.getSession(), session);
-      assert.deepStrictEqual(await this.stateOf(a.uuid), { ...whole, idents: ["email+", ...kept].sort() });
+      assert.deepStrictEqual(await this.stateOf(a.uuid), verified);
 
-      // Whoever receives the mails: no recovery, not even with a link signed before
+      // Whoever receives the mails: a recovery link signed before does nothing
       a = await make();
       const { changedAt: pwdAt } = (await this.user(a.uuid)).password;
       const claims = { email: a.first, sub: a.uuid, pwdAt };
       const link = await this.inContext(a.ctx, () => signEmailToken("recover", claims));
-      assert.strictEqual(await this.recoverWith(a.first), false);
       await rejectsWith(
         () => this.op("Auth.Password.Recover", { token: link, password: "new-password" }),
         "TOKEN_INVALID"
       );
-      const page: any = Object.assign(await this.ctx(), { parameter: () => link });
-      await this.inContext(page, () => (this.email as any).recoverRedirect(page));
-      assert.strictEqual(page.getResponseHeaders().Location, "https://app/ko?reason=TOKEN_INVALID");
-      // no login, with the right password
+      assert.strictEqual(await follow("recoverRedirect", link), "https://app/ko?reason=TOKEN_INVALID");
+      // a recovery sends the register link, which leads to an account of their own
+      this.auth.getParameters().registration = false;
+      assert.strictEqual(await this.recoveryMail(a.first), undefined);
+      this.auth.getParameters().registration = true;
+      const mail = await this.recoveryMail(a.first);
+      assert.strictEqual(mail.template, "EMAIL_REGISTER");
+      assert.strictEqual(mail.replacements.otherAccount, true);
+      assert.strictEqual(mail.replacements.accountExists, false);
+      const token = this.tokenOf(mail.replacements.url);
+      assert.match(await follow("verifyRedirect", token), /^https:\/\/app\/reg\?token=.*&otherAccount=true$/);
       await rejectsWith(
-        () => this.op("Auth.Email.Login", { email: a.first, password: "owner-password" }),
-        "ACCOUNT_UNVERIFIED"
+        () => this.op("Auth.Email.Register", { email: a.first, password: "short", token }),
+        "PASSWORD_POLICY"
       );
       assert.deepStrictEqual(await this.stateOf(a.uuid), whole);
-      // The register link (the magic link of this provider) gives an account of their own
-      this.mailer.sent = [];
-      const register = { email: a.first, password: "owner-password" };
-      assert.deepStrictEqual(await this.op("Auth.Email.Register", register), { status: "verification_sent" });
-      await this.email.flushMails();
-      assert.strictEqual(this.mailer.sent[0].replacements.accountExists, false);
-      const token = this.tokenOf(this.lastMailUrl());
-      const mine: any = await this.op("Auth.Email.Register", { ...register, token });
-      assert.notStrictEqual(mine.user.uuid, a.uuid);
-      assert.deepStrictEqual(await this.stateOf(a.uuid), left);
-      assert.strictEqual((await this.user(a.uuid)).email, others.includes("email") ? a.proven : undefined);
+      // even with the password of the account
+      const mine: any = await this.op("Auth.Email.Register", { email: a.first, password: "owner-password", token });
+      await taken(a, mine.user.uuid);
 
-      // So does a provider that vouches for the address
+      // So do a provider that vouches for the address
       a = await make();
-      const login: any = await this.inContext(await this.ctx(), () => this.auth.complete(google(`own${n}`, a.first)));
-      assert.notStrictEqual(login.user.uuid, a.uuid);
-      assert.strictEqual(login.unverifiedAccount, undefined);
-      assert.strictEqual(login.user.email, a.first);
-      assert.strictEqual((await this.ident(a.first)).getUser().toString(), login.user.uuid);
-      assert.deepStrictEqual(await this.stateOf(a.uuid), left);
+      const sso: any = await this.inContext(await this.ctx(), () => this.auth.complete(google(`own${n}`, a.first)));
+      assert.strictEqual(sso.unverifiedAccount, undefined);
+      assert.strictEqual(sso.user.email, a.first);
+      await taken(a, sso.user.uuid);
 
       // and a verification from another account
       a = await make();
@@ -708,76 +722,149 @@ class ProvenIdentityTest extends EmailTest {
       await this.inContext(other, () => this.auth.complete(google(`other${n}`, `other${n}@gmail.com`)));
       await this.op("Auth.Email.StartVerification", { email: a.first }, other);
       await this.op("Auth.Email.Verify", { token: this.tokenOf(this.lastMailUrl()) }, other);
-      assert.strictEqual((await this.ident(a.first)).getUser().toString(), other.getSession().userId);
-      assert.deepStrictEqual(await this.stateOf(a.uuid), left);
+      await taken(a, other.getSession().userId);
 
-      // Owner, provider: linking an identity that vouches for the address proves it, without reset
+      // Owner, provider: linking an identity that vouches for the address proves it
       a = await make();
-      session = a.ctx.getSession();
-      const linked: any = await this.inContext(a.ctx, () => this.auth.complete(google(`self${n}`, a.first)));
-      assert.strictEqual(linked.accountReset, undefined);
-      assert.deepStrictEqual(await this.stateOf(a.uuid), { ...whole, idents: ["email+", "google+", ...kept].sort() });
+      await this.inContext(a.ctx, () => this.auth.complete(google(`self${n}`, a.first)));
+      assert.deepStrictEqual(await this.stateOf(a.uuid), {
+        ...verified,
+        idents: ["google+", ...verified.idents].sort()
+      });
 
       // Owner, recovery: with the proven address
       if (!others.includes("email")) continue;
       a = await make();
-      assert.strictEqual(await this.recoverWith(a.proven), true);
+      const recovery = this.tokenOf((await this.recoveryMail(a.proven)).replacements.url);
+      await this.op("Auth.Password.Recover", { token: recovery, password: "new-password" });
       assert.deepStrictEqual(await this.stateOf(a.uuid), whole);
     }
     assert.deepStrictEqual(this.emitted("Authentication.AccountReset"), []);
   }
 
   @test
-  async firstProofRemovesTheAddressesNeverProven() {
+  async ownerWhoCannotBeToldLosesOnlyTheAddress() {
     this.email.getParameters().verification = "after";
-    const open = async (email: string) => {
-      const ctx = await this.ctx();
-      const reg: any = await this.op("Auth.Email.Register", { email, password: "owner-password" }, ctx);
-      const token = this.tokenOf(this.lastMailUrl());
-      const somewhere = await this.ctx();
-      await this.op("Auth.Email.Login", { email, password: "owner-password" }, somewhere);
-      await this.tick();
-      return { ctx, uuid: reg.user.uuid as string, token, somewhere };
+    const take = async (name: string) => {
+      const a = await this.stale(name, ["google"]);
+      this.mailer.sent = [];
+      return async () => {
+        await this.inContext(await this.ctx(), () => this.auth.complete(google(`${name}-new`, a.first)));
+        await this.email.flushMails();
+        assert.deepStrictEqual(this.mailer.sent, []);
+        assert.deepStrictEqual(await this.stateOf(a.uuid), { idents: ["google+"], mfa: true, keys: true });
+      };
     };
-    // Another address
-    let a = await open("typo1@x.com");
-    await this.op("Auth.Email.StartVerification", { email: "real1@x.com" }, a.ctx);
-    // Nothing keeps the address meanwhile
-    await runAsSystem(async () => (await this.ident("real1@x.com")).ref().delete());
-    const res: any = await this.op("Auth.Email.Verify", { token: this.tokenOf(this.lastMailUrl()) }, a.ctx);
-    assert.deepStrictEqual(res.accountReset.unlinked, ["email"]);
-    assert.strictEqual(await this.ident("typo1@x.com"), undefined);
-    assert.strictEqual((await this.user(a.uuid)).email, "real1@x.com");
-    assert.ok((await this.reload(a.ctx)).isLogged());
-    assert.ok(!(await this.reload(a.somewhere)).isLogged());
-    assert.strictEqual(await this.recoverWith("typo1@x.com"), false);
-    const login: any = await this.op("Auth.Email.Login", { email: "real1@x.com", password: "owner-password" });
-    assert.strictEqual(login.user.uuid, a.uuid);
-    // An identity, whether its provider vouches for its address or not
-    for (const verified of [true, false]) {
-      const [typo, own] = [`typo-${verified}@x.com`, `own-${verified}@gmail.com`];
-      a = await open(typo);
-      const identity = google(`first-${verified}`, own, verified);
-      const linked: any = await this.inContext(a.ctx, () => this.auth.complete(identity));
-      assert.deepStrictEqual(linked.accountReset.unlinked, ["email"]);
-      assert.strictEqual(await this.ident(typo), undefined);
-      assert.strictEqual((await this.user(a.uuid)).email, verified ? own : undefined);
-      assert.ok((await this.reload(a.ctx)).isLogged());
-      assert.ok(!(await this.reload(a.somewhere)).isLogged());
-      // The mail sent before still proves the address to the session of the account, which adds it
-      await this.tick();
-      assert.deepStrictEqual(await this.op("Auth.Email.Verify", { token: a.token }, a.ctx), { status: "verified" });
-      assert.ok((await this.ident(typo)).isVerified());
-      const back: any = await this.op("Auth.Email.Login", { email: typo, password: "owner-password" });
-      assert.strictEqual(back.user.uuid, a.uuid);
+    // Without mailer
+    let release = await take("nomailer");
+    const { mailer } = this.email.getParameters();
+    this.email.getParameters().mailer = "NoMailer";
+    try {
+      await release();
+    } finally {
+      this.email.getParameters().mailer = mailer;
     }
-    // An address another account has does not cost anything
-    a = await open("typo2@x.com");
-    await this.op("Auth.Email.Register", { email: "taken@x.com", password: "somebody-else" });
-    await this.op("Auth.Email.StartVerification", { email: "taken@x.com" }, a.ctx);
-    const refused = this.tokenOf(this.lastMailUrl());
-    await rejectsWith(() => this.op("Auth.Email.Verify", { token: refused }, a.ctx), "ACCOUNT_UNVERIFIED");
-    assert.ok(await this.ident("typo2@x.com"));
+    // Without address proven
+    release = await take("noaddress");
+    await runAsSystem(() => Ident.ref(Ident.key("noaddress-sub", "google")).patch({ email: null } as any));
+    await release();
+    // An account deleted since: nothing to say to who receives the mails
+    const reg: any = await this.op("Auth.Email.Register", { email: "ghost@x.com", password: "longenough" });
+    await runAsSystem(() => User.ref(reg.user.uuid).delete());
+    const { replacements } = await this.registerMail("ghost@x.com");
+    assert.deepStrictEqual([replacements.accountExists, replacements.otherAccount], [false, false]);
+  }
+
+  @test
+  async linkingFromTheSessionRemovesNothing() {
+    this.email.getParameters().verification = "none";
+    const whole = { mfa: true, keys: true };
+    let n = 0;
+    const link = async (add: (holder: any, email: string) => Promise<any>, idents: string[]) => {
+      const email = `whole${n++}@x.com`;
+      const holder = await this.holder(email, `whole${n}`);
+      const session = holder.ctx.getSession();
+      const res = await add(holder, email);
+      assert.strictEqual(res?.accountReset, undefined);
+      // The second address of holder() is there too
+      assert.deepStrictEqual(await this.stateOf(holder.uuid), { ...whole, idents: ["email-", ...idents].sort() });
+      assert.strictEqual((await this.user(holder.uuid)).email, email);
+      assert.strictEqual(holder.ctx.getSession().userId, session.userId);
+      const again = await this.ctx();
+      await this.op("Auth.Email.Login", { email, password: "holder-password" }, again);
+      assert.strictEqual(again.getSession().userId, holder.uuid);
+      return { email, holder };
+    };
+    const complete = (identity: any) => (h: any) => this.inContext(h.ctx, () => this.auth.complete(identity));
+    // Another address of the provider, vouched for or not
+    await link(complete(google("whole-a", "whole-a@gmail.com")), ["email-", "email+", "google+"]);
+    await link(complete(google("whole-b", "whole-b@gmail.com", false)), ["email-", "google-"]);
+    // The same address
+    await link(
+      (h, email) => this.inContext(h.ctx, () => this.auth.complete(google("whole-c", email))),
+      ["email+", "google+"]
+    );
+    await link(
+      (h, email) => this.inContext(h.ctx, () => this.auth.linkIdentity(google("whole-d", email))),
+      ["email+", "google+"]
+    );
+    await link(
+      h => this.inContext(h.ctx, () => this.auth.linkIdentity(google("whole-e", "whole-e@gmail.com"))),
+      ["email-", "google+"]
+    );
+    // Another address, even when nothing keeps it meanwhile
+    await link(
+      async h => {
+        await this.op("Auth.Email.StartVerification", { email: "whole-f@x.com" }, h.ctx);
+        await runAsSystem(async () => (await this.ident("whole-f@x.com")).ref().delete());
+        return this.op("Auth.Email.Verify", { token: this.tokenOf(this.lastMailUrl()) }, h.ctx);
+      },
+      ["email-", "email+"]
+    );
+    assert.deepStrictEqual(this.events, []);
+  }
+
+  @test
+  async addingAnIdentityNeedsARecentLogin() {
+    this.email.getParameters().verification = "after";
+    const ctx = await this.ctx();
+    await this.op("Auth.Email.Register", { email: "recent@x.com", password: "longenough" }, ctx);
+    const complete = (sub: string, startedAt?: number) =>
+      this.inContext(ctx, () => this.auth.complete(google(sub, `${sub}@gmail.com`), { startedAt }));
+    await complete("recent-a");
+    // A link ends in the session that asked for it: the cookie keeps its login time
+    const first = await this.reload(ctx);
+    assert.strictEqual(typeof first.authAt, "number");
+    const carrier: any = Object.assign(await this.ctx(), {});
+    carrier.setSession(first);
+    assert.strictEqual((await this.reload(carrier)).authAt, first.authAt);
+    const session = ctx.getSession();
+    session.authAt = Date.now() - 3600_000;
+    const code = "REAUTHENTICATION_REQUIRED";
+    await rejectsWith(() => complete("recent-b"), code);
+    await rejectsWith(
+      () => this.inContext(ctx, () => this.auth.linkIdentity(google("recent-b", "recent-b@gmail.com"))),
+      code
+    );
+    await rejectsWith(() => this.op("Auth.Email.StartVerification", { email: "more@x.com" }, ctx), code);
+    assert.strictEqual(await this.ident("more@x.com"), undefined);
+    // The address of the account can always be verified
+    await this.op("Auth.Email.StartVerification", { email: "recent@x.com" }, ctx);
+    // Asked right after the login
+    await complete("recent-b", session.authAt + 1000);
+    ctx.getSession().authAt = Date.now() - 3600_000;
+    // An identity of the account logs in again
+    await complete("recent-a");
+    await complete("recent-c");
+    // An application may accept any session
+    ctx.getSession().authAt = undefined;
+    await rejectsWith(() => complete("recent-d"), code);
+    this.auth.getParameters().reauthMaxAge = 0;
+    try {
+      await complete("recent-d");
+    } finally {
+      this.auth.getParameters().reauthMaxAge = 300;
+    }
   }
 
   @test
@@ -793,7 +880,7 @@ class ProvenIdentityTest extends EmailTest {
     provider.getEmailPolicy = () => ({ trustEmailVerification: false });
     try {
       assert.ok(!(await runAsSystem(async () => this.auth.isProven(await this.ident(email)))));
-      assert.strictEqual(await this.recoverWith(email), false);
+      assert.strictEqual((await this.recoveryMail(email)).template, "EMAIL_REGISTER");
     } finally {
       delete provider.getEmailPolicy;
     }
@@ -842,16 +929,13 @@ class ProvenIdentityTest extends EmailTest {
   }
 
   @test
-  async addressNotProvenBeforeAnIdentityIsLinked() {
+  async addressVerifiedAfterAnIdentityIsLinked() {
     this.email.getParameters().verification = "after";
     const ctx = await this.ctx();
     await this.op("Auth.Email.Register", { email: "usual@x.com", password: "longenough" }, ctx);
     const token = this.tokenOf(this.lastMailUrl());
-    // The identity is the first proof: the address not proven yet is removed, and the user is told
-    const linked: any = await this.inContext(ctx, () => this.auth.complete(google("usual-sub", "usual@gmail.com")));
-    assert.deepStrictEqual(linked.accountReset.unlinked, ["email"]);
-    // The link received at the registration adds it again, without any other change
-    await this.tick();
+    await this.inContext(ctx, () => this.auth.complete(google("usual-sub", "usual@gmail.com")));
+    // The link received at the registration proves the address, without any other change
     const follow = async (session: any, token: string) => {
       const c: any = Object.assign(session, { parameter: () => token });
       await this.inContext(c, () => (this.email as any).verifyRedirect(c));
@@ -859,15 +943,15 @@ class ProvenIdentityTest extends EmailTest {
     };
     assert.strictEqual(await follow(ctx, token), "https://app/ok?validation=email");
     assert.strictEqual((await this.op<any[]>("Auth.Idents", {}, ctx)).length, 3);
-    // Another address proven first: the page is told too
-    const other = await this.ctx();
-    await this.op("Auth.Email.Register", { email: "mistyped@x.com", password: "longenough" }, other);
-    await this.op("Auth.Email.StartVerification", { email: "right@x.com" }, other);
+    // Without other identity, who receives the mails may not be who opened the account: the page is told
+    const holder = await this.holder("mistyped@x.com", "mistyped");
+    await this.op("Auth.Email.StartVerification", { email: "mistyped@x.com" }, holder.ctx);
+    await this.tick();
     assert.strictEqual(
-      await follow(other, this.tokenOf(this.lastMailUrl())),
+      await follow(holder.ctx, this.tokenOf(this.lastMailUrl())),
       "https://app/ok?validation=email&accountReset=true&unlinked=email"
     );
-    assert.ok((await this.reload(other)).isLogged());
+    assert.ok((await this.reload(holder.ctx)).isLogged());
   }
 
   @test
@@ -896,30 +980,6 @@ class ProvenIdentityTest extends EmailTest {
       const link = await this.inContext(ctx, () => signEmailToken("recover", { email, sub: userId, pwdAt }));
       await dated(() => this.op("Auth.Password.Recover", { token: link, password: "brandnewpass" }));
     }
-  }
-
-  @test
-  async identityLinkedToASessionProvesTheAccountToo() {
-    this.email.getParameters().verification = "after";
-    const ctx = await this.ctx();
-    await this.op("Auth.Email.Register", { email: "session@x.com", password: "longenough" }, ctx);
-    const link = (sub: string, address: string) =>
-      this.inContext(ctx, () => this.auth.linkIdentity(google(sub, address)));
-    await this.tick();
-    // Nothing to tell when nothing else was there
-    assert.deepStrictEqual(await link("session-sub", "session@x.com"), { status: "linked" });
-    assert.ok((await this.ident("session@x.com")).isVerified());
-    assert.ok((await this.reload(ctx)).isLogged());
-    assert.strictEqual((await this.op<any[]>("Auth.Idents", {}, ctx)).length, 2);
-    ctx.newSession();
-    await this.op("Auth.Email.Register", { email: "session2@x.com", password: "longenough" }, ctx);
-    assert.deepStrictEqual(await link("session-other", "other@gmail.com"), {
-      status: "linked",
-      accountReset: { unlinked: ["email"], mfaRemoved: false, keysArchived: false }
-    });
-    assert.strictEqual(await this.ident("session2@x.com"), undefined);
-    // Then an identity more changes nothing else
-    assert.deepStrictEqual(await link("session-more", "more@gmail.com"), { status: "linked" });
   }
 
   @test
@@ -1019,22 +1079,6 @@ class ProvenIdentityTest extends EmailTest {
   }
 
   @test
-  async providerProofVerifiesTheAddressOfItsOwnAccount() {
-    this.email.getParameters().verification = "after";
-    const ctx = await this.ctx();
-    const reg: any = await this.op("Auth.Email.Register", { email: "self@x.com", password: "longenough" }, ctx);
-    await this.inContext(ctx, () => this.auth.complete(google("self-sub", "self@x.com")));
-    const ident = await this.ident("self@x.com");
-    assert.ok(ident.isVerified());
-    assert.strictEqual(ident.getUser().toString(), reg.user.uuid);
-    assert.deepStrictEqual(
-      this.emitted("Authentication.SessionsRevoked").map(evt => evt.reason),
-      ["verification"]
-    );
-    assert.ok((await this.reload(ctx)).isLogged());
-  }
-
-  @test
   async loggedUserDoesNotTakeAnAddressHeldUnproven() {
     this.email.getParameters().verification = "after";
     const holder: any = await this.op("Auth.Email.Register", { email: "add@x.com", password: "holder-password" });
@@ -1077,8 +1121,8 @@ class ProvenIdentityTest extends EmailTest {
     assert.strictEqual((await this.user(reg.user.uuid)).email, "second@x.com");
     assert.strictEqual((await this.op<any>("Auth.Me", {}, ctx)).email, "second@x.com");
 
-    // The address never proven left with this first proof; the primary one falls back on another proven one
-    assert.strictEqual(await this.ident("first@x.com"), undefined);
+    // The address never proven is still there; the primary one falls back on another proven one
+    assert.ok(!(await this.ident("first@x.com")).isVerified());
     await this.op("Auth.Email.StartVerification", { email: "third@x.com" }, ctx);
     await this.op("Auth.Email.Verify", { token: this.tokenOf(this.lastMailUrl()) }, ctx);
     await this.op("Auth.Email.StartVerification", { email: "fourth@x.com" }, ctx);

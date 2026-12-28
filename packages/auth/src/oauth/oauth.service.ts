@@ -157,6 +157,13 @@ interface PendingLogin {
   redirectUri: string;
   /** User ID of the session that started the login, if any */
   userId?: string;
+  /**
+   * Login time of that session, which tells it from another one of the same user (a session kept in a cookie has no
+   * id): an identity is only linked to the session that asked for it
+   */
+  authAt?: number;
+  /** Start timestamp (ms) */
+  startedAt: number;
   /** Expiry timestamp (ms) */
   expires: number;
 }
@@ -604,6 +611,7 @@ export abstract class OAuthProvider<
       typeof pending.verifier !== "string" ||
       typeof pending.nonce !== "string" ||
       pending.userId !== ctx.getCurrentUserId() ||
+      (pending.userId !== undefined && pending.authAt !== ctx.getSession().authAt) ||
       !(Date.now() <= pending.expires)
     ) {
       return undefined;
@@ -662,6 +670,8 @@ export abstract class OAuthProvider<
         redirect,
         redirectUri: this.getRedirectUri(ctx),
         userId: ctx.getCurrentUserId(),
+        authAt: ctx.getSession()?.authAt,
+        startedAt: Date.now(),
         expires: Date.now() + PENDING_TTL * 1000
       };
       const url = await this.getAuthorizationUrl({
@@ -715,15 +725,14 @@ export abstract class OAuthProvider<
             })
           )
         );
-        const res = await useAuthentication().complete(identity);
+        const res = await useAuthentication().complete(identity, { startedAt: pending.startedAt });
         await this.onAuthenticated(identity, res, "callback");
         return res;
       });
       const target = pending.redirect ?? this.parameters.redirects.success;
       const params = {
         ...(result.status === "mfa_required" ? { mfa: "required" } : {}),
-        ...(result.unverifiedAccount ? { unverifiedAccount: "true" } : {}),
-        ...(result.accountReset ? { accountReset: "true" } : {})
+        ...(result.unverifiedAccount ? { unverifiedAccount: "true" } : {})
       };
       this.redirect(ctx, Object.keys(params).length ? withQuery(target, params) : target);
     } catch (err) {

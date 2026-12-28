@@ -199,6 +199,14 @@ const SHARE_MEMORY = 86400000;
 /** Audience of the device cookie: no other token of the application is taken for one */
 const DEVICE_AUDIENCE = "webda-device";
 
+/** What a mailed link says of an account that has the address without having proved it */
+interface LinkNotes {
+  /** It never proved anything: it can be recovered with the address */
+  accountExists?: boolean;
+  /** It has a proven identity: proving the address only takes the address away from it */
+  otherAccount?: boolean;
+}
+
 /** Where a login attempt comes from */
 interface LoginAttempt {
   /** Normalised email */
@@ -369,21 +377,21 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
    * @param to - recipient
    * @param url - link
    * @param token - token
-   * @param accountExists - an account that never proved the address exists
+   * @param notes - what to say of another account with the address
    */
   protected async sendMail(
     template: "EMAIL_REGISTER" | "EMAIL_RECOVERY",
     to: string,
     url: string,
     token: string,
-    accountExists: boolean = false
+    notes: LinkNotes = {}
   ): Promise<void> {
     const ctx = useContext<any>();
     await useDynamicService<AbstractMailer>(this.parameters.mailer).send({
       to,
       locale: ctx?.getLocale?.(),
       template,
-      replacements: { url, token, to, accountExists }
+      replacements: { url, token, to, accountExists: !!notes.accountExists, otherAccount: !!notes.otherAccount }
     });
   }
 
@@ -772,9 +780,6 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     await this.checkPassword(normalized, ident, user, password);
     // A verified password is the one of a user, found through its ident
     const [account, emailIdent] = [user as User, ident as Ident];
-    if (await runAsSystem(() => auth.isStale(emailIdent))) {
-      throw new AccountUnverified("This email was never verified, log in with another identity and verify it");
-    }
     return auth.complete({
       provider: "email",
       providerUid: normalized,
@@ -857,11 +862,6 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       if (holder) {
         return this.verifyHolder(held, holder, password);
       }
-      // Its account does not exist anymore, or proved another identity and not this address
-      await runAsSystem(async () => {
-        await auth.releaseAddress(held);
-        await held.ref().delete();
-      });
     }
     const safeProfile = sanitizeProfile(auth.getUserModel(), profile);
     const user: User = await runAsSystem(() =>
@@ -892,7 +892,15 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       identId: `${normalized}:email`,
       identity
     } as any);
-    await runAsSystem(() => user.save());
+    await runAsSystem(async () => {
+      if (held) {
+        // Its account does not exist anymore, or proved another identity and not this address. Taken last: a refused
+        // password leaves everything as it was
+        await auth.releaseAddress(held);
+        await held.ref().delete();
+      }
+      await user.save();
+    });
     let result: AuthResult;
     try {
       result = await auth.complete(identity, { newUser: true });
@@ -931,9 +939,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     const source = this.sourceOf(ctx);
     const { account, summary } = await runAsSystem(async () => {
       const userId = user.getUUID();
-      const reset = (await auth.isUnproven(userId))
-        ? await auth.endUnproven(userId, [ident], ident.providerUid, ctx)
-        : undefined;
+      const reset = (await auth.isUnproven(userId)) ? await auth.endUnproven(userId, ident, ctx) : undefined;
       const account = reset?.user ?? user;
       await ident.ref().patch({ verifiedAt: new Date() } as any);
       await this.rememberSource(account, source);
@@ -982,9 +988,12 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       await this.sendUnownedLink(normalized);
       return;
     }
+    const own = (await this.getIdent(normalized))?.getUser()?.toString() === userId;
+    // An address more is a way more to log in
+    if (!own) useAuthentication().requireRecentLogin(ctx);
     // Only a logged-out request is ignored silently
-    const { token, accountExists } = (await runAsSystem(() => this.prepareLink(normalized, userId)))!;
-    await this.sendMail("EMAIL_REGISTER", normalized, this.buildLink("/verify", token), token, accountExists);
+    const { token, ...notes } = (await runAsSystem(() => this.prepareLink(normalized, userId)))!;
+    await this.sendMail("EMAIL_REGISTER", normalized, this.buildLink("/verify", token), token, notes);
   }
 
   /**
@@ -995,23 +1004,23 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   protected async sendUnownedLink(normalized: string): Promise<void> {
     const link = await runAsSystem(() => this.prepareLink(normalized, undefined));
     if (!link) return;
-    const { token, accountExists } = link;
+    const { token, ...notes } = link;
     // Not awaited: the answer must not depend on whether a mail was sent. The link is built in the request context
-    this.sendMailDetached("EMAIL_REGISTER", normalized, this.buildLink("/verify", token), token, accountExists);
+    this.sendMailDetached("EMAIL_REGISTER", normalized, this.buildLink("/verify", token), token, notes);
   }
 
   /**
    * Check and mark the send throttle of an email ident, then sign the token to email; runs as system
    * @param normalized - normalised email
    * @param userId - logged user (verify token), undefined for a logged-out register token
-   * @returns the token to send and whether another account holds the address, undefined when nothing must be sent
+   * @returns the token to send and what to say of another account with the address, undefined when nothing must be sent
    * (logged out only)
    * @throws IdentLinkedElsewhere / PreconditionFailed / Throttled (logged in only)
    */
   protected async prepareLink(
     normalized: string,
     userId: string | undefined
-  ): Promise<{ token: string; accountExists: boolean } | undefined> {
+  ): Promise<({ token: string } & LinkNotes) | undefined> {
     const { resendDelay } = this.parameters.throttle;
     const auth = useAuthentication();
     let ident = await this.getIdent(normalized);
@@ -1047,7 +1056,34 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       await ident.ref().patch({ _throttle: markSent(ident._throttle, undefined, slot) } as any);
     }
     const token = await signEmailToken(userId ? "verify" : "register", { email: normalized, sub: userId });
-    return { token, accountExists: owner !== userId && !!(await auth.holderOf(ident)) };
+    return { token, ...(owner && owner !== userId ? await this.notesOf(ident) : {}) };
+  }
+
+  /**
+   * Return what to say to who receives the mails of an address that an account has without having proved it
+   * @param ident - email ident with a user
+   * @returns whether that account can be recovered with the address, or only loses it
+   */
+  protected async notesOf(ident: Ident): Promise<LinkNotes> {
+    return runAsSystem(async () => {
+      const auth = useAuthentication();
+      if (await auth.isStale(ident)) return { otherAccount: true };
+      return (await auth.holderOf(ident)) ? { accountExists: true } : {};
+    });
+  }
+
+  /**
+   * Tell the owner of an account that it lost an address somebody else proved; nothing without mailer
+   * @param email - address removed from the account
+   * @param to - proven address of the owner
+   */
+  addressReleased(email: string, to: string): void {
+    const mailer = useDynamicService<AbstractMailer>(this.parameters.mailer);
+    if (!mailer) return;
+    this.detachMail(
+      "EMAIL_ADDRESS_REMOVED",
+      mailer.send({ to, template: "EMAIL_ADDRESS_REMOVED", replacements: { to, email } })
+    );
   }
 
   /**
@@ -1056,16 +1092,25 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
    * @param to - recipient
    * @param url - link
    * @param token - token
-   * @param accountExists - an account that never proved the address exists
+   * @param notes - what to say of another account with the address
    */
   protected sendMailDetached(
     template: "EMAIL_REGISTER" | "EMAIL_RECOVERY",
     to: string,
     url: string,
     token: string,
-    accountExists?: boolean
+    notes?: LinkNotes
   ) {
-    const pending: Promise<void> = this.sendMail(template, to, url, token, accountExists)
+    this.detachMail(template, this.sendMail(template, to, url, token, notes));
+  }
+
+  /**
+   * Keep track of a mail that is not awaited; failures are logged without any secret
+   * @param template - mail template
+   * @param sent - mail being sent
+   */
+  protected detachMail(template: string, sent: Promise<any>): void {
+    const pending: Promise<void> = sent
       .catch(err => this.log("ERROR", `Cannot send ${template} mail`, err?.code ?? err?.name))
       .finally(() => this.pendingMails.delete(pending));
     this.pendingMails.add(pending);
@@ -1122,9 +1167,9 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   }
 
   /**
-   * Complete a verification; nothing changes unless every check passes. The first proof of the account ends what was
-   * added to it before, other addresses and sessions included: this one is replaced by a new one. On an account that has
-   * a proven identity, the address is only added
+   * Complete a verification; nothing changes unless every check passes. The first proof of the address an account was
+   * opened with ends what was added to it before, sessions included: this one is replaced by a new one. Another address,
+   * or one of an account that has a proven identity, is only added
    * @param claims - verified token claims
    * @param claims.email - email of the token
    * @param claims.sub - user id
@@ -1141,27 +1186,24 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     const userId = claims.sub;
     const source = this.sourceOf(ctx);
     const reset = await runAsSystem(async () => {
-      // Without ident when another proof removed the address since the mail was sent: this one adds it
+      // The ident may have been removed since the mail was sent: this proof adds the address again
       const ident = await this.getIdent(claims.email);
       const auth = useAuthentication();
-      const holder = ident?.getUser()?.toString();
-      // Checked first: an address that cannot be claimed costs nothing to the account
-      if (holder && holder !== userId && (await auth.holderOf(ident))) {
-        throw new AccountUnverified();
-      }
-      const taken = !!holder && holder !== userId && ident!.isVerified();
+      // The address the account was opened with: who receives its mails may not be who opened it, even with the right
+      // password. Another address, or an account that proved something else, only gains this one
       const reset =
-        !taken && (await auth.isUnproven(userId))
-          ? await auth.endUnproven(userId, ident ? [ident] : [], claims.email, ctx)
+        ident?.getUser()?.toString() === userId && (await auth.isUnproven(userId))
+          ? await auth.endUnproven(userId, ident as Ident, ctx)
           : undefined;
-      if ((await auth.claimEmail(claims.email, userId, ident)) !== "claimed") {
-        throw new IdentLinkedElsewhere();
+      const claim = await auth.claimEmail(claims.email, userId, ident);
+      if (claim !== "claimed") {
+        throw claim === "held" ? new AccountUnverified() : new IdentLinkedElsewhere();
       }
       if (reset) {
         await this.rememberSource(reset.user, source);
         await reset.user.ref().patch({ __knownSources: reset.user.__knownSources } as any);
       }
-      return reset && { ...reset, ident: (await this.getIdent(claims.email)) as Ident };
+      return reset && { ...reset, ident: ident as Ident };
     });
     if (reset) {
       useAuthentication().renewSession(ctx, reset.ident);
@@ -1201,7 +1243,8 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   }
 
   /**
-   * Start password recovery; always succeeds to avoid revealing accounts
+   * Start password recovery; always succeeds to avoid revealing accounts. For an address never proven, on an account
+   * that has a proven identity, the mail has a register link instead: it leads to a new account
    * @param email - email
    */
   @Operation({
@@ -1211,6 +1254,15 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   })
   async startRecovery(email: string): Promise<void> {
     const normalized = Ident.normalizeEmail(email);
+    const auth = useAuthentication();
+    const stale = await runAsSystem(async () => {
+      const ident = await this.getIdent(normalized);
+      return !!ident?.getUser() && (await auth.isStale(ident));
+    });
+    if (stale) {
+      if (auth.getParameters().registration) await this.sendUnownedLink(normalized);
+      return;
+    }
     await runAsSystem(async () => {
       const ident = await this.getIdent(normalized);
       const { resendDelay } = this.parameters.throttle;
@@ -1221,7 +1273,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
         .ref(ident.getUser().toString())
         .get()
         .catch(() => undefined);
-      if (!user || !(user as any)?.password?.hasPassword() || (await useAuthentication().isStale(ident))) return;
+      if (!user || !(user as any)?.password?.hasPassword()) return;
       await ident.ref().patch({ _throttle: markSent(ident._throttle, undefined, "lastRecoverySentAt") } as any);
       const t = await signEmailToken("recover", {
         email: normalized,
@@ -1281,7 +1333,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
         await auth.revokeSessions(user, "recovery", useContext());
       } else {
         // Receiving the mail is the first proof of the account: nothing added before it is kept
-        await auth.resetAccount(user, [ident], ident.providerUid, "recovery", useContext());
+        await auth.resetAccount(user, ident, "recovery", useContext());
       }
       // and their address: failed logins from elsewhere do not delay the login that follows
       await this.rememberSource(user, source);
@@ -1398,8 +1450,11 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
         const claims = await verifyEmailToken(token, "register");
         const ident = await this.getIdent(claims.email);
         // The page asks for the password of that account, or proposes to recover it
-        const exists = ident?.getUser() ? "&accountExists=true" : "";
-        redirect(`${register}?token=${encodeURIComponent(token)}&email=${encodeURIComponent(claims.email)}${exists}`);
+        const notes: LinkNotes = ident?.getUser() ? await this.notesOf(ident) : {};
+        const exists = Object.keys(notes).map(note => `&${note}=true`);
+        redirect(
+          `${register}?token=${encodeURIComponent(token)}&email=${encodeURIComponent(claims.email)}${exists.join("")}`
+        );
       } catch {
         redirect(`${failure}?reason=${encodeURIComponent((err as any)?.code ?? "TOKEN_INVALID")}`);
       }

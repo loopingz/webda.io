@@ -150,6 +150,7 @@ class CompleteTest extends AuthTest {
     this.auth.getParameters().linking = "never";
     const ctx = await this.ctx();
     ctx.getSession().login(user.getUUID(), "me@x.com:email");
+    ctx.getSession().authAt = Date.now();
     await this.inContext(ctx, () => this.auth.complete(google("9", "other@x.com", false)));
     assert.strictEqual((await Ident.ref(Ident.key("9", "google")).get()).getUser().toString(), user.getUUID());
     assert.ok(this.events.includes("Authentication.Linked"));
@@ -162,6 +163,7 @@ class CompleteTest extends AuthTest {
     const other = await this.emailUser("b@x.com", true);
     const ctxB = await this.ctx();
     ctxB.getSession().login(other.getUUID(), "b@x.com:email");
+    ctxB.getSession().authAt = Date.now();
     await rejectsWith(() => this.inContext(ctxB, () => this.auth.complete(google("7"))), IdentLinkedElsewhere);
   }
 
@@ -240,6 +242,7 @@ class CompleteTest extends AuthTest {
     this.auth.getParameters().linking = "always";
     const ctx = await this.ctx();
     ctx.getSession().login(me.getUUID(), "me2@x.com:email");
+    ctx.getSession().authAt = Date.now();
     await this.inContext(ctx, () => this.auth.complete(google("la", "own@x.com", true)));
     assert.strictEqual((await Ident.ref(Ident.key("la", "google")).get()).getUser().toString(), me.getUUID());
     assert.notStrictEqual(me.getUUID(), owner.getUUID());
@@ -271,6 +274,7 @@ class CompleteTest extends AuthTest {
     const other = await this.emailUser("other-link@x.com", true);
     const ctx = await this.ctx();
     ctx.getSession().login(user.getUUID(), "link@x.com:email");
+    ctx.getSession().authAt = Date.now();
 
     // 1. Link new identity, then link again idempotently (line 448)
     assert.deepStrictEqual(await this.inContext(ctx, () => this.auth.linkIdentity(google("lk1"))), {
@@ -383,6 +387,7 @@ class CompleteTest extends AuthTest {
     const user = await this.emailUser("ln@x.com", true);
     const ctx = await this.ctx();
     ctx.getSession().login(user.getUUID(), "ln@x.com:email");
+    ctx.getSession().authAt = Date.now();
     await this.inContext(ctx, () => this.auth.linkIdentity(google("ln1", "Mixed.Case@X.com")));
     const ident = await Ident.ref(Ident.key("ln1", "google")).get();
     assert.strictEqual(ident.email, "mixed.case@x.com");
@@ -400,6 +405,7 @@ class CompleteTest extends AuthTest {
     const user = await this.emailUser("plain@x.com", true);
     const ctx = await this.ctx();
     ctx.getSession().login(user.getUUID(), "plain@x.com:email");
+    ctx.getSession().authAt = Date.now();
     const repo = Ident.getRepository();
     const origCreate = repo.create.bind(repo);
     const owned = (uid: string) => new Ident({ ...Ident.key(uid, "google"), _user: user.getUUID() } as any);

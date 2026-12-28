@@ -56,6 +56,17 @@ export class IdentConflict extends WebdaError.HttpError {
   }
 }
 
+/** The login of the session is too old for this change (401) */
+export class ReauthenticationRequired extends WebdaError.HttpError {
+  /**
+   * Create a new ReauthenticationRequired instance
+   * @param message - error message
+   */
+  constructor(message: string = "Reauthentication required") {
+    super(message, 401);
+  }
+}
+
 /** The last login method cannot be removed (409) */
 export class LastLoginMethod extends WebdaError.HttpError {
   /**

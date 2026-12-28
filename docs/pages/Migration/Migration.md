@@ -330,13 +330,18 @@ An email address belongs to an account only once proven (a link received by mail
   address an account holds unverified answers `{ status: "verification_sent" }` instead of `ACCOUNT_EXISTS`: show the
   same page as in `before` mode. The mail has the replacement `accountExists: true`, and the registration that comes
   back with the token verifies the existing account when the password is its own, or answers `ACCOUNT_UNVERIFIED`.
-- **The first proof of an account** (`Auth.Email.Verify` of any address, `Auth.Email.Register` with the token,
-  `Auth.Password.Recover`, or a linked provider identity) removes what was added to it before: the other addresses, never
-  proven, second factors and recovery codes, sessions and tokens; the encryption keys are archived. A user who links a
-  provider before verifying their address **verifies it again**: the answer has `accountReset`, and the `verified` redirect
-  `&accountReset=true&unlinked=email`. Show it, and offer to link a provider only after the verification.
-- An address never proven gives no access to an account that has a proven identity, see
-  [Existing unverified accounts](#existing-unverified-accounts).
+- **The first proof of the address of an account that had proven nothing** (`Auth.Password.Recover`,
+  `Auth.Email.Register` with the token, or `Auth.Email.Verify`) removes what was added to it before: other addresses, never
+  proven, second factors and recovery codes, sessions and tokens; the encryption keys are archived. The answer has
+  `accountReset`, and the `verified` redirect `&accountReset=true&unlinked=email`: show it. Linking a provider or proving
+  another address from a session removes nothing.
+- **Linking a provider or adding an address needs a recent login**: `REAUTHENTICATION_REQUIRED` (401, or the `reason` of the
+  failure redirect) when the session logged in more than `reauthMaxAge` seconds ago (parameter of `Authentication`, default
+  300; 0 restores the earlier behaviour) or has no `authAt`. Send the user to the login, then to the link again.
+- An address never proven, on an account that has a proven identity, still logs in with its password but does not recover
+  the account any more, see [Existing unverified accounts](#existing-unverified-accounts).
+- New mail template `EMAIL_ADDRESS_REMOVED` (`{ to, email }`) and replacement `otherAccount` of `EMAIL_REGISTER`, see
+  [Mail templates](../Security/Authentication.md#mail-templates).
 - `Auth.Email.Register` accepts the `token` of a register link in every mode; an invalid one is refused
   (`TOKEN_INVALID`) where `after` and `none` used to ignore it.
 - `Auth.Unlink` accepts `abandon: true`, to move a provider to the account the user keeps, see
@@ -348,25 +353,24 @@ An email address belongs to an account only once proven (a link received by mail
   logged-out one sends a register link for it. `Auth.Email.Verify` then answers `ACCOUNT_UNVERIFIED`.
 - `registration: false` also closes `Auth.Email.Register` (`REGISTRATION_DISABLED`).
 - New events `Authentication.SessionsRevoked` and `Authentication.AccountReset`; `Authentication.Unlinked` is also emitted
-  for the idents removed by the first proof of an account. Delete on `Authentication.AccountReset` the Hawk `ApiKey` and the remembered
+  for the idents removed by the first proof of an address, and for an address that somebody else proved. Delete on `Authentication.AccountReset` the Hawk `ApiKey` and the remembered
   `OAuthGrant` of the user, which are not removed for you.
 
 ### Existing unverified accounts
 
 With `verification` `"after"` or `"none"`, many of your accounts may never have verified their address. The upgrade
-itself removes nothing, but what they can do depends on the rest of the account:
+removes nothing, and they all log in as before, with their password and linked identities. What changes:
 
-- **Only addresses never verified**: password, sessions and data work as before. The first proof, a verification included,
-  removes the other addresses, second factors and sessions, and archives the encryption keys. A login through a new
-  provider identity on the same address no longer reaches the account.
-- **A linked provider or another verified address too**: the address never verified no longer logs in
-  (`ACCOUNT_UNVERIFIED`) nor recovers the password. The user logs in with the other identity and verifies the address
-  (`Auth.Email.StartVerification`), which removes nothing. If somebody else proves the address first, it goes to their
-  account and this one keeps the rest. An identity whose provider vouched for that same address proves it: nothing changes.
+- **Only addresses never verified**: a recovery, or the verification of the address, now removes the second factors and
+  sessions, and archives the encryption keys. A login through a new provider identity on the same address no longer reaches
+  the account.
+- **A linked provider or another verified address too**: the address never verified no longer recovers the password. The
+  user logs in and verifies it (`Auth.Email.StartVerification`), which removes nothing. If somebody else proves the address
+  first, it goes to their account and this one keeps the rest. An identity whose provider vouched for that same address
+  proves it: nothing changes.
 
 List them **before you upgrade**, and ask their users to verify their address on the earlier version, while they are logged
-in (`Auth.Email.StartVerification`): nothing is removed then, and the login with the password goes on. It matters most
-for the users of the second case who no longer have their other identity.
+in (`Auth.Email.StartVerification`): nothing is removed then.
 
 ```typescript
 await runAsSystem(async () => {

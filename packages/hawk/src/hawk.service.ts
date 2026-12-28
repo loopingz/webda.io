@@ -432,11 +432,10 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
       return false;
     }
 
-    // We already check through the CORS part
+    // Already accepted by the CORS part: a second check would see its own nonce as a replay
     if (context.getExtension("HawkReviewed")) {
       return true;
     }
-    context.setExtension("HawkReviewed", true);
     const hawkRequest = await this.getHawkRequest(context);
     // Specific dynamic session checks (useful for CSRF token)
     if (this.parameters.dynamicSessionKey && authorization.startsWith('Hawk id="session"')) {
@@ -478,6 +477,7 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
     } else {
       return false;
     }
+    context.setExtension("HawkReviewed", true);
     return true;
   }
 }

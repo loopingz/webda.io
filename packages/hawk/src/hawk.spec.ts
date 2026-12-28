@@ -550,6 +550,8 @@ class HawkServiceTest extends WebdaApplicationTest {
     );
     this.context.setExtension("HawkReviewed", false);
     assert.strictEqual(await test.checkRequest(this.context), false);
+    // Refused by the CORS check, refused again by the request one
+    assert.strictEqual(await test.checkRequest(this.context), false);
     // Simulate pre-reviewed
     this.context.setExtension("HawkReviewed", true);
     await test.checkRequest(this.context);

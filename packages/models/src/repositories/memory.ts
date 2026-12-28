@@ -1000,10 +1000,12 @@ export class MemoryRepository<
   async removeAttribute<L extends PropertyPaths<InstanceType<T>>, K extends PropertyPaths<InstanceType<T>>>(
     primaryKey: PK<InstanceType<T>, InstanceType<T>[typeof WEBDA_PRIMARY_KEY][number]>,
     attribute: K,
-    _conditionField?: L | null,
-    _condition?: any
+    conditionField?: L | null,
+    condition?: any
   ): Promise<void> {
-    const obj = (await this.get(primaryKey)) as InstanceType<T>;
+    // Read, check and write without yielding so the condition acts as an atomic compare-and-set
+    const obj = this.getSync(primaryKey);
+    this.checkCondition(obj, conditionField, condition);
     delete (obj as any)[attribute as string];
     this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serialize(this.stampUpdate(obj)));
   }

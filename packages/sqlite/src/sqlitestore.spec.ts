@@ -1,4 +1,13 @@
-import { EventRepository, MemoryRepository, UpdateConditionFailError, useModel } from "@webda/core";
+import {
+  EventRepository,
+  MemoryRepository,
+  registerRepository,
+  RelationIntegrity,
+  UpdateConditionFailError,
+  useApplication,
+  useCore,
+  useModel
+} from "@webda/core";
 import {
   checkAggregation,
   checkCount,
@@ -220,6 +229,86 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
     await repo.delete(plain);
     assert.strictEqual(queries.length, 2);
     assert.ok(!queries.some(q => q.includes("$.first")));
+  }
+
+  @test
+  async cascadeNeverReachesTheRecordOfAnotherKey() {
+    class CascadeOwner {
+      uuid!: string;
+      load(data: any) {
+        return Object.assign(this, data);
+      }
+    }
+    class CascadeRecord extends JoinedKeyRecord {}
+    const own: any = { first: "a_b", second: "c" };
+    const other: any = { first: "a", second: "b_c" };
+    const records = new SQLRepository<any>(
+      CascadeRecord as any,
+      ["first", "second"],
+      this.client(),
+      "smoke_idents",
+      undefined,
+      undefined,
+      undefined,
+      new SQLiteDialect()
+    );
+    const owners = new EventRepository<any>(
+      CascadeOwner as any,
+      ["uuid"],
+      new MemoryRepository<any>(CascadeOwner as any, ["uuid"])
+    );
+    registerRepository(CascadeOwner as any, owners as any);
+    registerRepository(CascadeRecord as any, new EventRepository(CascadeRecord as any, ["first", "second"], records));
+    for (const [attribute, type, onDelete] of [
+      ["label", "LINK", "CASCADE"],
+      ["label", "LINK", "SET_NULL"],
+      ["tags", "LINKS_SIMPLE_ARRAY", "SET_NULL"]
+    ]) {
+      const metadata = (name: string, Relations: any, PrimaryKey: string[]) =>
+        ({ Identifier: name, Ancestors: [], Subclasses: [], Relations, PrimaryKey, Events: [], Schemas: {} }) as any;
+      const link = { attribute, model: "WebdaTest/CascadeOwner", type, onDelete };
+      const app: any = useApplication();
+      app.addModel("WebdaTest/CascadeOwner", CascadeOwner, metadata("WebdaTest/CascadeOwner", {}, ["uuid"]));
+      app.addModel(
+        "WebdaTest/CascadeRecord",
+        CascadeRecord,
+        metadata("WebdaTest/CascadeRecord", { links: [link] }, ["first", "second"])
+      );
+      useCore().getService<RelationIntegrity>("RelationIntegrity").hookRepositories();
+      for (const replaced of [false, true]) {
+        const message = `${type} ${onDelete}, ${replaced ? "replaced" : "unchanged"}`;
+        await owners.create({ uuid: "o1" } as any);
+        await records.create({ ...own, label: "o1", tags: ["o1"] });
+        const values = { label: "o1", tags: ["o1"], count: 1 };
+        // The dependent is found, looked up, then its entry goes to another key before the write
+        let looked = 0;
+        const locate = (records as any).locate;
+        (records as any).locate = async (...args: any[]) => {
+          const located = await locate.apply(records, args);
+          if (String(args[0]) !== "a_b_c" && args[0].first === "a_b" && looked++ === 0 && replaced) {
+            await this.client().query("UPDATE smoke_idents SET data = ?1", [JSON.stringify({ ...other, ...values })]);
+          }
+          return located;
+        };
+        try {
+          await owners.delete("o1").catch(err => assert.match(err.message, /not found/i, message));
+        } finally {
+          delete (records as any).locate;
+        }
+        assert.ok(looked > 0, message);
+        assert.strictEqual(await owners.exists("o1"), false, message);
+        const rows = (await this.client().query("SELECT data FROM smoke_idents")).rows.map(r => JSON.parse(r.data));
+        if (replaced) {
+          assert.deepStrictEqual(rows, [{ ...other, ...values }], message);
+        } else if (onDelete === "CASCADE") {
+          assert.deepStrictEqual(rows, [], message);
+        } else {
+          assert.strictEqual(rows.length, 1, message);
+          assert.ok(!rows[0][attribute]?.length, message);
+        }
+        await this.client().query("DELETE FROM smoke_idents");
+      }
+    }
   }
 
   @test

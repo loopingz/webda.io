@@ -219,6 +219,12 @@ class CompositePrimaryKeyTest {
     }
     const stepped = new Stepped(JoinedKeyRecord as any, ["first", "second"], "_", storage);
     await checkFormerKeys(stepped, options);
+    // A patch of the key itself writes the record under its new key
+    const memory = new MemoryRepository(JoinedKeyRecord as any, ["first", "second"], "_", storage);
+    await memory.create(new JoinedKeyRecord({ first: "a_b", second: "c" }) as any);
+    await memory.patch({ first: "a_b", second: "c" } as any, { second: "d" } as any);
+    assert.strictEqual(await memory.exists({ first: "a_b", second: "d" } as any), true);
+    storage.clear();
     // A key with one form, and a record that does not exist
     const plain: any = { first: "a", second: "b" };
     assert.strictEqual(await stepped.exists(plain), false);

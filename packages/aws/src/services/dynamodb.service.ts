@@ -328,21 +328,36 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       .join(".");
   }
 
+  /**
+   * Read an item
+   * @param located - the key of the item
+   * @param consistent - whether to see the last write, at twice the cost
+   * @returns the model instance
+   * @throws ModelNotFoundError when the item does not exist
+   */
+  protected async readItem(located: any, consistent: boolean): Promise<any> {
+    const key = this.getPrimaryKey(located).toString();
+    const item = (
+      await this.client.get({
+        TableName: this.table,
+        Key: { [KEY_ATTRIBUTE]: key },
+        ...(consistent ? { ConsistentRead: true } : {})
+      })
+    ).Item;
+    if (!item) {
+      throw new ModelNotFoundError(String(key));
+    }
+    return this.fromItem(item);
+  }
+
+  /** @override */
+  protected async readEntry(located: any): Promise<any> {
+    return this.readItem(located, true);
+  }
+
   /** @override */
   async get(primaryKey: any): Promise<any> {
-    return this.readAt(primaryKey, async located => {
-      const key = this.getPrimaryKey(located).toString();
-      const item = (
-        await this.client.get({
-          TableName: this.table,
-          Key: { [KEY_ATTRIBUTE]: key }
-        })
-      ).Item;
-      if (!item) {
-        throw new ModelNotFoundError(String(key));
-      }
-      return this.fromItem(item);
-    });
+    return this.readAt(primaryKey, located => this.readItem(located, false));
   }
 
   /** @override */

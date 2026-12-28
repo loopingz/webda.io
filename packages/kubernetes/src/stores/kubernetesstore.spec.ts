@@ -207,6 +207,17 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     assert.throws(() => repo.parseUID("x.y.z"), /Invalid UID/);
     // The separator inside a value is escaped, which is not a Kubernetes name: the write is refused
     await assert.rejects(() => repo.create(new Row({ a: "x.1", b: "y" })), /Invalid key 'x%2E1.y'/);
+    // Nor is a resource named with the fields joined the one of the key: names have no former form
+    await resources.create({
+      apiVersion: `${GROUP}/v1`,
+      kind: "Item",
+      metadata: { name: "x.1.y" },
+      spec: { a: "x.1", b: "y" }
+    } as any);
+    await assert.rejects(() => repo.get({ a: "x.1", b: "y" }), /Invalid key/);
+    const former: any[] = [];
+    for await (const entry of repo.formerUIDs()) former.push(entry);
+    assert.deepStrictEqual(former, []);
   }
 
   @test

@@ -4,7 +4,8 @@ import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
 import { FileStore, FileStoreParameters } from "./filestore.service.js";
-import { runWithInstanceStorage } from "@webda/core";
+import { MemoryRepository, runWithInstanceStorage } from "@webda/core";
+import { checkFormerKeys, JoinedKeyRecord } from "@webda/core/lib/test";
 
 /**
  * Helper to create a FileStore instance with proper parameters,
@@ -248,6 +249,73 @@ class FileBackedMapTest {
       // computeParameters creates the missing folder
       store.computeParameters();
       assert.ok(fs.existsSync(nonExistentDir));
+    });
+  }
+
+  /**
+   * A repository of records with a composite key on the test folder, with its events
+   * @returns the repository
+   */
+  joinedKeyRepository(): any {
+    class JoinedKeyFile extends JoinedKeyRecord {}
+    (JoinedKeyFile as any).Metadata = {
+      Identifier: "Test/JoinedKeyFile",
+      PrimaryKey: ["first", "second"],
+      Subclasses: []
+    };
+    return createFileStore(this.tmpDir).getRepository(JoinedKeyFile as any);
+  }
+
+  @test
+  async formerKeys() {
+    await runWithInstanceStorage({}, async () => {
+      const file = (uid: string) => path.join(this.tmpDir, `${uid}.json`);
+      const { storage } = this.joinedKeyRepository().repository;
+      await checkFormerKeys(new MemoryRepository(JoinedKeyRecord as any, ["first", "second"], undefined, storage), {
+        write: async (uid, record) => fs.writeFileSync(file(uid), JSON.stringify(record)),
+        has: async uid => fs.existsSync(file(uid))
+      });
+      assert.deepStrictEqual(fs.readdirSync(this.tmpDir), []);
+    });
+  }
+
+  @test
+  async writesNeverReachTheFileOfAnotherKey() {
+    await runWithInstanceStorage({}, async () => {
+      const own: any = { first: "a_b", second: "c" };
+      const other: any = { first: "a", second: "b_c" };
+      const stored = { count: 1, label: "l", tags: ["x", "y"] };
+      const file = path.join(this.tmpDir, "a_b_c.json");
+      const writes: Record<string, [string, (repo: any) => Promise<any>]> = {
+        update: ["Update", repo => repo.update({ ...own, count: 5 })],
+        patch: ["Patch", repo => repo.patch(own, { count: 5 }, "count", 1)],
+        increment: ["PartialUpdate", repo => repo.incrementAttributes(own, ["count"])],
+        removeAttribute: ["PartialUpdate", repo => repo.removeAttribute(own, "label")],
+        append: ["PartialUpdate", repo => repo.upsertItemToCollection(own, "tags", "b")],
+        deleteItem: ["PartialUpdate", repo => repo.deleteItemFromCollection(own, "tags", 0)],
+        delete: ["Delete", repo => repo.delete(own)]
+      };
+      for (const [name, [event, write]] of Object.entries(writes)) {
+        const repo = this.joinedKeyRepository();
+        // Another store on the same folder, between the call and its write
+        const elsewhere = this.joinedKeyRepository();
+        await repo.create({ ...own, ...stored });
+        let written: string | undefined;
+        repo.on(event, async () => {
+          await elsewhere.delete(own);
+          await elsewhere.create({ ...other, ...stored });
+          written = fs.readFileSync(file, "utf-8");
+        });
+        const outcome = await write(repo).then(
+          () => "done",
+          err => err.message
+        );
+        assert.ok(written, name);
+        assert.match(outcome, name === "delete" ? /^done$/ : /not found/i, name);
+        assert.strictEqual(fs.readFileSync(file, "utf-8"), written, name);
+        assert.deepStrictEqual(fs.readdirSync(this.tmpDir), ["a_b_c.json"], name);
+        await elsewhere.delete(other);
+      }
     });
   }
 

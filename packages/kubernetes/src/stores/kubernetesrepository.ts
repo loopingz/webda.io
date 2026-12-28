@@ -141,15 +141,6 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
   }
 
   /**
-   * A resource name has one form: the key fields are read back from it, so a former name (joined fields) that holds a
-   * separator was never the one of an object
-   * @returns undefined
-   */
-  protected formerUID(): undefined {
-    return undefined;
-  }
-
-  /**
    * Name of the resource of a key
    * @param key - the primary key as a string
    * @returns the name

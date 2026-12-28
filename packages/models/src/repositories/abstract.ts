@@ -415,7 +415,7 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     let record: any;
     const holds = async (uid: string): Promise<boolean | undefined> => {
       try {
-        const stored = await this.get(this.keyStoredAt(key, uid));
+        const stored = await this.readEntry(this.keyStoredAt(key, uid));
         const own = this.isStoredKey(stored, key);
         if (own) record = stored;
         return own;
@@ -428,6 +428,16 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     const atCanonical = atFormer ? undefined : await holds(key.toString());
     const located = this.chooseStorageKey(key, former, atFormer, atCanonical, create);
     return Object.defineProperty(located, LOCATED, { value: { record }, enumerable: false });
+  }
+
+  /**
+   * Read a storage entry for {@link locate}: a store whose reads may be late overrides it, to see the last write
+   * @param located - a key addressing the entry
+   * @returns the object stored there
+   * @throws ModelNotFoundError when the entry is empty
+   */
+  protected async readEntry(located: any): Promise<any> {
+    return this.get(located);
   }
 
   /**

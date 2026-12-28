@@ -637,7 +637,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
           ? String(row[table.primaryKey[0]])
           : encodePrimaryKey(
               table.primaryKey.map(c => row[c]),
-              table.primaryKeySeparator ?? "_"
+              table.primaryKeySeparator!
             );
       // A map linking twice to the same owner (two keys) is one mapped row
       if (seen.has(`${ownerKey}\u0000\u0000${key}`)) {

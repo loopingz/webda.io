@@ -2,7 +2,16 @@ import { _, Ajv, type Code, type CodeOptions, type KeywordCxt, type Name, type V
 import addFormats from "ajv-formats";
 import equalModule from "ajv/dist/runtime/equal.js";
 import { isLinearPattern } from "./patterncost.js";
-import { countName, countWork, workOf } from "./validationbudget.js";
+import {
+  askClock,
+  type CompiledFunction,
+  type CompiledSchema,
+  countName,
+  countWork,
+  FREE_VALIDATION_WORK,
+  LISTED_VALIDATION_WORK,
+  workOf
+} from "./validationbudget.js";
 
 /**
  * The comparison Ajv uses: the default export of a CommonJS module
@@ -27,6 +36,12 @@ const LINEAR_FORMATS = new Set([
 ]);
 
 /**
+ * What a validation without clock, or that lists all the errors, really does at most: its work times the size of the
+ * schema. Each step can be an error
+ */
+const MAX_STEPS = 1e6;
+
+/**
  * Levels of a value that are written to find the duplicates
  */
 const MAX_CANONICAL_DEPTH = 100;
@@ -41,7 +56,11 @@ function canonical(value: unknown, depth: number = 0): string {
   countWork(0.1);
   if (typeof value === "string") return JSON.stringify(value);
   if (typeof value !== "object" || value === null) return String(value === 0 ? 0 : value);
-  if (depth === MAX_CANONICAL_DEPTH) return "...";
+  if (depth === MAX_CANONICAL_DEPTH) {
+    // The deep items are compared with each other, whatever their size
+    askClock();
+    return "...";
+  }
   if (Array.isArray(value)) return `[${value.map(item => canonical(item, depth + 1)).join()}]`;
   if (value instanceof Date) return `Date ${value.getTime()}`;
   if (![Object.prototype, null].includes(Object.getPrototypeOf(value))) return "{}";
@@ -179,10 +198,11 @@ const uncounted = new WeakSet<Ajv>();
  *
  * It counts its work, and `uniqueItems` follows the size of the array. The errors, and their order, are the ones of Ajv.
  * @param code - options of the generated code
+ * @param allErrors - whether it lists all the errors, or stops at the first one
  * @returns the instance
  */
-export function createAjv(code?: CodeOptions): Ajv {
-  const ajv = new Ajv({ allErrors: true, strict: false, allowUnionTypes: true, code });
+export function createAjv(code?: CodeOptions, allErrors: boolean = true): Ajv {
+  const ajv = new Ajv({ allErrors, strict: false, allowUnionTypes: true, code });
   // When content is generated
   ajv.addKeyword("$generated");
   addFormats.default(ajv);
@@ -196,7 +216,9 @@ export function createAjv(code?: CodeOptions): Ajv {
     cxt.fail(_`${found} !== undefined`);
   });
   countKeywords(ajv);
-  if (workOf(ajv.compile(SAMPLE.schema), SAMPLE.input).toFixed(1) !== SAMPLE.work.toFixed(1)) uncounted.add(ajv);
+  // The other one generates its code in the same way, and always has a clock
+  if (allErrors && workOf(ajv.compile(SAMPLE.schema), SAMPLE.input).toFixed(1) !== SAMPLE.work.toFixed(1))
+    uncounted.add(ajv);
   return ajv;
 }
 
@@ -241,15 +263,16 @@ function canBeSlow(ajv: Ajv, keyword: string, value: unknown): boolean {
 /**
  * The keywords whose value is a schema for each name, and not a schema
  */
-const NAMED_SCHEMAS = ["properties", "definitions", "$defs"];
+const NAMED_SCHEMAS = ["properties", "patternProperties", "dependencies", "definitions", "$defs"];
 
 /**
  * Count the values a schema is made of, the ones of its definitions once for each reference: Ajv can write them there
  * @param ajv - the instance that compiled it
  * @param schema - the schema
- * @returns their number; Infinity when a part of the schema can be slow
+ * @returns their number, Infinity when it is not known, and whether a part of the schema can be slow
  */
-function measureSchema(ajv: Ajv, schema: any): number {
+function measureSchema(ajv: Ajv, schema: any): { size: number; slow: boolean } {
+  let slow = false;
   const sizes = new Map<unknown, number>();
   const references: string[] = [];
   /**
@@ -262,7 +285,7 @@ function measureSchema(ajv: Ajv, schema: any): number {
     if (typeof part !== "object" || part === null) return 1;
     let size = 1;
     for (const [keyword, value] of Object.entries(part)) {
-      if (!named && canBeSlow(ajv, keyword, value)) return Infinity;
+      slow ||= !named && canBeSlow(ajv, keyword, value);
       if (typeof value === "string") {
         if (keyword === "$ref") references.push(value);
         // The references below are relative to it
@@ -280,15 +303,51 @@ function measureSchema(ajv: Ajv, schema: any): number {
     // Anywhere else, it was not measured
     total += (target && sizes.get(schema[target[1]]?.[target[2]])) || Infinity;
   }
-  return total;
+  return { size: total, slow };
 }
 
 /**
- * The most that a compiled schema does for each unit of work it counts
+ * Find the functions a compiled schema is made of: its own, and the ones of the definitions that are not written in it
+ * @param validate - the compiled schema
+ * @returns the functions, and the schema
+ */
+export function withFunctions(validate: ValidateFunction): CompiledFunction {
+  const functions = new Set<ValidateFunction | undefined>([validate]);
+  const roots = new Set([validate.schemaEnv.root]);
+  for (const root of roots) {
+    for (const reference of [root, ...Object.values(root.refs)]) {
+      // The schema of a definition that is written in the others has no function
+      if (!(reference instanceof root.constructor)) continue;
+      const { validate: compiled, root: other } = reference as typeof root;
+      functions.add(compiled);
+      roots.add(other);
+    }
+  }
+  return { validate, functions: [...functions].filter(Boolean) };
+}
+
+/**
+ * Prepare a compiled schema for the inputs
  * @param ajv - the instance that compiled it
  * @param validate - the compiled schema
- * @returns the size of the schema, Infinity when it can be slow
+ * @param compileFirstError - compiles the same schema with an instance that stops at the first error. It is only called
+ * for a large input
+ * @returns the schema
  */
-export function getSchemaSize(ajv: Ajv, validate: ValidateFunction): number {
-  return uncounted.has(ajv) ? Infinity : measureSchema(ajv, validate.schema);
+export function prepareSchema(
+  ajv: Ajv,
+  validate: ValidateFunction,
+  compileFirstError: () => ValidateFunction
+): CompiledSchema {
+  let first: CompiledFunction | undefined;
+  const { size, slow } = measureSchema(ajv, validate.schema);
+  const free = !slow && size * FREE_VALIDATION_WORK <= MAX_STEPS;
+  const listed = size === Infinity ? FREE_VALIDATION_WORK : Math.min(LISTED_VALIDATION_WORK, MAX_STEPS / size);
+  return {
+    ...withFunctions(validate),
+    free: free && countsWork(ajv),
+    // What is not counted cannot be limited
+    listed: countsWork(ajv) ? listed : 0,
+    getFirstError: () => (first ??= withFunctions(compileFirstError()))
+  };
 }

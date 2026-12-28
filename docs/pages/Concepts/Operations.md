@@ -351,7 +351,9 @@ input has its own time.
   more than 10,000,000 of them is a `400` (`The input takes too much work to validate`). A recursive type with a union reaches
   one of the two limits with about 20 levels, when several branches of the union each hold the type again: give them a property that
   tells them apart, and put the recursion in one branch.
-- An input with tens of thousands of errors can be stopped by the clock before they are all listed.
+- A small input gets all its errors. A large one, above 100,000 of what is counted, or 1,000,000 divided by the size of the
+  schema when that is less, only gets the first: the list of its errors could fill the memory. For a
+  schema of 100 values, that is a list of thousands of objects, or a text of 80,000 characters. Correct it, and the next one comes.
 
 Change the time, and the 10,000,000 in proportion, with one parameter:
 

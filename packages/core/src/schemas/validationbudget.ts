@@ -21,9 +21,10 @@ export const MAX_VALIDATION_WORK = 1e7;
 export const FREE_VALIDATION_WORK = 2000;
 
 /**
- * The same, times the size of the schema: the most that is really done
+ * Work of the validations that list all the errors: an input that needs more only has the first one, as millions of
+ * errors would fill the memory
  */
-const MAX_FREE_STEPS = 1e7;
+export const LISTED_VALIDATION_WORK = 1e5;
 
 /**
  * Characters of the names of the inputs that have no clock: they are in the path of each error below
@@ -64,6 +65,11 @@ export class ValidationTimeout extends InputTimeout {}
 const NEEDS_CLOCK = new Error("The validation needs a clock");
 
 /**
+ * Thrown by a validation that lists all the errors of a large input: it starts again, and stops at the first one
+ */
+const TOO_LARGE_TO_LIST = new Error("The validation cannot list all the errors");
+
+/**
  * Thrown when the validation takes more work than it can
  */
 const TOO_MUCH_WORK = new Error("The validation takes too much work");
@@ -92,11 +98,59 @@ export function countWork(work: number): void {
 }
 
 /**
+ * End the current validation when it has no clock: what comes next can be long, whatever is counted
+ */
+export function askClock(): void {
+  if (meter.over === NEEDS_CLOCK) throw NEEDS_CLOCK;
+}
+
+/**
  * Count the work of the current validation on a name of an object
  * @param name - the name
  */
 export function countName(name: string): void {
-  countWork(name.length > MAX_FREE_NAME ? Math.max(name.length / 8, meter.over === NEEDS_CLOCK ? Infinity : 0) : 1);
+  if (name.length > MAX_FREE_NAME) askClock();
+  countWork(name.length > MAX_FREE_NAME ? name.length / 8 : 1);
+}
+
+/**
+ * A compiled schema, and the functions that keep errors
+ */
+export interface CompiledFunction {
+  /**
+   * Validates a value
+   */
+  validate: ValidateFunction;
+  /**
+   * The functions it is made of: each keeps its last errors
+   */
+  functions: ValidateFunction[];
+}
+
+/**
+ * A schema ready to validate the inputs
+ */
+export interface CompiledSchema extends CompiledFunction {
+  /**
+   * Whether a small input is validated without clock
+   */
+  free: boolean;
+  /**
+   * The work of the inputs whose errors are all listed
+   */
+  listed: number;
+  /**
+   * Gives the same schema, compiled to stop at the first error
+   */
+  getFirstError: () => CompiledFunction;
+}
+
+/**
+ * Forget the last errors of a schema: they, and the input, would stay in memory until its next validation
+ * @param compiled - the compiled schema
+ */
+function forgetErrors(compiled: CompiledFunction): void {
+  for (const validate of compiled.functions) validate.errors = null;
 }
 
 /**
@@ -124,11 +178,7 @@ export function workOf(validate: ValidateFunction, value: unknown): number {
  */
 function run(validate: ValidateFunction, value: unknown): Partial<ErrorObject>[] | undefined {
   try {
-    if (validate(value)) return undefined;
-    const { errors } = validate;
-    // The input would stay in memory
-    validate.errors = null;
-    return errors;
+    return validate(value) ? undefined : validate.errors;
   } catch (err) {
     // Each level of the value takes a part of the stack, and so does each place a pattern can go back to in a long text
     if (err instanceof RangeError) throw new ValidationTooComplex("The input is too deep or too long to validate");
@@ -179,34 +229,72 @@ export class ValidationBudget {
   }
 
   /**
-   * Run a compiled schema with a clock
-   * @param validate - the compiled schema
+   * Validate a value with a clock
+   * @param schema - the compiled schema
    * @param value - the value to validate
-   * @returns the errors, undefined when the value is valid
+   * @returns the errors, only the first one for a large value; undefined when the value is valid
    * @throws ValidationTooComplex when it takes too much work, always for the same request
    * @throws ValidationTimeout when the clock expires first
    */
-  validate(validate: ValidateFunction, value: unknown): Partial<ErrorObject>[] | undefined {
-    const timeout = Math.ceil(this.time);
-    if (timeout <= 0) throw this.outOfTime();
+  validate(schema: CompiledSchema, value: unknown): Partial<ErrorObject>[] | undefined {
     const shared = this.spent;
-    const start = performance.now();
-    meter.left = this.work;
     try {
-      return runWithin(
-        timeout,
-        () => run(validate, value),
-        () => this.outOfTime()
-      );
+      if (schema.listed >= this.work) return this.run(schema, value, this.work, TOO_MUCH_WORK);
+      if (schema.listed > 0) {
+        const { work } = this;
+        try {
+          return this.run(schema, value, schema.listed, TOO_LARGE_TO_LIST);
+        } catch (err) {
+          if (err !== TOO_LARGE_TO_LIST) throw err;
+          this.work = work;
+        }
+        forgetErrors(schema);
+      }
+      // Compiled the first time: the client does not pay for it
+      const first = schema.getFirstError();
+      try {
+        return this.run(first, value, this.work, TOO_MUCH_WORK);
+      } finally {
+        forgetErrors(first);
+      }
     } catch (err) {
       if (err !== TOO_MUCH_WORK) throw err;
       throw shared
         ? new ValidationTooComplex("The inputs of the request take too much work to validate together", true)
         : new ValidationTooComplex("The input takes too much work to validate");
+    }
+  }
+
+  /**
+   * Run a compiled schema with a clock
+   * @param compiled - the compiled schema
+   * @param value - the value to validate
+   * @param limit - the work it can do
+   * @param over - what is thrown past it
+   * @returns the errors, undefined when the value is valid
+   */
+  private run(
+    compiled: CompiledFunction,
+    value: unknown,
+    limit: number,
+    over: Error
+  ): Partial<ErrorObject>[] | undefined {
+    const timeout = Math.ceil(this.time);
+    if (timeout <= 0) throw this.outOfTime();
+    const start = performance.now();
+    meter.left = limit;
+    meter.over = over;
+    try {
+      return runWithin(
+        timeout,
+        () => run(compiled.validate, value),
+        () => this.outOfTime()
+      );
     } finally {
       this.time -= performance.now() - start;
-      this.work = Math.max(0, meter.left);
+      this.work -= limit - Math.max(0, meter.left);
       meter.left = Infinity;
+      meter.over = TOO_MUCH_WORK;
     }
   }
 
@@ -226,31 +314,34 @@ export class ValidationBudget {
  *
  * It has the clock of the request. Only a small input ends without, when nothing in the schema can be slow: it starts
  * again with the clock past a small work, as a validation changes nothing.
- * @param validate - the compiled schema
- * @param size - the most it does for each unit of work it counts, Infinity when it can be slow
+ * @param schema - the compiled schema
  * @param value - the value to validate
  * @param getBudget - gives the budget of the request
- * @returns the errors, undefined when the value is valid
+ * @returns the errors, only the first one for a large value; undefined when the value is valid
  * @throws ValidationTooComplex when it takes too much work
  * @throws ValidationTimeout when the clock expires first
  */
 export function validateWithin(
-  validate: ValidateFunction,
-  size: number,
+  schema: CompiledSchema,
   value: unknown,
   getBudget: () => ValidationBudget
 ): Partial<ErrorObject>[] | undefined {
-  if (size * FREE_VALIDATION_WORK <= MAX_FREE_STEPS) {
-    meter.left = FREE_VALIDATION_WORK;
-    meter.over = NEEDS_CLOCK;
-    try {
-      return run(validate, value);
-    } catch (err) {
-      if (err !== NEEDS_CLOCK) throw err;
-    } finally {
-      meter.left = Infinity;
-      meter.over = TOO_MUCH_WORK;
+  // The clock ends what it stops without its `finally` blocks: the errors are forgotten here
+  try {
+    if (schema.free) {
+      meter.left = FREE_VALIDATION_WORK;
+      meter.over = NEEDS_CLOCK;
+      try {
+        return run(schema.validate, value);
+      } catch (err) {
+        if (err !== NEEDS_CLOCK) throw err;
+      } finally {
+        meter.left = Infinity;
+        meter.over = TOO_MUCH_WORK;
+      }
     }
+    return getBudget().validate(schema, value);
+  } finally {
+    forgetErrors(schema);
   }
-  return getBudget().validate(validate, value);
 }

@@ -261,7 +261,7 @@ class OperationInputCostTest extends WebdaApplicationTest {
   async longNamesAreCutInErrors() {
     this.calls = 0;
     const names = Array(150).fill(1);
-    for (const length of [2_000_000, 6_000_000]) {
+    for (const length of [20_000, 60_000]) {
       const err = await this.refusedBody(JSON.stringify({ map: { [`start${"k".repeat(length)}`]: { names } } }));
       assert.strictEqual(err.details.errors.length, 100);
       const [first] = err.details.errors;
@@ -269,16 +269,20 @@ class OperationInputCostTest extends WebdaApplicationTest {
       assert.ok(err.message.startsWith(`Map.Send InvalidInput: ${first.instancePath} must be string; /map/startk`));
       assert.ok(err.message.endsWith("/names/99 must be string; and 50 more"), err.message.slice(-60));
     }
+    // The first error only, for a large input
+    const large = await this.refusedBody(JSON.stringify({ map: { ["k".repeat(6_000_000)]: { names } } }));
+    assert.strictEqual(large.details.errors.length, 1);
+    assert.match(large.message, /k+\.\.\.\(\d+ characters omitted\)\.\.\.k+\/names\/0 must be string$/);
     // Escaped in JSON, a name can be six times longer than in memory: fewer errors are answered
     const escaped = await this.refusedBody(JSON.stringify({ map: { ["\u0001".repeat(100_000)]: { names } } }));
     const { length } = escaped.details.errors;
     assert.ok(length > 10 && length < 100, `${length} errors`);
     assert.ok(escaped.message.endsWith(`; and ${150 - length} more`), escaped.message.slice(-60));
     // The names AJV gives in the parameters of an error
-    const long = "n".repeat(1_000_000);
+    const long = "n".repeat(50_000);
     const closed = await this.refusedBody(JSON.stringify({ closed: { [long]: 1 }, named: { [long]: 1 } }));
     const reported = closed.details.errors.map((e: any) => [e.keyword, e.params, e.propertyName]);
-    const cut = `${"n".repeat(768)}...(998976 characters omitted)...${"n".repeat(256)}`;
+    const cut = `${"n".repeat(768)}...(48976 characters omitted)...${"n".repeat(256)}`;
     assert.deepStrictEqual(reported, [
       ["maxLength", { limit: 3 }, cut],
       ["propertyNames", { propertyName: cut }, undefined],

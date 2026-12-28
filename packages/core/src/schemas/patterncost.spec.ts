@@ -66,7 +66,7 @@ class PatternCostTest {
   /** A pattern that is said to be linear never takes more steps than its limit for each character */
   @test
   provenByCounting() {
-    const atoms = ["a", "b", "[ab]", "."];
+    const atoms = ["a", "b", "[ab]", ".", "\\w", "[^b\\s]"];
     const quantifiers = ["", "?", "*", "+", "{2}", "{1,3}", "{2,}"];
     const texts = ["a".repeat(60), "ab".repeat(30), "b".repeat(60)].map(text => `${text}\n`);
     let seed = 1;
@@ -102,7 +102,7 @@ class PatternCostTest {
             "{1,3}": [1, 3],
             "{2,}": [2, Infinity]
           }[quantifier]!;
-          const matches = atom === "." ? text[at] !== "\n" : atom.includes(text[at]);
+          const matches = new RegExp(`^${atom}$`).test(text[at]);
           if (count < max && at < text.length && matches && match(term, count + 1, at + 1)) return true;
           return count >= min && match(term + 1, 0, at);
         };

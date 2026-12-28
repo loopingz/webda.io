@@ -541,7 +541,7 @@ export class Core implements ICore {
     if (!counted) {
       this.log(
         "WARN",
-        "The installed version of ajv is not known: each validation of an input has a clock, and is a bit slower"
+        "The installed version of ajv is not known: each validation of an input has a clock, is a bit slower, and only gives the first error"
       );
     }
     const application = useApplication();

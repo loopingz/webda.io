@@ -393,9 +393,10 @@ A change edited or deleted while the server refuses it does not stay in error an
 
 The validations of the inputs of a request hold the process for `parameters.maxValidationTime` at most, 1 second by default:
 past it the answer is a `503` with the code `BUSY`, and past a limit of work a `400`. An ordinary input is far from them, and
-its errors are the same. Read the warning of the start: it names the patterns to check. An application that receives very
-large inputs, or that has a recursive type with a union, can raise the parameter. See
-[Time of the validation](../Concepts/Operations.md#time-of-the-validation).
+its errors are the same. A large invalid input, a list of thousands of objects for example, only gets its first error.
+Read the warning of the start: it names the patterns to check. An application that receives very large inputs, or that
+has a recursive type with a union, can raise the parameter. See [Time of the
+validation](../Concepts/Operations.md#time-of-the-validation).
 
 Over gRPC, a Markdown text the server had no time to parse is `UNAVAILABLE` with its message, it was `INTERNAL`; over MCP the
 error is `BUSY`, with its message.

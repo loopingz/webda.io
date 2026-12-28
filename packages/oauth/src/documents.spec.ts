@@ -255,6 +255,27 @@ class DocumentClientsTest extends OAuthTest {
   }
 
   @test
+  async aRefreshRefusedByTheLimitsKeepsItsToken() {
+    const { refresh_token } = await this.tokens("/app");
+    const { clients } = useService<any>("OAuthServer");
+    // Nothing known of the client, as after a restart, and the address has used its share
+    clients.cache.clear();
+    clients.lastKnown.clear();
+    const anonymous = await this.browser();
+    while ((await this.start(anonymous, `/x${this.hits.length}`)).status !== 429);
+    this.hits = [];
+    const refresh = () => this.tokenRequest({ grant_type: "refresh_token", refresh_token, client_id: `${HOST}/app` });
+    const limited = await refresh();
+    assert.strictEqual(limited.status, 429, JSON.stringify(limited.body));
+    assert.strictEqual(limited.body.error, "slow_down");
+    assert.deepStrictEqual(this.hits, []);
+    // The token was not used: it works from an address that has its share
+    this.clientIp = "192.0.2.8";
+    const served = await refresh();
+    assert.strictEqual(served.status, 200, JSON.stringify(served.body));
+  }
+
+  @test
   async aDeletedUserHasNoAccessLeft() {
     const users = new Set(["u1"]);
     registerUserResolver({ resolve: async (id: string) => (users.has(id) ? { id } : undefined) } as any);

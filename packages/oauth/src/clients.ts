@@ -6,7 +6,7 @@ import { OAuthError } from "./errors.js";
 import { CLIENT_REDIRECT_SCHEMES, type OAuthClient, type OAuthServerParameters } from "./parameters.js";
 import { OAuthRegisteredClient } from "./models.model.js";
 import { PENDING_TTL } from "./pending.js";
-import { NoPlace, Places } from "./places.js";
+import { Places } from "./places.js";
 
 /** Prefix of the client ids of dynamically registered clients */
 export const REGISTERED_PREFIX = "dcr_";
@@ -431,8 +431,7 @@ export class ClientRegistry {
       const place = places.take(keys, longest, known ? new URL(clientId).host : undefined);
       if (!known) recordAttempt(this.requests, keys, now);
       return await place;
-    } catch (err) {
-      if (!(err instanceof NoPlace)) throw err;
+    } catch {
       throw new OAuthError("temporarily_unavailable", "Too many client metadata documents are being read", 503);
     }
   }

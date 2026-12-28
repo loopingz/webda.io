@@ -847,7 +847,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       await ident.tokens.set(tokens);
     } catch (err) {
       // The message of another error may contain a part of the tokens
-      const reason = err instanceof WebdaError.ServiceUnavailable ? err.message : err?.name;
+      const reason = err instanceof WebdaError.ServiceUnavailable ? err.message : (err as Error)?.name;
       this.log("WARN", `Provider tokens not stored, the next login will store them: ${reason}`);
       return {};
     }

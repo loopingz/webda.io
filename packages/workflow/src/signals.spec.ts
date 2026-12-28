@@ -3,7 +3,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { vi } from "vitest";
 import type { Stmt } from "./graph.js";
-import { callOperation, Session, SimpleOperationContext } from "@webda/core";
+import { callOperation, collect, runAsSystem, Session, SimpleOperationContext } from "@webda/core";
 import { WorkflowInstance } from "./models/workflowinstance.model.js";
 import { NO_TIMEOUT } from "./workflow.service.js";
 import { WorkflowSignal } from "./models/workflowsignal.model.js";
@@ -31,7 +31,7 @@ class SignalsTest extends WorkflowTestBase {
    * @returns the buffered signals
    */
   async buffered(): Promise<WorkflowSignal[]> {
-    return (await WorkflowSignal.query("")).results as WorkflowSignal[];
+    return collect(WorkflowSignal.iterate(""));
   }
 
   @test
@@ -213,9 +213,17 @@ class SignalsTest extends WorkflowTestBase {
     this.service.getParameters().signalTtl = "1h";
     await this.signal("alice", "approval", "o1", { n: 1 });
     await this.signal("bob", "approval", "o1", { n: 2 });
+    await this.signal("alice", "approval", "o1", { n: 3 });
     // The new signal is refused, the buffered ones are kept
-    await assert.rejects(() => this.signal("alice", "approval", "o1", { n: 3 }), /Too many|TooManyRequests/i);
-    assert.strictEqual((await this.buffered()).length, 2);
+    await assert.rejects(() => this.signal("alice", "approval", "o1", { n: 4 }), /Too many|TooManyRequests/i);
+    assert.strictEqual((await this.buffered()).length, 3);
+    // One sender does not use the budget of the others, nor of the system
+    await this.signal("bob", "approval", "o1", { n: 5 });
+    const system = () => runAsSystem(() => this.service.signal("approval", "o1", { n: 6 }));
+    await system();
+    await system();
+    await assert.rejects(system, /Too many|TooManyRequests/i);
+    assert.strictEqual((await this.buffered()).length, 6);
     // Another key has its own budget
     await this.signal("alice", "approval", "o2", { n: 1 });
     // Expired signals do not count, and the sweep purges them
@@ -366,5 +374,80 @@ class SignalsTest extends WorkflowTestBase {
     assert.strictEqual(wait.status, "WAITING_EVENT");
     assert.strictEqual(wait.event, "undefined");
     assert.strictEqual(wait.runAt, NO_TIMEOUT);
+  }
+
+  /**
+   * Buffer a signal on ("approval", "o1") without the limits of the service
+   * @param senderId - the sender, the system when omitted
+   * @param n - the payload, and when it was sent
+   * @returns the signal
+   */
+  buffer(senderId: string | undefined, n: number): Promise<WorkflowSignal> {
+    return runAsSystem(() =>
+      WorkflowSignal.create({
+        event: "approval",
+        key: "o1",
+        payload: { n },
+        senderId,
+        system: senderId ? undefined : true,
+        createdAt: n,
+        expiresAt: Date.now() + 3600_000
+      } as any)
+    ) as Promise<WorkflowSignal>;
+  }
+
+  @test
+  async signalsOfOtherSendersAreNotRead() {
+    for (let n = 0; n < 10_000; n++) await this.buffer(`other-${n % 100}`, n);
+    for (const [sender, n] of [
+      ["alice", 20_003],
+      ["bob", 20_002],
+      [undefined, 20_001]
+    ] as [string, number][]) {
+      await this.buffer(sender, n);
+    }
+    let rows = 0;
+    const iterate = WorkflowSignal.iterate.bind(WorkflowSignal);
+    const reads = vi.spyOn(WorkflowSignal, "iterate").mockImplementation(async function* counted(q: string, params: any[]) {
+      for await (const signal of iterate(q, params)) {
+        rows++;
+        yield signal;
+      }
+    } as any);
+    // The system, bob in the `allow` of the wait and the launcher, the oldest first
+    const wait = { allow: { lit: ["bob", "alice"] } };
+    for (const output of [20_002, 20_003, 20_004]) {
+      reads.mockClear();
+      rows = 0;
+      const uuid = await this.launch(this.flow(approvalFlow(wait), ["order"]), { order: "o1" }, "alice");
+      await this.drain();
+      assert.strictEqual((await this.instance(uuid)).output, output);
+      assert.strictEqual(reads.mock.calls.length, 3);
+      assert.ok(rows <= 3, `${rows} rows read`);
+    }
+    vi.restoreAllMocks();
+    assert.strictEqual((await this.buffered()).length, 10_000);
+  }
+
+  @test
+  async signalConsumedByAnotherWorkflowBetweenTwoReads() {
+    const taken = await this.buffer("alice", 1);
+    await this.buffer("alice", 2);
+    const iterate = WorkflowSignal.iterate.bind(WorkflowSignal);
+    let reads = 0;
+    vi.spyOn(WorkflowSignal, "iterate").mockImplementation(async function* interrupted(q: string, params: any[]) {
+      const first = params?.includes("alice") && !reads++;
+      for await (const signal of iterate(q, params)) {
+        // The first read stops before the second signal, and another workflow takes the first one
+        if (!first || signal.uuid === taken.uuid) yield signal;
+      }
+      if (first) await runAsSystem(() => WorkflowSignal.ref(taken.uuid).delete());
+    } as any);
+    const uuid = await this.launch(this.flow(approvalFlow(), ["order"]), { order: "o1" }, "alice");
+    await this.drain();
+    vi.restoreAllMocks();
+    assert.strictEqual(reads, 2);
+    assert.strictEqual((await this.instance(uuid)).output, 3);
+    assert.strictEqual((await this.buffered()).length, 0);
   }
 }

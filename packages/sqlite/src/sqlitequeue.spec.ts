@@ -209,4 +209,19 @@ class SQLiteQueueTest extends WebdaApplicationTest {
     assert.ok(Date.now() - started >= 150, "the send on another table does not end the wait");
     assert.strictEqual(await other.size(), 1);
   }
+
+  @test
+  async aMessageOnlyFillsTheData() {
+    class Order {
+      id!: string;
+      isValid() {
+        return true;
+      }
+    }
+    const q = await this.makeQueue("q");
+    await q.sendMessage(JSON.parse('{"id":"o1","__proto__":{"admin":true},"isValid":"no"}'));
+    const [{ Message: order }] = await q.receiveMessage<any>(Order);
+    assert.ok(order instanceof Order);
+    assert.deepStrictEqual([order.id, (order as any).admin, order.isValid()], ["o1", undefined, true]);
+  }
 }

@@ -3,6 +3,7 @@ import {
   callOperation,
   loadModelForAction,
   runWithContext,
+  collect,
   registerOperation,
   registerSchema,
   Service,
@@ -209,7 +210,7 @@ export class WorkflowTestBase extends WebdaApplicationTest {
     await super.beforeEach();
     this.service = useDynamicService<WorkflowService>("WorkflowService");
     for (const [, model] of WORKFLOW_MODELS) {
-      for (const item of (await model.query("")).results) {
+      for (const item of await collect(model.iterate(""))) {
         await model.ref(item.uuid).delete();
       }
     }

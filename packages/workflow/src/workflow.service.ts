@@ -245,7 +245,7 @@ export class WorkflowServiceParameters extends ServiceParameters {
    */
   maxSignalPayload: number;
   /**
-   * Maximum number of unexpired buffered signals per `(event, key)`: a new one past it is refused
+   * Maximum number of unexpired buffered signals per `(event, key)` and sender: a new one past it is refused
    * @default 100
    */
   maxBufferedSignals: number;
@@ -1890,8 +1890,8 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       async () =>
         (
           await WorkflowSignal.query(
-            `event = ? AND key = ? AND expiresAt > ? LIMIT ${this.parameters.maxBufferedSignals}`,
-            [event, key, now]
+            `event = ? AND key = ? AND expiresAt > ? AND ${system ? "system = TRUE" : "senderId = ?"} LIMIT ${this.parameters.maxBufferedSignals}`,
+            [event, key, now, ...(system ? [] : [context.getCurrentUserId()])]
           )
         ).results.length
     );
@@ -1935,16 +1935,41 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
    * @returns true when a signal was consumed
    */
   protected async consumeBuffered(instance: WorkflowInstance, task: WorkflowTask): Promise<boolean> {
-    const signals = (
-      await collect(
-        WorkflowSignal.iterate(`event = ? AND key = ? AND expiresAt > ?`, [task.event, task.eventKey, Date.now()])
-      )
-    ).sort((a, b) => a.createdAt - b.createdAt);
-    for (const signal of signals) {
-      // Advanced by the caller (advance)
-      if (await this.consumeSignal(signal, instance, task, false)) return true;
+    // Only the senders `canSignal` accepts: the signals of the others are not read
+    const senders = [...new Set([instance.launcher?.userId, ...(task.allow ?? [])])].filter(id => id);
+    // Every page: the oldest signal can be in the last one
+    const read = async (filter: string, ...values: unknown[]): Promise<WorkflowSignal[]> =>
+      collect(
+        WorkflowSignal.iterate(`event = ? AND key = ? AND expiresAt > ? AND ${filter}`, [
+          task.event,
+          task.eventKey,
+          Date.now(),
+          ...values
+        ])
+      );
+    const tried = new Set<string>();
+    for (;;) {
+      const pages = await Promise.all([read("system = TRUE"), ...senders.map(id => read("senderId = ?", id))]);
+      const signals = pages.flat().filter(({ uuid }) => !tried.has(uuid));
+      if (!signals.length) return false;
+      for (const signal of signals.sort((a, b) => a.createdAt - b.createdAt)) {
+        // Advanced by the caller (advance)
+        if (await this.consumeSignal(signal, instance, task, false)) return true;
+        // Consumed by another instance: ask again once these are tried
+        tried.add(signal.uuid);
+      }
     }
-    return false;
+  }
+
+  /**
+   * The sender of a buffered signal
+   * @param signal - the buffered signal
+   * @returns its context
+   */
+  protected senderContext(signal: WorkflowSignal): OperationContext {
+    return signal.system
+      ? useSystem()
+      : this.launcherContext({ userId: signal.senderId, identId: signal.senderIdent }, null);
   }
 
   /**
@@ -1962,10 +1987,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     advance: boolean
   ): Promise<boolean> {
     if (signal.expiresAt <= Date.now()) return false;
-    const sender = signal.system
-      ? useSystem()
-      : this.launcherContext({ userId: signal.senderId, identId: signal.senderIdent }, null);
-    if (!(await this.canSignal(sender, instance, task))) return false;
+    if (!(await this.canSignal(this.senderContext(signal), instance, task))) return false;
     try {
       // Consumed once: a concurrent consumer fails the condition
       await WorkflowSignal.ref(signal.uuid).delete("expiresAt" as any, signal.expiresAt as any);

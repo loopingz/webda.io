@@ -2,6 +2,7 @@ import {
   type AbstractService,
   Counter,
   Route,
+  SecretString,
   Service,
   ServiceParameters,
   useCore,
@@ -155,9 +156,9 @@ export class CloudEventsReceiverParameters extends ServiceParameters {
    * Shared secret the sender presents in `Authorization: Bearer <token>`
    *
    * For a sender that is a service: a producer, a broker, a webhook. Keep it out of the
-   * configuration file with a configuration secret.
+   * configuration file with a configuration secret, or encrypt it with `webda config encrypt`.
    */
-  bearerToken?: string;
+  bearerToken?: string | SecretString;
   /**
    * Require the request to carry an authenticated Webda session
    *
@@ -577,7 +578,7 @@ export class CloudEventsReceiver<
       const provided = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
       // Digests have the same length whatever was sent
       const digest = (value: string) => createHash("sha256").update(value).digest();
-      if (!timingSafeEqual(digest(provided), digest(bearerToken))) {
+      if (!timingSafeEqual(digest(provided), digest(SecretString.unwrap(bearerToken) as string))) {
         throw new WebdaError.Unauthorized("Invalid or missing CloudEvents bearer token");
       }
     }

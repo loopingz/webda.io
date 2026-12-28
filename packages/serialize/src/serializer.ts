@@ -700,6 +700,10 @@ export class SerializerContext {
       this.objects = new WeakMap();
       const { value, metadata } = this.prepareObject(obj);
       if (!metadata) {
+        // An object with a key of that name would be read as the metadata
+        if (value !== null && typeof value === "object" && Object.hasOwn(value, "$serializer")) {
+          return { $serializer: { type: "object" }, value };
+        }
         return value;
       }
       // If the value is an object, we need to add the metadata to the object

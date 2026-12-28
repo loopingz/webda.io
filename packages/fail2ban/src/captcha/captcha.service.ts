@@ -1,4 +1,4 @@
-import { Bean, IWebContext, OperationContext, Service, ServiceParameters, WebdaError } from "@webda/core";
+import { Bean, IWebContext, OperationContext, SecretString, Service, ServiceParameters, WebdaError } from "@webda/core";
 import {
   CaptchaProvider,
   CaptchaVerificationResult,
@@ -20,8 +20,10 @@ export class CaptchaServiceParameters extends ServiceParameters {
   provider: string = "google";
   /**
    * Server-side secret key for the configured provider
+   *
+   * Can be encrypted with `webda config encrypt`
    */
-  secret?: string;
+  secret?: string | SecretString;
   /**
    * Client-side site key (advertised in challenge responses and sent to providers like hCaptcha)
    */
@@ -117,10 +119,11 @@ export class CaptchaService<T extends CaptchaServiceParameters = CaptchaServiceP
    * Register the provider configured in parameters when `secret` (or custom `verifyUrl`) is present
    */
   protected registerConfiguredProvider(): void {
-    const { provider, secret, siteKey, verifyUrl, format, minScore, timeoutMs } = this.parameters;
-    if (!secret) {
+    const { provider, siteKey, verifyUrl, format, minScore, timeoutMs } = this.parameters;
+    if (!this.parameters.secret) {
       return;
     }
+    const secret = SecretString.from(this.parameters.secret, `${this.getName()}.secret`);
     switch (provider) {
       case "google":
         this.registerProvider(

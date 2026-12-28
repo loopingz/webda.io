@@ -78,8 +78,9 @@
             "type": "array"
           },
           "bearerToken": {
-            "description": "Shared secret the sender presents in `Authorization: Bearer <token>`\n\nFor a sender that is a service: a producer, a broker, a webhook. Keep it out of the\nconfiguration file with a configuration secret.",
-            "type": "string"
+            "description": "Shared secret the sender presents in `Authorization: Bearer <token>`\n\nFor a sender that is a service: a producer, a broker, a webhook. Keep it out of the\nconfiguration file with a configuration secret, or encrypt it with `webda config encrypt`.",
+            "type": "string",
+            "x-webda-secret": true
           },
           "dedupe": {
             "default": false,

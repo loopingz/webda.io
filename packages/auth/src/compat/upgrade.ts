@@ -1,4 +1,4 @@
-import { Ident } from "@webda/core";
+import { Ident, parseEmailAddress } from "@webda/core";
 import type { ModelClass } from "@webda/models";
 import { IdentConflict } from "../errors.js";
 
@@ -144,7 +144,11 @@ export async function upgradeIdent(
   const v3: any = legacy;
   const provider = v3.provider ?? v3._type ?? parts.provider;
   // v3 did not normalise emails: an email key is upgraded under its normalised (lowercase) form
-  const providerUid = provider === "email" ? Ident.normalizeEmail(parts.providerUid) : parts.providerUid;
+  // One that is not exactly one address stays the identifier of its user: login finds it as it is stored
+  const providerUid =
+    provider === "email"
+      ? (parseEmailAddress(parts.providerUid)?.address ?? parts.providerUid.trim().toLowerCase())
+      : parts.providerUid;
   const key = Ident.key(providerUid, provider);
   const ref = IdentModel.ref(key);
   const owner = v3._user?.toString();

@@ -24,6 +24,13 @@ class IdentTest extends WebdaApplicationTest {
   @test
   normalizeEmail() {
     assert.strictEqual(Ident.normalizeEmail("  John_Doe+tag@X.com "), "john_doe+tag@x.com");
+    // A value holding several addresses is not an email
+    for (const email of ["a@x.com, b@y.com", "a@x.com b@y.com", "Bob <a@x.com>", "a@x.com\nb@y.com", ""]) {
+      assert.throws(
+        () => Ident.normalizeEmail(email),
+        (err: any) => err.code === "INVALID_EMAIL"
+      );
+    }
   }
 
   @test

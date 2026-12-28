@@ -200,7 +200,8 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
         providerUid = values(cert.subject.CN)[0];
         break;
       case "san.email":
-        providerUid = email ? Ident.normalizeEmail(email) : undefined;
+        // The identifier of the user, not an address to mail: kept for any value the certificate authority signed
+        providerUid = email?.trim().toLowerCase();
         break;
       case "san.uri":
         providerUid = sanValues(cert, "URI")[0];

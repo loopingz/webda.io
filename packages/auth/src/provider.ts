@@ -1,4 +1,10 @@
-import { type ProviderInfo, type ResolvedIdentity, type Service, useDynamicService } from "@webda/core";
+import {
+  parseEmailAddress,
+  type ProviderInfo,
+  type ResolvedIdentity,
+  type Service,
+  useDynamicService
+} from "@webda/core";
 import type { Authentication } from "./authentication.service.js";
 import { EmailDomainNotAllowed } from "./errors.js";
 
@@ -34,39 +40,43 @@ export interface ProviderEmailPolicy {
 }
 
 /**
- * Return the lowercased part after the last "
+ * Return the domain of an email
  * @param email - an email address
- * @returns the lowercased part after the last "@", undefined if none
+ * @returns the lower-cased ASCII (IDNA) domain, undefined when the value is not exactly one email address
  */
 export function emailDomain(email: string): string | undefined {
-  const idx = email.lastIndexOf("@");
-  return idx < 0
-    ? undefined
-    : email
-        .substring(idx + 1)
-        .trim()
-        .toLowerCase();
+  return parseEmailAddress(email)?.domain;
 }
 
 /**
  * Apply a provider email policy to a resolved identity without mutating it
  * @param identity - identity asserted by the provider
  * @param policy - the provider policy, if any
- * @returns the identity to use (a copy with emailVerified forced to false when the claim is not trusted)
+ * @returns the identity to use (a copy with the email normalised, and emailVerified forced to false when the claim
+ * is not trusted). A value that is not exactly one email address is dropped: the provider identifies the user by
+ * `providerUid`, the email is only an attribute
  * @throws EmailDomainNotAllowed when the email is missing or its domain is not allowed
  */
 export function applyEmailPolicy(
   identity: ResolvedIdentity,
   policy: ProviderEmailPolicy | undefined
 ): ResolvedIdentity {
-  if (!policy) return identity;
-  const domain = identity.email ? emailDomain(identity.email) : undefined;
-  const norm = (list: string[]) => list.map(d => d.trim().toLowerCase());
-  const trust = policy.trustEmailVerification;
   let out = identity;
-  if (identity.emailVerified && trust !== undefined && trust !== true) {
+  if (identity?.email) {
+    const email = parseEmailAddress(identity.email)?.address;
+    if (email === undefined) {
+      out = { ...identity, email, emailVerified: false };
+    } else if (email !== identity.email) {
+      out = { ...identity, email };
+    }
+  }
+  if (!policy) return out;
+  const domain = out.email ? emailDomain(out.email) : undefined;
+  const norm = (list: string[]) => list.map(d => emailDomain(`x@${d.trim()}`) ?? d.trim().toLowerCase());
+  const trust = policy.trustEmailVerification;
+  if (out.emailVerified && trust !== undefined && trust !== true) {
     if (trust === false || !domain || !norm(trust).includes(domain)) {
-      out = { ...identity, emailVerified: false };
+      out = { ...out, emailVerified: false };
     }
   }
   // The allow-list only admits a present, listed and (still) verified email

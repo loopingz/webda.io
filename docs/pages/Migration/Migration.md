@@ -422,9 +422,9 @@ A subscription built with `SubscriptionMixIn` delivers to an `https` sink of a p
 redirection. Override `getSinkPolicy()` for `http` sinks or sinks inside a private network. `protocolsettings.method` is
 now applied. See [Subscriptions](../Modules/cloudevents/README.md#subscriptions).
 
-The `sql` filters are bounded in size and nesting, `LIKE` matches `_` with exactly one character and only matches a
-string, a function the dialect does not define is refused, and an expression that fails on an event does not match it
-instead of throwing. See [Filters](../Modules/cloudevents/README.md#filters).
+The filters are bounded in size, number and nesting. `LIKE` matches `_` with exactly one character and only matches a
+string, with a pattern of at most 256 characters and a value of at most 65536. A function the dialect does not define is
+refused, and an expression that fails on an event does not match it instead of throwing. See [Filters](../Modules/cloudevents/README.md#filters).
 
 ## Node.js
 

@@ -251,6 +251,17 @@ test("Filters refuse what is not a filter of a dialect", () => {
   }
 });
 
+test("Filters bound their total", () => {
+  const event = new CloudEvent({ type: "com.test", source: "unit-test" });
+  const group = (count: number) => ({ any: new Array(count).fill({ sql: "FALSE" }) });
+  // 1 + 9 + 9 × 100 filters
+  expect(FiltersHelper.get({ any: new Array(9).fill(group(100)) }).match(event)).toBe(false);
+  // 1 + 10 + 10 × 99 filters
+  expect(() => FiltersHelper.get({ any: new Array(10).fill(group(99)) })).toThrow(/at most 1000 filters/);
+  // Each definition has its own count, also after one that was refused
+  expect(FiltersHelper.get({ any: new Array(9).fill(group(100)) }).match(event)).toBe(false);
+});
+
 test("Filters bound their nesting", () => {
   const nest = (levels: number): any => (levels ? { all: [{ any: [nest(levels - 1)] }] } : { sql: "TRUE" });
   const event = new CloudEvent({ type: "com.test", source: "unit-test" });

@@ -99,13 +99,15 @@ A `PubSubService<CloudEvent>` on a Knative Eventing Broker: `sendMessage` posts 
 
 `exact`, `prefix`, `suffix`, `all`, `any` and `sql` (CloudEvents SQL). The filters of a subscription are written by the
 subscriber, so they are bounded: a `sql` expression holds at most 4096 characters, 512 tokens and 32 levels of
-parentheses or chained `NOT`; `all` and `any` hold at most 100 filters and nest at most 8 levels. A filter outside of
-these bounds, of an unknown dialect or calling an unknown function is refused when it is built: build the filters
-(`FiltersHelper.get({ all: filters })`) when a subscription is created to refuse it there.
+parentheses or chained `NOT`; `all` and `any` hold at most 100 filters and nest at most 8 levels, and a definition holds
+at most 1000 filters in total. A `LIKE` pattern holds at most 256 characters, a run of `%` counting for one. A filter
+outside of these bounds, of an unknown dialect or calling an unknown function is refused when it is built: build the
+filters (`FiltersHelper.get({ all: filters })`) when a subscription is created to refuse it there.
 
-`LIKE` is matched in a time bounded by the length of the value times the length of the pattern, whatever they contain:
-`%` is any run of characters, `_` exactly one character, `\%` and `\_` the characters themselves. Only a string is
-`LIKE` a pattern. An expression that fails on an event (a function called on a missing attribute) does not match it.
+In a `LIKE` pattern, `%` is any run of characters, `_` exactly one character, `\%` and `\_` the characters themselves.
+Only a string is `LIKE` a pattern. A match makes at most one million comparisons on a value of at most 65536 characters:
+over either limit the expression fails. An expression that fails on an event (also a function called on a missing
+attribute) does not match it, whether the condition is negated or not.
 
 ### Subscriptions
 
@@ -143,6 +145,9 @@ class WebhookSubscription extends SubscriptionMixIn(UuidModel) {
   }
 }
 ```
+
+Nothing asks the owner of a sink whether it agrees to receive events. When the subscribers are not trusted, restrict
+`allowedHosts`, or verify that the subscriber owns the sink before you store the subscription.
 
 `canReceive(event)` is asked for every event that matches, before the delivery; it accepts everything unless you
 override it. The policy and the request are `outboundRequest` and `checkOutboundUrl` of `@webda/utils`: use them for any

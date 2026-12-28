@@ -1433,7 +1433,44 @@ test("LIKE matches without backtracking", () => {
   expect(many.match(new CloudEvent({ type: "t", source: "/s", subject: "a".repeat(5000) }))).toBe(false);
   expect(many.match(new CloudEvent({ type: "t", source: "/s", subject: "a".repeat(5000) + "b" }))).toBe(true);
   const two = FiltersHelper.get({ sql: "subject LIKE '%order%paid%'" });
-  expect(two.match(new CloudEvent({ type: "t", source: "/s", subject: "order".repeat(200000) }))).toBe(false);
+  expect(two.match(new CloudEvent({ type: "t", source: "/s", subject: "order".repeat(13000) }))).toBe(false);
+
+  // The cost of a match is counted, and follows the length of the value
+  const text = "an order was paid today, ".repeat(2000);
+  const usual = new LikePattern("%order%paid%tomorrow%");
+  expect(usual.match(text)).toBe(false);
+  expect(usual.steps).toBeLessThanOrEqual(4 * text.length);
+  for (const [pattern, value] of [
+    ["%" + "a".repeat(200) + "b", "a".repeat(60000)],
+    ["%" + "_".repeat(200) + "b", "a".repeat(60000)],
+    ["%" + "a_".repeat(100) + "b%", "a".repeat(60000)]
+  ]) {
+    // Each character of the value would be compared with the whole pattern: the match is given up
+    const costly = new LikePattern(pattern);
+    expect(() => costly.match(value)).toThrow(/too costly/);
+    expect(costly.steps).toBeLessThanOrEqual(LikePattern.MAX_STEPS + 1);
+    // The same pattern on a value of an usual size is answered
+    expect(costly.match("a".repeat(2000))).toBe(false);
+    expect(costly.steps).toBeLessThanOrEqual(LikePattern.MAX_STEPS);
+    // A filter that gives up matches nothing, negated or not
+    for (const not of ["", "NOT "]) {
+      const filter = FiltersHelper.get({ sql: `subject ${not}LIKE '${pattern}'` });
+      expect(filter.match(new CloudEvent({ type: "t", source: "/s", subject: value }))).toBe(false);
+    }
+  }
+  // A value or a pattern over the sizes considered
+  const long = "a".repeat(LikePattern.MAX_VALUE_LENGTH + 1);
+  const any = new LikePattern("%");
+  expect(() => any.match(long)).toThrow(/at most 65536 characters/);
+  expect(any.steps).toBe(0);
+  expect(any.match(long.substring(1))).toBe(true);
+  for (const not of ["", "NOT "]) {
+    const filter = FiltersHelper.get({ sql: `subject ${not}LIKE '%'` });
+    expect(filter.match(new CloudEvent({ type: "t", source: "/s", subject: long }))).toBe(false);
+  }
+  expect(() => new LikePattern("a".repeat(LikePattern.MAX_PATTERN_LENGTH + 1))).toThrow(/at most 256 characters/);
+  expect(() => FiltersHelper.get({ sql: `subject LIKE '${"a_".repeat(200)}'` })).toThrow(/at most 256 characters/);
+  expect(new LikePattern("%".repeat(1000) + "a".repeat(255)).match("a".repeat(255))).toBe(true);
 
   // Only a string is LIKE a pattern
   expect(FiltersHelper.get({ sql: "subject LIKE 'undefined'" }).match(event)).toBe(false);

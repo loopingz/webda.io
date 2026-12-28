@@ -346,6 +346,22 @@ const LIKE_ANY = 2;
  */
 export class LikePattern {
   /**
+   * Characters and wildcards a pattern holds at most, a run of `%` counting for one
+   */
+  static MAX_PATTERN_LENGTH = 256;
+  /**
+   * Characters of a value a pattern is matched against at most
+   */
+  static MAX_VALUE_LENGTH = 65536;
+  /**
+   * Comparisons one match makes at most: what bounds the length of the value times the one of the pattern
+   */
+  static MAX_STEPS = 1_000_000;
+  /**
+   * Comparisons made by the last match
+   */
+  steps: number = 0;
+  /**
    * Characters of the pattern, a placeholder for the wildcards
    */
   protected chars: string[] = [];
@@ -358,6 +374,7 @@ export class LikePattern {
    * Compile a pattern
    *
    * @param pattern - the pattern, without its quotes
+   * @throws Error when the pattern is longer than {@link LikePattern.MAX_PATTERN_LENGTH}
    */
   constructor(pattern: string) {
     for (let i = 0; i < pattern.length; i++) {
@@ -375,26 +392,40 @@ export class LikePattern {
         this.chars.push(char);
         this.kinds.push(char === "_" ? LIKE_ONE : LIKE_LITERAL);
       }
+      if (this.kinds.length > LikePattern.MAX_PATTERN_LENGTH) {
+        throw new Error(`A LIKE pattern holds at most ${LikePattern.MAX_PATTERN_LENGTH} characters`);
+      }
     }
   }
 
   /**
    * Whether a value matches the whole pattern
    *
-   * The value is read once from left to right, going back at most to the last `%`: the cost is
-   * bounded by the length of the value times the length of the pattern, whatever they contain.
+   * The value is read from left to right with one place to go back to, after the last `%`: one
+   * pass for the usual patterns and values. A pattern and a value that repeat each other make
+   * every character of the value compared with the whole pattern, so the comparisons are counted
+   * and the match is given up over {@link LikePattern.MAX_STEPS}.
    *
    * @param value - the value
    * @returns true when it matches
+   * @throws Error when the value is longer than {@link LikePattern.MAX_VALUE_LENGTH}, or the match
+   * too costly: it is unknown whether the value matches
    */
   match(value: string): boolean {
     const { chars, kinds } = this;
     const length = kinds.length;
+    this.steps = 0;
+    if (value.length > LikePattern.MAX_VALUE_LENGTH) {
+      throw new Error(`LIKE matches a value of at most ${LikePattern.MAX_VALUE_LENGTH} characters`);
+    }
     let v = 0;
     let p = 0;
     let any = -1;
     let resume = 0;
     while (v < value.length) {
+      if (++this.steps > LikePattern.MAX_STEPS) {
+        throw new Error("LIKE is too costly for this pattern and this value");
+      }
       if (p < length && kinds[p] === LIKE_ANY) {
         any = p++;
         resume = v;

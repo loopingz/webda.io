@@ -19,6 +19,14 @@ const MAX_FILTER_DEPTH = 8;
  * Filters an `all` or `any` holds at most
  */
 const MAX_FILTER_COUNT = 100;
+/**
+ * Filters a definition holds at most, the nested ones included
+ */
+const MAX_FILTER_TOTAL = 1000;
+/**
+ * The definition being built: the levels of `FiltersHelper.get` in progress and the filters counted
+ */
+const building = { levels: 0, filters: 0 };
 
 /**
  * Build the filters nested in an `all` or `any`
@@ -124,13 +132,25 @@ export class FiltersHelper {
    * @param filter - the filter definition
    * @param depth - nesting level of the filter, for the ones inside `all` and `any`
    * @returns the resolved filter implementation
+   * @throws Error when the type is unknown, or the definition holds too many filters
    */
   static get<T extends Filter>(filter: T, depth: number = 0): FilterImplementation<Filter> {
     const type = filter && typeof filter === "object" ? Object.keys(filter).pop() : undefined;
     if (type === undefined || !Object.prototype.hasOwnProperty.call(FilterImplementations, type)) {
       throw new Error(`Unsupported filter type '${type}'`);
     }
-    return <FilterImplementation<T>>new FilterImplementations[type](filter, depth).optimize();
+    if (building.levels === 0) {
+      building.filters = 0;
+    }
+    if (++building.filters > MAX_FILTER_TOTAL) {
+      throw new Error(`A filter definition holds at most ${MAX_FILTER_TOTAL} filters`);
+    }
+    building.levels++;
+    try {
+      return <FilterImplementation<T>>new FilterImplementations[type](filter, depth).optimize();
+    } finally {
+      building.levels--;
+    }
   }
 
   /**

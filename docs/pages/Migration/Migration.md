@@ -397,11 +397,16 @@ object and in a streamed message. In the generated `.proto` file, the required f
   fields do not change, but most of them do not send a required field whose value is `""`, `0` or `false`: `Patch` and
   `Update` now keep the stored value, and an operation that requires the field answers `INVALID_ARGUMENT`. In some languages
   the type of the generated fields changes (a pointer in Go, `| undefined` in TypeScript).
-- `Update` keeps the attributes that are not sent, except the lists: a list left out is emptied, as before. `Patch` now
-  keeps the lists, and cannot empty one. See [Fields that are not set](../Modules/grpc/README.md#fields-that-are-not-set).
+- **An empty list or map in `Update` and `Patch` keeps the stored one**: protobuf does not tell it from one that is not sent.
+  Name it in the new `update_mask` of the request to empty it, see
+  [Empty a list or a map](../Modules/grpc/README.md#empty-a-list-or-a-map). The gRPC client of `@webda/sdk` does it for you.
 - A `google.protobuf.Struct` is the JSON object it stands for. An operation used to get `{ fields: { ... } }`, and to
   return an empty `Struct` unless it built this form: remove the conversions you wrote. Objects stored through gRPC may
   still have the former shape.
+- An attribute whose type is a named map, list, scalar or union was an empty message, and its value was lost. It now has the
+  type of its value in the `.proto` file.
+- The gRPC client of `@webda/sdk` takes and returns maps as plain objects. It sent them empty: check the objects written
+  with it, and remove the `{ fields: { ... } }` you built by hand.
 - An `int64` is a number when the schema of the attribute is one. It was a string, which the schema refused.
 - With a `.proto` file written by hand, a `oneof` no longer adds an attribute with its name to the message.
 

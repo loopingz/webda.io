@@ -30,6 +30,11 @@ class Sheet extends CoreModel {
   static canAct(): boolean {
     return true;
   }
+
+  /** @returns the attributes a client cannot write */
+  static getProtectedAttributes(): string[] {
+    return ["guarded"];
+  }
 }
 Sheet.registerSerializer();
 
@@ -42,6 +47,7 @@ const note = {
     stars: { type: "number" },
     pinned: { type: "boolean" },
     marks: { type: "array", items: { type: "string" } },
+    links: { type: "array", items: { type: "string" } },
     extra: { type: "object" }
   },
   required: ["title", "marks"]
@@ -63,7 +69,10 @@ const sheet: any = {
     note,
     notes: { type: "array", items: { $ref: "#/definitions/Remark" } },
     tags: { type: "array", items: { type: "string" } },
-    labels: { type: "object", additionalProperties: {} }
+    labels: { type: "object", additionalProperties: {} },
+    few: { type: "array", items: { type: "string" }, minItems: 1 },
+    guarded: { type: "array", items: { type: "string" } },
+    locked: { type: "array", items: { type: "string" }, readOnly: true }
   },
   definitions: { Remark: note },
   required: ["uuid", "name", "text", "amount", "done", "status", "due", "note", "tags", "labels"]
@@ -312,7 +321,7 @@ class GrpcUnsetFieldsTest extends WebdaApplicationTest {
 
   @test
   async anUpdateKeepsWhatIsNotSent() {
-    const result = await this.same("Update", { name: "second", tags: ["one"], notes: [] });
+    const result = await this.same("Update", { name: "second" });
     assert.strictEqual(result.text, "some text");
   }
 
@@ -325,13 +334,12 @@ class GrpcUnsetFieldsTest extends WebdaApplicationTest {
       size: 0,
       done: false,
       status: "draft",
-      due: "2028-01-02T03:04:05.000Z",
-      labels: {}
+      due: "2028-01-02T03:04:05.000Z"
     };
     for (const change of [cleared, ...Object.entries(cleared).map(([key, value]) => ({ [key]: value }))]) {
       const result = await this.same("Patch", change);
       for (const [key, value] of Object.entries(change)) assert.deepStrictEqual(result[key], value, key);
-      await this.same("Update", { ...change, tags: ["one"], notes: [] });
+      await this.same("Update", change);
     }
     await this.same("Patch", { tags: ["three"], notes: [{ title: "", marks: ["m"], stars: 0, pinned: false }] });
     await this.same("Patch", { labels: { zero: 0, off: false, empty: "", none: null, list: [], map: {} } });
@@ -352,13 +360,82 @@ class GrpcUnsetFieldsTest extends WebdaApplicationTest {
   }
 
   @test
-  async anUpdateReplacesTheLists() {
-    // Nothing tells an empty list from one that is not sent: Update takes the whole object, Patch keeps the list
+  async anEmptyListOrMapIsNotSent() {
+    const cleared = { tags: [], notes: [], labels: {} };
+    for (const method of ["Patch", "Update"]) {
+      const uuid = await this.create();
+      const client = this.client();
+      await client[method]({ uuid, tags: [], notes: [], labels: toStruct({}), text: "changed" });
+      const kept = { ...this.full(), text: "changed" };
+      assert.deepStrictEqual(await this.stored(uuid), kept, method);
+      // A value wins over the mask, and the mask changes nothing else
+      await client[method]({ uuid, name: "second", update_mask: { paths: ["name", "tags"] }, tags: ["kept"] });
+      assert.deepStrictEqual(await this.stored(uuid), { ...kept, name: "second", tags: ["kept"] }, method);
+      await client[method]({ uuid, update_mask: { paths: Object.keys(cleared) } });
+      const result = await this.stored(uuid);
+      assert.deepStrictEqual(result, { ...kept, name: "second", ...cleared }, method);
+      // The same as REST with the empty values
+      const other = await this.create();
+      await this.rest(method === "Patch" ? "PATCH" : "PUT", `/${other}`, {
+        ...cleared,
+        name: "second",
+        text: "changed"
+      });
+      assert.deepStrictEqual(await this.stored(other), result, method);
+    }
+  }
+
+  @test
+  async theMaskReachesANestedList() {
     const uuid = await this.create();
-    await this.client().Patch({ uuid, tags: [], text: "patched" });
-    assert.deepStrictEqual(await this.stored(uuid), { ...this.full(), text: "patched" });
-    await this.client().Update({ uuid, text: "updated" });
-    assert.deepStrictEqual(await this.stored(uuid), { ...this.full(), text: "updated", tags: [], notes: [] });
+    const client = this.client();
+    await client.Patch({ uuid, note: { title: "t" }, update_mask: { paths: ["note.links", "note.extra"] } });
+    const { note: stored } = await this.stored(uuid);
+    assert.deepStrictEqual(stored, { title: "t", marks: [], links: [], extra: {} });
+    await assert.rejects(
+      client.Patch({ uuid, update_mask: { paths: ["note.links"] } }),
+      /INVALID_ARGUMENT.*needs note/
+    );
+    assert.deepStrictEqual((await this.stored(uuid)).note, stored);
+  }
+
+  @test
+  async aCreateStoresTheEmptyListsOfItsMask() {
+    const created = await this.client().Create({ name: "n", update_mask: { paths: ["tags"] } });
+    const { body } = await this.rest("POST", "", { name: "n", tags: [] });
+    assert.deepStrictEqual(await this.stored(created.uuid), await this.stored(body.uuid));
+    assert.deepStrictEqual((await this.stored(created.uuid)).tags, []);
+  }
+
+  @test
+  async theMaskGrantsNothing() {
+    const uuid = await this.create();
+    const client = this.client();
+    for (const path of [
+      "missing",
+      "createdAt",
+      "",
+      "*",
+      "update_mask",
+      "tags.0",
+      "labels.color",
+      "text.a",
+      "guarded",
+      "locked"
+    ]) {
+      for (const method of ["Patch", "Update"]) {
+        const call = client[method]({ uuid, name: "changed", update_mask: { paths: ["tags", path] } });
+        await assert.rejects(call, /INVALID_ARGUMENT/, `${method} ${path}`);
+      }
+    }
+    // Not sent, and not a list nor a map
+    await assert.rejects(
+      client.Patch({ uuid, update_mask: { paths: ["text"] } }),
+      /INVALID_ARGUMENT.*only a list or a map/
+    );
+    // The schema still applies: `few` needs an item
+    await assert.rejects(client.Patch({ uuid, update_mask: { paths: ["few"] } }), /INVALID_ARGUMENT.*few/);
+    assert.deepStrictEqual(await this.stored(uuid), this.full());
   }
 
   @test

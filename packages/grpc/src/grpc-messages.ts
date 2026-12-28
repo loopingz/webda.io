@@ -1,9 +1,12 @@
 import type { JSONSchema7 } from "json-schema";
+import { decodeName, UPDATE_MASK_NUMBER } from "./proto-generator.js";
 
 /** The part of a field descriptor of `@grpc/proto-loader` the conversion uses */
 interface FieldType {
   /** Name */
   name: string;
+  /** Number */
+  number: number;
   /** `LABEL_REPEATED` for a list */
   label: string;
   /** `TYPE_MESSAGE`, `TYPE_INT64`... */
@@ -24,6 +27,7 @@ export interface MessageType {
 export type TypeResolver = (typeName: string) => MessageType | undefined;
 
 const STRUCT = "google.protobuf.Struct";
+const FIELD_MASK = "google.protobuf.FieldMask";
 
 /** Decoded as strings, as they may not fit in a number */
 const LONG_TYPES = ["TYPE_INT64", "TYPE_UINT64", "TYPE_SINT64", "TYPE_FIXED64", "TYPE_SFIXED64"];
@@ -98,7 +102,7 @@ function isObject(value: unknown): value is Record<string, any> {
  */
 function resolveSchema(schema: any, root: any): any {
   const name = /^#\/definitions\/(.+)$/.exec(schema?.$ref)?.[1];
-  return name ? (root.definitions?.[name] ?? root.definitions?.[decodeURIComponent(name)]) : schema;
+  return name ? (root.definitions?.[name] ?? root.definitions?.[decodeName(name)]) : schema;
 }
 
 /**
@@ -171,6 +175,76 @@ export function fromMessage(
     if (label === "LABEL_REPEATED" && definition?.required?.includes(name)) result[name] ??= [];
   }
   return result;
+}
+
+/**
+ * Empty the list or the map a path of an update mask names, unless the message has a value for it
+ * @param input - the input
+ * @param path - the names of the attributes down to it
+ * @param type - the type of the message
+ * @param resolve - finds the type of a field
+ * @returns what is wrong with the path, undefined when it is applied
+ */
+function emptyAttribute(
+  input: Record<string, any>,
+  path: string[],
+  type: MessageType,
+  resolve: TypeResolver
+): string | undefined {
+  const [name, ...rest] = path;
+  const field = type.field.find(item => item.name === name && item.number !== UPDATE_MASK_NUMBER);
+  if (!field) return "is not an attribute";
+  const isMap = field.typeName === STRUCT || type.nestedType?.some(nested => nested.name === field.typeName);
+  const isList = field.label === "LABEL_REPEATED" && !isMap;
+  if (rest.length > 0) {
+    const nestedType = isMap || isList || field.type !== "TYPE_MESSAGE" ? undefined : resolve(field.typeName);
+    if (!nestedType) return "is not an attribute";
+    return isObject(input[name])
+      ? emptyAttribute(input[name], rest, nestedType, resolve)
+      : `needs ${name} in the message`;
+  }
+  if (isMap || isList) {
+    input[name] ??= isMap ? {} : [];
+    return undefined;
+  }
+  return input[name] === undefined ? "has no value: only a list or a map can be emptied" : undefined;
+}
+
+/**
+ * Take the update mask out of an input, and empty the lists and maps it names
+ *
+ * An empty list is not on the wire: the mask tells the one to empty from the one that was not sent.
+ * @param input - the input, modified
+ * @param type - the type of its message
+ * @param resolve - finds the type of a field
+ * @param update - whether an attribute that is not sent is kept: an empty map then counts as not sent
+ * @returns the attributes of the object the mask names
+ * @throws Error when the mask names something else than an attribute, or one that cannot be emptied
+ */
+export function applyUpdateMask(
+  input: Record<string, any>,
+  type: MessageType,
+  resolve: TypeResolver,
+  update: boolean
+): string[] {
+  const mask = type.field.find(field => field.number === UPDATE_MASK_NUMBER && field.typeName === FIELD_MASK);
+  const paths: string[] = (mask && input[mask.name]?.paths) ?? [];
+  if (mask) delete input[mask.name];
+  if (update) {
+    for (const { name, typeName, label } of type.field) {
+      if (typeName === STRUCT && label !== "LABEL_REPEATED" && input[name] && !Object.keys(input[name]).length) {
+        delete input[name];
+      }
+    }
+  }
+  const names = new Set<string>();
+  for (const path of paths) {
+    const segments = path.split(".");
+    const problem = emptyAttribute(input, segments, type, resolve);
+    if (problem) throw new Error(`${mask!.name}: "${path}" ${problem}`);
+    names.add(segments[0]);
+  }
+  return [...names];
 }
 
 /**

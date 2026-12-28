@@ -2,6 +2,41 @@ import type { OperationDefinition } from "@webda/core";
 import type { JSONSchema7 } from "json-schema";
 
 /**
+ * Number of the field that names the lists and maps a client empties: the last one protobuf allows. The attributes are
+ * numbered from 1, so none can take it
+ */
+export const UPDATE_MASK_NUMBER = 536870911;
+
+/** Methods of the `DomainService` that change a stored object */
+const UPDATE_METHODS = ["modelUpdate", "modelPatch"];
+
+/**
+ * Whether an operation changes a stored object: an attribute that its request does not have is kept
+ * @param operation - the operation
+ * @param operation.method - the method it calls
+ * @returns true for `Update` and `Patch`
+ */
+export function isUpdate(operation: { method?: string }): boolean {
+  return UPDATE_METHODS.includes(operation.method ?? "");
+}
+
+/**
+ * The declaration of the update mask of a message
+ *
+ * The server and the SDK find it by its number: its name only has to be free. Two names are the same for protobuf when
+ * their JSON form is (`update_mask` and `updateMask`).
+ * @param attributes - the names of the other fields
+ * @returns the field
+ */
+function updateMaskField(attributes: string[]): string {
+  const jsonName = (name: string) => name.replace(/_+(.?)/g, (_, letter) => letter.toUpperCase());
+  const taken = new Set(attributes.map(jsonName));
+  let name = "update_mask";
+  for (let i = 2; taken.has(jsonName(name)); i++) name = `update_mask_${i}`;
+  return `  optional google.protobuf.FieldMask ${name} = ${UPDATE_MASK_NUMBER};`;
+}
+
+/**
  * Generate a .proto file from registered operations and their schemas.
  *
  * Groups operations by prefix (e.g., "Post.Create" → service PostService)
@@ -15,7 +50,7 @@ import type { JSONSchema7 } from "json-schema";
  * @returns the complete .proto file content as a string
  */
 export function generateProto(
-  operations: Record<string, Omit<OperationDefinition, "service" | "method">>,
+  operations: Record<string, Omit<OperationDefinition, "service" | "method"> & { method?: string }>,
   schemas: Record<string, JSONSchema7>,
   packageName: string = "webda",
   inputSchemas: Record<string, JSONSchema7> = {}
@@ -28,6 +63,7 @@ export function generateProto(
   lines.push(`package ${packageName};`);
   lines.push("");
   lines.push('import "google/protobuf/empty.proto";');
+  lines.push('import "google/protobuf/field_mask.proto";');
   lines.push('import "google/protobuf/struct.proto";');
   lines.push("");
 
@@ -101,6 +137,16 @@ export function generateProto(
         messages.set(msgName, jsonSchemaToMessage(msgName, enrichedSchemas[outputRef], enrichedSchemas, messages));
       }
     }
+  }
+
+  const updated = new Set<string>();
+  for (const op of Object.values(operations)) {
+    const inputRef = !op.hidden && isUpdate(op) ? resolveSchemaRef(op.input) : undefined;
+    const msgName = inputRef && inputMessageName(inputRef, inputSchemas);
+    if (!msgName || updated.has(msgName)) continue;
+    updated.add(msgName);
+    const { properties } = inputSchemas[inputRef] ?? enrichedSchemas[inputRef];
+    messages.set(msgName, messages.get(msgName)!.replace(/}$/, `${updateMaskField(Object.keys(properties ?? {}))}\n}`));
   }
 
   // Write all messages
@@ -248,7 +294,7 @@ function jsonSchemaToMessage(
     // "", 0 or false, so the server could not tell it from one that is not set (`Patch` takes the same message)
     let fieldNum = 1;
     for (const [propName, propSchema] of Object.entries(schema.properties)) {
-      const prop = propSchema as JSONSchema7;
+      const prop = resolveAlias(propSchema as JSONSchema7, allSchemas);
       const protoType = jsonTypeToProto(propName, prop, name, allSchemas, messages);
       const fieldType =
         prop.type === "array"
@@ -271,6 +317,40 @@ function jsonSchemaToMessage(
 }
 
 /**
+ * The name of a definition in a reference, where it may be percent-encoded
+ * @param name - the name in the reference
+ * @returns the decoded name, the same one when it is not a valid encoding
+ */
+export function decodeName(name: string): string {
+  try {
+    return decodeURIComponent(name);
+  } catch {
+    return name;
+  }
+}
+
+/**
+ * Follow a reference to a named type that is not a message: a map, a list, a scalar or a union
+ *
+ * Such a type has no fields: the message of its name would be empty, and its values lost.
+ * @param schema - the schema
+ * @param allSchemas - all known JSON schemas
+ * @returns the schema it stands for; the same one when it is no reference, or one to an object with properties
+ */
+function resolveAlias(schema: JSONSchema7, allSchemas: Record<string, JSONSchema7>): JSONSchema7 {
+  const seen = new Set<string>();
+  let current = schema;
+  while (current.$ref && !seen.has(current.$ref)) {
+    seen.add(current.$ref);
+    const name = current.$ref.replace(/^#\/(definitions|components\/schemas)\//, "");
+    const target = allSchemas[name] ?? allSchemas[decodeName(name)];
+    if (!target) return schema;
+    current = target;
+  }
+  return current.properties || current.$ref ? schema : current;
+}
+
+/**
  * Map a JSON Schema type to a protobuf type.
  * @param fieldName - the property name in the parent schema, used to derive nested message names
  * @param schema - the JSON Schema describing this field's type
@@ -287,6 +367,13 @@ function jsonTypeToProto(
   messages: Map<string, string>
 ): string {
   if (schema.$ref) {
+    const alias = resolveAlias(schema, allSchemas);
+    if (alias !== schema) {
+      // A list of lists has no protobuf type
+      return alias.type === "array"
+        ? "google.protobuf.Struct"
+        : jsonTypeToProto(fieldName, alias, parentName, allSchemas, messages);
+    }
     // Distinguish two ref shapes:
     //   - `#/components/schemas/<name>` points at a top-level schema in the
     //     OpenAPI components registry. The original behaviour was to emit
@@ -301,12 +388,7 @@ function jsonTypeToProto(
     //     output.
     const isComponentsRef = schema.$ref.startsWith("#/components/schemas/");
     const rawRefName = schema.$ref.replace("#/definitions/", "").replace("#/components/schemas/", "");
-    let decodedRefName: string;
-    try {
-      decodedRefName = decodeURIComponent(rawRefName);
-    } catch {
-      decodedRefName = rawRefName;
-    }
+    const decodedRefName = decodeName(rawRefName);
     const msgName = schemaToMessageName(rawRefName);
     const targetSchema = allSchemas[rawRefName] || allSchemas[decodedRefName];
     if (!messages.has(msgName) && targetSchema) {

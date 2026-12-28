@@ -119,12 +119,12 @@ service TaskService {
 Every field but a list is `optional`, the required ones included: an operation tells a field that is not set from one set
 to `""`, `0` or `false`, as over REST.
 
-- `Patch` changes the fields that are set and keeps the others. Setting `""`, `0`, `false` or an empty `Struct` empties
-  the field.
+- `Patch` changes the fields that are set and keeps the others. Setting `""`, `0` or `false` empties
+  the field. `Update` does the same.
 - A required field that is not set is refused with `INVALID_ARGUMENT`.
-- Nothing distinguishes an empty list from one that is not set. `Patch` keeps the stored list, and an operation or a nested
-  object that requires the list gets an empty one. `Update` takes the lists as sent: **a list left out of an `Update` is
-  emptied**, where REST keeps it. Send every list with `Update`, or use `Patch`.
+- Nothing distinguishes an empty list from one that is not set: `Patch` and `Update` keep the stored list, and the stored
+  map for an empty `Struct`. See [Empty a list or a map](#empty-a-list-or-a-map).
+- An operation or a nested object that requires a list gets an empty one when it is not set.
 - `null` cannot be sent, except in a `Struct`.
 
 A client generated from an older `.proto` file, where the required fields were not `optional`, keeps working: the numbers
@@ -134,6 +134,28 @@ refuses the call. Generate the client again to send these values.
 
 An attribute `name` next to an attribute `_name` is the exception: it is not `optional`, as the generated file could not be
 loaded.
+
+### Empty a list or a map
+
+The requests of `Update` and `Patch` have an `optional google.protobuf.FieldMask update_mask`. A list or a map that it
+names and that the request leaves empty is emptied:
+
+```js
+client.Patch({ uuid, update_mask: { paths: ["tags"] } }, callback);
+```
+
+- A path is the name of the attribute as in the `.proto` file, or goes down to it through nested objects: `note.links`,
+  with `note` in the request. No path goes through a list. A client that takes the mask in its JSON form (`grpcurl`) turns
+  `myList` into `my_list`, which is refused.
+- The other fields do not need the mask: every field that is set is written, named or not, and a value wins over the mask.
+- The mask grants nothing. A path that is not an attribute of the request, that the caller cannot write (`@readOnly`,
+  `getProtectedAttributes()`), or that is neither set nor a list or a map, is refused with `INVALID_ARGUMENT`. The result
+  is validated like any input.
+- `Create` takes the same message, when it has the same input: a list that the mask names is stored empty instead of absent.
+- Its number is 536870911, the last one of protobuf, that no attribute can reach. A model with an attribute `update_mask` or
+  `updateMask` keeps it: the mask is then named `update_mask_2`, with the same number.
+
+The gRPC client of `@webda/sdk` sets the mask itself.
 
 ## Partial query results
 

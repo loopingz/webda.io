@@ -764,7 +764,8 @@ class ProtoGeneratorTest {
         }
       },
       "&1$metadata": {
-        type: "object"
+        type: "object",
+        properties: { width: { type: "number" } }
       }
     };
     const operations = { "Container.Get": { output: "Container" } };
@@ -889,5 +890,65 @@ class ProtoGeneratorTest {
       ),
       result
     );
+  }
+
+  @test
+  updateMaskOfTheRequests() {
+    const generate = (properties: any, method = "modelPatch") =>
+      generateProto(
+        {
+          "Task.Create": { input: "Task?" },
+          "Task.Patch": { input: "Task?", method },
+          "Task.Update": { input: "Task?", method }
+        },
+        { Task: { type: "object", properties } }
+      );
+    const string = { type: "string" };
+    const mask = (name: string) => `  optional google.protobuf.FieldMask ${name} = 536870911;\n}`;
+    const plain = generate({ name: string });
+    assert.ok(plain.includes(`optional string name = 1;\n${mask("update_mask")}`), plain);
+    assert.strictEqual(plain.split("FieldMask").length, 2);
+    // An attribute keeps its name, and its number
+    const taken = generate({ update_mask: string, updateMask2: string });
+    assert.ok(
+      taken.includes(`optional string update_mask = 1;\n  optional string updateMask2 = 2;\n${mask("update_mask_3")}`),
+      taken
+    );
+    assert.ok(!generate({ name: string }, "other").includes("FieldMask"));
+    assert.ok(
+      generateProto({ "T.Patch": { input: "Free", method: "modelPatch" } }, { Free: {} }).includes(mask("update_mask"))
+    );
+  }
+
+  @test
+  namedTypesThatAreNotMessages() {
+    const ref = (name: string) => ({ $ref: `#/definitions/${name}` });
+    const definitions: any = {
+      Labels: { type: "object", additionalProperties: { type: "string" } },
+      Status: { type: "string", enum: ["a", "b"] },
+      Names: { type: "array", items: { type: "string" } },
+      Alias: ref("Status"),
+      Loop: ref("Loop"),
+      Tree: { type: "array", items: ref("Tree") },
+      Point: { type: "object", properties: { x: { type: "number" } } }
+    };
+    const properties = Object.fromEntries(Object.keys(definitions).map(name => [name.toLowerCase(), ref(name)]));
+    const lists = { points: { type: "array", items: ref("Point") }, states: { type: "array", items: ref("Status") } };
+    const result = generateProto(
+      { "Task.Create": { input: "Task" } },
+      { Task: { type: "object", properties: { ...properties, ...lists } as any, definitions } }
+    );
+    for (const field of [
+      "optional google.protobuf.Struct labels = 1;",
+      "optional string status = 2;",
+      "repeated string names = 3;",
+      "optional string alias = 4;",
+      "repeated google.protobuf.Struct tree = 6;",
+      "optional Point point = 7;",
+      "repeated Point points = 8;",
+      "repeated string states = 9;"
+    ]) {
+      assert.ok(result.includes(field), `${field}\n${result}`);
+    }
   }
 }

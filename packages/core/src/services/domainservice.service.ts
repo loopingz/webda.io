@@ -68,15 +68,25 @@ export function sanitizeModelInput<T = any>(model: ModelClass<any>, input: T, co
     return out;
   }
   removeRedeclaredServerOnly(model, out);
-  const removed = new Set<string>([
+  const removed = getUnwritableAttributes(model, context);
+  // Object.fromEntries defines own properties: no client-chosen key is ever written or deleted dynamically
+  return Object.fromEntries(Object.entries(out).filter(([key]) => !removed.has(key))) as T;
+}
+
+/**
+ * The attributes of a model {@link sanitizeModelInput} removes from the input of a client
+ * @param model - the model class
+ * @param context - the caller context, handed to `getProtectedAttributes(context)`
+ * @returns the attribute names
+ */
+export function getUnwritableAttributes(model: ModelClass<any>, context?: IOperationContext): Set<string> {
+  return new Set<string>([
     ...getReadOnlyAttributes(model),
     ...getServerOnlyAttributes(model),
     ...(useModelMetadata(model)?.Relations?.behaviors ?? []).map(rel => rel.attribute),
     // Server-managed attributes (e.g. the owner of an OwnerModel) are never taken from client input
     ...getProtectedAttributes(model, context)
   ]);
-  // Object.fromEntries defines own properties: no client-chosen key is ever written or deleted dynamically
-  return Object.fromEntries(Object.entries(out).filter(([key]) => !removed.has(key))) as T;
 }
 
 /**

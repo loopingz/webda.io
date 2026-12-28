@@ -4,7 +4,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as protoLoader from "@grpc/proto-loader";
-import { fromMessage, toMessage, type MessageType } from "./grpc-messages.js";
+import { applyUpdateMask, fromMessage, toMessage, type MessageType } from "./grpc-messages.js";
 
 /** Messages a proto file written by hand may have */
 @suite
@@ -98,6 +98,27 @@ service EntryService { rpc Send(Entry) returns (Entry); }`
     const data = { text: "", zero: 0, off: false, none: null, list: [1, { a: "b" }], map: {} };
     const message = toMessage({ data: { ...data, missing: undefined }, list: [{ data }] }, ...this.type);
     assert.deepStrictEqual(this.receive(message), { data, list: [{ data }] });
+  }
+
+  @test
+  updateMask() {
+    const mask = {
+      name: "mask",
+      number: 536870911,
+      label: "",
+      type: "TYPE_MESSAGE",
+      typeName: "google.protobuf.FieldMask"
+    };
+    const [type, resolve] = this.type;
+    const masked = { ...type, field: [...type.field, mask] };
+    const input: any = { mask: { paths: ["children", "list", "data"] }, data: {}, text: "" };
+    assert.deepStrictEqual(applyUpdateMask(input, masked, resolve, true), ["children", "list", "data"]);
+    assert.deepStrictEqual(input, { children: {}, list: [], data: {}, text: "" });
+    // Without mask: an empty map is kept when the operation is not an update, or in a file without the field
+    assert.deepStrictEqual(applyUpdateMask(input, type, resolve, false), []);
+    assert.deepStrictEqual(input.data, {});
+    applyUpdateMask(input, type, resolve, true);
+    assert.deepStrictEqual(input, { children: {}, list: [], text: "" });
   }
 
   @test

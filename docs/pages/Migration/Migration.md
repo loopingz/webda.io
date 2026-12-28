@@ -351,6 +351,30 @@ the `HttpServer` are now applied: check their values if your configuration sets 
 `context.getInput()` throws when the body cannot be read. It still ignores a body that is not JSON:
 `context.hasInvalidInput()` tells it.
 
+## Scheme of a request
+
+The scheme a request is seen with (`getHttpContext().getProtocol()`, the absolute URLs, the `Secure` flag of the
+cookies) is the one of its connection: `https` on a TLS port and `http` on any other, unless one of the
+`trustedProxies` sends `X-Forwarded-Proto`. It used to be `https` on every HTTP/2 port, a cleartext `h2c` one included,
+and `http` on a TLS port with `http2: false`. An `h2c` port behind a proxy that terminates TLS needs the proxy in
+`trustedProxies` and its `X-Forwarded-Proto` header. Only the first value of the `X-Forwarded-*` headers is read, and
+`ws` and `wss` count as `http` and `https`. A malformed `Host`, or a malformed value forwarded by a trusted proxy, is
+refused with a 400.
+
+## Origin and size of a serverless request
+
+The `LambdaServer` and the `AzureFunctionServer` take the host, scheme, port and client address of a request from the
+platform. `CloudFront-Forwarded-Proto`, `X-Real-Ip` and the `X-Forwarded-*` headers a client can send are ignored, and
+the application does not receive the `X-Forwarded-*` ones. If a proxy or a CloudFront distribution is in front of the
+gateway, the host is the one of the gateway, as before: see
+[Requests of the LambdaServer](../Modules/aws/README.md#requests-of-the-lambdaserver) for the `trustedProxies`,
+`hostHeader` and `schemeHeader` parameters, and for what to check before using them. `getClientIp()` is undefined when
+the platform gives no address.
+
+Both servers have a `requestLimit` (10 MB by default) and answer 413 above it. A Lambda body sent as base64 is decoded,
+and a request without body has none: it used to be the text `null`. `getRawBody()` applies its limit to a body given
+whole to `HttpContext.setBody()` too, 10 MB when nothing sets it.
+
 ## Input declared in the URL
 
 A `POST`, `PUT` or `PATCH` operation whose whole input is declared in its URL (path and query) does not read values from

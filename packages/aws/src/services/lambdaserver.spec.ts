@@ -71,6 +71,30 @@ class ExceptionExecutor extends Service {
   /**
    * @param ctx - the context
    */
+  @Route("/route/origin")
+  async onOrigin(ctx: WebContext) {
+    const http = ctx.getHttpContext();
+    ctx.write(
+      JSON.stringify({
+        origin: http.getOrigin(),
+        clientIp: http.getClientIp(),
+        forwarded: Object.keys(http.getHeaders()).filter(name => name.startsWith("x-forwarded-"))
+      })
+    );
+  }
+
+  /**
+   * @param ctx - the context
+   */
+  @Route("/route/body", ["POST"])
+  async onBody(ctx: WebContext) {
+    const body = await ctx.getHttpContext().getRawBody();
+    ctx.write(JSON.stringify(body === undefined ? { none: true } : { text: body.toString(), size: body.length }));
+  }
+
+  /**
+   * @param ctx - the context
+   */
   @Route("/route/param/{uuid}{?test?}")
   async onParamString(ctx: WebContext) {
     ctx.write(`CodeCoverage${ctx.getParameters().uuid}${ctx.getParameters().test || ""}`);
@@ -594,6 +618,7 @@ class LambdaHandlerTest extends WebdaApplicationTest {
   async traceRequestForwardedFor() {
     const traced = this.recordTraces();
     try {
+      this.evt.requestContext = { elb: { targetGroupArn: "arn" } };
       this.evt.headers["X-Forwarded-For"] = "10.0.0.1, 203.0.113.9";
       await this.handler.handleRequest(this.evt, this.context);
       assert.strictEqual(traced[0].request.clientIp, "203.0.113.9");
@@ -656,9 +681,9 @@ class LambdaHandlerTest extends WebdaApplicationTest {
   async traceRequestDefaults() {
     const traced = this.recordTraces();
     try {
-      // Plain http behind CloudFront, HTTP/1.1, no path
-      this.evt.headers["CloudFront-Forwarded-Proto"] = "http";
-      this.evt.requestContext.protocol = "HTTP/1.1";
+      // Plain http listener of a load balancer, HTTP/1.1, no path
+      this.evt.headers["X-Forwarded-Proto"] = "http";
+      this.evt.requestContext = { elb: { targetGroupArn: "arn" }, protocol: "HTTP/1.1" };
       this.evt.path = undefined;
       this.evt.resource = undefined;
       const res = await this.handler.handleRequest(this.evt, this.context);
@@ -700,26 +725,187 @@ class LambdaHandlerTest extends WebdaApplicationTest {
     }
   }
 
-  @test
-  async clientIpFromMalformedEvents() {
-    const clientIp = (event: any): string | undefined => this.handler["getClientIp"](event);
-    // No headers nor source ip
-    assert.strictEqual(clientIp({}), undefined);
-    // An invalid source ip falls back to the header, given as repeated values
-    assert.strictEqual(
-      clientIp({
-        requestContext: { identity: { sourceIp: "garbage" } },
-        headers: { "X-Forwarded-For": ["10.0.0.1", "203.0.113.9"] }
-      }),
-      "203.0.113.9"
+  /**
+   * Ask /route/origin what the application sees of a request
+   * @param requestContext - the fields of the platform
+   * @param headers - the headers of the request
+   * @param event - other fields of the event
+   * @returns the origin, client address and forwarded headers
+   */
+  async originOf(requestContext: any, headers: any, event: any = {}): Promise<any> {
+    const res = await this.handler.handleRequest(
+      { httpMethod: "GET", path: "/route/origin", requestContext, headers, ...event },
+      this.context
     );
-    // A header that is neither a string nor a list: unknown, never thrown
-    let result: string | undefined = "unset";
-    const warnings = await this.warnings(async () => {
-      result = clientIp({ headers: { "X-Forwarded-For": 42 } });
+    assert.strictEqual(res.statusCode, 200);
+    const result = JSON.parse(res.body);
+    assert.strictEqual(res.headers["Strict-Transport-Security"] !== undefined, result.origin.startsWith("https:"));
+    return result;
+  }
+
+  @test
+  async originFromTheApiGateway() {
+    const gateway = { domainName: "api.example.com", identity: { sourceIp: "198.51.100.7" } };
+    const expected = { origin: "https://api.example.com", clientIp: "198.51.100.7", forwarded: [] };
+    // Nothing the client sends changes what the gateway says, and what it sent does not reach the application
+    for (const headers of [
+      { Host: "api.example.com" },
+      { "CloudFront-Forwarded-Proto": "http" },
+      { "cloudfront-forwarded-proto": "https://other.example.com/?" },
+      { Host: "other.example.com", "X-Forwarded-Host": "other.example.com" },
+      { "X-Forwarded-Proto": "http", "X-Forwarded-Port": "8080" },
+      { "X-Forwarded-For": "10.0.0.1, 203.0.113.9", "X-Real-Ip": "203.0.113.10" }
+    ]) {
+      assert.deepStrictEqual(await this.originOf(gateway, headers), expected, JSON.stringify(headers));
+    }
+    // Without the fields of the platform: the host of the request, no client address
+    assert.deepStrictEqual(
+      await this.originOf({ identity: { sourceIp: "garbage" } }, { Host: "api.example.com", "X-Real-Ip": "10.0.0.1" }),
+      { origin: "https://api.example.com", forwarded: [] }
+    );
+    assert.deepStrictEqual(await this.originOf(undefined, undefined), { origin: "https://localhost", forwarded: [] });
+  }
+
+  @test
+  async originFromALoadBalancer() {
+    const elb = { elb: { targetGroupArn: "arn" } };
+    // The balancer writes after what the client sent
+    assert.deepStrictEqual(
+      await this.originOf(elb, {
+        host: "api.example.com",
+        "x-forwarded-for": "10.0.0.1, 203.0.113.9",
+        "x-forwarded-proto": "https, http",
+        "x-forwarded-port": "443, 8080",
+        "x-forwarded-host": "other.example.com"
+      }),
+      { origin: "http://api.example.com:8080", clientIp: "203.0.113.9", forwarded: [] }
+    );
+    // The headers as lists of values, when the target group is set so
+    assert.deepStrictEqual(
+      await this.originOf(elb, undefined, {
+        multiValueHeaders: {
+          host: ["api.example.com"],
+          "x-forwarded-for": ["10.0.0.1", "203.0.113.9"],
+          "x-forwarded-proto": ["https"],
+          "x-forwarded-port": ["443"],
+          cookie: ["a=1", "b=2"]
+        }
+      }),
+      { origin: "https://api.example.com", clientIp: "203.0.113.9", forwarded: [] }
+    );
+    assert.deepStrictEqual(await this.originOf(elb, { host: "api.example.com" }), {
+      origin: "https://api.example.com",
+      forwarded: []
     });
-    assert.strictEqual(result, undefined);
-    assert.deepStrictEqual(warnings, ["Cannot resolve the client address"]);
+    assert.deepStrictEqual(await this.originOf(elb, { host: "api.example.com", "x-forwarded-proto": "http" }), {
+      origin: "http://api.example.com",
+      forwarded: []
+    });
+    assert.deepStrictEqual(this.handler["lowercaseHeaders"]({ Cookie: ["a=1", "b=2"], "X-List": ["1", "2"] }), {
+      cookie: "a=1; b=2",
+      "x-list": "1, 2"
+    });
+  }
+
+  @test
+  async originFromATrustedProxy() {
+    this.handler = this.registerService(
+      new LambdaServer("LambdaServer", new LambdaServerParameters().load({ trustedProxies: "192.0.2.0/24" }))
+    ).resolve();
+    const gateway = { domainName: "origin.example.com", identity: { sourceIp: "192.0.2.10" } };
+    const headers = {
+      "X-Forwarded-For": "198.51.100.4, 192.0.2.10",
+      // The proxy may pass on what its client sent
+      "X-Forwarded-Host": "other.example.com",
+      "X-Forwarded-Proto": "https",
+      "X-Forwarded-Port": "8443",
+      "X-Public-Host": "www.example.com"
+    };
+    const expected = {
+      origin: "https://origin.example.com",
+      clientIp: "198.51.100.4",
+      forwarded: ["x-forwarded-for", "x-forwarded-proto"]
+    };
+    assert.deepStrictEqual(await this.originOf(gateway, headers), expected);
+    // The host only comes from the header configured for it
+    this.handler.getParameters().hostHeader = "X-Public-Host";
+    assert.deepStrictEqual(await this.originOf(gateway, headers), {
+      ...expected,
+      origin: "https://www.example.com",
+      forwarded: [...expected.forwarded, "x-forwarded-host"]
+    });
+    this.handler.getParameters().hostHeader = undefined;
+    // The header of CloudFront is only read when it is configured: a distribution may pass on the one of its viewer
+    const viewer = {
+      "X-Forwarded-For": "198.51.100.4, 192.0.2.10",
+      "CloudFront-Forwarded-Proto": "http",
+      "X-Forwarded-Proto": "https",
+      "X-Forwarded-Port": "443"
+    };
+    assert.strictEqual((await this.originOf(gateway, viewer)).origin, "https://origin.example.com");
+    this.handler.getParameters().schemeHeader = "CloudFront-Forwarded-Proto";
+    assert.strictEqual((await this.originOf(gateway, viewer)).origin, "http://origin.example.com");
+    this.handler.getParameters().hostHeader = "X-Public-Host";
+    // Another peer is not trusted
+    gateway.identity.sourceIp = "198.51.100.7";
+    assert.deepStrictEqual(await this.originOf(gateway, { ...headers, ...viewer }), {
+      origin: "https://origin.example.com",
+      clientIp: "198.51.100.7",
+      forwarded: []
+    });
+  }
+
+  @test
+  async aMalformedHostIsRefused() {
+    const event = { httpMethod: "GET", path: "/route/origin", requestContext: { elb: {} } };
+    const request = (host: string) => this.handler.handleRequest({ ...event, headers: { host } }, this.context);
+    assert.strictEqual((await request("api.example.com/@other.example.com")).statusCode, 400);
+    assert.strictEqual((await request("api.example.com")).statusCode, 200);
+    // Only the refusals of the origin are answered so
+    const failing = vi.spyOn(this.handler as any, "createHttpContext").mockImplementation(() => {
+      throw new Error("unexpected");
+    });
+    await assert.rejects(() => request("api.example.com"), /unexpected/);
+    failing.mockRestore();
+  }
+
+  @test
+  async queryOfALoadBalancerWithListsOfValues() {
+    const res = await this.handler.handleRequest(
+      {
+        httpMethod: "GET",
+        path: "/route/string",
+        requestContext: { elb: {} },
+        multiValueHeaders: { host: ["api.example.com"] },
+        multiValueQueryStringParameters: { test: ["Plop"] }
+      },
+      this.context
+    );
+    assert.strictEqual(res.body, "CodeCoveragePlop");
+  }
+
+  @test
+  async bodyIsDecodedAndLimited() {
+    this.handler = this.registerService(
+      new LambdaServer("LambdaServer", new LambdaServerParameters().load({ requestLimit: "1K" }))
+    ).resolve();
+    const post = async (body: any, isBase64Encoded?: boolean) => {
+      const res = await this.handler.handleRequest(
+        { httpMethod: "POST", path: "/route/body", headers: {}, body, isBase64Encoded },
+        this.context
+      );
+      return res.statusCode === 200 ? JSON.parse(res.body) : res.statusCode;
+    };
+    assert.strictEqual(new LambdaServerParameters().load({}).requestLimit, 10 * 1024 * 1024);
+    assert.deepStrictEqual(await post("hello"), { text: "hello", size: 5 });
+    assert.deepStrictEqual(await post(Buffer.from("hello").toString("base64"), true), { text: "hello", size: 5 });
+    assert.deepStrictEqual(await post(null), { none: true });
+    assert.deepStrictEqual(await post(null, true), { none: true });
+    assert.strictEqual((await post("x".repeat(1024))).size, 1024);
+    assert.strictEqual(await post("x".repeat(1025)), 413);
+    // The limit is on the decoded body
+    assert.strictEqual((await post(Buffer.alloc(1024, "x").toString("base64"), true)).size, 1024);
+    assert.strictEqual(await post(Buffer.alloc(1025, "x").toString("base64"), true), 413);
   }
 
   @test

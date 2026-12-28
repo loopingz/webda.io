@@ -1,17 +1,26 @@
 import {
+  createGatewayHttpContext,
+  createSubnetChecker,
   emitCoreEvent,
+  GatewayServerParameters,
   HttpContext,
-  HttpMethodType,
+  normalizeIp,
+  type ProxyTrust,
+  type RequestConnection,
   runWithContext,
   Service,
-  ServiceParameters,
   traceRequest,
   useCore,
   useRouter,
   WebContext,
   WebdaError
 } from "@webda/core";
-import type { APIGatewayProxyEvent, Context as LambdaContext, S3Event } from "aws-lambda";
+import type {
+  APIGatewayEventRequestContext,
+  APIGatewayProxyEvent,
+  Context as LambdaContext,
+  S3Event
+} from "aws-lambda";
 import { useLog } from "@webda/workout";
 import { stringifySetCookie } from "cookie";
 import { isIP } from "node:net";
@@ -63,7 +72,7 @@ export interface LambdaServerResult {
 /**
  * LambdaServer parameters
  */
-export class LambdaServerParameters extends ServiceParameters {
+export class LambdaServerParameters extends GatewayServerParameters {
   /**
    * Header to add to the response with the Lambda request id
    */
@@ -105,6 +114,20 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
    * Handlers registered manually
    */
   _awsEventsHandlers: AWSEventsHandler[] = [];
+  /**
+   * Tells whether the peer of the gateway is one of the `trustedProxies`
+   */
+  protected isProxyTrusted!: ProxyTrust;
+
+  /**
+   * @override
+   * @returns this
+   */
+  resolve(): this {
+    super.resolve();
+    this.isProxyTrusted = createSubnetChecker(this.parameters.trustedProxies);
+    return this;
+  }
 
   /**
    * Register a service to handle AWS Events
@@ -253,40 +276,35 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
       context.callbackWaitsForEmptyEventLoop = this.parameters.waitForEmptyEventLoop;
     }
 
-    const headers = event.headers || {};
-    const vhost = headers.Host || headers.host;
+    const headers = this.lowercaseHeaders(event.headers || event.multiValueHeaders || {});
     const method = event.httpMethod || "GET";
-    const protocol = headers["CloudFront-Forwarded-Proto"] || "https";
-    let port: number | string = headers["X-Forwarded-Port"] || 443;
-    if (typeof port === "string") {
-      port = Number(port);
-      if (isNaN(port)) {
-        port = 443;
-      }
-    }
     let resourcePath = event.path || "/";
     // Rebuild query string
-    if (event.queryStringParameters) {
-      let sep = "?";
-      for (const i in event.queryStringParameters) {
-        resourcePath += sep + encodeURIComponent(i) + "=" + encodeURIComponent(String(event.queryStringParameters[i]));
-        sep = "&";
-      }
+    const query = event.queryStringParameters ?? event.multiValueQueryStringParameters ?? {};
+    const search = Object.entries(query)
+      .flatMap(([name, value]) =>
+        [value].flat().map(v => `${encodeURIComponent(name)}=${encodeURIComponent(String(v))}`)
+      )
+      .join("&");
+    if (search) {
+      resourcePath += `?${search}`;
     }
     this.log("INFO", method, event.path);
-    const resolvedClientIp = this.getClientIp(event);
-    const httpContext = new HttpContext(
-      vhost,
-      <HttpMethodType>method,
-      resourcePath,
-      <"http" | "https">protocol,
-      port,
-      headers
-    ).setClientIp(resolvedClientIp || headers["X-Real-Ip"]);
+    let httpContext: HttpContext;
+    try {
+      httpContext = this.createHttpContext(event, method, resourcePath, headers);
+    } catch (err) {
+      if (err instanceof WebdaError.BadRequest) {
+        return { statusCode: err.getResponseCode(), headers: {} };
+      }
+      throw err;
+    }
+    const scheme = httpContext.getProtocol() === "https:" ? "https" : "http";
     // API Gateway stage or custom domain base path: the router matches on the uri relative to it
     this.computePrefix(event, httpContext);
     if (["PUT", "PATCH", "POST", "DELETE"].includes(method)) {
-      httpContext.setBody(event.body);
+      const body = event.isBase64Encoded && event.body ? Buffer.from(event.body, "base64") : event.body;
+      httpContext.setBody(body ?? undefined, { limit: this.parameters.requestLimit });
     }
     const ctx = new WebContext(httpContext);
     await ctx.init();
@@ -297,10 +315,10 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
         protocol: "http",
         method,
         path: event.path || "/",
-        scheme: <"http" | "https">protocol,
+        scheme,
         protocolVersion: this.getProtocolVersion(event),
-        headers: this.lowercaseHeaders(headers),
-        clientIp: this.getClientIp(event)
+        headers,
+        clientIp: httpContext.getClientIp()
       },
       async handle => {
         await runWithContext(ctx, async () => {
@@ -308,9 +326,9 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
           if (this.parameters.lambdaRequestHeader && context?.awsRequestId) {
             ctx.setHeader(this.parameters.lambdaRequestHeader, context.awsRequestId);
           }
-          const origin = headers.Origin || headers.origin;
+          const origin = headers.origin;
           try {
-            if (protocol === "https") {
+            if (scheme === "https") {
               // Add the HSTS header
               ctx.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
             }
@@ -323,9 +341,7 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
               ctx.setHeader(
                 "Access-Control-Allow-Headers",
                 router.mergeHeaderNames(
-                  headers["access-control-request-headers"] ||
-                    headers["Access-Control-Request-Headers"] ||
-                    "content-type",
+                  headers["access-control-request-headers"] || "content-type",
                   router.getCorsAllowedHeaders()
                 )
               );
@@ -359,14 +375,17 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
   }
 
   /**
-   * Lowercase the header names of an API Gateway event
-   * @param headers - the event headers
-   * @returns the headers with lowercase names
+   * Read the headers of an API Gateway or load balancer event
+   * @param headers - the event headers: a value, or a list of values, per name
+   * @returns the headers with lowercase names, the values of a repeated one joined as Node.js does
    */
-  protected lowercaseHeaders(headers: Record<string, any>): Record<string, string | string[] | undefined> {
-    const result: Record<string, string | string[] | undefined> = {};
-    for (const name in headers) {
-      result[name.toLowerCase()] = headers[name];
+  protected lowercaseHeaders(
+    headers: APIGatewayProxyEvent["headers"] | APIGatewayProxyEvent["multiValueHeaders"]
+  ): Record<string, string | undefined> {
+    const result: Record<string, string | undefined> = {};
+    for (const [header, value] of Object.entries(headers)) {
+      const name = header.toLowerCase();
+      result[name] = Array.isArray(value) ? value.join(name === "cookie" ? "; " : ", ") : value;
     }
     return result;
   }
@@ -382,25 +401,56 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
   }
 
   /**
-   * Resolve the client address: the API Gateway source ip, else the rightmost X-Forwarded-For entry
-   * (API Gateway appends the real client). Never throws.
-   * @param event - the API Gateway event
-   * @returns the address, undefined if unknown or invalid
+   * What the platform says of a request
+   *
+   * The API Gateway only serves HTTPS and gives the domain and the client address in the `requestContext`. A load
+   * balancer has no such fields: it writes the scheme, the port and the address of its peer in the headers, after
+   * what the client may have sent.
+   * @param event - the API Gateway or load balancer event
+   * @param headers - its headers, with lowercase names
+   * @returns the peer, scheme, host and port of the request
    */
-  protected getClientIp(event: APIGatewayProxyEvent): string | undefined {
-    try {
-      const sourceIp = event.requestContext?.identity?.sourceIp;
-      if (typeof sourceIp === "string" && isIP(sourceIp.trim())) {
-        return sourceIp.trim();
-      }
-      const headers = this.lowercaseHeaders(event.headers || {});
-      const forwarded = headers["x-forwarded-for"];
-      const last = (Array.isArray(forwarded) ? forwarded.join(",") : forwarded)?.split(",").pop()?.trim();
-      return last && isIP(last) ? last : undefined;
-    } catch (err) {
-      useLog("WARN", "Cannot resolve the client address", err);
-      return undefined;
+  protected getConnection(event: APIGatewayProxyEvent, headers: Record<string, string | undefined>): RequestConnection {
+    const context = event.requestContext as (Partial<APIGatewayEventRequestContext> & { elb?: unknown }) | undefined;
+    const address = (value: string | undefined) => (isIP(normalizeIp(value) ?? "") ? normalizeIp(value) : undefined);
+    if (!context?.elb) {
+      return {
+        peer: address(context?.identity?.sourceIp),
+        scheme: "https",
+        host: context?.domainName || headers.host,
+        port: 443
+      };
     }
+    const last = (name: string) => headers[name]?.split(",").pop()!.trim();
+    const scheme = last("x-forwarded-proto") === "http" ? "http" : "https";
+    return {
+      peer: address(last("x-forwarded-for")),
+      scheme,
+      host: headers.host,
+      port: Number(last("x-forwarded-port")) || (scheme === "http" ? 80 : 443)
+    };
+  }
+
+  /**
+   * Create the HttpContext of an event, without its body
+   * @param event - the API Gateway or load balancer event
+   * @param method - the method of the request
+   * @param uri - its path and query string
+   * @param headers - its headers, with lowercase names
+   * @returns the context
+   * @throws WebdaError.BadRequest when its host is malformed
+   */
+  protected createHttpContext(
+    event: APIGatewayProxyEvent,
+    method: string,
+    uri: string,
+    headers: Record<string, string | undefined>
+  ): HttpContext {
+    const { hostHeader, schemeHeader } = this.parameters;
+    return createGatewayHttpContext(
+      { connection: this.getConnection(event, headers), method, uri, headers },
+      { isTrusted: this.isProxyTrusted, hostHeader, schemeHeader }
+    );
   }
 
   /**

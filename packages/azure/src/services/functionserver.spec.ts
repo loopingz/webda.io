@@ -178,15 +178,95 @@ class FunctionServerTest extends AzureTest {
     }
   }
 
-  @test async clientIpNeverThrows() {
-    const service = useDynamicService<AzureFunctionServer>("Function");
-    let clientIp: string | undefined = "unset";
-    // A header value that is not a string (not built from the Headers of a request)
-    const warnings = await this.warnings(async () => {
-      clientIp = service["getClientIp"]({ "x-forwarded-for": 42 as any });
+  /**
+   * Handle a request and return the context the application sees
+   * @param service - the server
+   * @param url - the url the Functions host gives
+   * @param headers - the headers of the request
+   * @returns the http context
+   */
+  async contextOf(service: AzureFunctionServer, url: string, headers: Record<string, string>): Promise<any> {
+    let http: any;
+    runtime.execute.mockImplementationOnce(async context => {
+      http = context.getHttpContext();
     });
-    expect(clientIp).toBeUndefined();
-    expect(warnings).toEqual(["Cannot resolve the client address"]);
+    await service.handleRequest({ url, method: "GET", headers: new Headers(headers) } as any, {} as any);
+    return {
+      origin: http.getOrigin(),
+      host: http.getHostName(),
+      clientIp: http.getClientIp(),
+      forwarded: Object.keys(http.getHeaders()).filter(name => name.startsWith("x-forwarded-"))
+    };
+  }
+
+  @test async originFromTheFunctionsHost() {
+    const service = useDynamicService<AzureFunctionServer>("Function");
+    const headers = {
+      host: "other.example.com",
+      "x-forwarded-for": "10.0.0.1, 203.0.113.9:51234",
+      "x-forwarded-host": "www.example.com",
+      "x-forwarded-proto": "http"
+    };
+    // The headers of an unknown peer change nothing and do not reach the application
+    expect(await this.contextOf(service, "https://app.example.net:8443/path", headers)).toEqual({
+      origin: "https://app.example.net:8443",
+      host: "app.example.net",
+      clientIp: "203.0.113.9",
+      forwarded: []
+    });
+    const trusting = new AzureFunctionServer(
+      "Trusting",
+      new AzureFunctionServerParameters().load({ trustedProxies: ["203.0.113.0/24"] })
+    ).resolve();
+    expect(await this.contextOf(trusting, "https://app.example.net/path", headers)).toEqual({
+      origin: "http://app.example.net",
+      host: "app.example.net",
+      clientIp: "10.0.0.1",
+      forwarded: ["x-forwarded-for", "x-forwarded-proto"]
+    });
+    trusting.getParameters().hostHeader = "x-public-host";
+    const withHost = { ...headers, "x-public-host": "www.example.com" };
+    expect((await this.contextOf(trusting, "https://app.example.net/path", withHost)).origin).toBe(
+      "http://www.example.com"
+    );
+    trusting.getParameters().schemeHeader = "x-public-scheme";
+    expect(
+      (await this.contextOf(trusting, "https://app.example.net/path", { ...withHost, "x-public-scheme": "https" }))
+        .origin
+    ).toBe("https://www.example.com");
+    // What cannot be a host is refused, any other failure is not hidden
+    const request = (host: string) =>
+      trusting.handleRequest(
+        {
+          url: "https://app.example.net/",
+          method: "GET",
+          headers: new Headers({ ...headers, "x-public-host": host })
+        } as any,
+        {} as any
+      );
+    expect(await request("www.example.com/@other.example.com")).toEqual({ status: 400 });
+    (trusting as any).isProxyTrusted = () => {
+      throw new Error("unexpected");
+    };
+    await expect(request("www.example.com")).rejects.toThrow("unexpected");
+  }
+
+  @test async limitsTheBody() {
+    const service = new AzureFunctionServer(
+      "Limited",
+      new AzureFunctionServerParameters().load({ requestLimit: "1K" })
+    ).resolve();
+    expect(new AzureFunctionServerParameters().load({}).requestLimit).toBe(10 * 1024 * 1024);
+    const post = async (size: number) => {
+      runtime.execute.mockImplementationOnce(async context => {
+        context.write(String((await context.getHttpContext().getRawBody()).length));
+      });
+      const body = new Uint8Array(size);
+      const request = { url: "https://app.example.net/", method: "POST", headers: new Headers() };
+      return service.handleRequest({ ...request, arrayBuffer: async () => body.buffer } as any, {} as any);
+    };
+    expect((await post(1024)).body?.toString()).toBe("1024");
+    expect((await post(1025)).status).toBe(413);
   }
 
   @test async mapsHttpAndBinaryResponses() {

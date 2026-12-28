@@ -80,6 +80,16 @@
             "description": "Fallback on first runner if none match",
             "type": "boolean"
           },
+          "heartbeatInterval": {
+            "default": 60000,
+            "description": "Milliseconds between two heartbeats of a job that runs in the worker, as with the `ServiceRunner`",
+            "type": "number"
+          },
+          "heartbeatTimeout": {
+            "default": 300000,
+            "description": "Milliseconds without a heartbeat after which the worker of a job is considered lost\n\nAt least 3 times the `heartbeatInterval`. What is above the interval is the difference accepted between the clocks of\nthe workers.",
+            "type": "number"
+          },
           "includeCron": {
             "default": true,
             "description": "Include Cron annotation to launch them as AsyncOperationAction",
@@ -617,6 +627,15 @@
         "__lastJobTime": {
           "type": "number"
         },
+        "__attempts": {
+          "type": "number"
+        },
+        "__launch": {
+          "type": "string"
+        },
+        "__inWorker": {
+          "type": "boolean"
+        },
         "action": {
           "type": "\"STOP\" | string"
         },
@@ -796,10 +815,26 @@
           "additionalProperties": false,
           "description": "Define here a model that can be used along with Store service",
           "properties": {
+            "__attempts": {
+              "description": "Times the job was handed over to a runner since it was queued",
+              "serverOnly": true,
+              "type": "number"
+            },
+            "__inWorker": {
+              "default": false,
+              "description": "The job runs in the worker that launched it, and stops with it",
+              "serverOnly": true,
+              "type": "boolean"
+            },
             "__lastJobTime": {
               "description": "Time of the last request the job signed: a signature is accepted once, with a later time",
               "serverOnly": true,
               "type": "number"
+            },
+            "__launch": {
+              "description": "Changes each time the job is queued or launched, an earlier launch cannot save anything anymore",
+              "serverOnly": true,
+              "type": "string"
             },
             "__secretKey": {
               "description": "Secret key to post feedback",
@@ -888,7 +923,16 @@
         },
         "ServerOnly": {
           "properties": {
+            "__attempts": {
+              "serverOnly": true
+            },
+            "__inWorker": {
+              "serverOnly": true
+            },
             "__lastJobTime": {
+              "serverOnly": true
+            },
+            "__launch": {
               "serverOnly": true
             },
             "__secretKey": {
@@ -992,6 +1036,15 @@
         },
         "__lastJobTime": {
           "type": "number"
+        },
+        "__attempts": {
+          "type": "number"
+        },
+        "__launch": {
+          "type": "string"
+        },
+        "__inWorker": {
+          "type": "boolean"
         },
         "action": {
           "type": "\"STOP\" | string"
@@ -1216,10 +1269,26 @@
           "additionalProperties": false,
           "description": "Operation called asynchronously",
           "properties": {
+            "__attempts": {
+              "description": "Times the job was handed over to a runner since it was queued",
+              "serverOnly": true,
+              "type": "number"
+            },
+            "__inWorker": {
+              "default": false,
+              "description": "The job runs in the worker that launched it, and stops with it",
+              "serverOnly": true,
+              "type": "boolean"
+            },
             "__lastJobTime": {
               "description": "Time of the last request the job signed: a signature is accepted once, with a later time",
               "serverOnly": true,
               "type": "number"
+            },
+            "__launch": {
+              "description": "Changes each time the job is queued or launched, an earlier launch cannot save anything anymore",
+              "serverOnly": true,
+              "type": "string"
             },
             "__secretKey": {
               "description": "Secret key to post feedback",
@@ -1333,7 +1402,16 @@
         },
         "ServerOnly": {
           "properties": {
+            "__attempts": {
+              "serverOnly": true
+            },
+            "__inWorker": {
+              "serverOnly": true
+            },
             "__lastJobTime": {
+              "serverOnly": true
+            },
+            "__launch": {
               "serverOnly": true
             },
             "__secretKey": {
@@ -1434,6 +1512,15 @@
         },
         "__lastJobTime": {
           "type": "number"
+        },
+        "__attempts": {
+          "type": "number"
+        },
+        "__launch": {
+          "type": "string"
+        },
+        "__inWorker": {
+          "type": "boolean"
         },
         "action": {
           "type": "\"STOP\" | string"
@@ -1654,10 +1741,26 @@
           "additionalProperties": false,
           "description": "Define a Webda Async Action",
           "properties": {
+            "__attempts": {
+              "description": "Times the job was handed over to a runner since it was queued",
+              "serverOnly": true,
+              "type": "number"
+            },
+            "__inWorker": {
+              "default": false,
+              "description": "The job runs in the worker that launched it, and stops with it",
+              "serverOnly": true,
+              "type": "boolean"
+            },
             "__lastJobTime": {
               "description": "Time of the last request the job signed: a signature is accepted once, with a later time",
               "serverOnly": true,
               "type": "number"
+            },
+            "__launch": {
+              "description": "Changes each time the job is queued or launched, an earlier launch cannot save anything anymore",
+              "serverOnly": true,
+              "type": "string"
             },
             "__secretKey": {
               "description": "Secret key to post feedback",
@@ -1766,7 +1869,16 @@
         },
         "ServerOnly": {
           "properties": {
+            "__attempts": {
+              "serverOnly": true
+            },
+            "__inWorker": {
+              "serverOnly": true
+            },
             "__lastJobTime": {
+              "serverOnly": true
+            },
+            "__launch": {
               "serverOnly": true
             },
             "__secretKey": {

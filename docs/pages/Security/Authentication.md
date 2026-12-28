@@ -117,7 +117,9 @@ certificate authorities) or set `registration: false` when accounts are created 
 Any provider (it reads its own service parameters) may set:
 
 - `trustEmailVerification`: whether the provider's "email verified" claim is believed. `true` (default) believes it,
-  `false` never, a `string[]` only for those domains. A distrusted claim is treated as unverified.
+  `false` never, a `string[]` only for those domains. A distrusted claim is treated as unverified. Keep `true` only for a
+  provider that checks the mailbox itself: a claim that is believed proves the address of an account. An address that
+  was only proven by such a claim, without its own `verifiedAt`, follows the current setting; the others keep theirs.
 - `allowedEmailDomains`: only these domains may log in (case-insensitive, exact domain match, no wildcard, `[]` refuses
   everyone). The email must be **verified and trusted**; otherwise login fails with `EMAIL_DOMAIN_NOT_ALLOWED`. As a
   consequence, under an allow-list email/password registration in `after` or `none` mode is refused (the new email is
@@ -226,37 +228,48 @@ follow, whatever the configuration:
 - **An account never loses its address, password or data through a login or a registration**, not even one that never
   proved its address: it may be the account of the real owner.
 - **Whoever receives the mails of an address takes its account over with a password recovery.**
-- **The first proof of the address ends what was added to the account before it**, whatever brings it: a recovery, the
-  verification link, a registration that comes back with its link, or a provider that vouches for the address. Knowing the
-  password proves nothing about the mailbox: somebody else may have opened the account with a password its owner uses
-  elsewhere.
+- **The first proof of an account ends what was added to it before**, whatever brings it: a recovery, the verification
+  link of any address, a registration that comes back with its link, or a linked provider identity. The other addresses,
+  never proven, are removed too: the user adds them again and proves them. Knowing the password proves nothing: somebody
+  else may have opened the account with a password its owner uses elsewhere.
 
-| Who                             | Does what                                                                                  | Result                                                                                                                                                                                                 |
-| ------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| anyone                          | `Auth.Email.Register`, free address                                                        | `before`: register link; `after`/`none`: account holding the address                                                                                                                                   |
-| anyone                          | `Auth.Email.Register`, address held unproven, no token                                     | register link (`verification_sent`) whose mail says that an account exists; `ACCOUNT_EXISTS` when no link can be sent (see below)                                                                      |
-| receiver of the register link   | `Auth.Email.Register` with the token, free address                                         | new account owning the proven address                                                                                                                                                                  |
-| receiver of the register link   | `Auth.Email.Register` with the token, address held unproven                                | the password is the one of that account: it is [reset](#reset-account), becomes proven and is logged in; otherwise `ACCOUNT_UNVERIFIED`, nothing changes: recover the password                         |
-| anyone                          | `Auth.Email.Register`, proven address                                                      | `ACCOUNT_EXISTS`, with or without token                                                                                                                                                                |
-| holder, logged in               | `Auth.Email.StartVerification` then `Auth.Email.Verify`                                    | the address is proven for the holder, the account is [reset](#reset-account) if it was the first proof                                                                                                 |
-| another logged user             | `Auth.Email.StartVerification` then `Auth.Email.Verify`                                    | held unproven: `ACCOUNT_UNVERIFIED`, recover that account; proven: `IDENT_LINKED_ELSEWHERE`                                                                                                            |
-| receiver of the recovery link   | `Auth.Password.Recover`, proven address, or another identity of the account vouches for it | new password, sessions ended, identities and keys kept                                                                                                                                                 |
-| receiver of the recovery link   | `Auth.Password.Recover`, address held unproven                                             | the account is [reset](#reset-account) to that address and the new password                                                                                                                            |
-| anyone with a provider identity | login, provider vouches for an address held unproven                                       | a separate account without `User.email`, and `unverifiedAccount: true` in the result; the other account does not change                                                                                |
-| anyone with a provider identity | login, provider does not vouch for the address                                             | a separate account without `User.email`; an address held unproven never links, whatever `linking`                                                                                                      |
-| logged user                     | links a provider identity (OAuth flow, certificate)                                        | linked; if its provider is the first to vouch for the address of the account, the account is [reset](#reset-account) and keeps this identity; `IDENT_LINKED_ELSEWHERE` when it belongs to another user |
-| logged user                     | `Auth.Unlink`                                                                              | removed unless it is the last login method (see [two accounts](#two-accounts)); a removed main email falls back on another verified one                                                                |
-| logged user                     | `Auth.Email.Primary`                                                                       | `User.email` becomes one of their verified addresses                                                                                                                                                   |
-| logged user                     | writes `email` on their user (`PATCH`, `PUT`)                                              | ignored: the attribute is read-only                                                                                                                                                                    |
+An account therefore has unproven addresses or proven identities, not both. An earlier version could leave both:
+<a id="stale-address"></a>such an address is **stale**. The upgrade removes nothing, but a stale address gives no access to
+the account: no login with it (`ACCOUNT_UNVERIFIED`, with the right password), no recovery (no mail is sent), no reset.
+Its owner logs in with a proven identity and verifies it, which only adds it. Anybody else who proves it takes the address
+and nothing else.
+
+| Who                                                        | Does what                                                                                  | Result                                                                                                                                                                                                                                  |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| anyone                                                     | `Auth.Email.Register`, free address                                                        | `before`: register link; `after`/`none`: account holding the address                                                                                                                                                                    |
+| anyone                                                     | `Auth.Email.Register`, address held unproven, no token                                     | register link (`verification_sent`) whose mail says that an account exists; `ACCOUNT_EXISTS` when no link can be sent (see below)                                                                                                       |
+| receiver of the register link                              | `Auth.Email.Register` with the token, free address                                         | new account owning the proven address                                                                                                                                                                                                   |
+| receiver of the register link                              | `Auth.Email.Register` with the token, address held unproven                                | the password is the one of that account: it is [reset](#reset-account), becomes proven and is logged in; otherwise `ACCOUNT_UNVERIFIED`, nothing changes: recover the password                                                          |
+| anyone                                                     | `Auth.Email.Register`, proven address                                                      | `ACCOUNT_EXISTS`, with or without token                                                                                                                                                                                                 |
+| holder, logged in                                          | `Auth.Email.StartVerification` then `Auth.Email.Verify`, any address                       | the address is proven for the holder; if it was the first proof of the account, the account is [reset](#reset-account)                                                                                                                  |
+| another logged user                                        | `Auth.Email.StartVerification` then `Auth.Email.Verify`                                    | held unproven: `ACCOUNT_UNVERIFIED`, recover that account; proven: `IDENT_LINKED_ELSEWHERE`                                                                                                                                             |
+| receiver of the recovery link                              | `Auth.Password.Recover`, proven address, or another identity of the account vouches for it | new password, sessions ended, identities and keys kept                                                                                                                                                                                  |
+| receiver of the recovery link                              | `Auth.Password.Recover`, address held unproven                                             | the account is [reset](#reset-account) to that address and the new password                                                                                                                                                             |
+| anyone with a provider identity                            | login, provider vouches for an address held unproven                                       | a separate account without `User.email`, and `unverifiedAccount: true` in the result; the other account does not change                                                                                                                 |
+| receiver of the mails of a [stale](#stale-address) address | register link, provider that vouches for it, or verification from another account          | the address goes to their account, the account it was on keeps the rest                                                                                                                                                                 |
+| receiver of the mails of a [stale](#stale-address) address | recovery, or login with the password                                                       | refused, nothing changes                                                                                                                                                                                                                |
+| anyone with a provider identity                            | login, provider does not vouch for the address                                             | a separate account without `User.email`; an address held unproven never links, whatever `linking`                                                                                                                                       |
+| logged user                                                | links a provider identity (OAuth flow, certificate)                                        | linked; if it is the first proof of the account, the account is [reset](#reset-account) and keeps this identity, and its email address when the provider vouches for the same; `IDENT_LINKED_ELSEWHERE` when it belongs to another user |
+| logged user                                                | `Auth.Unlink`                                                                              | removed unless it is the last login method (see [two accounts](#two-accounts)); a removed main email falls back on another verified one                                                                                                 |
+| logged user                                                | `Auth.Email.Primary`                                                                       | `User.email` becomes one of their verified addresses                                                                                                                                                                                    |
+| logged user                                                | writes `email` on their user (`PATCH`, `PUT`)                                              | ignored: the attribute is read-only                                                                                                                                                                                                     |
 
 <a id="two-accounts"></a>**Two accounts for one person.** There is no account merge. Somebody who registered with a
 password, never verified the address, then logged in with a provider has two accounts. To keep the first one:
 
 1. logged in with the provider, call `Auth.Unlink` with `provider`, `providerUid` and `abandon: true`. It is accepted for
-   the last login method only when the address the provider vouches for belongs to another account. The account that is
+   the last login method only when the address the provider vouches for belongs to another account that has a password or
+   a provider identity, and within 5 minutes of the login, second factor included (401 otherwise). The account that is
    left stays stored, with its data and nobody can log in to it: copy what matters before. Its sessions end;
 2. log in to the first account with its password, or recover it;
-3. link the provider to it, like any other (log in with the provider while logged in).
+3. link the provider to it, like any other (log in with the provider while logged in). After a login with the password
+   this is the first proof of that account: it is [reset](#reset-account), its second factors and encryption keys have to
+   be set up again.
 
 To keep the second one, nothing has to be done: the first one keeps the address until somebody recovers it.
 
@@ -266,18 +279,22 @@ account. It is never told to a login whose provider does not vouch for the addre
 carry the replacement `accountExists: true`, and their link opens `redirects.register` with `&accountExists=true`: ask
 there for the password of that account, and offer the recovery.
 
-<a id="reset-account"></a>**Reset account.** At the first proof of the address of an account, nothing added before is
-kept, except the password (the new one after a recovery) and the identities that vouch for the same address: every other
-ident is deleted (`Authentication.Unlinked` for each), the second factors and recovery codes are removed, the encryption
-keys are archived, `User.email` is the proven address, every session, token and pending link ends
+<a id="reset-account"></a>**Reset account.** At the first proof of an account, nothing added before is kept, except the
+password (the new one after a recovery) and the ident that brings the proof: every other ident is deleted
+(`Authentication.Unlinked` for each), the second factors and recovery codes are removed, the encryption keys are archived,
+`User.email` is the proven address (none when the identity gives none), every session and token ends
 (`Authentication.SessionsRevoked`), then `Authentication.AccountReset` is emitted. The browser that brought the proof gets
 a new session; a Bearer caller logs in again. It happens once: what is added after the proof stays.
 
-- **A user who linked a provider, or set up a second factor, before verifying the address does it again.** Say it: the
-  answers of `Auth.Email.Verify`, `Auth.Email.Register` and of a provider login have
-  `accountReset: { unlinked, mfaRemoved, keysArchived }` when something was removed, `redirects.verified` receives
-  `&accountReset=true&unlinked=google` and the success redirect of an OAuth login `accountReset=true`. Better, offer to
-  link a provider or to set up a second factor and encryption keys only once the address is verified.
+- **A user who links a provider before verifying their address verifies the address again**, and sets up again the second
+  factor they had. The link they received at the registration still does it, while logged in. Until then the password
+  does not log in: it needs an address. Say it: the answers of `Auth.Email.Verify`, `Auth.Email.Register` and of a
+  provider login have `accountReset: { unlinked, mfaRemoved, keysArchived }` when something was removed,
+  `redirects.verified` receives `&accountReset=true&unlinked=email` and the success redirect of an OAuth login
+  `accountReset=true`. Better, offer to link a provider or to set up a second factor and encryption keys only once the
+  address is verified.
+- **Propose a new password when `accountReset` is returned**, except after a recovery: somebody else who knows the
+  current one can still log in, and link an identity that a later recovery keeps.
 - `redirects.recover` receives `&reset=true`: warn the user before they choose a password.
 - The archived keys are not served by any operation. `Authentication.AccountReset` has `keysArchived: true`: tell the
   user. If your application can establish that they set the keys up themselves, `user.keys.restoreArchive()` then
@@ -885,7 +902,7 @@ Listen on the `Authentication` service. All payloads include `context`.
 | `Authentication.Linked`          | `user`, `ident`                                                                                                                                             |
 | `Authentication.Unlinked`        | `user`, `ident` (projection: `uuid`, `provider`, `providerUid`, `email`, `verifiedAt`, `lastUsedAt`, `userId`; no provider tokens nor profile)              |
 | `Authentication.SessionsRevoked` | `user`, `userId`, `reason` (`"recovery"`, `"verification"`: first proof of the address, `"abandon"`): everything `userId` authenticated before now must end |
-| `Authentication.AccountReset`    | `user`, `userId`, `unlinked`, `mfaRemoved`, `keysArchived`: the address was proven for the first time, see [Reset account](#reset-account)                  |
+| `Authentication.AccountReset`    | `user`, `userId`, `unlinked`, `mfaRemoved`, `keysArchived`: first proof of the account, see [Reset account](#reset-account)                                 |
 | `Authentication.MfaEnabled`      | `user`, `userId`, `method`                                                                                                                                  |
 | `Authentication.MfaDisabled`     | `user`, `userId`, `method`                                                                                                                                  |
 | `Authentication.MfaVerified`     | `user`, `userId`, `method`, `stepUp` (true when a logged session verified again)                                                                            |
@@ -902,31 +919,31 @@ end the sessions of `userId` created before the event.
 
 ## Errors
 
-| Code                       | HTTP | Meaning                                                                |
-| -------------------------- | ---- | ---------------------------------------------------------------------- |
-| `ACCOUNT_EXISTS`           | 409  | An account owns this email, log in to link                             |
-| `ACCOUNT_UNVERIFIED`       | 409  | An account that never verified this email exists, recover its password |
-| `IDENT_LINKED_ELSEWHERE`   | 409  | The ident belongs to another user                                      |
-| `IDENT_CONFLICT`           | 409  | A v3 ident upgrades onto a key another user holds                      |
-| `LAST_LOGIN_METHOD`        | 409  | The last login method cannot be removed                                |
-| `INVALID_CREDENTIALS`      | 403  | Wrong email or password                                                |
-| `REGISTRATION_DISABLED`    | 403  | Automatic registration is off                                          |
-| `EMAIL_DOMAIN_NOT_ALLOWED` | 403  | The provider policy refuses this email (domain, or not verified)       |
-| `TOKEN_INVALID`            | 403  | Malformed, wrong purpose, revoked or reused token                      |
-| `TOKEN_EXPIRED`            | 410  | Expired emailed token                                                  |
-| `THROTTLED`                | 429  | Too many attempts, or a mail was sent too recently                     |
-| `PASSWORD_BUSY`            | 503  | Too many password hashes are waiting, retry later                      |
-| `INVALID_MFA_CODE`         | 401  | Invalid, replayed, or unrecognised MFA verification or recovery code   |
-| `MFA_NOT_ENABLED`          | 400  | MFA (or specific method) is not enabled for the user                   |
-| `MFA_ALREADY_ENABLED`      | 409  | Factor method is already enabled for the user                          |
-| `MFA_NOT_PENDING`          | 401  | Session is neither logged in nor pending second factor verification    |
-| `MFA_REQUIRED`             | 403  | The operation has `maxMfaAge` and the user has no second factor        |
-| `MFA_STEP_UP_REQUIRED`     | 401  | Second factor older than `maxMfaAge`, `details.maxAge` in seconds      |
-| `INVALID_PHONE`            | 400  | The SMS enrollment phone is not an E.164 number (`+` country code)     |
-| `PASSWORD_POLICY`          | 400  | The password does not satisfy the policy                               |
-| `INVALID_IDENT`            | 400  | Malformed ident                                                        |
-| `UNSUPPORTED_MEDIA_TYPE`   | 415  | `Auth.<Provider>.Token` called without a JSON body                     |
-| `BAD_REQUEST`              | 400  | `complete()` called for a provider name that is not registered         |
+| Code                       | HTTP | Meaning                                                                                                                                                |
+| -------------------------- | ---- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `ACCOUNT_EXISTS`           | 409  | An account owns this email, log in to link                                                                                                             |
+| `ACCOUNT_UNVERIFIED`       | 409  | An account that never verified this email exists, recover its password; at a login: the email is [stale](#stale-address), log in with another identity |
+| `IDENT_LINKED_ELSEWHERE`   | 409  | The ident belongs to another user                                                                                                                      |
+| `IDENT_CONFLICT`           | 409  | A v3 ident upgrades onto a key another user holds                                                                                                      |
+| `LAST_LOGIN_METHOD`        | 409  | The last login method cannot be removed                                                                                                                |
+| `INVALID_CREDENTIALS`      | 403  | Wrong email or password                                                                                                                                |
+| `REGISTRATION_DISABLED`    | 403  | Automatic registration is off                                                                                                                          |
+| `EMAIL_DOMAIN_NOT_ALLOWED` | 403  | The provider policy refuses this email (domain, or not verified)                                                                                       |
+| `TOKEN_INVALID`            | 403  | Malformed, wrong purpose, revoked or reused token                                                                                                      |
+| `TOKEN_EXPIRED`            | 410  | Expired emailed token                                                                                                                                  |
+| `THROTTLED`                | 429  | Too many attempts, or a mail was sent too recently                                                                                                     |
+| `PASSWORD_BUSY`            | 503  | Too many password hashes are waiting, retry later                                                                                                      |
+| `INVALID_MFA_CODE`         | 401  | Invalid, replayed, or unrecognised MFA verification or recovery code                                                                                   |
+| `MFA_NOT_ENABLED`          | 400  | MFA (or specific method) is not enabled for the user                                                                                                   |
+| `MFA_ALREADY_ENABLED`      | 409  | Factor method is already enabled for the user                                                                                                          |
+| `MFA_NOT_PENDING`          | 401  | Session is neither logged in nor pending second factor verification                                                                                    |
+| `MFA_REQUIRED`             | 403  | The operation has `maxMfaAge` and the user has no second factor                                                                                        |
+| `MFA_STEP_UP_REQUIRED`     | 401  | Second factor older than `maxMfaAge`, `details.maxAge` in seconds                                                                                      |
+| `INVALID_PHONE`            | 400  | The SMS enrollment phone is not an E.164 number (`+` country code)                                                                                     |
+| `PASSWORD_POLICY`          | 400  | The password does not satisfy the policy                                                                                                               |
+| `INVALID_IDENT`            | 400  | Malformed ident                                                                                                                                        |
+| `UNSUPPORTED_MEDIA_TYPE`   | 415  | `Auth.<Provider>.Token` called without a JSON body                                                                                                     |
+| `BAD_REQUEST`              | 400  | `complete()` called for a provider name that is not registered                                                                                         |
 
 Importable from `@webda/auth` (`AccountExists`, `Throttled`, `InvalidMfaCode`, `MfaNotEnabled`, ...).
 
@@ -973,6 +990,7 @@ Emailed tokens are purpose-scoped JWTs (audience `webda-email`): register and ve
 - The first proof keeps the password of the account when it is the one its owner gave: somebody else who knows it can
   still log in with it. Second factors set up after the proof, or a password used nowhere else, are the answer.
 - Two accounts of one person are not merged, see [two accounts](#two-accounts).
-- With `verification: "none"` and no mailer nothing can prove an address: the first registration keeps it.
+- With `verification: "none"` and no mailer nothing can prove an address: the first registration keeps it, and a user who
+  links a provider identity loses the login with the password.
 - Linking an identity to a logged session asks for no new authentication: `Authentication.Linked` lets the
   application notify the user.

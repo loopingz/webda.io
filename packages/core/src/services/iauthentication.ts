@@ -61,8 +61,8 @@ export interface ResolvedIdentity {
 }
 
 /**
- * What was removed from an account by the first proof of its address: it was added before anybody proved to own the
- * mailbox, so maybe by somebody else
+ * What was removed from an account by its first proof (verified address or linked provider identity): it was added
+ * before anybody proved anything, so maybe by somebody else
  */
 export interface AccountReset {
   /**
@@ -85,7 +85,7 @@ export interface AccountReset {
  * `unverifiedAccount` is true when the provider vouches for an address that another account holds without having
  * proved it: its owner gets that account back with a password recovery
  *
- * `accountReset` is set when this login was the first proof of the address of the account
+ * `accountReset` is set when this login was the first proof of the account
  */
 export type AuthResult =
   | ({ status: "ok"; user: any; unverifiedAccount?: boolean; accountReset?: AccountReset } & IssuedTokens)
@@ -278,8 +278,8 @@ export interface EventAuthenticationSessionsRevoked<T extends User = User> exten
 }
 
 /**
- * Emitted when somebody proved for the first time to own the address of an account (recovery, verification link,
- * registration or provider vouching for it): what was added to it before is removed
+ * Emitted at the first proof of an account (recovery, verification link, registration with its link or linked provider
+ * identity): what was added to it before, other addresses included, is removed
  *
  * The account may have been opened by someone else: remove here what your application, or another module, attached to
  * it as a credential (API keys, remembered consents). The user is worth telling what they have to set up again.

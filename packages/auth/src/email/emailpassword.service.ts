@@ -772,6 +772,9 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     await this.checkPassword(normalized, ident, user, password);
     // A verified password is the one of a user, found through its ident
     const [account, emailIdent] = [user as User, ident as Ident];
+    if (await runAsSystem(() => auth.isStale(emailIdent))) {
+      throw new AccountUnverified("This email was never verified, log in with another identity and verify it");
+    }
     return auth.complete({
       provider: "email",
       providerUid: normalized,
@@ -854,8 +857,11 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       if (holder) {
         return this.verifyHolder(held, holder, password);
       }
-      // Its account does not exist anymore
-      await runAsSystem(() => held.ref().delete());
+      // Its account does not exist anymore, or proved another identity and not this address
+      await runAsSystem(async () => {
+        await auth.releaseAddress(held);
+        await held.ref().delete();
+      });
     }
     const safeProfile = sanitizeProfile(auth.getUserModel(), profile);
     const user: User = await runAsSystem(() =>
@@ -924,7 +930,10 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     const ctx = useContext<any>();
     const source = this.sourceOf(ctx);
     const { account, summary } = await runAsSystem(async () => {
-      const reset = await auth.resetUnproven(await auth.unprovenOf(ident, user.getUUID()), [], ctx);
+      const userId = user.getUUID();
+      const reset = (await auth.isUnproven(userId))
+        ? await auth.endUnproven(userId, [ident], ident.providerUid, ctx)
+        : undefined;
       const account = reset?.user ?? user;
       await ident.ref().patch({ verifiedAt: new Date() } as any);
       await this.rememberSource(account, source);
@@ -1038,7 +1047,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       await ident.ref().patch({ _throttle: markSent(ident._throttle, undefined, slot) } as any);
     }
     const token = await signEmailToken(userId ? "verify" : "register", { email: normalized, sub: userId });
-    return { token, accountExists: !!owner && owner !== userId };
+    return { token, accountExists: owner !== userId && !!(await auth.holderOf(ident)) };
   }
 
   /**
@@ -1113,8 +1122,9 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   }
 
   /**
-   * Complete a verification; nothing changes unless every check passes. The first proof of the address of the account
-   * ends what was added to it before, sessions included: this one is replaced by a new one
+   * Complete a verification; nothing changes unless every check passes. The first proof of the account ends what was
+   * added to it before, other addresses and sessions included: this one is replaced by a new one. On an account that has
+   * a proven identity, the address is only added
    * @param claims - verified token claims
    * @param claims.email - email of the token
    * @param claims.sub - user id
@@ -1131,24 +1141,27 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     const userId = claims.sub;
     const source = this.sourceOf(ctx);
     const reset = await runAsSystem(async () => {
+      // Without ident when another proof removed the address since the mail was sent: this one adds it
       const ident = await this.getIdent(claims.email);
-      if (!ident) {
-        throw new TokenInvalid();
-      }
       const auth = useAuthentication();
-      const reset = await auth.resetUnproven(await auth.unprovenOf(ident, userId), [], ctx);
-      const claim = await auth.claimEmail(claims.email, userId, ident);
-      if (claim === "owned") {
-        throw new IdentLinkedElsewhere();
-      }
-      if (claim === "held") {
+      const holder = ident?.getUser()?.toString();
+      // Checked first: an address that cannot be claimed costs nothing to the account
+      if (holder && holder !== userId && (await auth.holderOf(ident))) {
         throw new AccountUnverified();
+      }
+      const taken = !!holder && holder !== userId && ident!.isVerified();
+      const reset =
+        !taken && (await auth.isUnproven(userId))
+          ? await auth.endUnproven(userId, ident ? [ident] : [], claims.email, ctx)
+          : undefined;
+      if ((await auth.claimEmail(claims.email, userId, ident)) !== "claimed") {
+        throw new IdentLinkedElsewhere();
       }
       if (reset) {
         await this.rememberSource(reset.user, source);
         await reset.user.ref().patch({ __knownSources: reset.user.__knownSources } as any);
       }
-      return reset && { ...reset, ident };
+      return reset && { ...reset, ident: (await this.getIdent(claims.email)) as Ident };
     });
     if (reset) {
       useAuthentication().renewSession(ctx, reset.ident);
@@ -1208,7 +1221,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
         .ref(ident.getUser().toString())
         .get()
         .catch(() => undefined);
-      if (!user || !(user as any)?.password?.hasPassword()) return;
+      if (!user || !(user as any)?.password?.hasPassword() || (await useAuthentication().isStale(ident))) return;
       await ident.ref().patch({ _throttle: markSent(ident._throttle, undefined, "lastRecoverySentAt") } as any);
       const t = await signEmailToken("recover", {
         email: normalized,
@@ -1252,19 +1265,23 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       if (ident?.getUser()?.toString() !== user.getUUID()) {
         throw new TokenInvalid();
       }
+      const proven = await auth.isProven(ident);
+      if (!proven && !(await auth.isUnproven(userId))) {
+        throw new TokenInvalid();
+      }
       // Checked before anything changes: a recovery that cannot revoke the sessions must not set the password
       if (!useDynamicService<any>("TokenService")) {
         throw new Error("Password recovery requires the TokenService to revoke sessions");
       }
       await (user as any).password.set(password, { network, known: true });
-      if (await auth.isProven(ident)) {
+      if (proven) {
         // Receiving the mail proves the owner: what was counted against the previous password no longer delays them
         user._passwordAttempts = 0;
         await user.save();
         await auth.revokeSessions(user, "recovery", useContext());
       } else {
-        // Receiving the mail is the first proof of the address: nothing added before it is kept
-        await auth.resetAccount(user, [ident], "recovery", useContext());
+        // Receiving the mail is the first proof of the account: nothing added before it is kept
+        await auth.resetAccount(user, [ident], ident.providerUid, "recovery", useContext());
       }
       // and their address: failed logins from elsewhere do not delay the login that follows
       await this.rememberSource(user, source);
@@ -1344,7 +1361,10 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       const { email } = await verifyEmailToken(token, "recover");
       const ident = await this.getIdent(email);
       // The page warns that the identities, second factors and encryption keys of the account will be removed
-      const reset = !!ident?.getUser() && !(await runAsSystem(() => useAuthentication().isProven(ident)));
+      const auth = useAuthentication();
+      const holder = ident?.getUser()?.toString();
+      if (holder && (await runAsSystem(() => auth.isStale(ident as Ident)))) throw new TokenInvalid();
+      const reset = !!holder && !(await runAsSystem(() => auth.isProven(ident as Ident)));
       ctx.writeHead(302, { Location: `${recover}?token=${encodeURIComponent(token)}${reset ? "&reset=true" : ""}` });
     } catch (err) {
       ctx.writeHead(302, {

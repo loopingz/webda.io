@@ -1030,7 +1030,7 @@
         },
         "AccountReset": {
           "additionalProperties": false,
-          "description": "What was removed from an account by the first proof of its address: it was added before anybody proved to own the\nmailbox, so maybe by somebody else",
+          "description": "What was removed from an account by its first proof (verified address or linked provider identity): it was added\nbefore anybody proved anything, so maybe by somebody else",
           "properties": {
             "keysArchived": {
               "default": false,
@@ -1126,7 +1126,7 @@
           "$ref": "#/definitions/%232"
         }
       ],
-      "description": "Result of an authentication completion\n\n`unverifiedAccount` is true when the provider vouches for an address that another account holds without having\nproved it: its owner gets that account back with a password recovery\n\n`accountReset` is set when this login was the first proof of the address of the account",
+      "description": "Result of an authentication completion\n\n`unverifiedAccount` is true when the provider vouches for an address that another account holds without having\nproved it: its owner gets that account back with a password recovery\n\n`accountReset` is set when this login was the first proof of the account",
       "definitions": {
         "#2": {
           "additionalProperties": false,
@@ -1157,7 +1157,7 @@
         },
         "AccountReset": {
           "additionalProperties": false,
-          "description": "What was removed from an account by the first proof of its address: it was added before anybody proved to own the\nmailbox, so maybe by somebody else",
+          "description": "What was removed from an account by its first proof (verified address or linked provider identity): it was added\nbefore anybody proved anything, so maybe by somebody else",
           "properties": {
             "keysArchived": {
               "default": false,
@@ -1281,7 +1281,7 @@
       "definitions": {
         "AccountReset": {
           "additionalProperties": false,
-          "description": "What was removed from an account by the first proof of its address: it was added before anybody proved to own the\nmailbox, so maybe by somebody else",
+          "description": "What was removed from an account by its first proof (verified address or linked provider identity): it was added\nbefore anybody proved anything, so maybe by somebody else",
           "properties": {
             "keysArchived": {
               "default": false,

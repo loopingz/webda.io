@@ -1,7 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { createHash } from "node:crypto";
-import { HttpContext, Ident, runAsSystem, useRouter, useService, type WebContext } from "@webda/core";
+import { HttpContext, Ident, runAsSystem, useRouter, useService, User, type WebContext } from "@webda/core";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { AuthTest } from "../test/authtest.js";
@@ -587,9 +587,9 @@ class OAuthProviderTest extends AuthTest {
 
   @test
   async callbackTellsAnUnverifiedAccountHoldsTheAddress() {
-    const { user } = await this.op<any>("Auth.Fake.Token", { token: "holder1,,0" });
+    const user = await runAsSystem(() => User.create({ displayName: "Holder" } as any));
     const held = new Ident({ ...Ident.key("held@x.com", "email"), email: "held@x.com" } as any);
-    held.setUser(user.uuid);
+    held.setUser(user.getUUID());
     await runAsSystem(() => held.getRepository().create(held));
     const browser = await this.browser();
     const q = await this.start(browser);
@@ -602,11 +602,13 @@ class OAuthProviderTest extends AuthTest {
   @test
   async callbackTellsWhatTheFirstProofRemoved() {
     const browser = await this.browser();
-    await this.op("Auth.Fake.Token", { token: "first1,first@y.com,1" }, browser.ctx);
-    const { userId } = browser.ctx.getSession();
-    const held = new Ident({ ...Ident.key("first@x.com", "email"), email: "first@x.com" } as any);
-    held.setUser(userId);
-    await runAsSystem(() => held.getRepository().create(held));
+    const user = await runAsSystem(() => User.create({ displayName: "First" } as any));
+    for (const email of ["first@x.com", "second@x.com"]) {
+      const held = new Ident({ ...Ident.key(email, "email"), email } as any);
+      held.setUser(user.getUUID());
+      await runAsSystem(() => held.getRepository().create(held));
+    }
+    browser.ctx.getSession().login(user.getUUID(), "first@x.com:email", { provider: "email", amr: ["pwd"] });
     const q = await this.start(browser);
     assert.strictEqual(
       (await this.route(browser, "callback", { code: "sub-first,first@x.com,1", state: q.state })).location,

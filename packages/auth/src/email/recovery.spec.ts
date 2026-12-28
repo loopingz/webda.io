@@ -232,9 +232,12 @@ class RecoveryTest extends EmailTest {
     const ident = await Ident.ref(Ident.key("free@x.com", "email")).get();
     assert.ok(ident.isVerified());
     assert.strictEqual(ident.getUser().toString(), me);
-    // Non-existent ident with matching sub throws TokenInvalid (line 607)
+    // The ident may be gone since the mail was sent: the proof adds the address
     const missingTok = await signEmailToken("verify", { email: "missing-ident@x.com", sub: me });
-    await rejectsWith(() => this.op("Auth.Email.Verify", { token: missingTok }, ctx), "TOKEN_INVALID");
+    await this.op("Auth.Email.Verify", { token: missingTok }, ctx);
+    const added = await Ident.ref(Ident.key("missing-ident@x.com", "email")).get();
+    assert.ok(added.isVerified());
+    assert.strictEqual(added.getUser().toString(), me);
     // Ident proven by someone else: IdentLinkedElsewhere even with a matching token sub
     const ownedByOther = new Model({
       ...Ident.key("other-owned@x.com", "email"),

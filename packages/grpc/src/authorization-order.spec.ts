@@ -251,11 +251,11 @@ class GrpcAuthorizationOrderTest extends WebdaApplicationTest {
       unregisterOperationAuthorizer(slow);
       summed.mockRestore();
     }
-    // An empty message, or none, is an empty input
+    // An empty message is an empty input, no message is none
     assert.strictEqual(await this.call("Optional", message("hi")), GrpcStatus.OK);
     assert.strictEqual(await this.call("Optional", frame(Buffer.alloc(0))), GrpcStatus.OK);
-    assert.strictEqual(await this.call("Optional", Buffer.alloc(0)), GrpcStatus.OK);
-    assert.strictEqual(fixtureState.echoCalls, 3);
+    assert.strictEqual(await this.call("Optional", Buffer.alloc(0)), GrpcStatus.UNIMPLEMENTED);
+    assert.strictEqual(fixtureState.echoCalls, 2);
   }
 
   @test
@@ -299,7 +299,8 @@ class GrpcAuthorizationOrderTest extends WebdaApplicationTest {
     const messages: { data: Buffer; text?: string; failure?: number }[] = [
       { data: message("hi"), text: "hi" },
       { data: message("no"), text: "no" },
-      { data: Buffer.alloc(0) },
+      { data: frame(Buffer.alloc(0)) },
+      { data: Buffer.alloc(0), failure: GrpcStatus.UNIMPLEMENTED },
       { data: frame(Buffer.from([0x0f])), failure: GrpcStatus.INVALID_ARGUMENT },
       { data: frame(Buffer.from("{}"), 1), failure: GrpcStatus.UNIMPLEMENTED },
       { data: Buffer.from([0, 0x7f, 0, 0, 0]), failure: GrpcStatus.RESOURCE_EXHAUSTED }

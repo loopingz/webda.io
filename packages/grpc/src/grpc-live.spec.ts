@@ -1,10 +1,13 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { EventEmitter } from "node:events";
-import { connect } from "node:http2";
+import { connect, constants, type Http2ServerRequest } from "node:http2";
+import { createConnection } from "node:net";
+import { spawn } from "node:child_process";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import * as grpc from "@grpc/grpc-js";
 import * as protoLoader from "@grpc/proto-loader";
 import {
@@ -398,6 +401,181 @@ class GrpcLiveTest extends WebdaApplicationTest {
     await until(() => fixtureState.connectClosed);
   }
 
+  /**
+   * Open a call with a raw HTTP/2 client, that can leave it unfinished
+   * @param method - the method of the fixture
+   * @returns the request, the status headers received and the session to close
+   */
+  async rawCall(method: string) {
+    await this.connect();
+    const http = useService("HttpServer" as any) as any;
+    const session = connect(`http://127.0.0.1:${http.server.address().port}`);
+    const request = session.request({
+      ":method": "POST",
+      ":path": `/webda.FixtureService/${method}`,
+      "content-type": "application/grpc"
+    });
+    const received: Record<string, any> = {};
+    request.on("response", headers => Object.assign(received, headers));
+    request.on("trailers", trailers => Object.assign(received, trailers));
+    request.on("error", () => {});
+    request.resume();
+    return { request, received, session };
+  }
+
+  @test
+  async aStreamedInputCutBeforeItsEndFails() {
+    // { value: 1 } as a double or a float, whatever the generated type is
+    const definition: any = protoLoader.loadSync((await this.connect(), protoFile), { keepCase: true });
+    const message = definition["webda.FixtureService"].Sum.requestSerialize({ value: 1 });
+    const frame = Buffer.concat([Buffer.from([0, 0, 0, 0, message.length]), message]);
+    const run = async (leave: (request: any) => void) => {
+      fixtureState.sums = [];
+      const { request, session, received } = await this.rawCall("Sum");
+      request.write(frame);
+      await new Promise(r => setTimeout(r, 200));
+      leave(request);
+      await until(() => fixtureState.sums.length > 0);
+      session.close();
+      return { sums: fixtureState.sums, status: received["grpc-status"] };
+    };
+    const cut = ["cut after 1: OperationCancelledError"];
+    assert.deepStrictEqual((await run(request => request.end())).sums, ["complete 1"]);
+    // In the middle of a message, by the loss of the connection
+    assert.deepStrictEqual(await run(request => request.end(frame.subarray(0, 7))), {
+      sums: cut,
+      status: String(grpc.status.INTERNAL)
+    });
+    assert.deepStrictEqual((await run(request => request.session.destroy())).sums, cut);
+  }
+
+  @test
+  async aResetCutsTheInputEvenAfterTheEndOfTheStream() {
+    await this.connect();
+    const { port } = (useService("HttpServer" as any) as any).server.address();
+    const definition: any = protoLoader.loadSync(protoFile, { keepCase: true });
+    const message = definition["webda.FixtureService"].Sum.requestSerialize({ value: 1 });
+    // The frames are written by hand: what a client sends when it cancels depends on its version of Node.js
+    const frame = (type: number, flags: number, payload: Buffer = Buffer.alloc(0), id = 1) => {
+      const header = Buffer.alloc(9);
+      header.writeUIntBE(payload.length, 0, 3);
+      header[3] = type;
+      header[4] = flags;
+      header.writeUInt32BE(id, 5);
+      return Buffer.concat([header, payload]);
+    };
+    const headers = Object.entries({
+      ":method": "POST",
+      ":scheme": "http",
+      ":path": "/webda.FixtureService/Sum",
+      ":authority": "localhost",
+      "content-type": "application/grpc"
+    }).flatMap(([name, value]) => [
+      Buffer.from([0, name.length]),
+      Buffer.from(name),
+      Buffer.from([value.length, ...Buffer.from(value)])
+    ]);
+    const end = frame(0, 1);
+    const reset = frame(3, 0, Buffer.from([0, 0, 0, constants.NGHTTP2_CANCEL]));
+    const run = async (last: Buffer) => {
+      fixtureState.sums = [];
+      const socket = createConnection(port, "127.0.0.1");
+      socket.on("error", () => {});
+      socket.resume();
+      socket.write(
+        Buffer.concat([
+          Buffer.from("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"),
+          frame(4, 0, undefined, 0),
+          frame(1, 4, Buffer.concat(headers)),
+          frame(0, 0, Buffer.concat([Buffer.from([0, 0, 0, 0, message.length]), message]))
+        ])
+      );
+      await new Promise(resolve => setTimeout(resolve, 200));
+      socket.write(last);
+      await until(() => fixtureState.sums.length > 0);
+      socket.destroy();
+      return fixtureState.sums;
+    };
+    assert.deepStrictEqual(await run(end), ["complete 1"]);
+    assert.deepStrictEqual(await run(reset), ["cut after 1: OperationCancelledError"]);
+    assert.deepStrictEqual(await run(Buffer.concat([end, reset])), ["cut after 1: OperationCancelledError"]);
+  }
+
+  @test
+  async theCancellationsOfAnotherProcessCutTheInput() {
+    await this.connect();
+    const { server } = useService("HttpServer" as any) as any;
+    fixtureState.connects = [];
+    const calls = 150;
+    // The client ended the stream before its reset: only then may the input look complete, when the reset is late
+    let ended = 0;
+    const count = (req: Http2ServerRequest) =>
+      req.on("end", () => {
+        // A reset alone ends the request too, once the stream is aborted
+        if (!req.stream.aborted) ended++;
+      });
+    server.on("request", count);
+    const script = `
+      import * as grpc from "@grpc/grpc-js";
+      import * as protoLoader from "@grpc/proto-loader";
+      const [file, address] = process.argv.slice(1);
+      const { webda } = grpc.loadPackageDefinition(protoLoader.loadSync(file, { keepCase: true, oneofs: false }));
+      const client = new webda.FixtureService(address, grpc.credentials.createInsecure());
+      for (let i = 0; i < ${calls}; i++) {
+        await new Promise(resolve => {
+          const call = client.Connect();
+          call.on("error", () => resolve());
+          // The echo of the message: the operation reads its input
+          call.on("data", ({ frame }) => frame.startsWith("echo") && setTimeout(() => call.cancel(), 5));
+          call.write({ frame: "a" });
+        });
+      }
+      client.close();`;
+    const child = spawn(
+      process.execPath,
+      ["--input-type=module", "-e", script, protoFile, `127.0.0.1:${server.address().port}`],
+      { cwd: fileURLToPath(new URL("..", import.meta.url)), stdio: ["ignore", "ignore", "pipe"] }
+    );
+    let errors = "";
+    child.stderr.on("data", data => (errors += data));
+    try {
+      const code = await new Promise(resolve => child.on("close", resolve));
+      assert.strictEqual(code, 0, errors);
+      await until(() => fixtureState.connects.length === calls);
+    } finally {
+      child.kill();
+      server.off("request", count);
+    }
+    const cut = fixtureState.connects.filter(end => end === "OperationCancelledError").length;
+    const complete = fixtureState.connects.filter(end => end === "complete").length;
+    assert.strictEqual(cut + complete, calls, String(new Set(fixtureState.connects)));
+    assert.ok(complete <= ended, `${complete} complete inputs, ${ended} ended streams`);
+  }
+
+  @test
+  async aUnaryCallWithoutMessageDoesNotRun() {
+    const client = await this.connect();
+    fixtureState.echoCalls = 0;
+    const { request, received, session } = await this.rawCall("Touch");
+    const over = new Promise(resolve => request.on("close", resolve));
+    request.end();
+    await over;
+    const reset = await this.rawCall("Touch");
+    const left = new Promise(resolve => reset.request.on("close", resolve));
+    await new Promise(r => setTimeout(r, 200));
+    reset.request.close(constants.NGHTTP2_CANCEL);
+    await left;
+    // An empty message is one
+    const out = await new Promise<any>((resolve, reject) =>
+      client.Touch({}, (err: Error, res: any) => (err ? reject(err) : resolve(res)))
+    );
+    session.close();
+    reset.session.close();
+    assert.strictEqual(fixtureState.echoCalls, 1);
+    assert.strictEqual(out.text, "none");
+    assert.strictEqual(received["grpc-status"], String(grpc.status.UNIMPLEMENTED));
+  }
+
   @test
   async drainedLeavesNoListenerAndStopsWhenTheResponseIsOver() {
     const response = new EventEmitter() as any;
@@ -526,7 +704,7 @@ class GrpcLiveTest extends WebdaApplicationTest {
   }
 
   @test
-  async aUnaryCallEndedWithoutAMessageHasAnEmptyInput() {
+  async aUnaryCallEndedWithoutAMessageIsRefused() {
     await this.connect();
     const fixture = useService("Fixture" as any) as any;
     const inputs: unknown[] = [];
@@ -550,9 +728,8 @@ class GrpcLiveTest extends WebdaApplicationTest {
       // Half-close without any frame
       request.end();
       await closed;
-      // The input is an empty object: validation refuses it for its missing `text`, the operation is not called
-      assert.strictEqual(received["grpc-status"], String(grpc.status.INVALID_ARGUMENT));
-      assert.match(decodeURIComponent(received["grpc-message"]), /must have required property 'text'/);
+      assert.strictEqual(received["grpc-status"], String(grpc.status.UNIMPLEMENTED));
+      assert.match(decodeURIComponent(received["grpc-message"]), /no request message/);
       assert.deepStrictEqual(inputs, []);
     } finally {
       delete fixture.echo;

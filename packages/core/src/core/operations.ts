@@ -1145,7 +1145,15 @@ async function checkOperation(context: OperationContext, operationId: string, pr
 export async function resolveArguments(context: OperationContext, operation: OperationDefinition): Promise<any[]> {
   if (hasStreamedInput(operation)) {
     const source = context.getExtension<AsyncIterable<unknown>>("operationInputStream");
-    return [validatedStream(operation.id, operation.input, source)];
+    const stream = validatedStream(operation.id, operation.input, source);
+    const next = stream.next.bind(stream);
+    stream.next = () => {
+      const message = next();
+      // An operation may ask for a message before it awaits it: a cut meanwhile must not be an unhandled rejection
+      message.catch(() => {});
+      return message;
+    };
+    return [stream];
   }
   // Prefer the merged-and-coerced object that `checkOperation` left on the
   // context. Re-merging here would discard AJV's `coerceTypes` rewrites

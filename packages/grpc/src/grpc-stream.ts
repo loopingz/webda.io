@@ -105,9 +105,13 @@ export class GrpcStream<RequestType = any, ResponseType = any> {
    */
   private onCancelHandler?: () => void;
   /**
-   * Chunk
+   * Bytes received and not decoded yet, null when there is none
    */
   private chunk: Buffer | null = null;
+  /**
+   * Buffer that starts with `chunk` and has room after it, null when `chunk` is only a part of what was received
+   */
+  private storage: Buffer | null = null;
   /**
    * Failed
    */
@@ -153,7 +157,7 @@ export class GrpcStream<RequestType = any, ResponseType = any> {
     req.on("data", (data: Buffer) => {
       // Once the response is over, what the client still sends is dropped
       if (this.failed || (this.response as any).writableEnded) return;
-      this.chunk = this.chunk ? Buffer.concat([this.chunk, data]) : data;
+      this.chunk = this.append(data);
       while (this.chunk.length >= 5) {
         const compressed = this.chunk.readUInt8(0);
         const length = this.chunk.readUInt32BE(1);
@@ -165,6 +169,8 @@ export class GrpcStream<RequestType = any, ResponseType = any> {
         if (this.chunk.length < 5 + length) break;
         const message = this.chunk.subarray(5, 5 + length);
         this.chunk = this.chunk.subarray(5 + length);
+        // The message may be a view of it: never write there again
+        this.storage = null;
         let decoded: RequestType;
         try {
           decoded = this.definition.requestDeserialize(message);
@@ -198,6 +204,27 @@ export class GrpcStream<RequestType = any, ResponseType = any> {
   }
 
   /**
+   * Add received bytes to the ones not decoded yet
+   *
+   * They are written after the previous ones, in a buffer that doubles when it is full: a message in many parts is
+   * copied in linear time, and never takes more than twice what was received.
+   * @param data - the bytes received
+   * @returns all the bytes to decode
+   */
+  private append(data: Buffer): Buffer {
+    if (!this.chunk) {
+      return data;
+    }
+    const length = this.chunk.length + data.length;
+    if (!this.storage || this.storage.length < length) {
+      this.storage = Buffer.allocUnsafe(Math.max(length, 2 * this.chunk.length));
+      this.chunk.copy(this.storage);
+    }
+    data.copy(this.storage, this.chunk.length);
+    return this.storage.subarray(0, length);
+  }
+
+  /**
    * Observe the status the response ends with (trailers sent)
    * @param listener - called with the gRPC status code
    */
@@ -223,7 +250,7 @@ export class GrpcStream<RequestType = any, ResponseType = any> {
     if (err) useLog("ERROR", `gRPC stream: ${message}`, err);
     if (this.failed) return;
     this.failed = true;
-    this.chunk = null;
+    this.chunk = this.storage = null;
     this.end(status, message);
     // The response is over whatever the client does next: whoever feeds on this stream must stop
     this.onCancelHandler?.();

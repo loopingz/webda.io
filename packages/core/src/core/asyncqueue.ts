@@ -1,6 +1,6 @@
 /**
  * A push-based async iterable: producers push, one consumer iterates. `end()` (or the consumer leaving the loop)
- * finishes it; items pushed after the end are dropped.
+ * finishes it; items pushed after the end are dropped. `fail()` finishes it with an error, thrown to the consumer.
  */
 export class AsyncQueue<T> implements AsyncIterable<T> {
   /**
@@ -10,11 +10,15 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
   /**
    * Waiters
    */
-  private waiters: ((result: IteratorResult<T>) => void)[] = [];
+  private waiters: { resolve: (result: IteratorResult<T>) => void; reject: (error: Error) => void }[] = [];
   /**
    * Done
    */
   private done = false;
+  /**
+   * Error that ended the queue
+   */
+  private error?: Error;
   /**
    * Sizes
    */
@@ -53,7 +57,7 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
   push(item: T, size?: number): void {
     if (this.done) return;
     const waiter = this.waiters.shift();
-    if (waiter) waiter({ value: item, done: false });
+    if (waiter) waiter.resolve({ value: item, done: false });
     else {
       const bytes = size ?? this.size?.(item) ?? 0;
       this.items.push(item);
@@ -90,7 +94,21 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
     }
     if (this.done) return;
     this.done = true;
-    for (const waiter of this.waiters.splice(0)) waiter({ value: undefined, done: true });
+    for (const waiter of this.waiters.splice(0)) waiter.resolve({ value: undefined, done: true });
+  }
+
+  /**
+   * End the queue before its natural end: the consumer gets the items already pushed, then the error. Nothing happens
+   * once the queue is ended.
+   * @param error - thrown to the consumer
+   * @param discard - also drop the items not consumed yet
+   */
+  fail(error: Error, discard: boolean = false): void {
+    if (!this.done) {
+      this.error = error;
+      for (const waiter of this.waiters.splice(0)) waiter.reject(error);
+    }
+    this.end(discard);
   }
 
   /**
@@ -103,8 +121,9 @@ export class AsyncQueue<T> implements AsyncIterable<T> {
       this.bytes -= this.sizes.shift()!;
       return Promise.resolve({ value, done: false });
     }
+    if (this.error) return Promise.reject(this.error);
     if (this.done) return Promise.resolve({ value: undefined, done: true });
-    return new Promise(resolve => this.waiters.push(resolve));
+    return new Promise((resolve, reject) => this.waiters.push({ resolve, reject }));
   }
 
   /**

@@ -72,6 +72,16 @@ pnpm add @webda/aws
 | `hostHeader`     | none                | Header the `trustedProxies` write the public host in                                                       |
 | `schemeHeader`   | `X-Forwarded-Proto` | Header the `trustedProxies` write the scheme of the client in                                              |
 
+It serves the requests of an API Gateway in the payload format 1.0 (always the one of a REST API) and of an Application
+Load Balancer. A request in another format, such as the 2.0 of a function URL, is answered 501: set the payload format
+version of the integration of an HTTP API to 1.0. An event that is not a request, a `launch` command or an event of a
+known source fails the invocation. Whoever may invoke the function can `launch` any public method of any service: list
+the services it is for in `allowedLaunchServices`.
+
+A response that is not text is sent as base64. A REST API only decodes it for the types in its `binaryMediaTypes`:
+the `CloudFormationDeployer` sets none, add them as `BinaryMediaTypes` in its `APIGateway`. Behind
+a load balancer, turn on the multi-value headers of the target group: without them the cookies are not sent.
+
 What a request is seen with (`getHttpContext()`, the absolute URLs, the `Secure` flag of the cookies) comes from the
 platform:
 

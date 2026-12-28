@@ -1,5 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
+import { vi } from "vitest";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
 import { GrpcStream, GrpcStatus, GrpcMethodDef, GRPC_MAX_MESSAGE_SIZE } from "./grpc-stream.js";
@@ -270,6 +271,39 @@ class GrpcStreamTest {
     req.emit("data", part2);
     assert.strictEqual(received.length, 1, "Should deliver message after all parts arrive");
     assert.deepStrictEqual(received[0], { key: "value" });
+  }
+
+  @test
+  async aMessageInSmallPartsIsCopiedInLinearTime() {
+    const req = createMockRequest();
+    const mock = createMockResponse();
+    const stream = new GrpcStream(req as any, mock.res, createJsonMethodDef());
+    const received: string[] = [];
+    stream.onMessage(message => {
+      received.push(message);
+    });
+    const text = Array.from({ length: 50000 }, (_, i) => String.fromCharCode(97 + (i % 26))).join("");
+    const frames = Buffer.concat([text, "b", text].map(value => createGrpcFrame(Buffer.from(JSON.stringify(value)))));
+    const { allocUnsafe: allocate, concat } = Buffer;
+    let allocated = 0;
+    const spies = [
+      vi.spyOn(Buffer, "allocUnsafe").mockImplementation(size => {
+        allocated += size;
+        return allocate(size);
+      }),
+      vi.spyOn(Buffer, "concat").mockImplementation(list => {
+        const joined = concat(list);
+        allocated += joined.length;
+        return joined;
+      })
+    ];
+    try {
+      for (let i = 0; i < frames.length; i += 50) req.emit("data", frames.subarray(i, i + 50));
+    } finally {
+      spies.forEach(spy => spy.mockRestore());
+    }
+    assert.deepStrictEqual(received, [text, "b", text]);
+    assert.ok(allocated < 4 * frames.length, `${allocated} bytes allocated for ${frames.length}`);
   }
 
   @test

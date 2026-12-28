@@ -3,6 +3,7 @@ import acceptLanguage from "accept-language";
 import * as http from "http";
 import { HttpContext } from "./httpcontext.js";
 import { refreshSessionRoles, restoreSessionRoles } from "./sessionroles.js";
+import { textOrBytes } from "./output.js";
 import { Readable, Writable } from "node:stream";
 import { WritableStreamBuffer } from "stream-buffers";
 import { stringifySetCookie } from "cookie";
@@ -386,7 +387,7 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
       await this.saveSession();
       await super.end();
       if (this._stream instanceof WritableStreamBuffer && (<WritableStreamBuffer>this._stream).size()) {
-        this._body = (<WritableStreamBuffer>this._stream).getContents().toString();
+        this._body = textOrBytes(<Buffer>(<WritableStreamBuffer>this._stream).getContents());
         this.statusCode = this.statusCode < 300 ? 200 : this.statusCode;
       }
       // Flush headers and body to the HTTP response stream
@@ -517,6 +518,8 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
     // The SessionManager writes the session cookie: save the session before the headers leave
     await this.saveSession();
     const headers = this.getResponseHeaders();
+    // A response kept in memory is not sent: whoever reads it needs its headers
+    const kept = this._stream instanceof WritableStreamBuffer ? { ...headers } : {};
     const setCookies = this.getSetCookieHeaders();
     if (setCookies.length) {
       headers["Set-Cookie"] = setCookies;
@@ -531,7 +534,7 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
       this.headersFlushed = true;
       (this._stream as any).writeHead(this.statusCode || 200, headers);
     }
-    this._outputHeaders = {};
+    this._outputHeaders = kept;
   }
 
   /**

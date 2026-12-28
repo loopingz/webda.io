@@ -1285,7 +1285,7 @@
         "description": "LambdaServer parameters",
         "properties": {
           "allowedLaunchServices": {
-            "description": "Optional allowlist of service names permitted for `command: \"launch\"` invocations",
+            "description": "Services a `command: \"launch\"` invocation may call\n\nWithout it, whoever may invoke the function can call any public method of any service.",
             "items": {
               "type": "string"
             },

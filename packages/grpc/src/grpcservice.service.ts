@@ -35,6 +35,20 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Http2ServerRequest } from "node:http2";
 
 /**
+ * Time between the end of a streamed input and its acceptance as complete, in milliseconds
+ *
+ * Up to Node.js 24, a client that cancels ends its stream, then resets it. Nothing tells this end from a normal one when
+ * it is read: the reset is in the same packet or in one of the next. This is a best effort, a later reset is missed.
+ */
+const RESET_AFTER_END_DELAY = 2;
+
+/**
+ * Turns of the event loop after {@link RESET_AFTER_END_DELAY}: in a busy process the reset may have arrived in time and
+ * not be read yet
+ */
+const RESET_AFTER_END_TURNS = 4;
+
+/**
  * Parameters for the gRPC service
  */
 export class GrpcServiceParameters extends OperationsTransportParameters {
@@ -622,14 +636,14 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
         // The operation does not keep up: stop it rather than buffering without limit
         stream.sendError(GrpcStatus.RESOURCE_EXHAUSTED, bytes ? "Too many queued bytes" : "Too many queued messages");
         ctx.cancel();
-        input.end(true);
+        input.fail(new WebdaError.OperationCancelledError(), true);
       }
     };
     const deadlines = this.armDeadlines(req, streaming, message => {
       if (finished()) return;
       stream.sendError(GrpcStatus.DEADLINE_EXCEEDED, message);
       ctx.cancel();
-      input.end(true);
+      input.fail(new WebdaError.OperationCancelledError(), true);
     });
     stream.onSend(deadlines.active);
     // Handlers first: data may arrive while the session loads
@@ -639,18 +653,26 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       input.push(this.cleanMessage(message), size);
       if (consumed) checkQueue();
     });
-    stream.onEnd(() => {
+    stream.onEnd(async () => {
       deadlines.received();
+      if (streamed) {
+        await new Promise(resolve => setTimeout(resolve, RESET_AFTER_END_DELAY));
+        for (let turn = 0; turn < RESET_AFTER_END_TURNS; turn++) {
+          await new Promise(resolve => setImmediate(resolve));
+        }
+      }
+      // Does nothing when a reset failed it meanwhile
       input.end();
     });
     stream.onCancel(() => {
       ctx.cancel();
-      input.end();
+      // The operation must not take what it received for the whole input
+      input.fail(new WebdaError.OperationCancelledError());
     });
     // Whatever ends the response (client gone, or the stream failing on a bad frame): stop the operation
     res.on("close", () => {
       ctx.cancel();
-      input.end();
+      input.fail(new WebdaError.OperationCancelledError());
     });
     // The stream may fail itself (bad frame, ...): it then ends the response, nothing more must be written
     const finished = () => ctx.isCancelled || (res as any).writableEnded;
@@ -687,7 +709,12 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
         ctx.setMessageSource(async () => {
           req.resume?.();
           const first = await input.next();
-          return first.done ? {} : first.value;
+          if (first.done && !finished()) {
+            // Also how some clients start a reset
+            stream.sendError(GrpcStatus.UNIMPLEMENTED, "The call has no request message");
+          }
+          if (first.done) throw new WebdaError.OperationCancelledError();
+          return first.value;
         });
       }
       if (finished()) return;

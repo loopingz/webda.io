@@ -130,9 +130,30 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
   also checked at its upgrade, with `probe: true`; a refusal that only comes with the call closes it with `4403`.
 - The request headers (gRPC metadata included) and the session are available through `useContext()`, also after a
   `yield`.
-- When the client goes away, the input ends and the generator is closed (`finally` blocks run) at its next write or
-  `drained()` call, on every transport: a generator suspended on an external `await` stays suspended until it yields
-  again. Output waits while the client cannot keep up.
+- When the client goes away, the generator is closed (`finally` blocks run) at its next write or `drained()` call, on
+  every transport: a generator suspended on an external `await` stays suspended until it yields again. Output waits
+  while the client cannot keep up.
+- An input cut before its end (the client left, the connection was lost, a message was refused or incomplete) throws an
+  `OperationCancelledError` once the messages received are read. Over a WebSocket, a close with the code 1000 or without
+  a code is the end of the input. Over gRPC this is a best effort: a client on Node.js 24 or older ends its stream just
+  before it cancels, and the input looks complete when the cancellation arrives late, which a network can always cause.
+  An operation that must not act on a cut input asks for an explicit last message, or a count, in its own protocol:
+
+  ```ts
+  @Operation()
+  async importRows(rows: AsyncIterable<{ row?: Row; total?: number }>) {
+    const received: Row[] = [];
+    let total: number | undefined;
+    for await (const message of rows) {
+      if (message.total !== undefined) total = message.total;
+      else received.push(message.row);
+    }
+    // Without the last message, or with rows missing, nothing is stored
+    if (total !== received.length) throw new WebdaError.BadRequest("Incomplete import");
+    await this.store(received);
+  }
+  ```
+
 - `grpc: { streaming }` in `@Operation` still overrides the mode.
 
 ### gRPC
@@ -140,7 +161,8 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
 - Messages are the JSON-equivalent objects of the operation; a chunk that is not an object is sent as `{ value }`, and
   a model is sent as its `toDTO()`, without its `@serverOnly` attributes.
 - A compressed message ends the call with `UNIMPLEMENTED`; a message over 4 MiB (`GRPC_MAX_MESSAGE_SIZE`) with
-  `RESOURCE_EXHAUSTED`; one that cannot be decoded with `INVALID_ARGUMENT`.
+  `RESOURCE_EXHAUSTED`; one that cannot be decoded with `INVALID_ARGUMENT`; a unary call without a message with
+  `UNIMPLEMENTED`.
 - When the client cancels, the generator's `return()` is called, so its `finally` blocks run.
 - An operation that throws `OperationCancelledError` while the client is still connected ends the call with
   `CANCELLED`.

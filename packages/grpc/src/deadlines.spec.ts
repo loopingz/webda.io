@@ -39,7 +39,14 @@ async function until(check: () => boolean, ms = 15000): Promise<void> {
 }
 
 /** What a client saw of a call */
-type Call = { status?: string; message?: string; closed: boolean; messages: number; end(frame?: Buffer): void };
+type Call = {
+  status?: string;
+  message?: string;
+  closed: boolean;
+  messages: number;
+  end(frame?: Buffer): void;
+  write(frame: Buffer): void;
+};
 
 @suite
 class GrpcDeadlinesTest extends WebdaApplicationTest {
@@ -128,7 +135,7 @@ class GrpcDeadlinesTest extends WebdaApplicationTest {
       te: "trailers",
       ...metadata
     });
-    const call: Call = { closed: false, messages: 0, end: frame => req.end(frame) };
+    const call: Call = { closed: false, messages: 0, end: frame => req.end(frame), write: frame => req.write(frame) };
     const read = (headers: any) => {
       call.status = headers["grpc-status"] ?? call.status;
       call.message = headers["grpc-message"] ?? call.message;
@@ -174,6 +181,16 @@ class GrpcDeadlinesTest extends WebdaApplicationTest {
     // The operation is cancelled: it stops when it comes back from what it awaits
     fixtureState.open();
     await until(() => fixtureState.ticksClosed);
+  }
+
+  @test
+  async aStreamedInputFailsAtTheDeadline() {
+    fixtureState.sums = [];
+    const call = await this.open("Sum", { "grpc-timeout": "1S" });
+    call.write(this.frame("Sum", { value: 1 }));
+    await until(() => call.closed && fixtureState.sums.length > 0);
+    assert.strictEqual(call.status, String(GrpcStatus.DEADLINE_EXCEEDED));
+    assert.deepStrictEqual(fixtureState.sums, ["cut after 1: OperationCancelledError"]);
   }
 
   @test

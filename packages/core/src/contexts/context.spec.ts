@@ -383,6 +383,28 @@ class ContextAppTest extends WebdaAsyncStorageTest {
     assert.strictEqual(this.ctx.statusCode, 302);
   }
   @test
+  async binaryOutputKeepsItsBytes() {
+    const create = async () =>
+      new WebContext(new HttpContext("test.webda.io", "GET", "/uri")).init() as Promise<WebContext>;
+    const bytes = Buffer.from([0x89, 0x50, 0xff, 0x00, 0xc3]);
+    const written = await create();
+    written.write(bytes);
+    assert.strictEqual(written.getOutput(), bytes.toString());
+    await written.end();
+    assert.deepStrictEqual(written.getResponseBody(), bytes);
+    const streamed = await create();
+    streamed.setHeader("Content-Type", "image/png");
+    ((await streamed.getOutputStream()) as any).write(bytes);
+    await streamed.end();
+    assert.deepStrictEqual(Buffer.from(streamed.getResponseBody() as any), bytes);
+    assert.strictEqual(streamed.getResponseHeaders()["Content-Type"], "image/png");
+    const text = await create();
+    text.write(Buffer.from("h\u00e9"));
+    await text.end();
+    assert.strictEqual(text.getResponseBody(), "h\u00e9");
+  }
+
+  @test
   async generic() {
     this.ctx.init();
     // @ts-ignore

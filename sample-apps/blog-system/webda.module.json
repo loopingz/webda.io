@@ -146,7 +146,7 @@
         "Output": {
           "$schema": "http://json-schema.org/draft-07/schema#",
           "additionalProperties": false,
-          "description": "Comment model for post comments\n\nPermission model (see `canAct` below): anyone reads, logged-in users comment, the author edits and deletes.\nThe author is always the caller: set on create, never taken from client input.",
+          "description": "Comment model for post comments\n\nPermission model (see `canAct` below): anyone reads, logged-in users comment, the author edits and deletes.\nThe author is always the caller: set on create, never taken from client input. The framework checks that the caller\nmay read the post it comments: a draft of somebody else answers like a post that does not exist.",
           "properties": {
             "author": {
               "description": "Author",
@@ -166,7 +166,7 @@
             },
             "isEdited": {
               "default": false,
-              "description": "Whether comment is edited",
+              "description": "Whether comment is edited: maintained by the server",
               "type": "boolean"
             },
             "post": {
@@ -199,7 +199,7 @@
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
           "additionalProperties": false,
-          "description": "Comment model for post comments\n\nPermission model (see `canAct` below): anyone reads, logged-in users comment, the author edits and deletes.\nThe author is always the caller: set on create, never taken from client input.",
+          "description": "Comment model for post comments\n\nPermission model (see `canAct` below): anyone reads, logged-in users comment, the author edits and deletes.\nThe author is always the caller: set on create, never taken from client input. The framework checks that the caller\nmay read the post it comments: a draft of somebody else answers like a post that does not exist.",
           "properties": {
             "author": {
               "description": "Author",
@@ -213,7 +213,7 @@
             },
             "isEdited": {
               "default": false,
-              "description": "Whether comment is edited",
+              "description": "Whether comment is edited: maintained by the server",
               "type": "boolean"
             },
             "post": {
@@ -238,7 +238,7 @@
         "Stored": {
           "$schema": "http://json-schema.org/draft-07/schema#",
           "additionalProperties": false,
-          "description": "Comment model for post comments\n\nPermission model (see `canAct` below): anyone reads, logged-in users comment, the author edits and deletes.\nThe author is always the caller: set on create, never taken from client input.",
+          "description": "Comment model for post comments\n\nPermission model (see `canAct` below): anyone reads, logged-in users comment, the author edits and deletes.\nThe author is always the caller: set on create, never taken from client input. The framework checks that the caller\nmay read the post it comments: a draft of somebody else answers like a post that does not exist.",
           "properties": {
             "author": {
               "description": "Author",
@@ -258,7 +258,7 @@
             },
             "isEdited": {
               "default": false,
-              "description": "Whether comment is edited",
+              "description": "Whether comment is edited: maintained by the server",
               "type": "boolean"
             },
             "post": {
@@ -608,7 +608,7 @@
               "type": "string"
             },
             "viewCount": {
-              "description": "View count",
+              "description": "View count: maintained by the server",
               "minimum": 0,
               "type": "number"
             }
@@ -717,7 +717,7 @@
               "type": "string"
             },
             "viewCount": {
-              "description": "View count",
+              "description": "View count: maintained by the server",
               "minimum": 0,
               "type": "number"
             }
@@ -919,7 +919,7 @@
               "type": "string"
             },
             "viewCount": {
-              "description": "View count",
+              "description": "View count: maintained by the server",
               "minimum": 0,
               "type": "number"
             }
@@ -1318,6 +1318,12 @@
         "__email": {
           "type": "string"
         },
+        "__roles": {
+          "type": "Array",
+          "typeParameters": [
+            "string"
+          ]
+        },
         "name": {
           "type": "string"
         },
@@ -1484,6 +1490,14 @@
               "serverOnly": true,
               "type": "string"
             },
+            "__roles": {
+              "description": "Roles, given by server code only: an `admin` reads the whole audit log",
+              "items": {
+                "type": "string"
+              },
+              "serverOnly": true,
+              "type": "array"
+            },
             "bio": {
               "description": "User biography",
               "maxLength": 500,
@@ -1541,6 +1555,9 @@
               "serverOnly": true
             },
             "__password": {
+              "serverOnly": true
+            },
+            "__roles": {
               "serverOnly": true
             }
           }

@@ -104,9 +104,9 @@ Entries are saved through the `AuditEntry` repository. This sample maps no store
 | `PUT /audit/actor` `{ "userId"?: "..." }`                                    | reading your own activity while logged in, or `readPermission` |
 | `PUT /audit/query` `{ "q": "success = FALSE" }`                              | `readPermission`                                               |
 
-`readPermission` is a WebdaQL query on the session. This sample uses `TRUE`, which matches everyone, so the admin UI works without logging in. A real application would use something like `roles CONTAINS 'admin'`, and real models decide who reads an object's history in `canAct` (`OwnerModel` already limits it to the owner; `RoleModel` maps `audit` to a role). History of a deleted object needs `readPermission`. These routes are REST only.
+`readPermission` is a WebdaQL query on the session. This sample uses `roles CONTAINS 'admin'`: the roles come from `User.getRoles()`, and only server code writes them (`__roles` is `@serverOnly`), so give the role to a user from a script or a service. Never use `TRUE`: it opens the log to anonymous callers. Models decide who reads an object's history in `canAct` (`OwnerModel` already limits it to the owner; `RoleModel` maps `audit` to a role). History of a deleted object needs `readPermission`. These routes are REST only.
 
-In the admin UI, every row has a **History** button, and the **Audit** tab shows the whole log.
+In the admin UI, every row has a **History** button, and the **Audit** tab shows the whole log to an `admin`.
 
 The subject of model operations and CRUD routes is derived automatically. A service operation declares its own with `setOperationSubject`, as `Publisher.publishPost` does:
 

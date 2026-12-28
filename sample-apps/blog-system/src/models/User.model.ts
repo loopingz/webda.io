@@ -90,6 +90,12 @@ export class User extends UuidModel {
   __email?: string;
 
   /**
+   * Roles, given by server code only: an `admin` reads the whole audit log
+   * @serverOnly
+   */
+  __roles?: string[];
+
+  /**
    * User's full name
    * @minLength 2
    * @maxLength 50
@@ -139,6 +145,14 @@ export class User extends UuidModel {
    * Following
    */
   following!: OneToMany<UserFollow, User, "follower">; // Users this user follows
+
+  /**
+   * The username is chosen in `register`, which checks that it is free: an update cannot take the one of another user
+   * @returns the attributes never taken from client input
+   */
+  static getProtectedAttributes(): string[] {
+    return ["username"];
+  }
 
   /**
    * The one permission entry point: the framework asks the static form for every client request
@@ -211,6 +225,14 @@ export class User extends UuidModel {
       json.email = this.__email;
     }
     return json;
+  }
+
+  /**
+   * Roles of the user, copied in its session: `permission` and `readPermission` queries read them there
+   * @returns the roles
+   */
+  getRoles(): string[] {
+    return this.__roles ?? [];
   }
 
   /**
@@ -310,7 +332,11 @@ export class User extends UuidModel {
     if (!user || !(await user.verifyPassword(password))) {
       throw new WebdaError.Forbidden("Invalid email or password");
     }
-    useContext().getSession()?.login(user.getUUID(), "email");
+    const session = useContext().getSession();
+    session?.login(user.getUUID(), "email");
+    if (session) {
+      session.roles = user.getRoles();
+    }
     await User.getRepository().emit("Login", { user });
     return true;
   }

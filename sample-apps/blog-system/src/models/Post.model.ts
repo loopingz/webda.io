@@ -83,7 +83,7 @@ export class Post extends Model {
   status!: "draft" | "published" | "archived";
 
   /**
-   * View count
+   * View count: maintained by the server
    * @minimum 0
    */
   viewCount!: number;
@@ -135,11 +135,11 @@ export class Post extends Model {
   tags!: ManyToMany<Tag>;
 
   /**
-   * The author is server-managed: never taken from client input (create, update, patch, GraphQL)
+   * The author and the view count are server-managed: never taken from client input (create, update, patch, GraphQL)
    * @returns the protected attributes
    */
   static getProtectedAttributes(): string[] {
-    return ["author"];
+    return ["author", "viewCount"];
   }
 
   /**
@@ -150,6 +150,7 @@ export class Post extends Model {
     (this as any).author = context.getCurrentUserId();
     this.createdAt ??= new Date();
     this.updatedAt ??= this.createdAt;
+    this.viewCount = 0;
   }
 
   /**

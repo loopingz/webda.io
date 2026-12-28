@@ -362,6 +362,7 @@ class BlogSystemHTTPTest extends WebdaApplicationTest {
     ctx.newSession();
     if (options.user) {
       ctx.getSession().login(options.user, "email");
+      ctx.getSession().roles = (await useModel<any>("WebdaSample/User").ref(options.user).get()).getRoles();
     }
     let routeError: Error | undefined;
     await runWithContext(ctx, async () => {
@@ -409,6 +410,18 @@ class BlogSystemHTTPTest extends WebdaApplicationTest {
   }
 
   /**
+   * Register a user and give it the admin role, as server code does
+   * @returns the user id
+   */
+  async registerAdmin(): Promise<string> {
+    const { uuid } = await this.register("admin");
+    await useModel<any>("WebdaSample/User")
+      .ref(uuid)
+      .patch({ __roles: ["admin"] });
+    return uuid;
+  }
+
+  /**
    * Create a post as a user
    * @param user - the author id
    * @param slug - the slug
@@ -423,8 +436,7 @@ class BlogSystemHTTPTest extends WebdaApplicationTest {
         title: "A post title",
         slug,
         content: "Content long enough for the post validation.",
-        status: "draft",
-        viewCount: 0
+        status: "draft"
       }
     });
   }
@@ -493,10 +505,18 @@ class BlogSystemHTTPTest extends WebdaApplicationTest {
     const deleted = await this.routerHttp({ method: "DELETE", url: `/posts/${slug}`, user: alice });
     assert.ok(deleted.statusCode < 300, deleted.body);
 
-    // Deleted subject: readable through the sample's permissive readPermission
+    // Deleted subject: its author does not read it anymore, an admin does
+    const refused = await this.routerHttp({
+      method: "PUT",
+      url: "/audit/subject",
+      user: alice,
+      body: { model: "WebdaSample/Post", key: slug }
+    });
+    assert.ok([403, 404].includes(refused.statusCode), refused.body);
     const res = await this.routerHttp<{ results: any[] }>({
       method: "PUT",
       url: "/audit/subject",
+      user: await this.registerAdmin(),
       body: { model: "WebdaSample/Post", key: slug }
     });
     assert.strictEqual(res.statusCode, 200, res.body);
@@ -520,13 +540,14 @@ class BlogSystemHTTPTest extends WebdaApplicationTest {
     // A service operation: it declares the post it acts on
     const published = await this.routerHttp({ method: "PUT", url: "/publisher/publishpost", body: { postId: slug } });
     assert.strictEqual(published.statusCode, 200, published.body);
-    // The history of an existing post is its author's (`Post.canAct(ctx, "audit")`): anyone else gets 403
+    // The history of an existing post is its author's (`Post.canAct(ctx, "audit")`): a draft does not exist for
+    // anyone else
     const other = await this.routerHttp({
       method: "PUT",
       url: "/audit/subject",
       body: { model: "WebdaSample/Post", key: slug }
     });
-    assert.strictEqual(other.statusCode, 403, other.body);
+    assert.strictEqual(other.statusCode, 404, other.body);
     const res = await this.routerHttp<{ results: any[] }>({
       method: "PUT",
       url: "/audit/subject",
@@ -542,9 +563,15 @@ class BlogSystemHTTPTest extends WebdaApplicationTest {
 
   @test
   async auditQueryListsEntries() {
+    const { uuid: alice } = await this.register("alice");
+    for (const user of [undefined, alice]) {
+      const refused = await this.routerHttp({ method: "PUT", url: "/audit/query", user, body: { q: "" } });
+      assert.strictEqual(refused.statusCode, 403, refused.body);
+    }
     const res = await this.routerHttp<{ results: any[] }>({
       method: "PUT",
       url: "/audit/query",
+      user: await this.registerAdmin(),
       body: { q: "" }
     });
     assert.strictEqual(res.statusCode, 200, res.body);
@@ -596,8 +623,7 @@ class BlogSystemHTTPTest extends WebdaApplicationTest {
         title: "Hello World Post",
         slug: "hello-world-post",
         content: "This is a test post with enough content to meet the minimum length.",
-        status: "draft",
-        viewCount: 0
+        status: "draft"
       }
     });
     // The operation should not fail with schema validation (400)
@@ -641,6 +667,61 @@ class BlogSystemHTTPTest extends WebdaApplicationTest {
       body: { username: "direct", name: "Direct User" }
     });
     assert.strictEqual(direct.statusCode, 403, direct.body);
+  }
+
+  /** What only the server writes, and the targets a client may link */
+  @test
+  async clientsWriteTheirOwnDataOnly() {
+    const alice = await this.register("alice");
+    const bob = await this.register("bob");
+    const user = async (uuid: string) => (await this.routerHttp<any>({ method: "GET", url: `/users/${uuid}` })).parsed;
+    const names = { alice: (await user(alice.uuid)).username, bob: (await user(bob.uuid)).username };
+    const renamed = await this.routerHttp({
+      method: "PATCH",
+      url: `/users/${bob.uuid}`,
+      user: bob.uuid,
+      body: { username: names.alice, bio: "Hello" }
+    });
+    assert.strictEqual(renamed.statusCode, 200, renamed.body);
+    assert.strictEqual((await user(bob.uuid)).username, names.bob);
+    assert.strictEqual((await user(bob.uuid)).bio, "Hello");
+    const roles = await this.routerHttp({
+      method: "PATCH",
+      url: `/users/${bob.uuid}`,
+      user: bob.uuid,
+      body: { __roles: ["admin"] }
+    });
+    assert.strictEqual(roles.statusCode, 400, roles.body);
+
+    const slug = `own-data-${Date.now()}`;
+    await this.createPost(alice.uuid, slug);
+    const patched = await this.routerHttp<any>({
+      method: "PATCH",
+      url: `/posts/${slug}`,
+      user: alice.uuid,
+      body: { viewCount: 1000 }
+    });
+    assert.strictEqual(patched.parsed.viewCount, 0);
+
+    // A draft of somebody else answers like a missing post
+    const comment = (user: string, post: string) =>
+      this.routerHttp<any>({ method: "POST", url: "/comments", user, body: { content: "Hi", post, isEdited: true } });
+    const draft = await comment(bob.uuid, slug);
+    const missing = await comment(bob.uuid, "no-such-post");
+    assert.deepStrictEqual([draft.statusCode, draft.body], [400, missing.body]);
+    const own = await comment(alice.uuid, slug);
+    assert.strictEqual(own.statusCode, 200, own.body);
+    assert.strictEqual(own.parsed.isEdited, false);
+
+    const follow = (following: string) =>
+      this.routerHttp({
+        method: "POST",
+        url: "/userFollows",
+        user: bob.uuid,
+        body: { follower: bob.uuid, following }
+      });
+    assert.strictEqual((await follow("nobody_here")).statusCode, 400);
+    assert.strictEqual((await follow(alice.uuid)).statusCode, 200);
   }
 
   @test

@@ -94,17 +94,17 @@ section "Posts"
 
 check POST /posts 200 "Create post" \
   -H "Content-Type: application/json" \
-  -d '{"title":"Hello World","slug":"hello-world","content":"This is my first blog post with enough content.","status":"draft","viewCount":0}'
+  -d '{"title":"Hello World","slug":"hello-world","content":"This is my first blog post with enough content.","status":"draft"}'
 
 check POST /posts 200 "Create second post" \
   -H "Content-Type: application/json" \
-  -d '{"title":"Webda Framework","slug":"webda-framework","content":"Webda is a great DDD framework for Node.js applications.","status":"draft","viewCount":0}'
+  -d '{"title":"Webda Framework","slug":"webda-framework","content":"Webda is a great DDD framework for Node.js applications.","status":"draft"}'
 
 check GET /posts/hello-world 200 "Get post by slug"
 
 check PUT /posts/hello-world 200 "Update post" \
   -H "Content-Type: application/json" \
-  -d '{"slug":"hello-world","title":"Hello World Updated","content":"Updated content for first blog post with enough text.","status":"draft","viewCount":5}'
+  -d '{"slug":"hello-world","title":"Hello World Updated","content":"Updated content for first blog post with enough text.","status":"draft"}'
 
 check PUT /posts 200 "Query posts" \
   -H "Content-Type: application/json" \
@@ -112,7 +112,7 @@ check PUT /posts 200 "Query posts" \
 
 check PATCH /posts/hello-world 200 "Patch post" \
   -H "Content-Type: application/json" \
-  -d '{"slug":"hello-world","viewCount":10}'
+  -d '{"slug":"hello-world","excerpt":"A first post"}'
 
 # ── Post Actions ───────────────────────────────────────────────────────
 section "Post Actions"
@@ -128,7 +128,7 @@ COMMENT_UUID="660e8400-e29b-41d4-a716-446655440001"
 
 check POST /comments 200 "Create comment" \
   -H "Content-Type: application/json" \
-  -d "{\"uuid\":\"$COMMENT_UUID\",\"content\":\"Great post!\",\"post\":\"hello-world\",\"author\":\"$USER1_UUID\",\"isEdited\":false}"
+  -d "{\"uuid\":\"$COMMENT_UUID\",\"content\":\"Great post!\",\"post\":\"hello-world\"}"
 
 check GET "/comments/$COMMENT_UUID" 200 "Get comment"
 
@@ -138,7 +138,7 @@ check PUT /comments 200 "Query comments" \
 
 check PATCH "/comments/$COMMENT_UUID" 200 "Patch comment" \
   -H "Content-Type: application/json" \
-  -d "{\"uuid\":\"$COMMENT_UUID\",\"content\":\"Great post! (edited)\",\"isEdited\":true}"
+  -d "{\"uuid\":\"$COMMENT_UUID\",\"content\":\"Great post! (edited)\"}"
 
 # ── Service Operations ─────────────────────────────────────────────────
 section "Service Operations"
@@ -172,7 +172,7 @@ check PUT /audit/actor 403 "Anonymous has no own activity" \
   -H "Content-Type: application/json" \
   -d '{}'
 
-check PUT /audit/query 200 "Global audit log" \
+check PUT /audit/query 403 "Global audit log: admins only" \
   -H "Content-Type: application/json" \
   -d '{"q":"success = FALSE"}'
 

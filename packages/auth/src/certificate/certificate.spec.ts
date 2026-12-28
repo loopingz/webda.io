@@ -246,6 +246,65 @@ class CertificateProviderTest extends AuthTest {
   }
 
   @test
+  async renewedAndCrossSignedAuthorities() {
+    const { ours, partner, renewed, impostor, files, get } = this.pki;
+    const sameKey = createCertificate("Client CA", { ca: true, renew: ours });
+    const crossed = createCertificate("Client CA", { ca: true, renew: ours, issuer: partner });
+    const partnerCrossed = createCertificate("Partner CA", { ca: true, renew: partner, issuer: ours });
+    const partnerSameKey = createCertificate("Partner CA", { ca: true, renew: partner });
+    const file = join(certs.dir, "same-key.pem");
+    writeFileSync(file, sameKey.pem);
+    const uid = (certificate: ClientCertificate) => this.provider.getIdentity(certificate)?.providerUid;
+    const identityField = "subject.CN";
+    const allowedIssuers = ["Client CA"];
+    try {
+      // The same key: the same CA, nobody loses an account
+      await this.restart({ identityField, allowedIssuers }, [ours, sameKey]);
+      assert.strictEqual(uid(get(ours)), "alice");
+      assert.strictEqual(uid(get(sameKey)), "alice");
+      assert.ok(this.provider.isAccepted(get(ours)));
+
+      const needsAlias = /of clientCa needs an alias in authorities/;
+      for (const [name, clientCa] of Object.entries({
+        "renewed with the same key": [ours, sameKey, partner],
+        "both renewed": [ours, sameKey, partner, partnerSameKey],
+        "renewed with a new key": [ours, renewed],
+        "cross-signed": [ours, crossed, partner],
+        "only signed by each other": [crossed, partnerCrossed]
+      })) {
+        await assert.rejects(() => this.restart({ identityField }, clientCa), needsAlias, name);
+      }
+
+      // The message gives the alias that keeps the accounts
+      const keeps = /"authorities": \{ "": \[.*\] \} keeps the existing accounts: another alias changes/;
+      await assert.rejects(() => this.restart({ identityField }, [ours, renewed]), keeps);
+      await this.restart({ identityField, authorities: { "": [files.ours, files.renewed] } }, [ours, renewed]);
+      assert.deepStrictEqual([uid(get(ours)), uid(get(renewed))], ["alice", "alice"]);
+
+      // The file of one certificate names the CA
+      const authorities = { "": files.ours, partner: files.partner };
+      await this.restart({ identityField, authorities }, [ours, sameKey, crossed, partner]);
+      for (const issuer of [ours, sameKey, crossed]) {
+        assert.strictEqual(uid(get(issuer)), "alice");
+        assert.strictEqual(uid(get(issuer, [crossed])), "alice", "whatever the client sends");
+      }
+      assert.strictEqual(uid(get(partnerSameKey)), "partner%2Falice");
+      const twice = { "": files.ours, other: file };
+      await assert.rejects(() => this.restart({ authorities: twice }, [ours]), /has two aliases, "" and "other"/);
+
+      // The name of a renewed CA is the one of a single CA, and not of an intermediate of another one
+      const fingerprint = new X509Certificate(sameKey.pem).fingerprint256;
+      for (const issuers of [allowedIssuers, [fingerprint]]) {
+        await this.restart({ identityField: "fingerprint256", allowedIssuers: issuers }, [ours, sameKey, partner]);
+        const accepted = [get(ours), get(partner), get(impostor, [impostor])].map(c => this.provider.isAccepted(c));
+        assert.deepStrictEqual(accepted, [true, false, false]);
+      }
+    } finally {
+      await this.restart({ identityField: "fingerprint256" });
+    }
+  }
+
+  @test
   async allowedIssuersAreAuthorities() {
     const { ours, partner, renewed, impostor, files, get } = this.pki;
     const both = [ours, partner];

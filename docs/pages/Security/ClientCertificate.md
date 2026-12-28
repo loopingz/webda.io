@@ -181,7 +181,15 @@ Two CAs can give the same name to two persons. With several CAs in the `clientCa
   name of its issuer. A certificate of none of them is refused.
 - An alias has letters, digits, `.`, `_` and `-`, and never changes: it is a part of the ident. The empty alias adds
   nothing: it keeps the idents linked while there was a single CA.
-- Give several files to an alias for the same CA, its previous and its new certificate during a renewal for instance.
+- The certificates with the same name and key are the same CA: one renewed with its key, or cross-signed, needs nothing
+  more. One renewed with a new key is another CA: give both files to the same alias, before the
+  next start. The empty alias, `"": ["/certs/ca.crt", "/certs/new-ca.crt"]`, keeps the accounts linked while there was a
+  single CA; another alias changes the idents, and so the accounts.
+- Two CAs with the same name and different keys need key identifiers: `subjectKeyIdentifier` in the CAs and
+  `authorityKeyIdentifier` in the client certificates, which the usual tools write. Without them, OpenSSL finds a CA by its
+  name only, and refuses the certificates of the second one.
+- Keep `authorities` once a single CA is left: without it, `alice` of this CA becomes the ident without prefix, which can
+  be the account of the `alice` of the former CA.
 - An intermediate can be in the file too. It is needed when the proxy only forwards the client certificate (nginx) and
   an intermediate signed it.
 - With a proxy, Webda does not know the CAs that it trusts and logs a warning: set `authorities` when it trusts several.
@@ -220,9 +228,10 @@ verified: the handshake fails with `clientAuth: "require"`, and `verified` is `f
 
 - Every CA of a chain needs its list, the root and the intermediates. Without it, or once the date of its next update has
   passed, no certificate of this CA is verified: renew the files in time. A file can hold several lists.
-- The files are looked at every 10 seconds and read again when one changes. The TLS sessions cannot be resumed any more,
-  and the connections with a certificate are closed: with HTTP/1.1 a request sent on one of them meanwhile is answered
-  `421`, to send again on a new connection. A WebSocket or a stream that is already open continues until it ends.
+- The files are looked at every 10 seconds and read again when one changes. Nothing happens if the lists are the
+  same. Otherwise the TLS sessions cannot be resumed any more, and the connections with a certificate are closed: with HTTP/1.1 a request sent on one of them meanwhile is answered
+  `421`, to send again on a new connection. The WebSockets opened with a certificate are closed at once, the clients
+  open them again. A response already streaming continues until it ends: restart the instances to stop it.
 - A file that cannot be read is an error at the start. Later, it is logged as an ERROR and the previous lists are kept.
 
 In proxy mode, or without `clientCrl`, Webda does not know that a certificate is revoked and accepts it until it expires.

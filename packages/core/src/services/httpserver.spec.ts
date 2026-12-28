@@ -1397,6 +1397,13 @@ class HttpServerTest extends WebdaApplicationTest {
       () => nginx.extractClientCertificate(this.fakeRequest("127.0.0.1", { [name]: joined })),
       WebdaError.BadRequest
     );
+    // The default format separates a chain with commas: these two are not one
+    for (const list of [values.join(","), `${values[1]},garbage`]) {
+      assert.throws(
+        () => server.extractClientCertificate(this.fakeRequest("127.0.0.1", { [name]: list })),
+        WebdaError.BadRequest
+      );
+    }
     // On the wire, HTTP/1.1 and HTTP/2
     for (const h2c of [false, true]) {
       const live = this.replaceServer({ clientCertHeader: name, h2c });
@@ -1572,10 +1579,14 @@ class HttpServerTest extends WebdaApplicationTest {
         (server as any).reloadClientCrl();
       };
       const error = vi.spyOn(server, "log");
-      for (const content of ["", "-----BEGIN X509 CRL-----\nAAAA\n-----END X509 CRL-----"]) {
+      const list = createCrl(ca, [alice]);
+      const broken = ["", "-----BEGIN X509 CRL-----\nAAAA\n-----END X509 CRL-----"];
+      // Cut in the second list
+      broken.push(list + createCrl(partner).slice(0, 100), `${list}--`);
+      for (const content of broken) {
         reload(content);
       }
-      assert.strictEqual(error.mock.calls.filter(([level]) => level === "ERROR").length, 2);
+      assert.strictEqual(error.mock.calls.filter(([level]) => level === "ERROR").length, 4);
       await open.get();
       assert.deepStrictEqual(last(), ["alice", true]);
 
@@ -1593,6 +1604,59 @@ class HttpServerTest extends WebdaApplicationTest {
       [open, resumed, again].forEach(({ socket }) => socket.destroy());
     } finally {
       await server.stop();
+    }
+  }
+
+  @test
+  async webSocketsAreClosedWithTheirCertificate() {
+    const ca = createCertificate("Socket CA", { ca: true });
+    const alice = createCertificate("alice", { issuer: ca });
+    const files = this.writeFiles({ "socket-ca.pem": ca.pem, "socket-crl.pem": createCrl(ca) });
+    for (const http2 of [true, false]) {
+      const { server, port } = await this.startMtls({
+        clientCa: files["socket-ca.pem"],
+        clientCrl: files["socket-crl.pem"],
+        http2
+      });
+      server.server.on("upgrade", (_req: any, socket: any) => {
+        socket.on("error", () => {});
+        socket.on("data", (data: Buffer) => socket.write(data));
+        socket.write("HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+      });
+      const open = async (client?: GeneratedCertificate) => {
+        const socket = tls.connect({
+          port,
+          host: "127.0.0.1",
+          rejectUnauthorized: false,
+          key: client?.key,
+          cert: client?.pem
+        });
+        socket.on("error", () => {});
+        const send = (text: string) =>
+          new Promise<string>(resolve => {
+            socket.once("data", data => resolve(data.toString()));
+            socket.write(text);
+          });
+        const request = "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n";
+        assert.match(await send(request), /^HTTP\/1.1 101/);
+        return { socket, send };
+      };
+      try {
+        const [known, anonymous] = [await open(alice), await open()];
+        const closed = new Promise(resolve => known.socket.on("close", resolve));
+        // The same lists change nothing
+        nodeFs.writeFileSync(files["socket-crl.pem"], nodeFs.readFileSync(files["socket-crl.pem"]));
+        (server as any).reloadClientCrl();
+        assert.strictEqual(await known.send("same lists"), "same lists");
+        nodeFs.writeFileSync(files["socket-crl.pem"], createCrl(ca, [alice]));
+        (server as any).reloadClientCrl();
+        await closed;
+        nodeFs.writeFileSync(files["socket-crl.pem"], createCrl(ca));
+        assert.strictEqual(await anonymous.send("still open"), "still open");
+        anonymous.socket.destroy();
+      } finally {
+        await server.stop();
+      }
     }
   }
 

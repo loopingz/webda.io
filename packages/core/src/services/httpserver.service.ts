@@ -32,6 +32,7 @@ import type { SecureContextOptions, Server as TlsServer, TLSSocket } from "node:
 import {
   type ClientCertificate,
   type ClientCertificateHeaderFormat,
+  getCertificateIssuers,
   parseClientCertificateHeader,
   parseClientCertificateIssuers,
   parsePemCertificates,
@@ -314,6 +315,8 @@ export class HttpServer<
   protected tlsSockets: Set<TLSSocket> = new Set();
   /** Connections whose certificate was checked with a previous `clientCrl` */
   private outdatedSockets = new WeakSet<Socket>();
+  /** Connections taken over by an upgrade, a WebSocket for instance */
+  private upgradedSockets = new WeakSet<Socket>();
   /**
    * Extra request handlers — matched first, before the default web request
    * pipeline. Used to plug in alternate wire protocols (gRPC) that share the
@@ -813,13 +816,18 @@ export class HttpServer<
    * Read the revocation lists of `clientCrl`
    * @param params - the server parameters
    * @returns the lists, one by entry: Node.js only reads the first one of each entry
-   * @throws Error when a file has no list, or a malformed one
+   * @throws Error when a file has no list, or a malformed or incomplete one
    */
   protected readClientCrl(params: Pick<HttpServerParameters, "clientCrl">): string[] {
     const crl = [params.clientCrl!].flat().flatMap(file => {
-      const lists = readFileSync(file, "utf-8").match(/-----BEGIN X509 CRL-----[^-]+-----END X509 CRL-----/g);
+      const content = readFileSync(file, "utf-8");
+      const lists = content.match(/-----BEGIN X509 CRL-----[^-]+-----END X509 CRL-----/g);
       if (!lists) {
         throw new Error(`clientCrl ${file} has no PEM revocation list`);
+      }
+      // Without its list, no certificate of a CA is verified
+      if (/-----|-\s*$/.test(content.replace(/-----BEGIN ([^-]+)-----[^-]+-----END \1-----/g, ""))) {
+        throw new Error(`clientCrl ${file} is incomplete`);
       }
       return [...lists];
     });
@@ -841,6 +849,14 @@ export class HttpServer<
       this.tlsSockets.add(socket);
       socket.once("close", () => this.tlsSockets.delete(socket));
     });
+    // An upgrade listener of its own would accept the upgrades that nobody handles: it comes with the first real one
+    const onListener = (event: string | symbol) => {
+      if (event === "upgrade") {
+        server.off("newListener", onListener);
+        server.on("upgrade", (_req, socket: Socket) => this.upgradedSockets.add(socket));
+      }
+    };
+    server.on("newListener", onListener);
     this.crlFiles = [params.clientCrl].flat();
     const options = { interval: HttpServer.crlInterval, persistent: false };
     this.crlFiles.forEach(file => watchFile(file, options, this.reloadClientCrl));
@@ -854,19 +870,30 @@ export class HttpServer<
 
   /**
    * Read `clientCrl` again and apply it to the server. The TLS sessions made before cannot be resumed, and the open
-   * connections that presented a certificate are closed after their current request. Files that cannot be read change
-   * nothing
+   * connections that presented a certificate are closed: at once for a WebSocket, after their current request for the
+   * others. Files that cannot be read, or that have the same lists, change nothing
    */
   protected reloadClientCrl = (): void => {
     try {
       const crl = this.readClientCrl(this.parameters);
-      (this.server as unknown as TlsServer).setSecureContext({ ...this.tlsOptions, crl });
+      // A file written again with the same lists, or whose mode changed
+      if (JSON.stringify(crl) === JSON.stringify(this.tlsOptions?.crl)) {
+        return;
+      }
+      const tlsOptions = { ...this.tlsOptions, crl };
+      (this.server as unknown as TlsServer).setSecureContext(tlsOptions);
+      this.tlsOptions = tlsOptions;
     } catch (err) {
       this.log("ERROR", "Cannot read clientCrl again, keeping the previous lists:", err?.message);
       return;
     }
     this.log("INFO", "clientCrl read again");
-    this.tlsSockets.forEach(socket => this.outdatedSockets.add(socket));
+    this.tlsSockets.forEach(socket => {
+      this.outdatedSockets.add(socket);
+      if (this.upgradedSockets.has(socket) && socket.getPeerCertificate()?.raw) {
+        socket.destroy();
+      }
+    });
     this.sessions.forEach(session => session.close());
     (this.server as Server).closeIdleConnections?.();
   };
@@ -910,15 +937,23 @@ export class HttpServer<
         this.log("WARN", `${header} header sent more than once: the proxy must remove the one of the client`);
         throw new WebdaError.BadRequest(`${header} header sent more than once`);
       }
+      let x509: X509Certificate | undefined;
       try {
-        const x509 = parseClientCertificateHeader(value, format);
-        return x509
-          ? toClientCertificate(x509, true, "proxy", parseClientCertificateIssuers(value, format))
-          : undefined;
+        x509 = parseClientCertificateHeader(value, format);
       } catch (err) {
         this.log("WARN", `Cannot parse the client certificate of ${header}`, err?.message);
+      }
+      if (!x509) {
         return undefined;
       }
+      const issuers = parseClientCertificateIssuers(value, format);
+      // A comma separates the certificates of a chain, or the values that a proxy joined
+      const isList = format !== "xfcc" && decodeURIComponent(value).includes(",");
+      if (isList && !getCertificateIssuers(x509, issuers.slice(0, 1)).length) {
+        this.log("WARN", `${header} is not a certificate chain: the proxy must remove the one of the client`);
+        throw new WebdaError.BadRequest(`${header} header is not a certificate chain`);
+      }
+      return toClientCertificate(x509, true, "proxy", issuers);
     }
     if (trusted) {
       return undefined;

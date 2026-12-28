@@ -445,7 +445,10 @@ with the password alone no longer lock them out.
 
 - **Several CAs.** With several CAs in the `clientCa` of the `HttpServer`, a `CertificateProvider` whose `identityField` is
   `subject.CN`, `san.email` or `san.uri` stops the start until each CA has an alias in `authorities`: the same name from
-  two CAs was the same user. With a single CA, or with `fingerprint256` (the default), nothing changes.
+  two CAs was the same user. With a single CA, or with `fingerprint256` (the default), nothing changes. The renewal
+  of this CA with a new key counts as a second CA: before the next start, declare
+  `"authorities": { "": ["/certs/ca.crt", "/certs/new-ca.crt"] }`, which keeps the accounts, and use a fingerprint rather
+  than a name in `allowedIssuers`.
 
   The idents already linked by name (`alice:certificate`) belong to the CA that gets the empty alias. The certificates of
   the other CAs become other idents (`partner%2Falice:certificate`): their users link them again with
@@ -463,8 +466,9 @@ with the password alone no longer lock them out.
 
 - **`allowedIssuers`.** With several CAs, a name must be the one of a CA of `clientCa` or `authorities`, and the
   certificate must be signed by it: the name of the issuer alone is not enough. Use the SHA-256 fingerprint for an
-  intermediate.
-- **Header of the proxy.** A request with two `clientCertHeader` is refused with a `400`. The proxy must remove the one
+  intermediate. It is also wider: the certificates of the intermediates of this CA are accepted too, where only the ones
+  that it signed directly were.
+- **Header of the proxy.** A request with two `clientCertHeader`, or with certificates that are not a chain, is refused with a `400`. The proxy must remove the one
   sent by the client.
 - **Dates.** `verified` is `false` for a certificate outside its dates, the ones forwarded by a proxy included.
 - **`http2: false`.** An HTTPS server without HTTP/2 took its requests for HTTP: its cookies are now `Secure`. A `h2c` server

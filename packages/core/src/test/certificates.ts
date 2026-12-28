@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { generateKeyPairSync, type KeyObject, randomBytes, sign } from "node:crypto";
+import { createPublicKey, generateKeyPairSync, type KeyObject, randomBytes, sign } from "node:crypto";
 
 /** Key and certificate files of a test certificate */
 export interface TestCertificateFiles {
@@ -206,15 +206,22 @@ let lastSerial = 0;
  * @param options - how to make it
  * @param options.issuer - the certificate that signs it, itself by default
  * @param options.ca - true for a CA
+ * @param options.renew - the certificate of the same name whose key is kept, a new key by default
  * @param options.from - start of validity in milliseconds from now, an hour ago by default
  * @param options.to - end of validity in milliseconds from now, a day by default
  * @returns the certificate
  */
 export function createCertificate(
   name: string,
-  options: { issuer?: GeneratedCertificate; ca?: boolean; from?: number; to?: number } = {}
+  options: {
+    issuer?: GeneratedCertificate;
+    ca?: boolean;
+    renew?: GeneratedCertificate;
+    from?: number;
+    to?: number;
+  } = {}
 ): GeneratedCertificate {
-  const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
+  const privateKey = options.renew?.privateKey ?? generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey;
   const serial = (lastSerial = (lastSerial % 127) + 1);
   const { issuer, ca, from = -3600000, to = 86400000 } = options;
   const constraints = der(0x30, der(6, [0x55, 0x1d, 0x13]), der(1, [255]), der(4, der(0x30, ca ? der(1, [255]) : [])));
@@ -226,7 +233,7 @@ export function createCertificate(
     derName(issuer?.name ?? name),
     der(0x30, derTime(new Date(Date.now() + from)), derTime(new Date(Date.now() + to))),
     derName(name),
-    publicKey.export({ type: "spki", format: "der" }),
+    createPublicKey(privateKey).export({ type: "spki", format: "der" }),
     der(0xa3, der(0x30, constraints))
   );
   return {

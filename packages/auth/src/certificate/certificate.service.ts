@@ -110,11 +110,13 @@ const ALIAS = /^[A-Za-z0-9._-]*$/;
  */
 const ALIAS_SEPARATOR = "%2F";
 
-/** A CA of the configuration */
+/** A certificate of a CA of the configuration */
 interface Authority {
-  /** Its certificate */
+  /** The certificate */
   certificate: X509Certificate;
-  /** Its alias in `authorities`, undefined when it only is in the `clientCa` of an HttpServer */
+  /** Name and key of the CA: the same for its renewed and cross-signed certificates */
+  id: string;
+  /** Alias of the CA in `authorities`, undefined when it only is in the `clientCa` of an HttpServer */
   alias?: string;
 }
 
@@ -224,8 +226,6 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
     const fail = (message: string) => {
       throw new WebdaError.FatalInitError(`${this.getName()}: ${message}`);
     };
-    const find = (list: Authority[], certificate: X509Certificate) =>
-      list.find(known => known.certificate.fingerprint256 === certificate.fingerprint256);
     const named: Authority[] = [];
     for (const [alias, files] of Object.entries(authorities)) {
       if (!ALIAS.test(alias)) {
@@ -242,11 +242,12 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
           fail(`the file ${file} of authorities has no PEM certificate`);
         }
         for (const certificate of certificates) {
-          const other = find(named, certificate);
+          const id = getAuthorityId(certificate);
+          const other = named.find(known => known.id === id);
           if (other && other.alias !== alias) {
             fail(`the CA ${file} of authorities has two aliases, "${other.alias}" and "${alias}"`);
           }
-          named.push({ certificate, alias });
+          named.push({ certificate, id, alias });
         }
       }
     }
@@ -257,21 +258,18 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
     for (const server of servers) {
       try {
         for (const certificate of server.getClientAuthorities()) {
-          if (!find(trusted, certificate)) trusted.push({ certificate });
+          const id = getAuthorityId(certificate);
+          trusted.push({ certificate, id, alias: named.find(known => known.id === id)?.alias });
         }
       } catch (err) {
         // The server itself does not start then, other commands do not need it
         this.log("WARN", `Cannot read the clientCa of ${server.getName()}:`, (err as Error).message);
       }
     }
-    // An intermediate given with its root is the same CA
-    const roots = trusted.filter(({ certificate }) => {
-      const others = trusted.filter(other => other.certificate !== certificate).map(other => other.certificate);
-      return !getCertificateIssuers(certificate, others).length;
-    });
+    const roots = getRoots(trusted);
     this.origins.clear();
-    this.authorities = [...named, ...trusted.filter(({ certificate }) => !find(named, certificate))];
-    this.severalAuthorities = named.length > 0 || roots.length > 1;
+    this.authorities = [...named, ...trusted];
+    this.severalAuthorities = named.length > 0 || new Set(roots.map(({ id }) => id)).size > 1;
     const isName = identityField !== "fingerprint256";
     if (!this.severalAuthorities) {
       const names = allowedIssuers.filter(issuer => !toFingerprint(issuer));
@@ -284,11 +282,13 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
       }
       return;
     }
-    const unnamed = isName ? roots.find(({ certificate }) => !find(named, certificate)) : undefined;
+    const unnamed = isName ? roots.find(({ alias }) => alias === undefined) : undefined;
     if (unnamed) {
       fail(
         `the CA "${parseDistinguishedName(unnamed.certificate.subject).dn}" of clientCa needs an alias in authorities: ` +
-          `with several CAs, two of them can give the same ${identityField} to two persons`
+          `with several CAs, two of them can give the same ${identityField} to two persons. For a CA renewed with ` +
+          `a new key, "authorities": { "": ["<previous file>", "<new file>"] } keeps the existing accounts: another ` +
+          `alias changes the ident of each certificate, and so its account`
       );
     }
     for (const issuer of allowedIssuers) {
@@ -299,7 +299,9 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
       if (!matches.length) {
         fail(`"${issuer}" of allowedIssuers is not a CA of clientCa or authorities: use its fingerprint or its alias`);
       }
-      if (matches.length > 1 && matches.some(({ alias }) => alias === undefined || alias !== matches[0].alias)) {
+      if (
+        matches.some(({ id, alias }) => id !== matches[0].id && (alias === undefined || alias !== matches[0].alias))
+      ) {
         fail(`"${issuer}" of allowedIssuers is the name of several CAs: use a fingerprint or an alias of authorities`);
       }
     }
@@ -324,11 +326,14 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
       ...this.authorities.map(({ certificate }) => certificate),
       ...presented
     ]);
+    // Every certificate of a CA stands for it, whichever one the client or the proxy sent
+    const ids = new Set(issuers.map(getAuthorityId));
+    const authorities = [...ids].flatMap(id => this.authorities.filter(authority => authority.id === id));
     const origin: CertificateOrigin = {
-      fingerprints: issuers.map(issuer => toFingerprint(issuer.fingerprint256)!),
-      authorities: issuers.flatMap(issuer =>
-        this.authorities.filter(({ certificate }) => certificate.fingerprint256 === issuer.fingerprint256)
-      )
+      fingerprints: [...issuers, ...authorities.map(({ certificate }) => certificate)].map(issuer =>
+        toFingerprint(issuer.fingerprint256)!
+      ),
+      authorities
     };
     if (origin.authorities.length) {
       if (this.origins.size >= CACHE_MAX) {
@@ -608,6 +613,35 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
 function toFingerprint(value: string): string | undefined {
   const hex = value.replace(/:/g, "").toLowerCase();
   return /^[0-9a-f]{64}$/.test(hex) ? hex : undefined;
+}
+
+/**
+ * Identify a CA by its name and its key: a CA renewed or cross-signed with the same key is the same one
+ * @param certificate - a certificate of the CA
+ * @returns the identifier
+ */
+function getAuthorityId(certificate: X509Certificate): string {
+  const key = certificate.publicKey.export({ type: "spki", format: "der" });
+  return `${key.toString("base64")} ${certificate.subject}`;
+}
+
+/**
+ * Find the CAs that are not intermediates of another one
+ * @param authorities - certificates of CAs
+ * @returns the certificates that no other CA signed. CAs that only have certificates signed by each other are all roots
+ */
+function getRoots(authorities: Authority[]): Authority[] {
+  const issuers = new Map(
+    authorities.map(authority => {
+      const others = authorities.filter(({ id }) => id !== authority.id).map(({ certificate }) => certificate);
+      return [authority, getCertificateIssuers(authority.certificate, others).map(getAuthorityId)];
+    })
+  );
+  const roots = authorities.filter(authority => !issuers.get(authority)!.length);
+  const ids = roots.map(({ id }) => id);
+  return authorities.filter(
+    authority => roots.includes(authority) || !issuers.get(authority)!.some(id => ids.includes(id))
+  );
 }
 
 /**

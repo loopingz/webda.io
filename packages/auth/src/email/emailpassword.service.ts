@@ -81,13 +81,13 @@ export class EmailPasswordParameters extends ServiceParameters {
    */
   redirects: { verified?: string; failure?: string; register?: string; confirm?: string; recover?: string };
   /**
-   * Base url for emailed links
+   * Path of the routes of this provider, relative to the API root
    * @default "/auth/email"
    */
   url: string;
   /**
-   * Optional canonical origin (e.g. "https://api.example.com") used to build emailed verification and recovery links
-   * instead of trusting the request Host header
+   * Public address of the API root (e.g. "https://api.example.com", with the API prefix when there is one): emailed
+   * links are `<baseUrl><url>/...`. Required to send any mail: a link is never built from the request
    */
   baseUrl?: string;
   /** Only these email domains may use this provider (see ProviderEmailPolicy) */
@@ -112,12 +112,34 @@ export class EmailPasswordParameters extends ServiceParameters {
     };
     this.redirects ??= {};
     this.url ??= "/auth/email";
+    if (typeof this.baseUrl === "string") {
+      this.baseUrl = this.baseUrl.replace(/\/+$/, "");
+    }
     return this;
   }
 }
 
 // bcrypt cost-10 hash of a throwaway string: compared against for unknown emails so timing matches
 const DUMMY_HASH = "$2b$10$Loq148myoR.Yp2D2x5zkj.Z0FQq2afzaddIc2PGWzzdJCOEL.FZ4W";
+
+/**
+ * Check an address used as the prefix of emailed links
+ * @param address - configured address
+ * @returns true for an http(s) url without credentials, query or fragment
+ */
+function isPublicAddress(address: string): boolean {
+  // A URL parser reads a backslash as a slash, a mail client may not
+  if (address.includes("\\")) {
+    return false;
+  }
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    return false;
+  }
+  return /^https?:$/.test(url.protocol) && !url.username && !url.password && !url.search && !url.hash;
+}
 
 /**
  * Profile attributes a client may set: attributes of the user model input schema (so neither `@readOnly` nor
@@ -214,6 +236,18 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
         throw new Error(`EmailPasswordProvider '${this.getName()}' requires the 'redirects.${key}' parameter`);
       }
     }
+    const base = this.linkBase();
+    if (base !== undefined && !isPublicAddress(base)) {
+      throw new Error(
+        `EmailPasswordProvider '${this.getName()}': 'baseUrl' must be an http(s) address without credentials, query, fragment or backslash`
+      );
+    }
+    // The address in a mail cannot come from the request that triggers it
+    if (base === undefined && useDynamicService(this.parameters.mailer)) {
+      throw new Error(
+        `EmailPasswordProvider '${this.getName()}' requires the 'baseUrl' parameter: the public address of the API, used in the emailed links`
+      );
+    }
     return this;
   }
 
@@ -241,18 +275,31 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   }
 
   /**
-   * Absolute link for an emailed token
+   * Return the configured address of the routes of this provider
+   * @returns `<baseUrl><url>` (or `url` when it is already absolute), undefined when no public address is configured
+   */
+  protected linkBase(): string | undefined {
+    const { url, baseUrl } = this.parameters;
+    if (/^\w+:\/\//.test(url)) {
+      return url;
+    }
+    return baseUrl ? `${baseUrl.replace(/\/+$/, "")}/${url.replace(/^\/+/, "")}` : undefined;
+  }
+
+  /**
+   * Absolute link for an emailed token, built from the configuration only: whoever triggers a mail does not choose
+   * where its link leads
    * @param path - path under the provider url
    * @param token - token
    * @returns url
+   * @throws Error when no public address is configured
    */
   buildLink(path: string, token: string): string {
-    const ctx = useContext<any>();
-    const relative = `${this.parameters.url}${path}?token=${encodeURIComponent(token)}`;
-    if (this.parameters.baseUrl) {
-      return `${this.parameters.baseUrl.replace(/\/+$/, "")}${relative}`;
+    const base = this.linkBase();
+    if (base === undefined) {
+      throw new Error(`EmailPasswordProvider '${this.getName()}' cannot send a link without the 'baseUrl' parameter`);
     }
-    return ctx?.getHttpContext ? ctx.getHttpContext().getAbsoluteUrl(relative) : relative;
+    return `${base}${path}?token=${encodeURIComponent(token)}`;
   }
 
   /**
@@ -631,6 +678,8 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   })
   async startRecovery(email: string): Promise<void> {
     const normalized = Ident.normalizeEmail(email);
+    // Without a public address no link can be sent: the same silent answer for every email
+    if (this.linkBase() === undefined) return;
     await runAsSystem(async () => {
       const ident = await this.getIdent(normalized);
       if (!ident?.getUser() || !canSend(ident._throttle, this.parameters.throttle.resendDelay)) return;

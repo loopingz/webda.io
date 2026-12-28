@@ -803,6 +803,34 @@ class GraphQLServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async anOversizedMessageOnlyClosesItsSocket() {
+    const url = await this.wsUrl();
+    const open = async () => {
+      const socket = new WebSocket(url, "graphql-transport-ws");
+      await new Promise((resolve, reject) => socket.once("open", resolve).once("error", reject));
+      return socket;
+    };
+    const other = await open();
+    const socket = await open();
+    const closed = new Promise<number>(resolve => socket.once("close", resolve));
+    socket.on("error", () => {});
+    // Before the connection is even initialized
+    socket.send(JSON.stringify({ type: "connection_init", payload: { padding: "a".repeat(1024 * 1024) } }));
+    assert.strictEqual(await closed, 1009);
+    // The server still answers, on the other sockets too
+    const answer = new Promise<any>(resolve => other.once("message", data => resolve(JSON.parse(String(data)))));
+    other.send(JSON.stringify({ type: "connection_init" }));
+    assert.strictEqual((await answer).type, "connection_ack");
+    other.close();
+    const res = await fetch(url.replace(/^ws/, "http"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query: "{ __typename }" })
+    });
+    assert.strictEqual(res.status, 200);
+  }
+
+  @test
   async socketOperationsAreLimited() {
     await Teacher.ref("t1").create({ name: "teacher" } as any);
     await Course.ref("c1").create({ name: "one", teacher: "t1" } as any);
@@ -1383,6 +1411,22 @@ class GraphQLServiceTest extends WebdaApplicationTest {
       registerRepository(Course, previous as any);
       await client.dispose();
     }
+  }
+
+  @test
+  async introspectionFollowsGraphiQL() {
+    // Outside of the debug mode nobody reads the schema, and the errors do not name its fields
+    assert.strictEqual(this.service.parameters.introspection, false);
+    let result = await this.gql(`{ __schema { types { name } } }`);
+    assert.strictEqual(result.data, undefined);
+    assert.match(result.errors[0].message, /introspection has been disabled/);
+    result = await this.gql(`{ Teachr(uuid: "t1") { name } }`);
+    assert.strictEqual(result.errors[0].message, 'Cannot query field "Teachr" on type "Query".');
+    assert.strictEqual((await this.gql(`{ __typename }`)).data.__typename, "Query");
+    // A WebSocket message is limited like a request body
+    assert.strictEqual(this.service.wss.options.maxPayload, 1024 * 1024);
+    assert.strictEqual(GraphQLService.createConfiguration({ limits: { depth: 5 } }).limits.depth, 5);
+    assert.strictEqual(GraphQLService.createConfiguration({}).limits.fields, 1000);
   }
 
   @test

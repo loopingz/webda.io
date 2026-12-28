@@ -250,6 +250,8 @@ describe("GraphQLTransport", () => {
     error = (await fail()) as SdkError;
     expect(error.status).toBe(503);
     expect(graphqlError([], {}, 500).message).toBe("GraphQL error");
+    const statusOf = (code: string) => graphqlError([{ message: "limit", extensions: { code } }], {}).status;
+    expect([statusOf("QUERY_TOO_COMPLEX"), statusOf("RESPONSE_TOO_LARGE")]).toEqual([400, 413]);
   });
 
   it("reports network failures as offline and retries once after onUnauthorized", async () => {

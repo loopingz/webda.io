@@ -124,6 +124,38 @@ The keys that reach a prototype (`__proto__`, `constructor`, `prototype`) or sha
 
 The endpoint executes documents sent by `POST` (one per request, no batching) and over the WebSocket protocol; a `GET` only serves GraphiQL.
 
+### Limits of a request
+
+A request is refused before anything runs (`QUERY_TOO_COMPLEX`) when it is over one of the `limits` of the service. They apply to every document, over HTTP and over the WebSocket, subscriptions included:
+
+| Limit | Default | Counts |
+| --- | --- | --- |
+| `requestSize` | `1048576` | Bytes of the body of a request: a larger one is answered 413 before it is parsed. A lower `requestLimit` of the server applies |
+| `querySize` | `100000` | Characters of the query text |
+| `depth` | `20` | Nesting of the fields, fragments followed (an inline fragment is not a level) |
+| `fields` | `1000` | Fields selected, fragments expanded where they are spread |
+| `aliases` | `100` | Aliased fields, fragments expanded where they are spread |
+| `operations` | `10` | Operations defined in one document (one of them runs) |
+| `filterSize` | `10000` | Characters of one `query` argument, written in the document or sent as a variable |
+| `filtersSize` | `100000` | Characters of all the `query` arguments: one used by several fields counts for each |
+| `cost` | `100000` | Estimated values of the response, all the operations of the document included: a field counts for one, plus one per 10 characters of its `query`, and what a list selects counts once per item — the `LIMIT` of its `query` (1000 without one, at most `maxOperationsPerRequest` for the query of a relation), 10 for any other list |
+| `responseSize` | `10485760` | Bytes of one response or of one event of a subscription: a larger one is replaced by a `RESPONSE_TOO_LARGE` error. Checked once the result is built: `cost` is what bounds the work |
+| `messageSize` | `1048576` | Bytes of one message received on the WebSocket |
+
+```json
+{ "GraphQL": { "type": "Webda/GraphQLService", "limits": { "aliases": 300, "cost": 500000 } } }
+```
+
+`{ Posts { results { title comments { results { text } } } } }` is estimated at 1000 posts: write `Posts(query: "LIMIT 20")` when a query selects many fields or nests lists. A query sent as a variable is read from the variables of the request.
+
+### Introspection
+
+`introspection` defaults to the value of `exposeGraphiQL`: on in debug mode, off otherwise. When it is off, `__schema` and `__type` are refused for every caller and the error of an unknown field does not suggest the closest names, so the schema is only known to the clients that were given it; `__typename` still answers. Set `introspection: true` to let any client that reaches the endpoint read the schema (code generators, API explorers).
+
+### Errors
+
+An error reaches the client as it would over REST: the HTTP errors of the framework (`WebdaError.BadRequest`, `NotFound`, `Forbidden`... 4xx) keep their message, and anything else a resolver or a subscription throws is answered `Internal server error` (`INTERNAL_SERVER_ERROR`) and logged with the id found in `extensions.id` of the error. Throw a `WebdaError` or a `GraphQLError` for a message the client must read.
+
 ### GraphiQL
 
 `exposeGraphiQL` defaults to `useCore().isDebug()` (`true` in debug mode, `false` otherwise). Set `exposeGraphiQL: true` to always enable the in-browser GraphiQL IDE at `/graphql` for development and introspection.
@@ -136,6 +168,8 @@ The endpoint executes documents sent by `POST` (one per request, no batching) an
 | `exposeGraphiQL` | `useCore().isDebug()` | Serve the GraphiQL explorer UI |
 | `exposeMe` | `true` | Expose `{ me { ... } }` query for current user |
 | `globalSubscription` | `true` | Expose aggregate `AggregateSubscriptions` subscription |
+| `introspection` | `exposeGraphiQL` | Answer `__schema` and `__type`, and suggest field names in errors ([details](#introspection)) |
+| `limits` | see [Limits of a request](#limits-of-a-request) | What one request may ask for |
 | `userModel` | `User` | Short name of the User model for `me` query |
 
 ### See also

@@ -2,6 +2,7 @@ import { describe, it } from "vitest";
 import * as assert from "assert";
 import { GraphQLError } from "graphql";
 import { runWithInstanceStorage, WebdaError } from "@webda/core";
+import { QueryCostError } from "@webda/ql";
 import {
   asGraphQL,
   createFromInput,
@@ -289,6 +290,10 @@ describe("GraphQL mutations", () => {
     );
     const gqlErr = new GraphQLError("already graphql");
     assert.strictEqual(operationError(gqlErr), gqlErr);
+    // An error of a query that is no WebdaError, a 400 over REST
+    const costErr = operationError(new QueryCostError(50));
+    assert.strictEqual(costErr.extensions.code, "BAD_USER_INPUT");
+    assert.match(costErr.message, /more than 50 steps/);
     const conflictErr = operationError(new WebdaError.Conflict("already exists"));
     assert.strictEqual(conflictErr.extensions?.code, "OPERATION_REFUSED");
 

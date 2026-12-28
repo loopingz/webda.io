@@ -138,4 +138,37 @@ describe("GraphQL websocket messages", () => {
     assert.deepStrictEqual(socket.close.mock.calls, [[CloseCode.InternalServerError, "Internal server error"]]);
     assert.deepStrictEqual(log.mock.calls, [["ERROR", "GraphQL websocket message failed", failure]]);
   });
+
+  it("starts one message per turn of the event loop, and stops reading above a number of them", async () => {
+    const service: GraphQLService = Object.create(GraphQLService.prototype);
+    const seen: string[] = [];
+    const socket = { readyState: 1, OPEN: 1, isPaused: false, pause: vi.fn(), resume: vi.fn() };
+    socket.pause.mockImplementation(() => (socket.isPaused = true));
+    socket.resume.mockImplementation(() => (socket.isPaused = false));
+    const receive = (service as any).messageQueue(socket, (data: string) => seen.push(data));
+    const turn = () => new Promise(resolve => setImmediate(resolve));
+    for (let i = 0; i < 3; i++) receive(`m${i}`);
+    assert.deepStrictEqual(seen, []);
+    // What else waits in the event loop runs between two messages
+    for (let i = 1; i <= 3; i++) {
+      await turn();
+      assert.strictEqual(seen.length, i);
+    }
+    assert.deepStrictEqual(seen, ["m0", "m1", "m2"]);
+    assert.strictEqual(socket.resume.mock.calls.length, 0);
+    // The messages of a flood stay in the connection
+    for (let i = 0; i < 100; i++) receive("flood");
+    assert.strictEqual(socket.pause.mock.calls.length, 1);
+    for (let i = 0; i < 99; i++) await turn();
+    assert.strictEqual(socket.isPaused, true);
+    await turn();
+    assert.strictEqual(socket.isPaused, false);
+    // Nothing runs for a socket that closed
+    receive("last");
+    receive("late");
+    socket.readyState = 3;
+    await turn();
+    await turn();
+    assert.strictEqual(seen.length, 103);
+  });
 });

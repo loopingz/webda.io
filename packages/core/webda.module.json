@@ -260,6 +260,14 @@
         "title": "ConfigurationService"
       },
       "Configuration": "lib/configurations/configuration.service:ConfigurationServiceParameters",
+      "commands": {
+        "config modules": {
+          "description": "List the modules the application loads and the dependencies declaring them",
+          "method": "listModules",
+          "args": {},
+          "phase": "application"
+        }
+      },
       "operations": {}
     },
     "Webda/ConsoleLogger": {

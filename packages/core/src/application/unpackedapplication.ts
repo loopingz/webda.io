@@ -10,7 +10,21 @@ import {
   SectionEnum,
   type UnpackedConfiguration
 } from "./iconfiguration.js";
-import { FileUtils } from "@webda/utils";
+import {
+  checkModuleContent,
+  type DeclaredModules,
+  FileUtils,
+  findDeclaredModules,
+  getImportablePackages,
+  type MergedModules,
+  mergeModuleSources,
+  ModuleConflictError,
+  moduleDependsOn,
+  type ModuleSource,
+  WEBDA_MODULE_FILE,
+  WEBDA_MODULE_SCHEMA_URL
+} from "@webda/utils";
+import * as WebdaError from "../errors/errors.js";
 import { getMachineId } from "../core/hooks.js";
 import { join, resolve, relative, dirname } from "path";
 import { ProcessCache } from "../cache/cache.js";
@@ -35,6 +49,15 @@ export const EmptyGitInformation: GitInformation = {
  * the cachedModule to avoid any unecessary action within a production environment
  */
 export class UnpackedApplication extends Application {
+  /**
+   * Modules the application declares, once resolved
+   */
+  protected declaredModules: DeclaredModules;
+  /**
+   * The webda.module.json merged in the cached modules
+   */
+  protected moduleFiles: string[];
+
   /** Create a new UnpackedApplication
    * @param file - file path or partial configuration
    * @param logger - the logger instance
@@ -243,7 +266,7 @@ export class UnpackedApplication extends Application {
           this.log("DEBUG", "Application is running within a workspace");
           // Replace any relative path by absolute one
           for (const i in currentInfo.webda) {
-            if (currentInfo.webda[i].startsWith("./")) {
+            if (typeof currentInfo.webda[i] === "string" && currentInfo.webda[i].startsWith("./")) {
               currentInfo.webda[i] = join(resolve(parent), currentInfo.webda[i].substr(2));
             }
           }
@@ -265,6 +288,9 @@ export class UnpackedApplication extends Application {
 
   /**
    * Search the node_modules structure for webda.module.json files
+   *
+   * The modules found are not loaded: the search only tells which installed package declares a type the application
+   * uses without declaring the package, see {@link checkConfiguration}.
    *
    * @param path - the path
    * @returns the result
@@ -336,45 +362,45 @@ export class UnpackedApplication extends Application {
   }
 
   /**
-   * Load all imported modules and current module
-   * It will compile module
-   * Generate the current module file
-   * Load any imported webda.module.json
-   * @param module - the module to load
-   * @returns the list of results
+   * Modules the application declares, see {@link findDeclaredModules}
+   *
+   * The development dependencies of the application are admitted: they are only installed in a development tree, and
+   * a packaged application leaves them out, see {@link getProductionModules}.
+   * @returns the application package and its modules
    */
-  async findModules(module: CachedModule): Promise<string[]> {
-    const appPath = this.getPath();
-
-    // Modules should be cached on deploy
-    const files = [];
-    const currentModule = this.getPath("webda.module.json");
-    if (fs.existsSync(currentModule)) {
-      files.push(currentModule);
-    }
-
-    this.log("TRACE", "Searching for modules in", this.getPath("node_modules"));
-    files.push(...(await UnpackedApplication.findModulesFiles(this.getPath("node_modules"))));
-    // Search workspace for webda.module.json
-    if (module.project.webda.workspaces && module.project.webda.workspaces.path !== "") {
-      this.log("TRACE", "Searching for modules in", join(module.project.webda.workspaces.path, "node_modules"));
-      files.push(
-        ...(await UnpackedApplication.findModulesFiles(join(module.project.webda.workspaces.path, "node_modules")))
-      );
-    }
-
-    // Ensure we are not adding many times the same modules
-    // App's own module always included, filterModule only applies to dependencies
-    const currentModuleReal = fs.existsSync(currentModule) ? fs.realpathSync(currentModule) : undefined;
-    const moduleInfo = Array.from(new Set(files.map(n => fs.realpathSync(n)))).filter(
-      f => f === currentModuleReal || this.filterModule(f)
-    );
-    this.log("TRACE", "Found modules", moduleInfo, "for", appPath);
-    return moduleInfo;
+  getDeclaredModules(): DeclaredModules {
+    return (this.declaredModules ??= findDeclaredModules(this.applicationPath, { dev: true }));
   }
 
   /**
-   * Only allow local and core module and sample-app
+   * Real path of the module of the application
+   * @returns the path, undefined when the application has no module
+   */
+  protected getApplicationModuleFile(): string | undefined {
+    const file = this.getPath(WEBDA_MODULE_FILE);
+    return fs.existsSync(file) ? fs.realpathSync.native(file) : undefined;
+  }
+
+  /**
+   * List the webda.module.json to load: the one of the application, then the ones of the packages it declares
+   *
+   * @param _module - the cached module being built
+   * @returns the list of results
+   */
+  async findModules(_module?: CachedModule): Promise<string[]> {
+    const files = this.getDeclaredModules()
+      .modules.map(module => module.file)
+      .filter(file => this.filterModule(file));
+    const currentModule = this.getApplicationModuleFile();
+    if (currentModule) {
+      files.unshift(currentModule);
+    }
+    this.log("TRACE", "Found modules", files, "for", this.getPath());
+    return files;
+  }
+
+  /**
+   * Refuse some of the declared modules
    * @param _filename - the filename
    * @returns true if the condition is met
    */
@@ -388,10 +414,12 @@ export class UnpackedApplication extends Application {
    *
    * @param moduleFile to load
    * @returns the result
+   * @throws CodeError INVALID_MODULE if the module is malformed or names a file outside of its package and of the
+   * dependencies it declares
    */
   loadWebdaModule(moduleFile: string): CachedModule {
     const module = FileUtils.load(moduleFile);
-    if (!module.$schema?.endsWith("/webda.module.v4.json")) {
+    if (module?.$schema !== WEBDA_MODULE_SCHEMA_URL) {
       this.log("WARN", `Module '${moduleFile}' is not a v4 format, skipping module`);
       return {
         models: {},
@@ -402,11 +430,22 @@ export class UnpackedApplication extends Application {
         project: undefined
       };
     }
+    const application = moduleFile === this.getApplicationModuleFile();
+    const problems = checkModuleContent(
+      module,
+      getImportablePackages(
+        application ? this.getDeclaredModules().application.folder : dirname(moduleFile),
+        application
+      )
+    );
+    if (problems.length) {
+      throw new WebdaError.CodeError("INVALID_MODULE", `Module '${moduleFile}' is refused: ${problems.join("; ")}`);
+    }
     Object.keys(SectionEnum)
       .filter(k => Number.isNaN(+k))
       .forEach(p => {
         // Do not keep Beans from other modules
-        if (this.getPath("webda.module.json") !== moduleFile && SectionEnum[p] === "beans") {
+        if (!application && SectionEnum[p] === "beans") {
           delete module[SectionEnum[p]];
           return;
         }
@@ -425,50 +464,208 @@ export class UnpackedApplication extends Application {
   /**
    * Merge all modules into one cached module, their code is imported by {@link load}
    *
-   * @param module - the module to load
    * @param configuration - the configuration
    * @returns the result
    */
   async mergeModules(configuration: Configuration) {
-    const module: CachedModule = configuration.cachedModules;
-    const appModule = this.getPath("webda.module.json");
-    const files = await this.findModules(module);
-    const value = files
-      .map(f => {
-        const currentModule = this.loadWebdaModule(f);
-        // We only take the Beans from current application
-        if (appModule !== f) {
-          this.log("DEBUG", `Load module without beans '${f}'`);
-          delete currentModule.beans;
-        } else {
-          this.log("DEBUG", `Load module with beans '${f}'`);
-        }
-        return currentModule;
-      })
-      .reduce((prev, val) => {
-        const merged = deepmerge(prev, val);
-        // A schema is a complete document re-emitted by the modules depending on the one declaring it (any
-        // `@WebdaSchema` type): replace it whole, deepmerge would concatenate its arrays (`required`, `enum`...)
-        merged.schemas = { ...(prev.schemas ?? {}), ...(val.schemas ?? {}) };
-        // A flow too: deepmerge would concatenate its statements
-        merged.flows = { ...(prev.flows ?? {}), ...(val.flows ?? {}) };
-        return merged;
-      }, module);
-    Object.keys(SectionEnum)
-      .filter(k => Number.isNaN(+k))
-      .forEach(p => {
-        module[SectionEnum[p]] = value[SectionEnum[p]];
+    this.moduleFiles = await this.findModules(configuration.cachedModules);
+    return this.mergeModuleFiles(configuration.cachedModules, this.moduleFiles);
+  }
+
+  /**
+   * Merge modules into a cached module: a type has one owner, see {@link mergeModuleSources}
+   *
+   * @param module - the cached module to complete
+   * @param files - the webda.module.json to merge, the one of the application first
+   * @returns the cached module
+   * @throws CodeError MODULE_CONFLICT if two packages declare the same type
+   */
+  protected mergeModuleFiles(module: CachedModule, files: string[]): CachedModule {
+    const declared = this.getDeclaredModules();
+    const byFile = new Map(declared.modules.map(info => [info.file, info]));
+    const appModule = this.getApplicationModuleFile();
+    const sources: ModuleSource[] = files.map(file => ({
+      name: file === appModule ? declared.application.name : (byFile.get(file)?.name ?? file),
+      folder: byFile.get(file)?.folder ?? dirname(file),
+      via: byFile.get(file)?.via,
+      application: file === appModule,
+      module: this.loadWebdaModule(file)
+    }));
+    let merged: MergedModules;
+    try {
+      merged = mergeModuleSources(sources, {
+        overrides: declared.application.overrides,
+        dependsOn: (from, to) => moduleDependsOn(declared.modules, from, to)
       });
-    // Copying schemas, capabilities, and behaviors. `behaviors` lives outside
-    // SectionEnum because Behavior classes are intentionally not models /
-    // moddas / beans / deployers — but the merged value must still flow
-    // through to the runtime so DomainService.addBehaviorOperations sees them.
-    module.schemas = value.schemas;
-    module.capabilities = value.capabilities;
-    module.behaviors = value.behaviors;
-    // Flows compiled from `.flow.ts` files, registered by @webda/workflow
-    module.flows = value.flows;
+    } catch (err) {
+      /* v8 ignore next 3 -- mergeModuleSources only throws a conflict */
+      if (!(err instanceof ModuleConflictError)) {
+        throw err;
+      }
+      throw new WebdaError.CodeError("MODULE_CONFLICT", err.message);
+    }
+    for (const { section, name, from } of merged.overrides) {
+      this.log("INFO", `The application replaces '${name}' (${section}) of the package '${from}'`);
+    }
+    for (const { name, from, owner, identical } of merged.ignored) {
+      this.log(
+        identical ? "DEBUG" : "WARN",
+        `The schema '${name}' written by '${from.join("', '")}' is ignored: the definition of '${owner}' is used`
+      );
+    }
+    // `behaviors` and `flows` live outside SectionEnum: the classes of the first are not loaded by the application,
+    // the second are registered by @webda/workflow
+    Object.assign(module, merged.module);
+    module.modules = files
+      .filter(file => byFile.has(file))
+      .map(file => {
+        const { name, version, via, dev } = byFile.get(file);
+        return { name, version, via, ...(dev ? { dev } : {}) };
+      });
     this.log("DEBUG", "Merged modules", module);
     return module;
+  }
+
+  /**
+   * Modules to package with the application: without the ones of its development dependencies, which a production
+   * install does not have
+   *
+   * @override
+   * @param services - the services packaged
+   * @throws CodeError MODULE_NOT_PACKAGED when a service has a type of a development dependency
+   */
+  getProductionModules(services: Configuration["services"] = {}): CachedModule {
+    const cached = this.baseConfiguration.cachedModules;
+    const development = this.getDeclaredModules().modules.filter(
+      info => info.dev && this.moduleFiles?.includes(info.file)
+    );
+    if (!development.length) {
+      return cached;
+    }
+    const files = new Set(development.map(info => info.file));
+    const production = this.mergeModuleFiles(
+      { project: cached.project, beans: {}, deployers: {}, models: {}, schemas: {}, moddas: {} },
+      this.moduleFiles.filter(file => !files.has(file))
+    );
+    const missing = this.getMissingTypes(services, production);
+    for (const { name, file, via } of development) {
+      const { moddas = {} } = FileUtils.load(file);
+      const type = [...missing.keys()].find(candidate => Object.hasOwn(moddas, candidate));
+      if (type) {
+        throw new WebdaError.CodeError(
+          "MODULE_NOT_PACKAGED",
+          `Service '${missing.get(type)}' has the type '${type}' of the package '${name}', a development dependency ` +
+            `(${via.join(" > ")}) that is not packaged: move "${via[1]}" to the dependencies in the package.json of ` +
+            `${via[0]}, or configure the service only in a deployment that is not packaged`
+        );
+      }
+    }
+    return production;
+  }
+
+  /**
+   * Names a short or complete type can stand for
+   * @param type - the type
+   * @returns the complete names
+   */
+  protected getTypeCandidates(type: string): string[] {
+    return type.includes("/") ? [type] : [this.completeNamespace(type), `Webda/${type}`];
+  }
+
+  /**
+   * Types of the services that the modules do not have
+   * @param services - the configured services
+   * @param modules - the modules
+   * @returns the complete types with the service using each one
+   */
+  protected getMissingTypes(services: Configuration["services"], modules: CachedModule): Map<string, string> {
+    const missing = new Map<string, string>();
+    for (const [service, definition] of Object.entries<any>(services ?? {})) {
+      const candidates = this.getTypeCandidates(typeof definition?.type === "string" ? definition.type : service);
+      if (!candidates.some(candidate => modules.moddas?.[candidate] || modules.beans?.[candidate])) {
+        candidates.forEach(candidate => missing.set(candidate, service));
+      }
+    }
+    return missing;
+  }
+
+  /**
+   * Check the services and the models of the stores come from the modules of declared dependencies
+   *
+   * The modules of every installed package used to be loaded: the messages name the dependency to add. A model is
+   * only reported, a store can name one that the application registers itself.
+   * @override
+   * @throws CodeError MODULE_NOT_DECLARED naming the package to declare
+   */
+  protected async checkConfiguration(): Promise<void> {
+    // The modules of a cached configuration were not searched
+    if (!this.moduleFiles) {
+      return;
+    }
+    const { services, cachedModules } = this.baseConfiguration;
+    const missing = this.getMissingTypes(services, cachedModules);
+    const models = new Map<string, string>();
+    for (const [service, definition] of Object.entries<any>(services ?? {})) {
+      for (const model of [definition?.models, definition?.model, definition?.additionalModels].flat()) {
+        const candidates = typeof model === "string" ? this.getTypeCandidates(model) : [];
+        if (!candidates.some(candidate => cachedModules.models?.[candidate])) {
+          candidates.forEach(candidate => models.set(candidate, service));
+        }
+      }
+    }
+    if (!missing.size && !models.size) {
+      return;
+    }
+    const { name: application } = this.getDeclaredModules().application;
+    for (const [name, module] of await this.findUndeclaredModules()) {
+      const reason = (kind: string, type: string) =>
+        `the ${kind} '${type}' of the package '${name}', which is installed but is not a dependency ${application} ` +
+        `declares: only the modules of declared dependencies are loaded, add "${name}" to the dependencies in the ` +
+        `package.json of ${application}`;
+      const type = [...missing.keys()].find(candidate => Object.hasOwn(module.moddas ?? {}, candidate));
+      if (type) {
+        throw new WebdaError.CodeError(
+          "MODULE_NOT_DECLARED",
+          `Service '${missing.get(type)}' has ${reason("type", type)}`
+        );
+      }
+      for (const [model, service] of models) {
+        if (Object.hasOwn(module.models ?? {}, model)) {
+          this.log("WARN", `Service '${service}' uses ${reason("model", model)}`);
+        }
+      }
+    }
+  }
+
+  /**
+   * Read the modules of the installed packages that are not loaded
+   * @returns the package names with their webda.module.json
+   */
+  protected async findUndeclaredModules(): Promise<[string, Record<string, any>][]> {
+    const seen = new Set(this.moduleFiles);
+    const modules: [string, Record<string, any>][] = [];
+    const folders = [fs.realpathSync.native(this.applicationPath)];
+    while (dirname(folders[0]) !== folders[0]) {
+      folders.unshift(dirname(folders[0]));
+    }
+    for (const folder of folders.reverse()) {
+      for (const file of await UnpackedApplication.findModulesFiles(join(folder, "node_modules"))) {
+        const real = fs.realpathSync.native(file);
+        if (seen.has(real)) {
+          continue;
+        }
+        seen.add(real);
+        try {
+          const { name } = FileUtils.load(join(dirname(real), "package.json"));
+          const module = FileUtils.load(real);
+          if (name) {
+            modules.push([name, module]);
+          }
+        } catch {
+          // Not a module that can be declared
+        }
+      }
+    }
+    return modules;
   }
 }

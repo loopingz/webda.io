@@ -2002,6 +2002,7 @@ class CliOperationParametersTest {
       name: "mini",
       version: "1.0.0",
       type: "module",
+      dependencies: { "@webda/core": "*" },
       webda: { namespace: "Mini" }
     });
     write(join(this.app, "webda.config.json"), {

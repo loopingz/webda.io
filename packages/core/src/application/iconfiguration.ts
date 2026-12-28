@@ -12,6 +12,32 @@ export interface CachedModule extends WebdaModule {
    * Statically capture on deployment
    */
   project: ProjectInformation;
+  /**
+   * Packages whose modules are merged here, with the dependencies that admitted each of them
+   */
+  modules?: LoadedModule[];
+}
+
+/**
+ * A module loaded by the application
+ */
+export interface LoadedModule {
+  /**
+   * Package name
+   */
+  name: string;
+  /**
+   * Package version
+   */
+  version: string;
+  /**
+   * Package names from the application to the module, each one declaring the next as a dependency
+   */
+  via: string[];
+  /**
+   * Set when the module is only reached through the `devDependencies` of the application
+   */
+  dev?: true;
 }
 
 /**

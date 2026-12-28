@@ -841,6 +841,12 @@ export interface WebdaPackageDescriptor {
    */
   capabilities?: { [name: string]: string };
   /**
+   * Types (`Webda/User`) of its dependencies that the application replaces with its own definition
+   *
+   * Without it, an application declaring a type one of its modules already declares does not start.
+   */
+  overrides?: string[];
+  /**
    * The application command-line: program name, default command, generated executable and
    * the commands it offers
    */

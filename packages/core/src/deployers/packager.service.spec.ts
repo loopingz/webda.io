@@ -50,6 +50,10 @@ class ApplicationPackagerTest extends WebdaApplicationTest {
       applicationPath: this.appPath,
       getCurrentDeployment: () => "Prod",
       getDeployment: () => ({ units: [{ name: "Stack", type: "Webda/CloudFormationDeployer" }] }),
+      getLoadedModules: () => [],
+      getProductionModules() {
+        return this.getConfiguration().cachedModules;
+      },
       getConfiguration: () => ({
         version: 4,
         parameters: { apiUrl: "https://api.prod" },

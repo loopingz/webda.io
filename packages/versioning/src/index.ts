@@ -4,6 +4,9 @@ export const VERSION = "4.0.0-beta.1";
 export type { Delta, Path, Strategy, UnifiedDiff, Conflict, ConflictKind, MergeResult, Resolution } from "./types.js";
 export type { VersioningConfig } from "./config.js";
 
+export { DEFAULT_LIMITS, VersioningBudget } from "./limits.js";
+export type { VersioningLimits } from "./limits.js";
+
 // Errors
 export { VersioningError } from "./errors.js";
 export type { VersioningErrorCode } from "./errors.js";

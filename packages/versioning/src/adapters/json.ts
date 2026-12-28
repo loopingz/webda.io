@@ -14,8 +14,8 @@ import type { Delta, MergeResult } from "../types.js";
  */
 export const JsonAdapter = {
   diff: (a: unknown, b: unknown, cfg?: VersioningConfig): Delta => coreDiff(a, b, cfg),
-  patch: <T>(a: T, d: Delta): T => corePatch(a, d),
-  reverse: (d: Delta): Delta => coreReverse(d),
+  patch: <T>(a: T, d: Delta, cfg?: VersioningConfig): T => corePatch(a, d, cfg),
+  reverse: (d: Delta, cfg?: VersioningConfig): Delta => coreReverse(d, cfg),
   merge3: <T>(base: T, ours: T, theirs: T, cfg?: VersioningConfig): MergeResult<T> =>
     coreMerge3(base, ours, theirs, cfg)
 };

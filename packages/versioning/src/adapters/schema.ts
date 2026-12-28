@@ -17,8 +17,8 @@ export const SchemaAdapter = {
     // which is self-describing. Only diff and merge3 need the schema config.
     return {
       diff: (a: unknown, b: unknown): Delta => coreDiff(a, b, cfg),
-      patch: <T>(a: T, d: Delta): T => corePatch(a, d),
-      reverse: (d: Delta): Delta => coreReverse(d),
+      patch: <T>(a: T, d: Delta): T => corePatch(a, d, cfg),
+      reverse: (d: Delta): Delta => coreReverse(d, cfg),
       merge3: <T>(base: T, ours: T, theirs: T): MergeResult<T> => coreMerge3(base, ours, theirs, cfg)
     };
   }

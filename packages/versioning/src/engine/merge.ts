@@ -1,4 +1,5 @@
-import type { VersioningConfig } from "../config.js";
+import { budgetOf, type VersioningConfig } from "../config.js";
+import type { VersioningBudget } from "../limits.js";
 import type { Conflict, MergeResult, Path } from "../types.js";
 import { chooseStrategy } from "../strings/strategy.js";
 import { lineDiff } from "../strings/line-diff.js";
@@ -27,9 +28,12 @@ function escapeSeg(k: string): string {
  * (handles NaN and -0 correctly).
  * @param a - first value
  * @param b - second value
+ * @param budget - what is left to the merge
  * @returns `true` when `a` and `b` are deeply equal
  */
-function deepEqual(a: unknown, b: unknown): boolean {
+function deepEqual(a: unknown, b: unknown, budget: VersioningBudget): boolean {
+  // Run again on the content of an object at each of its levels
+  budget.read(typeof a === "string" ? 16 + a.length : 16);
   // Object.is handles NaN (so NaN ≡ NaN) and distinguishes -0 from 0.
   if (Object.is(a, b)) return true;
   if (typeof a !== typeof b) return false;
@@ -37,7 +41,7 @@ function deepEqual(a: unknown, b: unknown): boolean {
   if (Array.isArray(a) !== Array.isArray(b)) return false;
   if (Array.isArray(a) && Array.isArray(b)) {
     if (a.length !== b.length) return false;
-    for (let i = 0; i < a.length; i++) if (!deepEqual(a[i], b[i])) return false;
+    for (let i = 0; i < a.length; i++) if (!deepEqual(a[i], b[i], budget)) return false;
     return true;
   }
   if (typeof a === "object" && typeof b === "object") {
@@ -45,7 +49,7 @@ function deepEqual(a: unknown, b: unknown): boolean {
     if (ka.length !== Object.keys(b as object).length) return false;
     for (const k of ka) {
       if (!Object.hasOwn(b as object, k)) return false;
-      if (!deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k])) {
+      if (!deepEqual((a as Record<string, unknown>)[k], (b as Record<string, unknown>)[k], budget)) {
         return false;
       }
     }
@@ -72,6 +76,7 @@ function arrayIdFor(path: Path, cfg: VersioningConfig): string | undefined {
  * @param path - JSON Pointer path of the current node (used in conflict records)
  * @param conflicts - mutable array accumulating conflicts found during the merge
  * @param cfg - versioning config (string strategies, arrayId, etc.)
+ * @param budget - what is left to the merge
  * @returns the merged value (may be `ours` when a conflict is recorded)
  */
 function mergeAt(
@@ -80,16 +85,17 @@ function mergeAt(
   theirs: unknown,
   path: Path,
   conflicts: Conflict[],
-  cfg: VersioningConfig
+  cfg: VersioningConfig,
+  budget: VersioningBudget
 ): unknown {
-  const oursChanged = !deepEqual(base, ours);
-  const theirsChanged = !deepEqual(base, theirs);
+  const oursChanged = !deepEqual(base, ours, budget);
+  const theirsChanged = !deepEqual(base, theirs, budget);
 
   if (!oursChanged && !theirsChanged) return base;
   if (oursChanged && !theirsChanged) return ours;
   if (!oursChanged && theirsChanged) return theirs;
   // Both changed.
-  if (deepEqual(ours, theirs)) return ours;
+  if (deepEqual(ours, theirs, budget)) return ours;
 
   // String-on-string with both sides changed differently: line strategy may apply.
   // Probe `base` for strategy selection so the decision is symmetric — swapping
@@ -98,7 +104,7 @@ function mergeAt(
   if (typeof base === "string" && typeof ours === "string" && typeof theirs === "string") {
     const strategy = chooseStrategy(path, base, cfg);
     if (strategy === "line") {
-      const lm = lineMerge3(base, ours, theirs);
+      const lm = lineMerge3(base, ours, theirs, budget);
       if (lm.clean) return lm.merged;
       conflicts.push({
         path,
@@ -107,8 +113,8 @@ function mergeAt(
         ours,
         theirs,
         hunks: {
-          ours: lineDiff(base, ours),
-          theirs: lineDiff(base, theirs)
+          ours: lineDiff(base, ours, budget),
+          theirs: lineDiff(base, theirs, budget)
         }
       });
       return lm.merged;
@@ -119,7 +125,7 @@ function mergeAt(
   if (Array.isArray(base) && Array.isArray(ours) && Array.isArray(theirs)) {
     const idKey = arrayIdFor(path, cfg);
     if (idKey) {
-      return mergeArraysById(base, ours, theirs, path, idKey, conflicts, cfg);
+      return mergeArraysById(base, ours, theirs, path, idKey, conflicts, cfg, budget);
     }
     // No arrayId → fall through to whole-value conflict (existing behavior).
     conflicts.push({ path, kind: "value", base, ours, theirs });
@@ -141,7 +147,7 @@ function mergeAt(
       const inOurs = Object.hasOwn(ours, k);
       const inTheirs = Object.hasOwn(theirs, k);
 
-      if (inBase && !inOurs && inTheirs && !deepEqual(base[k], theirs[k])) {
+      if (inBase && !inOurs && inTheirs && !deepEqual(base[k], theirs[k], budget)) {
         conflicts.push({
           path: childPath,
           kind: "delete-modify",
@@ -152,7 +158,7 @@ function mergeAt(
         out[k] = theirs[k]; // default: keep theirs' modification
         continue;
       }
-      if (inBase && inOurs && !inTheirs && !deepEqual(base[k], ours[k])) {
+      if (inBase && inOurs && !inTheirs && !deepEqual(base[k], ours[k], budget)) {
         conflicts.push({
           path: childPath,
           kind: "delete-modify",
@@ -170,7 +176,8 @@ function mergeAt(
         inTheirs ? theirs[k] : undefined,
         childPath,
         conflicts,
-        cfg
+        cfg,
+        budget
       );
       if (!inOurs && !inTheirs && merged === undefined) continue;
       out[k] = merged;
@@ -193,6 +200,7 @@ function mergeAt(
  * @param idKey - object property name used as stable element identity
  * @param conflicts - mutable array accumulating conflicts found during the merge
  * @param cfg - versioning config passed through to recursive `mergeAt` calls
+ * @param budget - what is left to the merge
  * @returns the merged array
  */
 function mergeArraysById(
@@ -202,7 +210,8 @@ function mergeArraysById(
   path: Path,
   idKey: string,
   conflicts: Conflict[],
-  cfg: VersioningConfig
+  cfg: VersioningConfig,
+  budget: VersioningBudget
 ): unknown[] {
   const byId = (arr: unknown[]): Map<string, unknown> => {
     const m = new Map<string, unknown>();
@@ -245,7 +254,7 @@ function mergeArraysById(
     const inO = mO.has(id);
     const inT = mT.has(id);
 
-    if (inB && !inO && inT && !deepEqual(mB.get(id), mT.get(id))) {
+    if (inB && !inO && inT && !deepEqual(mB.get(id), mT.get(id), budget)) {
       conflicts.push({
         path: childPath,
         kind: "delete-modify",
@@ -256,7 +265,7 @@ function mergeArraysById(
       out.push(mT.get(id));
       continue;
     }
-    if (inB && inO && !inT && !deepEqual(mB.get(id), mO.get(id))) {
+    if (inB && inO && !inT && !deepEqual(mB.get(id), mO.get(id), budget)) {
       conflicts.push({
         path: childPath,
         kind: "delete-modify",
@@ -268,8 +277,8 @@ function mergeArraysById(
       continue;
     }
     if (inB && !inO && !inT) continue; // deleted by both
-    if (inB && !inO && inT && deepEqual(mB.get(id), mT.get(id))) continue; // theirs kept unchanged, ours deleted → apply ours' deletion
-    if (inB && inO && !inT && deepEqual(mB.get(id), mO.get(id))) continue; // ours kept unchanged, theirs deleted → apply theirs' deletion
+    if (inB && !inO && inT && deepEqual(mB.get(id), mT.get(id), budget)) continue; // theirs kept unchanged, ours deleted → apply ours' deletion
+    if (inB && inO && !inT && deepEqual(mB.get(id), mO.get(id), budget)) continue; // ours kept unchanged, theirs deleted → apply theirs' deletion
     if (!inO && inT) {
       out.push(mT.get(id));
       continue;
@@ -279,7 +288,7 @@ function mergeArraysById(
       continue;
     }
     if (inO && inT) {
-      const merged = mergeAt(inB ? mB.get(id) : undefined, mO.get(id), mT.get(id), childPath, conflicts, cfg);
+      const merged = mergeAt(inB ? mB.get(id) : undefined, mO.get(id), mT.get(id), childPath, conflicts, cfg, budget);
       out.push(merged);
     }
   }
@@ -328,15 +337,21 @@ function withoutUnsafeKeys(value: unknown): unknown {
 
 /**
  * Perform a 3-way merge of `base`, `ours`, and `theirs`.
+ *
+ * The work is bounded (see `VersioningLimits`): past the limit, a text changed on both sides is one conflict, from its
+ * first changed line to its last one.
  * @param base - common ancestor value
  * @param ours - our local value
  * @param theirs - their remote value
  * @param cfg - optional versioning config (string strategies, arrayId, etc.)
  * @returns a `MergeResult` with the merged value, any conflicts, and a `clean` flag
+ * @throws VersioningError LIMIT_EXCEEDED for documents over the limits
  */
 export function merge3<T>(base: T, ours: T, theirs: T, cfg: VersioningConfig = {}): MergeResult<T> {
   const conflicts: Conflict[] = [];
-  const merged = withoutUnsafeKeys(mergeAt(base, ours, theirs, "", conflicts, cfg)) as T;
+  const budget = budgetOf(cfg);
+  for (const value of [base, ours, theirs]) budget.measure(value);
+  const merged = withoutUnsafeKeys(mergeAt(base, ours, theirs, "", conflicts, cfg, budget)) as T;
   return {
     merged,
     conflicts,

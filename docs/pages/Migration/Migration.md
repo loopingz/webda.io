@@ -186,6 +186,18 @@ Only the first and the third are reported: with `JSON.stringify()`, the query co
 quotes and finds nothing, and a whole filter interpolated in the template is quoted as one value. A query built in a
 variable is not escaped: put its values in [parameters](../Modules/ql/Parameters.md).
 
+## Deltas and snapshots of the offline sync
+
+- `patch()` of `@webda/versioning` refuses a delta that `diff()` cannot have produced (`BAD_FORMAT`), and a change outside
+  the document (`STRATEGY_MISMATCH`). It ignored some of them. `patch()` and `reverse()` accept every delta `diff()`
+  produced, so a stored history is not affected.
+- `diff()`, `patch()`, `reverse()` and `merge3()` have [limits](../Modules/versioning/README.md#limits) on the size and the
+  depth of what they are given. Past the limit on the work, a diff or a merge is coarser. `patch()` and `reverse()` limit
+  the size only when they are given `limits` or a `budget`: give one for a delta sent by a client.
+- `Sync.Push` rejects a delta that does not apply with the code `INVALID`. It was `INTERNAL`.
+- The `continuationToken` of `Sync.Snapshot` is sealed. A client in the middle of a snapshot during the upgrade gets a
+  `400` and starts its snapshot again.
+
 ## Attributes in the client queries
 
 A query sent by a client can only filter and sort on the attributes of the output schema of the model

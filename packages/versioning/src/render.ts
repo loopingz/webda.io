@@ -1,7 +1,9 @@
-import { createPatch } from "diff";
+import { formatPatch } from "diff";
 import * as yaml from "yaml";
 
+import { VersioningBudget } from "./limits.js";
 import { patch } from "./engine/patch.js";
+import { lineDiff } from "./strings/line-diff.js";
 import type { Delta } from "./types.js";
 import type { VersionedPatch } from "./history.js";
 
@@ -64,7 +66,11 @@ export function renderPatch(base: unknown, delta: Delta, options: RenderOptions 
   // for our purposes we pass the fromLabel and rely on oldHeader/newHeader
   // (empty) so the diff header becomes `--- <fromLabel>` / `+++ <toLabel>`.
   // jsdiff composes the full header line as `--- ${fileName}${oldHeader ? "\t" + oldHeader : ""}`.
-  const full = createPatch(fromLabel, beforeYaml, afterYaml, "", "", { context });
+  const full = formatPatch({
+    ...lineDiff(beforeYaml, afterYaml, new VersioningBudget(), context),
+    oldFileName: fromLabel,
+    newFileName: fromLabel
+  });
 
   // Drop the leading `Index:` and `====…` lines jsdiff emits; keep from `---` onward.
   const lines = full.split("\n");

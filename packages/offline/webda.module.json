@@ -42,6 +42,11 @@
             "description": "Maximum change-log entries or objects returned per Sync.Pull / Sync.Snapshot page",
             "type": "number"
           },
+          "resyncInterval": {
+            "default": "1d",
+            "description": "How long a client syncs from its changes before it is made to resync: the time within which it drops an object\nit was not told about, deleted or no longer readable",
+            "type": "string"
+          },
           "retention": {
             "default": "30d",
             "description": "How long change-log entries are kept, with what they hold of the deleted objects; older cursors trigger a resync",
@@ -137,8 +142,8 @@
                   "description": "Identifier of the class of the object, the synced model or a subclass",
                   "type": "string"
                 },
-                "omitted": {
-                  "description": "Names of the attributes that had a value and were not kept: a permission check reading one refuses",
+                "names": {
+                  "description": "Names of the attributes that were kept, also the ones that had no value: a permission reading another one refuses",
                   "items": {
                     "type": "string"
                   },
@@ -148,7 +153,7 @@
               "required": [
                 "attributes",
                 "model",
-                "omitted"
+                "names"
               ],
               "type": "object"
             },
@@ -227,8 +232,8 @@
                   "description": "Identifier of the class of the object, the synced model or a subclass",
                   "type": "string"
                 },
-                "omitted": {
-                  "description": "Names of the attributes that had a value and were not kept: a permission check reading one refuses",
+                "names": {
+                  "description": "Names of the attributes that were kept, also the ones that had no value: a permission reading another one refuses",
                   "items": {
                     "type": "string"
                   },
@@ -238,7 +243,7 @@
               "required": [
                 "attributes",
                 "model",
-                "omitted"
+                "names"
               ],
               "type": "object"
             },
@@ -317,8 +322,8 @@
                   "description": "Identifier of the class of the object, the synced model or a subclass",
                   "type": "string"
                 },
-                "omitted": {
-                  "description": "Names of the attributes that had a value and were not kept: a permission check reading one refuses",
+                "names": {
+                  "description": "Names of the attributes that were kept, also the ones that had no value: a permission reading another one refuses",
                   "items": {
                     "type": "string"
                   },
@@ -328,7 +333,7 @@
               "required": [
                 "attributes",
                 "model",
-                "omitted"
+                "names"
               ],
               "type": "object"
             },
@@ -539,7 +544,7 @@
         },
         "resync": {
           "default": false,
-          "description": "The cursor is missing or older than the retention: snapshot every scope, then pull from `cursor`",
+          "description": "The cursor is missing, older than the retention, or the last resync is older than the resync interval of the\nserver: snapshot every scope, then pull from `cursor`",
           "type": "boolean"
         },
         "upserts": {

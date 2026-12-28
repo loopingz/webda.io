@@ -1,5 +1,4 @@
 import {
-  AbstractOwnerModel,
   Operation,
   OperationContext,
   Service,
@@ -29,13 +28,13 @@ import {
   validateModelSchema
 } from "@webda/core";
 import { patch as applyDelta } from "@webda/versioning";
-import { WEBDA_STORAGE } from "@webda/models";
 import { escape, QueryValidator } from "@webda/ql";
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { isDeepStrictEqual } from "node:util";
 import { SyncChange, type Tombstone } from "./syncchange.model.js";
+import { isJsonValue, TombstoneGuard } from "./tombstone.js";
 import { parseDuration } from "./duration.js";
 import { refId } from "../protocol/index.js";
 import type {
@@ -63,6 +62,12 @@ export class SyncServiceParameters extends ServiceParameters {
    * @default "30d"
    */
   retention: string;
+  /**
+   * How long a client syncs from its changes before it is made to resync: the time within which it drops an object
+   * it was not told about, deleted or no longer readable
+   * @default "1d"
+   */
+  resyncInterval: string;
   /**
    * Maximum scopes per request
    * @default 20
@@ -109,6 +114,7 @@ export class SyncServiceParameters extends ServiceParameters {
     super.load(params);
     this.models ??= [];
     this.retention ??= "30d";
+    this.resyncInterval ??= "1d";
     this.maxScopes ??= 20;
     this.maxQueryLength ??= 1024;
     this.pageSize ??= 500;
@@ -202,9 +208,9 @@ export class SyncService extends Service<SyncServiceParameters> {
    */
   protected deleting = new Map<string, Tombstone>();
   /**
-   * Attributes already reported as missing from the tombstones of a model
+   * Accesses already reported as refused on the tombstones of a model
    */
-  protected omittedWarned = new Set<string>();
+  protected refusedWarned = new Set<string>();
   /**
    * Instance id used in seq
    */
@@ -247,6 +253,12 @@ export class SyncService extends Service<SyncServiceParameters> {
       const restricted = ["get", "query"].filter(operation => isModelRestricted(model, operation));
       if (restricted.length) {
         throw new Error(`SyncService: model ${id} cannot be synced, its @Restrict covers ${restricted.join(" and ")}`);
+      }
+      if (typeof (model as any).prototype?.getTombstoneAttributes !== "function") {
+        this.log(
+          "WARN",
+          `${id} has no getTombstoneAttributes(): clients are not told when an object is deleted, they drop it when they resync, within ${this.parameters.resyncInterval}`
+        );
       }
       this.hook(id, useRepository(model));
     }
@@ -340,12 +352,15 @@ export class SyncService extends Service<SyncServiceParameters> {
    * Remove what the change log keeps of a deleted object, without waiting for the retention
    *
    * Call it to carry out an erasure request. The entries stay, with the key of the object: a client that did not
-   * pull since the delete is not told about it and drops the object at its next resync.
-   * @param modelId - the model identifier
+   * pull since the delete is not told about it and drops the object at its next resync, within `resyncInterval`.
+   * @param modelId - the synced model, also for an object of a subclass
    * @param key - the primary key (scalar or key object)
    * @returns the number of deletes that were cleared
    */
   async forget(modelId: string, key: unknown): Promise<number> {
+    if (!this.parameters.models.includes(modelId)) {
+      throw new WebdaError.CodeError("SYNC_NOT_SYNCED", `Model ${modelId} is not synced`);
+    }
     const canonical = serializeSubjectKey(this.pkFields(modelId), key);
     if (canonical === undefined) {
       throw new WebdaError.CodeError("SYNC_MISSING_KEY", "Cannot forget an object without a complete primary key");
@@ -492,12 +507,14 @@ export class SyncService extends Service<SyncServiceParameters> {
         if (key === undefined) return;
         const id = refId({ model: modelId, key });
         this.deleting.delete(id);
+        // Nothing to delete is nothing to keep
+        const object = await Promise.resolve(repo.get(object_id)).catch(() => undefined);
         try {
-          const object = await repo.get(object_id);
           const tombstone = object && this.toTombstone(object, fields);
           if (tombstone) this.deleting.set(id, tombstone);
-        } catch {
-          // Nothing to delete, or nothing that can be kept: nobody is told before a resync
+        } catch (err) {
+          // The delete goes on: nobody is told before a resync
+          this.log("ERROR", `SyncService: nothing kept of the deleted ${modelId} ${key}`, err);
         }
         // A delete that failed never reaches Deleted: its entry leaves with the oldest ones
         while (this.deleting.size > MAX_PENDING_DELETES) {
@@ -586,6 +603,36 @@ export class SyncService extends Service<SyncServiceParameters> {
    */
   protected horizon(): string {
     return this.seqAt(Date.now() - parseDuration(this.parameters.retention));
+  }
+
+  /**
+   * Build the cursor of a pull: where to read the change log from, and when the client last resynced
+   * @param since - the seq to read from
+   * @param origin - the time of the last resync
+   * @returns the cursor
+   */
+  protected formatCursor(since: string, origin: string): string {
+    return `${since}~${origin}`;
+  }
+
+  /**
+   * Read the cursor of a pull
+   * @param cursor - the cursor the client sent
+   * @returns its parts, nothing for an absent cursor or one without the time of a resync (a former version): the
+   * client has to resync
+   */
+  protected parseCursor(cursor?: string): { since?: string; origin: string } {
+    const [, since, origin = ""] = /^([^~]+)~(\d+)$/.exec(cursor ?? "") ?? [];
+    return { since, origin };
+  }
+
+  /**
+   * Whether the last resync of a client is older than `resyncInterval`
+   * @param origin - the time of the resync
+   * @returns true when the client has to resync
+   */
+  protected isExpired(origin: string): boolean {
+    return origin < this.seqAt(Date.now() - parseDuration(this.parameters.resyncInterval));
   }
 
   /**
@@ -687,67 +734,68 @@ export class SyncService extends Service<SyncServiceParameters> {
    * What to keep of an object being deleted: its key and the attributes its read permission needs
    * @param object - the object
    * @param fields - the primary key fields of the model
-   * @returns the tombstone, undefined for an object of a class the application does not know
+   * @returns the tombstone, undefined when the model does not say what its permission needs
+   * @throws Error when it does not give a list of names
    */
   protected toTombstone(object: any, fields: string[]): Tombstone | undefined {
     const model = useModelId(object);
-    if (!model) return undefined;
-    const declared: string[] =
-      object.getTombstoneAttributes?.() ?? (object instanceof AbstractOwnerModel ? ["_user", "public"] : []);
-    const kept = new Set([...fields, ...declared]);
-    // An attribute with an accessor is held in the storage of the model, not in a property of the object
-    const names = [...new Set([...Object.keys(object), ...Object.keys(object[WEBDA_STORAGE])])].filter(
-      name => object[name] !== undefined
-    );
+    if (!model || typeof object.getTombstoneAttributes !== "function") return undefined;
+    const declared: unknown = object.getTombstoneAttributes();
+    if (!Array.isArray(declared) || !declared.every(name => typeof name === "string")) {
+      throw new Error(`getTombstoneAttributes() of ${model} must return a list of attribute names`);
+    }
+    const names = [...new Set<string>([...fields, ...declared])].filter(name => {
+      if (isJsonValue(object[name])) return true;
+      this.log("ERROR", `SyncService: '${name}' of ${model} cannot be kept in a tombstone, it has no JSON form`);
+      return false;
+    });
     return {
       model,
-      attributes: JSON.parse(
-        JSON.stringify(Object.fromEntries(names.filter(name => kept.has(name)).map(name => [name, object[name]])))
-      ),
-      omitted: names.filter(name => !kept.has(name))
+      attributes: JSON.parse(JSON.stringify(Object.fromEntries(names.map(name => [name, object[name]])))),
+      names
     };
   }
 
   /**
    * Whether the current caller could read an object a delete removed, from what its tombstone keeps
    *
-   * An attribute that was not kept is unknown, not empty: a permission check that reads it is refused.
+   * The permission is asked on an object that refuses every access to something else than what was kept: see
+   * `TombstoneGuard`.
    * @param modelId - the model identifier
-   * @param tombstone - what was kept, undefined when the delete was not seen (a bulk delete) or was forgotten
+   * @param tombstone - what was kept, undefined when the delete was not seen (a bulk delete), when the model does not
+   * say what its permission needs, or when it was forgotten
    * @returns true when the caller could read it: only then is it told the object is gone
    */
   protected async couldRead(modelId: string, tombstone?: Tombstone): Promise<boolean> {
     if (!tombstone) return false;
     try {
+      const guard = new TombstoneGuard(new Set(tombstone.names));
       const ghost = new (useModel(tombstone.model) as any)();
       ghost.load(tombstone.attributes);
-      for (const name of tombstone.omitted) {
-        Object.defineProperty(ghost, name, {
-          configurable: true,
-          get: () => {
-            this.warnOmitted(tombstone.model, name);
-            throw new WebdaError.NotFound("Object not found");
-          }
-        });
+      const readable = await this.canRead(guard.wrap(ghost), modelId);
+      // Also when the permission caught the error
+      if (guard.refused !== undefined) {
+        this.warnRefused(tombstone.model, guard.refused);
+        return false;
       }
-      return await this.canRead(ghost, modelId);
+      return readable;
     } catch {
       return false;
     }
   }
 
   /**
-   * Tell once that the read permission of a model needs an attribute its tombstones do not keep
+   * Tell once that the read permission of a model needs something its tombstones do not keep
    * @param modelId - the model identifier
-   * @param name - the attribute
+   * @param access - what the permission accessed
    */
-  protected warnOmitted(modelId: string, name: string): void {
-    const id = `${modelId}.${name}`;
-    if (this.omittedWarned.has(id)) return;
-    this.omittedWarned.add(id);
+  protected warnRefused(modelId: string, access: string): void {
+    const id = `${modelId} ${access}`;
+    if (this.refusedWarned.has(id)) return;
+    this.refusedWarned.add(id);
     this.log(
       "WARN",
-      `The read permission of ${modelId} reads '${name}', which is not kept when an object is deleted: clients only see the delete after a resync, unless getTombstoneAttributes() returns it`
+      `The read permission of ${modelId} uses ${access}, which a deleted object does not have: clients only drop it when they resync. It can only read the attributes getTombstoneAttributes() returns`
     );
   }
 
@@ -756,7 +804,8 @@ export class SyncService extends Service<SyncServiceParameters> {
    *
    * A caller only learns about objects it may read: an object it may read is an upsert when it is in a scope and
    * an eviction otherwise, a deleted object is an eviction when the caller could read it, and an object it may not
-   * read is left out, whatever happened to it.
+   * read is left out, whatever happened to it. What it is not told about is settled by a resync, asked for at the
+   * latest `resyncInterval` after the previous one, however often it pulls.
    * @param scopes - the sync scopes
    * @param cursor - the cursor of the previous pull, absent for the first one
    * @param limit - page size (capped by pageSize)
@@ -772,8 +821,10 @@ export class SyncService extends Service<SyncServiceParameters> {
     const validated = await this.validateScopes(scopes);
     // Bare millisecond: sorts before every seq of it, so a resync cursor never skips a write of the current ms
     const settle = this.seqAt(Date.now() - parseDuration(this.parameters.overlap));
-    if (!cursor || cursor < this.horizon()) {
-      return { upserts: [], evicts: [], cursor: settle, hasMore: false, resync: true };
+    const { since, origin } = this.parseCursor(cursor);
+    if (since === undefined || since < this.horizon() || this.isExpired(origin)) {
+      const resynced = this.formatCursor(settle, this.seqAt(Date.now()));
+      return { upserts: [], evicts: [], cursor: resynced, hasMore: false, resync: true };
     }
     const pageSize = Math.min(
       Math.max(Math.floor(Number(limit)) || this.parameters.pageSize, 1),
@@ -782,7 +833,7 @@ export class SyncService extends Service<SyncServiceParameters> {
     const models = [...new Set(validated.map(s => s.model))];
     const filter = escape(
       ["subjectModel IN [", ...models.slice(1).map(() => ", "), "] AND seq > ", ` ORDER BY seq ASC LIMIT ${pageSize}`],
-      [...models, cursor]
+      [...models, since]
     );
     const entries: SyncChange[] = (await SyncChange.query(filter as any)).results;
     const latest = new Map<string, SyncChange>();
@@ -814,10 +865,10 @@ export class SyncService extends Service<SyncServiceParameters> {
       }
     }
     const hasMore = entries.length === pageSize;
-    const last = entries[entries.length - 1]?.seq ?? cursor;
+    const last = entries[entries.length - 1]?.seq ?? since;
     // Last page: re-read the overlap window next time; a full page always moves forward
     const next = hasMore || last < settle ? last : settle;
-    return { upserts, evicts, cursor: next, hasMore };
+    return { upserts, evicts, cursor: this.formatCursor(next, origin), hasMore };
   }
 
   /**

@@ -106,6 +106,14 @@ export class Member extends CoreModel implements Syncable {
   static canAct(): true {
     return true;
   }
+
+  /**
+   * The read permission needs nothing
+   * @returns an empty list
+   */
+  getTombstoneAttributes(): string[] {
+    return [];
+  }
 }
 
 /**
@@ -127,6 +135,14 @@ export class Tag extends CoreModel implements Syncable {
    */
   static canAct(): true {
     return true;
+  }
+
+  /**
+   * The read permission needs nothing
+   * @returns an empty list
+   */
+  getTombstoneAttributes(): string[] {
+    return [];
   }
 }
 
@@ -272,6 +288,16 @@ export class SyncTest extends WebdaApplicationTest {
     await callOperation(ctx, operationId);
     const out = ctx.getOutput();
     return typeof out === "string" && out ? JSON.parse(out) : out;
+  }
+
+  /**
+   * A cursor of a client that resynced a while ago
+   * @param ago - milliseconds
+   * @returns the cursor
+   */
+  cursor(ago: number = 1000): string {
+    const seq = this.sync.seqAt(Date.now() - ago);
+    return `${seq}~${seq}`;
   }
 
   /**

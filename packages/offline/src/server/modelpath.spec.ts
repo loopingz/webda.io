@@ -33,6 +33,14 @@ class Doc extends CoreModel {
   _rev?: number;
 
   /**
+   * What the read permission needs
+   * @returns the attribute names
+   */
+  getTombstoneAttributes(): string[] {
+    return ["author"];
+  }
+
+  /**
    * The author is never taken from the client
    * @returns the protected attributes
    */
@@ -368,7 +376,7 @@ class SyncModelPathTest extends SyncTest {
       sync.deleting.clear();
     }
     // A tombstone that cannot be read as an object of the model tells nobody
-    const unknown = { model: "Test/Unknown", attributes: {}, omitted: [] as string[] };
+    const unknown = { model: "Test/Unknown", attributes: {}, names: [] as string[] };
     assert.strictEqual(await sync.couldRead("Test/Doc", unknown), false);
     assert.strictEqual(await sync.couldRead("Test/Doc", undefined), false);
   }

@@ -13,9 +13,9 @@ export interface Tombstone {
    */
   attributes: { [key: string]: any };
   /**
-   * Names of the attributes that had a value and were not kept: a permission check reading one refuses
+   * Names of the attributes that were kept, also the ones that had no value: a permission reading another one refuses
    */
-  omitted: string[];
+  names: string[];
 }
 
 /**

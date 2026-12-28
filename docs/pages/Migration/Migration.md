@@ -421,10 +421,13 @@ delete keeps its row). A push that attached an object to a parent the caller can
 `NOT_FOUND`.
 
 `Sync.Pull` does not list the key of an object the caller may not read in `evicts` anymore, whether it changed or was
-deleted. If the `canAct(context, "get")` of a synced model reads attributes of the object, return their names from
-`getTombstoneAttributes()`: they are kept in `Webda/SyncChange` for `retention`, to tell who could read a deleted
-object. Without it, the clients only drop the deleted objects of that model at their next resync. An `OwnerModel` with
-the default permission needs nothing. See
+deleted. **Add `getTombstoneAttributes()` to every synced model**: it returns the names of the attributes that
+`canAct(context, "get")` reads (`["_user", "public"]` for the permission of an `OwnerModel`, `[]` when it reads none).
+Without it, clients are not told that an object was deleted and keep it until they resync; the service logs a warning at
+start for these models.
+
+Clients now resync at least once every `resyncInterval` (`1d` by default), and once after the upgrade, since the cursors
+of the former version are not accepted. Expect these extra reads. See
 [What is kept of a deleted object](../Modules/offline/README.md#what-is-kept-of-a-deleted-object).
 
 ## Node.js

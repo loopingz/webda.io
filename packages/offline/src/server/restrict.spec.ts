@@ -115,7 +115,7 @@ class SyncRestrictTest extends SyncTest {
     assert.deepStrictEqual(keys(objects), [plain.uuid, KEPT, SHOWN].sort());
     const { upserts, evicts } = await this.op("Sync.Pull", {
       scopes: [{ model: "Test/Note" }],
-      cursor: this.sync.seqAt(Date.now() - 60000)
+      cursor: this.cursor(60000)
     });
     assert.deepStrictEqual(keys(upserts), [plain.uuid, KEPT, SHOWN].sort());
     // Like a deleted object nobody could read: its key is not told

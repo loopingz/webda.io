@@ -595,6 +595,8 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
       ctx.getSession().login(user, user);
     }
     if (roles) {
+      // Asserted by the credential: no user object holds them
+      ctx.getSession().stateless = true;
       ctx.getSession().roles = roles;
     }
     let status = 0;

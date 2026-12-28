@@ -143,6 +143,8 @@ class AuditReadTest extends WebdaApplicationTest {
     const session = ctx.newSession();
     if (user) {
       session.login(user.id, "test");
+      // Asserted by the credential: no user object holds them
+      session.stateless = true;
       session.roles = user.roles ?? [];
     }
     await callOperation(ctx, operationId);

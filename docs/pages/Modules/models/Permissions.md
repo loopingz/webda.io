@@ -407,7 +407,19 @@ A subclass that wants ownership transfer overrides `getProtectedAttributes()` an
 
 ### `RoleModel`
 
-`getRolesMap()` maps an action to the role it requires; `isPermissive()` decides for actions without a mapping. Roles come from the current user (`user.getRoles()`), cached in the session. Anonymous callers are refused every action (single objects answer 404, lists are empty).
+`getRolesMap()` maps an action to the role it requires; `isPermissive()` decides for actions without a mapping. Roles come from the current user (`user.getRoles()`), see [Roles of a session](#roles-of-a-session). Anonymous callers are refused every action (single objects answer 404, lists are empty).
+
+### Roles of a session
+
+`session.roles` is a copy of `user.getRoles()` of the user the session is logged as. It is what `RoleModel`, an operation `permission` such as `roles CONTAINS 'admin'`, the audit `readPermission` and a feature flag `condition` read. The copy is refreshed from the user when a request starts and before an operation is authorized, and a login clears it, so a session never keeps the roles of the user that was logged before on it.
+
+The roles read from a user are reused for 10 seconds per process before the user is read again: this is the longest a removed role keeps working. Change it with `setSessionRolesMaxAge(ms)` (`0` reads the user on every request), or call `clearSessionRoles(userId)` where the application changes the roles of a user: it acts on the process that calls it, the other instances follow within the 10 seconds. Requests that need the same user at the same time share one read, and a request reads its user once.
+
+An access token issued by the application follows the same rule: its `roles` claim is not used when the user object has `getRoles()`. Only the roles asserted by a client certificate or by the access token of another issuer are kept, since that credential is verified on every request; when it asserts none, they are read from the user.
+
+A deleted user has no role. Neither has a user that cannot be read, or not within 5 seconds: a warning is logged, the next read is tried after one second, and the roles the session had come back with it.
+
+The application may also write `session.roles` itself, after `login()`. They are kept as long as the user model does not define its roles, that is when the user object has no `getRoles()` or only inherits the one of the framework `User`. Overriding `getRoles()` makes the user the only source of the roles. To take them all back, write `session.roles = []`: `undefined` is also what a session holds while its user cannot be read, and the roles it had come back after that.
 
 ### `ResourceAcl`
 

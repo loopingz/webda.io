@@ -604,6 +604,14 @@ it) now escapes, inside each field, the characters of the separator and `%`: `("
   delete of an object is recorded at every `level`. Only the delete operation of the model ends a history: an object
   deleted by `Sync.Push`, by a cascade or by the code of the server leaves it open.
 
+## Roles of a session
+
+`session.roles` is refreshed from `user.getRoles()` of the logged user (reused for 10 seconds, see
+[Roles of a session](../Modules/models/Permissions.md#roles-of-a-session)), and `Session.login()` clears it: write your
+own values after the login. They are kept when the user model does not override `getRoles()` of the framework `User`. A
+user model that overrides it decides: a value written to the session is replaced on the next request. The access tokens issued by the application follow their user too, and a deleted user has no role left. Roles
+asserted by a client certificate or by the access token of another issuer are unchanged.
+
 ## GraphQL checks the registered operation
 
 The first versions of Webda 4 named the operation of a GraphQL field after the class of the model, whatever the

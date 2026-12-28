@@ -7,6 +7,9 @@ import {
   type OperationAuthorizer,
   registerOperationAuthorizer,
   registerRepository,
+  clearSessionRoles,
+  refreshSessionRoles,
+  registerUserResolver,
   unregisterOperationAuthorizer,
   useCore,
   useInstanceStorage,
@@ -20,13 +23,16 @@ import { GraphQLService } from "./graphql.service.js";
 
 /** Every object is readable, except those named "hidden": what is refused here is the operation */
 class Memo extends CoreModel {
+  static role?: string;
+
   /**
-   * @param _context - the caller context
+   * @param context - the caller context
    * @param _action - the action
    * @param object - the object
    * @returns whether the object is readable
    */
-  static canAct(_context: any, _action: string, object?: any): boolean {
+  static canAct(context: any, _action: string, object?: any): boolean {
+    if (Memo.role && object && !context.getSession().roles?.includes(Memo.role)) return false;
     return object?.name !== "hidden";
   }
 }
@@ -373,6 +379,112 @@ class SubscriptionAuthorizationTest extends WebdaApplicationTest {
       assert.match(JSON.stringify(await this.update(next, "again")), /again/, "readable again");
       iterator.return();
       await this.repository.update({ uuid: "one", name: "first" } as any);
+    }
+  }
+
+  @test
+  async aRemovedRoleStopsTheNextEvent() {
+    await this.prepare();
+    const ticker: any = new Ticker();
+    ticker.authorizeClientEvent = (_event: string, context: any) => !!context.getSession().roles?.includes("admin");
+    (useCore().getServices() as any).Ticker = ticker;
+    this.service.generateSchema();
+    let roles: string[];
+    registerUserResolver({ resolve: async () => ({ getUUID: () => "alice", getRoles: () => roles }) as any });
+    Memo.role = "admin";
+    try {
+      const change = {
+        ...Object.fromEntries(
+          Object.keys(SOURCES).map(name => [name, (next: any, value: string) => this.update(next, value, 150)])
+        ),
+        ticker: async (next: any, value: string) => {
+          const received = next(150);
+          await settle();
+          ticker.listeners.forEach((listener: any) => listener({ Tick: { name: value } }));
+          return received;
+        }
+      };
+      const sources: Record<string, string> = {};
+      for (const name of Object.keys(SOURCES)) sources[name] = SOURCES[name].source;
+      sources.ticker = "{ TickerEvents { Tick } }";
+      for (const [name, source] of Object.entries(sources)) {
+        roles = ["admin"];
+        clearSessionRoles();
+        const context = await this.caller();
+        const { next, iterator } = await this.open(source, context);
+        await next();
+        assert.match(JSON.stringify(await change[name](next, "with")), /with/, name);
+        roles = [];
+        clearSessionRoles("alice");
+        const last = await change[name](next, "without");
+        assert.doesNotMatch(JSON.stringify(last), /without/, name);
+        iterator.return();
+      }
+      // A role given after the socket was opened serves the next subscription
+      const context = await this.caller();
+      roles = [];
+      clearSessionRoles();
+      assert.strictEqual(await refreshSessionRoles(context).then(r => r!.length), 0);
+      roles = ["admin"];
+      clearSessionRoles();
+      const { next, iterator } = await this.open(sources.ticker, context);
+      await next();
+      assert.match(JSON.stringify(await change.ticker(next, "given")), /given/);
+      iterator.return();
+    } finally {
+      Memo.role = undefined;
+      registerUserResolver(undefined as any);
+      clearSessionRoles();
+      delete (useCore().getServices() as any).Ticker;
+      this.service.generateSchema();
+    }
+  }
+
+  @test
+  async aSlowReadOfTheRolesOnlyDelaysItsSubscriber() {
+    await this.prepare();
+    let slow: Promise<void> | undefined;
+    registerUserResolver({
+      resolve: async (id: string) => {
+        if (id === "alice") await slow;
+        return { getUUID: () => id, getRoles: () => ["admin"] } as any;
+      }
+    });
+    clearSessionRoles();
+    Memo.role = "admin";
+    try {
+      const other = await this.newContext();
+      other.newSession();
+      other.getSession().login("bob", "test");
+      const alice = await this.open(SOURCES.classEvents.source, await this.caller());
+      const bob = await this.open(SOURCES.classEvents.source, other);
+      await alice.next();
+      await bob.next();
+      const waiting = alice.next();
+      const first = bob.next();
+      await settle();
+      let release: () => void;
+      slow = new Promise(resolve => (release = resolve));
+      clearSessionRoles();
+      const names = ["one", "two", "three"];
+      for (const name of names) {
+        await this.repository.emit(
+          "Updated" as any,
+          { object_id: "one", object: new Memo().load({ uuid: "one", name }) } as any
+        );
+      }
+      assert.match(JSON.stringify(await first), /"one"/);
+      assert.match(JSON.stringify(await bob.next()), /"two"/);
+      release!();
+      assert.match(JSON.stringify(await waiting), /"name":"one"/);
+      for (const name of names.slice(1))
+        assert.match(JSON.stringify(await alice.next()), new RegExp(`"name":"${name}"`));
+      alice.iterator.return();
+      bob.iterator.return();
+    } finally {
+      Memo.role = undefined;
+      registerUserResolver(undefined as any);
+      clearSessionRoles();
     }
   }
 

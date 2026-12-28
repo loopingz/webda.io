@@ -2,7 +2,7 @@
 
 `RoleModel` (`@webda/core`) implements a role-based permission system: each action requires one role, and the action is allowed when the current user has that role.
 
-Roles come from the current user (`user.getRoles()`) and are cached in the session.
+Roles come from the current user (`user.getRoles()`): the session holds a copy that follows the user, see [Roles of a session](../../Modules/models/Permissions.md#roles-of-a-session).
 
 ## Define the roles map
 

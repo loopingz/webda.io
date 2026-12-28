@@ -55,6 +55,10 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
    * Loaded user if exist
    */
   private user: IUser;
+  /**
+   * Id of the user `user` was read for
+   */
+  private userOf: string;
 
   /**
    * Parameters
@@ -372,11 +376,13 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
     if (!this.getCurrentUserId()) {
       return undefined;
     }
-    // Caching the answer
-    if (!this.user || refresh) {
+    // Caching the answer, for the user it was read for
+    const userId = this.getCurrentUserId();
+    if (!this.user || refresh || (this.userOf !== undefined && this.userOf !== userId)) {
       await runAsSystem(async () => {
-        this.user = await useUserResolver().resolve(this.getCurrentUserId());
+        this.user = await useUserResolver().resolve(userId);
       });
+      this.userOf = userId;
     }
     return <K>this.user;
   }

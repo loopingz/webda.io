@@ -58,8 +58,6 @@ class Company extends UuidModel {
  * The part of the authentication that the invitations use
  */
 class TestAuthentication extends Service {
-  trusted: string[] = [];
-
   /** @returns the user model */
   getUserModel() {
     return User;
@@ -68,14 +66,6 @@ class TestAuthentication extends Service {
   /** @returns the ident model */
   getIdentModel() {
     return Ident;
-  }
-
-  /**
-   * @param ident - an ident that is not verified
-   * @returns true when proven by another one
-   */
-  async isProven(ident: Ident): Promise<boolean> {
-    return this.trusted.includes(ident.providerUid);
   }
 }
 
@@ -158,7 +148,12 @@ abstract class InvitationTest extends WebdaApplicationTest {
       Ancestors: [],
       Subclasses: [],
       Relations: {},
-      Schemas: {},
+      Schemas: {
+        ServerOnly: {
+          type: "object",
+          properties: { membersPending: { serverOnly: true }, membersPendingRevision: { serverOnly: true } }
+        }
+      },
       Actions: {}
     });
     Company.registerSerializer(true, "Test/Company");
@@ -291,7 +286,7 @@ class InvitationServiceTest extends InvitationTest {
   @test
   async anAddressIsProvenAtTheTimeOfTheAnswer() {
     const [owner, invited] = [await this.user(), await this.user()];
-    const [verified, trusted] = [this.address(), this.address()];
+    const verified = this.address();
     const company = await this.company({ [owner.getUUID()]: "admin" });
     const ident = await this.ident(invited, verified, true);
     await this.call(owner, "POST", company, { idents: [`${verified}:email`], metadata: "read" });
@@ -299,14 +294,6 @@ class InvitationServiceTest extends InvitationTest {
     Reflect.set(ident, "verifiedAt", undefined);
     await ident.save();
     await assert.rejects(() => this.call(invited, "PUT", company, { accept: true }), WebdaError.Gone);
-
-    // Proven by another identity of the account, as the authentication tells
-    await this.ident(invited, trusted, false);
-    await this.call(owner, "POST", company, { idents: [`${trusted}:email`], metadata: "write" });
-    await assert.rejects(() => this.call(invited, "PUT", company, { accept: true }), WebdaError.Gone);
-    this.authentication.trusted.push(trusted);
-    await this.call(invited, "PUT", company, { accept: true });
-    assert.strictEqual((await this.stored(company)).members[invited.getUUID()], "write");
   }
 
   @test
@@ -496,6 +483,8 @@ class InvitationServiceTest extends InvitationTest {
       "plop:email",
       "a@webda.io,b@webda.io:email",
       "a@webda.io\nbcc@webda.io:email",
+      "a\u200B@webda.io:email",
+      "a\u0000@webda.io:email",
       `${"a".repeat(320)}@webda.io:email`
     ]) {
       await assert.rejects(
@@ -511,7 +500,7 @@ class InvitationServiceTest extends InvitationTest {
       );
     }
     await this.call(owner, "POST", company, {
-      idents: [` ${address.toUpperCase()} :email`, `${address}:email`, "__proto__:constructor"],
+      idents: [` ${address.toUpperCase()} :email`, `${address}:Email`, "__proto__:constructor"],
       users: ["__proto__", "missing"],
       metadata: "read"
     });
@@ -552,10 +541,89 @@ class InvitationServiceTest extends InvitationTest {
     assert.deepStrictEqual([to, ident, template], [address, true, "INVITE"]);
     assert.deepStrictEqual(replacements.notification, { message: "Join us" });
     assert.deepStrictEqual(replacements.metadata, { name: "Acme" });
+    assert.deepStrictEqual(replacements.model, { uuid: company.uuid, name: "Acme" });
     assert.ok(replacements.inviter.displayName.startsWith("Bob Bcc: all xxx"));
-    assert.strictEqual(replacements.inviter.displayName.length, 200);
-    assert.deepStrictEqual(Object.keys(replacements.inviter).sort(), ["avatar", "displayName", "uuid"]);
+    assert.strictEqual(replacements.inviter.displayName.length, 60);
+    assert.deepStrictEqual(Object.keys(replacements.inviter).sort(), ["displayName", "uuid"]);
     assert.deepStrictEqual([replacements.pending, replacements.registered], [true, false]);
+  }
+
+  @test
+  textsHoldNoLink() {
+    for (const [text, expected] of [
+      ["Your account: http://evil.example/reset", "Your account: http: /evil. example/reset"],
+      ["go to evil.example/pay now", "go to evil. example/pay now"],
+      ["www.evil.example", "www. evil. example"],
+      ["evil\uFF0Eexample evil\u3002example", "evil\uFF0E example evil\u3002 example"],
+      ["evil.\u200Bexample", "evil. example"],
+      ["someone@evil.example", "someone@ evil. example"],
+      ["mailto:x tel:1 \\\\host\\a", "mailto: x tel: 1 /host/a"],
+      ["<a href=//evil>x</a>", "a href=/evil x /a"],
+      ["evil&#46;example", "evil& #46;example"],
+      ["Smith & Sons, 10:30, St. Paul", "Smith & Sons, 10:30, St. Paul"],
+      ["\u{1F600}".repeat(61), "\u{1F600}".repeat(60)]
+    ]) {
+      assert.strictEqual(this.service.getText(text), expected);
+    }
+  }
+
+  @test
+  async anInvitationIsReplacedByWhoCouldHaveMadeIt() {
+    const [owner, writer, invited] = [await this.user(), await this.user(), await this.user()];
+    const members = { [owner.getUUID()]: "admin", [writer.getUUID()]: "write" };
+    const company = await this.company(members);
+    const address = this.address();
+    await this.ident(invited, address, true);
+    const idents = [`${address}:email`];
+    await this.call(owner, "POST", company, { idents, metadata: "admin" });
+    await assert.rejects(() => this.call(writer, "POST", company, { idents, metadata: "read" }), WebdaError.Forbidden);
+    await assert.rejects(() => this.call(writer, "DELETE", company, { idents }), WebdaError.Forbidden);
+    assert.deepStrictEqual(await this.call(owner, "GET", company), { [`ident_${idents[0]}`]: "admin" });
+    // Sent another way: the one whose inviter could have made both is accepted
+    await this.call(writer, "POST", company, { users: [invited.getUUID()], metadata: "read" });
+    await this.call(invited, "PUT", company, { accept: true });
+    assert.strictEqual((await this.stored(company)).members[invited.getUUID()], "admin");
+
+    // Nobody could accept it any more
+    const users = [(await this.user()).getUUID()];
+    await this.call(owner, "POST", company, { users, metadata: "admin" });
+    const stored = await this.stored(company);
+    stored.members = { [writer.getUUID()]: "write" };
+    await stored.save();
+    await this.call(writer, "POST", company, { users, metadata: "read" });
+    await this.call(writer, "DELETE", company, { users });
+    assert.deepStrictEqual(await this.call(writer, "GET", company), {});
+
+    // No inviter could have made all of them
+    const model = { canInvite: (inviter: User, metadata: any) => inviter.getUUID() === metadata };
+    const both = [owner, writer].map(u => ({ inviter: u.getUUID(), metadata: u.getUUID() }));
+    assert.strictEqual(await this.service.chooseInvitation(model, both), both[0]);
+  }
+
+  @test
+  async theNextHolderOfAnAddressIsTold() {
+    const [owner, first, next] = [await this.user(), await this.user(), await this.user()];
+    const address = this.address();
+    const company = await this.company({ [owner.getUUID()]: "admin" });
+    const ident = await this.ident(first, address, true);
+    await this.call(owner, "POST", company, { idents: [`${address}:email`], metadata: "read" });
+    await this.authentication.emit("Authentication.Login", { user: first, ident });
+    assert.strictEqual((await this.listed(first)).length, 1);
+    await ident.delete();
+    const moved = await this.ident(next, address, true);
+    await this.authentication.emit("Authentication.Login", { user: next, ident: moved });
+    assert.strictEqual((await this.listed(next)).length, 1);
+    await assert.rejects(() => this.call(first, "PUT", company, { accept: true }), WebdaError.Gone);
+    assert.deepStrictEqual(await this.listed(first), []);
+    await this.call(next, "PUT", company, { accept: true });
+  }
+
+  @test
+  async aLoginDoesNotWriteWithoutInvitation() {
+    const user = await this.user();
+    const ident = await this.ident(user, this.address(), true);
+    await this.authentication.emit("Authentication.Login", { user, ident });
+    assert.strictEqual((await this.service.getEntry("ident", `ident_${ident.getUUID()}`)).entry, undefined);
   }
 
   @test
@@ -595,7 +663,9 @@ class InvitationServiceTest extends InvitationTest {
     this.notifications.failing = true;
     await this.call(owner, "POST", company, { idents: [`${this.address()}:email`], metadata: "read" });
     this.notifications.failing = false;
-    await this.call(owner, "POST", company, { users: [silent.getUUID()], metadata: "read" });
+    const notification = { message: 3 };
+    await this.call(owner, "POST", company, { users: [silent.getUUID()], metadata: "read", notification });
+    assert.deepStrictEqual(this.notifications.sent.at(-1)!.replacements.notification, { message: 3 });
     assert.strictEqual(Object.keys((await this.stored(company)).membersPending).length, 2);
     this.service.getParameters().notification = undefined;
     const before = this.notifications.sent.length;
@@ -673,14 +743,19 @@ class InvitationServiceTest extends InvitationTest {
       })
     };
     try {
-      await assert.rejects(() => this.service.getEntry("ident", "a"), /Disk full/);
+      await assert.rejects(() => this.service.getEntry("ident", "a", {}), /Disk full/);
       // A login goes on
+      this.service.invitationStore = {
+        getRepository: () => {
+          throw new Error("Unavailable");
+        }
+      };
       await this.service.identListener({ userId: "a", ident: new Ident({ providerUid: "a", provider: "b" } as any) });
       await this.service.identListener({});
     } finally {
       this.service.invitationStore = store;
     }
-    const entries = await Promise.all([1, 2, 3].map(() => this.service.getEntry("ident", "concurrent")));
+    const entries = await Promise.all([1, 2, 3].map(() => this.service.getEntry("ident", "concurrent", {})));
     assert.strictEqual(new Set(entries.map(e => e.uuid)).size, 1);
   }
 
@@ -694,6 +769,15 @@ class InvitationServiceTest extends InvitationTest {
     assert.strictEqual((await this.listed(invited)).length, 100);
     await this.call(invited, "PUT", company, { accept: true });
     assert.strictEqual((await this.stored(company)).members[invited.getUUID()], "read");
+    // Listed once accepted
+    assert.strictEqual((await this.listed(invited)).find(i => i.model === company.uuid).pending, false);
+    // A login adds nothing to a full list
+    const address = this.address();
+    const other = await this.company({ [owner.getUUID()]: "admin" });
+    await this.call(owner, "POST", other, { idents: [`${address}:email`], metadata: "read" });
+    const ident = await this.ident(invited, address, true);
+    await this.authentication.emit("Authentication.Login", { user: invited, ident });
+    assert.strictEqual((await this.listed(invited)).length, 101);
   }
 
   @test
@@ -709,7 +793,7 @@ class InvitationServiceTest extends InvitationTest {
     );
     assert.deepStrictEqual([params.notificationWindow, params.notificationFields], [86400, []]);
     assert.strictEqual(new InvitationParameters().load().multiple, true);
-    assert.throws(() => new InvitationParameters().load({ autoAccept: true, multiple: false }), /multiple=false/);
+    assert.throws(() => new InvitationParameters().load({ multiple: false }), /multiple=false/);
 
     const { notificationService } = this.service;
     this.service.notificationService = { hasNotification: async () => false };
@@ -720,10 +804,25 @@ class InvitationServiceTest extends InvitationTest {
     delete (Company.prototype as any).canInvite;
     assert.throws(() => InvitationService.prototype.resolve.call(this.service), /must implement canInvite/);
     Company.prototype.canInvite = canInvite;
+    for (const hidden of ["membersPending", "membersPendingRevision"]) {
+      const { Metadata } = Company as any;
+      (Company as any).Metadata = {
+        ...Metadata,
+        Schemas: { ServerOnly: { properties: { [hidden]: { serverOnly: true } } } }
+      };
+      try {
+        assert.throws(
+          () => InvitationService.prototype.resolve.call(this.service),
+          /must be hidden from clients. Declare it in the model:\n\/\*\* @serverOnly \*\/\nmembersPending/
+        );
+      } finally {
+        (Company as any).Metadata = Metadata;
+      }
+    }
     for (const attribute of ["members", "membersPending", "membersPendingRevision", "companies"]) {
       const model: any = attribute === "companies" ? User : Company;
       const { Metadata } = model;
-      model.Metadata = { ...Metadata, Schemas: { Input: { properties: { [attribute]: {} } } } };
+      model.Metadata = { ...Metadata, Schemas: { ...Metadata.Schemas, Input: { properties: { [attribute]: {} } } } };
       try {
         assert.throws(
           () => InvitationService.prototype.resolve.call(this.service),

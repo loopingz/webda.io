@@ -4,6 +4,7 @@ import {
   EventWithContext,
   WebdaError,
   CoreModel,
+  getServerOnlyAttributes,
   Ident,
   Inject,
   runAsSystem,
@@ -22,7 +23,6 @@ import type { IAuthenticationService, NotificationService, Store, User } from "@
 type InvitationAuthentication = IAuthenticationService & {
   getUserModel(): any;
   getIdentModel(): any;
-  isProven?(ident: Ident): Promise<boolean>;
   on(event: string, listener: (evt: any) => any): any;
 };
 
@@ -33,10 +33,10 @@ const MAX_ATTEMPTS = 50;
 const MAX_LISTED = 100;
 
 /** Longest text of a notification */
-const MAX_TEXT = 200;
+const MAX_TEXT = 60;
 
 /** One address: a separator or a line break would add recipients */
-const EMAIL = /^[^\s@,;:<>"()]+@[^\s@,;:<>"()]+$/;
+const EMAIL = /^[^\s@,;:<>"()\p{Cc}\p{Cf}]+@[^\s@,;:<>"()\p{Cc}\p{Cf}]+$/u;
 
 /**
  * Whether an object has a key of its own: keys come from clients
@@ -297,7 +297,7 @@ export class InvitationParameters extends ServiceParameters {
    */
   revisionAttribute?: string;
   /**
-   * Define if several invitation can be accepted or just one
+   * Only `true` is supported: a user can accept the invitations of several objects
    *
    * @default true
    */
@@ -362,8 +362,10 @@ export class InvitationParameters extends ServiceParameters {
     this.maxNotificationsPerAddress ??= 5;
     this.maxNotificationsPerInviter ??= 100;
     this.notificationWindow ??= 86400;
-    if (this.autoAccept && !this.multiple) {
-      throw new Error(`You cannot have multiple=false with autoAccept=true`);
+    if (!this.multiple) {
+      throw new Error(
+        "multiple=false is not supported by the InvitationService: remove it, and leave the other objects in a listener of Invitation.Accepted"
+      );
     }
     return this;
   }
@@ -429,8 +431,20 @@ export class InvitationService<
         `${this.parameters.model} must implement canInvite(inviter, metadata) to be used with invitations`
       );
     }
-    // The invitations are written by this service only: a client must not be able to send them
     const { attribute, pendingAttribute, revisionAttribute, mapAttribute } = this.parameters;
+    // Who reads the object would read the invited addresses
+    const hidden = getServerOnlyAttributes(this.model);
+    for (const [name, type] of [
+      [pendingAttribute!, "Record<string, any> = {}"],
+      [revisionAttribute!, "number = 0"]
+    ]) {
+      if (!hidden.includes(name)) {
+        throw new Error(
+          `Attribute '${name}' of ${this.parameters.model} must be hidden from clients. Declare it in the model:\n/** @serverOnly */\n${name}: ${type};`
+        );
+      }
+    }
+    // The invitations are written by this service only: a client must not be able to send them
     const userModel = this.authenticationService.getUserModel();
     for (const [name, metadata, attributes] of [
       [this.parameters.model, Metadata, [attribute, pendingAttribute, revisionAttribute]],
@@ -612,14 +626,14 @@ export class InvitationService<
       throw new WebdaError.BadRequest("An ident is '<providerUid>:<provider>'");
     }
     const [providerUid, provider] = parts;
-    if (provider !== "email") {
+    if (provider.toLowerCase() !== "email") {
       return Ident.key(providerUid, provider);
     }
     const email = Ident.normalizeEmail(providerUid);
     if (!EMAIL.test(email)) {
       throw new WebdaError.BadRequest("Invalid email");
     }
-    return Ident.key(email, provider);
+    return Ident.key(email, "email");
   }
 
   /**
@@ -634,14 +648,15 @@ export class InvitationService<
   /**
    * Whether the owner of an ident proved it. Registering with an address does not prove it, the other providers only
    * create the ident once the user logged in with them.
+   *
+   * An address counts as proven once its own ident is verified. When the authentication service has a method telling
+   * whether an ident is proven (one that also trusts another provider of the same account), call it here instead of
+   * `isVerified()`: every check of this service goes through this method.
    * @param ident - the stored ident
    * @returns true when proven
    */
-  protected async isProven(ident: Ident): Promise<boolean> {
-    if (ident.provider !== "email" || ident.isVerified()) {
-      return true;
-    }
-    return (await this.authenticationService.isProven?.(ident)) === true;
+  protected isProven(ident: Ident): boolean {
+    return ident.provider !== "email" || ident.isVerified();
   }
 
   /**
@@ -653,7 +668,7 @@ export class InvitationService<
     const ident = await runAsSystem<Promise<Ident>>(() =>
       this.authenticationService.getIdentModel().ref(key).getOrNull()
     );
-    if (!ident?.getUser() || !(await this.isProven(ident))) {
+    if (!ident?.getUser() || !this.isProven(ident)) {
       return undefined;
     }
     return this.getUser(ident.getUser().toString());
@@ -680,8 +695,10 @@ export class InvitationService<
     const idents: Ident[] = (
       await runAsSystem<Promise<any>>(() => this.authenticationService.getIdentModel().query("_user = ?", [userId]))
     ).results;
-    const proven = await Promise.all(idents.map(async ident => !!ident.provider && (await this.isProven(ident))));
-    return [`user_${userId}`, ...idents.filter((_, i) => proven[i]).map(ident => this.identKey(ident))];
+    return [
+      `user_${userId}`,
+      ...idents.filter(ident => ident.provider && this.isProven(ident)).map(ident => this.identKey(ident))
+    ];
   }
 
   /**
@@ -716,6 +733,46 @@ export class InvitationService<
   protected getPending(pendings: InvitationMap, key: string): PendingInvitation | undefined {
     const pending = hasOwn(pendings, key) ? pendings[key] : undefined;
     return typeof pending?.inviter === "string" && pending.metadata !== undefined ? pending : undefined;
+  }
+
+  /**
+   * Check that a user can replace or remove a pending invitation: only one they could have made, unless nobody can
+   * accept it any more
+   * @param model - the model
+   * @param pendings - its pending invitations
+   * @param key - the key of the invitation
+   * @param userId - who changes it
+   * @throws WebdaError.Forbidden otherwise
+   */
+  protected async checkReplace(model: Invitable, pendings: InvitationMap, key: string, userId: string): Promise<void> {
+    const pending = this.getPending(pendings, key);
+    if (
+      pending &&
+      !(await this.isAllowed(model, userId, pending.metadata)) &&
+      (await this.isAllowed(model, pending.inviter, pending.metadata))
+    ) {
+      throw new WebdaError.Forbidden("You cannot replace or remove this invitation");
+    }
+  }
+
+  /**
+   * Choose between the invitations of a user, sent to them and to their idents: the one whose inviter could have made
+   * all the others, or the first
+   * @param model - the model
+   * @param invitations - the invitations that can be accepted
+   * @returns the invitation, undefined when there is none
+   */
+  protected async chooseInvitation(
+    model: Invitable,
+    invitations: PendingInvitation[]
+  ): Promise<PendingInvitation | undefined> {
+    for (const candidate of invitations) {
+      const allowed = await Promise.all(invitations.map(i => this.isAllowed(model, candidate.inviter, i.metadata)));
+      if (allowed.every(Boolean)) {
+        return candidate;
+      }
+    }
+    return invitations[0];
   }
 
   /**
@@ -848,17 +905,18 @@ export class InvitationService<
     };
     const answer = await this.change(load, async (model, accepted, pendings) => {
       const keys = (await this.getInvitationKeys(userId)).filter(key => this.getPending(pendings, key));
-      let granted: PendingInvitation | undefined;
-      for (const key of keys) {
-        const pending = this.getPending(pendings, key)!;
-        delete pendings[key];
-        if (!granted && (!accept || (await this.isAllowed(model, pending.inviter, pending.metadata)))) {
-          granted = pending;
-        }
-      }
       if (!keys.length) {
         return undefined;
       }
+      const invitations: PendingInvitation[] = [];
+      for (const key of keys) {
+        const pending = this.getPending(pendings, key)!;
+        delete pendings[key];
+        if (!accept || (await this.isAllowed(model, pending.inviter, pending.metadata))) {
+          invitations.push(pending);
+        }
+      }
+      const granted = accept ? await this.chooseInvitation(model, invitations) : invitations[0];
       // Somebody who is already in keeps what they have
       if (accept && granted && !hasOwn(accepted, userId)) {
         accepted[userId] = granted.metadata;
@@ -869,7 +927,14 @@ export class InvitationService<
       await this.forgetIdents(answer.keys, uuid);
     }
     if (accept && answer?.granted) {
-      await this.setAccepted(userId, uuid);
+      const inviter = await this.getUser(answer.granted.inviter);
+      await this.addInvitationToUser(
+        userId,
+        uuid,
+        this.getMapFields(answer.model),
+        inviter && this.getPublicInviter(inviter),
+        false
+      );
     } else {
       await this.removeInvitationFromUser(userId, uuid, true);
     }
@@ -911,7 +976,10 @@ export class InvitationService<
     }
     const { model, idents } = (await this.change(load, async (model, accepted, pendings) => {
       const removed = [...keys].filter(key => hasOwn(pendings, key));
-      removed.forEach(key => delete pendings[key]);
+      for (const key of removed) {
+        await this.checkReplace(model, pendings, key, ctx.getCurrentUserId()!);
+        delete pendings[key];
+      }
       users.forEach(user => delete accepted[user]);
       return { model, idents: removed.filter(key => key.startsWith("ident_")) };
     }))!;
@@ -956,6 +1024,7 @@ export class InvitationService<
         throw new WebdaError.Forbidden("You cannot give this metadata");
       }
       for (const { key, ident, user } of targets.values()) {
+        await this.checkReplace(model, pendings, key, inviter.getUUID());
         const uuid = user?.getUUID();
         const current = uuid && hasOwn(accepted, uuid) ? accepted[uuid] : undefined;
         if (autoAccept && uuid) {
@@ -971,18 +1040,21 @@ export class InvitationService<
       return model;
     });
     const metadata = this.getMapFields(model);
+    const texts = this.getTexts(metadata, this.parameters.mapFields);
     const publicInviter = this.getPublicInviter(inviter);
     for (const { ident, user } of targets.values()) {
       if (user) {
         await this.addInvitationToUser(user.getUUID(), model.getUUID(), metadata, publicInviter, !autoAccept);
-      } else {
-        await this.rememberIdent(this.identKey(ident!), model.getUUID());
+      }
+      if (ident && !(autoAccept && user)) {
+        // Also when somebody holds the address: another one may prove it before the answer
+        await this.rememberIdent(this.identKey(ident), model.getUUID());
       }
       await this.notify(user, ident, inviter, {
-        model,
-        metadata: this.getTexts(metadata, this.parameters.mapFields),
+        model: { uuid: model.getUUID(), ...texts },
+        metadata: texts,
         notification: this.getTexts(body.notification, this.parameters.notificationFields!),
-        inviter: { ...publicInviter, displayName: this.getText(publicInviter.displayName) },
+        inviter: { uuid: publicInviter.uuid, ...this.getTexts(publicInviter, ["displayName"]) },
         pending: !autoAccept || !user,
         registered: !!user
       });
@@ -1017,17 +1089,22 @@ export class InvitationService<
   }
 
   /**
-   * Prepare a value for a notification
-   * @param value - a value written by a user
-   * @returns a short text on one line, or the value when it is not a text
+   * Prepare a text written by a user for a notification: short, on one line, without tag, and without anything that a
+   * mail client turns into a link. Clients link `evil.example` alone, so a space separates what could be an address.
+   * @param value - the text
+   * @returns the text to send
    */
-  protected getText(value: unknown): unknown {
-    return typeof value === "string"
-      ? value
-          .replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")
-          .trim()
-          .substring(0, MAX_TEXT)
-      : value;
+  protected getText(value: string): string {
+    const text = value
+      .replace(/[\p{Cc}\p{Cf}\p{Z}<>]+/gu, " ")
+      // Every form of the slash, a single one is left
+      .replace(/[/\\\u2044\u2215\uFF0F\uFF3C]+/g, "/")
+      // A dot, an at sign (with the forms that domain names accept) or an ampersand before anything
+      .replace(/[.\u2024\u3002\uFE52\uFF0E\uFF61@\uFE6B\uFF20&](?=\S)/g, "$& ")
+      // A scheme, not an hour
+      .replace(/(?<!\d)[:\uFE13\uFE55\uFF1A](?=\S)/g, "$& ")
+      .trim();
+    return Array.from(text).slice(0, MAX_TEXT).join("");
   }
 
   /**
@@ -1040,7 +1117,7 @@ export class InvitationService<
     return Object.fromEntries(
       fields
         .filter(f => source && hasOwn(source, f) && ["string", "number", "boolean"].includes(typeof source[f]))
-        .map(f => [f, this.getText(source[f])])
+        .map(f => [f, typeof source[f] === "string" ? this.getText(source[f]) : source[f]])
     );
   }
 
@@ -1136,13 +1213,16 @@ export class InvitationService<
    * Load an entry of the invitation store
    * @param kind - what the entry is about
    * @param id - its identifier, stored as a digest only
-   * @param defaults - attributes of a new entry
-   * @returns the reference and the content of an entry of the invitation store, created if needed
+   * @param defaults - attributes of a new entry, undefined to only read
+   * @returns the reference and the content of the entry, undefined when it does not exist
    */
-  protected async getEntry(kind: string, id: string, defaults: any = {}) {
+  protected async getEntry(kind: string, id: string, defaults?: any) {
     const repository: any = this.invitationStore.getRepository(useRegistry() as any);
     const uuid = `invitation-${this.getName()}-${kind}-${this.digest(id)}`;
     if (!(await repository.exists(uuid))) {
+      if (!defaults) {
+        return { repository, uuid, entry: undefined };
+      }
       try {
         await repository.create({ uuid, ...defaults });
       } catch (err) {
@@ -1153,12 +1233,12 @@ export class InvitationService<
   }
 
   /**
-   * Remember that an ident nobody proved is invited, to tell its owner once they prove it
+   * Remember that an ident is invited, to tell who proves it
    * @param key - key of the pending invitation
    * @param model - uuid of the model
    */
   protected async rememberIdent(key: string, model: string): Promise<void> {
-    const { repository, uuid } = await this.getEntry("ident", key);
+    const { repository, uuid } = await this.getEntry("ident", key, {});
     await repository.setAttribute(uuid, `model_${this.digest(model)}`, model);
   }
 
@@ -1171,7 +1251,7 @@ export class InvitationService<
     const attribute = `model_${this.digest(model)}`;
     for (const key of keys.filter(k => k.startsWith("ident_"))) {
       const { repository, uuid, entry } = await this.getEntry("ident", key);
-      if (entry[attribute]) {
+      if (entry?.[attribute]) {
         await repository.removeAttribute(uuid, attribute);
       }
     }
@@ -1265,13 +1345,20 @@ export class InvitationService<
   protected async claimInvitations(userId: string, ident: IdentKey): Promise<void> {
     const key = this.identKey(ident);
     const { entry } = await this.getEntry("ident", key);
-    const uuids: string[] = Object.keys(entry)
+    let uuids: string[] = Object.keys(entry ?? {})
       .filter(k => k.startsWith("model_"))
       .map(k => entry[k]);
     if (!uuids.length || (await this.getProvenOwner(ident))?.getUUID() !== userId) {
       return;
     }
-    for (const uuid of uuids) {
+    // A login does a limited work: the next one continues
+    let room = MAX_LISTED;
+    if (!this.parameters.autoAccept) {
+      const listed = await this.getUserInvitations(userId);
+      uuids = uuids.filter(uuid => !listed.some(i => i.model === uuid));
+      room -= listed.filter(i => i.pending).length;
+    }
+    for (const uuid of uuids.slice(0, Math.max(room, 0))) {
       const pending = this.parameters.autoAccept
         ? await this.change(
             () => this.getTarget(uuid),
@@ -1299,7 +1386,10 @@ export class InvitationService<
           !this.parameters.autoAccept
         );
       }
-      await this.forgetIdents([key], uuid);
+      // Kept until the answer otherwise: somebody else may prove the address
+      if (this.parameters.autoAccept || !inviter || !target) {
+        await this.forgetIdents([key], uuid);
+      }
     }
   }
 }

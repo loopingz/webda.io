@@ -141,7 +141,7 @@
           },
           "multiple": {
             "default": true,
-            "description": "Define if several invitation can be accepted or just one",
+            "description": "Only `true` is supported: a user can accept the invitations of several objects",
             "type": "boolean"
           },
           "notification": {

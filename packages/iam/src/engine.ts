@@ -1,9 +1,11 @@
 import { Enforcer, newEnforcer, newModelFromString } from "casbin";
 import { AttachmentRow, PolicyRow } from "./compiler.js";
+import { CompiledCondition, compileCondition, evaluateCondition } from "./conditions.js";
 import { iamGlobMatch } from "./glob.js";
 
 /**
- * Casbin model: deny wins, implicit deny; `attached` resolves policy attachments, `skipInput` implements probe mode
+ * Casbin model: deny wins, implicit deny; `attached` resolves policy attachments, `skipInput` implements probe mode,
+ * `condition` evaluates the statement condition
  */
 export const CASBIN_MODEL = `
 [request_definition]
@@ -19,7 +21,7 @@ g = _, _
 e = some(where (p.eft == allow)) && !some(where (p.eft == deny))
 
 [matchers]
-m = attached(r.sub, p.sub) && globMatch(r.op, p.op) && (skipInput(r.ctx, p.probe) ? p.eft == "allow" : !!(eval(p.cond)))
+m = attached(r.sub, p.sub) && globMatch(r.op, p.op) && (skipInput(r.ctx, p.probe) ? p.eft == "allow" : condition(r.ctx, p.cond, p.eft))
 `;
 
 /**
@@ -105,10 +107,14 @@ export class PolicyEngine {
       "skipInput",
       (ctx: IAMRequestContext, probe: string) => ctx?.probe === true && probe === "input"
     );
-    await enforcer.addFunction(
-      "includes",
-      (list: unknown, value: unknown) => Array.isArray(list) && list.includes(value)
-    );
+    const conditions = new Map<string, CompiledCondition>();
+    for (const row of policies) {
+      conditions.set(row[3], compileCondition(row[3]));
+    }
+    // A condition that cannot be evaluated fails closed: the deny applies, the allow does not
+    await enforcer.addFunction("condition", (ctx: IAMRequestContext, cond: string, eft: string) => {
+      return evaluateCondition(conditions.get(cond)!, ctx) ?? eft === "deny";
+    });
     if (policies.length) {
       await enforcer.addPolicies(policies);
     }

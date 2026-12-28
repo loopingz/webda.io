@@ -86,22 +86,59 @@ trusted proxy saw in `X-Forwarded-For`, never the raw header. The address is in 
 always reported as an IPv4 address (`127.0.0.1`, not `::ffff:127.0.0.1`), and an IPv6 address is lowercase and
 compressed (`2001:db8::1`), so it can be compared with `==` as well as with `ipMatch`.
 
-Allowed: literals, arrays, comparisons, `&&`, `||`, `!`, arithmetic, `? :`, and the functions `globMatch`, `keyMatch`,
-`ipMatch`, `includes`. Access to `constructor`, `__proto__` and `prototype`, other functions, and computed keys that
-are not literals are rejected. A condition that fails while evaluated refuses the call.
+Allowed: literals, arrays, comparisons (`==`, `!=`, `<`, `<=`, `>`, `>=`), `&&`, `||`, `!`, arithmetic (`+`, `-`,
+`*`, `/`, `%`), `? :`, and the functions `globMatch`, `keyMatch`, `ipMatch`, `includes`. Access to `constructor`,
+`__proto__` and `prototype`, other functions, other operators (bitwise, unary `+`) and computed keys that are not
+literals are rejected when the policy is compiled.
 
-- Write fields plainly as `r.ctx.<field>...`. Forms Casbin would not rewrite (`[r.ctx.x]`, `a?r.ctx.x:1` without
-  spaces, `r['ctx']`, `(r).ctx`) are rejected, as are string literals containing `r.` / `p.` patterns after whitespace
-  or operators.
-- The result is coerced to a boolean (truthy/falsy), so `r.ctx.input.force` is a valid condition.
+### A condition that cannot be evaluated
+
+Nothing is coerced. A condition has no result when a value it needs is **absent** (the attribute is missing or
+`null`), when the two sides of a comparison have **different types**, when a value has a type the operator or the
+function does not take, or when its final result is not a boolean. Then:
+
+- a `deny` statement **applies**: the call is refused;
+- an `allow` statement **does not apply**: the call is allowed only if another `allow` does.
+
+So a `deny` on `r.ctx.input.amount > 1000` refuses a call that sends no `amount`, and an `allow` on
+`r.ctx.input.status != 'archived'` does not allow a call that sends no `status`. To let an optional attribute
+through, say it: a comparison with the `null` literal is the one test that always has a result.
+
+```text
+r.ctx.input.amount != null && r.ctx.input.amount > 1000    deny only when an amount is sent and is over 1000
+r.ctx.input.status == null || r.ctx.input.status != 'archived'
+```
+
+| Expression                         | `true` / `false` when                                                       | No result when                                                                                             |
+| ---------------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `a == null`, `a != null`           | always: `a` is absent, or not                                               | `a` itself has no result                                                                                   |
+| `a == b`, `a != b`                 | both are strings, both numbers or both booleans; exact, case-sensitive      | one is absent, the types differ, or one is an array or an object                                           |
+| `a < b` (`<=`, `>`, `>=`)          | both are numbers, or both are strings (code unit order)                     | anything else, booleans included                                                                           |
+| `a + b`                            | both are numbers, or both are strings (concatenation)                       | anything else                                                                                              |
+| `a - b`, `*`, `/`, `%`, `-a`       | numbers with a finite result                                                | anything else, a division by zero                                                                          |
+| `!a`                               | `a` is a boolean                                                            | anything else                                                                                              |
+| `a && b`                           | `false` when one side is `false`, `true` when both are `true`               | otherwise                                                                                                  |
+| `a \|\| b`                         | `true` when one side is `true`, `false` when both are `false`               | otherwise                                                                                                  |
+| `a ? b : c`                        | `a` is a boolean: the value of the chosen branch                            | `a` is not a boolean                                                                                       |
+| `includes(list, value)`            | `list` is an array and `value` a string, a number or a boolean; exact match | anything else                                                                                              |
+| `globMatch`, `keyMatch`, `ipMatch` | both arguments are strings                                                  | anything else, an invalid address, a too long argument                                                     |
+| `r.ctx.a.b`                        | reads own properties of objects, elements and `length` of arrays            | absent when a segment is missing or `null`, or is a built-in member (`toString`, the `length` of a string) |
+
+`&&` and `||` follow three-valued logic: `false && <no result>` is `false` and `true || <no result>` is `true`,
+whichever side comes first, because the missing value could not change the outcome.
+
+- The result must be a boolean: `r.ctx.input.force` is a valid condition when `force` is `true` or `false`. Any other
+  value has no result.
+- Strings are compared as they are: no case folding, no trimming, no number parsing (`"5"` is not `5`). `*` and `?`
+  are wildcards only in the pattern (second) argument of `globMatch` and `keyMatch`; never pass a caller value there.
 - `input` and `session` are JSON copies: Dates become ISO strings. The full session is visible to conditions (only a
   boolean comes out), so policy authors are trusted with it.
 - `r.ctx.input` is the input validated against the operation's input schema. An operation **without an input
-  schema** exposes `r.ctx.input` as `{}`: conditions on its input see nothing (an allow on `r.ctx.input.x` never
-  matches, a deny on it never applies).
+  schema** exposes `r.ctx.input` as `{}`: every attribute is absent, so an `allow` reading one never applies and a
+  `deny` reading one always applies, unless they test for `null`.
 - `globMatch` is IAM's own matcher, also used for statement `operations` and `scope`: `*` (any sequence) and `?` (one
   character), not crossing `/`. No braces, extglob or character classes; arguments over 1024 (pattern) / 8192
-  (value) characters fail the condition. Statement `operations` and `scope` patterns may only contain
+  (value) characters leave the condition without a result. Statement `operations` and `scope` patterns may only contain
   `A-Z a-z 0-9 _ . * ? -`.
 
 ## Runtime policies
@@ -167,7 +204,8 @@ IAM is an operation authorizer: it governs **only** calls that go through `callO
 
 The call is refused when:
 
-- the authorizer throws, or a condition fails while evaluated;
+- the authorizer throws;
+- a `deny` condition cannot be evaluated, or the only matching `allow` conditions cannot;
 - the caller is logged in but the user record cannot be loaded;
 - `input` or `session` cannot be JSON-serialized;
 - the `IAMService` is stopped (the authorizer stays registered and refuses during and after a graceful shutdown), not

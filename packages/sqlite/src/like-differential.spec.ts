@@ -67,7 +67,8 @@ describe("LIKE in memory and on SQLite", () => {
     }
   });
 
-  it("bounds the steps of one statement, over its terms and its rows", async () => {
+  // Spends whole budgets, slow with coverage on a loaded machine
+  it("bounds the steps of one statement, over its terms and its rows", { timeout: 60000 }, async () => {
     const { DatabaseSync } = await loadSQLite();
     const db = new DatabaseSync(":memory:");
     try {

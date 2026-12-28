@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { OfflineClient, type OfflineClientOptions } from "./client.js";
 import { FakeServer } from "./fake-transport.js";
 import { MemoryStorage } from "./storage/memory.js";
-import { ResyncLoopError } from "./sync.js";
+import { PushStalledError, ResyncLoopError, ServerBusyError } from "./sync.js";
 import { rebase } from "./conflicts.js";
 import type { LocalRecord } from "./record.js";
 
@@ -548,6 +548,365 @@ describe("server re-creates a key", () => {
     server.horizon = server.log.length + 1;
     await client.sync();
     expect((await tasks.get("a")).title).toBe("new");
+  });
+});
+
+describe("changes made during a sync", () => {
+  /**
+   * Run something during a sync, just before one of the calls to the storage or to the server, or just after the server
+   * answered
+   * @param target - the storage or the transport
+   * @param point - called at each of these points
+   * @returns the target
+   */
+  const interrupted = <T extends object>(target: T, point: () => Promise<void>): T =>
+    new Proxy(target, {
+      get(object: any, key) {
+        const value = object[key];
+        if (typeof value !== "function") return value;
+        return async (...args: any[]) => {
+          await point();
+          const result = await value.apply(object, args);
+          if (key === "push") await point();
+          return result;
+        };
+      }
+    });
+
+  const changes: Record<string, (tasks: any) => Promise<unknown>> = {
+    "patch of a new object": tasks => tasks.patch("b", { title: "changed" }),
+    "patch of a stored object": tasks => tasks.patch("d", { title: "changed" }),
+    "delete of a new object": tasks => tasks.delete("b"),
+    "delete of a stored object": tasks => tasks.delete("d"),
+    "delete then create": async tasks => {
+      await tasks.delete("d");
+      await tasks.create({ uuid: "d", title: "again", archived: false });
+    }
+  };
+
+  for (const [name, change] of Object.entries(changes)) {
+    for (const [pushBatchSize, remote] of [
+      [1, false],
+      [2, false],
+      [100, false],
+      [1, true],
+      [100, true]
+    ] as [number, boolean][]) {
+      it(`${name}, batches of ${pushBatchSize}${remote ? ", changed on the server too" : ""}`, async () => {
+        let points = Infinity;
+        for (let at = 0; at < points; at++) {
+          let count = 0;
+          let changed: Promise<unknown> | undefined;
+          let syncing = false;
+          const server = new FakeServer();
+          const point = async () => {
+            if (!syncing || count++ !== at) return;
+            changed = change(tasks);
+            // It ends now, unless the client makes it wait
+            await new Promise(resolve => setTimeout(resolve, 0));
+          };
+          const client = new OfflineClient({
+            storage: interrupted(new MemoryStorage(), point),
+            transport: interrupted(server, point),
+            scopes: SCOPES,
+            syncInterval: 0,
+            onConflict: "client-wins",
+            pushBatchSize
+          });
+          const tasks = client.collection<any>("App/Task");
+          for (const uuid of ["d", "e"]) server.serverWrite("App/Task", uuid, { uuid, title: uuid, archived: false });
+          await client.sync();
+          for (const uuid of ["a", "b", "c"]) await tasks.create({ uuid, title: uuid, archived: false });
+          for (const uuid of ["d", "e"]) await tasks.patch(uuid, { done: true });
+          if (remote) {
+            // Another device: the push of "d" is answered with a conflict
+            server.serverWrite("App/Task", "d", { uuid: "d", title: "d", archived: false, remote: true });
+          }
+          syncing = true;
+          await client.sync();
+          syncing = false;
+          await changed;
+          points = count;
+          await client.sync();
+          await client.sync();
+          const expected = (await tasks.query()).sort((x, y) => x.uuid.localeCompare(y.uuid));
+          const context = `point ${at} of ${points}`;
+          const stored = [...server.objects.values()].map(({ object }) => object).filter(Boolean);
+          stored.sort((x, y) => x.uuid.localeCompare(y.uuid));
+          const byId = Object.fromEntries(stored.map(object => [object.uuid, object]));
+          expect(stored, context).toEqual(expected);
+          expect(await client.storage.scanPending(), context).toEqual([]);
+          if (at >= points) continue;
+          const id = name.includes("new") ? "b" : "d";
+          if (name.startsWith("patch")) expect(byId[id]?.title, context).toBe("changed");
+          else if (name.includes("then")) expect(byId[id]?.title, context).toBe("again");
+          else expect(byId[id], context).toBeUndefined();
+          if (name.startsWith("patch of a stored")) expect(byId.d.done, context).toBe(true);
+        }
+        expect(points).toBeGreaterThan(10);
+      });
+    }
+  }
+});
+
+describe("mutations without a result", () => {
+  /**
+   * Answer only the first mutations of each push, the others are not applied
+   * @param server - the server
+   * @param count - the mutations answered
+   */
+  const answerOnly = (server: FakeServer, count: number) => {
+    const push = server.push.bind(server);
+    server.push = req => push({ mutations: req.mutations.slice(0, count) });
+  };
+
+  it("are sent again in the same sync, in order and with the same id", async () => {
+    const { server, client, tasks } = await setup({ pushBatchSize: 5 });
+    const sent: string[][] = [];
+    answerOnly(server, 2);
+    const push = server.push;
+    server.push = async req => {
+      sent.push(req.mutations.map(m => m.mutationId));
+      return push(req);
+    };
+    for (let i = 0; i < 12; i++) await tasks.create({ uuid: `t${i}`, title: `T${i}`, archived: false });
+    await client.sync();
+    expect([...server.objects.keys()]).toEqual(Array.from({ length: 12 }, (_, i) => `App/Task|t${i}`));
+    // A batch starts with what the previous one left
+    for (let i = 1; i < sent.length; i++) expect(sent[i][0]).toBe(sent[i - 1][2]);
+    expect(sent.length).toBe(6);
+  });
+
+  it("keep the later changes of the record", async () => {
+    const { server, client, tasks } = await setup();
+    answerOnly(server, 1);
+    await tasks.create({ uuid: "a", title: "A", archived: false });
+    await tasks.create({ uuid: "b", title: "B", archived: false });
+    const push = server.push;
+    let edited = false;
+    server.push = async req => {
+      const res = await push(req);
+      if (!edited) {
+        edited = true;
+        await tasks.patch("a", { title: "A2" });
+        await tasks.patch("b", { title: "B2" });
+      }
+      return res;
+    };
+    await client.sync();
+    // What changed during the last push is for the next sync
+    await client.sync();
+    expect(server.objects.get("App/Task|a")!.object.title).toBe("A2");
+    expect(server.objects.get("App/Task|b")!.object.title).toBe("B2");
+    expect(server.received.map(({ mutations }) => mutations[0].op).filter(op => op === "create").length).toBe(2);
+  });
+
+  it("stop the push when there is no other", async () => {
+    const { server, client, tasks } = await setup();
+    let pushes = 0;
+    server.push = async () => {
+      pushes++;
+      return { results: [] };
+    };
+    await tasks.create({ uuid: "a", title: "A", archived: false });
+    await expect(client.sync()).rejects.toBeInstanceOf(PushStalledError);
+    expect(pushes).toBe(1);
+    expect((await tasks.get("a")).title).toBe("A");
+  });
+
+  it("do not make a push that always changes endless", async () => {
+    const { server, client, tasks } = await setup();
+    answerOnly(server, 1);
+    const push = server.push;
+    let pushes = 0;
+    server.push = async req => {
+      const res = await push(req);
+      // The first record changes again during each push
+      await tasks.patch("a", { title: `A${++pushes}` });
+      return res;
+    };
+    await tasks.create({ uuid: "a", title: "A", archived: false });
+    await tasks.create({ uuid: "b", title: "B", archived: false });
+    await client.sync();
+    expect(pushes).toBe(3);
+  });
+});
+
+describe("changes made while a refused mutation is on its way", () => {
+  /**
+   * Refuse the objects titled "bad", and change the object before the first refusal arrives
+   * @param change - the change
+   * @param stored - the server already has the object
+   * @returns server, client, tasks, storage
+   */
+  const refuse = async (change: (tasks: any) => Promise<unknown>, stored: boolean) => {
+    const env = await setup();
+    const { server, client, tasks } = env;
+    if (stored) {
+      server.serverWrite("App/Task", "a", { uuid: "a", title: "A", archived: false });
+      await client.sync();
+      await tasks.patch("a", { title: "bad" });
+    } else {
+      await tasks.create({ uuid: "a", title: "bad", archived: false });
+    }
+    const push = server.push.bind(server);
+    let changed = false;
+    server.push = async req => {
+      if (changed) return push(req);
+      changed = true;
+      await change(tasks);
+      const [{ mutationId }] = req.mutations;
+      return { results: [{ mutationId, status: "rejected", error: { code: "VALIDATION", message: "bad title" } }] };
+    };
+    await client.sync();
+    return env;
+  };
+
+  for (const stored of [false, true]) {
+    const name = stored ? "a stored object" : "a new object";
+    it(`${name}: the correction is sent`, async () => {
+      const { server, client, tasks } = await refuse(t => t.patch("a", { title: "good" }), stored);
+      expect(server.objects.get("App/Task|a")!.object.title).toBe("good");
+      expect((await tasks.get("a")).title).toBe("good");
+      expect(await client.storage.scanPending()).toEqual([]);
+    });
+
+    it(`${name}: the delete is sent`, async () => {
+      const { server, client, storage } = await refuse(t => t.delete("a"), stored);
+      expect(server.objects.has("App/Task|a")).toBe(false);
+      expect(await storage.getRecord("App/Task|a")).toBeUndefined();
+      expect(await client.storage.scanPending()).toEqual([]);
+    });
+
+    it(`${name}: an object created again is sent`, async () => {
+      const { server, client } = await refuse(async t => {
+        await t.delete("a");
+        await t.create({ uuid: "a", title: "again", archived: false });
+      }, stored);
+      expect(server.objects.get("App/Task|a")!.object.title).toBe("again");
+      expect(await client.storage.scanPending()).toEqual([]);
+    });
+
+    it(`${name}: without a change, the error stays`, async () => {
+      const { client, storage } = await refuse(async () => {}, stored);
+      await client.sync();
+      expect(await storage.getRecord("App/Task|a")).toMatchObject({
+        state: "error",
+        current: { title: "bad" },
+        error: { code: "VALIDATION", message: "bad title" }
+      });
+    });
+  }
+});
+
+describe("a server too busy", () => {
+  /**
+   * Have no time for the objects titled "slow": like the server, the first one of a push is answered, and nothing is
+   * applied after it
+   * @param server - the server
+   * @returns what is counted, and whether the server is busy
+   */
+  const slow = (server: FakeServer) => {
+    const state = { pushes: 0, attempts: 0, busy: true };
+    const push = server.push.bind(server);
+    server.push = async req => {
+      state.pushes++;
+      const at = state.busy ? req.mutations.findIndex(m => JSON.stringify(m.patch)?.includes("slow")) : -1;
+      if (at < 0) return push(req);
+      if (at > 0) return push({ mutations: req.mutations.slice(0, at) });
+      state.attempts++;
+      const { mutationId } = req.mutations[0];
+      return { results: [{ mutationId, status: "rejected", error: { code: "BUSY", message: "late" } }] };
+    };
+    return state;
+  };
+
+  it("keeps the change, sends the others, and gives up after 5 attempts", async () => {
+    const storage = new MemoryStorage();
+    const server = new FakeServer();
+    const state = slow(server);
+    // A new client each time: the application restarts
+    const start = () => new OfflineClient({ storage, transport: server, scopes: SCOPES, syncInterval: 0 });
+    const tasks = start().collection<any>("App/Task");
+    for (const uuid of ["a", "b", "c"]) {
+      await tasks.create({ uuid, title: uuid === "b" ? "slow" : uuid, archived: false });
+    }
+    server.serverWrite("App/Task", "d", { uuid: "d", title: "D", archived: false });
+    for (let attempt = 1; attempt < 5; attempt++) {
+      const error = await start()
+        .sync()
+        .catch(err => err);
+      expect(error).toBeInstanceOf(ServerBusyError);
+      expect(error.status).toBe(503);
+      // Once in a sync
+      expect(state.attempts).toBe(attempt);
+      expect([...server.objects.keys()].sort()).toEqual(["App/Task|a", "App/Task|c", "App/Task|d"]);
+      expect(await storage.getRecord("App/Task|b")).toMatchObject({ state: "created", busy: attempt });
+      expect((await tasks.get("d")).title).toBe("D");
+    }
+    await start().sync();
+    expect(await storage.getRecord("App/Task|b")).toMatchObject({
+      state: "error",
+      current: { title: "slow" },
+      error: { code: "BUSY", message: "late" }
+    });
+    const { pushes } = state;
+    await start().sync();
+    expect(state.pushes).toBe(pushes);
+  });
+
+  it("applies the change once it has time", async () => {
+    const { server, storage, client, tasks } = await setup();
+    const state = slow(server);
+    await tasks.create({ uuid: "a", title: "slow", archived: false });
+    await expect(client.sync()).rejects.toBeInstanceOf(ServerBusyError);
+    state.busy = false;
+    await client.sync();
+    expect(server.objects.get("App/Task|a")!.object.title).toBe("slow");
+    expect((await storage.getRecord("App/Task|a"))!.busy).toBeUndefined();
+  });
+
+  it("does not block a queue of slow changes", async () => {
+    const { server, client, tasks } = await setup({ pushBatchSize: 3 });
+    const state = slow(server);
+    for (let i = 0; i < 8; i++) await tasks.create({ uuid: `s${i}`, title: "slow", archived: false });
+    await tasks.create({ uuid: "z", title: "Z", archived: false });
+    await expect(client.sync()).rejects.toThrow("8 change(s)");
+    expect(state.attempts).toBe(8);
+    expect([...server.objects.keys()]).toEqual(["App/Task|z"]);
+  });
+
+  it("starts the count again after an edit", async () => {
+    const { server, storage, client, tasks } = await setup();
+    server.serverWrite("App/Task", "a", { uuid: "a", title: "A", archived: false });
+    await client.sync();
+    const state = slow(server);
+    const busy = async () => (await storage.getRecord("App/Task|a"))!.busy;
+    await tasks.patch("a", { title: "slow" });
+    await expect(client.sync()).rejects.toBeInstanceOf(ServerBusyError);
+    expect(await busy()).toBe(1);
+    await tasks.patch("a", { archived: false });
+    expect(await busy()).toBeUndefined();
+    await expect(client.sync()).rejects.toBeInstanceOf(ServerBusyError);
+    expect(await busy()).toBe(1);
+    await tasks.delete("a");
+    expect(await busy()).toBeUndefined();
+    await client.sync();
+    expect(server.objects.size).toBe(0);
+    expect(state.attempts).toBe(2);
+  });
+
+  it("is asked again after the retry delay by a started client", async () => {
+    const { server, client, tasks } = await setup({ retry: { base: 1, max: 2 } });
+    const state = slow(server);
+    await tasks.create({ uuid: "a", title: "slow", archived: false });
+    const idle = new Promise<void>(resolve => client.on("status", status => status === "idle" && resolve()));
+    await client.start();
+    expect(state.attempts).toBe(1);
+    await idle;
+    client.stop();
+    // Then the change is in error: nothing is sent anymore
+    expect(state.attempts).toBe(5);
   });
 });
 
@@ -1132,6 +1491,69 @@ describe("client API", () => {
     expect(record.state).toBe("conflict");
     expect(record.current).toMatchObject({ title: "mine", body: "edit3" });
     expect(record.base.title).toBe("theirs");
+  });
+
+  for (const [name, stored, theirs] of [
+    ["a new object", false, { uuid: "a", title: "theirs", body: "0", archived: false }],
+    ["an object deleted on the server", true, null]
+  ] as [string, boolean, any][]) {
+    it(`a delete after the last answer of the strategy is kept: ${name}`, async () => {
+      let calls = 0;
+      let deleted: Promise<void> | undefined;
+      const { server, client, tasks, storage } = await setup({
+        onConflict: async info => {
+          if (++calls <= 3) await tasks.patch("a", { body: `edit${calls}` });
+          if (calls === 3) {
+            // Asked while the client compares the record with the answer: it runs right after
+            const getRecord = storage.getRecord.bind(storage);
+            storage.getRecord = id => {
+              storage.getRecord = getRecord;
+              deleted = tasks.delete("a");
+              return getRecord(id);
+            };
+          }
+          return new Map(info.result.conflicts.map(c => [c.path, { choose: "ours" as const }]));
+        }
+      });
+      if (stored) {
+        server.serverWrite("App/Task", "a", { uuid: "a", title: "A", body: "0", archived: false });
+        await client.sync();
+        await tasks.patch("a", { title: "mine" });
+      } else {
+        await tasks.create({ uuid: "a", title: "mine", body: "0", archived: false });
+      }
+      server.serverWrite("App/Task", "a", theirs);
+      await client.sync();
+      await deleted;
+      expect(calls).toBe(3);
+      expect(server.objects.get("App/Task|a")?.object ?? null).toEqual(theirs);
+      expect((await storage.getRecord("App/Task|a"))?.current ?? null).toEqual(theirs);
+      expect(await storage.scanPending()).toEqual([]);
+    });
+  }
+
+  it("a change discarded while the server answers with a conflict stays discarded", async () => {
+    let calls = 0;
+    const { server, client, tasks } = await setup({
+      onConflict: async () => {
+        calls++;
+        return "defer";
+      }
+    });
+    server.serverWrite("App/Task", "a", { uuid: "a", title: "A", archived: false });
+    await client.sync();
+    await tasks.patch("a", { title: "mine" });
+    server.serverWrite("App/Task", "a", { uuid: "a", title: "theirs", archived: false });
+    const push = server.push.bind(server);
+    server.push = async req => {
+      const answer = await push(req);
+      await client.discard({ model: "App/Task", key: "a" });
+      return answer;
+    };
+    await client.sync();
+    expect(calls).toBe(0);
+    expect((await tasks.get("a")).title).toBe("theirs");
+    expect(await client.storage.scanPending()).toEqual([]);
   });
 });
 

@@ -544,8 +544,8 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
    * Walks `parameters.models[]` (the canonical flat list introduced in Task 1).
    * If the list is empty or contains only the default "Webda/RegistryEntry"
    * fallback, the hierarchy stays empty and the store will not claim any model
-   * — preserving the pre-migration fallback behaviour for test-only or
-   * misconfigured stores.
+   * — preserving the pre-migration fallback behaviour for test-only stores.
+   * @throws FatalInitError when an entry names no model of the application
    */
   computeParameters(): void {
     super.computeParameters();
@@ -587,6 +587,7 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
       }
     };
 
+    const unknown: string[] = [];
     for (const id of ids) {
       let model: ModelClass | undefined;
       try {
@@ -595,7 +596,7 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
         model = undefined;
       }
       if (!model) {
-        useLog("TRACE", `Store ${this.getName?.() ?? "unknown"}: model not found: ${id}`);
+        unknown.push(`"${id}"`);
         continue;
       }
       const meta = useModelMetadata(model);
@@ -609,6 +610,13 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
       if (!this.parameters.strict) {
         recursive(meta.Subclasses ?? [], 1);
       }
+    }
+    if (unknown.length > 0) {
+      // Their objects would go to the default store
+      throw new WebdaError.FatalInitError(
+        `Store ${this.getName()}: \`models\` names no model of the application with ${unknown.join(", ")}: use the ` +
+          `identifier of each model, patterns are not supported`
+      );
     }
   }
 

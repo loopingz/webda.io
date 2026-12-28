@@ -23,6 +23,7 @@ import {
   assertFilterOnly,
   sanitizeInput,
   sanitizeQueryLiterals,
+  renewMarkdownBudget,
   callOperation,
   canCallOperation,
   parseSubjectKey,
@@ -707,7 +708,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
             extensions: { [RAW_ARGS]: ["filter"] },
             resolve: async (source, args, context) => {
               const src = link.type === "LINKS_MAP" ? Object.values(source[link.attribute]) : source[link.attribute];
-              const filter = await this.parseFilter(args.filter, this.app.getModel(link.model));
+              const filter = await this.parseFilter(args.filter, this.app.getModel(link.model), context);
               return (
                 await Promise.all(
                   ((src || []) as (string | { uuid: string })[]).map(i =>
@@ -792,7 +793,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           extensions: { [RAW_ARGS]: ["filter"] },
           resolve: async (source, args, context) => {
             const modelDefinition = this.app.getModel(map.model);
-            const filter = await this.parseFilter(args.filter, modelDefinition);
+            const filter = await this.parseFilter(args.filter, modelDefinition, context);
             return (
               await Promise.all(
                 ((source[map.attribute] || []) as { uuid: string }[]).map(i =>
@@ -907,11 +908,12 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    * read what a client sees of them
    * @param filter - the client filter
    * @param model - the model of the linked objects, for the sanitization of the literals
+   * @param context - the request context
    * @returns the validator, undefined without filter
    * @throws GraphQLError BAD_USER_INPUT for an invalid filter, one reading hidden fields, or a statement (DELETE,
    * UPDATE, SELECT field list): GraphQL selection sets choose the fields
    */
-  async parseFilter(filter?: string, model?: any): Promise<WebdaQL.PartialValidator | undefined> {
+  async parseFilter(filter?: string, model?: any, context?: object): Promise<WebdaQL.PartialValidator | undefined> {
     if (!filter) {
       return undefined;
     }
@@ -920,7 +922,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       this.assertNoStatement(validator);
       assertVisibleFields(validator, model);
       // Evaluated on the linked objects as they are stored: its literals are sanitized like their texts were
-      await sanitizeQueryLiterals(model, validator);
+      await sanitizeQueryLiterals(model, validator, context);
       return validator;
     } catch (err) {
       throw new GraphQLError(err instanceof WebdaError.BadRequest ? err.message : "Invalid filter", {
@@ -1940,11 +1942,12 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     // The subscription outlives the request: each event is its own unit of work
     const rerunQuery = () => {
       renewQueryBudget(context);
+      renewMarkdownBudget(context);
       return runQuery();
     };
     // Evaluated on the created objects as they are stored: its literals are sanitized like the page query ones
     const queryInfo = new WebdaQL.QueryValidator(query);
-    await sanitizeQueryLiterals(model, queryInfo);
+    await sanitizeQueryLiterals(model, queryInfo, context);
     const updatedCallback = async (evt: RepositoryEvent) => {
       this.log("TRACE", "Event from", evt.emitterId, evt.object_id);
       if (!result.results.find(e => String(evt.object_id) === e.getUUID())) return;
@@ -2374,6 +2377,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       const operation = context.getExtension?.<GraphQLContextExtension>("graphql");
       if (operation) operation.count = 0;
       renewQueryBudget(context);
+      renewMarkdownBudget(context);
     };
     // Define the mechanism to handle the websocket
     this.wsHandler = makeServer({

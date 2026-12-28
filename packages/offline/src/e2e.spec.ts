@@ -9,6 +9,7 @@ import { Note, SyncTest } from "../test/fixture.js";
 import { HttpTransport } from "./client/transport/http.js";
 import { MemoryStorage } from "./client/storage/memory.js";
 import { OfflineClient } from "./client/client.js";
+import { SyncChange } from "./server/syncchange.model.js";
 
 /**
  * Create an in-memory Duplex socket pair connected to an HTTP server
@@ -210,6 +211,53 @@ class OfflineE2ETest extends SyncTest {
     await alice.sync();
     assert.strictEqual((await Note.ref(seed.uuid).get()).title, "merged");
     assert.strictEqual((await alice.collection<any>("Test/Note").get(seed.uuid)).title, "merged");
+  }
+
+  @test({ timeout: 300000 })
+  async heavyNotesMadeOfflineAllArrive() {
+    // Accepted alone, a few of them take all that a request can parse
+    const section = "A title\n=======\n\nSome *text* with a [link](https://webda.io).\n\n";
+    const alice = await this.client();
+    await alice.sync();
+    const notes = alice.collection<any>("Test/Note");
+    const titles = Array.from({ length: 100 }, (_, i) => `note ${i}`);
+    const uuids: string[] = [];
+    for (const title of titles) {
+      uuids.push((await notes.create({ title, status: "open", summary: section.repeat(250) })).uuid);
+    }
+    // Changed again before the first push, and during it
+    await notes.patch(uuids[99], { body: "before" });
+    const push = this.sync.push.bind(this.sync);
+    const pushes: number[] = [];
+    this.sync.push = async (mutations: any) => {
+      const res = await push(mutations);
+      if (pushes.length === 0) await notes.patch(uuids[98], { body: "during" });
+      pushes.push(res.results.length);
+      return res;
+    };
+    try {
+      await alice.sync();
+    } finally {
+      this.sync.push = push;
+    }
+    // A change made while its record is in the last push is for the next sync
+    await alice.sync();
+    assert.ok(pushes.length > 2, `${pushes}`);
+    assert.ok(
+      pushes.every(count => count > 0),
+      `${pushes}`
+    );
+    const changes = (await SyncChange.query("ORDER BY seq ASC LIMIT 1000")).results;
+    const created = [...new Set(changes.map(change => change.subjectKey))];
+    assert.deepStrictEqual(created, uuids);
+    for (const [i, uuid] of uuids.entries()) {
+      const note = await Note.ref(uuid).get();
+      assert.strictEqual(note.title, titles[i]);
+      assert.strictEqual(note.summary, section.repeat(250));
+    }
+    assert.strictEqual((await Note.ref(uuids[99]).get()).body, "before");
+    assert.strictEqual((await Note.ref(uuids[98]).get()).body, "during");
+    assert.deepStrictEqual(await alice.storage.scanPending(), []);
   }
 
   @test

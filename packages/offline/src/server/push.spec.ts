@@ -1,4 +1,5 @@
-import { runWithContext, useRepository } from "@webda/core";
+import { MarkdownBudget, runWithContext, useRepository } from "@webda/core";
+import { withoutMarkdownClock } from "@webda/core/lib/test/markdown.js";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { vi } from "vitest";
@@ -810,6 +811,80 @@ class PushTest extends SyncTest {
     const updated: any = await Note.ref(uuid).get();
     assert.strictEqual(updated.summary, "a < b\n\n&lt;div>x&lt;/div>");
     assert.strictEqual(updated.content, "<i>i</i>");
+  }
+
+  @test({ timeout: 60000 })
+  async pushRefusesTheMarkdownThatTakesTooMuch() {
+    // Note.summary is `@sanitize markdown`
+    const logs: any[] = [];
+    const log = this.sync.log;
+    this.sync.log = (...args: any[]) => logs.push(args);
+    const create = (id: number, summary: string) => ({
+      mutationId: `m${id}`,
+      ref: { model: "Test/Note", key: `55555555-5555-4555-8555-${String(id).padStart(12, "0")}` },
+      baseRev: 0,
+      op: "create" as const,
+      patch: { title: "t", summary }
+    });
+    try {
+      const nested = await this.push([create(1, "a *b*"), create(2, ">".repeat(10000)), create(3, "a *b*")]);
+      assert.deepStrictEqual(
+        nested.map((result: any) => result.status),
+        ["ok", "rejected", "ok"]
+      );
+      assert.deepStrictEqual(nested[1].error, {
+        code: "VALIDATION",
+        message: "summary: Markdown nests more than 100 block quotes and lists on a line"
+      });
+      // The mutations share the work of the request
+      const heavy = "a\n=\n".repeat(1000);
+      const shared = await withoutMarkdownClock(() =>
+        this.push([...Array(12).keys()].map(id => create(10 + id, id < 11 ? heavy : "a *b*")))
+      );
+      // It stops at the first one that only lacks what the others used, and nothing after it is applied
+      assert.ok(shared.length > 0 && shared.length < 11, `${shared.length}`);
+      assert.ok(shared.every((result: any, i: number) => result.status === "ok" && result.mutationId === `m${10 + i}`));
+      assert.strictEqual((await Note.query("title = 't' LIMIT 100")).results.length, 2 + shared.length);
+      const [next] = await withoutMarkdownClock(() => this.push([create(10 + shared.length, heavy)]));
+      assert.strictEqual(next.status, "ok");
+      // The first one had everything: the server is busy, and nothing after it is applied
+      const parse = MarkdownBudget.prototype.parse;
+      const late = async (mutations: any[]) => {
+        // The clock expires with the text of the second note
+        MarkdownBudget.prototype.parse = function expire(this: MarkdownBudget, value: string, parser: any) {
+          if (value.startsWith("late")) this["time"] = 0;
+          return parse.call(this, value, parser) as any;
+        };
+        try {
+          return await this.push(mutations);
+        } finally {
+          MarkdownBudget.prototype.parse = parse;
+        }
+      };
+      const mutations = [create(40, "a"), create(41, "late"), create(42, "b")];
+      assert.deepStrictEqual(
+        (await late(mutations)).map((result: any) => result.mutationId),
+        ["m40"]
+      );
+      const again = await late(mutations.slice(1));
+      assert.deepStrictEqual(
+        again.map((result: any) => [result.mutationId, result.status]),
+        [["m41", "rejected"]]
+      );
+      // A client that does not know the code has an answer like any other refusal: it does not send it again and again
+      assert.deepStrictEqual(again, [
+        {
+          mutationId: "m41",
+          status: "rejected",
+          error: { code: "BUSY", message: "summary: The Markdown texts of the request take more than 2000 ms to parse" }
+        }
+      ]);
+      assert.strictEqual((await this.push([mutations[1]]))[0].status, "ok");
+      assert.strictEqual((await this.push([mutations[2]]))[0].status, "ok");
+      assert.deepStrictEqual(logs, []);
+    } finally {
+      this.sync.log = log;
+    }
   }
 
   @test

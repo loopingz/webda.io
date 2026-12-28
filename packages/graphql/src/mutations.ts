@@ -12,6 +12,7 @@ import {
   listOperationAuthorizers,
   loadModelForAction,
   modelKeyInput,
+  MarkdownTimeout,
   prepareCreateInput,
   sanitizeModelInput,
   sanitizeModelText,
@@ -75,7 +76,7 @@ export async function asGraphQL<T>(check: () => Promise<T>): Promise<T> {
 /**
  * The GraphQL error of a failed operation: NotFound → NOT_FOUND, Forbidden/Unauthorized → PERMISSION_DENIED,
  * BadRequest → BAD_USER_INPUT (with the `details` REST answers, e.g. the validation errors), any other 4xx
- * WebdaError keeps its message (OPERATION_REFUSED); everything else is
+ * WebdaError keeps its message (OPERATION_REFUSED), MarkdownTimeout → BUSY (can pass later); everything else is
  * logged and reported as a generic INTERNAL_SERVER_ERROR so internal details never reach the client
  * @param err - what the operation threw
  * @returns the error to report
@@ -97,6 +98,9 @@ export function operationError(err: unknown): GraphQLError {
   }
   if (err instanceof WebdaError.CodeError && err.getResponseCode() >= 400 && err.getResponseCode() < 500) {
     return new GraphQLError(err.message, { extensions: { code: "OPERATION_REFUSED" } });
+  }
+  if (err instanceof MarkdownTimeout) {
+    return new GraphQLError(err.message, { extensions: { code: err.getCode() } });
   }
   useLog("ERROR", "GraphQL operation failed:", err);
   return new GraphQLError("Internal server error", { extensions: { code: "INTERNAL_SERVER_ERROR" } });
@@ -335,6 +339,22 @@ export function isInputAttribute(attribute: string, graph?: ModelGraph): boolean
 }
 
 /**
+ * Sanitize the texts of the input of a mutation with the modes of the model
+ * @param model - model class
+ * @param input - client input
+ * @param context - request context, whose Markdown texts share a budget
+ * @returns the sanitized input
+ * @throws GraphQLError BAD_USER_INPUT for an input that nests too much, or a Markdown text that takes too much to parse
+ */
+async function sanitizeMutationInput(model: any, input: any, context: any): Promise<any> {
+  try {
+    return await sanitizeModelText(model, input ?? {}, context);
+  } catch (err) {
+    throw operationError(err);
+  }
+}
+
+/**
  * Create mutation: the client input is sanitized like the REST create (its texts with the modes of the model,
  * `@sanitize`; behavior, `@readOnly` and `@serverOnly` attributes removed)
  * @param model - model class
@@ -347,7 +367,7 @@ export async function createFromInput(model: any, input: any, context: any): Pro
   await enforceModelOperationPermission(model, context, "create", undefined, "access");
   // Same input rules as the REST create: sanitized, parent link kept, client uuid ignored for UuidModels
   // The texts first, with the rules of the model operations: the same stored value on every transport
-  const text = await sanitizeModelText(model, input ?? {});
+  const text = await sanitizeMutationInput(model, input, context);
   const data: any = prepareCreateInput(model, text, context);
   await enforceModelOperationPermission(model, context, "create", data, "input");
   // Once the caller may create: what is validated is the sanitized input, before the attributes a client cannot
@@ -420,7 +440,7 @@ export function referenceKey(reference: any, model: any): any {
  */
 export async function updateFromInput(model: any, uuid: string, input: any, context: any): Promise<any> {
   await enforceModelOperationPermission(model, context, "update", undefined, "access");
-  const text = await sanitizeModelText(model, input ?? {});
+  const text = await sanitizeMutationInput(model, input, context);
   input = sanitizeModelInput(model, text, context);
   // The key comes from the arguments: a body carrying another key would write over that other object
   for (const field of primaryKeyFields(model)) {

@@ -204,6 +204,18 @@ class IAMServiceTest extends IAMTest {
   }
 
   @test
+  async pendingSessionIsEmpty() {
+    const ctx = new IAMContext(undefined, { status: "draft" });
+    const session = new Session();
+    session.login("u1", "u1", { provider: "email", amr: ["pwd"], mfa: "pending" });
+    ctx.setSession(session);
+    const build = () => (this.service as any).buildRequest(ctx, "Tasks.Update", { probe: true });
+    assert.deepStrictEqual((await build()).ctx.session, {});
+    session.markMfaVerified(["totp"]);
+    assert.deepStrictEqual((await build()).ctx.session.amr, ["pwd", "totp"]);
+  }
+
+  @test
   async applicationPrincipals() {
     const request = await (this.service as any).buildRequest(
       this.appContext("orders", { env: "prod" }),

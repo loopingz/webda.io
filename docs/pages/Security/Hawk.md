@@ -12,3 +12,21 @@ The authorized Api Keys are models of the `keyModel` parameter (like the `ApiKey
 
 The Api Keys can also restrict which endpoints can be used by this specific key.
 It also handles the Origin checks to restrict the Api Key to a specific website.
+
+## Replayed requests
+
+A signed request is accepted once within the clock skew window (`timestampSkewSec`, 60 seconds on each side). The nonces
+are kept in the memory of each instance, which is enough for a single one. With several instances, store them in a
+shared store:
+
+```jsonc
+{
+  "services": {
+    "hawk": { "type": "Webda/Hawk", "keyModel": "Webda/ApiKey", "nonceModel": "Webda/HawkNonce" },
+    "hawkStore": { "type": "Webda/PostgresStore", "models": ["Webda/ApiKey", "Webda/HawkNonce"] }
+  }
+}
+```
+
+Each request then writes one record, removed once its timestamp is no longer accepted, and is refused (403) when the
+record cannot be written.

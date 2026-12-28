@@ -1,9 +1,9 @@
 // organize-imports-ignore
 import { suite, test } from "@webda/test";
+import { vi } from "vitest";
 import {
   HttpContext,
   HttpMethodType,
-  InstanceCache,
   useCrypto,
   useDynamicService,
   useRegistry,
@@ -17,6 +17,7 @@ import * as assert from "assert";
 import * as Hawk from "hawk";
 import { ApiKey } from "./apikey.model.js";
 import { HawkService, HawkServiceParameters } from "./hawk.service.js";
+import { HawkNonce } from "./hawknonce.model.js";
 
 @suite
 class HawkServiceTest extends WebdaApplicationTest {
@@ -34,6 +35,8 @@ class HawkServiceTest extends WebdaApplicationTest {
     // Use the sources class with the compiled metadata
     app.addModel("Webda/ApiKey", ApiKey, app.getModel("Webda/ApiKey").Metadata);
     ApiKey.registerSerializer(true, "Webda/ApiKey");
+    app.addModel("Webda/HawkNonce", HawkNonce, app.getModel("Webda/HawkNonce").Metadata);
+    HawkNonce.registerSerializer(true, "Webda/HawkNonce");
     app.addModda("Webda/Hawk", HawkService);
   }
 
@@ -41,7 +44,6 @@ class HawkServiceTest extends WebdaApplicationTest {
     await super.beforeEach();
     this.service = useDynamicService<HawkService>("HawkService");
     assert.notStrictEqual(this.service, undefined);
-    this.clearCache();
     this.context = <WebContext>await this.newContext();
     await this.context.newSession();
     if (await ApiKey.ref("mykey").exists()) {
@@ -55,13 +57,6 @@ class HawkServiceTest extends WebdaApplicationTest {
       key: "werxhqb98rpaxn39848xrunpaw3489ruxnpa98w4rxn",
       algorithm: "sha256"
     };
-  }
-
-  /**
-   * Reset the hawk service caches
-   */
-  clearCache() {
-    InstanceCache.clearAll(this.service);
   }
 
   /**
@@ -325,6 +320,93 @@ class HawkServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async replayRejectedOnEveryInstance() {
+    const params = { keyModel: "Webda/ApiKey", nonceModel: "Webda/HawkNonce" };
+    const instances = [];
+    for (const name of ["replayA", "replayB"]) {
+      instances.push(await this.addService(HawkService, new HawkServiceParameters().load(params), name));
+    }
+    const [a, b] = instances;
+    const send = async (service: HawkService, header?: string) => {
+      const signed = await this.signedContext({ method: "GET", header });
+      await service.checkRequest(signed.context);
+      return signed.header;
+    };
+    try {
+      const header = await send(a);
+      await assert.rejects(() => send(b, header), WebdaError.Forbidden);
+      await assert.rejects(() => send(a, header), WebdaError.Forbidden);
+      // The same request sent to both at once is accepted by one
+      const { header: raced } = await this.signedContext({ method: "GET" });
+      const results = await Promise.allSettled([send(a, raced), send(b, raced)]);
+      assert.deepStrictEqual(results.map(r => r.status).sort(), ["fulfilled", "rejected"]);
+      // Kept as long as the timestamp of the request is accepted
+      const stored = (await HawkNonce.query("")).results;
+      assert.strictEqual(stored.length, 2);
+      assert.ok(stored.every(n => n.expiresAt > Date.now() + 2 * 60 * 1000));
+      assert.strictEqual(await a.sweepNonces(), 0);
+      await stored[0].ref().patch({ expiresAt: Date.now() - 1 } as any);
+      assert.strictEqual(await a.sweepNonces(), 1);
+      // A request is refused when its nonce cannot be stored
+      const create = vi.spyOn(HawkNonce.getRepository(), "create").mockRejectedValue(new Error("store down"));
+      await assert.rejects(() => send(a), WebdaError.Forbidden);
+      create.mockRestore();
+      await send(a);
+      // A failing removal does not prevent the start
+      vi.spyOn(HawkNonce, "iterate").mockImplementation(() => {
+        throw new Error("store down");
+      });
+      await a.init();
+    } finally {
+      vi.restoreAllMocks();
+      for (const service of instances) await service.stop();
+      for (const nonce of (await HawkNonce.query("")).results) await nonce.ref().delete();
+    }
+  }
+
+  @test
+  async replacedSecretIsRefusedAtOnce() {
+    assert.strictEqual(await this.doValidRequest(), true);
+    const next = await ApiKey.ref("mykey").get();
+    await ApiKey.ref("mykey").patch({ __secret: "anotherSecret" } as any);
+    // Still signed with the previous secret
+    await assert.rejects(() => this.doValidRequest(), WebdaError.Forbidden);
+    next.__secret = "anotherSecret";
+    this.key = next;
+    assert.strictEqual(await this.doValidRequest(), true);
+    await ApiKey.ref("mykey").delete();
+    await assert.rejects(() => this.doValidRequest(), WebdaError.Forbidden);
+  }
+
+  @test
+  async originsFollowTheKeys() {
+    const origin = "https://remotehost:3000";
+    assert.strictEqual(await this.service.checkOPTIONS(origin), false);
+    await ApiKey.ref("mykey").patch({ origins: [origin] } as any);
+    assert.strictEqual(await this.service.checkOPTIONS(origin), true);
+    // Changed by another instance: seen once the copy has expired
+    await useRegistry().removeAttribute(HawkService.RegistryEntry, "key_mykey");
+    assert.strictEqual(await this.service.checkOPTIONS(origin), true);
+    const spy = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 60_000);
+    try {
+      assert.strictEqual(await this.service.checkOPTIONS(origin), false);
+    } finally {
+      spy.mockRestore();
+    }
+    (this.service as any).origins = undefined;
+    // The origins of a deleted key are not allowed any more
+    await ApiKey.ref("mykey").patch({ origins: [origin] } as any);
+    assert.strictEqual(await this.service.checkOPTIONS(origin), true);
+    await ApiKey.ref("mykey").delete();
+    assert.strictEqual(await this.service.checkOPTIONS(origin), false);
+    // Without registry entry there is nothing to remove
+    await ApiKey.ref("mykey").create({ __secret: "randomSecret" } as any);
+    await useRegistry().delete(HawkService.RegistryEntry);
+    await ApiKey.ref("mykey").delete();
+    assert.strictEqual(await this.service.checkOPTIONS(origin), false);
+  }
+
+  @test
   async sessionReplayRejected() {
     const test = await this.addService(
       HawkService,
@@ -390,8 +472,6 @@ class HawkServiceTest extends WebdaApplicationTest {
       DELETE: ["/bouzouf"]
     };
     await this.key.save();
-    // Reset cache
-    this.clearCache();
     await assert.rejects(() => this.doValidRequest(), WebdaError.Forbidden, "Should refuse as permissions are set");
     assert.strictEqual(await this.doValidRequest("/restricted/plop", "GET"), true);
     await assert.rejects(() => this.doValidRequest("/restricted/plop", "PUT"), WebdaError.Forbidden);
@@ -413,8 +493,6 @@ class HawkServiceTest extends WebdaApplicationTest {
     };
     this.key.origins = ["regexp://none.*", "regexp://.*"];
     await this.key.save();
-    // Reset cache
-    this.clearCache();
     assert.ok(await this.doValidRequest("/restricted/plop", "OPTIONS"), "should match this regexp");
   }
 
@@ -423,8 +501,6 @@ class HawkServiceTest extends WebdaApplicationTest {
     const origin = "https://remotehost:3000";
     this.key.origins = [origin];
     await this.key.save();
-    // Reset cache
-    this.clearCache();
     assert.ok(await this.doValidRequest("/path/to/winners", "OPTIONS", { origin }), "should match this string origin");
   }
 
@@ -433,8 +509,6 @@ class HawkServiceTest extends WebdaApplicationTest {
     const origin = "https://localhost:3000";
     this.key.origins = [origin, "regexp://(a+)+"];
     await this.key.save();
-    // Reset cache
-    this.clearCache();
     assert.ok(
       !(await this.doValidRequest("/path/to/winners", "OPTIONS", {
         origin: "https://nomatchhost:3000"

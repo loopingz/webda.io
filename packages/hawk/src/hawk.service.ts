@@ -2,12 +2,12 @@ import {
   CORSFilter,
   CryptoService,
   Inject,
-  InstanceCache,
   RequestFilter,
   Service,
   ServiceParameters,
   WebContext,
   WebdaError,
+  createModel,
   useCoreEvents,
   useModelInPlaceOf,
   useRegistry,
@@ -18,6 +18,10 @@ import { createHash, randomBytes } from "node:crypto";
 import * as Hawk from "hawk";
 import { ApiKey } from "./apikey.model.js";
 import { compileSafeAnchoredRegExp, ORIGINS_REGISTRY_ENTRY, type HawkCredentials } from "./credentials.js";
+import { HawkNonce } from "./hawknonce.model.js";
+
+/** How long an instance uses its copy of the allowed origins before reading them again (ms) */
+const ORIGINS_TTL = 10_000;
 
 export { compileSafeAnchoredRegExp, type HawkCredentials } from "./credentials.js";
 
@@ -64,11 +68,16 @@ export class HawkServiceParameters extends ServiceParameters {
    * Maximum number of request nonces remembered to reject replays
    *
    * The cache is in memory: each instance of a multi-instance deployment only knows its own nonces,
-   * so a request replayed on another instance within the clock skew is not detected.
-   * Once full, the oldest nonces are forgotten first.
+   * so a request replayed on another instance within the clock skew is not detected: set `nonceModel` there.
+   * Once full, the oldest nonces are forgotten first. Not used with `nonceModel`.
    * @default 100000
    */
   nonceCacheSize?: number;
+  /**
+   * Model storing the nonces, `Webda/HawkNonce`: a request is then accepted once by all the instances sharing its
+   * store, and after a restart. Each request writes one record, and is refused when the store fails
+   */
+  nonceModel?: string;
 
   /**
    * @override
@@ -117,15 +126,25 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
    * Nonces already used within the clock skew window
    */
   protected nonces: CacheStorage;
+  /**
+   * Model storing the nonces, undefined to keep them in memory
+   */
+  protected nonceModel?: typeof HawkNonce;
+  /**
+   * Periodic removal of the expired nonces
+   */
+  protected sweepTimer?: ReturnType<typeof setInterval>;
+  /**
+   * Copy of the origins registry entry
+   */
+  protected origins?: { value: any; until: number };
 
   /**
-   * Retrieve the hawk credentials of an api key
+   * Retrieve the hawk credentials of an api key, read on each request: a replaced secret is refused at once
    * @param id - the api key id
-   * @param _timestamp - used to invalidate cache
    * @returns the hawk credentials
    */
-  @InstanceCache()
-  async getApiKey(id: string, _timestamp = undefined): Promise<HawkCredentials> {
+  async getApiKey(id: string): Promise<HawkCredentials> {
     if (!this.model) {
       throw new WebdaError.Forbidden("API key model is not configured");
     }
@@ -158,12 +177,24 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
    * @param key - the credentials key, so that sessions sharing the `session` id do not collide
    * @param nonce - the request nonce
    * @param ts - the request timestamp
-   * @throws Error if the nonce was already used
+   * @throws Error if the nonce was already used, or cannot be stored
    */
-  checkNonce(id: string, key: string, nonce: string, ts: string) {
+  async checkNonce(id: string, key: string, nonce: string, ts: string): Promise<void> {
     const entry = createHash("sha256")
       .update(JSON.stringify([id, key, nonce, ts]))
-      .digest("base64");
+      .digest("hex");
+    if (this.nonceModel) {
+      // A create refuses an existing key: one instance wins. The margin over the replay window covers the
+      // difference between the clocks of the instances
+      const expiresAt = Date.now() + this.parameters.timestampSkewSec! * 3000;
+      try {
+        await createModel(Object.assign(new this.nonceModel(), { uuid: entry, expiresAt }));
+      } catch (err) {
+        if (!(err instanceof WebdaError.Conflict)) this.log("ERROR", "Cannot store a Hawk nonce, request refused", err);
+        throw err;
+      }
+      return;
+    }
     if (this.nonces.hasCachedMethod(entry)) {
       throw new Error("Nonce already used");
     }
@@ -205,6 +236,19 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
   }
 
   /**
+   * Remove the expired nonces from the store
+   * @returns number of removed nonces
+   */
+  async sweepNonces(): Promise<number> {
+    let removed = 0;
+    for await (const nonce of this.nonceModel!.iterate("expiresAt < ?", [Date.now()])) {
+      await nonce.ref().delete();
+      removed++;
+    }
+    return removed;
+  }
+
+  /**
    * Create the nonce cache
    * @returns this
    */
@@ -228,6 +272,15 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
     if (!this.model && !this.parameters.dynamicSessionKey) {
       throw new Error("Model must exists or dynamic session key must be defined");
     }
+    if (this.parameters.nonceModel) {
+      this.nonceModel = useModelInPlaceOf(this.parameters.nonceModel, HawkNonce);
+      const sweep = () => this.sweepNonces().catch(err => this.log("WARN", "Hawk nonce sweep failed", err));
+      await sweep();
+      this.sweepTimer = setInterval(sweep, this.parameters.timestampSkewSec! * 3000);
+      this.sweepTimer.unref();
+    } else {
+      this.log("INFO", "Hawk nonces are kept in memory: set 'nonceModel' to reject a replay on another instance");
+    }
     if (this.model) {
       // Make sure origins exist
       await this.getOrigins();
@@ -236,23 +289,34 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
       /**
        * Key event type definition
        */
-      type KeyEvent = "Created" | "Updated" | "Patched";
+      type KeyEvent = "Created" | "Updated" | "Patched" | "Deleted";
       /**
        * Key listener type definition
        */
-      type KeyListener = (event: { object?: ApiKey }) => void;
+      type KeyListener = (event: { object_id?: any; object?: ApiKey }) => Promise<void>;
       const repo = useRepository(this.model) as {
         on(event: KeyEvent, listener: KeyListener): void;
         off(event: KeyEvent, listener: KeyListener): void;
       };
-      const update = ({ object }: { object?: ApiKey }) => object?.updateOrigins();
+      const update: KeyListener = async ({ object }) => {
+        await object?.updateOrigins();
+        this.origins = undefined;
+      };
+      const remove: KeyListener = async ({ object_id }) => {
+        if (await useRegistry().exists(HawkService.RegistryEntry)) {
+          await useRegistry().removeAttribute(HawkService.RegistryEntry, `key_${object_id}`);
+        }
+        this.origins = undefined;
+      };
       repo.on("Created", update);
       repo.on("Updated", update);
       repo.on("Patched", update);
+      repo.on("Deleted", remove);
       this.unsubscribers.push(() => {
         repo.off("Created", update);
         repo.off("Updated", update);
         repo.off("Patched", update);
+        repo.off("Deleted", remove);
       });
     }
 
@@ -269,6 +333,7 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
    * Remove listeners
    */
   async stop(): Promise<void> {
+    clearInterval(this.sweepTimer);
     this.unsubscribers.forEach(u => u());
     this.unsubscribers = [];
     await super.stop();
@@ -354,11 +419,22 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
   }
 
   /**
-   * Get the origins registry entry, creating it if needed
+   * Get the origins registry entry, creating it if needed; a copy is kept for {@link ORIGINS_TTL}, until a key is
+   * changed on this instance
    * @returns the origins
    */
-  @InstanceCache()
   async getOrigins(): Promise<any> {
+    if (!this.origins || this.origins.until <= Date.now()) {
+      this.origins = { value: await this.loadOrigins(), until: Date.now() + ORIGINS_TTL };
+    }
+    return this.origins.value;
+  }
+
+  /**
+   * Read the origins registry entry, creating it if needed
+   * @returns the origins
+   */
+  protected async loadOrigins(): Promise<any> {
     const registry = useRegistry();
     if (await registry.exists(HawkService.RegistryEntry)) {
       return registry.get(HawkService.RegistryEntry);
@@ -374,7 +450,6 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
    * @param origin - the request origin
    * @returns true if allowed
    */
-  @InstanceCache()
   async checkOPTIONS(origin: string) {
     const origins = await this.getOrigins();
 

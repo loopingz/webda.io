@@ -37,12 +37,12 @@ describe("SQLColumnComparisonExpression", () => {
       `"d" > '2024-01-02T03:04:05.000Z'`
     );
     expect(render(">=", '"d"', "2024-01-02", timestamptz)).toBe(`"d" >= '2024-01-02'`);
-    expect(render("!=", '"n"', 5, bigint)).toBe('"n" IS DISTINCT FROM 5');
+    expect(render("!=", '"n"', 5, bigint)).toBe('"n" <> 5');
   });
 
   it("mismatchedEqualityComparesText", () => {
     expect(render("=", '"n"', "abc", bigint)).toBe(`CAST("n" AS TEXT) = 'abc'`);
-    expect(render("!=", '"n"', "1", bigint)).toBe(`CAST("n" AS TEXT) IS DISTINCT FROM '1'`);
+    expect(render("!=", '"n"', "1", bigint)).toBe(`CAST("n" AS TEXT) <> '1'`);
     expect(render("=", '"s"', 1, text)).toBe(`"s" = '1'`);
     expect(render("=", '"b"', "true", boolean)).toBe(`CAST("b" AS TEXT) = 'true'`);
   });
@@ -58,7 +58,7 @@ describe("SQLColumnComparisonExpression", () => {
     expect(render("<", '"d"', "2024-01-02T03:04:05Z", timestamptz)).toBe(`"d" < '2024-01-02T03:04:05Z'`);
     // A text that is no date matches nothing (never a cast error), `!=` matches everything
     expect(render("=", '"d"', "abc", timestamptz)).toBe(`ISO("d", timestamptz) = 'abc'`);
-    expect(render("!=", '"d"', "abc", timestamptz)).toBe(`ISO("d", timestamptz) IS DISTINCT FROM 'abc'`);
+    expect(render("!=", '"d"', "abc", timestamptz)).toBe(`ISO("d", timestamptz) <> 'abc'`);
     expect(render("<", '"d"', "abc", timestamptz)).toBe("FALSE");
     expect(render(">", '"d"', "2024-13-45", date)).toBe("FALSE");
     expect(render("=", '"d"', 20240102, date)).toBe(`ISO("d", date) = '20240102'`);

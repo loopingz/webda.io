@@ -114,6 +114,19 @@ class AWSParametersTest {
     const findRes = await plainRepo.find(WebdaQL.parse('a = "1" OR b = "2"'));
     assert.strictEqual((findRes.filter as any).children.length, 1);
 
+    // `!=` leaves out an attribute that is missing or null
+    let scanned: any;
+    docClient.scan = async (params: any) => {
+      scanned = params;
+      return { Items: [] };
+    };
+    await plainRepo.find(WebdaQL.parse('team.name != "x"'));
+    assert.strictEqual(
+      scanned.FilterExpression,
+      "(#a1.#a2 <> :a1 AND attribute_exists(#a1.#a2) AND NOT attribute_type(#a1.#a2, :a3))"
+    );
+    assert.deepStrictEqual(scanned.ExpressionAttributeValues, { ":a1": "x", ":a3": "NULL" });
+
     // deleteMany & updateMany
     const userRepo: any = new DynamoRepository(User, ["uuid"], docClient, "tbl");
     assert.strictEqual(await userRepo.deleteMany("DELETE"), 0);

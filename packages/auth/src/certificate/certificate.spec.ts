@@ -6,6 +6,7 @@ import {
   type ClientCertificate,
   Ident,
   registerCertificateResolver,
+  runAsSystem,
   runWithInstanceStorage,
   toClientCertificate,
   useCertificateResolver,
@@ -381,6 +382,45 @@ class CertificateProviderTest extends AuthTest {
   }
 
   @test
+  async certificateOfADeletedUser() {
+    this.provider.getParameters().autoRegister = true;
+    const manager = useService("SessionManager");
+    const load = async () => (await manager.load(await this.withCert(this.alice))).userId;
+    const userId = await load();
+    assert.ok(userId);
+    const other = (await manager.load(await this.withCert(this.bob))).userId;
+    this.provider.getParameters().autoRegister = false;
+    const ident = await this.auth
+      .getIdentModel()
+      .ref((await manager.load(await this.withCert(this.alice))).identUsed)
+      .get();
+    await runAsSystem(async () => {
+      await this.auth.getUserModel().ref(userId).delete();
+      // An earlier version left the ident
+      await ident.getRepository().create(ident);
+    });
+    // Remembered for cacheTtl, but not longer than the user
+    assert.strictEqual(await load(), undefined);
+    assert.strictEqual((await manager.load(await this.withCert(this.bob))).userId, other);
+    // Users that cannot be read: ignored for this request only
+    (this.provider as any).cache.clear();
+    const model: any = this.auth.getUserModel();
+    const repository = model.getRepository();
+    const { get } = repository;
+    repository.get = async () => {
+      throw new Error("store down");
+    };
+    const bob = async () => (await manager.load(await this.withCert(this.bob))).userId;
+    try {
+      assert.strictEqual(await bob(), undefined);
+    } finally {
+      repository.get = get;
+    }
+    assert.strictEqual(await bob(), other);
+    await runAsSystem(() => ident.ref().delete());
+  }
+
+  @test
   async linkFlow() {
     const forbidden = { code: "FORBIDDEN" };
     const anonymous = await this.withCert(this.alice);
@@ -428,7 +468,7 @@ class CertificateProviderTest extends AuthTest {
     }
     await this.provider.init();
     await this.provider.init();
-    assert.strictEqual((this.provider as any).unsubscribers.length, 1);
+    assert.strictEqual((this.provider as any).unsubscribers.length, 2);
     // A resolver registered since is left in place
     const other: any = { resolveCertificate: async () => undefined };
     registerCertificateResolver(other);

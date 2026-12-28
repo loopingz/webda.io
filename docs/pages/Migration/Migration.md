@@ -532,6 +532,9 @@ anonymous instance cannot start a child flow that is not public.
 
   3. send again, with a name, the signals of the warnings in the log: an instance keeps waiting until then.
 
+  A signal kept before the update does not tell whether its sender had an account: it is still accepted after this user is
+  deleted, until `signalTtl`.
+
 - **A flow needs a signed-in user or application.** Add `@Public()` to its method, or `public: true` to its definition, to let anybody
   launch it.
 - **The launcher is no longer accepted by a wait that has `allow`.** Add it to the list if it may send the signal.
@@ -1023,6 +1026,67 @@ What to check:
 - The answer to a refused request no longer sets a cookie.
 - A request filter that authenticates a signature or a key of its own calls
   `context.setExtension("explicitCredentials", true)` to keep its callers out of the check.
+
+## Linking an identity and Google addresses
+
+See [linking](../Security/Authentication.md#link-parameter). What changes for an application:
+
+- **A login with a provider while logged in no longer links the identity: it replaces the session.** The page that links
+  adds `link=1` to the login url (`GET /auth/google?link=1`) or `"link": true` to the body of `Auth.<Provider>.Token`,
+  which now links too. The page must be on the same site as the API. For the browsers that do not send `Sec-Fetch-Site`, it
+  must have the origin of the API or of an `authorized_uris` entry, and send its `Referer` (no `Referrer-Policy: no-referrer`). New reasons of the failure redirect:
+  `LOGIN_REQUIRED` and `LINK_NOT_ALLOWED`. Custom code passes `{ link: true }` to `Authentication.complete()`; without it,
+  the call logs in the user of the identity. `Auth.<Provider>.Token` no longer answers `IDENT_LINKED_ELSEWHERE` without `link`.
+- **A Google address counts as verified only for `@gmail.com`, or when the domain of the Google Workspace (`hd`) is the
+  one of the address.** With another address, a login does not open the account that has it (`ACCOUNT_EXISTS`: log in, then
+  link), `User.email` of a new user is not set and `allowedEmailDomains` refuses it. Identities already linked still log
+  in, unless `allowedEmailDomains` is set.
+- When the account has a second factor, an identity is linked after that factor is verified. `Authentication.Linked` is
+  emitted then. `linkIdentity()` answers `REAUTHENTICATION_REQUIRED` to a session that did not verify it.
+- The owner of an account receives a mail for each linked identity: add the template `EMAIL_IDENTITY_LINKED`
+  (`{ to, provider, email }`) to your mailer. Without it an error is logged, and nothing else changes.
+- The cookie of a pending login is named `__Secure-webda_oauth_<provider>` over https. A login started before the upgrade
+  and finished after it answers `STATE_MISMATCH` once. During a rolling update, a login that starts on an instance of one
+  version and ends on one of the other fails each time, in both directions: send a browser to the same instance, or replace all
+  the instances at once.
+- A custom `OAuthProvider` with its own `token()` method: the operation now calls `tokenRequest(link, token, tokens)`, which
+  calls `token(token, tokens, link)`. `leaveForeignSession()` is gone.
+
+## Deleted users
+
+Deleting a user now deletes its idents, revokes its refresh tokens and ends its sessions, and a session, a token or a client
+certificate whose user is gone is refused, see
+[Sessions](../Security/Authentication.md#deleted-users). Nothing changes for an application that logs in users without an object,
+except that a client certificate needs one.
+
+- Sessions and refresh tokens that exist at the upgrade learn that their user exists the next time they are used. The ones of
+  a user deleted **before** the upgrade are not recognized: end them, and delete the idents that are left, which also
+  frees their addresses (not in an application that logs in users without an object). The refresh tokens are read too, for the
+  users whose idents are already gone:
+
+```typescript
+await runAsSystem(async () => {
+  const gone = new Set<string>();
+  for await (const ident of Ident.iterate("")) {
+    const userId = ident.getUser()?.toString();
+    if (userId && !(await User.ref(userId).exists())) {
+      gone.add(userId);
+      await ident.ref().delete();
+    }
+  }
+  for await (const { userId } of RefreshToken.iterate("revokedAt IS NULL")) {
+    if (!gone.has(userId) && !(await User.ref(userId).exists())) gone.add(userId);
+  }
+  for (const userId of gone) await useService("TokenService").revokeUser(userId);
+});
+```
+
+- Code that deletes the idents of a user after the user finds none: remove it, or ignore the missing objects.
+- What runs later as a deleted user is refused too: the exchange of an OAuth code or of an approved device code
+  (`invalid_grant`), an asynchronous action, the tasks and the crons of a workflow, a Hawk `ApiKey` of that owner. A workflow or
+  an action launched before the upgrade goes on; save the stored workflows that have crons again. An `ApiKey` learns that
+  its owner exists the next time it is used: delete the keys of the users deleted before.
+- `RefreshToken` and `ApiKey` have a new optional attribute `hadUser`; a SQL table that stores the objects as JSON needs no change.
 
 ## Session cookies expire and can be ended
 

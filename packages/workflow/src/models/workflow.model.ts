@@ -81,6 +81,10 @@ export default class Workflow extends CoreModel {
    */
   updatedBy?: string;
   /**
+   * Whether that user has an object: the crons then end with it
+   */
+  updatedByHadUser?: boolean;
+  /**
    * Limits of the session of the last save: its crons keep them. Missing when it was saved before they were recorded
    */
   updatedAs?: StoredWorkflowSession;

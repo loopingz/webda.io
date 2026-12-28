@@ -3,6 +3,7 @@ import {
   canCallOperation,
   CronService,
   hasSchema,
+  isUserGone,
   Operation,
   listFullOperations,
   registerOperation,
@@ -140,6 +141,10 @@ interface RegisteredStoredFlow {
    * Whether anybody may launch it
    */
   public: boolean;
+  /**
+   * Whether that user has an object
+   */
+  updatedByHadUser?: boolean;
   /**
    * JSON of its crons, to notice a change
    */
@@ -796,7 +801,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
   /**
    * Validate a stored workflow about to be saved and stamp its version and last saver
    * @param workflow - the workflow as it will be saved
-   * @param target - the data written: receives `version` and `updatedBy`
+   * @param target - the data written: receives `version`, `updatedBy` and `updatedByHadUser`
    */
   protected prepareStored(workflow: any, target: any): void {
     this.validateStored(workflow);
@@ -807,6 +812,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       target.updatedBy = context.getCurrentUserId();
       const { scopes, clientId } = context.getSession();
       target.updatedAs = { userId: target.updatedBy, scopes, clientId };
+      target.updatedByHadUser = context.getSession().hadUser;
     }
   }
 
@@ -919,7 +925,12 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
           `${flowId} was saved without the scopes of its session: it runs with all the rights of ${local.updatedBy}, save it again`
         );
       }
-      return { userId: local.updatedBy, scopes: limits?.scopes, clientId: limits?.clientId };
+      return {
+        userId: local.updatedBy,
+        hadUser: local.updatedByHadUser,
+        scopes: limits?.scopes,
+        clientId: limits?.clientId
+      };
     }
     const operation: any = listFullOperations()[flowId];
     const service: any = operation?.service ? useDynamicService(operation.service) : undefined;
@@ -969,6 +980,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       throw new TaskError("Forbidden", (err as Error).message, false);
     }
     const ctx = child.system ? useSystem(input) : this.launcherContext(child, input);
+    await this.checkLauncher(ctx);
     if (!(await canCallOperation(ctx, def.id, { input }))) {
       throw new TaskError("Forbidden", `${def.id} PermissionDenied`, false);
     }
@@ -1037,6 +1049,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     ) {
       known.updatedBy = workflow.updatedBy;
       known.updatedAs = workflow.updatedAs;
+      known.updatedByHadUser = workflow.updatedByHadUser;
       return;
     }
     if (known && known.flowId !== workflow.name) {
@@ -1070,6 +1083,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       updatedBy: workflow.updatedBy,
       updatedAs: workflow.updatedAs,
       public: isPublic,
+      updatedByHadUser: workflow.updatedByHadUser,
       crons,
       cronIds
     });
@@ -1167,6 +1181,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
             userId: context.getCurrentUserId() || undefined,
             identId: session.identUsed,
             application: session.application?.principal,
+            hadUser: session.hadUser,
             scopes: session.scopes,
             clientId: session.clientId
           }
@@ -1617,6 +1632,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       options.useSystem || instance.launcher?.system
         ? useSystem(task.input ?? null)
         : this.launcherContext(instance.launcher, task.input);
+    await this.checkLauncher(ctx);
     ctx.setExtension("abortSignal", controller.signal);
     await ctx.init();
     const call = callOperation(ctx, task.operation);
@@ -1650,6 +1666,18 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
   }
 
   /**
+   * Refuse to run as a user deleted since the launch
+   * @param ctx - context of the launcher
+   * @throws TaskError Forbidden, not retried, when the user is gone
+   */
+  protected async checkLauncher(ctx: OperationContext): Promise<void> {
+    const session = ctx.getSession();
+    if (session && (await isUserGone(session))) {
+      throw new TaskError("Forbidden", "The user of the workflow does not exist anymore", false);
+    }
+  }
+
+  /**
    * Build the context of the launcher: the session is rebuilt from the user id, so the permissions are fresh
    * @param launcher - the launcher
    * @param input - the operation input
@@ -1662,6 +1690,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       session.login(launcher.userId, launcher.identId ?? "");
       // Rebuilt, maybe long after the launch: not a login
       delete session.authAt;
+      session.hadUser = launcher.hadUser;
     }
     session.scopes = launcher.scopes;
     session.clientId = launcher.clientId;
@@ -2270,6 +2299,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
           payload,
           senderId: system ? undefined : context.getCurrentUserId(),
           senderIdent: system ? undefined : context.getSession()?.identUsed,
+          senderHadUser: system ? undefined : context.getSession()?.hadUser,
           system: system || undefined,
           targetInstance: target.instance,
           targetLauncher: target.launcher,
@@ -2365,7 +2395,10 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
   protected senderContext(signal: WorkflowSignal): OperationContext {
     return signal.system
       ? useSystem()
-      : this.launcherContext({ userId: signal.senderId, identId: signal.senderIdent }, null);
+      : this.launcherContext(
+          { userId: signal.senderId, identId: signal.senderIdent, hadUser: signal.senderHadUser },
+          null
+        );
   }
 
   /**
@@ -2385,7 +2418,9 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     if (signal.expiresAt <= Date.now()) return false;
     const target = { instance: signal.targetInstance, launcher: signal.targetLauncher };
     if (!isReached(instance, target, signal.senderId)) return false;
-    if (!(await this.canSignal(this.senderContext(signal), instance, task))) return false;
+    const sender = this.senderContext(signal);
+    if (!(await this.canSignal(sender, instance, task))) return false;
+    if (!signal.system && (await isUserGone(sender.getSession()))) return false;
     try {
       // Consumed once: a concurrent consumer fails the condition
       await WorkflowSignal.ref(signal.uuid).delete("expiresAt" as any, signal.expiresAt as any);
@@ -2394,7 +2429,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     }
     if (await this.resolveWait(task, signal.payload, advance)) return true;
     // The wait timed out or another signal resolved it first: the signal stays buffered
-    const { uuid, event, key, payload, senderId, senderIdent, system, createdAt, expiresAt } = signal;
+    const { uuid, event, key, payload, senderId, senderIdent, senderHadUser, system, createdAt, expiresAt } = signal;
     const { targetInstance, targetLauncher } = signal;
     await WorkflowSignal.create({
       uuid,
@@ -2403,6 +2438,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       payload,
       senderId,
       senderIdent,
+      senderHadUser,
       system,
       targetInstance,
       targetLauncher,

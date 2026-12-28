@@ -113,6 +113,9 @@
             "string"
           ]
         },
+        "hadUser": {
+          "type": "boolean"
+        },
         "public": {
           "type": "boolean"
         },
@@ -175,6 +178,12 @@
               "default": "sha256",
               "description": "Algorithm to use with hawk",
               "type": "string"
+            },
+            "hadUser": {
+              "default": false,
+              "description": "Whether the owner has a user object: the key then ends with it",
+              "readOnly": true,
+              "type": "boolean"
             },
             "name": {
               "description": "Friendly user name of the key",
@@ -366,6 +375,12 @@
               "default": "sha256",
               "description": "Algorithm to use with hawk",
               "type": "string"
+            },
+            "hadUser": {
+              "default": false,
+              "description": "Whether the owner has a user object: the key then ends with it",
+              "readOnly": true,
+              "type": "boolean"
             },
             "name": {
               "description": "Friendly user name of the key",

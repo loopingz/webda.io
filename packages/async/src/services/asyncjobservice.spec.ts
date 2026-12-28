@@ -12,6 +12,7 @@ import {
   Queue,
   registerOperation,
   registerOperationFeatureFlag,
+  registerUserResolver,
   runWithContext,
   Service,
   registerOperationAuthorizer,
@@ -1368,7 +1369,20 @@ class AsyncJobServiceTest extends AsyncTest {
         ["RUNNING", "ERROR"]
       );
       assert.match(reports[1].errorMessage, /PermissionDenied/);
+      // Launched by a user deleted since
+      registerUserResolver({ resolve: async () => undefined } as any);
+      stored.context.session = { userId: "admin", hadUser: true };
+      reports.length = 0;
+      await service.runAsyncOperationAction({
+        JOB_ORCHESTRATOR: "async",
+        JOB_ID: "job",
+        JOB_SECRET_KEY: "secret",
+        JOB_HOOK: "store"
+      });
+      assert.match(reports[1].errorMessage, /does not exist anymore/);
+      assert.deepStrictEqual(fakeService.callers, ["system"]);
     } finally {
+      registerUserResolver(undefined);
       hook.restore();
       delete useCore().getServices()["fake"];
     }

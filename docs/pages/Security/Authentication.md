@@ -195,8 +195,8 @@ All operations are exposed through the REST API with the path shown (relative to
 | `Auth.Password.StartRecovery`  | `POST auth/password/recovery`         | `email`                                   | always 204 (never reveals accounts)                                                                                                                    |
 | `Auth.Password.Recover`        | `POST auth/password/recover`          | `token`, `password`                       | sets the password, marks the email verified, ends all sessions (see below); does not log in                                                            |
 | `Auth.Password.Change`         | `POST auth/password/change`           | `current`, `next`, `escrow?`              | requires login; ends the other sessions (see below); emits `Authentication.PasswordUpdate`                                                             |
-| `Auth.<Provider>.Token`        | `POST auth/<provider>/token`          | `token`                                   | OAuth providers, e.g. `Auth.Google.Token`: the login result (see [OAuth providers](#oauth-providers))                                                  |
-| (GET link)                     | `GET <url>?redirect=...`              | `redirect?`                               | OAuth providers: 302 to the provider, see [OAuth providers](#oauth-providers)                                                                          |
+| `Auth.<Provider>.Token`        | `POST auth/<provider>/token`          | `token?`, `tokens?`, `link?`              | OAuth providers, e.g. `Auth.Google.Token`: the login result (see [OAuth providers](#oauth-providers))                                                  |
+| (GET link)                     | `GET <url>?redirect=...`              | `redirect?`, `link?`                      | OAuth providers: 302 to the provider, see [OAuth providers](#oauth-providers)                                                                          |
 | (GET link)                     | `GET <url>/callback`                  | `code`, `state`                           | OAuth providers: 302 to the login target or `redirects.failure?reason=`                                                                                |
 | `User.Mfa.Enroll`              | `POST users/{uuid}/mfa.enroll`        | `method`, `input?`                        | `{ secret, uri }`: start TOTP enrollment (URI formatted for authenticator QR code)                                                                     |
 | `User.Mfa.Challenge`           | `POST users/{uuid}/mfa.challenge`     | `method`                                  | `{ phone, expiresIn }`: send a code (SMS), also allowed on a pending session; phone masked                                                             |
@@ -300,7 +300,7 @@ password, never verified the address, then logged in with a provider has two acc
    a provider identity, and within `reauthMaxAge` of the login, second factor included (401 otherwise). The account that is
    left stays stored, with its data and nobody can log in to it: copy what matters before. Its sessions end;
 2. log in to the first account with its password, or recover it;
-3. link the provider to it, like any other (log in with the provider while logged in).
+3. link the provider to it, like any other (`link=1`, see [linking](#link-parameter)).
 
 To keep the second one, nothing has to be done: the first one keeps the address until somebody recovers it.
 
@@ -470,9 +470,13 @@ from the `Host` header of a request, which the caller chooses.
 
 **Browser flow**
 
-1. `GET <url>?redirect=<target>` creates a random `state` (256 bits), a PKCE code verifier (the S256 challenge goes to
+The `__Secure-` prefix of the cookie below stops a page served over http, not another host of your domain served over https:
+that host can plant a pending login of its own, and log an anonymous visitor in to its account. Do not give a host of the domain
+of the API to somebody you do not trust.
+
+1. `GET <url>?redirect=<target>` (and [`link=1`](#link-parameter) to add the identity to the logged user) creates a random `state` (256 bits), a PKCE code verifier (the S256 challenge goes to
    the provider) and an OpenID `nonce`, and keeps them with the target and the `redirect_uri` in a dedicated cookie
-   `webda_oauth_<provider>`: encrypted with the CryptoService, `HttpOnly`, `SameSite=Lax`, `Secure` when the request
+   `webda_oauth_<provider>`, `__Secure-webda_oauth_<provider>` when it is `Secure`: encrypted with the CryptoService, `HttpOnly`, `SameSite=Lax`, `Secure` when the request
    or the `redirect_uri` is https, valid 10 minutes, with `Path` set to the path of the `redirect_uri` (so it includes
    any deployment prefix, such as an API Gateway stage or a path-stripping proxy; the callback must be served by the
    same host as the login). Nothing is written in the session, so the flow works whatever the session cookie
@@ -491,22 +495,31 @@ from the `Host` header of a request, which the caller chooses.
 | ------------------------------------------------- | -------------------------------------------------------------------------- |
 | `REDIRECT_NOT_ALLOWED`                            | the login `redirect` does not match `authorized_uris`                      |
 | `STATE_MISMATCH`                                  | no pending login cookie, or a wrong, missing, expired, tampered state      |
+| `LOGIN_REQUIRED`                                  | `link` without a logged session                                            |
+| `LINK_NOT_ALLOWED`                                | `link` in a request that comes from another site                           |
 | `PROVIDER_ERROR`                                  | the provider answered with `error` or without code                         |
 | `TOKEN_INVALID`                                   | the code exchange or the ID token verification (audience, nonce...) failed |
 | `ACCOUNT_EXISTS`, `EMAIL_DOMAIN_NOT_ALLOWED`, ... | refused by `Authentication.complete()` (linking, email policy, ...)        |
 | `OAUTH_ERROR`                                     | unexpected failure (logged as a reason code, no detail in the url)         |
 
-A browser whose session cookie reaches the callback (`lax`) while logged in links the provider identity to the current
-account (or gets `IDENT_LINKED_ELSEWHERE`): linking is a browser-flow action, protected by the state and PKCE.
+<a id="link-parameter"></a>**Linking**: a login never adds an identity to the account of the session, it **replaces the session**. To add
+the identity to the logged user, the client asks for it: `GET <url>?link=1` (or `true`), or `"link": true` in the body of
+the token operation. The user must have logged in recently (`reauthMaxAge`), an identity of another user is refused with
+`IDENT_LINKED_ELSEWHERE`, and a request that the browser marks as coming from another site (`Sec-Fetch-Site: cross-site`)
+is refused: link from a page of the same site as the API. When the browser does not send this header, the `Origin` or the
+`Referer` must be the API or one of the `authorized_uris`; without any of them, only the token operation links, since a browser
+adds an `Origin` to a JSON request. For a user with a second factor that the session has not
+verified, the answer is the one of a login (`mfa=required`), and the identity is linked once that factor is verified. The
+callback must receive the session cookie: with `sameSite: "strict"` the browser flow cannot link (`STATE_MISMATCH`), use
+the token operation. The owner is told of each new identity, see [Mail templates](#mail-templates).
 
 **Token operation**: `Auth.<Provider>.Token` (`POST auth/<provider>/token`) is for clients that obtained a token from
 the provider themselves (mobile, desktop, Google One Tap). The body is JSON, `{ "token": "..." }` or the v3 form
 `{ "tokens": { "id_token": "...", "access_token": "...", ... } }` (only `id_token`, `access_token`, `refresh_token`,
 `expiry_date`, `token_type` and `scope`, as strings or numbers of at most 4096 characters, are kept); any other `Content-Type` is refused with
 `UNSUPPORTED_MEDIA_TYPE` (415), so a cross-site form or `text/plain` POST cannot use a victim's cookies. It returns
-the login result like `Auth.Email.Login`; an unverifiable token is `TOKEN_INVALID`. It **never links**: when the
-request carries a logged-in session, an identity owned by another user is refused with `IDENT_LINKED_ELSEWHERE`, and a
-new or unowned identity starts a fresh session (the cookie user is logged out) instead of being attached to it.
+the login result like `Auth.Email.Login`; an unverifiable token is `TOKEN_INVALID`. Without `"link": true`, it replaces
+the session of a logged user.
 `Auth.Google.Token` only accepts **Google ID tokens** (`token`, or `tokens.id_token`) whose audience is `client_id`
 or one of `audiences` (never access tokens, whose audience cannot be checked).
 
@@ -517,10 +530,14 @@ the next login stores the new ones. They are not part of the `Authentication.Log
 `Authentication.Register` events; a provider publishes them with its own event.
 
 **Google identities**: the ident is `<sub>:google`; the email is verified only when the ID token claim
-`email_verified` is `true` (so an unverified Google email never claims the email ident nor links an existing account
-under the `verified` policy); the profile keeps `name`, `picture`, `locale`, `hd`. With `hostedDomain`, an ID token
+`email_verified` is `true` **and** Google manages the address: it ends with `@gmail.com`, or its domain is the `hd` claim
+(Google Workspace). A Google account opened with any other address proved it once, and the address may have another owner
+since: it never claims the email ident nor opens an existing account (`ACCOUNT_EXISTS`: log in, then
+[link](#link-parameter)). The profile keeps `name`, `picture`, `locale`, `hd`. With `hostedDomain`, an ID token
 without that `hd` claim is refused with `EMAIL_DOMAIN_NOT_ALLOWED`. ID tokens are verified by one `OAuth2Client` per
-service, so Google's certificates are fetched once and cached. After a successful login the service emits
+service, so Google's certificates are fetched once and cached; a token for another audience or issuer is refused without
+any request, a request to Google has 3 seconds to answer (three attempts at most), and a failure to get the certificates
+is remembered for 10 seconds. After a successful login the service emits
 `GoogleAuth.Tokens` with `{ tokens, context }`: the credentials of the code exchange, or the `tokens` (`{ id_token }`
 for a bare token) sent to `Auth.Google.Token`, where only the ID token is verified.
 
@@ -585,12 +602,22 @@ for the certificate's linked user, for that request. See [Client certificates (m
 A login stamps `session.authAt` (and the access token carries it as the `authAt` claim). When the session manager loads
 a cookie session or a Bearer token carrying `authAt`, it reads the user (one read per request, through the user
 resolver registered by `Authentication`) and treats the session as **anonymous** when `user.password.changedAt` is
-later than `authAt`. A failing read also yields an anonymous session. So:
+later than `authAt`. A failing read also yields an anonymous session, for that request only. So:
 
 - `Auth.Password.Recover` revokes every refresh token of the user and ends all of its cookie sessions and access tokens
   (`Authentication.SessionsRevoked` is emitted).
 - `Auth.Password.Change` does the same for every other session; the calling cookie session is re-stamped and stays
   logged in. A Bearer caller must log in again (its refresh token is revoked too).
+
+<a id="deleted-users"></a>**The access of a user ends with its object.** Deleting a user (`user.delete()`, `ref.delete()`, the REST or GraphQL
+deletion) deletes its idents, revokes its refresh tokens and ends its sessions. Whatever is left (a user deleted by a query,
+directly in the database, or by a process without the `Authentication` service) gives no access either: a cookie session,
+an access token, a refresh token or a client certificate is refused when its user existed and is gone. So are an OAuth code
+or a device code not exchanged yet, an asynchronous action, a workflow running as that user and a Hawk `ApiKey` it owns. A session records
+at the login that its user has an object (`session.hadUser`), so an application that logs in users without an object
+(`session.login()` in custom code) is not concerned. `deleteMany` emits no event: delete the idents too, or their
+providers and addresses cannot register again. A user store that cannot be read is not a deleted user: a refresh fails
+and can be tried again with the same token.
 
 A user with [end-to-end encryption keys](../Concepts/Models/SealedFields.md) and a password escrow must send the
 escrow of the new password as `escrow` (built by `KeyVault.createPasswordEscrow` of `@webda/sealed-client`): the
@@ -932,7 +959,7 @@ gives clients the dedicated `MFA_STEP_UP_REQUIRED` answer and the `maxAge` to re
 
 ## Linking policy
 
-`linking` decides what happens when an **unauthenticated** login presents an email that an existing account owns. Only
+`linking` decides what happens when a login (without [`link`](#link-parameter)) presents an email that an existing account owns. Only
 a **verified** email ident counts as an owner, under every policy; an account that holds the address unverified is
 neither linked nor changed, the login gets a separate account (see [Proven addresses](#proven-addresses)).
 
@@ -944,7 +971,9 @@ neither linked nor changed, the login gets a separate account (see [Proven addre
 
 Other rules:
 
-- A logged-in user presenting an ident that belongs to another user gets `IDENT_LINKED_ELSEWHERE`.
+- A logged-in user who links an ident that belongs to another user gets `IDENT_LINKED_ELSEWHERE`.
+- When the account has a second factor, the identity is linked once the login has verified it: until then the ident is
+  stored without owner. The owner is told by mail.
 - If the provider hands a user (`identity.user`) that differs from the ident's owner: `ACCOUNT_EXISTS`.
 - An existing ident with no owner is adopted by the resolved, current or newly registered user.
 - The additional `email` ident is only created when the provider asserts (trusted) verification and no other account has
@@ -1040,6 +1069,10 @@ The provider sends through the configured `Mailer` with these templates and repl
   `otherAccount` is true, write that the link opens a new account and takes the address away from the other one
 - `EMAIL_ADDRESS_REMOVED`: **new**, replacements `{ to, email }`, sent to a proven address of an account: `email` was
   proven by somebody else and does not log in to this account any more. Without this template the mail is not sent (logged)
+- `EMAIL_IDENTITY_LINKED`: **new**, replacements `{ to, provider, email }`, sent to the owner of an account for each
+  identity added to it (`email` is the one the provider gives, if any): write that this identity now logs in to the
+  account, and how to remove it. It goes to the main address when it is proven, else to another proven one, else to the
+  main one. Without this template the mail is not sent (logged)
 - `EMAIL_RECOVERY`: password recovery link
 
 `url` is the full link (`<baseUrl><url>/verify?token=...` or `<baseUrl><url>/recover?token=...`), `token` the raw
@@ -1073,8 +1106,7 @@ replaces, so it works once.
 - When somebody opened an account with the address and password of another person, that person who logs in with the
   password and verifies the address keeps what the first one added: identities, second factors and open sessions. The
   answer [shows it](#account-access). A recovery or a register link does not have that limit.
-- Linking an identity asks for a recent login, not for a new one: `Authentication.Linked` lets the application notify the
-  user. It cannot tell a session that somebody else just opened in the browser of the user (a shared computer, a login
+- Linking an identity asks for a recent login, not for a new one: the owner is told by mail (`EMAIL_IDENTITY_LINKED`). It cannot tell a session that somebody else just opened in the browser of the user (a shared computer, a login
   request sent by another site): show whose account it is on
   the page that links. **The check of the origin of the requests is needed for this**: it refuses a login or a registration
   posted by another site, logged in or not (see "Requests sent by another site" in [CORS](CORS.md)). Do not deploy these

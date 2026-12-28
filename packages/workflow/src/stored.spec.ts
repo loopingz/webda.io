@@ -4,6 +4,7 @@ import {
   CronService,
   listOperations,
   registerOperation,
+  registerUserResolver,
   runAsSystem,
   runWithContext,
   useCore,
@@ -477,6 +478,38 @@ class StoredTest extends WorkflowTestBase {
       assert.strictEqual(prepare.mock.calls.length, 1);
     } finally {
       prepare.mockRestore();
+    }
+  }
+
+  @test
+  async deletedUserRunsNothing() {
+    const users = new Set(["admin"]);
+    registerUserResolver({ resolve: async (id: string) => (users.has(id) ? { id } : undefined) } as any);
+    try {
+      const ctx = await this.userContext("admin");
+      ctx.getSession().roles = ["workflow-admin"];
+      ctx.getSession().hadUser = true;
+      const add = task("s/add", "FlowTest.Add", { obj: { a: { var: "x" }, b: { lit: 1 } } });
+      const wf = (await runWithContext(ctx, () =>
+        Workflow.create({ name: "Stored.Deleted", params: ["x"], input: { type: "object" }, body: [add] } as any)
+      )) as Workflow;
+      assert.strictEqual(wf.updatedByHadUser, true);
+      const def = this.service.getFlow(wf.name)!;
+      // The system (a cron) launches it as the user who saved it
+      const before = await this.launch(def, { x: 1 });
+      await this.drain();
+      assert.strictEqual((await this.instance(before)).status, "SUCCESS");
+      const started = await this.launch(def, { x: 1 });
+      users.clear();
+      const cron = await this.launch(def, { x: 1 });
+      await this.drain();
+      for (const uuid of [started, cron]) {
+        const instance = await this.instance(uuid);
+        assert.strictEqual(instance.status, "ERROR");
+        assert.match(JSON.stringify(instance.error), /does not exist anymore/);
+      }
+    } finally {
+      registerUserResolver(undefined);
     }
   }
 }

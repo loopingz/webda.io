@@ -151,7 +151,7 @@ class CompleteTest extends AuthTest {
     const ctx = await this.ctx();
     ctx.getSession().login(user.getUUID(), "me@x.com:email");
     ctx.getSession().authAt = Date.now();
-    await this.inContext(ctx, () => this.auth.complete(google("9", "other@x.com", false)));
+    await this.inContext(ctx, () => this.auth.complete(google("9", "other@x.com", false), { link: true }));
     assert.strictEqual((await Ident.ref(Ident.key("9", "google")).get()).getUser().toString(), user.getUUID());
     assert.ok(this.events.includes("Authentication.Linked"));
   }
@@ -164,7 +164,10 @@ class CompleteTest extends AuthTest {
     const ctxB = await this.ctx();
     ctxB.getSession().login(other.getUUID(), "b@x.com:email");
     ctxB.getSession().authAt = Date.now();
-    await rejectsWith(() => this.inContext(ctxB, () => this.auth.complete(google("7"))), IdentLinkedElsewhere);
+    await rejectsWith(
+      () => this.inContext(ctxB, () => this.auth.complete(google("7"), { link: true })),
+      IdentLinkedElsewhere
+    );
   }
 
   @test
@@ -243,7 +246,7 @@ class CompleteTest extends AuthTest {
     const ctx = await this.ctx();
     ctx.getSession().login(me.getUUID(), "me2@x.com:email");
     ctx.getSession().authAt = Date.now();
-    await this.inContext(ctx, () => this.auth.complete(google("la", "own@x.com", true)));
+    await this.inContext(ctx, () => this.auth.complete(google("la", "own@x.com", true), { link: true }));
     assert.strictEqual((await Ident.ref(Ident.key("la", "google")).get()).getUser().toString(), me.getUUID());
     assert.notStrictEqual(me.getUUID(), owner.getUUID());
   }

@@ -81,7 +81,7 @@ export async function asGraphQL<T>(check: () => Promise<T>): Promise<T> {
  * The GraphQL error of a failed operation: NotFound → NOT_FOUND, Forbidden/Unauthorized → PERMISSION_DENIED,
  * BadRequest → BAD_USER_INPUT (with the `details` REST answers, e.g. the validation errors), like any other error
  * that is a 400 over REST; any other 4xx WebdaError keeps its message (OPERATION_REFUSED), MarkdownTimeout → BUSY
- * (can pass later); everything else is logged and reported as a generic INTERNAL_SERVER_ERROR so internal details
+ * and SessionUnverified → SESSION_UNVERIFIED (can pass later); everything else is logged and reported as a generic INTERNAL_SERVER_ERROR so internal details
  * never reach the client. The error carries the id it was logged with (`extensions.id`)
  * @param err - what the operation threw
  * @returns the error to report
@@ -104,7 +104,7 @@ export function operationError(err: unknown): GraphQLError {
   if (err instanceof WebdaError.CodeError && err.getResponseCode() >= 400 && err.getResponseCode() < 500) {
     return new GraphQLError(err.message, { extensions: { code: "OPERATION_REFUSED" } });
   }
-  if (err instanceof MarkdownTimeout) {
+  if (err instanceof MarkdownTimeout || err instanceof WebdaError.SessionUnverified) {
     return new GraphQLError(err.message, { extensions: { code: err.getCode() } });
   }
   // The errors of the stores and of the queries (cost, scan, page token) are no WebdaError

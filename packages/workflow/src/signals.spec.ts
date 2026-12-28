@@ -3,7 +3,14 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { vi } from "vitest";
 import type { Stmt } from "./graph.js";
-import { callOperation, collect, runAsSystem, Session, SimpleOperationContext } from "@webda/core";
+import {
+  callOperation,
+  collect,
+  registerUserResolver,
+  runAsSystem,
+  Session,
+  SimpleOperationContext
+} from "@webda/core";
 import { WorkflowInstance } from "./models/workflowinstance.model.js";
 import { NO_TIMEOUT } from "./workflow.service.js";
 import { WorkflowSignal } from "./models/workflowsignal.model.js";
@@ -404,6 +411,29 @@ class SignalsTest extends WorkflowTestBase {
   }
 
   @test
+  async signalOfADeletedUserIsIgnored() {
+    const users = new Set(["alice", "bob"]);
+    registerUserResolver({ resolve: async (id: string) => (users.has(id) ? { id } : undefined) } as any);
+    try {
+      const def = this.flow(approvalFlow({ allow: { lit: ["bob"] } }), ["order"]);
+      for (const [key, status] of [
+        ["o1", "SUCCESS"],
+        ["o2", "WAITING"]
+      ]) {
+        const ctx = await this.userContext("bob", { event: "approval", key, payload: { n: 1 }, launcher: "alice" });
+        ctx.getSession().hadUser = true;
+        await callOperation(ctx, "Workflow.Signal");
+        if (key === "o2") users.delete("bob");
+        const uuid = await this.launch(def, { order: key }, "alice");
+        await this.drain();
+        assert.strictEqual((await this.instance(uuid)).status, status);
+      }
+    } finally {
+      registerUserResolver(undefined);
+    }
+  }
+
+  @test
   async signalsOfOtherSendersAreNotRead() {
     for (let n = 0; n < 10_000; n++) await this.buffer(`other-${n % 100}`, n);
     for (const [sender, n] of [
@@ -415,7 +445,10 @@ class SignalsTest extends WorkflowTestBase {
     }
     let rows = 0;
     const iterate = WorkflowSignal.iterate.bind(WorkflowSignal);
-    const reads = vi.spyOn(WorkflowSignal, "iterate").mockImplementation(async function* counted(q: string, params: any[]) {
+    const reads = vi.spyOn(WorkflowSignal, "iterate").mockImplementation(async function* counted(
+      q: string,
+      params: any[]
+    ) {
       for await (const signal of iterate(q, params)) {
         rows++;
         yield signal;

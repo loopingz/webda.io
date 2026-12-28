@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { createIfMissing, sqlString } from "./dialect.js";
+import { WebdaError } from "@webda/core";
+import { createIfMissing, mapStatementError, sqlString } from "./dialect.js";
 
 describe("sqlString", () => {
   it("doubles single quotes and keeps backslashes", () => {
@@ -45,5 +46,16 @@ describe("createIfMissing", () => {
       await expect(createIfMissing(client, engine, "CREATE")).rejects.toBe(other);
       expect(statements.length).toBe(1);
     }
+  });
+});
+
+describe("mapStatementError", () => {
+  it("answers a 400 for a refused character only", () => {
+    const err = new Error("untranslatable character");
+    const mapped = mapStatementError({ isRefusedText: () => true }, "INSERT", err);
+    expect(mapped).toBeInstanceOf(WebdaError.BadRequest);
+    expect((mapped as WebdaError.HttpError).getResponseCode()).toBe(400);
+    expect(mapStatementError({ isRefusedText: () => false }, "INSERT", err)).toBe(err);
+    expect(mapStatementError({}, "INSERT", err)).toBe(err);
   });
 });

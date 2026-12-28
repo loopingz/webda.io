@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { WebdaError } from "@webda/core";
+import { RelationalRepository } from "./repository.js";
 import { RelationalStoreSupport } from "./support.js";
 
 describe("relational stores of several instances", () => {
@@ -20,5 +22,19 @@ describe("relational stores of several instances", () => {
     };
     expect(await RelationalStoreSupport.prototype.sync.call(support as any, client, [])).toEqual([]);
     expect(statements).toEqual(["CREATE docs", "CREATE docs"]);
+  });
+
+  it("answer a 400 for a refused text", () => {
+    const repository = {
+      sql: {
+        uniqueViolation: () => undefined,
+        isForeignKeyViolation: () => undefined,
+        isRefusedText: (e: Error) => e.message === "refused"
+      }
+    };
+    const map = (err: Error) => RelationalRepository.prototype.mapError.call(repository as any, "INSERT", err);
+    expect(map(new Error("refused"))).toBeInstanceOf(WebdaError.BadRequest);
+    const other = new Error("connection lost");
+    expect(map(other)).toBe(other);
   });
 });

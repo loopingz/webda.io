@@ -210,6 +210,8 @@ when the operation succeeds, rolled back when it throws. An operation writing se
 - Instances that start at the same time on an empty database can create the same table together: the one that comes second
   tries again.
 
+PostgreSQL stores no NUL character (`\u0000`): a value, a key or a filter with one is answered with a 400.
+
 ## Reference
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/postgres/`.

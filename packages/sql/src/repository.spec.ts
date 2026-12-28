@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { StoreNotFoundError, UpdateConditionFailError } from "@webda/core";
+import { StoreNotFoundError, UpdateConditionFailError, WebdaError } from "@webda/core";
 import type { SQLClient, SQLDialect } from "./dialect.js";
 import { sqlString } from "./dialect.js";
 import { SQLRepository } from "./repository.js";
@@ -92,6 +92,28 @@ describe("SQLRepository", () => {
     expect(item).toBeInstanceOf(Item);
     expect(item.name).toBe("found");
     expect(sql()).toEqual(["prepare", "SELECT data FROM items WHERE uuid=?1"]);
+  });
+
+  it("creates its table next to other instances, and maps the refused texts", async () => {
+    const statements: string[] = [];
+    const errors: Error[] = [new Error("exists"), new Error("refused"), new Error("connection lost")];
+    const client: SQLClient = {
+      query: async (q: string) => {
+        statements.push(q);
+        const err = statements.length === 2 ? undefined : errors.shift();
+        if (err) throw err;
+        return { rows: [], rowCount: 0 };
+      }
+    };
+    const dialect: SQLDialect = Object.assign(new TagDialect(), {
+      isCreatedMeanwhile: (err: any) => err.message === "exists",
+      isRefusedText: (err: any) => err.message === "refused"
+    });
+    const repo = new SQLRepository(Item as any, ["uuid"], client, "items", undefined, undefined, undefined, dialect);
+    await repo.setupTable();
+    expect(statements).toEqual(["CREATE items", "CREATE items"]);
+    await expect(repo.get("a")).rejects.toBeInstanceOf(WebdaError.BadRequest);
+    await expect(repo.get("a")).rejects.toThrow("connection lost");
   });
 
   it("assembles writes from dialect fragments", async () => {

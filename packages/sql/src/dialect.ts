@@ -1,3 +1,5 @@
+import { WebdaError } from "@webda/core";
+
 /** Database connection metadata */
 export interface SQLDatabase {
   /**
@@ -158,6 +160,14 @@ export interface SQLDialect {
    */
   isCreatedMeanwhile?(err: unknown): boolean;
   /**
+   * Whether the engine refused a statement because of a character it cannot store or read: the caller sent it, it is
+   * answered with a 400. Never when the engine does not implement it
+   * @param err - the error
+   * @param statement - the statement
+   * @returns true for a refused character
+   */
+  isRefusedText?(err: unknown, statement: string): boolean;
+  /**
    * Whether the error is a primary key / unique violation on insert
    * @param err - the error
    * @returns true for a unique violation
@@ -297,4 +307,21 @@ export async function createIfMissing(
       if (attempt === CREATE_ATTEMPTS || !dialect.isCreatedMeanwhile?.(err)) throw err;
     }
   }
+}
+
+/**
+ * Return the error of a statement for who sent its values
+ * @param dialect - tells a refused character from the other errors
+ * @param statement - the statement
+ * @param err - its error
+ * @returns a 400 for a character the engine refuses, the error itself otherwise
+ */
+export function mapStatementError(
+  dialect: Pick<SQLDialect, "isRefusedText">,
+  statement: string,
+  err: unknown
+): unknown {
+  return dialect.isRefusedText?.(err, statement)
+    ? new WebdaError.BadRequest("A text contains a character that the database cannot store")
+    : err;
 }

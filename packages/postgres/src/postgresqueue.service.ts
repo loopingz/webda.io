@@ -1,5 +1,5 @@
 import { MessageReceipt, Queue, QueueParameters } from "@webda/core";
-import { createIfMissing } from "@webda/sql";
+import { createIfMissing, mapStatementError } from "@webda/sql";
 import { CancelablePromise, JSONUtils } from "@webda/utils";
 import { useLog } from "@webda/workout";
 import pg, { ClientConfig, PoolConfig } from "pg";
@@ -232,16 +232,19 @@ export default class PostgresQueueService<
   async sendMessage(event: T): Promise<void> {
     if (!this.client) throw new Error("PostgresQueue not connected");
     this.metrics?.messages_sent?.inc();
-    if (!this.parameters.notify) {
-      await this.client.query(`INSERT INTO ${this.table} (payload) VALUES ($1::jsonb)`, [JSONUtils.stringify(event)]);
-      return;
+    const values = [JSONUtils.stringify(event)];
+    let statement = `INSERT INTO ${this.table} (payload) VALUES ($1::jsonb)`;
+    if (this.parameters.notify) {
+      // Same statement, so same transaction: the notification is delivered when the row is committed
+      statement = `WITH inserted AS (${statement} RETURNING id)
+      SELECT pg_notify($2, '') FROM inserted`;
+      values.push(this.channel);
     }
-    // Same statement, so same transaction: the notification is delivered when the row is committed
-    await this.client.query(
-      `WITH inserted AS (INSERT INTO ${this.table} (payload) VALUES ($1::jsonb) RETURNING id)
-      SELECT pg_notify($2, '') FROM inserted`,
-      [JSONUtils.stringify(event), this.channel]
-    );
+    try {
+      await this.client.query(statement, values);
+    } catch (err) {
+      throw mapStatementError(this.dialect, statement, err);
+    }
   }
 
   /**

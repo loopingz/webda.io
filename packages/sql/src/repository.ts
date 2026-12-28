@@ -5,7 +5,7 @@ import * as WebdaQL from "@webda/ql";
 import type { AggregationQuery, AggregationResult } from "@webda/ql";
 import { SQLComparisonExpression } from "./comparison.js";
 import type { SQLClient, SQLDialect, UpdatedAt } from "./dialect.js";
-import { createIfMissing, sqlString } from "./dialect.js";
+import { createIfMissing, mapStatementError, sqlString } from "./dialect.js";
 
 /**
  * SQL-backed repository for a single model class: one JSON `data` column per `uuid` row.
@@ -143,7 +143,11 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
    */
   protected async execute(q: string, values?: any[]): Promise<{ rows: any[]; rowCount: number }> {
     await this.prepare?.();
-    return (this.transactionClient?.() ?? this.client).query(q, values);
+    try {
+      return await (this.transactionClient?.() ?? this.client).query(q, values);
+    } catch (err) {
+      throw mapStatementError(this.dialect, q, err);
+    }
   }
 
   /**

@@ -1,6 +1,7 @@
 import { suite, test, timeout } from "@webda/test";
 import * as assert from "node:assert";
 import pg from "pg";
+import { useModel, WebdaError } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test";
 import { PostgresDialect } from "./dialect.js";
 import { PostgresQueueParameters, PostgresQueueService } from "./postgresqueue.service.js";
@@ -126,5 +127,35 @@ class PostgresInstancesTest extends WebdaApplicationTest {
     assert.ok(!dialect.isCreatedMeanwhile({ code: "23505", schema: "public" }));
     assert.ok(!dialect.isCreatedMeanwhile({ code: "42501" }));
     assert.ok(!dialect.isCreatedMeanwhile(undefined));
+    assert.ok(!dialect.isRefusedText(undefined, "SELECT 1"));
+    // The connection was lost: not the fault of the text
+    assert.ok(!dialect.isRefusedText(new Error("Connection terminated"), "SELECT '\0'"));
+  }
+
+  @test
+  async aNulCharacterIsABadRequest() {
+    const store = await this.startStore();
+    try {
+      const repository: any = store.getRepository(useModel("Webda/OwnerModel") as any);
+      const refused = (action: () => Promise<unknown>) => assert.rejects(action, WebdaError.BadRequest);
+      await repository.create({ uuid: "one", test: "One" });
+      await refused(() => repository.create({ uuid: "two", test: "a\0b" }));
+      await refused(() => repository.create({ uuid: "t\0wo", test: "Two" }));
+      await refused(() => repository.get("o\0ne"));
+      await refused(() => repository.patch("one", { test: "a\0b" }));
+      await refused(() => repository.query("test = 'a\0b'"));
+      assert.strictEqual((await repository.get("one")).test, "One");
+      assert.strictEqual((await repository.query("test = 'One'")).results.length, 1);
+    } finally {
+      await store.stop();
+    }
+    for (const notify of [true, false]) {
+      const queue = this.buildQueue({ notify });
+      await queue.init();
+      await assert.rejects(() => queue.sendMessage({ text: "a\0b" }), WebdaError.BadRequest);
+      await queue.sendMessage({ text: "ab" });
+      assert.strictEqual(await queue.size(), notify ? 1 : 2);
+      await queue.stop();
+    }
   }
 }

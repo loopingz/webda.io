@@ -1353,6 +1353,11 @@
             "description": "TLS key file path — enables HTTPS or HTTP/2",
             "type": "string"
           },
+          "maxConcurrentStreams": {
+            "default": 250,
+            "description": "Most requests one HTTP/2 connection may have in progress at the same time (HTTP/2 streams, gRPC calls\nincluded): the client is told the limit and a stream above it is refused",
+            "type": "number"
+          },
           "port": {
             "description": "Port to listen on\n\nWhen not set, the `PORT` environment variable is used (Knative, Cloud Run and most PaaS inject it),\nthen 18080. An explicit value always wins over the environment.",
             "type": "number"

@@ -403,6 +403,22 @@ Both servers have a `requestLimit` (10 MB by default) and answer 413 above it. A
 and a request without body has none: it used to be the text `null`. `getRawBody()` applies its limit to a body given
 whole to `HttpContext.setBody()` too, 10 MB when nothing sets it.
 
+## gRPC deadlines and forwarded metadata
+
+A gRPC call now ends with `DEADLINE_EXCEEDED` when its request message does not arrive within a minute, when a unary call
+lasts an hour, at the `grpc-timeout` of the client, or when the client of a silent stream does not answer a ping (see
+[Deadlines and limits](../Modules/grpc/README.md#deadlines-and-limits)). An HTTP/2 connection holds at most 250
+requests in progress (`maxConcurrentStreams` of the `HttpServer`). One client, the authenticated user or else the
+address, holds at most 1000 calls and 500 streams, and the service 10 000 calls; above 100 connections its oldest idle ones are
+closed. If your callers reach the service through a proxy, set the `trustedProxies` of the `HttpServer`: without it the
+anonymous ones share the limits of the address of the proxy (see
+[Behind a proxy or a load balancer](../Modules/grpc/README.md#behind-a-proxy-or-a-load-balancer)). A connection whose
+client does not end the stream of an answered call is closed after 10 seconds (`answeredStreamTimeout`).
+
+The `x-forwarded-*` metadata of a call is refused (`PERMISSION_DENIED`) unless the peer is one of the `trustedProxies`
+of the `HttpServer`, as over HTTP: list the proxy that sits in front of a gRPC port. `getClientIp()` now returns the
+client address of a call, and the port of its context is the one the server listens on, not the one of `:authority`.
+
 ## Input declared in the URL
 
 A `POST`, `PUT` or `PATCH` operation whose whole input is declared in its URL (path and query) does not read values from

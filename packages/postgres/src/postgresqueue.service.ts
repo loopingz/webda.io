@@ -404,7 +404,7 @@ export default class PostgresQueueService<
     );
     return res.rows.map(row => ({
       ReceiptHandle: row.id,
-      Message: proto ? Object.assign(new proto() as L & object, row.payload) : (row.payload as L)
+      Message: proto ? this.fillEvent(new proto(), row.payload) : (row.payload as L)
     }));
   }
 

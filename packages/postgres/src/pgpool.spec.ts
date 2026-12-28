@@ -589,4 +589,30 @@ class PgPoolTest extends WebdaApplicationTest {
       (pg as any).Pool = origPool;
     }
   }
+
+  @test
+  async aMessageOnlyFillsTheData() {
+    class Order {
+      id!: string;
+      isValid() {
+        return true;
+      }
+    }
+    const payload = '{"id":"o1","__proto__":{"admin":true},"isValid":"no"}';
+    const check = (order: any) => {
+      assert.ok(order instanceof Order);
+      assert.deepStrictEqual([order.id, (order as any).admin, order.isValid()], ["o1", undefined, true]);
+    };
+    const queue: any = new PostgresQueueService("queue", new PostgresQueueParameters().load({}));
+    queue.client = { query: async () => ({ rows: [{ id: "1", payload: JSON.parse(payload) }] }) };
+    check((await queue.receiveMessage(Order))[0].Message);
+    assert.ok(!((await queue.receiveMessage())[0].Message instanceof Order));
+    const pubsub: any = new PostgresPubSubService("pubsub", new PostgresPubSubParameters().load({}));
+    const received: any[] = [];
+    const callback = async (order: any) => received.push(order);
+    pubsub.callbacks = new Set([{ proto: Order, callback }, { callback }]);
+    pubsub.dispatch(payload);
+    check(received[0]);
+    assert.ok(!(received[1] instanceof Order));
+  }
 }

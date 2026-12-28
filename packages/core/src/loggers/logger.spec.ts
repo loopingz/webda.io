@@ -1,5 +1,5 @@
 import { suite, test } from "@webda/test";
-import { WorkerOutput } from "@webda/workout";
+import { useRedactor, WorkerOutput } from "@webda/workout";
 import * as assert from "assert";
 import { WebdaTest } from "../test/core.js";
 import { Logger } from "./ilogger.js";
@@ -50,6 +50,28 @@ class LoggerTest extends WebdaTest {
     const logger = new FileLoggerService("flogger", {
       file: "test.log"
     });
+  }
+}
+
+@suite
+class LoggerRedactionTest {
+  @test
+  redactionParameter() {
+    const before = useRedactor();
+    try {
+      const logger = new LoggerService("logger", new LoggerServiceParameters().load({}));
+      logger.resolve();
+      assert.strictEqual(useRedactor(), before);
+      logger.parameters.redaction = { keys: ["employee"] };
+      logger.resolve();
+      assert.notStrictEqual(useRedactor(), before);
+      assert.strictEqual(useRedactor().getKeyKind("employee"), "secret");
+      logger.parameters.redaction = false;
+      logger.resolve();
+      assert.strictEqual(useRedactor().enabled, false);
+    } finally {
+      useRedactor(before);
+    }
   }
 }
 

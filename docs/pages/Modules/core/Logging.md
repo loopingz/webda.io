@@ -85,6 +85,46 @@ The log output is configured with logger services: `ConsoleLogger` (stdout), `Fi
 }
 ```
 
+## Redaction
+
+Log records are filtered before any logger service, the OpenTelemetry exporter or the debug dashboard reads them:
+the values of keys such as `password`, `token`, `authorization` or `cookie` at any depth of a logged object, and
+payment card numbers, US social security numbers, JWTs, `Bearer`/`Basic` credentials, private keys, passwords in
+URLs and the keys of the usual cloud providers in any logged string, are replaced by a marker such as
+`[REDACTED:secret]` or `[REDACTED:card]`. It is on by default. The lists of keys and patterns, and what is done with
+errors, buffers and large objects, are in the
+[@webda/workout documentation](../workout/README.md#redaction-of-logged-data).
+
+The filter is shared by all the loggers of the process: set the `redaction` parameter on one logger service.
+
+```json
+{
+  "services": {
+    "consoleLogger": {
+      "type": "ConsoleLogger",
+      "redaction": {
+        "keys": ["employeeId"],
+        "allowKeys": ["session"],
+        "patterns": {
+          "card": false,
+          "email": true,
+          "order": "ORD-\\d{8}"
+        },
+        "keepCardLast4": true
+      }
+    }
+  }
+}
+```
+
+- `keys` adds sensitive keys, `allowKeys` removes built-in ones.
+- In `patterns`, `false` turns a built-in pattern off, `true` turns an opt-in one on (`ssnBare`, `iban`, `email`,
+  `phone`, `entropy`), a string adds a regular expression whose matches are replaced by `[REDACTED:<name>]`.
+- `"redaction": false` turns the filter off.
+
+It is a safety net, not a guarantee: it recognises names and formats, not your data. A secret under a key it does not
+know, or in a format it does not know, is logged. Do not log credentials, and add the keys of your application.
+
 ## Memory log sink (testing)
 
 `WebdaTest` (from `@webda/core/lib/test`, base of `WebdaApplicationTest`) wraps every test with a memory logger. When the test fails, or when the `WEBDA_TEST_LOGS` environment variable is set, the logs are written to `.webda/tests/<Suite>/<test>.log`:

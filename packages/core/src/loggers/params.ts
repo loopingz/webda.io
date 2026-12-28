@@ -1,4 +1,4 @@
-import { WorkerLogLevel } from "@webda/workout";
+import { RedactionOptions, WorkerLogLevel } from "@webda/workout";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { useLog } from "./hooks.js";
 
@@ -12,6 +12,12 @@ export class LoggerServiceParameters extends ServiceParameters {
    * Add file and line number of the log producer (if possible)
    */
   addLogProducerLine?: boolean;
+  /**
+   * Filter that removes credentials and personal data from the log records, on by default
+   *
+   * It is shared by all the loggers of the process: set it on one of them. `false` turns it off
+   */
+  redaction?: RedactionOptions | false;
 
   /**
    * @override

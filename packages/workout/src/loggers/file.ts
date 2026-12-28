@@ -99,11 +99,7 @@ export class FileLogger extends WorkerLogger {
     if (msg.type === "title.set") {
       return (
         ConsoleLogger.format(
-          {
-            ...msg,
-            type: "log",
-            log: new WorkerLog("INFO", [msg.title])
-          },
+          new WorkerMessage("log", undefined, { timestamp: msg.timestamp, log: new WorkerLog("INFO", [msg.title]) }),
           this.format
         ) + "\n"
       );

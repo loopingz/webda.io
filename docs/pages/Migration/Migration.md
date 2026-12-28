@@ -412,6 +412,20 @@ transport. Review these lists before the upgrade.
 The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
 posts, its subscriptions and the relations to them.
 
+## Logs
+
+**Credentials and personal data are removed from the logs.** Every log record is filtered before a logger reads it:
+the values of keys such as `password`, `token`, `authorization`, `cookie` or `session` in a logged object, and card
+numbers, social security numbers, JWTs, `Bearer`/`Basic` credentials, private keys and passwords in URLs in a logged
+string, are replaced by a marker such as `[REDACTED:secret]`. What you will notice:
+
+- a value you used to read in the logs is now a marker: add the key to `allowKeys`, or turn the pattern off, in the
+  `redaction` parameter of a logger service — see [Redaction](../Modules/core/Logging.md#redaction);
+- a `Buffer` is logged as its size, an object with `toJSON()` as what it returns, and an object past 10 levels, 1000
+  keys or 10000 values, or a string past 16384 characters, is cut with a summary;
+- `message.log.args` of `@webda/workout` holds the filtered arguments: a custom logger gets them without change to its
+  code, and a test that compares a logged object by identity must compare its content when it holds a sensitive key.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

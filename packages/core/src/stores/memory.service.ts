@@ -1,5 +1,5 @@
 import * as crypto from "node:crypto";
-import { createReadStream, createWriteStream, existsSync, mkdirSync, rmSync } from "node:fs";
+import { createReadStream, createWriteStream, mkdirSync, rmSync, statSync } from "node:fs";
 import { open, rename } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -86,6 +86,46 @@ export class MemoryStoreParameters extends StoreParameters {
   }
 }
 
+/**
+ * Serialize an entry of the storage to one line: `<key>\t<JSON object>`
+ *
+ * A key or a value that this line cannot hold is written as a JSON string, after a first tab: `\t"<key>"\t<value>`.
+ *
+ * @param key - the key
+ * @param value - the serialized object
+ * @returns the line
+ */
+function writeLine(key: string, value: any): string {
+  const object: string = typeof value === "string" ? value : JSON.stringify(value);
+  const isLine = object.startsWith("{") && !object.includes("\n");
+  const quoted = JSON.stringify(key);
+  // A file that starts with `{` has the former format
+  if (isLine && quoted === `"${key}"` && key !== "" && !key.startsWith("{")) {
+    return `${key}\t${object}\n`;
+  }
+  return `\t${quoted}\t${isLine ? object : JSON.stringify(object)}\n`;
+}
+
+/**
+ * Read a line of {@link writeLine}, or of a former version, which wrote every key as it is
+ * @param line - the line, without its end
+ * @returns the key and the value, undefined when it is not such a line
+ */
+function readLine(line: string): [string, string] | undefined {
+  if (line.startsWith('\t"')) {
+    const split = line.indexOf("\t", 1);
+    try {
+      const value = line.substring(split + 1);
+      const object = value.startsWith("{") ? value : JSON.parse(value);
+      return typeof object === "string" ? [JSON.parse(line.substring(1, split)), object] : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  const split = line.indexOf("\t{");
+  return split < 0 ? undefined : [line.substring(0, split), line.substring(split + 1)];
+}
+
 /** Readable stream that serializes a MemoryModelMap to line-delimited JSON */
 class LDJSONMemoryStreamWriter extends Readable {
   /**
@@ -112,7 +152,7 @@ class LDJSONMemoryStreamWriter extends Readable {
       return;
     }
     const key = this.data[this.index++];
-    this.push(key + "\t" + this.storage.get(key) + "\n");
+    this.push(writeLine(key, this.storage.get(key)));
   }
 }
 
@@ -130,6 +170,10 @@ class LDJSONMemoryStreamReader extends Writable {
    * Whether first bytes is enabled
    */
   firstBytes: boolean = true;
+  /**
+   * Number of lines read
+   */
+  private lines: number = 0;
   /**
    * A character can be cut between two chunks
    */
@@ -168,14 +212,14 @@ class LDJSONMemoryStreamReader extends Writable {
     // First chunk is the end of the last line
     res[0] = this.current + res[0];
     for (let i = 0; i < res.length - 1; i++) {
-      const info = res[i];
-      const split = info.indexOf("\t");
-      // The values are JSON objects: anything else was not written by a store, or not with this key
-      if (split < 1 || info[split + 1] !== "{") {
-        callback(new Error("unknown format"));
+      this.lines++;
+      const entry = readLine(res[i]);
+      // It was not written by a store, or not with this key
+      if (!entry) {
+        callback(new Error(`line ${this.lines} cannot be read`));
         return;
       }
-      this.data.set(info.substring(0, split), info.substring(split + 1));
+      this.data.set(...entry);
     }
     this.current = res[res.length - 1];
 
@@ -201,7 +245,7 @@ class LDJSONMemoryStreamReader extends Writable {
         this.data.set(i, typeof data[i] === "string" ? data[i] : JSON.stringify(data[i]));
       }
     } else if (this.current !== "") {
-      callback(new Error("unknown format, or incomplete file"));
+      callback(new Error(`line ${this.lines + 1} is incomplete`));
       return;
     }
     callback();
@@ -277,7 +321,7 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
       clearTimeout(this.persistenceTimeout);
       this.persistenceTimeout = null;
     }
-    if (!this.persistenceLoaded && existsSync(this.parameters.persistence.path)) {
+    if (!this.persistenceLoaded && this.hasPersistenceFile()) {
       throw new WebdaError.CodeError(
         "PERSISTENCE_NOT_LOADED",
         `${this.parameters.persistence.path} was not loaded by ${this.getName()}: it is not replaced`
@@ -330,13 +374,56 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
   }
 
   /**
+   * Check if the persistence file exists
+   * @returns false when there is no file, a file that cannot be reached is an error
+   */
+  protected hasPersistenceFile(): boolean {
+    try {
+      statSync(this.parameters.persistence.path);
+      return true;
+    } catch (err) {
+      if (err.code === "ENOENT") {
+        return false;
+      }
+      throw err;
+    }
+  }
+
+  /**
    * Load a persisted memory data
+   *
+   * With a key, a file in clear without any record is accepted: former versions left one when they packaged the
+   * application.
    */
   async load() {
+    try {
+      await this.readPersistence(this.storage, this.key);
+    } catch (err) {
+      const clear = new Map<string, string>();
+      if (
+        !this.key ||
+        !(await this.readPersistence(clear).then(
+          () => clear.size === 0,
+          () => false
+        ))
+      ) {
+        throw err;
+      }
+      this.storage.clear();
+    }
+    this.log("DEBUG", "Load memory data");
+  }
+
+  /**
+   * Read the persistence file
+   * @param data - the map to fill
+   * @param key - the AES key, undefined for a file in clear
+   */
+  protected async readPersistence(data: Map<string, string>, key?: Buffer): Promise<void> {
     const { path, cipher } = this.parameters.persistence;
     const steps: NodeJS.ReadWriteStream[] = [];
     let start = 0;
-    if (this.key) {
+    if (key) {
       const iv = new Uint8Array(16);
       const file = await open(path, "r");
       let bytesRead: number;
@@ -353,16 +440,15 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
         throw new Error("incomplete file");
       }
       start = iv.length;
-      steps.push(crypto.createDecipheriv(cipher, new Uint8Array(this.key), iv));
+      steps.push(crypto.createDecipheriv(cipher, new Uint8Array(key), iv));
     }
     // Uncompress if needed
     await pipeline(
       createReadStream(path, { start }),
       ...steps,
       new GunzipConditional(),
-      new LDJSONMemoryStreamReader(this.storage)
+      new LDJSONMemoryStreamReader(data)
     );
-    this.log("DEBUG", "Load memory data");
   }
 
   /**
@@ -395,19 +481,24 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
   async init(): Promise<this> {
     if (this.parameters.persistence) {
       const { path, keyEnv } = this.parameters.persistence;
+      let exists = true;
       try {
+        exists = this.hasPersistenceFile();
         this.key = this.getPersistenceKey();
-        if (existsSync(path)) {
+        if (exists) {
           await this.load();
         }
       } catch (err) {
-        if (!existsSync(path)) {
+        if (!exists) {
           throw err;
         }
+        const advice = err.syscall
+          ? "Check the rights of the file and of its folder"
+          : `Set ${
+              keyEnv ? `the ${keyEnv} environment variable` : "persistence.key"
+            } to the key that wrote it, or move the file to start with an empty store`;
         throw new WebdaError.FatalInitError(
-          `${this.getName()} cannot read its persistence file ${path} (${err.message}). Set ${
-            keyEnv ? `the ${keyEnv} environment variable` : "persistence.key"
-          } to the key that wrote it, or move the file to start with an empty store`,
+          `${this.getName()} cannot read its persistence file ${path} (${err.message}). ${advice}`,
           { cause: err }
         );
       }

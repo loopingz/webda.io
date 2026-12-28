@@ -417,7 +417,10 @@ A `MemoryStore` that could not read its persistence file started empty, then rep
 start**, and the file is left as it is. The error gives its path: set `persistence.key`, or the variable of
 `persistence.keyEnv`, to the key that wrote the file, or move the file to start with an empty store. It also happens when
 you add a key to a file that is not encrypted, or start with the `.registry` file of another machine: its default key is the id of
-the machine.
+the machine. A file that is not encrypted and holds no record, as `webda package` left, is accepted with a key.
+
+A key of an object can now hold any character: tabs and line breaks are escaped in the file. A file written before is read as it is;
+if a key with a line break was stored in it, the start fails and the error gives the number of the line.
 
 `persistence.key` accepts a `SecretString`, and `webda config encrypt --check` reports a key that is not encrypted.
 

@@ -100,8 +100,7 @@ class GrpcTracingTest extends WebdaApplicationTest {
    * @returns the gRPC status
    */
   async unary(url: string, query: string, server?: any, extra: Record<string, string> = {}): Promise<number> {
-    const service: any = Object.create(GrpcService.prototype);
-    service.parameters = new GrpcServiceParameters().load({});
+    const service: any = new GrpcService("Grpc", new GrpcServiceParameters().load({}));
     service.rpcToOperation = new Map([[PATH, "TracedNotes.Query"]]);
     service.rpcMethods = new Map([
       [

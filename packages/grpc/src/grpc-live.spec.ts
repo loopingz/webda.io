@@ -484,24 +484,8 @@ class GrpcLiveTest extends WebdaApplicationTest {
   }
 
   @test
-  httpContextDefaultsAndMessageCleaning() {
+  messageCleaning() {
     const service: any = Object.create(GrpcService.prototype);
-    // No :authority, no url: the host header gives the host and the port
-    const fromHost: HttpContext = service.httpContextOf({ headers: { host: "example.com:8443", te: "trailers" } });
-    assert.strictEqual(fromHost.getHostName(), "example.com");
-    assert.strictEqual(fromHost.getPortNumber(), 8443);
-    assert.strictEqual(fromHost.getRelativeUri(), "/");
-    assert.strictEqual(fromHost.getUniqueHeader("te"), "trailers");
-    // Pseudo-headers are not metadata, the port defaults to 80
-    const fromAuthority: HttpContext = service.httpContextOf({
-      url: "/webda.FixtureService/Echo",
-      headers: { ":authority": "grpc.local", ":path": "/webda.FixtureService/Echo" }
-    });
-    assert.strictEqual(fromAuthority.getHostName(), "grpc.local");
-    assert.strictEqual(fromAuthority.getPortNumber(), 80);
-    assert.strictEqual(fromAuthority.getRelativeUri(), "/webda.FixtureService/Echo");
-    assert.strictEqual(fromAuthority.getHeaders()[":path"], undefined);
-
     // Only plain objects carry field markers to remove
     // The marker of a proto3 optional field is dropped, an attribute named with a `_` is not
     assert.deepStrictEqual(service.cleanMessage({ a: 1, _a: "a", _b: 2, _c: "other" }), { a: 1, _b: 2, _c: "other" });

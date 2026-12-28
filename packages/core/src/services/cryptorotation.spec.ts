@@ -508,6 +508,69 @@ class CryptoRotationTest extends ClockedTest {
   }
 
   @test
+  async aDamagedCurrentKeyIsRepairedByARotation() {
+    process.env[KEYS_SECRET_ENV] = randomBytes(32).toString("base64");
+    process.env[KEYS_MIGRATION_ENV] = "true";
+    try {
+      const crypto = await this.newInstance();
+      delete process.env[KEYS_MIGRATION_ENV];
+      const first = crypto.current;
+      this.clock += 1000;
+      await crypto.rotate();
+      const damaged = crypto.current;
+      assert.strictEqual(await crypto.reencryptCommand(), 0);
+      const { wrapped } = (await useRegistry().get<any>("keys"))[`key_${first}`];
+      await useRegistry().patch("keys", { [`key_${damaged}`]: { wrapped } } as any);
+      await crypto.load();
+      const started = await this.newInstance();
+      for (const instance of [crypto, started]) {
+        assert.strictEqual(instance.current, first);
+        assert.ok(await instance.encrypt(SECRET, "cookie", { shortLived: true }));
+        await assert.rejects(
+          () => instance.encrypt(SECRET),
+          (err: any) => err.getResponseCode() === 503 && /damaged.*webda crypto rotate/.test(err.message)
+        );
+      }
+      await started.rotate();
+      assert.ok(parseInt(started.current, 36) > parseInt(damaged, 36));
+      const value = await started.encrypt(SECRET);
+      this.clock += 61 * 1000;
+      assert.deepStrictEqual(await crypto.decrypt(value), SECRET);
+      assert.ok((await crypto.encrypt(SECRET)).startsWith(`v2.${started.current}.`));
+    } finally {
+      for (const name of [KEYS_SECRET_ENV, KEYS_MIGRATION_ENV]) delete process.env[name];
+    }
+  }
+
+  @test
+  async aNewerAnnouncementIsKept() {
+    const crypto: any = useCrypto();
+    const created = parseInt(crypto.current, 36);
+    const newer = { created: created + 10, at: created };
+    await useRegistry().setAttribute("keys", "replacing", newer);
+    assert.strictEqual(await crypto.announceReplacement(created), created);
+    assert.deepStrictEqual((await useRegistry().get<any>("keys")).replacing, newer);
+    await assert.rejects(() => crypto.encrypt(SECRET), /was replaced by a newer key/);
+    await crypto.announceReplacement(created + 20);
+    assert.strictEqual((await useRegistry().get<any>("keys")).replacing.created, created + 20);
+  }
+
+  @test
+  async aRotationNeverOverwritesAStoredKey() {
+    const crypto: any = useCrypto();
+    const { current } = crypto;
+    const age = parseInt(current, 36) + 10;
+    const id = age.toString(36);
+    const key = newKeySet(age);
+    await useRegistry().patch("keys", { [`key_${id}`]: key } as any);
+    this.stub(crypto, "getNextId").callsFake(() => ({ age, id }));
+    assert.strictEqual(await crypto.createKey(), false);
+    const stored = await useRegistry().get<any>("keys");
+    assert.strictEqual(stored.current, current);
+    assert.strictEqual(stored[`key_${id}`].symetric, key.symetric);
+  }
+
+  @test
   async clockSkew() {
     const a = useCrypto();
     // Ten minutes behind, and two hours behind

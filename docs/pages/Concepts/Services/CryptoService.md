@@ -193,8 +193,9 @@ has may have been removed meanwhile, and nobody could read the value. The error 
 commands below wait twice that delay before they remove a key.
 
 This only concerns the data you keep. Sessions, tokens, HMACs, continuation tokens and the cookies of a login in progress
-go on during the whole outage. For a value of your own that lives for minutes and is not stored, say so:
-`encrypt(data, context, { shortLived: true })`.
+go on during the whole outage. A login goes on too, without storing the
+[tokens of the provider](../../Security/Authentication.md): the next login stores them. For a value of
+your own that lives for minutes and is not stored, say so: `encrypt(data, context, { shortLived: true })`.
 
 A new key encrypts and signs `HS*` tokens at once. The `RS*`/`PS*`/`ES*` tokens are verified by others, with the JWKS:
 the new key is published at once, and the previous one keeps signing until each instance had the time to read the new
@@ -238,7 +239,9 @@ A read can therefore write to the store:
 
 Before it starts, the command tells the instances through the Registry that the older keys are being replaced, once for
 each new key, and waits four times `keysRefresh` (4 minutes by default). An instance that does not accept the new key, as
-it was not given its secret, then stops encrypting stored data instead of using a key that can be removed.
+it was not given its secret, then stops encrypting stored data instead of using a key that can be removed. The same
+happens on every instance when the stored current key is damaged after the command ran: `webda crypto rotate` creates
+a new current key, and encryption works again at once.
 
 The command reads the stores until a pass finds nothing left to change, `keysRefresh` seconds apart for the requests
 that read a record before it was changed. It then records with the keys that their data is encrypted again, which

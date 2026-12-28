@@ -2100,7 +2100,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   protected getUnknownKeyError(id: string): Error {
     return new Error(
       this.ignored.has(id)
-        ? `Key ${id} is stored but ignored, as it is not trusted: the CryptoService logs why, and how to accept it`
+        ? `Key ${id} is stored but ignored, as it is not trusted or could not be read: the CryptoService logs why, and what to do`
         : "Unknown key"
     );
   }
@@ -2265,7 +2265,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     }
     if (this.getKeyCreation(id) < Math.max(this.replacing ?? 0, this.reencrypted ?? 0)) {
       throw new ServiceUnavailable(
-        `Cannot encrypt: key ${id} was replaced by a newer key that this instance does not accept, and can be removed`
+        `Cannot encrypt: key ${id} was replaced by a newer key that this instance does not accept, and can be removed. The CryptoService logs why it ignores the newer key: give this instance the secret of the other ones or, if the stored key is damaged, run 'webda crypto rotate'`
       );
     }
     return id;
@@ -3403,8 +3403,9 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   protected async announceReplacement(created: number): Promise<number> {
     const now = this.now() / 1000;
     const { replacing } = await useRegistry().get<KeysRegistry>("keys");
-    this.replacing = created;
-    if (replacing?.created === created) {
+    this.replacing = Math.max(created, replacing?.created ?? 0);
+    // Never lowered: the instances would encrypt again with a key that is about to be removed
+    if (replacing?.created >= created) {
       return Math.min(replacing.at, now);
     }
     await useRegistry().setAttribute("keys", "replacing", { created, at: now });

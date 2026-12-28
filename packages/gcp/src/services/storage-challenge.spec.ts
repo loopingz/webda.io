@@ -19,6 +19,14 @@ class StorageChallengeTest extends WebdaApplicationTest {
    */
   objects: Map<string, any> = new Map();
   /**
+   * What the bucket reports on an object (`size`, `md5Hash`): key -> fields
+   */
+  stats: Map<string, any> = new Map();
+  /**
+   * Content saved: key -> content
+   */
+  contents: Map<string, string> = new Map();
+  /**
    * Markers saved
    */
   saved: string[] = [];
@@ -26,6 +34,8 @@ class StorageChallengeTest extends WebdaApplicationTest {
   async beforeEach() {
     await super.beforeEach();
     this.objects = new Map();
+    this.stats = new Map();
+    this.contents = new Map();
     this.saved = [];
     registerRepository(User as any, new MemoryRepository(User as any, ["uuid"]) as any);
     this.binary = this.registerService(
@@ -47,17 +57,28 @@ class StorageChallengeTest extends WebdaApplicationTest {
               if (!this.objects.has(key)) {
                 throw new Error("No such object");
               }
-              return [{ metadata: this.objects.get(key) }];
+              return [{ ...this.stats.get(key), metadata: this.objects.get(key) }];
             },
-            save: async (_content: string, options: any) => {
+            save: async (content: string, options: any) => {
               this.saved.push(key);
+              this.contents.set(key, content);
               this.objects.set(key, options?.metadata?.metadata ?? {});
+            },
+            download: async () => {
+              if (!this.contents.has(key)) {
+                throw new Error("No such object");
+              }
+              return [Buffer.from(this.contents.get(key)!)];
             },
             delete: async () => {
               this.objects.delete(key);
+              this.contents.delete(key);
             },
             getSignedUrl: async () => ["https://signed.example/put"]
-          })
+          }),
+          getFiles: async ({ prefix }: { prefix: string }) => [
+            [...this.objects.keys()].filter(name => name.startsWith(prefix)).map(name => ({ name }))
+          ]
         }
     );
   }
@@ -211,30 +232,9 @@ class StorageChallengeTest extends WebdaApplicationTest {
       const user = await User.create({ uuid } as any);
       this.objects.delete(data);
       await this.binary.putRedirectUrl(user, "images", announced);
-      vi.spyOn(this.binary, "getStorageBucket").mockImplementation(
-        () =>
-          <any>{
-            file: (key: string) => ({
-              getMetadata: async () => {
-                if (!this.objects.has(key)) throw new Error("No such object");
-                return [key === data ? stored : { metadata: this.objects.get(key) }];
-              },
-              save: async () => {
-                this.saved.push(key);
-              },
-              delete: async () => {
-                this.objects.delete(key);
-              }
-            })
-          }
-      );
-      this.objects.set(data, {});
-      try {
-        await this.binary.completeUpload(user, "images", file.hash);
-      } finally {
-        vi.restoreAllMocks();
-        this.mockBucket();
-      }
+      this.objects.set(data, stored.metadata ?? {});
+      this.stats.set(data, stored);
+      await this.binary.completeUpload(user, "images", file.hash);
       return ((await User.ref(uuid).get()) as any).images;
     };
     const refused = (err: any) => err.getResponseCode() === 400;
@@ -248,8 +248,14 @@ class StorageChallengeTest extends WebdaApplicationTest {
       [attached.hash, attached.size, attached.mimetype, attached.metadata],
       [file.hash, 7, "text/plain", {}]
     );
+    await User.ref("gcs-ok").delete();
+    this.objects.clear();
+    // An object with another content than the announced one is removed: nobody can use it
     await assert.rejects(() => complete("gcs-md5", { md5Hash: "AAAA", metadata: { proof: file.challenge } }), refused);
+    assert.ok(!this.objects.has(data));
+    // The right content announced by someone else stays for its uploader
     await assert.rejects(() => complete("gcs-noproof", { md5Hash }), refused);
+    assert.ok(this.objects.has(data));
     this.binary.getParameters().maxUploadSize = 5;
     try {
       await assert.rejects(() => complete("gcs-big", { size: "7", metadata: { proof: file.challenge } }), refused);
@@ -262,14 +268,58 @@ class StorageChallengeTest extends WebdaApplicationTest {
     }
     // An announcement without a readable description is no pending upload
     const user = await User.create({ uuid: "gcs-broken" } as any);
-    this.objects.set(`unit/_pending/${file.hash}/@Webda~2FUser_images_gcs-broken`, { pending: "{" });
+    this.contents.set(`unit/_pending/${file.hash}/@Webda~2FUser_images_gcs-broken`, "{");
     await assert.rejects(
       () => this.binary.completeUpload(user, "images", file.hash),
       (err: any) => err.getResponseCode() === 404
     );
-    this.objects.set(`unit/_pending/${file.hash}/@Webda~2FUser_images_gcs-broken`, { pending: "{}" });
+    this.contents.set(`unit/_pending/${file.hash}/@Webda~2FUser_images_gcs-broken`, "{}");
     this.objects.set(data, { proof: undefined });
     await assert.rejects(() => this.binary.completeUpload(user, "images", file.hash), refused);
+  }
+
+  /**
+   * An object over `maxUploadSize` is never attached, whatever the size announced and the order of the calls
+   */
+  @test
+  async oversizedObjectIsNeverAttached() {
+    const { file, info } = await this.file("larger than the limit");
+    const data = this.binary._getKey(file.hash, "data");
+    const user = await User.create({ uuid: "gcs-over" } as any);
+    const images = async () => ((await User.ref("gcs-over").get()) as any).images;
+    const refused = (err: any) => err.getResponseCode() === 400;
+    const announce = () => this.binary.putRedirectUrl(user, "images", { ...info, size: 1 } as any);
+    const upload = () => {
+      this.objects.set(data, { proof: file.challenge });
+      this.stats.set(data, { size: "21" });
+    };
+    this.binary.getParameters().maxUploadSize = 5;
+    try {
+      await announce();
+      upload();
+      await assert.rejects(() => this.binary.completeUpload(user, "images", file.hash), refused);
+      assert.ok(!this.objects.has(data), "the refused object is removed");
+      // Announced again: a new upload is asked for, nothing is attached
+      assert.strictEqual((await announce())?.method, "PUT");
+      // Uploaded again with the signed address, then announced instead of completed
+      upload();
+      await assert.rejects(announce, refused);
+      assert.ok(!this.objects.has(data));
+      assert.strictEqual((await images())?.hash, undefined);
+      // The same content used by another object is refused too, but stays
+      upload();
+      const usage = this.binary._getKey(file.hash, "@Webda~2FUser_images_other");
+      this.objects.set(usage, {});
+      await assert.rejects(announce, refused);
+      await assert.rejects(() => this.binary.completeUpload(user, "images", file.hash), refused);
+      assert.ok(this.objects.has(data) && this.objects.has(usage));
+    } finally {
+      this.binary.getParameters().maxUploadSize = undefined;
+    }
+    // Without a limit it is attached with the size of the stored object, not the announced one
+    await announce();
+    const attached = await images();
+    assert.deepStrictEqual([attached.hash, attached.size, attached.challenge], [file.hash, 21, undefined]);
   }
 
   /**

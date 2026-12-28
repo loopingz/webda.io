@@ -26,7 +26,7 @@ The `complete` route is a regular Behavior action: it goes through the model per
 
 FileBinary uploads through the server, so it attaches right after its own upload; its `complete` resolves once the binary is linked and answers `412` otherwise.
 
-The GCS Storage signs the upload with the announced `Content-MD5` and proof, so the bucket only accepts the announced bytes. Its `complete` reads the metadata of the stored object and attaches it when it carries the announced proof, the announced hash and a size within `maxUploadSize`; it answers `400` otherwise, and forgets the announcement. The announcements are kept under `<prefix>/_pending/`: an object lifecycle rule on that prefix removes the ones that are never completed.
+The GCS Storage signs the upload with the announced `Content-MD5` and proof, so the bucket only accepts the announced bytes. Its `complete` reads the metadata of the stored object and attaches it when it carries the announced proof, the announced hash and a size within `maxUploadSize`; it answers `400` otherwise, forgets the announcement, and removes a content that is too large or has another hash when nothing uses it. The size is checked again when an existing content is attached. The announcements are kept under `<prefix>/_pending/`: an object lifecycle rule on that prefix removes the ones that are never completed.
 
 A pending S3 upload that is never completed is swept after `pendingTimeout` seconds: the marker, and the uploaded data when nothing else uses it.
 

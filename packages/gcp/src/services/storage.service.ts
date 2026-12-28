@@ -13,6 +13,7 @@ import {
   ContentNotFoundError,
   ContentPutOptions,
   CoreModel,
+  CoreModelWithBinary,
   lookupMimeType,
   normalizeHash,
   OperationContext,
@@ -673,20 +674,30 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
     };
     // Check whether the data already exists, and the proof its uploader stored with it (`proof` metadata; the
     // legacy `challenge` metadata, whose value every reader of the owner could see, is no proof)
-    let exists = false;
+    let data: any;
     let challenge: string | undefined;
     try {
-      const res = await this.getStorageBucket().file(params.key).getMetadata();
-      exists = true;
-      const stored = res[0].metadata?.proof;
+      [data] = await this.getStorageBucket().file(params.key).getMetadata();
+      const stored = data.metadata?.proof;
       challenge = stored === undefined || stored === null ? undefined : `${stored}`;
     } catch {
       // The data does not exist yet
     }
     const model = useModelId(object.constructor)!;
     // Attaching existing data needs the proof of possession: the matching challenge
-    if (exists && challenge !== undefined && challenge === body.challenge) {
-      await this.uploadSuccess(<any>object, property, body);
+    if (challenge !== undefined && challenge === body.challenge) {
+      if (!this.isStoredSizeAllowed(data)) {
+        await this.deleteRefusedData(body.hash);
+        throw new WebdaError.BadRequest("File too big");
+      }
+      await this.uploadSuccess(<any>object, property, {
+        hash: body.hash,
+        // The size of the stored object, not the announced one
+        size: Number(data.size ?? body.size),
+        name: body.name,
+        mimetype: body.mimetype || "application/octet-stream",
+        metadata: body.metadata ?? {}
+      });
       await this.putMarker(body.hash, this.usageMarker(model, property, uuid), model);
       return;
     }
@@ -694,13 +705,9 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
     const { name, mimetype, size, metadata } = body;
     await this.getStorageBucket()
       .file(this.getPendingKey(model, property, uuid, body.hash))
-      .save("", {
-        metadata: {
-          metadata: {
-            webdaModel: model,
-            pending: JSON.stringify({ challenge: body.challenge, name, mimetype, size, metadata })
-          }
-        }
+      .save(JSON.stringify({ challenge: body.challenge, name, mimetype, size, metadata }), {
+        contentType: "application/json",
+        metadata: { metadata: { webdaModel: model } }
       });
     const url = await this.getSignedUrl(params);
     return {
@@ -731,27 +738,49 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
   }
 
   /**
+   * Whether the size the bucket reports for an object respects `maxUploadSize`
+   * @param data - the metadata of the stored object
+   * @param data.size - its size
+   * @returns false when it is larger, or unknown while a limit is set
+   */
+  protected isStoredSizeAllowed(data: { size?: string | number }): boolean {
+    const max = this.parameters.maxUploadSize;
+    return max === undefined || Number(data.size) <= max;
+  }
+
+  /**
+   * Remove a content that no object may attach, unless one already uses it
+   * @param hash - the hash of the content
+   */
+  protected async deleteRefusedData(hash: string): Promise<void> {
+    if ((await this.getUsageCount(hash)) === 0) {
+      await this.getStorageBucket().file(this._getKey(hash)).delete({ ignoreNotFound: true });
+    }
+  }
+
+  /**
    * Attach a direct upload once the client declares it finished
    *
    * The upload must have been announced for this object attribute (404 otherwise) and its content must be in the
    * bucket (412 otherwise, the client can retry). The content is attached only when it carries the proof announced
-   * with it, has the announced hash and respects `maxUploadSize`: otherwise 400, and the announcement is forgotten.
+   * with it, has the announced hash and respects `maxUploadSize`: otherwise 400, and the announcement is forgotten. A
+   * content that is too large or has another hash is also removed from the bucket when no object uses it.
    *
    * @override
    * @param object - the model owning the binary
    * @param property - the binary attribute
    * @param hash - the hash announced in the challenge
    */
-  async completeUpload(object: CoreModel, property: string, hash: string): Promise<void> {
+  async completeUpload(object: CoreModelWithBinary, property: string, hash: string): Promise<void> {
     hash = normalizeHash(hash);
-    if (this.isLinked(<any>object, property, hash)) {
+    if (this.isLinked(object, property, hash)) {
       return;
     }
     const model = useModelId(object.constructor)!;
     const marker = this.getStorageBucket().file(this.getPendingKey(model, property, object.getUUID(), hash));
     let pending: any;
     try {
-      pending = JSON.parse(`${(await marker.getMetadata())[0].metadata?.pending}`);
+      pending = JSON.parse(`${(await marker.download())[0]}`);
     } catch {
       throw new WebdaError.NotFound("No pending upload");
     }
@@ -761,21 +790,26 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
     } catch {
       throw new WebdaError.PreconditionFailed("Upload not found");
     }
-    const size = Number(data.size ?? pending.size);
-    const max = this.parameters.maxUploadSize;
-    if (
-      typeof pending.challenge !== "string" ||
-      data.metadata?.proof !== pending.challenge ||
-      (data.md5Hash !== undefined && data.md5Hash !== Buffer.from(hash, "hex").toString("base64")) ||
-      (max !== undefined && !(size <= max))
-    ) {
+    const refuse = async (message: string) => {
       await marker.delete();
-      throw new WebdaError.BadRequest("Uploaded content does not match the challenge");
+      throw new WebdaError.BadRequest(message);
+    };
+    if (typeof pending.challenge !== "string" || data.metadata?.proof !== pending.challenge) {
+      // The stored content may be the upload of someone else: it is left as it is
+      await refuse("Uploaded content does not match the challenge");
+    }
+    if (data.md5Hash !== undefined && data.md5Hash !== Buffer.from(hash, "hex").toString("base64")) {
+      await this.deleteRefusedData(hash);
+      await refuse("Uploaded content does not match the hash");
+    }
+    if (!this.isStoredSizeAllowed(data)) {
+      await this.deleteRefusedData(hash);
+      await refuse("File too big");
     }
     await this.putMarker(hash, this.usageMarker(model, property, object.getUUID()), model);
-    await this.uploadSuccess(<any>object, property, {
+    await this.uploadSuccess(object, property, {
       hash,
-      size,
+      size: Number(data.size ?? pending.size),
       name: pending.name,
       mimetype: pending.mimetype || "application/octet-stream",
       metadata: pending.metadata ?? {}

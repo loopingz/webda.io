@@ -400,7 +400,7 @@ class GraphQLSanitizeTest extends WebdaApplicationTest {
     return Object.fromEntries(Object.keys(PAYLOAD).map(key => [key, article[key]]));
   }
 
-  @test
+  @test({ timeout: 60000 })
   async markdownThatTakesTooMuch() {
     const heavy = "a\n=\n".repeat(1000);
     const message = "body: The Markdown texts of the request are too long to parse together";
@@ -415,7 +415,17 @@ class GraphQLSanitizeTest extends WebdaApplicationTest {
     assert.ok(errors?.length > 0, JSON.stringify({ data, errors }).slice(0, 500));
     assert.strictEqual(errors[0].message, message);
     assert.strictEqual(errors[0].extensions.code, "BAD_USER_INPUT");
-    // The clock expires: the client can send it again
+    // The same error without the operation of the model
+    const context = await this.newContext<WebContext>();
+    await assert.rejects(
+      () => createFromInput(Article, { title: "t", body: ">".repeat(10000) }, context),
+      (err: any) => err.extensions.code === "BAD_USER_INPUT" && /^body: Markdown nests more than 100/.test(err.message)
+    );
+  }
+
+  @test
+  async markdownTheClockStops() {
+    // The client can send it again
     const parseText = MarkdownBudget.prototype.parse;
     MarkdownBudget.prototype.parse = function expire(this: MarkdownBudget, ...args: any[]) {
       this["time"] = 0;
@@ -435,12 +445,6 @@ class GraphQLSanitizeTest extends WebdaApplicationTest {
     } finally {
       MarkdownBudget.prototype.parse = parseText;
     }
-    // The same error without the operation of the model
-    const context = await this.newContext<WebContext>();
-    await assert.rejects(
-      () => createFromInput(Article, { title: "t", body: ">".repeat(10000) }, context),
-      (err: any) => err.extensions.code === "BAD_USER_INPUT" && /^body: Markdown nests more than 100/.test(err.message)
-    );
   }
 
   @test

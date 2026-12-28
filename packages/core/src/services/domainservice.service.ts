@@ -939,14 +939,14 @@ export class DomainService<
       if (skipped) {
         this.log(
           "WARN",
-          `${Metadata.Identifier}: super.canAct in the static canAct of ${skipped.static.name} is the one of ${skipped.super.name}, the instance canAct of ${skipped.instance.name} is not asked. Call object.canAct(context, action) to ask it`
+          `${Metadata.Identifier}: super.canAct in the static canAct of ${skipped.static.name} is the one of ${skipped.super.name}, the instance canAct of ${skipped.instance.name} may not be asked. Call object.canAct(context, action) to ask it`
         );
       }
       const property = hasStaticPermissionCheck(model) && getPropertyRule(model);
       if (property) {
         this.log(
           "WARN",
-          `${Metadata.Identifier}: the instance canAct of ${property.name} seems to be a property, an action needs both this one and the static canAct to allow it. Write it as a method`
+          `${Metadata.Identifier}: the instance canAct of ${property.name} seems to be a property, an action needs both this one and the static canAct to allow it. As a method, it is not asked when a static canAct is below it or in the same class: move its rule there first`
         );
       }
       const shortId = Metadata.Identifier.split("/").pop();

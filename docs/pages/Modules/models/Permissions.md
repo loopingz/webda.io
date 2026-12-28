@@ -128,7 +128,8 @@ When both forms are not in the same class, the lower one matters:
   what its parent opens this way, it never opens what its parent closes. This holds for every action on an object, for
   the rows of a query and for the subscriptions. A static action has no object: the static form decides alone.
 
-Write the instance form as a method. As a property (`canAct = async () => ...`) it only exists on the objects, so nothing
+Write the instance form as a method, unless a static form is below it or in the same class: that one decides alone, so
+put the rule there. As a property (`canAct = async () => ...`) it only exists on the objects, so nothing
 tells which class wrote it: it must allow the action next to any static form, even one below it. The start logs a warning
 when the source of the class shows one.
 

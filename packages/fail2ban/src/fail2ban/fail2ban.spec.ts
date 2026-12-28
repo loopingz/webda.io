@@ -276,6 +276,8 @@ class Fail2BanTest extends WebdaApplicationTest {
   @test
   async cliCommandsAndBanListing() {
     const f2b = new Fail2BanService("Fail2Ban", { rules: [] });
+    // A storage other processes see
+    f2b.setStorage(Object.assign(new CacheFail2BanStorage(), { isProcessLocal: undefined }));
     f2b.resolve();
 
     assert.strictEqual(await f2b.statusCommand(), 0);

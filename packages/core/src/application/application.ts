@@ -396,7 +396,9 @@ export class Application {
         this.log("ERROR", "Your configuration file should use version 4, see https://docs.webda.io/");
       }
     } catch (err) {
-      throw new WebdaError.CodeError("INVALID_WEBDA_CONFIG", `Cannot parse JSON of: ${file}`);
+      // The message of a JSON error quotes the file, which can hold secrets
+      const reason = err.message.startsWith("Invalid YAML") ? ` (${err.message})` : "";
+      throw new WebdaError.CodeError("INVALID_WEBDA_CONFIG", `Cannot parse JSON of: ${file}${reason}`);
     }
   }
 

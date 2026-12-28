@@ -413,6 +413,17 @@ application stops the packaging, and a file that only its owner can read is not 
 
 If a package made before contains such a file, replace the keys: whoever could read the package has them.
 
+## YAML configuration files
+
+The aliases (`*name`) and the merge keys (`<<`) of a YAML file were ignored without a message: a service with
+`operations: *ops` ran with the default value, every operation. They are now resolved, so **a parameter that had no effect
+applies after the upgrade**. Look for `*` and `<<` in your YAML files.
+
+A file that cannot be read entirely now stops the application, where it was read in part: a syntax error, a key written
+twice, an alias without anchor, or a text with braces that is not quoted (`name: {{ value }}`).
+
+`toJSON()` on a list or map of a YAML file loaded with `FileUtils.load` returns its value, without the name of its key.
+
 ## Exclusions of the operations lists
 
 The `!` exclusions of the `operations` of a transport or of the `AuditService` were ignored once the application was

@@ -250,6 +250,8 @@ class McpOAuthEndToEndTest extends OAuthTest {
     assert.ok(redirect.startsWith(`${options.redirectUri}?`), redirect);
     const callback = new URL(redirect);
     assert.strictEqual(callback.searchParams.get("state"), "st");
+    // RFC 9207: the issuer the client discovered
+    assert.strictEqual(callback.searchParams.get("iss"), as.issuer);
     const token = await this.postForm(as.token_endpoint, {
       grant_type: "authorization_code",
       code: callback.searchParams.get("code")!,

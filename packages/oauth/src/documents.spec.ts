@@ -7,7 +7,8 @@ import {
   OAuthTest,
   query,
   registerTestOperations,
-  unregisterTestOperations
+  unregisterTestOperations,
+  WEB_CALLBACK
 } from "./test/oauthtest.js";
 import { ClientRegistry } from "./clients.js";
 
@@ -101,6 +102,77 @@ class DocumentClientsTest extends OAuthTest {
     });
     assert.strictEqual(res.status, 200, JSON.stringify(res.body));
     return res.body;
+  }
+
+  @test
+  async anErrorOfAnUnlistedClientDoesNotRedirect() {
+    const errors: Record<string, string | undefined>[] = [
+      { response_type: "x" },
+      { scope: "" },
+      { code_challenge: undefined },
+      { resource: "https://unknown.example.com" },
+      { prompt: "none" }
+    ];
+    const anonymous = await this.browser();
+    const logged = await this.browser();
+    await this.login(logged, "u3");
+    for (const extra of errors) {
+      for (const browser of [anonymous, logged]) {
+        const res = await this.start(browser, "/app", extra);
+        assert.strictEqual(res.status, 400, JSON.stringify(extra));
+        assert.strictEqual(res.headers.Location, undefined);
+        assert.match(res.text, /The application sent a request that cannot be answered \([a-z_]+\)/);
+        // On the machine of the user: nowhere to lead them to
+        this.answer = url => new Response(JSON.stringify({ client_id: url, redirect_uris: ["http://127.0.0.1/cb"] }));
+        const local = await this.start(browser, "/local", { redirect_uri: "http://127.0.0.1:4321/cb", ...extra });
+        assert.ok(local.headers.Location?.startsWith("http://127.0.0.1:4321/cb?error="), JSON.stringify(extra));
+        this.answer = url => new Response(JSON.stringify({ client_id: url, redirect_uris: [CALLBACK] }));
+      }
+      // A client of the configuration is told
+      const listed = await this.authorize(anonymous, { redirect_uri: WEB_CALLBACK, scope: "Task.*", ...extra });
+      assert.ok(listed.headers.Location.startsWith(`${WEB_CALLBACK}?error=`), JSON.stringify(extra));
+    }
+  }
+
+  @test
+  async promptNoneAnswersAClientTheUserAccepted() {
+    const tokens = await this.tokens("/app");
+    const b = await this.browser();
+    const silent = () => this.start(b, "/app", { prompt: "none" });
+    // Nobody is logged in: nothing tells that the client was accepted
+    assert.strictEqual((await silent()).status, 400);
+    await this.login(b, "u1");
+    assert.strictEqual(query((await silent()).headers.Location).error, "consent_required");
+    // The other errors are shown
+    assert.strictEqual((await this.start(b, "/app", { response_type: "x" })).status, 400);
+    // Not for another user, nor once revoked
+    const other = await this.browser();
+    await this.login(other, "u3");
+    assert.strictEqual((await this.start(other, "/app", { prompt: "none" })).status, 400);
+    await this.form("/oauth/revoke", { token: tokens.refresh_token, client_id: `${HOST}/app` });
+    assert.strictEqual((await silent()).status, 400);
+  }
+
+  @test
+  async everyAuthorizationResponseNamesTheIssuer() {
+    const { issuer } = (await this.get(await this.browser(), "/.well-known/oauth-authorization-server")).body;
+    const b = await this.browser();
+    const authorize = (extra: any) => this.authorize(b, { redirect_uri: WEB_CALLBACK, scope: "Task.Get", ...extra });
+    const failed = await authorize({ response_type: "x" });
+    assert.strictEqual(query(failed.headers.Location).iss, issuer);
+    await this.login(b, "u4");
+    for (const allow of [false, true]) {
+      await authorize({});
+      const { csrf } = await this.op(b, "OAuth.Consent.Get");
+      const operations = ["Task.Get"];
+      const { redirect } = await this.op(b, "OAuth.Consent.Decide", { allow, operations, csrf, remember: true });
+      assert.ok(query(redirect)[allow ? "code" : "error"]);
+      assert.strictEqual(query(redirect).iss, issuer);
+    }
+    // Without the consent page
+    const remembered = await authorize({});
+    assert.ok(query(remembered.headers.Location).code, remembered.headers.Location);
+    assert.strictEqual(query(remembered.headers.Location).iss, issuer);
   }
 
   @test

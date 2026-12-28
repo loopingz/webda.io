@@ -41,7 +41,14 @@ import {
 import { countAttempts, recordAttempt } from "./attempts.js";
 import { OAuthError } from "./errors.js";
 import { parseRegistration } from "./registration.js";
-import { cleanLabel, ClientRegistry, rateLimitKey, REGISTERED_PREFIX, UNNAMED_CLIENT } from "./clients.js";
+import {
+  cleanLabel,
+  ClientRegistry,
+  isLoopbackRedirect,
+  rateLimitKey,
+  REGISTERED_PREFIX,
+  UNNAMED_CLIENT
+} from "./clients.js";
 import {
   formatUserCode,
   generateUserCode,
@@ -635,6 +642,8 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
         code_challenge_methods_supported: ["S256"],
         token_endpoint_auth_methods_supported: ["none"],
         scopes_supported: this.scopesSupported(),
+        // RFC 9207: a client of several servers checks who answers it
+        authorization_response_iss_parameter_supported: true,
         client_id_metadata_document_supported: this.parameters.clientMetadataDocuments,
         webda_result_uri: this.pageUrl(ctx, "result"),
         webda_operations_uri: operations ? `${issuer}${operations.getParameters().url}` : undefined
@@ -770,7 +779,8 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
    * Authorization endpoint: validate the request, keep it in the pending cookie and send the browser to the login
    * or the consent page.
    *
-   * Errors before the client and its redirect_uri are validated render an error page and never redirect
+   * Errors before the client and its redirect_uri are validated render an error page and never redirect; the others
+   * redirect when {@link OAuthServer.mayRedirectError} allows it
    * @param ctx - web context
    * @returns once the response is written
    */
@@ -794,8 +804,14 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     const rawState = p("state");
     // An oversized state is not echoed: it could not be kept in the pending cookie anyway
     const state = rawState !== undefined && rawState.length <= MAX_STATE ? rawState : undefined;
-    const fail = (error: string, description: string) =>
-      this.redirectWith(ctx, redirectUri, { error, error_description: description, state });
+    const prompt = p("prompt");
+    const fail = async (error: string, description: string) => {
+      if (!(await this.mayRedirectError(ctx, client, redirectUri, prompt === "none"))) {
+        return this.errorPage(ctx, 400, `The application sent a request that cannot be answered (${error})`);
+      }
+      const iss = this.issuer(ctx);
+      return this.redirectWith(ctx, redirectUri, { error, error_description: description, state, iss });
+    };
     if (rawState !== undefined && state === undefined) return fail("invalid_request", "state is too long");
     if (p("response_type") !== "code") return fail("unsupported_response_type", "Only response_type=code is supported");
     const challenge = p("code_challenge");
@@ -830,10 +846,8 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
       csrf: randomToken(24),
       expires: Date.now() + PENDING_TTL * 1000
     };
-    const prompt = p("prompt");
     const session = ctx.getSession();
-    // A bearer (scoped) or MFA-pending session cannot drive the authorization endpoint
-    if (!session?.isLogged() || session.mfa === "pending" || session.scopes !== undefined) {
+    if (!this.isBrowserSession(session)) {
       if (prompt === "none") return fail("login_required", "Login required");
       if (!(await writePending(ctx, PENDING_COOKIE, this.pendingPath(ctx), pending))) {
         return fail("invalid_request", "Authorization request is too large");
@@ -867,6 +881,66 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
       return fail("invalid_request", "Authorization request is too large");
     }
     return this.redirect(ctx, this.pageUrl(ctx, "consent"));
+  }
+
+  /**
+   * Whether a session can authorize a client: a bearer (scoped) or MFA-pending session cannot, consent comes from a
+   * browser session
+   * @param session - session of the request
+   * @returns true for a user logged in with a browser session
+   */
+  protected isBrowserSession(session: Session | undefined): session is Session {
+    return !!session?.isLogged() && session.mfa !== "pending" && session.scopes === undefined;
+  }
+
+  /**
+   * Whether an error of an authorization request is sent to the redirect URI (RFC 9700 §4.11.2). Anyone can register
+   * a client or publish the document of one: a link to this server must not lead to their site before the user agreed
+   * to anything. The clients of the configuration are trusted, a loopback address leads nowhere else, and
+   * `prompt=none`, which has no page to show, is answered to a client the user already accepted
+   * @param ctx - web context
+   * @param client - requesting client
+   * @param redirectUri - validated redirect URI
+   * @param silent - the request has `prompt=none`
+   * @returns false when the error is shown to the user instead
+   */
+  protected async mayRedirectError(
+    ctx: WebContext,
+    client: OAuthClient,
+    redirectUri: string,
+    silent: boolean
+  ): Promise<boolean> {
+    if (this.isConfigured(client) || isLoopbackRedirect(redirectUri)) return true;
+    const session = ctx.getSession();
+    return silent && this.isBrowserSession(session) && (await this.hasAccepted(session.userId!, client.id));
+  }
+
+  /**
+   * Whether a client is one of the configuration
+   * @param client - client
+   * @returns false for a registered or a metadata document client, that nobody checked
+   */
+  protected isConfigured(client: OAuthClient): boolean {
+    return !client.registered && !client.metadataDocument;
+  }
+
+  /**
+   * Whether a user accepted a client and did not revoke it since
+   * @param userId - user
+   * @param clientId - client
+   * @returns true with a remembered consent, or a token issued to the client that was not revoked
+   */
+  protected async hasAccepted(userId: string, clientId: string): Promise<boolean> {
+    if (await this.rememberedScope(userId, clientId)) return true;
+    return runAsSystem(async () => {
+      for await (const _ of RefreshToken.iterate("userId = ? AND clientId = ? AND revokedAt IS NULL LIMIT 1", [
+        userId,
+        clientId
+      ])) {
+        return true;
+      }
+      return false;
+    });
   }
 
   /**
@@ -1081,7 +1155,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
         host: client.registered
           ? this.redirectHost(pending.redirectUri)
           : this.metadataHost(client, pending.redirectUri),
-        verified: !client.registered && !client.metadataDocument,
+        verified: this.isConfigured(client),
         published: client.metadataDocument === true
       },
       user: { id: userId },
@@ -1170,7 +1244,8 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
         await this.denyDevice(pending);
         return { redirect: withQuery(this.pageUrl(ctx, "result"), { status: "error", error: "access_denied" }) };
       }
-      return { redirect: withQuery(pending.redirectUri!, { error: "access_denied", state: pending.state }) };
+      const iss = this.issuer(ctx);
+      return { redirect: withQuery(pending.redirectUri!, { error: "access_denied", state: pending.state, iss }) };
     }
     const requested = parseScope(pending.scope);
     const remote = this.isRemoteResource(ctx, pending.resource);
@@ -1210,7 +1285,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     if (remember === true && !remote && this.parameters.rememberConsent) {
       await this.remember(identity.userId, pending.clientId, granted);
     }
-    return { redirect: await this.codeRedirect(pending, identity, granted) };
+    return { redirect: await this.codeRedirect(ctx, pending, identity, granted) };
   }
 
   /**
@@ -1223,9 +1298,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
    */
   protected async requirePending(ctx: WebContext): Promise<PendingRequest> {
     const session = ctx.getSession();
-    // A bearer (scoped) or MFA-pending session cannot consent: consent comes from a browser session
-    if (!session?.isLogged() || session.mfa === "pending" || session.scopes !== undefined)
-      throw new WebdaError.Unauthorized("Login required");
+    if (!this.isBrowserSession(session)) throw new WebdaError.Unauthorized("Login required");
     const pending = await readPending(ctx, PENDING_COOKIE);
     if (!pending) throw new WebdaError.BadRequest("No pending authorization request");
     if (pending.userId === undefined) {
@@ -1288,14 +1361,20 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
 
   /**
    * Return the client redirect carrying a new authorization code
+   * @param ctx - web context
    * @param pending - approved request
    * @param identity - identity of the user
    * @param scope - granted scope
    * @returns the client redirect carrying a new authorization code
    */
-  protected async codeRedirect(pending: PendingRequest, identity: GrantIdentity, scope: Scope): Promise<string> {
+  protected async codeRedirect(
+    ctx: WebContext,
+    pending: PendingRequest,
+    identity: GrantIdentity,
+    scope: Scope
+  ): Promise<string> {
     const code = await this.issueCode(pending, identity, scope);
-    return withQuery(pending.redirectUri!, { code, state: pending.state });
+    return withQuery(pending.redirectUri!, { code, state: pending.state, iss: this.issuer(ctx) });
   }
 
   /**
@@ -1305,7 +1384,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
    * @param scope - granted scope
    */
   protected async approveCode(ctx: WebContext, pending: PendingRequest, scope: Scope): Promise<void> {
-    this.redirect(ctx, await this.codeRedirect(pending, identityOf(ctx.getSession()), scope));
+    this.redirect(ctx, await this.codeRedirect(ctx, pending, identityOf(ctx.getSession()), scope));
   }
 
   /**

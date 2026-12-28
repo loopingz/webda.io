@@ -28,6 +28,13 @@ export interface TrustedIssuer {
    */
   issuer: string;
   /**
+   * Short name of the issuer, the first segment of the principal of its applications: `<namespace>/<name>`.
+   * Unique among the trusted issuers, letters, digits, `.`, `_` and `-` only. Required for an `application` issuer
+   *
+   * @example "gha"
+   */
+  namespace?: string;
+  /**
    * Override discovery
    *
    * @default `${issuer}/.well-known/openid-configuration` → jwks_uri
@@ -52,9 +59,11 @@ export interface TrustedIssuer {
    */
   claims?: Record<string, string | string[]>;
   /**
-   * How to build the application principal name, template over claims
+   * How to build the name of the application inside the issuer namespace, template over claims. The principal is
+   * `<namespace>/<name>`: IAM sees `app:<namespace>/<name>`. A character of the name outside `A-Z a-z 0-9 : . _ / @ -`
+   * is percent-encoded, so two different names never give the same principal
    *
-   * A leading `app:` is removed: a Webda issuer `sub` of `app:orders` gives the IAM principal `app:orders`
+   * @example "${webda_app}" for a Webda `OIDCIssuer`
    * @default "${sub}"
    */
   principal?: string;
@@ -78,6 +87,14 @@ export interface TrustedIssuer {
    * @default "application"
    */
   session?: "application" | "user";
+  /**
+   * Name of the space of users an issuer with `session: "user"` belongs to. Two such issuers must have the same one:
+   * the same `sub` is then the same local user, whichever issuer signed the token. Declare it only for issuers that
+   * share their users, such as two servers on the same user store
+   *
+   * @example "company"
+   */
+  userSpace?: string;
 }
 
 /**
@@ -97,7 +114,7 @@ export interface AppIdentity {
    */
   subject: string;
   /**
-   * Application principal name, IAM sees it as `app:<principal>`; the user id for a user
+   * Application principal `<namespace>/<name>`, IAM sees it as `app:<principal>`; the user id for a user
    */
   principal: string;
   /**
@@ -152,6 +169,12 @@ export class OIDCVerifierParameters extends ServiceParameters {
    * @default 5000
    */
   requestTimeout: number;
+  /**
+   * Largest discovery or JWKS document accepted, in bytes
+   *
+   * @default 1048576
+   */
+  maxResponseSize: number;
 
   /**
    * @override
@@ -165,6 +188,7 @@ export class OIDCVerifierParameters extends ServiceParameters {
     this.maxTokenAge ??= 3600;
     this.jwksCacheTtl ??= 600;
     this.requestTimeout ??= 5000;
+    this.maxResponseSize ??= 1048576;
     return this;
   }
 }
@@ -172,7 +196,8 @@ export class OIDCVerifierParameters extends ServiceParameters {
 /**
  * Normalized trusted issuer
  */
-type IssuerConfig = Required<Omit<TrustedIssuer, "jwksUri">> & Pick<TrustedIssuer, "jwksUri">;
+type IssuerConfig = Required<Omit<TrustedIssuer, "jwksUri" | "namespace" | "userSpace">> &
+  Pick<TrustedIssuer, "jwksUri" | "namespace">;
 
 /**
  * Runtime state of a trusted issuer
@@ -198,6 +223,14 @@ interface IssuerState {
    * In-flight discovery
    */
   pending?: Promise<jose.JWTVerifyGetKey>;
+  /**
+   * Consecutive failed requests to the issuer
+   */
+  failures: number;
+  /**
+   * No request is sent to the issuer before this time, in milliseconds
+   */
+  retryAt: number;
 }
 
 /**
@@ -209,6 +242,21 @@ const FORBIDDEN_ALGORITHMS = /^(none|HS\d*)$/i;
  * Delay before retrying a failed discovery, in milliseconds
  */
 const DISCOVERY_RETRY = 30_000;
+
+/**
+ * Delay before contacting again an issuer that did not answer, in milliseconds: doubled at each failure
+ */
+const FAILURE_RETRY = 5_000;
+
+/**
+ * Longest delay before contacting again an issuer that did not answer, in milliseconds
+ */
+const FAILURE_RETRY_MAX = 300_000;
+
+/**
+ * Accepted issuer namespaces
+ */
+const NAMESPACE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
 /**
  * JWT `typ` of the OAuth access tokens (RFC 9068)
@@ -247,6 +295,35 @@ function isSecureUrl(url: unknown): boolean {
   } catch {
     return false;
   }
+}
+
+/**
+ * Read a response body up to a size
+ * @param res - the response
+ * @param max - the largest body accepted, in bytes
+ * @returns the body
+ * @throws Error when the body is larger
+ */
+async function readBounded(res: Response, max: number): Promise<string> {
+  const tooLarge = () => new Error(`response larger than ${max} bytes`);
+  if (!res.body) {
+    return "";
+  }
+  if (Number(res.headers.get("content-length")) > max) {
+    await res.body.cancel();
+    throw tooLarge();
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+    size += chunk.byteLength;
+    if (size > max) {
+      // Leaving the loop cancels the stream: the rest is never downloaded
+      throw tooLarge();
+    }
+    chunks.push(chunk);
+  }
+  return Buffer.concat(chunks).toString("utf8");
 }
 
 /**
@@ -299,6 +376,7 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
     super.resolve();
     const { audience, trustedIssuers, maxTokenAge } = this.parameters;
     const issuers = new Map<string, IssuerState>();
+    const namespaces = new Set<string | undefined>();
     for (const trusted of trustedIssuers) {
       if (typeof trusted?.issuer !== "string" || !trusted.issuer) {
         throw new OIDCConfigurationError(`${this.getName()}: trustedIssuers[].issuer is required`);
@@ -325,6 +403,20 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
       if (!["application", "user"].includes(session)) {
         throw new OIDCConfigurationError(`${name} session must be "application" or "user"`);
       }
+      const { namespace } = trusted;
+      if (
+        namespace === undefined
+          ? session === "application"
+          : typeof namespace !== "string" || !NAMESPACE.test(namespace)
+      ) {
+        throw new OIDCConfigurationError(
+          `${name} requires a namespace (letters, digits, ".", "_" and "-"): its applications are app:<namespace>/<name>`
+        );
+      }
+      if (namespace !== undefined && namespaces.has(namespace)) {
+        throw new OIDCConfigurationError(`${name} namespace ${namespace} is used by another issuer`);
+      }
+      namespaces.add(namespace);
       const algorithms = trusted.algorithms ?? ["RS256", "ES256"];
       if (!algorithms.length || algorithms.some(alg => FORBIDDEN_ALGORITHMS.test(alg))) {
         throw new OIDCConfigurationError(`${name} algorithms must be asymmetric`);
@@ -332,6 +424,7 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
       issuers.set(trusted.issuer, {
         config: {
           issuer: trusted.issuer,
+          namespace,
           jwksUri: trusted.jwksUri,
           audiences,
           algorithms,
@@ -341,8 +434,20 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
           maxTokenAge: trusted.maxTokenAge ?? maxTokenAge,
           session
         },
-        discoveredAt: 0
+        discoveredAt: 0,
+        failures: 0,
+        retryAt: 0
       });
+    }
+    const userIssuers = trustedIssuers.filter(({ session }) => session === "user");
+    if (
+      userIssuers.length > 1 &&
+      userIssuers.some(({ userSpace }) => !userSpace || userSpace !== userIssuers[0].userSpace)
+    ) {
+      throw new OIDCConfigurationError(
+        `${this.getName()}: issuers ${userIssuers.map(({ issuer }) => issuer).join(", ")} have session "user": the ` +
+          `same subject is the same local user. Set the same userSpace on each if they share their users`
+      );
     }
     this.issuers = issuers;
     // Fail closed: the scope of a user token is enforced even without a TokenService
@@ -356,6 +461,16 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
     });
     registerBearerResolver(this);
     return this;
+  }
+
+  /**
+   * Return the namespaces of the application issuers: `@webda/iam` reports the attachments that use none
+   * @returns the namespaces
+   */
+  getApplicationNamespaces(): string[] {
+    return [...this.issuers.values()]
+      .filter(({ config }) => config.session === "application")
+      .map(({ config }) => config.namespace!);
   }
 
   /**
@@ -496,7 +611,7 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
         session: config.session,
         issuer: config.issuer,
         subject: payload.sub ?? "",
-        principal: user ? (payload.sub as string) : this.buildPrincipal(config.principal, payload),
+        principal: user ? (payload.sub as string) : this.buildPrincipal(config, payload),
         groups: [...config.groups],
         claims: payload,
         expiresAt: exp * 1000
@@ -536,24 +651,33 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
   }
 
   /**
-   * Build the principal from its template
-   * @param template - `${claim}` placeholders
+   * Build the principal of an application: the namespace of its issuer, then its name from the template.
+   *
+   * The namespace has no `/` and the name is percent-encoded, `%` included: a principal comes from one issuer and
+   * one name only
+   * @param config - the issuer, `${claim}` placeholders in its principal template
    * @param claims - the verified claims
-   * @returns the sanitized principal
+   * @returns the principal
    */
-  protected buildPrincipal(template: string, claims: Record<string, unknown>): string {
-    const raw = template.replace(/\$\{([A-Za-z0-9_.-]+)\}/g, (_match, claim: string) => {
+  protected buildPrincipal(config: IssuerConfig, claims: Record<string, unknown>): string {
+    const name = config.principal.replace(/\$\{([A-Za-z0-9_.-]+)\}/g, (_match, claim: string) => {
       const value = claims[claim];
       if (!["string", "number", "boolean"].includes(typeof value)) {
         throw new Error(`principal claim ${claim} is missing`);
       }
       return String(value);
     });
-    const principal = raw.replace(/[^A-Za-z0-9:._/@-]/g, "_").replace(/^app:/, "");
-    if (!principal) {
+    if (!name) {
       throw new Error("empty principal");
     }
-    return principal;
+    // Every lone surrogate has the same encoding
+    if (/\p{Cs}/u.test(name)) {
+      throw new Error("principal is not well-formed Unicode");
+    }
+    const encoded = name.replace(/[^A-Za-z0-9:._/@-]+/g, part =>
+      [...Buffer.from(part, "utf8")].map(byte => `%${byte.toString(16).toUpperCase().padStart(2, "0")}`).join("")
+    );
+    return `${config.namespace}/${encoded}`;
   }
 
   /**
@@ -563,7 +687,7 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
    */
   protected async getKeySet(state: IssuerState): Promise<jose.JWTVerifyGetKey> {
     if (state.config.jwksUri) {
-      state.keys ??= this.createKeySet(state.config.jwksUri);
+      state.keys ??= this.createKeySet(state, state.config.jwksUri);
       return state.keys;
     }
     if (state.keys && Date.now() - state.discoveredAt < this.parameters.jwksCacheTtl * 1000) {
@@ -583,6 +707,7 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
   protected async discover(state: IssuerState): Promise<jose.JWTVerifyGetKey> {
     const { issuer } = state.config;
     try {
+      this.checkAvailable(state);
       const base = issuer.replace(/\/+$/, "");
       let res = await this.fetchMetadata(`${base}/.well-known/openid-configuration`);
       if (res.status === 404) {
@@ -595,7 +720,7 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
       if (!res.ok) {
         throw new Error(`discovery returned HTTP ${res.status}`);
       }
-      const document: any = await res.json();
+      const document: any = JSON.parse(await readBounded(res, this.parameters.maxResponseSize));
       if (document?.issuer !== issuer) {
         throw new Error("discovery issuer does not match");
       }
@@ -604,19 +729,68 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
       }
       // Keep the key set, and its cooldown, while the url does not change
       if (!state.keys || state.jwksUri !== document.jwks_uri) {
-        state.keys = this.createKeySet(document.jwks_uri);
+        state.keys = this.createKeySet(state, document.jwks_uri);
         state.jwksUri = document.jwks_uri;
       }
       state.discoveredAt = Date.now();
+      state.failures = 0;
       return state.keys;
     } catch (err) {
       if (!state.keys) {
-        throw err;
+        throw this.unavailable(state, err);
       }
       // Keep the previous keys, retry later
       useLog("WARN", `${this.getName()} discovery of ${issuer} failed, keeping the previous keys: ${reason(err)}`);
       state.discoveredAt = Date.now() - this.parameters.jwksCacheTtl * 1000 + DISCOVERY_RETRY;
       return state.keys;
+    }
+  }
+
+  /**
+   * Refuse to contact an issuer that failed, until its retry time
+   * @param state - the issuer state
+   * @throws Error while the issuer is not contacted
+   */
+  protected checkAvailable(state: IssuerState): void {
+    const wait = state.retryAt - Date.now();
+    if (wait > 0) {
+      throw new Error(`issuer did not answer, next attempt in ${Math.ceil(wait / 1000)} s`);
+    }
+  }
+
+  /**
+   * Remember that an issuer failed: the delay before the next request doubles at each failure
+   * @param state - the issuer state
+   * @param err - the failure
+   * @returns the failure
+   */
+  protected unavailable(state: IssuerState, err: unknown): unknown {
+    if (Date.now() >= state.retryAt) {
+      state.retryAt = Date.now() + Math.min(FAILURE_RETRY * 2 ** state.failures, FAILURE_RETRY_MAX);
+      state.failures++;
+    }
+    return err;
+  }
+
+  /**
+   * Fetch the key set of an issuer for jose: bounded, never redirected, not sent while the issuer is failing
+   * @param state - the issuer state
+   * @param url - the JWKS url
+   * @param init - the request of jose, with its timeout
+   * @returns the response
+   */
+  protected async fetchKeys(state: IssuerState, url: string, init: RequestInit): Promise<Response> {
+    this.checkAvailable(state);
+    try {
+      const res = await fetch(url, { ...init, redirect: "error" });
+      if (res.status !== 200) {
+        throw new Error(`JWKS returned HTTP ${res.status}`);
+      }
+      const body = await readBounded(res, this.parameters.maxResponseSize);
+      state.failures = 0;
+      return new Response(body, { status: 200 });
+    } catch (err) {
+      throw this.unavailable(state, err);
     }
   }
 
@@ -635,14 +809,16 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
 
   /**
    * Create a remote key set: an unknown `kid` refetches at most once per cooldown
+   * @param state - the issuer state
    * @param url - the JWKS url
    * @returns the key set
    */
-  protected createKeySet(url: string): jose.JWTVerifyGetKey {
+  protected createKeySet(state: IssuerState, url: string): jose.JWTVerifyGetKey {
     return jose.createRemoteJWKSet(new URL(url), {
       cacheMaxAge: this.parameters.jwksCacheTtl * 1000,
       cooldownDuration: DISCOVERY_RETRY,
-      timeoutDuration: this.parameters.requestTimeout
+      timeoutDuration: this.parameters.requestTimeout,
+      [jose.customFetch]: (target: string, init: RequestInit) => this.fetchKeys(state, target, init)
     });
   }
 }

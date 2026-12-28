@@ -195,9 +195,15 @@
                 "description": "Max token lifetime accepted (exp - iat) in seconds",
                 "type": "number"
               },
+              "namespace": {
+                "description": "Short name of the issuer, the first segment of the principal of its applications: `<namespace>/<name>`.\nUnique among the trusted issuers, letters, digits, `.`, `_` and `-` only. Required for an `application` issuer",
+                "example": "gha",
+                "type": "string"
+              },
               "principal": {
                 "default": "${sub}",
-                "description": "How to build the application principal name, template over claims\n\nA leading `app:` is removed: a Webda issuer `sub` of `app:orders` gives the IAM principal `app:orders`",
+                "description": "How to build the name of the application inside the issuer namespace, template over claims. The principal is\n`<namespace>/<name>`: IAM sees `app:<namespace>/<name>`. A character of the name outside `A-Z a-z 0-9 : . _ / @ -`\nis percent-encoded, so two different names never give the same principal",
+                "example": "\"${webda_app}\" for a Webda `OIDCIssuer`",
                 "type": "string"
               },
               "session": {
@@ -207,6 +213,11 @@
                   "application",
                   "user"
                 ],
+                "type": "string"
+              },
+              "userSpace": {
+                "description": "Name of the space of users an issuer with `session: \"user\"` belongs to. Two such issuers must have the same one:\nthe same `sub` is then the same local user, whichever issuer signed the token. Declare it only for issuers that\nshare their users, such as two servers on the same user store",
+                "example": "company",
                 "type": "string"
               }
             },
@@ -230,6 +241,11 @@
           "jwksCacheTtl": {
             "default": 600,
             "description": "Discovery and JWKS cache in seconds",
+            "type": "number"
+          },
+          "maxResponseSize": {
+            "default": 1048576,
+            "description": "Largest discovery or JWKS document accepted, in bytes",
             "type": "number"
           },
           "maxTokenAge": {

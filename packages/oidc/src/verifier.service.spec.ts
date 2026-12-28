@@ -27,7 +27,7 @@ class OIDCVerifierTest extends OIDCTest {
     this.idp = await new FakeIdP().addKey("k1");
     this.fetch = this.stub(globalThis, "fetch").callsFake(this.idp.fetch);
     this.verifier = await this.addVerifier({
-      trustedIssuers: [{ issuer: ISSUER, claims: { sub: "app:*" } }]
+      trustedIssuers: [{ issuer: ISSUER, namespace: "idp", claims: { sub: "app:*" } }]
     });
   }
 
@@ -52,8 +52,8 @@ class OIDCVerifierTest extends OIDCTest {
     const identity = await this.verifier.verify(await this.idp.sign({ team: "core" }));
     assert.strictEqual(identity.issuer, ISSUER);
     assert.strictEqual(identity.subject, "app:orders");
-    // The app: prefix of a Webda issuer is not repeated
-    assert.strictEqual(identity.principal, "orders");
+    // The principal is the subject inside the namespace of its issuer
+    assert.strictEqual(identity.principal, "idp/app:orders");
     assert.strictEqual(identity.claims.team, "core");
     assert.ok(identity.expiresAt > Date.now());
     // Discovery, then JWKS
@@ -71,7 +71,7 @@ class OIDCVerifierTest extends OIDCTest {
     assert.strictEqual(session.userId, undefined);
     assert.deepStrictEqual(session.amr, ["oidc"]);
     assert.strictEqual(session.provider, ISSUER);
-    assert.strictEqual(session.application.principal, "orders");
+    assert.strictEqual(session.application.principal, "idp/app:orders");
     // Access tokens of the TokenService behave as before
     const user = new (session.constructor as any)();
     user.login("u1", "a@b.c:email");
@@ -277,7 +277,7 @@ class OIDCVerifierTest extends OIDCTest {
     // Symmetric algorithms cannot be configured
     for (const algorithms of [["HS256"], ["none"], ["RS256", "hs512"], []]) {
       await assert.rejects(
-        () => this.addVerifier({ trustedIssuers: [{ issuer: ISSUER, algorithms }] }),
+        () => this.addVerifier({ trustedIssuers: [{ issuer: ISSUER, namespace: "idp", algorithms }] }),
         OIDCConfigurationError,
         JSON.stringify(algorithms)
       );
@@ -288,7 +288,9 @@ class OIDCVerifierTest extends OIDCTest {
   async algorithmAllowList() {
     await this.idp.addKey("ps", "PS256");
     assert.strictEqual(await this.verifier.verify(await this.idp.sign({}, { kid: "ps" })), undefined);
-    const verifier = await this.addVerifier({ trustedIssuers: [{ issuer: ISSUER, algorithms: ["PS256"] }] });
+    const verifier = await this.addVerifier({
+      trustedIssuers: [{ issuer: ISSUER, namespace: "idp", algorithms: ["PS256"] }]
+    });
     assert.ok(await verifier.verify(await this.idp.sign({}, { kid: "ps" })));
     assert.strictEqual(await verifier.verify(await this.idp.sign({}, { kid: "k1" })), undefined);
     await verifier.stop();
@@ -299,9 +301,11 @@ class OIDCVerifierTest extends OIDCTest {
     this.idp.discovery = { issuer: "https://other.example.com", jwks_uri: `${ISSUER}/jwks` };
     assert.strictEqual(await this.verifier.verify(await this.idp.sign()), undefined);
     assert.strictEqual(this.idp.jwksCalls(), 0);
+    (this.verifier as any).issuers.get(ISSUER).retryAt = 0;
+    this.idp.calls = [];
     this.idp.discovery = { issuer: ISSUER, jwks_uri: "http://issuer.example.com/jwks" };
     assert.strictEqual(await this.verifier.verify(await this.idp.sign()), undefined, "jwks_uri must be https");
-    assert.strictEqual(this.idp.jwksCalls(), 0);
+    assert.deepStrictEqual(this.idp.calls, [`${ISSUER}/.well-known/openid-configuration`]);
   }
 
   @test
@@ -363,15 +367,16 @@ class OIDCVerifierTest extends OIDCTest {
       trustedIssuers: [
         {
           issuer: "https://token.actions.githubusercontent.com",
+          namespace: "gha",
           claims: { repository: "loopingz/*", ref: ["refs/heads/main", "refs/tags/*"] },
-          principal: "gha:${repository}",
+          principal: "${repository}",
           groups: ["ci"]
         }
       ]
     });
     const claims = { sub: "repo:loopingz/orders:ref:refs/heads/main", repository: "loopingz/orders" };
     const identity = await verifier.verify(await gha.sign({ ...claims, ref: "refs/heads/main" }));
-    assert.strictEqual(identity.principal, "gha:loopingz/orders");
+    assert.strictEqual(identity.principal, "gha/loopingz/orders");
     assert.deepStrictEqual(identity.groups, ["ci"]);
     assert.ok(await verifier.verify(await gha.sign({ ...claims, ref: "refs/tags/v1" })));
     assert.strictEqual(await verifier.verify(await gha.sign({ ...claims, ref: "refs/heads/dev" })), undefined);
@@ -386,13 +391,13 @@ class OIDCVerifierTest extends OIDCTest {
   @test
   async principalTemplate() {
     const verifier = await this.addVerifier({
-      trustedIssuers: [{ issuer: ISSUER, principal: "k8s:${kubernetes.io}:${sub}" }]
+      trustedIssuers: [{ issuer: ISSUER, namespace: "k8s", principal: "${kubernetes.io}:${sub}" }]
     });
     const identity = await verifier.verify(
       await this.idp.sign({ sub: "system:serviceaccount:prod:orders", "kubernetes.io": "a b$c" })
     );
-    // Sanitized
-    assert.strictEqual(identity.principal, "k8s:a_b_c:system:serviceaccount:prod:orders");
+    // Encoded, not replaced: another value cannot give the same principal
+    assert.strictEqual(identity.principal, "k8s/a%20b%24c:system:serviceaccount:prod:orders");
     // Missing claim
     assert.strictEqual(await verifier.verify(await this.idp.sign({ "kubernetes.io": undefined })), undefined);
     await verifier.stop();
@@ -401,7 +406,9 @@ class OIDCVerifierTest extends OIDCTest {
   @test
   async jwksUriOverride() {
     const verifier = await this.addVerifier({
-      trustedIssuers: [{ issuer: ISSUER, jwksUri: `${ISSUER}/jwks`, audiences: ["urn:billing"], maxTokenAge: 60 }]
+      trustedIssuers: [
+        { issuer: ISSUER, namespace: "idp", jwksUri: `${ISSUER}/jwks`, audiences: ["urn:billing"], maxTokenAge: 60 }
+      ]
     });
     assert.ok(
       await verifier.verify(await this.idp.sign({ aud: "urn:billing", exp: Math.floor(Date.now() / 1000) + 60 }))
@@ -418,24 +425,62 @@ class OIDCVerifierTest extends OIDCTest {
       [{ issuer: "" }],
       [{ issuer: "http://issuer.example.com" }],
       [{ issuer: "not a url" }],
-      [{ issuer: ISSUER }, { issuer: ISSUER }],
-      [{ issuer: ISSUER, jwksUri: "http://issuer.example.com/jwks" }]
-    ];
+      [
+        { issuer: ISSUER, namespace: "a" },
+        { issuer: ISSUER, namespace: "b" }
+      ],
+      [{ issuer: ISSUER, namespace: "idp", jwksUri: "http://issuer.example.com/jwks" }],
+      // An application issuer names its namespace, with no separator in it, and shares it with no other issuer
+      [{ issuer: ISSUER }],
+      [{ issuer: ISSUER, namespace: "" }],
+      [{ issuer: ISSUER, namespace: "a/b" }],
+      [{ issuer: ISSUER, namespace: 1 as any }],
+      [{ issuer: ISSUER, session: "user", namespace: "a:b" }],
+      [
+        { issuer: ISSUER, namespace: "idp" },
+        { issuer: "https://other.example.com", namespace: "idp" }
+      ],
+      // The same subject of two user issuers is the same local user: each of them must say so
+      [
+        { issuer: ISSUER, session: "user" },
+        { issuer: "https://other.example.com", session: "user" }
+      ],
+      [
+        { issuer: ISSUER, session: "user", userSpace: "company" },
+        { issuer: "https://other.example.com", session: "user" }
+      ],
+      [
+        { issuer: ISSUER, session: "user", userSpace: "company" },
+        { issuer: "https://other.example.com", session: "user", userSpace: "partner" }
+      ]
+    ] as any[];
     for (const trustedIssuers of invalid) {
       await assert.rejects(() => this.addVerifier({ trustedIssuers }), OIDCConfigurationError);
     }
     await assert.rejects(
-      () => this.addVerifier({ audience: undefined, trustedIssuers: [{ issuer: ISSUER }] }),
+      () => this.addVerifier({ audience: undefined, trustedIssuers: [{ issuer: ISSUER, namespace: "idp" }] }),
       OIDCConfigurationError
     );
     // A non-URL issuer is fine with an explicit jwksUri, http on loopback too
     const verifier = await this.addVerifier({
       trustedIssuers: [
-        { issuer: "kubernetes/serviceaccount", jwksUri: "https://k8s.example.com/openid/v1/jwks" },
-        { issuer: "http://localhost:8080" }
+        { issuer: "kubernetes/serviceaccount", namespace: "k8s", jwksUri: "https://k8s.example.com/openid/v1/jwks" },
+        { issuer: "http://localhost:8080", namespace: "local" },
+        // The users of an issuer are not applications: no namespace is needed
+        { issuer: "https://login.example.com", session: "user", userSpace: "company" },
+        { issuer: "https://sso.example.com", session: "user", userSpace: "company" }
       ]
     });
+    assert.deepStrictEqual(verifier.getApplicationNamespaces(), ["k8s", "local"]);
     await verifier.stop();
+  }
+
+  @test
+  async illFormedNamesAreRefused() {
+    const { config } = (this.verifier as any).issuers.get(ISSUER);
+    for (const sub of ["\ud800", "a\udc01"]) {
+      assert.throws(() => (this.verifier as any).buildPrincipal(config, { sub }), /well-formed/);
+    }
   }
 
   @test
@@ -485,8 +530,8 @@ class OIDCVerifierTest extends OIDCTest {
     await this.verifier.stop();
     assert.ok(!(await this.load(token)).isApplication());
     // Replaced by another instance: the previous one stays out
-    const replacement = await this.addVerifier({ trustedIssuers: [{ issuer: ISSUER }] });
-    const previous = await this.addVerifier({ trustedIssuers: [{ issuer: ISSUER }] });
+    const replacement = await this.addVerifier({ trustedIssuers: [{ issuer: ISSUER, namespace: "idp" }] });
+    const previous = await this.addVerifier({ trustedIssuers: [{ issuer: ISSUER, namespace: "idp" }] });
     this.registerService(replacement, "OIDCVerifier");
     assert.strictEqual(await previous.resolveBearer(token, undefined), undefined);
     assert.ok(await replacement.resolveBearer(token, undefined));
@@ -504,17 +549,17 @@ class OIDCVerifierTest extends OIDCTest {
     assert.strictEqual(matchGlob("a", "a".repeat(2000)), false);
 
     await assert.rejects(
-      () => this.addVerifier({ trustedIssuers: [{ issuer: ISSUER, jwksUri: 123 as any }] }),
+      () => this.addVerifier({ trustedIssuers: [{ issuer: ISSUER, namespace: "idp", jwksUri: 123 as any }] }),
       OIDCConfigurationError
     );
     await assert.rejects(
-      () => this.addVerifier({ trustedIssuers: [{ issuer: ISSUER, jwksUri: "not a url" }] }),
+      () => this.addVerifier({ trustedIssuers: [{ issuer: ISSUER, namespace: "idp", jwksUri: "not a url" }] }),
       OIDCConfigurationError
     );
 
     // Placeholder claim missing or non-primitive in principal template
     const verifierWithTemplate = await this.addVerifier({
-      trustedIssuers: [{ issuer: ISSUER, principal: "repo:${missing}:${obj}" }]
+      trustedIssuers: [{ issuer: ISSUER, namespace: "idp", principal: "repo:${missing}:${obj}" }]
     });
     try {
       const tokenWithObj = await this.idp.sign({ obj: { nested: 1 } } as any);
@@ -523,9 +568,9 @@ class OIDCVerifierTest extends OIDCTest {
       await verifierWithTemplate.stop();
     }
 
-    // Empty principal after stripping app: prefix
+    // Empty name
     const emptyPrincipalVerifier = await this.addVerifier({
-      trustedIssuers: [{ issuer: ISSUER, principal: "app:${emptyClaim}" }]
+      trustedIssuers: [{ issuer: ISSUER, namespace: "idp", principal: "${emptyClaim}" }]
     });
     try {
       const tokenWithEmpty = await this.idp.sign({ emptyClaim: "" } as any);
@@ -536,7 +581,7 @@ class OIDCVerifierTest extends OIDCTest {
 
     // Discovery returning HTTP 500
     const errorVerifier = await this.addVerifier({
-      trustedIssuers: [{ issuer: ISSUER }]
+      trustedIssuers: [{ issuer: ISSUER, namespace: "idp" }]
     });
     try {
       this.fetch.callsFake(async () => new Response("server error", { status: 500 }));
@@ -550,14 +595,14 @@ class OIDCVerifierTest extends OIDCTest {
   @test
   async arrayClaimsAndTokensWithoutSubject() {
     const verifier = await this.addVerifier({
-      trustedIssuers: [{ issuer: ISSUER, claims: { roles: "deploy-*" }, principal: "ci:${repository}" }]
+      trustedIssuers: [{ issuer: ISSUER, namespace: "ci", claims: { roles: "deploy-*" }, principal: "${repository}" }]
     });
     try {
       // One value of an array claim is enough, and a workload token is not required to carry a subject
       const identity = await verifier.verify(
         await this.idp.sign({ sub: undefined, repository: "orders", roles: ["reader", "deploy-prod"] })
       );
-      assert.strictEqual(identity.principal, "ci:orders");
+      assert.strictEqual(identity.principal, "ci/orders");
       assert.strictEqual(identity.subject, "");
       assert.strictEqual(
         await verifier.verify(
@@ -577,5 +622,143 @@ class OIDCVerifierTest extends OIDCTest {
     const refuse = this.stub(this.verifier as any, "refuse");
     assert.strictEqual(await this.verifier.verify(await this.idp.sign()), undefined);
     assert.deepStrictEqual(refuse.firstCall.args, [ISSUER, "refused", "socket hang up"]);
+  }
+
+  @test
+  async principalsAreBoundToTheirIssuer() {
+    const other = await new FakeIdP("https://ci.example.com").addKey("ci");
+    this.fetch.callsFake((input: any) => (String(input).startsWith(other.issuer) ? other : this.idp).fetch(input));
+    const verifier = await this.addVerifier({
+      trustedIssuers: [
+        { issuer: ISSUER, namespace: "orders", claims: { sub: "app:*" } },
+        { issuer: other.issuer, namespace: "ci" }
+      ]
+    });
+    try {
+      const principal = async (idp: FakeIdP, sub: string) =>
+        (await verifier.verify(await idp.sign({ sub })))?.principal;
+      const mine = await principal(this.idp, "app:orders");
+      assert.strictEqual(mine, "orders/app:orders");
+      // The same subject signed by another issuer is another application
+      assert.strictEqual(await principal(other, "app:orders"), "ci/app:orders");
+      // No subject of the other issuer reaches the first namespace
+      for (const sub of ["orders", "orders/app:orders", "../orders/app:orders", "app:app:orders"]) {
+        const got = await principal(other, sub);
+        assert.ok(got.startsWith("ci/"), got);
+        assert.notStrictEqual(got, mine);
+      }
+      // Distinct subjects of one issuer stay distinct
+      const subjects = ["orders", "app:orders", "team a", "team_a", "team\na", "team%20a", "team%0Aa", "tèam", "t_am"];
+      const principals = await Promise.all(subjects.map(sub => principal(other, sub)));
+      assert.strictEqual(new Set(principals).size, subjects.length, principals.join(" "));
+      assert.deepStrictEqual(principals.slice(2, 6), ["ci/team%20a", "ci/team_a", "ci/team%0Aa", "ci/team%2520a"]);
+      assert.strictEqual(principals[7], "ci/t%C3%A8am");
+    } finally {
+      await verifier.stop();
+    }
+  }
+
+  @test
+  async failingIssuerIsNotContactedOnEveryToken() {
+    this.fetch.callsFake(async (input: any) => {
+      this.idp.calls.push(String(input));
+      return new Response("unavailable", { status: 503 });
+    });
+    const state = (this.verifier as any).issuers.get(ISSUER);
+    for (let i = 0; i < 10; i++) {
+      assert.strictEqual(await this.verifier.verify(await this.idp.sign()), undefined);
+    }
+    assert.strictEqual(this.idp.calls.length, 1, "one discovery for ten tokens");
+    let wait = state.retryAt - Date.now();
+    assert.ok(wait > 0 && wait <= 5000, `first delay ${wait}`);
+    // Once the delay is over the issuer is tried once more, and the delay doubles
+    state.retryAt = 0;
+    assert.strictEqual(await this.verifier.verify(await this.idp.sign()), undefined);
+    assert.strictEqual(await this.verifier.verify(await this.idp.sign()), undefined);
+    assert.strictEqual(this.idp.calls.length, 2);
+    wait = state.retryAt - Date.now();
+    assert.ok(wait > 5000 && wait <= 10000, `second delay ${wait}`);
+    // The delay is capped
+    state.failures = 40;
+    state.retryAt = 0;
+    assert.strictEqual(await this.verifier.verify(await this.idp.sign()), undefined);
+    wait = state.retryAt - Date.now();
+    assert.ok(wait > 10000 && wait <= 300000, `capped delay ${wait}`);
+    // A good answer forgets the failures
+    this.fetch.callsFake(this.idp.fetch);
+    state.retryAt = 0;
+    assert.ok(await this.verifier.verify(await this.idp.sign()));
+    assert.strictEqual(state.failures, 0);
+  }
+
+  @test
+  async failingKeySetIsNotContactedOnEveryToken() {
+    const verifier = await this.addVerifier({
+      trustedIssuers: [{ issuer: ISSUER, namespace: "idp", jwksUri: `${ISSUER}/jwks` }]
+    });
+    try {
+      let status = 503;
+      this.fetch.callsFake(async (input: any, init: any) => {
+        this.idp.calls.push(String(input));
+        assert.strictEqual(init.redirect, "error");
+        return status === 200 ? this.idp.fetch(input) : new Response("unavailable", { status });
+      });
+      const state = (verifier as any).issuers.get(ISSUER);
+      for (let i = 0; i < 10; i++) {
+        assert.strictEqual(await verifier.verify(await this.idp.sign()), undefined);
+      }
+      assert.strictEqual(this.idp.jwksCalls(), 1, "one JWKS request for ten tokens");
+      assert.strictEqual(state.failures, 1);
+      status = 200;
+      assert.strictEqual(await verifier.verify(await this.idp.sign()), undefined, "still waiting");
+      state.retryAt = 0;
+      assert.ok(await verifier.verify(await this.idp.sign()));
+      assert.strictEqual(state.failures, 0);
+    } finally {
+      await verifier.stop();
+    }
+  }
+
+  @test
+  async oversizedDocumentsAreRefused() {
+    const pad = "x".repeat(4096);
+    const documents: Record<string, () => Response> = {
+      "declared length": () =>
+        new Response(JSON.stringify({ issuer: ISSUER, jwks_uri: `${ISSUER}/jwks`, pad }), {
+          headers: { "content-length": "5000" }
+        }),
+      "undeclared length": () => Response.json({ issuer: ISSUER, jwks_uri: `${ISSUER}/jwks`, pad }),
+      "no body": () => new Response(null, { status: 200 })
+    };
+    for (const [name, document] of Object.entries(documents)) {
+      const verifier = await this.addVerifier({
+        maxResponseSize: 2048,
+        trustedIssuers: [{ issuer: ISSUER, namespace: "idp" }]
+      });
+      this.idp.calls = [];
+      this.fetch.callsFake(async (input: any) =>
+        String(input).endsWith("/.well-known/openid-configuration") ? document() : this.idp.fetch(input)
+      );
+      assert.strictEqual(await verifier.verify(await this.idp.sign()), undefined, name);
+      assert.strictEqual(this.idp.jwksCalls(), 0, name);
+      await verifier.stop();
+    }
+    // The key set has the same limit
+    const verifier = await this.addVerifier({
+      maxResponseSize: 2048,
+      trustedIssuers: [{ issuer: ISSUER, namespace: "idp" }]
+    });
+    try {
+      this.fetch.callsFake(async (input: any) =>
+        String(input).endsWith("/jwks") ? Response.json({ keys: [], pad }) : this.idp.fetch(input)
+      );
+      assert.strictEqual(await verifier.verify(await this.idp.sign()), undefined);
+      // Documents under the limit are read
+      this.fetch.callsFake(this.idp.fetch);
+      (verifier as any).issuers.get(ISSUER).retryAt = 0;
+      assert.ok(await verifier.verify(await this.idp.sign()));
+    } finally {
+      await verifier.stop();
+    }
   }
 }

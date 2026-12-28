@@ -86,6 +86,16 @@ class ExceptionExecutor extends Service {
   /**
    * @param ctx - the context
    */
+  @Route("/route/cookies{?a*}")
+  async onCookies(ctx: WebContext) {
+    ctx.cookie("context", "1");
+    ctx.setHeader("Set-Cookie", "raw=1");
+    ctx.write(`${ctx.getHttpContext().getUrl()} ${ctx.getHttpContext().getUniqueHeader("x-list")}`);
+  }
+
+  /**
+   * @param ctx - the context
+   */
   @Route("/route/binary/{mode}")
   async onBinary(ctx: WebContext) {
     const bytes = Buffer.from([0x89, 0x50, 0xff, 0x00, 0xc3]);
@@ -394,6 +404,31 @@ class LambdaHandlerTest extends WebdaApplicationTest {
       assert.deepStrictEqual([...Buffer.from(res.body, "base64")], [0x89, 0x50, 0xff, 0x00, 0xc3]);
       assert.strictEqual(res.headers["Content-Type"], "image/png");
     }
+  }
+
+  @test
+  async repeatedValuesAreKept() {
+    const event = {
+      httpMethod: "GET",
+      path: "/route/cookies",
+      requestContext: { identity: {} },
+      headers: { host: "api.example.com", "X-List": "2" },
+      multiValueHeaders: { host: ["api.example.com"], "X-List": ["1", "2"] },
+      queryStringParameters: { a: "2" },
+      multiValueQueryStringParameters: { a: ["1", "2"] }
+    };
+    let res = await this.handler.handleRequest(event, this.context);
+    assert.strictEqual(res.body, "/route/cookies?a=1&a=2 1, 2");
+    // The cookies of the context and the ones of a header, in the only form a load balancer reads
+    res = await this.handler.handleRequest(
+      { ...event, requestContext: { elb: {} }, headers: undefined, queryStringParameters: undefined },
+      this.context
+    );
+    const cookies: string[] = res.multiValueHeaders["Set-Cookie"];
+    assert.deepStrictEqual(
+      cookies.map(cookie => cookie.split("=")[0]),
+      ["context", "webda", "raw"]
+    );
   }
 
   @test

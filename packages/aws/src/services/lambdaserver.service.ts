@@ -87,7 +87,9 @@ export class LambdaServerParameters extends GatewayServerParameters {
    */
   waitForEmptyEventLoop?: boolean;
   /**
-   * Optional allowlist of service names permitted for `command: "launch"` invocations
+   * Services a `command: "launch"` invocation may call
+   *
+   * Without it, whoever may invoke the function can call any public method of any service.
    */
   allowedLaunchServices?: string[];
 
@@ -284,12 +286,12 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
       context.callbackWaitsForEmptyEventLoop = this.parameters.waitForEmptyEventLoop;
     }
 
-    const headers = this.lowercaseHeaders(event.headers || event.multiValueHeaders || {});
+    const headers = this.lowercaseHeaders(event.multiValueHeaders || event.headers || {});
     const method = event.httpMethod || "GET";
     let resourcePath = event.path || "/";
     // Rebuild query string: a load balancer gives it as it was sent, still encoded
     const encode = this.isLoadBalancerEvent(event) ? String : encodeURIComponent;
-    const query = event.queryStringParameters ?? event.multiValueQueryStringParameters ?? {};
+    const query = event.multiValueQueryStringParameters ?? event.queryStringParameters ?? {};
     const search = Object.entries(query)
       .flatMap(([name, value]) => [value].flat().map(v => `${encode(name)}=${encode(String(v))}`))
       .join("&");
@@ -392,7 +394,9 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
     if (this.isLoadBalancerEvent(event) && !event.headers) {
       // It only reads the lists of values in the answer to a request it sent with lists of values
       for (const [name, value] of Object.entries(result.headers)) {
-        result.multiValueHeaders[name] = [value].flat().map(String);
+        const values = [value].flat().map(String);
+        if (name.toLowerCase() === "set-cookie") result.multiValueHeaders["Set-Cookie"].push(...values);
+        else result.multiValueHeaders[name] = values;
       }
     }
     return result;

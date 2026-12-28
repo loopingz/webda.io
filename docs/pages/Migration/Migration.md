@@ -352,8 +352,9 @@ whole to `HttpContext.setBody()` too, 10 MB when nothing sets it.
 
 The `LambdaServer` only serves the requests in the payload format 1.0 and the ones of a load balancer. A request in the
 format 2.0 (the default of an HTTP API, the only one of a function URL) or of a WebSocket API used to be served as
-`GET /`: it answers 501, and any other unknown event fails the invocation. Set the payload format version of the
-integration to 1.0. A binary response is sent as base64 (`isBase64Encoded`).
+`GET /`: it answers 501, and any other unknown event fails the invocation, a warming or monitoring one such as `{}`
+included: send it as a request (`httpMethod` and `path`), or expect it in the alarms on errors. Set the payload format
+version of the integration to 1.0. A repeated query parameter or header keeps all its values. A binary response is sent as base64 (`isBase64Encoded`).
 
 ## Binary output
 

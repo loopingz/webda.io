@@ -1,6 +1,12 @@
 import type { Constructor, Serializer, SerializerContext } from "../serializer";
 
 /**
+ * Where the metadata of an attribute named `type` is kept: `type` is the type of the object itself. Every reader ignores
+ * the metadata of this name, and the one of an attribute really named so has a `type`
+ */
+const TYPE_ATTRIBUTE = "prototype";
+
+/**
  * Generic serializer for plain objects and custom classes.
  *
  * Serializes objects by iterating over their enumerable properties. Does not serialize
@@ -110,6 +116,9 @@ export class ObjectSerializer implements Serializer<any> {
         }
       }
     }
+    if (objMetadata.type) {
+      objMetadata[TYPE_ATTRIBUTE] = { attribute: objMetadata.type };
+    }
     return { value: newObj, metadata: Object.keys(objMetadata).length ? objMetadata : undefined };
   }
 
@@ -135,20 +144,25 @@ export class ObjectSerializer implements Serializer<any> {
     for (const key of Object.keys(obj).filter(k => k !== "__proto__" && k !== "constructor" && k !== "prototype")) {
       res[key] = obj[key];
     }
+    const kept = metadata?.[TYPE_ATTRIBUTE];
     for (const key in metadata) {
-      if (key === "type" || key === "__proto__" || key === "constructor" || key === "prototype") {
+      if (key === "__proto__" || key === "constructor" || key === "prototype") {
+        continue;
+      }
+      const attribute = key !== "type" ? metadata[key] : kept?.type ? undefined : kept?.attribute;
+      if (!attribute) {
         continue;
       }
       if (
-        metadata[key].type === "ref" &&
+        attribute.type === "ref" &&
         context.isReference(obj[key], (value: any) => {
           res[key] = value; // Assign to the result object
         })
       ) {
         continue;
       }
-      const serializer = context.getSerializer(metadata[key].type);
-      res[key] = serializer.deserializer(obj[key], metadata[key], context);
+      const serializer = context.getSerializer(attribute.type);
+      res[key] = serializer.deserializer(obj[key], attribute, context);
     }
     for (const key in this.staticProperties) {
       if (typeof this.staticProperties[key] === "function") {

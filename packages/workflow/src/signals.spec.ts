@@ -375,4 +375,35 @@ class SignalsTest extends WorkflowTestBase {
     assert.strictEqual(wait.event, "undefined");
     assert.strictEqual(wait.runAt, NO_TIMEOUT);
   }
+
+  @test
+  async signalsOfOtherSendersDoNotHideTheAcceptedOne() {
+    const create = (senderId: string, n: number) =>
+      runAsSystem(() =>
+        WorkflowSignal.create({
+          event: "approval",
+          key: "o1",
+          payload: { n },
+          senderId,
+          createdAt: n,
+          expiresAt: Date.now() + 3600_000
+        } as any)
+      );
+    for (let n = 0; n < 1100; n++) await create(`other-${n % 11}`, n);
+    await create("alice", 5000);
+    // A store answers one page of the rows to a query
+    const query = WorkflowSignal.query.bind(WorkflowSignal);
+    const cut = vi
+      .spyOn(WorkflowSignal, "query")
+      .mockImplementation((async (q: string, params: any[]) =>
+        query(/LIMIT/.test(q) ? q : `${q} LIMIT 1000`, params)) as any);
+    try {
+      const uuid = await this.launch(this.flow(approvalFlow({}), ["order"]), { order: "o1" }, "alice");
+      await this.drain();
+      assert.strictEqual((await this.instance(uuid)).status, "SUCCESS");
+    } finally {
+      cut.mockRestore();
+    }
+    assert.strictEqual((await this.buffered()).length, 1100);
+  }
 }

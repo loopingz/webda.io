@@ -1317,4 +1317,33 @@ class Serializer {
     assert.deepStrictEqual(revive("Buffer", "text"), Buffer.from("text"));
     assert.deepStrictEqual([...new Uint8Array(revive("ArrayBuffer", [0, 255]))], [0, 255]);
   }
+
+  @test
+  testAttributeNamedTypeKeepsItsType() {
+    const cycle: any = { name: "root" };
+    cycle.type = cycle;
+    const read: any = deserialize(serialize(cycle));
+    assert.strictEqual(read.type, read);
+    for (const value of [
+      { type: new Date(5) },
+      { type: undefined },
+      { type: null, at: new Date(5) },
+      { a: { type: { type: new Map([["k", 1n]]) } } },
+      { type: "Date", at: new Date(5) }
+    ]) {
+      assert.deepStrictEqual(deserialize(serialize(value)), value);
+    }
+    // What is stored already: the same metadata name written for an attribute, and none for `type`
+    assert.deepStrictEqual(
+      deserializeRaw({
+        $serializer: { type: "object", prototype: { type: "object", attribute: { type: "Date" } } },
+        value: { type: "text", prototype: { attribute: "2020-01-01" } }
+      }),
+      { type: "text" }
+    );
+    assert.deepStrictEqual(serializeRaw({ type: new Date(5) }).$serializer, {
+      type: "object",
+      prototype: { attribute: { type: "Date" } }
+    });
+  }
 }

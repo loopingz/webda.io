@@ -1932,15 +1932,31 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
    * @returns true when a signal was consumed
    */
   protected async consumeBuffered(instance: WorkflowInstance, task: WorkflowTask): Promise<boolean> {
-    const signals = (
-      (await WorkflowSignal.query(`event = ? AND key = ? AND expiresAt > ?`, [task.event, task.eventKey, Date.now()]))
-        .results as WorkflowSignal[]
-    ).sort((a, b) => a.createdAt - b.createdAt);
-    for (const signal of signals) {
+    const signals: WorkflowSignal[] = [];
+    // Read by pages, keeping the accepted senders only: the others cannot hide their signals, nor fill the memory
+    for await (const signal of WorkflowSignal.iterate(`event = ? AND key = ? AND expiresAt > ?`, [
+      task.event,
+      task.eventKey,
+      Date.now()
+    ]) as AsyncIterable<WorkflowSignal>) {
+      if (await this.canSignal(this.senderContext(signal), instance, task)) signals.push(signal);
+    }
+    for (const signal of signals.sort((a, b) => a.createdAt - b.createdAt)) {
       // Advanced by the caller (advance)
       if (await this.consumeSignal(signal, instance, task, false)) return true;
     }
     return false;
+  }
+
+  /**
+   * The sender of a buffered signal
+   * @param signal - the buffered signal
+   * @returns its context
+   */
+  protected senderContext(signal: WorkflowSignal): OperationContext {
+    return signal.system
+      ? useSystem()
+      : this.launcherContext({ userId: signal.senderId, identId: signal.senderIdent }, null);
   }
 
   /**
@@ -1958,10 +1974,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     advance: boolean
   ): Promise<boolean> {
     if (signal.expiresAt <= Date.now()) return false;
-    const sender = signal.system
-      ? useSystem()
-      : this.launcherContext({ userId: signal.senderId, identId: signal.senderIdent }, null);
-    if (!(await this.canSignal(sender, instance, task))) return false;
+    if (!(await this.canSignal(this.senderContext(signal), instance, task))) return false;
     try {
       // Consumed once: a concurrent consumer fails the condition
       await WorkflowSignal.ref(signal.uuid).delete("expiresAt" as any, signal.expiresAt as any);

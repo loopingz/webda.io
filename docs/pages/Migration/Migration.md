@@ -292,11 +292,6 @@ Jobs, in the namespace of the Jobs: without the first one the launch fails.
 `consume(callback, MyEvent)` and `receiveMessage(MyEvent)` only fill the data of the event: a key of the message named as
 a method of the class, `constructor` or `__proto__` is ignored.
 
-## `@Masked` attributes
-
-`@Masked("XXXX-")` did nothing: the attribute kept its clear value. It now stores the masked value only. The records
-already stored are masked when they are saved again.
-
 ## Input is validated against the model schema
 
 A request is checked against the input schema `webdac build` generates from the model: a payload Webda 3 let

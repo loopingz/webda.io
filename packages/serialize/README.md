@@ -80,7 +80,9 @@ const restored3 = deserialize(json2); // restored3.self === restored3
 ```
 
 A plain object is stored as is, unless it has values JSON cannot express or a `$serializer` key of its own: it is then
-stored with its metadata, so it always comes back as itself. The value of a binary type or of a list must be an array:
+stored with its metadata, and comes back as itself. The keys `constructor`, `prototype` and `__proto__` are dropped from
+an object stored with metadata, and a reference to an object that is inside a Map or a Set, or under a key with a `/`,
+is not always restored. The value of a binary type or of a list must be an array:
 `deserialize` refuses anything else.
 
 ## Reference

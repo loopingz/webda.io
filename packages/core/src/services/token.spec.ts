@@ -435,6 +435,30 @@ class TokenServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async refreshStopsAtTheFamilyMaxAge() {
+    const svc = this.service;
+    const first = await svc.issue(this.session(), undefined, { clientId: "c" });
+    // Within the limit the family is refreshed, and keeps its creation time
+    const second = await svc.refresh(first.refreshToken, { clientId: "c", maxAge: 3600 });
+    const ref = RefreshToken.ref({ hash: (svc as any).hash(second.refreshToken) } as any);
+    await ref.patch({ createdAt: Date.now() - 2 * 3600 * 1000 } as any);
+    // Without a limit nothing changes
+    const third = await svc.refresh(second.refreshToken, { clientId: "c" });
+    assert.ok(third.refreshToken);
+    // Past the limit the whole family ends
+    await assert.rejects(
+      () => svc.refresh(third.refreshToken, { clientId: "c", maxAge: 3600 }),
+      (err: Error) => err instanceof TokenInvalid && /family expired/.test(err.message)
+    );
+    assert.strictEqual(await svc.verifyAccess(third.accessToken), undefined);
+    await assert.rejects(() => svc.refresh(third.refreshToken, { clientId: "c" }), TokenInvalid);
+    // A family that does not know its creation time is not refreshed under a limit
+    const legacy = await svc.issue(this.session(), undefined, { clientId: "c" });
+    await RefreshToken.ref({ hash: (svc as any).hash(legacy.refreshToken) } as any).patch({ createdAt: null } as any);
+    await assert.rejects(() => svc.refresh(legacy.refreshToken, { clientId: "c", maxAge: 3600 }), TokenInvalid);
+  }
+
+  @test
   async issueHonoursTtlOverrides() {
     const svc = this.service;
     const before = Date.now();

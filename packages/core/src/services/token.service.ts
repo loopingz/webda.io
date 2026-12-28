@@ -500,11 +500,12 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
    * @param options.resource - resource of the new access token: the one the family is bound to, or one of the other
    * resources it may mint tokens for; the family keeps its bound one
    * @param options.issuer - issuer of the new access tokens, see {@link IssueOptions.issuer}
+   * @param options.maxAge - longest life of the family since its first token (s): an older family is revoked
    * @returns new tokens, the rebuilt session and the granted scope
    */
   async refresh(
     refreshToken: string,
-    options: { scope?: Scope; clientId?: string; resource?: string; issuer?: string } = {}
+    options: { scope?: Scope; clientId?: string; resource?: string; issuer?: string; maxAge?: number } = {}
   ): Promise<IssuedTokens & { session: Session; scope?: Scope }> {
     if (typeof refreshToken !== "string" || !refreshToken) {
       throw new TokenInvalid();
@@ -529,6 +530,10 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
     // A token issued to an OAuth client is only refreshed by that client: never by a first-party (client-less) caller
     if ((stored.clientId ?? undefined) !== (options.clientId ?? undefined)) {
       throw new TokenInvalid("Refresh token issued to another client");
+    }
+    if (options.maxAge !== undefined && !((stored.createdAt ?? 0) + options.maxAge * 1000 > now)) {
+      await this.revokeFamily(stored.family);
+      throw new TokenInvalid("Refresh token family expired");
     }
     // Checked before the compare-and-set so an invalid resource does not burn the refresh token
     this.audienceOf(stored.resource, stored.resources, options.resource);

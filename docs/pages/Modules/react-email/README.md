@@ -136,6 +136,8 @@ Escaping keeps a value from adding markup. It does not make it safe as an addres
 
 `text.mustache` and `subject.mustache` are not html: their placeholders stay `{{{key}}}`.
 
+Braces you write around a prop are text and do not change how it is inserted. The value is only known when the mail is sent, so a component cannot transform it (`encodeURIComponent(q)`, `name.toUpperCase()`): the build of such a template fails, use the runtime mode for it.
+
 A locale variant (`emails/event-confirmation/fr-FR/email.tsx` or `emails/event-confirmation.fr-FR.tsx`) also receives its `locale` prop, as in runtime mode.
 
 ## Preview

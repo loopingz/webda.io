@@ -111,7 +111,69 @@ class PrecompileTest {
     const output = resolve(root, "out");
     await precompile({ source: resolve(root, "emails"), output });
     const html = await readFile(resolve(output, "odd/html.mustache"), "utf8");
-    assert.deepStrictEqual(html.match(/\{+[^{}]+\}+/g), ["{{a&amp;b}}", "{{$&amp;}}", "{{typed}}", "{{{raw}}}"]);
+    assert.deepStrictEqual(html.match(/\{+[^{}]+\}+/g), ["{{a&b}}", "{{$&}}", "{{typed}}", "{{{raw}}}"]);
+  }
+
+  /**
+   * Braces written around a prop are text: they never change how its value is inserted
+   */
+  @test
+  async propsBetweenLiteralBraces() {
+    const root = await this.makeOutput();
+    const wraps = [1, 2, 3, 4].flatMap(n => [
+      ["{".repeat(n), "}".repeat(n)],
+      ["{".repeat(n) + " ", " " + "}".repeat(n)]
+    ]);
+    const body = wraps
+      .map(([open, close], i) => {
+        const value = `${JSON.stringify(open)} + name + ${JSON.stringify(close)}`;
+        return `<p id="p${i}" title={${value}}>{${value}}</p>`;
+      })
+      .join("");
+    const files: Record<string, string> = {
+      "braces/email.tsx": [
+        `export default function Braces({ name, raw }) { return <div>${body}<i>{"{" + raw + "}"}</i></div>; }`,
+        'Braces.PreviewProps = { name: "Marie", raw: "x" };',
+        'Braces.UnescapedProps = ["raw"];',
+        `Braces.Subject = ({ name }) => ${JSON.stringify(wraps)}.map(([open, close]) => open + name + close).join("/");`,
+        ""
+      ].join("\n")
+    };
+    await this.writeTree(resolve(root, "emails"), files);
+    const name = `<b>O'N & "x"</b>`;
+    const escaped = "&lt;b&gt;O&#39;N &amp; &quot;x&quot;&lt;/b&gt;".replace("/", "&#x2F;");
+    for (const pretty of [false, true]) {
+      const output = resolve(root, `out-${pretty}`);
+      assert.deepStrictEqual((await precompile({ source: resolve(root, "emails"), output, pretty })).failed, []);
+      const rendered = await new TemplateRenderer({ folders: [output] }).renderAll("braces", { name, raw: "<u>r</u>" });
+      const html = rendered.html.replace(/\s+/g, " ");
+      assert.ok(!html.includes("<b>"), html);
+      wraps.forEach(([open, close], i) => {
+        const paragraph = new RegExp(`<p id="p${i}" title="([^"]*)" ?>(.*?)</p>`).exec(html) as RegExpExecArray;
+        assert.strictEqual(paragraph[1].trim(), open + escaped + close, `attribute ${i}`);
+        assert.strictEqual(paragraph[2].trim(), open + escaped + close, `text ${i}`);
+        assert.ok(rendered.text.includes(open + name + close), `text part ${i}`);
+      });
+      assert.ok(html.includes("{<u>r</u>}"), html);
+      assert.strictEqual(rendered.subject, wraps.map(([open, close]) => open + name + close).join("/"));
+    }
+  }
+
+  /**
+   * A prop the component transforms cannot be a placeholder: the template fails instead of sending a wrong mail
+   */
+  @test
+  async transformedPropsFail() {
+    const root = await this.makeOutput();
+    const email = (props: string, content: string) =>
+      `export default function E(p) { return <a href={${content}}>x</a>; }\nE.PreviewProps = ${props};\n`;
+    await this.writeTree(resolve(root, "emails"), {
+      "encoded/email.tsx": email('{ q: "1" }', '"https://x.io/?q=" + encodeURIComponent(p.q)'),
+      "upper/email.tsx": email('{ q: "1" }', "p.q.toUpperCase()"),
+      "name/email.tsx": email('{ "&q": "1" }', 'p["&q"]')
+    });
+    const result = await precompile({ source: resolve(root, "emails"), output: resolve(root, "out") });
+    assert.deepStrictEqual([result.failed.sort(), result.generated], [["encoded", "name", "upper"], []]);
   }
 
   @test

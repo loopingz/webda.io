@@ -375,8 +375,10 @@ export class PostgresSchemaVersionsTest extends WebdaApplicationTest {
   @test
   async registryUnavailableFailsClosed() {
     const repository: any = useRepository(useModel("Webda/SchemaVersion") as any);
-    const query = repository.query;
-    repository.query = () => Promise.reject(new Error("registry down"));
+    const iterate = repository.iterate;
+    repository.iterate = () => {
+      throw new Error("registry down");
+    };
     try {
       await assert.rejects(
         () => this.start("relational", { appVersion: "1.0.0" }),
@@ -390,7 +392,7 @@ export class PostgresSchemaVersionsTest extends WebdaApplicationTest {
       );
       assert.deepStrictEqual(await this.columns("rel_post"), [], "no DDL ran");
     } finally {
-      repository.query = query;
+      repository.iterate = iterate;
     }
     // The registration is part of the DDL transaction: a registry write failure rolls the DDL back
     const create = repository.create;

@@ -30,7 +30,7 @@ import {
   V3_PASSWORD_MAPPED,
   WebdaError
 } from "@webda/core";
-import type { ModelClass } from "@webda/models";
+import { collect, type ModelClass } from "@webda/models";
 import { domainToUnicode } from "node:url";
 import {
   AccountExists,
@@ -969,7 +969,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
   protected async listIdents(userId: string): Promise<Ident[]> {
     return runAsSystem(async () => {
       const IdentModel = this.getIdentModel();
-      const idents = (await IdentModel.query("_user = ?", [userId])).results;
+      const idents = await collect(IdentModel.iterate("_user = ?", [userId]));
       if (!idents.some(i => i.getLegacyUID())) {
         return idents;
       }

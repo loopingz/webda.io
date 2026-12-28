@@ -11,6 +11,7 @@ import {
   EventRepository,
   InstanceCache,
   MemoryRepository,
+  scanBudget,
   SecretString,
   Store,
   ModelNotFoundError,
@@ -129,6 +130,10 @@ export interface DynamoFindResult<T> {
    */
   results: T[];
   /**
+   * For each item, the token of the page starting after it
+   */
+  tokens: string[];
+  /**
    * Part of the query that DynamoDB cannot evaluate
    */
   filter: WebdaQL.Expression;
@@ -136,6 +141,25 @@ export interface DynamoFindResult<T> {
    * Next page token
    */
   continuationToken?: string;
+}
+
+/**
+ * Items read by the first request of a filtered query; each next one reads ten times more, up to {@link MAX_PAGE}
+ */
+const FILTERED_PAGE = 100;
+
+/**
+ * Most items read by one request of a filtered query: DynamoDB also stops at 1 MB
+ */
+const MAX_PAGE = 1000;
+
+/**
+ * Continuation token of a DynamoDB key
+ * @param key - the key of the last item read
+ * @returns the token
+ */
+function pageToken(key: Record<string, any>): string {
+  return Buffer.from(JSON.stringify(key)).toString("base64");
 }
 
 /**
@@ -770,14 +794,16 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
    *
    * @see https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/Query.html
    * @see https://docs.aws.amazon.com/amazondynamodb/latest/developerguide/GSI.html
+   * One request is sent: the page can hold fewer items than the LIMIT, or none, and have a next one. It can hold more
+   * too, `tokens` then tells where to continue after any of them.
    * @param query - the parsed query
+   * @param round - how many pages were read before this one for the same query: the pages grow
    * @returns the items and the residual filter
    */
-  async find(query: WebdaQL.Query): Promise<DynamoFindResult<InstanceType<T>>> {
+  async find(query: WebdaQL.Query, round: number = 0): Promise<DynamoFindResult<InstanceType<T>>> {
     let scan = true;
     let IndexName = undefined;
-    let result: ScanCommandOutput | QueryCommandOutput;
-    const limit = query.limit ?? 1000;
+    const limit = query.limit || 1000;
     const primaryKeys = { [KEY_ATTRIBUTE]: null };
     Object.keys(this.globalIndexes).forEach(name => {
       primaryKeys[this.globalIndexes[name].key] = name;
@@ -799,7 +825,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     }
     // A FALSE conjunct matches nothing: do not hit DynamoDB (never fail open)
     if (processingExpression.children.some(c => c instanceof WebdaQL.BooleanExpression && !c.value)) {
-      return { results: [], filter, continuationToken: undefined };
+      return { results: [], tokens: [], filter, continuationToken: undefined };
     }
     // A TRUE conjunct is neutral
     processingExpression = new WebdaQL.AndExpression(
@@ -931,45 +957,45 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     if (!Object.keys(ExpressionAttributeValues).length) {
       ExpressionAttributeValues = undefined;
     }
-    let ExclusiveStartKey = query.continuationToken
+    const ExclusiveStartKey = query.continuationToken
       ? JSON.parse(Buffer.from(query.continuationToken, "base64").toString())
       : undefined;
-    // Scan if not primary key was provided
-    if (scan) {
-      const Items = [];
-      do {
-        result = await this.client.scan({
-          TableName: this.table,
-          FilterExpression: FilterExpression.length ? FilterExpression.join(" AND ") : undefined,
-          ExclusiveStartKey,
-          ExpressionAttributeNames,
-          ExpressionAttributeValues,
-          Limit: limit - Items.length
-        });
-        Items.push(...result.Items);
-        result.Items = Items;
-        ExclusiveStartKey = result.LastEvaluatedKey;
-      } while (Items.length < limit && result.LastEvaluatedKey);
-    } else {
-      result = await this.client.query({
-        TableName: this.table,
-        IndexName,
-        ExclusiveStartKey,
-        KeyConditionExpression,
-        FilterExpression: FilterExpression.length ? FilterExpression.join(" AND ") : undefined,
-        ExpressionAttributeNames,
-        ExpressionAttributeValues,
-        Limit: limit,
-        ScanIndexForward: sortOrder === "ASC"
-      });
+    const params = {
+      TableName: this.table,
+      ExclusiveStartKey,
+      FilterExpression: FilterExpression.length ? FilterExpression.join(" AND ") : undefined,
+      ExpressionAttributeNames,
+      ExpressionAttributeValues
+    };
+    // DynamoDB applies Limit to the items it reads, before the filter: with a filter, a page of the size wanted would
+    // be one request per item
+    const filtered = FilterExpression.length > 0 || filter.children.length > 0;
+    let Limit = filtered || round > 0 ? Math.max(limit, Math.min(FILTERED_PAGE * 10 ** round, MAX_PAGE)) : limit;
+    const budget = scanBudget();
+    if (budget) {
+      Limit = Math.max(1, Math.min(Limit, budget.limits.maxItems - budget.used));
     }
+    // Scan if not primary key was provided
+    const result: ScanCommandOutput | QueryCommandOutput = scan
+      ? await this.client.scan({ ...params, Limit })
+      : await this.client.query({
+          ...params,
+          IndexName,
+          KeyConditionExpression,
+          Limit,
+          ScanIndexForward: sortOrder === "ASC"
+        });
+    budget?.take(result.ScannedCount ?? result.Items.length);
+    // Restricted to this model from the stored type (Webda 3 forms included), before hydration
+    const items = result.Items.filter(c => this.belongsToModel(storedType(c)));
+    const index = IndexName ? this.globalIndexes[IndexName] : undefined;
+    const keys = [KEY_ATTRIBUTE, index?.key, index?.sort].filter(name => name !== undefined);
     return {
-      // Restricted to this model from the stored type (Webda 3 forms included), before hydration
-      results: result.Items.filter(c => this.belongsToModel(storedType(c))).map(c => this.fromItem(c)),
+      // Before hydration, which may change the item
+      tokens: items.map(item => pageToken(Object.fromEntries(keys.map(name => [name, item[name]])))),
+      results: items.map(c => this.fromItem(c)),
       filter,
-      continuationToken: result.LastEvaluatedKey
-        ? Buffer.from(JSON.stringify(result.LastEvaluatedKey)).toString("base64")
-        : undefined
+      continuationToken: result.LastEvaluatedKey ? pageToken(result.LastEvaluatedKey) : undefined
     };
   }
 
@@ -995,7 +1021,8 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
    * Query the table
    *
    * Pages are retrieved until the limit is reached, applying the part of the
-   * filter that DynamoDB cannot evaluate and restricting to the model hierarchy
+   * filter that DynamoDB cannot evaluate and restricting to the model hierarchy. For the query of a client, it also
+   * ends when its `scanBudget()` is spent: the results are then fewer than the limit, with a token to continue.
    * @override
    * @param query - the WebdaQL query
    * @returns the results and the continuation token
@@ -1005,24 +1032,33 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     const parsed: WebdaQL.Query = typeof query === "string" ? WebdaQL.parse(query) : WebdaQL.normalizeQuery(query);
     // DELETE / UPDATE go to deleteMany / updateMany; a field list is not a projection here
     WebdaQL.assertFilterQuery(parsed);
-    const limit = parsed.limit ?? 1000;
+    const limit = parsed.limit || 1000;
     const results: InstanceType<T>[] = [];
+    const budget = scanBudget();
+    const steps = WebdaQL.evaluationBudget();
     let continuationToken = parsed.continuationToken;
-    const budget = WebdaQL.evaluationBudget();
+    let round = 0;
     do {
-      const page = await this.find({
-        ...parsed,
-        filter: parsed.filter,
-        limit: limit - results.length,
-        continuationToken
-      } as WebdaQL.Query);
-      results.push(...page.results.filter(item => page.filter.eval(item, budget)));
+      const page = await this.find(
+        { ...parsed, filter: parsed.filter, limit: limit - results.length, continuationToken } as WebdaQL.Query,
+        round++
+      );
       continuationToken = page.continuationToken;
-    } while (results.length < limit && continuationToken);
-    return {
-      results,
-      continuationToken: results.length >= limit ? continuationToken : undefined
-    };
+      for (const [i, item] of page.results.entries()) {
+        if (!page.filter.eval(item, steps)) {
+          continue;
+        }
+        results.push(item);
+        if (results.length >= limit) {
+          // The items after the last one returned are for the next page
+          if (i < page.results.length - 1) {
+            continuationToken = page.tokens[i];
+          }
+          break;
+        }
+      }
+    } while (results.length < limit && continuationToken && !budget?.exhausted);
+    return { results, continuationToken };
   }
 
   /**

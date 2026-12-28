@@ -74,7 +74,9 @@ to the cap), the next pages do not need it again.
 | `"gte"`    | the count stopped at `MAX_QUERY_COUNT`: the real total is **at least** `value` |
 
 Show `"10,000+"` for `{ value: 10000, relation: "gte" }`. The cap bounds the cost of a count on large tables: the
-store reads at most `MAX_QUERY_COUNT + 1` rows.
+store reads at most `MAX_QUERY_COUNT + 1` matches. On a store that counts by reading its items, the
+[limits of a client query](../../Modules/core/Stores.md#work-done-for-a-client-query) also end the count: `value` is
+then what was counted so far, with `"gte"`.
 
 The count runs **concurrently** with the first page, so the latency is the longest of the two, not their sum
 (GraphQL resolves `total` once the page is resolved).

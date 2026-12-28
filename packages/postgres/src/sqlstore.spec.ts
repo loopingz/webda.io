@@ -15,26 +15,30 @@ class FakeModel {}
  * Build a repository on a fake client that records every query
  * @returns the repository and the captured queries
  */
-function makeRepository(): { repo: PostgresRepository<any>; queries: string[] } {
+function makeRepository(): { repo: PostgresRepository<any>; queries: string[]; parameters: any[][] } {
   const queries: string[] = [];
+  const parameters: any[][] = [];
   const client: SQLClient = {
-    query: async (q: string) => {
+    query: async (q: string, values: any[] = []) => {
       queries.push(q);
+      parameters.push(values);
       return { rows: [], rowCount: 0 };
     }
   };
-  return { repo: new PostgresRepository(FakeModel as any, ["uuid"], client, "items"), queries };
+  return { repo: new PostgresRepository(FakeModel as any, ["uuid"], client, "items"), queries, parameters };
 }
 
 /**
  * Translate a WebdaQL query and return the generated WHERE clause
  * @param query - the WebdaQL query
+ * @param values - the parameters the statement must have
  * @returns the SQL condition part (before LIMIT)
  */
-async function where(query: string): Promise<string> {
-  const { repo, queries } = makeRepository();
+async function where(query: string, ...values: string[]): Promise<string> {
+  const { repo, queries, parameters } = makeRepository();
   await repo.query(query);
-  return queries[0].replace(/^SELECT \* FROM items WHERE /, "").replace(/ LIMIT \d+$/, "");
+  expect(parameters[0]).toEqual(values);
+  return queries[0].replace(/^SELECT \* FROM items WHERE /, "").replace(/ ORDER BY uuid LIMIT \d+$/, "");
 }
 
 describe("SQLComparisonExpression", () => {
@@ -52,28 +56,35 @@ describe("SQLComparisonExpression", () => {
 describe("PostgresRepository query translation", () => {
   it("translates IS NULL and IS NOT NULL", async () => {
     expect(await where("name IS NULL")).toBe("data#>>'{name}' IS NULL");
-    expect(await where("a.b IS NOT NULL AND c = 'x'")).toBe("data#>>'{a,b}' IS NOT NULL AND data#>>'{c}' = 'x'");
+    expect(await where("a.b IS NOT NULL AND c = 'x'", "x")).toBe("data#>>'{a,b}' IS NOT NULL AND data#>>'{c}' = $1");
   });
 
-  it("escapes a quote injection attempt", async () => {
-    expect(await where("name = 'x'' OR 1=1 --'")).toBe("data#>>'{name}' = 'x'' OR 1=1 --'");
+  it("binds every string of a query, whatever it holds", async () => {
+    const text = "x' OR 1=1 --\\";
+    const literal = `'${text.replaceAll("'", "''").replaceAll("\\", "\\\\")}'`;
+    expect(await where(`name = ${literal}`, text)).toBe("data#>>'{name}' = $1");
+    expect(await where(WebdaQL.escape(["name = ", ""], ["it's"]), "it's")).toBe("data#>>'{name}' = $1");
+    expect(await where("name LIKE 'o''brien%'", "o'brien%")).toBe("data#>>'{name}' LIKE $1 ESCAPE '!'");
+    expect(await where("name IN ['a''b', 'c']", "a'b", "c")).toBe("data#>>'{name}' = $1 OR data#>>'{name}' = $2");
+    expect(await where("tags CONTAINS 'a''b'", '["a\'b"]')).not.toContain("a''b");
   });
 
-  it("escapes quotes produced by escape()", async () => {
-    expect(await where(WebdaQL.escape(["name = ", ""], ["it's"]))).toBe("data#>>'{name}' = 'it''s'");
-  });
-
-  it("escapes quotes in LIKE patterns", async () => {
-    expect(await where("name LIKE 'o''brien%'")).toBe("data#>>'{name}' LIKE 'o''brien%' ESCAPE '!'");
+  it("binds the values of counts, aggregations and bulk statements", async () => {
+    const { repo, queries, parameters } = makeRepository();
+    await repo.count("name = 'v1'").catch(() => undefined);
+    await repo.aggregate({ filter: "name = 'v1'", metrics: { n: { count: "*" } } } as any).catch(() => undefined);
+    await repo.deleteMany("DELETE WHERE name = 'v1' LIMIT 2");
+    await repo.updateMany("UPDATE SET other = 'v2' WHERE name = 'v1'");
+    expect(queries).toHaveLength(4);
+    for (const [i, q] of queries.entries()) {
+      expect(q).not.toMatch(/v1|v2/);
+      expect(parameters[i]).toContain("v1");
+    }
   });
 
   it("writes LIKE patterns with their own escape character", async () => {
-    expect(await where("name LIKE 'a\\%b\\_c_%!'")).toBe("data#>>'{name}' LIKE 'a!%b!_c_%!!' ESCAPE '!'");
-    expect(await where("name LIKE 'a\\\\b\\c'")).toBe("data#>>'{name}' LIKE 'a\\b\\c' ESCAPE '!'");
-  });
-
-  it("escapes quotes in IN values", async () => {
-    expect(await where("name IN ['a''b', 'c']")).toBe("data#>>'{name}' = 'a''b' OR data#>>'{name}' = 'c'");
+    expect(await where("name LIKE 'a\\%b\\_c_%!'", "a!%b!_c_%!!")).toBe("data#>>'{name}' LIKE $1 ESCAPE '!'");
+    expect(await where("name LIKE 'a\\\\b\\c'", "a\\b\\c")).toBe("data#>>'{name}' LIKE $1 ESCAPE '!'");
   });
 
   it("translates a TRUE filter to match everything", async () => {
@@ -424,7 +435,7 @@ describe("PostgresRepository count", () => {
       relation: "eq",
       native: true
     });
-    expect(queries).toEqual([`SELECT COUNT(*) AS n FROM items WHERE (data#>>'{name}' = 'x')`]);
+    expect(queries).toEqual([`SELECT COUNT(*) AS n FROM items WHERE (data#>>'{name}' = $1)`]);
   });
 
   it("runs one capped sub-select for a count with max", async () => {
@@ -441,8 +452,8 @@ describe("PostgresRepository count", () => {
     await repo.count("kind = 'dog'", undefined, { max: 3 });
     const classCondition = `(lower(data->>'__type') IN ('test/dog'))`;
     expect(queries).toEqual([
-      `SELECT COUNT(*) AS n FROM items WHERE (data#>>'{kind}' = 'dog') AND ${classCondition}`,
-      `SELECT COUNT(*) AS n FROM (SELECT 1 FROM items WHERE (data#>>'{kind}' = 'dog') AND ${classCondition} LIMIT 4) s`
+      `SELECT COUNT(*) AS n FROM items WHERE (data#>>'{kind}' = $1) AND ${classCondition}`,
+      `SELECT COUNT(*) AS n FROM (SELECT 1 FROM items WHERE (data#>>'{kind}' = $1) AND ${classCondition} LIMIT 4) s`
     ]);
     const parent = counting(Animal, "2");
     await parent.repo.count();

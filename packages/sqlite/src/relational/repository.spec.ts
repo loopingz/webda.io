@@ -167,6 +167,20 @@ export class SQLiteRelationalRepositoryTest extends WebdaApplicationTest {
   }
 
   @test
+  async pagesFollowCompositeKeys() {
+    const repo = this.repo(RelPair);
+    for (let i = 0; i < 100; i++) {
+      await repo.create({ a: ["a", "B", "é", "Z"][i % 4], b: `b${i}`, label: String(i) } as any);
+    }
+    const labels = await Array.fromAsync(repo.iterate("LIMIT 7"), (p: any) => Number(p.label));
+    assert.deepStrictEqual(
+      labels.sort((a, b) => a - b),
+      Array.from({ length: 100 }, (_, i) => i)
+    );
+    await assert.rejects(() => repo.query("OFFSET 'abc'"), /Invalid continuation token/);
+  }
+
+  @test
   async getDecodesTypedColumnsExtraAndJunctions() {
     await this.seedPosts();
     const post: any = await this.repo(RelPost).get("p1");

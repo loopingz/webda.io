@@ -6,7 +6,7 @@ import {
   useApplication
 } from "@webda/core";
 import type { ModelClass } from "@webda/core";
-import { decodePrimaryKey, encodePrimaryKey } from "@webda/models";
+import { decodePrimaryKey, encodePrimaryKey, keyToken } from "@webda/models";
 import * as WebdaQL from "@webda/ql";
 import { KEY_COLUMN, referenceIdentifier } from "@webda/sql-schema";
 import type {
@@ -18,7 +18,7 @@ import type {
   TablePlan
 } from "@webda/sql-schema";
 import { SQLComparisonExpression } from "../comparison.js";
-import { sqlString } from "../dialect.js";
+import { sqlString, sqlValue } from "../dialect.js";
 import type { SQLClient } from "../dialect.js";
 import { SQLRepository } from "../repository.js";
 import { SQLColumnComparisonExpression, SQLConditionExpression } from "./comparison.js";
@@ -309,7 +309,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     const conditions: string[] = [];
     let rest = path.slice(1);
     if (relation.kind === "linksMap" && rest.length) {
-      conditions.push(`${this.junctionColumn(table, KEY_COLUMN)} = ${sqlString(rest[0])}`);
+      conditions.push(`${this.junctionColumn(table, KEY_COLUMN)} = ${sqlValue(rest[0])}`);
       rest = rest.slice(1);
       if (!rest.length) {
         if (!unary) {
@@ -379,7 +379,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     if (!parts) {
       return "FALSE";
     }
-    return targets.map((c, i) => `${this.junctionColumn(table, c.name)} = ${sqlString(parts[i])}`).join(" AND ");
+    return targets.map((c, i) => `${this.junctionColumn(table, c.name)} = ${sqlValue(parts[i])}`).join(" AND ");
   }
 
   /**
@@ -471,7 +471,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
       return new SQLConditionExpression(this.dialect.like(text, String(expression.value)));
     }
     return new SQLConditionExpression(
-      typeof expression.value === "string" ? `${text} ${expression.operator} ${sqlString(expression.value)}` : "FALSE"
+      typeof expression.value === "string" ? `${text} ${expression.operator} ${sqlValue(expression.value)}` : "FALSE"
     );
   }
 
@@ -783,27 +783,49 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     // A query object built or changed by code goes back through the grammar before any SQL is written
     const parsed = typeof queryStr === "string" ? WebdaQL.parse(queryStr) : WebdaQL.normalizeQuery(queryStr);
     WebdaQL.assertFilterQuery(parsed);
-    let sql = this.getFilterCondition(parsed.filter);
-    const offset = parseInt((parsed as any).continuationToken || "0", 10);
-    if (parsed.orderBy?.length) {
-      sql += ` ORDER BY ${parsed.orderBy
-        // NULL is the smallest value on every engine: first ascending, last descending
-        .map(
-          (c: any) =>
-            `${this.mapExpressionAttribute(c.field.split("."))} ${c.direction} NULLS ${c.direction === "DESC" ? "LAST" : "FIRST"}`
-        )
-        .join(", ")}`;
+    const args: any[] = [];
+    let sql = this.getFilterCondition(parsed.filter, args);
+    // NULL is the smallest value on every engine: first ascending, last descending
+    const order = (parsed.orderBy ?? []).map(
+      c =>
+        `${this.mapExpressionAttribute(c.field.split("."))} ${c.direction} NULLS ${c.direction === "DESC" ? "LAST" : "FIRST"}`
+    );
+    const keys = this.keyColumns();
+    const start = this.startOfPage(
+      (parsed as any).continuationToken,
+      order.length > 0,
+      this.mapping.primaryKey.map((name, i) => ({
+        column: keys[i],
+        text: ["text", "varchar"].includes(this.mapping.table.columns.find(c => c.name === name)!.type.kind)
+      }))
+    );
+    const { offset, after } = start;
+    if (after) {
+      sql += ` AND ${this.afterKey(after, args)}`;
     }
+    // The key last: a page counts the rows before it, their order must be the same each time
+    sql += ` ORDER BY ${[...order, ...start.keys].join(", ")}`;
     const limit = parsed.limit || 1000;
     sql += ` LIMIT ${limit}`;
     if (offset) {
       sql += ` OFFSET ${offset}`;
     }
-    const res = await this.execute(`SELECT ${this.selectList()} FROM ${this.q(this.table)} WHERE ${sql}`, []);
+    // The keys as the engine compares them: the driver can round a date or a number
+    const exact = keys.map((key, i) => `${this.sql.exactValue?.(key) ?? key} AS ${this.q(`__key${i}`)}`);
+    const res = await this.executeRead(
+      `SELECT ${[this.selectList(), ...(order.length ? [] : exact)].join(", ")} FROM ${this.q(this.table)} WHERE ${sql}`,
+      args
+    );
     const results = await this.toInstances(res.rows);
+    const last = res.rows[res.rows.length - 1];
     return {
       results,
-      continuationToken: limit <= results.length ? (offset + limit).toString() : undefined
+      continuationToken:
+        limit > results.length
+          ? undefined
+          : order.length
+            ? start.next(limit)
+            : keyToken(keys.map((_, i) => last[`__key${i}`]))
     };
   }
 
@@ -1428,7 +1450,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
       }
     }
     const res = await this.execute(
-      `UPDATE ${this.q(this.table)} SET ${sets.join(", ")} WHERE ${this.getStatementCondition(parsed)}`,
+      `UPDATE ${this.q(this.table)} SET ${sets.join(", ")} WHERE ${this.getStatementCondition(parsed, args)}`,
       args
     );
     return res.rowCount;

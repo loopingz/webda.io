@@ -1,5 +1,6 @@
-import type { JSONType, SQLDialect, UpdatedAt } from "@webda/sql";
-import { sqlString } from "@webda/sql";
+import type { JSONType, SQLClient, SQLDialect, UpdatedAt } from "@webda/sql";
+import pg from "pg";
+import { sqlString, sqlValue } from "@webda/sql";
 import * as WebdaQL from "@webda/ql";
 import { parseQualifiedName, quoteIdent } from "./identifiers.js";
 
@@ -13,6 +14,11 @@ export class PostgresDialect implements SQLDialect {
    * Binary collation
    */
   readonly binaryCollation = `COLLATE "C"`;
+
+  /** @override the cast accepts the tables whose key is a `uuid`, which has no collation */
+  binaryText(column: string): string {
+    return `CAST(${column} AS text) COLLATE "C"`;
+  }
 
   /** @override */
   placeholder(i: number): string {
@@ -72,7 +78,7 @@ export class PostgresDialect implements SQLDialect {
 
   /** @override */
   contains(json: string, value: string | number | boolean): string {
-    return `(CASE WHEN jsonb_typeof(${json}) = 'array' THEN ${json} END) @> ${sqlString(JSON.stringify([value]))}::jsonb`;
+    return `(CASE WHEN jsonb_typeof(${json}) = 'array' THEN ${json} END) @> ${sqlValue(JSON.stringify([value]))}::jsonb`;
   }
 
   /**
@@ -86,7 +92,7 @@ export class PostgresDialect implements SQLDialect {
       one: "_",
       literal: char => (char === "%" || char === "_" || char === "!" ? `!${char}` : char)
     });
-    return `${text} LIKE ${sqlString(rendered)} ESCAPE '!'`;
+    return `${text} LIKE ${sqlValue(rendered)} ESCAPE '!'`;
   }
 
   /** @override */
@@ -225,6 +231,55 @@ export class PostgresDialect implements SQLDialect {
   /** @override */
   isObjectRow(): string {
     return `jsonb_typeof(data) = 'object'`;
+  }
+
+  /**
+   * `statement_timeout`, for this statement alone: a pool runs it in a read-only transaction on one connection; a
+   * client given for a transaction gets its default back afterwards
+   * @override
+   */
+  async queryWithin(
+    client: SQLClient | pg.Pool,
+    timeout: number,
+    q: string,
+    values: any[]
+  ): Promise<{ rows: any[]; rowCount: number } | undefined> {
+    if (!(client instanceof pg.Pool) && client.withConnection) {
+      // SET LOCAL only counts in a transaction: the statements of the others wait until its end
+      return client.withConnection(own => this.queryWithin(own, timeout, q, values));
+    }
+    const limit = `SET LOCAL statement_timeout = ${Math.floor(timeout)}`;
+    const pooled = client instanceof pg.Pool ? await client.connect() : undefined;
+    const connection = <SQLClient>(pooled ?? client);
+    // The pool only listens to the errors of its idle clients: a lost connection fails the pending statement anyway
+    const onError = () => {};
+    pooled?.on("error", onError);
+    let failure: unknown;
+    try {
+      await connection.query(pooled ? `BEGIN READ ONLY; ${limit}` : limit);
+      const res = await connection.query(q, values);
+      await connection.query(pooled ? "COMMIT" : "SET LOCAL statement_timeout = DEFAULT");
+      return res;
+    } catch (err: any) {
+      failure = err;
+      // query_canceled
+      if (err?.code === "57014") {
+        return undefined;
+      }
+      throw err;
+    } finally {
+      if (pooled) {
+        // A failed rollback leaves a connection in an unknown state: it is closed rather than given back
+        const broken =
+          failure !== undefined &&
+          (await pooled.query("ROLLBACK").then(
+            () => false,
+            () => true
+          ));
+        pooled.off("error", onError);
+        pooled.release(broken);
+      }
+    }
   }
 
   /**

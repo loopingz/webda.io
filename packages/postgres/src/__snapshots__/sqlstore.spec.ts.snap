@@ -175,140 +175,168 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     ],
   },
   {
-    "q": "SELECT * FROM animals WHERE (TRUE) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
+    "q": "SELECT * FROM animals WHERE (TRUE) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM items WHERE TRUE LIMIT 1000",
+    "q": "SELECT * FROM items WHERE TRUE ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) < 2) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
+    "q": "SELECT * FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) < 2) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) < 2 LIMIT 1000",
+    "q": "SELECT * FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) < 2 ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) = 1) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
+    "q": "SELECT * FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) = 1) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) = 1 LIMIT 1000",
+    "q": "SELECT * FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) = 1 ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) IS DISTINCT FROM 1) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
+    "q": "SELECT * FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) IS DISTINCT FROM 1) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) IS DISTINCT FROM 1 LIMIT 1000",
+    "q": "SELECT * FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) IS DISTINCT FROM 1 ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM animals WHERE (data#>>'{n}' = 'abc') AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
+    "q": "SELECT * FROM animals WHERE (data#>>'{n}' = $1) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY uuid LIMIT 1000",
+    "values": [
+      "abc",
+    ],
+  },
+  {
+    "q": "SELECT * FROM items WHERE data#>>'{n}' = $1 ORDER BY uuid LIMIT 1000",
+    "values": [
+      "abc",
+    ],
+  },
+  {
+    "q": "SELECT * FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{b}') = 'boolean' THEN (data#>>'{b}')::boolean END) = TRUE) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM items WHERE data#>>'{n}' = 'abc' LIMIT 1000",
+    "q": "SELECT * FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{b}') = 'boolean' THEN (data#>>'{b}')::boolean END) = TRUE ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{b}') = 'boolean' THEN (data#>>'{b}')::boolean END) = TRUE) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
+    "q": "SELECT * FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{b}') = 'boolean' THEN (data#>>'{b}')::boolean END) IS DISTINCT FROM TRUE) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{b}') = 'boolean' THEN (data#>>'{b}')::boolean END) = TRUE LIMIT 1000",
+    "q": "SELECT * FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{b}') = 'boolean' THEN (data#>>'{b}')::boolean END) IS DISTINCT FROM TRUE ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{b}') = 'boolean' THEN (data#>>'{b}')::boolean END) IS DISTINCT FROM TRUE) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
+    "q": "SELECT * FROM animals WHERE (data#>>'{s}' = $1) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY uuid LIMIT 1000",
+    "values": [
+      "x",
+    ],
+  },
+  {
+    "q": "SELECT * FROM items WHERE data#>>'{s}' = $1 ORDER BY uuid LIMIT 1000",
+    "values": [
+      "x",
+    ],
+  },
+  {
+    "q": "SELECT * FROM animals WHERE (data#>>'{s}' IS DISTINCT FROM $1) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY uuid LIMIT 1000",
+    "values": [
+      "x",
+    ],
+  },
+  {
+    "q": "SELECT * FROM items WHERE data#>>'{s}' IS DISTINCT FROM $1 ORDER BY uuid LIMIT 1000",
+    "values": [
+      "x",
+    ],
+  },
+  {
+    "q": "SELECT * FROM animals WHERE (data#>>'{s}' LIKE $1 ESCAPE '!') AND (lower(data->>'__type') IN ('test/dog')) ORDER BY uuid LIMIT 1000",
+    "values": [
+      "a%",
+    ],
+  },
+  {
+    "q": "SELECT * FROM items WHERE data#>>'{s}' LIKE $1 ESCAPE '!' ORDER BY uuid LIMIT 1000",
+    "values": [
+      "a%",
+    ],
+  },
+  {
+    "q": "SELECT * FROM animals WHERE (data#>>'{s}' IS NULL) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{b}') = 'boolean' THEN (data#>>'{b}')::boolean END) IS DISTINCT FROM TRUE LIMIT 1000",
+    "q": "SELECT * FROM items WHERE data#>>'{s}' IS NULL ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM animals WHERE (data#>>'{s}' = 'x') AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
+    "q": "SELECT * FROM animals WHERE (data#>>'{n}' IS NOT NULL) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM items WHERE data#>>'{s}' = 'x' LIMIT 1000",
+    "q": "SELECT * FROM items WHERE data#>>'{n}' IS NOT NULL ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM animals WHERE (data#>>'{s}' IS DISTINCT FROM 'x') AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
+    "q": "SELECT * FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{tags}') = 'array' THEN data#>'{tags}' END) @> $1::jsonb) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY uuid LIMIT 1000",
+    "values": [
+      "["x"]",
+    ],
+  },
+  {
+    "q": "SELECT * FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{tags}') = 'array' THEN data#>'{tags}' END) @> $1::jsonb ORDER BY uuid LIMIT 1000",
+    "values": [
+      "["x"]",
+    ],
+  },
+  {
+    "q": "SELECT * FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) = 1 OR (CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) = 5) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM items WHERE data#>>'{s}' IS DISTINCT FROM 'x' LIMIT 1000",
+    "q": "SELECT * FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) = 1 OR (CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) = 5 ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM animals WHERE (data#>>'{s}' LIKE 'a%' ESCAPE '!') AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
+    "q": "SELECT * FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) < 2 OR (CASE WHEN jsonb_typeof(data#>'{b}') = 'boolean' THEN (data#>>'{b}')::boolean END) = TRUE) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM items WHERE data#>>'{s}' LIKE 'a%' ESCAPE '!' LIMIT 1000",
+    "q": "SELECT * FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) < 2 OR (CASE WHEN jsonb_typeof(data#>'{b}') = 'boolean' THEN (data#>>'{b}')::boolean END) = TRUE ORDER BY uuid LIMIT 1000",
     "values": [],
   },
   {
-    "q": "SELECT * FROM animals WHERE (data#>>'{s}' IS NULL) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
-    "values": [],
+    "q": "SELECT * FROM animals WHERE (data#>>'{a,b}' = $1) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY data#>>'{a,b}' DESC, data#>>'{n}' ASC, uuid LIMIT 5 OFFSET 10",
+    "values": [
+      "x",
+    ],
   },
   {
-    "q": "SELECT * FROM items WHERE data#>>'{s}' IS NULL LIMIT 1000",
-    "values": [],
+    "q": "SELECT * FROM items WHERE data#>>'{a,b}' = $1 ORDER BY data#>>'{a,b}' DESC, data#>>'{n}' ASC, uuid LIMIT 5 OFFSET 10",
+    "values": [
+      "x",
+    ],
   },
   {
-    "q": "SELECT * FROM animals WHERE (data#>>'{n}' IS NOT NULL) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
-    "values": [],
+    "q": "SELECT * FROM animals WHERE (data#>>'{name}' = $1) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY uuid LIMIT 1000",
+    "values": [
+      "x' OR 1=1 --",
+    ],
   },
   {
-    "q": "SELECT * FROM items WHERE data#>>'{n}' IS NOT NULL LIMIT 1000",
-    "values": [],
-  },
-  {
-    "q": "SELECT * FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{tags}') = 'array' THEN data#>'{tags}' END) @> '["x"]'::jsonb) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
-    "values": [],
-  },
-  {
-    "q": "SELECT * FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{tags}') = 'array' THEN data#>'{tags}' END) @> '["x"]'::jsonb LIMIT 1000",
-    "values": [],
-  },
-  {
-    "q": "SELECT * FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) = 1 OR (CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) = 5) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
-    "values": [],
-  },
-  {
-    "q": "SELECT * FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) = 1 OR (CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) = 5 LIMIT 1000",
-    "values": [],
-  },
-  {
-    "q": "SELECT * FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) < 2 OR (CASE WHEN jsonb_typeof(data#>'{b}') = 'boolean' THEN (data#>>'{b}')::boolean END) = TRUE) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
-    "values": [],
-  },
-  {
-    "q": "SELECT * FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) < 2 OR (CASE WHEN jsonb_typeof(data#>'{b}') = 'boolean' THEN (data#>>'{b}')::boolean END) = TRUE LIMIT 1000",
-    "values": [],
-  },
-  {
-    "q": "SELECT * FROM animals WHERE (data#>>'{a,b}' = 'x') AND (lower(data->>'__type') IN ('test/dog')) ORDER BY data#>>'{a,b}' DESC, data#>>'{n}' ASC LIMIT 5 OFFSET 10",
-    "values": [],
-  },
-  {
-    "q": "SELECT * FROM items WHERE data#>>'{a,b}' = 'x' ORDER BY data#>>'{a,b}' DESC, data#>>'{n}' ASC LIMIT 5 OFFSET 10",
-    "values": [],
-  },
-  {
-    "q": "SELECT * FROM animals WHERE (data#>>'{name}' = 'x'' OR 1=1 --') AND (lower(data->>'__type') IN ('test/dog')) LIMIT 1000",
-    "values": [],
-  },
-  {
-    "q": "SELECT * FROM items WHERE data#>>'{name}' = 'x'' OR 1=1 --' LIMIT 1000",
-    "values": [],
+    "q": "SELECT * FROM items WHERE data#>>'{name}' = $1 ORDER BY uuid LIMIT 1000",
+    "values": [
+      "x' OR 1=1 --",
+    ],
   },
   {
     "q": "DELETE FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) < 2) AND (lower(data->>'__type') IN ('test/dog')) AND uuid IN (SELECT uuid FROM animals WHERE ((CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) < 2) AND (lower(data->>'__type') IN ('test/dog')) LIMIT 2)",
@@ -377,15 +405,15 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
   },
   {
     "q": "SELECT COUNT(*) AS "m0" FROM animals WHERE (lower(data->>'__type') IN ('test/dog')) AND (TRUE)",
-    "values": undefined,
+    "values": [],
   },
   {
     "q": "SELECT NULLIF(data #> '{team,name}', 'null'::jsonb) AS "g0", COUNT(*) AS "m0", COUNT(DISTINCT NULLIF(data #> '{kind}', 'null'::jsonb)) AS "m1", COALESCE(SUM(CASE WHEN jsonb_typeof(NULLIF(data #> '{points}', 'null'::jsonb)) = 'number' THEN (NULLIF(data #> '{points}', 'null'::jsonb))::numeric END), 0) AS "m2", AVG(CASE WHEN jsonb_typeof(NULLIF(data #> '{points}', 'null'::jsonb)) = 'number' THEN (NULLIF(data #> '{points}', 'null'::jsonb))::numeric END) AS "m3", MIN(CASE WHEN jsonb_typeof(NULLIF(data #> '{points}', 'null'::jsonb)) = 'number' THEN (NULLIF(data #> '{points}', 'null'::jsonb))::numeric END) AS "n4", MIN((CASE WHEN jsonb_typeof(NULLIF(data #> '{points}', 'null'::jsonb)) = 'string' THEN NULLIF(data #> '{points}', 'null'::jsonb) #>> '{}' END) COLLATE "C") AS "s4", MAX(CASE WHEN jsonb_typeof(NULLIF(data #> '{points}', 'null'::jsonb)) = 'number' THEN (NULLIF(data #> '{points}', 'null'::jsonb))::numeric END) AS "n5", MAX((CASE WHEN jsonb_typeof(NULLIF(data #> '{points}', 'null'::jsonb)) = 'string' THEN NULLIF(data #> '{points}', 'null'::jsonb) #>> '{}' END) COLLATE "C") AS "s5" FROM animals WHERE (lower(data->>'__type') IN ('test/dog')) AND (TRUE) GROUP BY 1 ORDER BY CASE WHEN MAX((CASE WHEN jsonb_typeof(NULLIF(data #> '{points}', 'null'::jsonb)) = 'string' THEN NULLIF(data #> '{points}', 'null'::jsonb) #>> '{}' END) COLLATE "C") IS NOT NULL THEN 2 WHEN MAX(CASE WHEN jsonb_typeof(NULLIF(data #> '{points}', 'null'::jsonb)) = 'number' THEN (NULLIF(data #> '{points}', 'null'::jsonb))::numeric END) IS NOT NULL THEN 1 END DESC NULLS LAST, CASE WHEN MAX((CASE WHEN jsonb_typeof(NULLIF(data #> '{points}', 'null'::jsonb)) = 'string' THEN NULLIF(data #> '{points}', 'null'::jsonb) #>> '{}' END) COLLATE "C") IS NULL THEN MAX(CASE WHEN jsonb_typeof(NULLIF(data #> '{points}', 'null'::jsonb)) = 'number' THEN (NULLIF(data #> '{points}', 'null'::jsonb))::numeric END) END DESC NULLS LAST, MAX((CASE WHEN jsonb_typeof(NULLIF(data #> '{points}', 'null'::jsonb)) = 'string' THEN NULLIF(data #> '{points}', 'null'::jsonb) #>> '{}' END) COLLATE "C") DESC NULLS LAST, CASE WHEN MIN(CASE WHEN jsonb_typeof(NULLIF(data #> '{points}', 'null'::jsonb)) = 'number' THEN (NULLIF(data #> '{points}', 'null'::jsonb))::numeric END) IS NOT NULL THEN 1 WHEN MIN((CASE WHEN jsonb_typeof(NULLIF(data #> '{points}', 'null'::jsonb)) = 'string' THEN NULLIF(data #> '{points}', 'null'::jsonb) #>> '{}' END) COLLATE "C") IS NOT NULL THEN 2 END ASC NULLS FIRST, MIN(CASE WHEN jsonb_typeof(NULLIF(data #> '{points}', 'null'::jsonb)) = 'number' THEN (NULLIF(data #> '{points}', 'null'::jsonb))::numeric END) ASC NULLS FIRST, CASE WHEN MIN(CASE WHEN jsonb_typeof(NULLIF(data #> '{points}', 'null'::jsonb)) = 'number' THEN (NULLIF(data #> '{points}', 'null'::jsonb))::numeric END) IS NULL THEN MIN((CASE WHEN jsonb_typeof(NULLIF(data #> '{points}', 'null'::jsonb)) = 'string' THEN NULLIF(data #> '{points}', 'null'::jsonb) #>> '{}' END) COLLATE "C") END ASC NULLS FIRST LIMIT 3",
-    "values": undefined,
+    "values": [],
   },
   {
     "q": "SELECT NULLIF(data #> '{kind}', 'null'::jsonb) AS "g0", COUNT(*) AS "m0" FROM items WHERE (CASE WHEN jsonb_typeof(data#>'{n}') = 'number' THEN (data#>>'{n}')::numeric END) > 1 GROUP BY 1 ORDER BY CASE WHEN NULLIF(data #> '{kind}', 'null'::jsonb) IS NULL THEN NULL WHEN jsonb_typeof(NULLIF(data #> '{kind}', 'null'::jsonb)) = 'number' THEN 1 WHEN jsonb_typeof(NULLIF(data #> '{kind}', 'null'::jsonb)) = 'string' THEN 2 ELSE 3 END ASC NULLS FIRST, CASE WHEN jsonb_typeof(NULLIF(data #> '{kind}', 'null'::jsonb)) = 'number' THEN (NULLIF(data #> '{kind}', 'null'::jsonb))::numeric END ASC NULLS FIRST, (CASE WHEN jsonb_typeof(NULLIF(data #> '{kind}', 'null'::jsonb)) = 'string' THEN NULLIF(data #> '{kind}', 'null'::jsonb) #>> '{}' END) COLLATE "C" ASC NULLS FIRST, NULLIF(data #> '{kind}', 'null'::jsonb) ASC NULLS FIRST LIMIT 10001",
-    "values": undefined,
+    "values": [],
   },
   {
     "q": "DELETE FROM animals",

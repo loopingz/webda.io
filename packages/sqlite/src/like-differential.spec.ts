@@ -9,15 +9,15 @@ import { SQLiteDialect } from "./dialect.js";
 class FakeModel {}
 
 /**
- * WHERE clause the SQLite document store sends for a query
+ * Statement giving the keys of the rows the SQLite document store finds for a query
  * @param query - the WebdaQL query
- * @returns the clause
+ * @returns the statement and its parameters
  */
-async function where(query: string): Promise<string> {
-  const statements: string[] = [];
+async function select(query: string): Promise<[string, any[]]> {
+  const statements: [string, any[]][] = [];
   const client: SQLClient = {
-    query: async (q: string) => {
-      statements.push(q);
+    query: async (q: string, values: any[] = []) => {
+      statements.push([q, values]);
       return { rows: [], rowCount: 0 };
     }
   };
@@ -32,7 +32,8 @@ async function where(query: string): Promise<string> {
     new SQLiteDialect()
   );
   await repo.query(query);
-  return statements[0].replace(/^SELECT \* FROM likes WHERE /, "").replace(/ LIMIT \d+$/, "");
+  const [statement, values] = statements[0];
+  return [statement.replace(/^SELECT \*/, "SELECT uuid"), values];
 }
 
 describe("LIKE in memory and on SQLite", () => {
@@ -51,9 +52,7 @@ describe("LIKE in memory and on SQLite", () => {
         const query = WebdaQL.escape(["s LIKE ", ""], [pattern]);
         const validator = new WebdaQL.QueryValidator(query);
         const memory = rows.filter(row => validator.eval(row)).map(row => row.uuid);
-        const sqlite = (await client.query(`SELECT uuid FROM likes WHERE ${await where(query)}`)).rows.map(
-          row => row.uuid
-        );
+        const sqlite = (await client.query(...(await select(query)))).rows.map(row => row.uuid);
         if (memory.sort().join() !== sqlite.sort().join()) {
           differences.push(`${JSON.stringify(pattern)}: memory ${memory.join()} sqlite ${sqlite.join()}`);
         }
@@ -82,8 +81,7 @@ describe("LIKE in memory and on SQLite", () => {
       }
       await client.query("INSERT INTO likes(uuid, data) VALUES('none', '{}')");
       const likes = (count: number) => Array.from({ length: count }, (_, i) => `s LIKE '%b${i}%'`).join(" OR ");
-      const count = async (terms: number) =>
-        (await client.query(`SELECT uuid FROM likes WHERE ${await where(likes(terms))}`)).rowCount;
+      const count = async (terms: number) => (await client.query(...(await select(likes(terms))))).rowCount;
       expect(await count(50)).toBe(0);
       // Each statement has its own budget: running it again is not refused
       expect(await count(50)).toBe(0);

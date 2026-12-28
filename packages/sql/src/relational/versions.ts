@@ -1,5 +1,5 @@
 import { MemoryStore, Store, WebdaError, useApplication, useCore, useModel } from "@webda/core";
-import { useRepository } from "@webda/models";
+import { collect, useRepository } from "@webda/models";
 import { blockingChanges, compareSchemaPlans, planHash } from "@webda/sql-schema";
 import type { LiveSchemaPlan, RelationalSchemaPlan, SchemaChange, SchemaChangeCode } from "@webda/sql-schema";
 import { SchemaVersion } from "./schemaversion.model.js";
@@ -169,8 +169,8 @@ export class SchemaVersionRegistry {
    */
   async all(): Promise<SchemaVersion[]> {
     try {
-      const { results } = await this.repository().query("store = ?", [this.options.store]);
-      return results.map(asVersion);
+      const versions = await collect(this.repository().iterate("store = ?", [this.options.store]));
+      return versions.map(asVersion);
     } catch (err) {
       throw new SchemaRegistryError(this.options.store, err);
     }

@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import * as WebdaQL from "@webda/ql";
 import { parse } from "@webda/ql";
-import { MongoClient } from "mongodb";
+import { Long, MongoClient, ObjectId } from "mongodb";
 import {
   checkAggregation,
   checkCount,
@@ -12,7 +12,17 @@ import {
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
-import { EventRepository, MemoryRepository, StoreNotFoundError, UpdateConditionFailError, useModel } from "@webda/core";
+import {
+  EventRepository,
+  keyToken,
+  MemoryRepository,
+  runWithScanBudget,
+  ScanBudget,
+  ScanLimitError,
+  StoreNotFoundError,
+  UpdateConditionFailError,
+  useModel
+} from "@webda/core";
 import { MongoParameters, MongoRepository, MongoStore, likeToMongoRegex, mapExpression } from "./mongodb.service.js";
 
 /** A model without metadata */
@@ -184,6 +194,46 @@ export class MongoParametersTest {
   }
 
   @test
+  async clientReadsHaveATimeLimit() {
+    const timeouts: any[] = [];
+    let failure: any;
+    const answer = async (options: any, value: any) => {
+      timeouts.push(options.maxTimeMS);
+      if (failure) throw failure;
+      return value;
+    };
+    const collection = {
+      find: (_filter: any, options: any) => {
+        const cursor: any = { toArray: () => answer(options, []) };
+        cursor.sort = cursor.skip = cursor.limit = () => cursor;
+        return cursor;
+      },
+      countDocuments: (_filter: any, options: any) => answer(options, 0)
+    };
+    const repo = new MongoRepository<any>(Item as any, ["uuid"], (async () => collection) as any);
+    const reads = [() => repo.query("name = 'a'"), () => repo.count("name = 'a'")];
+    for (const read of reads) {
+      await read();
+      await runWithScanBudget(new ScanBudget({ maxItems: 10, maxTime: 3000 }), read);
+      // Out of time: the last page still gets a chance
+      await runWithScanBudget(new ScanBudget({ maxItems: 10, maxTime: 0 }), read);
+    }
+    assert.strictEqual(timeouts[0], undefined);
+    assert.ok(timeouts[1] > 0 && timeouts[1] <= 3000);
+    assert.strictEqual(timeouts[2], 100);
+    assert.strictEqual(timeouts[3], undefined);
+    for (const [error, expected] of [
+      [Object.assign(new Error("exceeded time limit"), { code: 50 }), ScanLimitError],
+      [new Error("other"), /other/]
+    ] as const) {
+      failure = error;
+      for (const read of reads) {
+        await assert.rejects(() => runWithScanBudget(new ScanBudget(), read), expected as any);
+      }
+    }
+  }
+
+  @test
   mapBooleanExpressions() {
     const name = new WebdaQL.ComparisonExpression("=", "name", "a");
     // Whole-filter constants
@@ -336,7 +386,7 @@ export class MongoRepositoryOfflineTest {
   }
 
   @test
-  async queryWithoutOrderIsUnsorted() {
+  async queryWithoutOrderIsSortedByKey() {
     const { repo, calls } = this.fake(Item, { docs: [{ _id: "a", uuid: "a", __type: "Test/Item" }] });
     const res = await repo.query("");
     assert.deepStrictEqual(
@@ -344,11 +394,11 @@ export class MongoRepositoryOfflineTest {
       ["a"]
     );
     assert.strictEqual(res.continuationToken, undefined);
-    assert.deepStrictEqual(calls.sort[0], [{}]);
+    assert.deepStrictEqual(calls.sort[0], [{ _id: 1 }]);
     assert.deepStrictEqual(calls.skip[0], [0]);
     assert.deepStrictEqual(calls.limit[0], [1000]);
     await repo.query("ORDER BY name ASC, age DESC LIMIT 1 OFFSET '1'");
-    assert.deepStrictEqual(calls.sort[1], [{ name: 1, age: -1 }]);
+    assert.deepStrictEqual(calls.sort[1], [{ name: 1, age: -1, _id: 1 }]);
   }
 }
 
@@ -379,6 +429,63 @@ export class MongoStoreTest extends WebdaApplicationTest {
 
   async afterEach() {
     await this.store?.stop();
+  }
+
+  @test
+  async pagesFollowTheKeys() {
+    const collection = (await this.store._connect()) as any;
+    await collection.deleteMany({});
+    for (let i = 0; i < 300; i++) await this.repo.create({ uuid: `p${(i * 7) % 300}`, count: i % 3 } as any);
+    const seen: string[] = [];
+    for await (const item of this.repo.iterate("count >= 0 LIMIT 50")) {
+      seen.push(item.uuid);
+      if (seen.length % 50 !== 1) continue;
+      await this.repo.create({ uuid: `0-${seen.length}`, count: 1 } as any);
+      await this.repo.delete(item.uuid);
+    }
+    assert.strictEqual(new Set(seen).size, 300);
+    assert.strictEqual(seen.length, 300);
+    // A token of the former version still works
+    const token = (await this.repo.query("LIMIT 10")).continuationToken;
+    const uuids = async (query: string) => (await this.repo.query(query)).results.map((r: any) => r.uuid);
+    assert.deepStrictEqual(await uuids(`LIMIT 5 OFFSET '${token}'`), await uuids("LIMIT 5 OFFSET '10'"));
+    await assert.rejects(() => this.repo.query(`ORDER BY count ASC OFFSET '${token}'`), /Invalid continuation token/);
+    await assert.rejects(() => this.repo.query("OFFSET 'abc'"), /Invalid continuation token/);
+    await collection.deleteMany({});
+  }
+
+  @test
+  async pagesFollowKeysOfEveryType() {
+    const collection = (await this.store._connect()) as any;
+    await collection.deleteMany({});
+    const ids = Array.from({ length: 30 }, () => new ObjectId());
+    const texts = Array.from({ length: 28 }, (_, i) => `t${i}`);
+    // A text that looks like an ObjectId, and one that looks like an operator
+    const keys = [
+      ...ids,
+      ...texts,
+      new ObjectId().toHexString(),
+      "$count",
+      '{"$oid":"' + ids[3] + '"}',
+      Long.fromString("9007199254740993"),
+      1,
+      2.5,
+      new Date()
+    ];
+    await collection.insertMany(keys.map((_id, i) => ({ _id, uuid: `n${i}`, __type: "Test/Item" })));
+    for (const limit of [1, 7, 10, 30]) {
+      const seen: string[] = [];
+      for await (const item of this.repo.iterate(`LIMIT ${limit}`)) seen.push(item.uuid);
+      assert.strictEqual(seen.length, keys.length, `pages of ${limit}`);
+      assert.strictEqual(new Set(seen).size, keys.length);
+    }
+    for (const key of [["bson", "{"], ["bson", '{"$oid":"zz"}'], ["string", "a"], ["bson"]]) {
+      await assert.rejects(() => this.repo.query(`OFFSET '${keyToken(key)}'`), /Invalid continuation token/);
+    }
+    // What the token holds is a value
+    const forged = keyToken(["bson", '{"$add":[1,2]}']);
+    assert.strictEqual((await this.repo.query(`OFFSET '${forged}'`)).results.length, ids.length + 1);
+    await collection.deleteMany({});
   }
 
   @test

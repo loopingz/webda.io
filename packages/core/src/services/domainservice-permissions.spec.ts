@@ -1,6 +1,17 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { MemoryRepository, Model, registerRepository, UuidModel, WEBDA_PRIMARY_KEY } from "@webda/models";
+import { runWithScanBudget } from "../contexts/scanbudget.js";
+import {
+  DEFAULT_SCAN_LIMITS,
+  MemoryRepository,
+  Model,
+  registerRepository,
+  scanBudget,
+  ScanBudget,
+  setScanLimits,
+  UuidModel,
+  WEBDA_PRIMARY_KEY
+} from "@webda/models";
 import { AggregationError, QueryValidator } from "@webda/ql";
 import { WebdaApplicationTest } from "../test/index.js";
 import { RESTOperationsTransport, RESTOperationsTransportParameters } from "../rest/restoperationstransport.service.js";
@@ -2108,8 +2119,8 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     const res = await queryModelWithPermissions(model, "LIMIT 5000", { getCurrentUserId: () => "u" } as any);
     assert.match(queries[0], /LIMIT 1000\b/);
     assert.deepStrictEqual(res.results, []);
-    assert.strictEqual(res.continuationToken, undefined);
-    assert.ok(scanned <= 10000, `scanned ${scanned}`);
+    assert.ok(res.continuationToken, "past the limits, the rest can still be read");
+    assert.strictEqual(scanned, DEFAULT_SCAN_LIMITS.maxItems);
     // A model with neither canAct form denies every row: the store is not even asked
     let asked = 0;
     const plain: any = { query: async () => (asked++, { results: [{ uuid: "x" }] }) };
@@ -2145,8 +2156,183 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     };
     const capped = await queryModelWithPermissions(slow, "LIMIT 1000", ctx);
     assert.deepStrictEqual(capped.results, []);
-    assert.strictEqual(capped.continuationToken, undefined);
+    assert.ok(capped.continuationToken, "the rows after them can be reached");
     assert.ok(pages <= MAX_REFILL_PAGES, `${pages} store pages`);
+  }
+
+  @test
+  async aQueryOutOfTimeHasATokenOnlyWithRowsOrCountedItems() {
+    const slow = (counted: number): any => ({
+      prototype: { canAct: () => true },
+      query: async () => {
+        scanBudget()!.take(counted);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        return { results: [], continuationToken: "t" };
+      }
+    });
+    setScanLimits({ maxTime: 1 });
+    try {
+      const ctx: any = { getCurrentUserId: () => "u" };
+      assert.strictEqual((await queryModelWithPermissions(slow(0), "LIMIT 10", ctx)).continuationToken, undefined);
+      assert.ok((await queryModelWithPermissions(slow(1), "LIMIT 10", ctx)).continuationToken);
+    } finally {
+      setScanLimits();
+    }
+  }
+
+  @test
+  async aClientQueryReadsABoundedNumberOfItems() {
+    const ctx: any = { getCurrentUserId: () => "u" };
+    // A store of `size` items reading a hundred per call, all refused (`hidden`) or none matching
+    const store = (size: number, hidden: boolean) => {
+      const state = { read: 0, checks: 0 };
+      const model: any = {
+        prototype: { canAct: () => true },
+        query: async (q: string) => {
+          const budget = scanBudget()!;
+          const from = Number(new QueryValidator(q).getOffset() || 0);
+          const limit = hidden ? Math.min(100, new QueryValidator(q).getLimit()) : 100;
+          const end = Math.min(size, from + Math.min(limit, budget.limits.maxItems - budget.used));
+          budget.take(end - from);
+          state.read += end - from;
+          const row = (_: unknown, i: number) => ({
+            uuid: `h${from + i}`,
+            canAct: async () => (state.checks++, false)
+          });
+          return {
+            results: hidden ? Array.from({ length: end - from }, row) : [],
+            continuationToken: end < size ? String(end) : undefined
+          };
+        }
+      };
+      return { model, state };
+    };
+    setScanLimits({ maxItems: 5000, maxTime: 600_000 });
+    try {
+      for (const [size, more] of [
+        [50_000, true],
+        [3_000, false]
+      ] as const) {
+        for (const hidden of [false, true]) {
+          const { model, state } = store(size, hidden);
+          const res = await queryModelWithPermissions(model, "LIMIT 10", ctx);
+          assert.deepStrictEqual(res.results, []);
+          // Refused rows and no match answer the same, for the same items read
+          assert.strictEqual(res.continuationToken !== undefined, more, `size ${size} hidden ${hidden}`);
+          assert.strictEqual(state.read, Math.min(size, 5000));
+          assert.ok(state.checks <= 5000);
+        }
+      }
+    } finally {
+      setScanLimits();
+    }
+    assert.strictEqual(scanBudget(), undefined);
+  }
+
+  @test({ timeout: 60000 })
+  async anEmptyPageDoesNotTellThatRowsWereRefused() {
+    const acl = [{ action: "get", type: "USER", principal: USER_A, allow: true }];
+    // As PostgreSQL: the items read are not counted
+    class Uncounted extends MemoryRepository<any> {
+      /** @override */
+      async query(q: any): Promise<any> {
+        return runWithScanBudget(new ScanBudget({ maxItems: 1e6, maxTime: 1e6 }), () => super.query(q));
+      }
+    }
+    setScanLimits({ maxItems: 2000, maxTime: 600_000 });
+    try {
+      for (const Type of [MemoryRepository, Uncounted]) {
+        const repository = new Type(AclDoc, ["uuid"]);
+        registerRepository(AclDoc, repository as any);
+        for (let i = 0; i < 1000; i++) {
+          await AclDoc.create({ uuid: `s${i}`, title: "secret", acl } as any);
+        }
+        for (const order of ["", "ORDER BY title ASC ", "ORDER BY title DESC, uuid ASC "]) {
+          const [hit, miss] = await Promise.all(
+            ["secret%", "nope%"].map(async like =>
+              queryModelWithPermissions(AclDoc, `title LIKE '${like}' ${order}LIMIT 1`, {
+                getCurrentUserId: () => USER_B
+              } as any)
+            )
+          );
+          assert.deepStrictEqual([hit.results, miss.results], [[], []]);
+          assert.strictEqual(hit.continuationToken !== undefined, miss.continuationToken !== undefined, order);
+        }
+      }
+    } finally {
+      setScanLimits();
+    }
+  }
+
+  @test({ timeout: 60000 })
+  async followingTheTokensDoesNotCountTheRefusedRows() {
+    setScanLimits({ maxItems: 500, maxTime: 600_000 });
+    try {
+      registerRepository(AclDoc, new MemoryRepository(AclDoc, ["uuid"]) as any);
+      for (let i = 0; i < 1800; i++) {
+        const principal = i === 1700 ? USER_B : USER_A;
+        await AclDoc.create({
+          uuid: `s${i}`,
+          title: i % 3 ? "some" : "few",
+          acl: [{ action: "get", type: "USER", principal, allow: true }]
+        } as any);
+      }
+      const pages = async (filter: string, limit: number) => {
+        const sizes: number[] = [];
+        let token: string | undefined;
+        do {
+          const page = await queryModelWithPermissions(
+            AclDoc,
+            `${filter} LIMIT ${limit}${token ? ` OFFSET '${token}'` : ""}`,
+            { getCurrentUserId: () => USER_B } as any
+          );
+          sizes.push(page.results.length);
+          token = page.continuationToken;
+        } while (token);
+        return sizes;
+      };
+      for (const limit of [1, 10, 200]) {
+        const none = await pages("title = 'none'", limit);
+        assert.deepStrictEqual(none, [0, 0, 0, 0]);
+        assert.deepStrictEqual(await pages("title = 'few'", limit), none);
+        // The readable row is found, wherever it is
+        assert.strictEqual(
+          (await pages("title = 'some'", limit)).reduce((a, b) => a + b),
+          1
+        );
+      }
+    } finally {
+      setScanLimits();
+    }
+  }
+
+  @test
+  async aLargerPageStopsAtTheRowFillingTheAnswer() {
+    // 40 refused rows, then readable ones: read on by larger pages, one of them holds more than what is missing
+    const rows = Array.from({ length: 100 }, (_, i) => ({ uuid: `r${i}`, canAct: async () => i >= 40 }));
+    const model: any = {
+      prototype: { canAct: () => true },
+      query: async (q: string) => {
+        const query = new QueryValidator(q);
+        const from = Number(query.getOffset() || 0);
+        const end = from + query.getLimit();
+        return { results: rows.slice(from, end), continuationToken: end < rows.length ? String(end) : undefined };
+      }
+    };
+    const seen: string[] = [];
+    let token: string | undefined;
+    do {
+      const page = await queryModelWithPermissions(model, `LIMIT 3${token ? ` OFFSET '${token}'` : ""}`, {
+        getCurrentUserId: () => "u"
+      } as any);
+      assert.ok(page.results.length <= 3);
+      seen.push(...page.results.map((r: any) => r.uuid));
+      token = page.continuationToken;
+    } while (token);
+    assert.deepStrictEqual(
+      seen,
+      rows.slice(40).map(r => r.uuid)
+    );
   }
 
   @test

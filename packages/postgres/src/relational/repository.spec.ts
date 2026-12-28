@@ -210,16 +210,16 @@ export class RelationalRepositoryTest extends WebdaApplicationTest {
       page.results.map((r: any) => r.uuid),
       ["p3", "p1"]
     );
-    assert.strictEqual(page.continuationToken, "2");
+    assert.strictEqual(page.continuationToken, "o2");
     const next = await repo.query({
       ...(await import("@webda/ql")).parse("ORDER BY views DESC LIMIT 2"),
-      continuationToken: "2"
+      continuationToken: "o2"
     } as any);
     assert.deepStrictEqual(
       next.results.map((r: any) => r.uuid),
       ["p2", "p4"]
     );
-    assert.strictEqual(next.continuationToken, "4");
+    assert.strictEqual(next.continuationToken, "o4");
     const items: string[] = [];
     for await (const item of repo.iterate("published = TRUE ORDER BY views ASC LIMIT 1")) {
       items.push(item.uuid);

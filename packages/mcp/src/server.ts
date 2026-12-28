@@ -23,11 +23,12 @@ import {
 import { useLog } from "@webda/workout";
 import {
   errorToToolResult,
+  limitOutput,
   runOperation,
   sessionContext,
   toToolResult,
-  truncateUtf8,
-  type McpRequestInfo
+  type McpRequestInfo,
+  type RunOptions
 } from "./invoke.js";
 import { decodeCursor, encodeCursor, queryFor, ResourceRegistry } from "./resources.js";
 import { ToolRegistry } from "./tools.js";
@@ -160,7 +161,7 @@ export interface McpServerOptions {
    */
   resources?: ResourceRegistry;
   /**
-   * Truncation threshold for tool and resource text
+   * Truncation threshold for tool and resource text; a streaming operation is stopped past it
    */
   maxOutputBytes: number;
   /**
@@ -171,6 +172,14 @@ export interface McpServerOptions {
    * The HTTP request of a call, reduced to its forwarded headers; undefined over stdio
    */
   getRequest?: (extra: { authInfo?: AuthInfo }) => McpRequestInfo | undefined;
+  /**
+   * Aborted when the client of a call is gone and cannot get its answer anymore
+   */
+  getSignal?: (extra: { authInfo?: AuthInfo }) => AbortSignal | undefined;
+  /**
+   * Hook run when an operation starts: throws to refuse it, or returns what to call when it is over
+   */
+  startCall?: (session: Session) => () => void;
   /**
    * Hook run before tools/resources requests (tool list change detection)
    */
@@ -225,6 +234,25 @@ export function createMcpServer(options: McpServerOptions): Server {
   const allowed = (context: SimpleOperationContext, operationId: string): Promise<boolean> =>
     canCallOperation(context, operationId);
 
+  /**
+   * What every operation runs with, whatever the request
+   * @param session - caller session
+   * @param extra - the MCP request
+   * @param extra.authInfo - what the transport knows of the caller
+   * @param extra.signal - aborted when the client cancels the request
+   * @returns the options to run the operation
+   */
+  const callOptions = (session: Session, extra: { authInfo?: AuthInfo; signal: AbortSignal }): RunOptions => {
+    const gone = options.getSignal?.(extra);
+    return {
+      session,
+      request: options.getRequest?.(extra),
+      signal: gone ? AbortSignal.any([extra.signal, gone]) : extra.signal,
+      maxOutputBytes: options.maxOutputBytes,
+      onStart: options.startCall && (() => options.startCall!(session))
+    };
+  };
+
   server.setRequestHandler(ListToolsRequestSchema, async (request, extra) => {
     options.beforeRequest?.();
     const session = options.getSession(extra);
@@ -259,11 +287,9 @@ export function createMcpServer(options: McpServerOptions): Server {
     const progressToken = request.params._meta?.progressToken;
     const pending: Promise<unknown>[] = [];
     try {
-      const { value, streamed } = await runOperation(entry.operationId, {
-        session,
+      const { value, streamed, stopped } = await runOperation(entry.operationId, {
+        ...callOptions(session, extra),
         input: entry.wrapped ? (args as any).value : args,
-        request: options.getRequest?.(extra),
-        signal: extra.signal,
         onChunk:
           progressToken === undefined
             ? undefined
@@ -284,7 +310,7 @@ export function createMcpServer(options: McpServerOptions): Server {
               }
       });
       await Promise.allSettled(pending);
-      return toToolResult(entry, value, streamed, options.maxOutputBytes);
+      return toToolResult(entry, value, streamed, options.maxOutputBytes, stopped);
     } catch (err) {
       await Promise.allSettled(pending);
       return errorToToolResult(err);
@@ -311,15 +337,11 @@ export function createMcpServer(options: McpServerOptions): Server {
       throw new McpError(RESOURCE_NOT_FOUND, "Resource not found", { uri: request.params.uri });
     }
     try {
-      const { value } = await runOperation(match.model.getOperationId, {
-        session: options.getSession(extra),
-        input: match.key,
-        request: options.getRequest?.(extra)
+      const { value, stopped } = await runOperation(match.model.getOperationId, {
+        ...callOptions(options.getSession(extra), extra),
+        input: match.key
       });
-      const cut = truncateUtf8(JSON.stringify(value ?? null), options.maxOutputBytes);
-      const text = cut.truncated
-        ? `${cut.text}\n[output truncated: ${cut.bytes} bytes exceeds maxOutputBytes ${options.maxOutputBytes}]`
-        : cut.text;
+      const { text } = limitOutput(JSON.stringify(value ?? null), options.maxOutputBytes, stopped);
       return { contents: [{ uri: request.params.uri, mimeType: "application/json", text }] };
     } catch (err) {
       throw toResourceError(err, request.params.uri);
@@ -352,9 +374,8 @@ export function createMcpServer(options: McpServerOptions): Server {
     let value: unknown;
     try {
       ({ value } = await runOperation(model.queryOperationId, {
-        session,
-        input: { query: queryFor(cursor?.token) },
-        request: options.getRequest?.(extra)
+        ...callOptions(session, extra),
+        input: { query: queryFor(cursor?.token) }
       }));
     } catch (err) {
       throw toResourceError(err);

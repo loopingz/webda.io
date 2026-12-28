@@ -437,6 +437,17 @@ Also:
 
 See [Open connections](../Security/CookieConfiguration.md#open-connections).
 
+## Limits of the MCP calls
+
+`@webda/mcp` stops a streaming operation when its output passes `maxOutputBytes` (1 MiB by default) or when its client
+closes the connection. It used to run to its end, all its output kept in memory. A session can run 16 operations at the
+same time and all the anonymous callers together 100: a call over the limit gets a `TOO_MANY_REQUESTS` error.
+
+What to check: a streaming operation called for its effects more than for its output should return a result instead of
+streaming, or it is stopped, and its transaction rolled back, before its end. Raise `maxSessionCalls` and
+`maxAnonymousCalls` for clients that run more calls at once. See
+[Running calls](../Modules/mcp/README.md#running-calls).
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below

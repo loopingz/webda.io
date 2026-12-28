@@ -10,11 +10,12 @@ import {
   createInProcessConnection,
   FIXTURE_SERVICES,
   fixtureGate,
+  fixtureTrace,
   McpFixtureTest,
   registerFixture
 } from "../test/fixture.js";
 import { McpService } from "./mcpservice.service.js";
-import { toRequest } from "./bridge.js";
+import { toRequest, writeResponse } from "./bridge.js";
 import { request } from "node:http";
 
 const INIT = {
@@ -38,7 +39,13 @@ class McpHttpTest extends McpFixtureTest {
         ...FIXTURE_SERVICES,
         HttpServer: { type: "Webda/HttpServer", port: 0, requestLimit: 3000 },
         TestAuth: { type: "Webda/HeaderAuthenticator" },
-        Mcp: { type: "Webda/McpService", authenticator: "TestAuth", maxOutputBytes: 1024 }
+        Mcp: {
+          type: "Webda/McpService",
+          authenticator: "TestAuth",
+          maxOutputBytes: 1024,
+          maxSessionCalls: 2,
+          maxAnonymousCalls: 3
+        }
       }
     };
   }
@@ -228,6 +235,99 @@ class McpHttpTest extends McpFixtureTest {
     fixtureGate.open();
     // the server must still answer new requests on the same session
     assert.ok((await client.listTools()).tools.length > 0);
+  }
+
+  @test
+  async clientLeavingWithoutCancellingStopsTheCall() {
+    const { client, transport } = await this.client();
+    fixtureTrace.reset();
+    const closed = new Promise<void>(resolve => (fixtureTrace.closed = resolve));
+    const res = await fetch(await this.url(), {
+      method: "POST",
+      headers: { ...HEADERS, "mcp-session-id": transport.sessionId! },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 77,
+        method: "tools/call",
+        params: { name: "Fixture.Wait", arguments: {}, _meta: { progressToken: 77 } }
+      })
+    });
+    const reader = res.body!.getReader();
+    const first = await reader.read();
+    assert.match(Buffer.from(first.value!).toString(), /notifications\/progress/);
+    // The connection closes, no notifications/cancelled is sent
+    await reader.cancel();
+    await closed;
+    assert.deepStrictEqual(fixtureTrace.steps, ["aborted", "closed"]);
+    assert.ok((await client.listTools()).tools.length > 0);
+    await client.close();
+  }
+
+  @test
+  async runningCallsAreLimitedPerSessionAndForAnonymousCallers() {
+    fixtureTrace.reset();
+    const controller = new AbortController();
+    const running: Promise<unknown>[] = [];
+    /**
+     * Start a call that runs until it is cancelled
+     * @param client - the caller
+     * @returns once the operation yielded
+     */
+    const start = (client: Client) =>
+      new Promise<void>((resolve, reject) => {
+        const call = client.callTool({ name: "Fixture.Wait", arguments: {} }, undefined, {
+          onprogress: () => resolve(),
+          signal: controller.signal
+        });
+        running.push(assert.rejects(call));
+        call.then(result => reject(new Error(JSON.stringify(result))), reject);
+      });
+    /**
+     * @param client - the caller
+     * @returns the result of a call that ends at once
+     */
+    const version = (client: Client) => client.callTool({ name: "Fixture.Version", arguments: {} });
+    const refused = {
+      isError: true,
+      content: [{ type: "text", text: "TOO_MANY_REQUESTS: Too many running calls, try again once one of them is over" }]
+    };
+    const [first, second, alice] = [await this.client(), await this.client(), await this.client("alice")];
+
+    await start(first.client);
+    await start(first.client);
+    assert.deepStrictEqual(await version(first.client), refused, "limit of the session");
+    await assert.rejects(first.client.readResource({ uri: "webda://Thing/alpha" }), /Too many running calls/);
+    assert.ok(!(await version(second.client)).isError, "another session");
+    await start(second.client);
+    assert.deepStrictEqual(await version(second.client), refused, "limit of the anonymous callers");
+    assert.ok(!(await version(alice.client)).isError, "a known caller");
+
+    const closed = new Promise<void>(resolve => {
+      fixtureTrace.closed = () => fixtureTrace.steps.filter(s => s === "closed").length === 3 && resolve();
+    });
+    controller.abort();
+    await Promise.all(running);
+    await closed;
+    const { anonymousCalls } = useService<McpService>("Mcp") as any;
+    while (anonymousCalls.running > 0) await new Promise(resolve => setImmediate(resolve));
+    assert.ok(!(await version(first.client)).isError, "the calls are over");
+    await Promise.all([first, second, alice].map(c => c.client.close()));
+  }
+
+  @test
+  async clientGoneBeforeTheAnswerIsNoticed() {
+    let left = 0;
+    let cancelled = false;
+    const body = new ReadableStream({
+      /** The answer is not read anymore */
+      cancel() {
+        cancelled = true;
+      }
+    });
+    const ctx: any = { writeHead: () => {}, getOutputStream: async () => ({ destroyed: true }) };
+    await writeResponse(ctx, new Response(body), undefined, () => left++);
+    assert.strictEqual(left, 1);
+    assert.ok(cancelled);
   }
 
   /**

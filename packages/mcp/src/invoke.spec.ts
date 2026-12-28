@@ -1,8 +1,16 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { ModelNotFoundError, registerOperation, Session, useService, WebdaError } from "@webda/core";
-import { McpFixtureTest, registerFixture } from "../test/fixture.js";
-import { CancelledError, errorToToolResult, runOperation, toToolResult, truncateUtf8 } from "./invoke.js";
+import { EventEmitter, on } from "node:events";
+import { ModelNotFoundError, registerOperation, Session, useContext, useService, WebdaError } from "@webda/core";
+import { McpFixtureTest, registerFixture, fixtureTrace } from "../test/fixture.js";
+import {
+  CancelledError,
+  errorToToolResult,
+  type McpOperationContext,
+  runOperation,
+  toToolResult,
+  truncateUtf8
+} from "./invoke.js";
 import { operationToTool } from "./tools.js";
 
 const echoEntry = () =>
@@ -106,6 +114,63 @@ class InvokeTest extends McpFixtureTest {
       }),
       CancelledError
     );
+  }
+
+  @test
+  async anOperationListeningToTheSignalIsCancelled() {
+    registerFixture();
+    (useService("Fixture" as any) as any).listen = async function* listen() {
+      const { signal } = useContext<McpOperationContext>();
+      yield 1;
+      for await (const [event] of on(new EventEmitter(), "never", { signal })) yield event;
+    };
+    registerOperation("Fixture.Listen", { service: "Fixture", method: "listen", input: "void", output: "void" });
+    const controller = new AbortController();
+    const call = runOperation("Fixture.Listen", {
+      session: new Session(),
+      signal: controller.signal,
+      onChunk: () => setImmediate(() => controller.abort())
+    });
+    await assert.rejects(call, CancelledError);
+  }
+
+  @test
+  async aStreamThatFitsExactlyIsComplete() {
+    registerFixture();
+    const options = { session: new Session(), input: { n: 3 } };
+    const { value } = await runOperation("Fixture.Count", options);
+    const size = Buffer.byteLength(JSON.stringify({ items: value }));
+    const whole = await runOperation("Fixture.Count", { ...options, maxOutputBytes: size });
+    assert.deepStrictEqual(whole, { value, streamed: true });
+    const cut = await runOperation("Fixture.Count", { ...options, maxOutputBytes: size - 1 });
+    assert.strictEqual(cut.stopped, true);
+  }
+
+  @test
+  async anUndefinedChunkCountsAsTheNullItIsSentAs() {
+    registerFixture();
+    (useService("Fixture" as any) as any).holes = async function* holes() {
+      for (let i = 0; i < 100; i++) yield undefined;
+    };
+    registerOperation("Fixture.Holes", { service: "Fixture", method: "holes", input: "void", output: "void" });
+    const { value } = await runOperation("Fixture.Holes", { session: new Session(), maxOutputBytes: 31 });
+    // {"items":[null,null,null,null]} is 31 bytes long
+    assert.strictEqual((value as unknown[]).length, 5);
+  }
+
+  @test
+  async aCallIsOverOnceItsOperationIs() {
+    registerFixture();
+    fixtureTrace.reset();
+    await runOperation("Fixture.Endless", {
+      session: new Session(),
+      maxOutputBytes: 1024,
+      onStart: () => {
+        fixtureTrace.steps.push("start");
+        return () => fixtureTrace.steps.push("over");
+      }
+    });
+    assert.deepStrictEqual(fixtureTrace.steps, ["start", "closed", "over"]);
   }
 
   @test

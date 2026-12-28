@@ -125,9 +125,19 @@
             "description": "List the tools the token scope does not cover in tools/list; calling them still\nanswers insufficient_scope so the client can ask for a wider grant",
             "type": "boolean"
           },
+          "maxAnonymousCalls": {
+            "default": 100,
+            "description": "Maximum number of operations running at the same time for all the anonymous callers together",
+            "type": "number"
+          },
           "maxOutputBytes": {
             "default": 1048576,
-            "description": "Larger tool/resource outputs are truncated",
+            "description": "Larger tool/resource outputs are truncated, and a streaming operation is stopped",
+            "type": "number"
+          },
+          "maxSessionCalls": {
+            "default": 16,
+            "description": "Maximum number of operations (tool calls and resource reads) running at the same time\nfor one MCP session",
             "type": "number"
           },
           "maxSessions": {

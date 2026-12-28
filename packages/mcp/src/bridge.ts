@@ -34,8 +34,14 @@ export function toRequest(ctx: WebContext, body?: string, origin?: URL): Request
  * @param ctx - the request context
  * @param response - the SDK transport response
  * @param signal - ends the response
+ * @param onLeave - called when the client leaves before the end of the response
  */
-export async function writeResponse(ctx: WebContext, response: Response, signal?: AbortSignal): Promise<void> {
+export async function writeResponse(
+  ctx: WebContext,
+  response: Response,
+  signal?: AbortSignal,
+  onLeave?: () => void
+): Promise<void> {
   const headers: Record<string, string> = {};
   response.headers.forEach((value, name) => (headers[name] = value));
   ctx.writeHead(response.status, headers);
@@ -44,11 +50,19 @@ export async function writeResponse(ctx: WebContext, response: Response, signal?
     return;
   }
   const reader = response.body.getReader();
-  const onClose = () => {
+  const end = () => {
     reader.cancel().catch(() => {});
   };
+  const onClose = () => {
+    onLeave?.();
+    end();
+  };
   out.once?.("close", onClose);
-  signal?.addEventListener("abort", onClose);
+  signal?.addEventListener("abort", end);
+  // The client left before anyone listened
+  if (out.destroyed) {
+    onClose();
+  }
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -59,7 +73,7 @@ export async function writeResponse(ctx: WebContext, response: Response, signal?
     // client went away; nothing left to write
   } finally {
     out.off?.("close", onClose);
-    signal?.removeEventListener("abort", onClose);
+    signal?.removeEventListener("abort", end);
   }
 }
 

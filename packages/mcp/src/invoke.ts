@@ -25,8 +25,23 @@ export class CancelledError extends Error {
 }
 
 /**
+ * Raised when a streamed output passes its limit
+ */
+export class OutputLimitError extends Error {
+  /**
+   * Build the limit error
+   * @param maxOutputBytes - the limit
+   */
+  constructor(maxOutputBytes: number) {
+    super(`Output larger than ${maxOutputBytes} bytes`);
+    this.name = "OutputLimitError";
+  }
+}
+
+/**
  * Operation context used for MCP calls: collects AsyncGenerator chunks
- * instead of concatenating them into the output, and stops on cancellation.
+ * instead of concatenating them into the output, and stops on cancellation
+ * or once they pass `maxOutputBytes`.
  */
 export class McpOperationContext extends SimpleOperationContext {
   /**
@@ -34,9 +49,21 @@ export class McpOperationContext extends SimpleOperationContext {
    */
   chunks: unknown[] = [];
   /**
-   * Abort signal of the MCP request
+   * Size of the result holding the chunks: `{"items":[...]}`
    */
-  signal?: AbortSignal;
+  private bytes = 11;
+  /**
+   * Stops the operation
+   */
+  private readonly stop = new AbortController();
+  /**
+   * Aborted when the call is: the client cancelled it or left, or its output is over the limit
+   */
+  signal: AbortSignal = this.stop.signal;
+  /**
+   * Limit of the streamed output
+   */
+  maxOutputBytes: number = Infinity;
   /**
    * Called for every streamed chunk with its 1-based index
    */
@@ -55,7 +82,15 @@ export class McpOperationContext extends SimpleOperationContext {
    * @returns true when nobody waits for the result
    */
   get isCancelled(): boolean {
-    return this.signal?.aborted === true;
+    return this.signal.aborted;
+  }
+
+  /**
+   * Also stop the call with the request it answers
+   * @param signal - abort signal of the MCP request
+   */
+  abortWith(signal: AbortSignal): void {
+    this.signal = AbortSignal.any([this.stop.signal, signal]);
   }
 
   /**
@@ -90,6 +125,8 @@ export class McpOperationContext extends SimpleOperationContext {
    * @param encoding - unused for chunks
    * @param cb - unused for chunks
    * @returns true
+   * @throws CancelledError when nobody waits for the chunk
+   * @throws OutputLimitError when the chunk, kept, passes the limit
    */
   write(output: any, encoding?: any, cb?: any): boolean {
     if (!this.getExtension("operationStreaming")) {
@@ -98,13 +135,19 @@ export class McpOperationContext extends SimpleOperationContext {
     if (this.sessionError) {
       throw this.sessionError;
     }
-    if (this.signal?.aborted) {
+    if (this.signal.aborted) {
       // Throwing ends callOperation's for-await loop, which calls the generator's return()
       throw new CancelledError();
     }
     // Same public form as OperationContext.write: plain JSON, the models in it as their DTO
     const chunk = toPublicChunk(output);
     this.chunks.push(chunk);
+    // One more for the comma, or for the end of the list
+    this.bytes += Buffer.byteLength(JSON.stringify(chunk) ?? "null") + 1;
+    if (this.bytes > this.maxOutputBytes) {
+      this.stop.abort();
+      throw new OutputLimitError(this.maxOutputBytes);
+    }
     try {
       this.onChunk?.(chunk, this.chunks.length);
     } catch (err) {
@@ -158,6 +201,14 @@ export interface RunOptions {
    */
   signal?: AbortSignal;
   /**
+   * Stop a streaming operation once its output is larger
+   */
+  maxOutputBytes?: number;
+  /**
+   * Called when the operation starts: throws to refuse it, or returns what to call when it is over
+   */
+  onStart?: () => () => void;
+  /**
    * The HTTP request of the call, reduced to the forwarded headers
    */
   request?: McpRequestInfo;
@@ -183,12 +234,12 @@ export function sessionContext(session: Session): SimpleOperationContext {
  * (permission, validation, events, audit and dispatch all apply)
  * @param operationId - operation id
  * @param options - session, input, cancellation and streaming hooks
- * @returns the parsed result, or the chunks when the operation streamed
+ * @returns the parsed result, or the chunks when the operation streamed (`stopped` when they passed the limit)
  */
 export async function runOperation(
   operationId: string,
   options: RunOptions
-): Promise<{ value: unknown; streamed: boolean }> {
+): Promise<{ value: unknown; streamed: boolean; stopped?: boolean }> {
   if (options.signal?.aborted) {
     throw new CancelledError();
   }
@@ -196,14 +247,36 @@ export async function runOperation(
   await ctx.init();
   ctx.setSession(options.session);
   ctx.setInput(Buffer.from(JSON.stringify(options.input ?? {})));
-  ctx.signal = options.signal;
+  if (options.signal) {
+    ctx.abortWith(options.signal);
+  }
+  ctx.maxOutputBytes = options.maxOutputBytes ?? Infinity;
   ctx.onChunk = options.onChunk;
   if (options.request) {
     const { hostname, protocol, port, uri, headers } = options.request;
     // a copy: HttpContext.getUniqueHeader pops multi-valued headers
     ctx.setHttpContext(new HttpContext(hostname, "POST", uri, protocol, port, { ...headers }));
   }
-  await whileSessionLives(ctx, () => callOperation(ctx, operationId));
+  try {
+    await whileSessionLives(ctx, async () => {
+      // Until the operation is really over, even when its caller got an answer before
+      const release = options.onStart?.();
+      try {
+        await callOperation(ctx, operationId);
+      } finally {
+        release?.();
+      }
+    });
+  } catch (err) {
+    if (err instanceof OutputLimitError) {
+      return { value: ctx.chunks, streamed: true, stopped: true };
+    }
+    // The operation listened to the signal of its context
+    if (ctx.isCancelled && (err as Error)?.name === "AbortError") {
+      throw new CancelledError();
+    }
+    throw err;
+  }
   if (ctx.getExtension("operationStreaming")) {
     return { value: ctx.chunks, streamed: true };
   }
@@ -238,6 +311,26 @@ export function truncateUtf8(text: string, maxBytes: number): { text: string; tr
 }
 
 /**
+ * Text of a result, cut with a notice when it is too large
+ * @param json - the result
+ * @param maxOutputBytes - truncation threshold
+ * @param stopped - whether the operation was stopped before its end
+ * @returns the text and whether it was cut
+ */
+export function limitOutput(
+  json: string,
+  maxOutputBytes: number,
+  stopped: boolean = false
+): { text: string; truncated: boolean } {
+  const { text, truncated, bytes } = truncateUtf8(json, maxOutputBytes);
+  if (!truncated) {
+    return { text, truncated };
+  }
+  const notice = `${bytes} bytes exceeds maxOutputBytes ${maxOutputBytes}${stopped ? ", the operation was stopped" : ""}`;
+  return { text: `${text}\n[output truncated: ${notice}]`, truncated };
+}
+
+/**
  * Convert an operation result into an MCP tool result.
  *
  * Tools declare no outputSchema (serialized models rarely match their schema exactly),
@@ -247,13 +340,15 @@ export function truncateUtf8(text: string, maxBytes: number): { text: string; tr
  * @param value - operation result
  * @param streamed - whether value is the list of streamed chunks
  * @param maxOutputBytes - truncation threshold for the text content
+ * @param stopped - whether the operation was stopped before its end
  * @returns the tool result
  */
 export function toToolResult(
   _entry: ToolEntry,
   value: unknown,
   streamed: boolean,
-  maxOutputBytes: number
+  maxOutputBytes: number,
+  stopped: boolean = false
 ): CallToolResult {
   let structured: Record<string, unknown> | undefined;
   if (streamed) {
@@ -266,20 +361,11 @@ export function toToolResult(
   if (structured === undefined) {
     return { content: [{ type: "text", text: "" }] };
   }
-  const json = JSON.stringify(structured);
-  const cut = truncateUtf8(json, maxOutputBytes);
-  if (cut.truncated) {
-    return {
-      isError: true,
-      content: [
-        {
-          type: "text",
-          text: `${cut.text}\n[output truncated: ${cut.bytes} bytes exceeds maxOutputBytes ${maxOutputBytes}]`
-        }
-      ]
-    };
+  const { text, truncated } = limitOutput(JSON.stringify(structured), maxOutputBytes, stopped);
+  if (truncated) {
+    return { isError: true, content: [{ type: "text", text }] };
   }
-  return { content: [{ type: "text", text: json }], structuredContent: structured };
+  return { content: [{ type: "text", text }], structuredContent: structured };
 }
 
 /**

@@ -16,7 +16,7 @@ import {
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
-import { BrokenModel, GadgetModel, WideModel, McpFixtureTest, registerFixture } from "../test/fixture.js";
+import { BrokenModel, GadgetModel, WideModel, McpFixtureTest, fixtureTrace, registerFixture } from "../test/fixture.js";
 import { createMcpServer, toolAccess } from "./server.js";
 import { sessionContext } from "./invoke.js";
 import { ToolRegistry } from "./tools.js";
@@ -276,6 +276,47 @@ class McpServerTest extends McpFixtureTest {
     );
     assert.deepStrictEqual(JSON.parse(progress[0].message), { index: 1, total: 3 });
     assert.deepStrictEqual(JSON.parse((result.content[0] as any).text).items.length, 3);
+  }
+
+  @test
+  async stopsAStreamPastTheOutputLimit() {
+    const client = await this.connect();
+    fixtureTrace.reset();
+    const progress: any[] = [];
+    const result = await client.callTool({ name: "Fixture.Endless", arguments: {} }, undefined, {
+      onprogress: p => progress.push(p)
+    });
+    // {"items":[...]}: 9 chunks of 111 bytes with their separators fit in 1024 bytes, the tenth does not
+    assert.strictEqual(fixtureTrace.produced, 10);
+    assert.deepStrictEqual(fixtureTrace.steps, ["closed"]);
+    assert.strictEqual(progress.length, 9);
+    assert.strictEqual(result.isError, true);
+    const text = (result.content[0] as any).text as string;
+    assert.ok(text.startsWith('{"items":[{"data":"xxx'));
+    assert.match(text, /\n\[output truncated: 1131 bytes exceeds maxOutputBytes 1024, the operation was stopped\]$/);
+  }
+
+  @test
+  async stopsAStreamedResourcePastTheOutputLimit() {
+    registerFixture();
+    registerOperation("Wide.Get", {
+      service: "Fixture",
+      method: "endless",
+      input: "Thing.primaryKey",
+      output: "void",
+      context: { model: WideModel, pkFields: ["slug"] }
+    });
+    fixtureTrace.reset();
+    let read;
+    try {
+      const client = await this.connect();
+      read = await client.readResource({ uri: "webda://Wide/w" });
+    } finally {
+      delete useInstanceStorage().operations["Wide.Get"];
+    }
+    assert.strictEqual(fixtureTrace.produced, 10);
+    assert.deepStrictEqual(fixtureTrace.steps, ["closed"]);
+    assert.match((read.contents[0] as any).text, /maxOutputBytes 1024, the operation was stopped\]$/);
   }
 
   @test

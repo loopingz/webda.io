@@ -38,7 +38,8 @@ What `ClusterService` shares between the instances:
 
 - Every message is signed with the [`CryptoService`](https://webda.io/docs/Concepts/Services/CryptoService): the instances must share its keys, as they do with a shared Registry or `keysFile`. A message without a valid signature is ignored, before anything of it is read, and gets no answer. A key that was replaced is accepted as long as the `CryptoService` accepts it.
 - The signature does not hide the content: whoever can read the channel sees the events. Restrict it to the instances of the application.
-- A message is handled once, and only when its time is within `messageWindow` (30 seconds by default) of the clock of the instance that receives it: the clocks can differ by 30 seconds, less the delay of the pub/sub. Synchronize them (NTP). A message delivered later is lost.
+- A running instance handles a message once, and only when its time is within `messageWindow` (30 seconds by default) of the clock of the instance that receives it: the clocks can differ by 30 seconds, less the delay of the pub/sub. Synchronize them (NTP). A message delivered later is lost, and a warning names the instance that sent it.
+- What was received is not remembered across a restart: a message captured less than `messageWindow` before can then be handled once more. Above 50,000 messages in this window, some are refused, with a warning.
 - Only the store events and the events listed in `getClientEvents()` are accepted; the others are ignored and reported as unsynchronized code.
 - At most `maxMembers` other members (1000 by default) are listed; the events of the next ones are still handled.
 - A model event carries the whole stored object, `@serverOnly` attributes included.

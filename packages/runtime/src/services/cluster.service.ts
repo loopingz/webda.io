@@ -2,6 +2,7 @@ import {
   Gauge,
   getMachineId,
   Inject,
+  JSONUtils,
   PubSubService,
   Route,
   Service,
@@ -471,10 +472,15 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
       return;
     }
     const sent = <ClusterMessage>{ ...message, emitterId: this.emitterId, time: this.now(), id: randomUUID() };
-    const payload = JSON.stringify(sent);
+    // Like the pub/sub services do: an event can hold circular references
+    const payload = JSONUtils.stringify(sent, undefined, 0);
     const signature = await useCrypto().hmac(SIGNATURE_PURPOSE + payload);
     // An instance that does not know the signatures reads the message itself
-    await this.pubSub.sendMessage({ ...(this.parameters.acceptUnsigned ? sent : {}), payload, signature });
+    await this.pubSub.sendMessage({
+      ...(this.parameters.acceptUnsigned ? JSON.parse(payload) : {}),
+      payload,
+      signature
+    });
   }
 
   /**
@@ -578,15 +584,23 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    */
   protected isNew(message: ClusterMessage): boolean {
     const { id, time } = message;
-    const oldest = this.now() - this.parameters.messageWindow;
-    if (!(time >= oldest && time <= this.now() + this.parameters.messageWindow)) {
-      this.refuse("too old, or from an instance whose clock is wrong");
+    const now = this.now();
+    const oldest = now - this.parameters.messageWindow;
+    if (!(time >= oldest && time <= now + this.parameters.messageWindow)) {
+      // Without signature, the name of the instance proves nothing
+      const sender =
+        id === undefined ? [] : [`sent by ${message.emitterId}, ${time - now} ms from the clock of this one`];
+      this.refuse("too old, or from an instance whose clock is wrong", ...sender);
       return false;
     }
     // A message without signature has no id
     if (id === undefined) return true;
-    if (this.seen.has(id) || time <= this.seenUntil) {
+    if (this.seen.has(id)) {
       this.refuse("already received");
+      return false;
+    }
+    if (time <= this.seenUntil) {
+      this.refuse(`that may be already received: more than ${MAX_SEEN_MESSAGES} messages came in a short time`);
       return false;
     }
     for (const [other, otherTime] of this.seen) {

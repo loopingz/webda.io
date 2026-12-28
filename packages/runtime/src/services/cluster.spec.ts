@@ -731,6 +731,38 @@ class ClusterSignatureTest extends ClusterTest {
   }
 
   @test
+  async theInstanceWithAWrongClockIsNamed() {
+    const wrong = { ...update(), emitterId: "late", time: this.time - 40000 };
+    const text = "Ignore a message too old, or from an instance whose clock is wrong";
+    const signed = await this.sign(wrong);
+    assert.deepStrictEqual(await this.logged(() => this.cluster.handleMessage(signed)), [
+      ["WARN", text, "sent by late, -40000 ms from the clock of this one"]
+    ]);
+    // Anyone can write a name without signature
+    this.cluster.warnings.clear();
+    this.cluster.getParameters().acceptUnsigned = true;
+    assert.deepStrictEqual(await this.logged(() => this.cluster.handleMessage(this.complete(wrong))), [["WARN", text]]);
+  }
+
+  @test
+  async aCircularEventIsSent() {
+    const data: any = { id: "circular" };
+    data.self = data;
+    for (const acceptUnsigned of [false, true]) {
+      this.cluster.getParameters().acceptUnsigned = acceptUnsigned;
+      await this.settle();
+      await this.cluster.sendMessage({ ...update(), data }, true);
+      const [{ payload, signature, ...message }] = this.pubSub.raw;
+      // The text that is sent is the one that is signed
+      assert.ok(await useCrypto().hmacVerify(`webda:ClusterService:message:1\n${payload}`, signature));
+      assert.deepStrictEqual(JSON.parse(payload).data, { id: "circular" });
+      assert.deepStrictEqual(message, acceptUnsigned ? JSON.parse(payload) : {});
+      this.other.members = {};
+      assert.deepStrictEqual(await this.updates(() => this.other.handleMessage({ payload, signature })), ["circular"]);
+    }
+  }
+
+  @test
   async aMessageIsHandledOnce() {
     const message = await this.sign(update());
     const received = await this.updates(() =>
@@ -777,7 +809,10 @@ class ClusterSignatureTest extends ClusterTest {
     await this.settle();
     // Forgotten, but still refused, like what is as old
     const late = await this.sign({ ...update("late"), time: this.time - 10 });
-    await this.refused([first, late], "Ignore a message already received");
+    await this.refused(
+      [first, late],
+      "Ignore a message that may be already received: more than 50000 messages came in a short time"
+    );
     assert.deepStrictEqual(await this.updates(() => this.receive({ ...update("next"), time: this.time + 1 })), [
       "next"
     ]);

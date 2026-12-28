@@ -175,7 +175,8 @@ export {
   ContentNotFoundError,
   ContentExistsError,
   ContentCredentialNotFoundError,
-  ContentStorageNotFoundError
+  ContentStorageNotFoundError,
+  JSONUtils
 } from "@webda/utils";
 export type { ContentBody, ContentPutOptions, ContentGetOptions, ContentInfo, ContentStorage } from "@webda/utils";
 // Sealed fields: only types and errors are re-exported from the root. The WebCrypto helpers live in

@@ -2074,9 +2074,14 @@
             },
             "preselected": {
               "default": false,
+              "description": "Named exactly by the request, or granted by a remembered consent: never an operation of a wildcard",
               "type": "boolean"
             },
             "summary": {
+              "type": "string"
+            },
+            "wildcard": {
+              "description": "Wildcard of the request (`Task.*`) the operation comes from, absent when the request names it exactly",
               "type": "string"
             }
           },

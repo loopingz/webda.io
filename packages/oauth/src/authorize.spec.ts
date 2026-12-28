@@ -520,11 +520,20 @@ class AuthorizeTest extends OAuthTest {
       const authorize = "/oauth/authorize?response_type=code&client_id=app&scope=Task.Get&code_challenge_method=S256";
       const challenge = this.pkce().challenge;
       const redirect = encodeURIComponent("http://127.0.0.1:1234/callback");
-      assert.strictEqual(
-        (await this.onHost("other.example", "GET", `${authorize}&code_challenge=${challenge}&redirect_uri=${redirect}`))
-          .status,
-        503
-      );
+      // The pages tell the user, without the reason nor the address
+      for (const host of ["other.example", "[::1", "other.example, localhost"]) {
+        for (const path of [
+          `${authorize}&code_challenge=${challenge}&redirect_uri=${redirect}`,
+          "/oauth/consent",
+          "/oauth/device"
+        ]) {
+          const page = await this.onHost(host, "GET", path);
+          assert.strictEqual(page.status, 503, `${host} ${path}`);
+          assert.match(page.body, /not configured for this address. Contact its administrator/);
+          assert.doesNotMatch(page.body, /other|issuer/);
+        }
+        assert.strictEqual((await this.onHost(host, "GET", metadata)).status, 503);
+      }
       const device = await this.onHost(
         "other.example",
         "POST",

@@ -209,6 +209,17 @@ const CONSENT_SCRIPT = `"use strict";
     const boxes = [];
     if (req.operations.length) {
       app.append(el("p", "This application requests access to:"));
+      const wildcards = new Set(req.operations.flatMap(group => group.ids.map(op => op.wildcard)).filter(Boolean));
+      if (wildcards.size) {
+        app.append(
+          el(
+            "p",
+            "Requested with a wildcard: " + [...wildcards].join(", ") +
+              ". Nothing it covers is selected for you: only select what this application needs.",
+            "warning"
+          )
+        );
+      }
       for (const group of req.operations) {
         const details = el("details");
         const summary = el("summary");
@@ -230,6 +241,7 @@ const CONSENT_SCRIPT = `"use strict";
           row.append(box, " ", el("code", op.id));
           if (op.summary) row.append(" — " + op.summary);
           if (op.alreadyAllowed) row.append(" (already allowed)");
+          else if (op.wildcard) row.append(" (requested with " + op.wildcard + ")");
           details.append(row);
           children.push(box);
           boxes.push(box);

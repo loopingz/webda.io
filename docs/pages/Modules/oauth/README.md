@@ -64,7 +64,9 @@ tokens are built from it. They are never built from the `Host` header of a reque
 
 Without `issuer`, the server answers the requests made to a loopback host (`localhost`, `127.0.0.1`, `[::1]`) with
 the origin of the request, which is what a local development needs, and refuses the others with a `503`
-(`temporarily_unavailable` on the token and device endpoints). A warning is logged at startup. Set `issuer` in every
+(`temporarily_unavailable` on the token and device endpoints). The authorization, consent and device pages then tell the
+user that the server is not configured for this address and to contact its administrator; the reason is only logged. A
+warning is logged at startup. Set `issuer` in every
 deployment; the access tokens then carry it as `iss` with the `at+jwt` type.
 
 ## Consent
@@ -73,9 +75,11 @@ deployment; the access tokens then carry it as `iss` with the `at+jwt` type.
   after the consent, or the password was changed after the login it was given with, the token endpoint answers
   `invalid_grant` for the authorization code or the approved device code. `TokenService` keeps the revocation of a
   user at least `codeTtl` and `deviceCodeTtl` seconds for that; with several applications sharing the same stores,
-  the one that revokes should run the `OAuthServer` too, or have a `TokenService.accessTtl` at least as long.
-- The operations a request names (`Task.*`, `Task.Get`) are ticked on the consent page. A request for everything
-  (`*`) lists every operation the user can call with none ticked: the user chooses.
+  the one that revokes should run the `OAuthServer` too, or have a `TokenService.accessTtl` at least as long. The
+  times come from the clock of each instance: keep them synchronised (NTP).
+- Only the operations a request names exactly (`Task.Get`) are ticked on the consent page. The ones it reaches through
+  a wildcard (`*`, `Task.*`, `*.Get`) are listed, none ticked, with the wildcard they were requested with
+  (`operations[].ids[].wildcard` for a page of your own): the user chooses.
 - A remembered consent (`rememberConsent`) answers a later request without showing the page only when the code goes
   to an `https` redirect URI of the client, which only that host receives. For a loopback (`http://127.0.0.1:<port>`)
   or a private-use scheme (`myapp://`) redirect, which any program of the user's machine can receive, the page is

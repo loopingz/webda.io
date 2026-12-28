@@ -84,6 +84,8 @@ class PagesTest extends OAuthTest {
     assert.match(res.text, /from the address /);
     assert.match(res.text, /this name is not verified/);
     assert.match(res.text, /Nothing to grant/);
+    assert.match(res.text, /Requested with a wildcard: /);
+    assert.match(res.text, /\(requested with /);
     assert.match(res.text, /Remember for this app/);
   }
 

@@ -426,7 +426,8 @@ device flow client in every application and answered a remembered consent withou
   A `"webda-cli": null` entry, which removed the client, can be deleted.
 - **The device code is typed**: the device authorization response has no `verification_uri_complete`, and the built-in
   device page ignores a `user_code` in its URL. Show `verification_uri` and `user_code` to the user.
-- **A request for `*` ticks nothing** on the consent page; the operations a request names are ticked as before.
+- **A wildcard ticks nothing** on the consent page, be it `*`, `Task.*` or `*.Get`: the page lists what it covers and the
+  user chooses. Only the operations a request names exactly are ticked: let your clients name the ones they need.
 - **A remembered consent is confirmed** on each login of a client that uses a loopback or private-use scheme redirect:
   the consent page comes back with the operations already allowed, and `prompt=none` answers `consent_required`.
   Clients with an `https` redirect URI are not asked again.
@@ -443,8 +444,8 @@ See [@webda/oauth](../Modules/oauth/README.md#issuer).
 The OAuth providers of `@webda/auth` (`Webda/GoogleAuthentication` and the services extending `OAuthService`) built
 their default callback url from the `Host` header of the request. It now comes from the configuration only: set
 `redirect_uri` to the url registered at the provider. Without it, only the logins on a loopback host (`localhost`,
-`127.0.0.1`, `[::1]`) are started; the others go to `redirects.failure` with `reason=OAUTH_ERROR`, and a warning is
-logged at startup.
+`127.0.0.1`, `[::1]`) are started; the others get a `503` page telling the user that the server is not configured for
+this address and to contact its administrator, and a warning is logged at startup.
 
 ```jsonc
 "google": { "type": "Webda/GoogleAuthentication", "redirect_uri": "https://api.example.com/auth/google/callback" }

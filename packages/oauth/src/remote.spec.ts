@@ -134,6 +134,21 @@ class RemoteResourceTest extends OAuthTest {
   }
 
   @test
+  async remoteWildcardIsNotSelected() {
+    const browser = await this.browser();
+    await this.login(browser, "u1");
+    await this.authorize(browser, { redirect_uri: REDIRECT_URI, scope: "Task.* Task.Get", resource: REMOTE });
+    const req = await this.op(browser, "OAuth.Consent.Get");
+    assert.deepStrictEqual(
+      req.operations.flatMap((g: any) => g.ids.map((i: any) => [i.id, i.preselected, i.wildcard])),
+      [
+        ["Task.*", false, "Task.*"],
+        ["Task.Get", true, undefined]
+      ]
+    );
+  }
+
+  @test
   async remoteConsentListsTheRequestedScope() {
     const browser = await this.browser();
     await this.login(browser, "u1");

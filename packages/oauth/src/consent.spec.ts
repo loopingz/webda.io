@@ -330,7 +330,8 @@ class ConsentTest extends OAuthTest {
       ["Task.Get", "Task.Update", "Task.Comment.Add"]
     );
     assert.strictEqual(req.operations[0].ids[0].summary, "Read a task");
-    assert.ok(req.operations[0].ids.every(i => i.preselected));
+    // Asked with a wildcard: none is ticked, and the page says it
+    assert.ok(req.operations[0].ids.every(i => !i.preselected && i.wildcard === "Task.*"));
     assert.strictEqual(req.offlineAccess, true);
     assert.strictEqual(req.rememberable, true);
     assert.strictEqual(typeof req.csrf, "string");
@@ -639,19 +640,26 @@ class ConsentTest extends OAuthTest {
   async wildcardRequestSelectsNothing() {
     const b = await this.browser();
     await this.login(b, "u1");
-    const preselected = async (scope: string) => {
+    const request = async (scope: string) => {
       await this.authorize(b, { scope, client_id: "webda-cli" });
-      const req = await this.op(b, "OAuth.Consent.Get");
-      return req.operations
-        .flatMap(g => g.ids)
-        .filter(i => i.preselected)
-        .map(i => i.id.split(".")[0]);
+      const ids = (await this.op(b, "OAuth.Consent.Get")).operations.flatMap(g => g.ids);
+      return { ids, preselected: ids.filter(i => i.preselected).map(i => i.id) };
     };
-    // Every operation is offered, none is ticked for the user
-    assert.deepStrictEqual(await preselected("*"), []);
-    // The operations the request names are
-    const named = new Set(await preselected("* Task.*"));
-    assert.deepStrictEqual([...named], ["Task"]);
+    // Every operation is offered, none is ticked for the user, whatever the form of the wildcard
+    for (const scope of ["*", "* Task.*", "Task.* User.*", "Task.G*", "*.Get", "Task.Comment.* Task.*"]) {
+      const { ids, preselected } = await request(scope);
+      assert.ok(ids.length > 0, scope);
+      assert.deepStrictEqual(preselected, [], scope);
+      assert.ok(
+        ids.every(i => scope.split(" ").includes(i.wildcard)),
+        scope
+      );
+    }
+    // Only the operations the request names exactly are
+    const { ids, preselected } = await request("Task.* Task.Get");
+    assert.deepStrictEqual(preselected, ["Task.Get"]);
+    assert.strictEqual(ids.find(i => i.id === "Task.Get").wildcard, undefined);
+    assert.strictEqual(ids.find(i => i.id === "Task.Update").wildcard, "Task.*");
   }
 
   @test

@@ -182,7 +182,15 @@ export interface ConsentRequest {
   /** Requested operations the user can call, by first segment */
   operations: {
     group: string;
-    ids: { id: string; summary?: string; preselected: boolean; alreadyAllowed?: boolean }[];
+    ids: {
+      id: string;
+      summary?: string;
+      /** Named exactly by the request, or granted by a remembered consent: never an operation of a wildcard */
+      preselected: boolean;
+      alreadyAllowed?: boolean;
+      /** Wildcard of the request (`Task.*`) the operation comes from, absent when the request names it exactly */
+      wildcard?: string;
+    }[];
   }[];
   /** A refresh token is requested */
   offlineAccess: boolean;
@@ -271,9 +279,13 @@ function withQuery(url: string, params: Record<string, string | undefined>): str
 export function trustedOrigin(ctx: WebContext, configured: string | undefined, missing: string): string {
   if (configured) return configured.replace(/\/$/, "");
   const origin = ctx.getHttpContext().getAbsoluteUrl("/");
-  if (!LOOPBACK_HOSTS.includes(new URL(origin).hostname)) throw new WebdaError.ServiceUnavailable(missing);
+  // A malformed Host header does not parse
+  if (!LOOPBACK_HOSTS.includes(URL.parse(origin)?.hostname ?? "")) throw new WebdaError.ServiceUnavailable(missing);
   return origin.replace(/\/$/, "");
 }
+
+/** Shown to the browser when the server has no public URL for the address of the request */
+const NOT_CONFIGURED = "This server is not configured for this address. Contact its administrator.";
 
 /**
  * Return the identity carried by the issued tokens
@@ -739,7 +751,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
       return typeof v === "string" ? v : undefined;
     };
     // Before anything is sent to a client: a server without a public origin for this request answers nothing
-    this.issuer(ctx);
+    if (!this.checkAddress(ctx)) return;
     const client = await this.clients.get(p("client_id")!);
     const redirectUri = p("redirect_uri");
     if (!client || !redirectUri || !this.clients.matchRedirect(client, redirectUri)) {
@@ -1013,16 +1025,18 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
       if (client.allowedScopes !== undefined) kept = intersect(kept, parseScope(client.allowedScopes));
       carried = (await this.callableOperations(ctx, kept)).filter(id => !callable.includes(id));
     }
-    const named = requested.filter(s => s !== "*");
     const groups = new Map<string, ConsentRequest["operations"][number]>();
     for (const id of [...callable, ...carried]) {
       const group = id.split(".")[0];
       if (!groups.has(group)) groups.set(group, { group, ids: [] });
+      // An entry of a remote resource may be a wildcard itself
+      const named = requested.includes(id) && !id.includes("*");
       groups.get(group)!.ids.push({
         id,
         summary: ops[id]?.summary,
-        // Named by the request, or already granted: an operation only reached through `*` is left to the user
-        preselected: remembered ? scopeMatches(remembered, id) : scopeMatches(named, id),
+        // An operation only reached through a wildcard is left to the user
+        preselected: remembered ? scopeMatches(remembered, id) : named,
+        wildcard: named ? undefined : requested.find(s => s === id || (s.includes("*") && scopeMatches([s], id))),
         // Comes from the remembered grant: the decision cannot withdraw it
         alreadyAllowed: remembered && scopeMatches(remembered, id) ? true : undefined
       });
@@ -1364,6 +1378,23 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
       Object.entries(params).filter((e): e is [string, string] => e[1] !== undefined)
     ).toString();
     this.redirect(ctx, query ? `${uri}${uri.includes("?") ? "&" : "?"}${query}` : uri);
+  }
+
+  /**
+   * Check that the server has a public URL for the address of a page request; otherwise render a page telling the
+   * user, and log the reason for the administrator
+   * @param ctx - web context
+   * @returns false when the response is written
+   */
+  protected checkAddress(ctx: WebContext): boolean {
+    try {
+      this.issuer(ctx);
+      return true;
+    } catch (err) {
+      this.log("WARN", (err as Error).message);
+      this.errorPage(ctx, 503, NOT_CONFIGURED);
+      return false;
+    }
   }
 
   /**
@@ -2167,6 +2198,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
    * @param ctx - web context
    */
   async consentPage(ctx: WebContext): Promise<void> {
+    if (!this.checkAddress(ctx)) return;
     this.writePage(ctx, 200, nonce => consentHtml(this.pendingPath(ctx), nonce));
   }
 
@@ -2178,6 +2210,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
    * @returns once the response is written
    */
   async devicePage(ctx: WebContext): Promise<void> {
+    if (!this.checkAddress(ctx)) return;
     const session = ctx.getSession();
     if (!session?.isLogged() || session.scopes !== undefined) {
       const back = `${this.issuer(ctx)}${this.parameters.url}/device`;

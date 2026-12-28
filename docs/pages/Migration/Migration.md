@@ -689,6 +689,29 @@ format 2.0 (the default of an HTTP API, the only one of a function URL) or of a 
 included: send it as a request (`httpMethod` and `path`), or expect it in the alarms on errors. Set the payload format
 version of the integration to 1.0. A repeated query parameter or header keeps all its values. A binary response is sent as base64 (`isBase64Encoded`).
 
+## `launch` events of a Lambda function
+
+The `LambdaServer` used to call any public method of any service for an event with `"command": "launch"`. It now refuses
+it, and the invocation fails, unless `allowedLaunchServices` allows the method. The log of the function has the value to set:
+
+```json
+"LambdaServer": { "type": "Webda/LambdaServer", "allowedLaunchServices": ["Reports.rebuild"] }
+```
+
+- `"Reports"` still allows all the methods of a service. In a list you already have, replace the name of an
+  `AsyncJobService` by `"Jobs.runAsyncOperationAction"`: with its name alone, any method of any service can be called.
+- An event that is refused, or whose service or method does not exist, fails the invocation: it was only logged.
+- `"unsafe-any-service"` keeps the previous behaviour.
+
+If a `LambdaCaller` runs the jobs of the application, package the function again with `webda aws package`: it sets the
+parameter. **A function that runs the jobs of another application needs the parameter in its own configuration**: packaging
+it again is not enough. Its jobs would end in `ERROR`, or stay `STARTING`.
+
+`runAsyncOperationAction` called with the information of a job checks its secret in the store, and only accepts the hooks of
+the configuration: set `remoteHook` on the `AsyncJobService` that runs the jobs of another application through its status
+hook. See [Requests of the LambdaServer](../Modules/aws/README.md#requests-of-the-lambdaserver) and
+[Jobs run by another process](../Modules/async/README.md#jobs-run-by-another-process).
+
 ## Binary output
 
 `context.write(buffer)` keeps the bytes of a buffer that is not UTF-8 text, they used to be decoded and lost.

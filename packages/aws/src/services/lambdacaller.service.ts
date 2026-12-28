@@ -79,6 +79,12 @@ export interface LambdaCommandEvent {
    */
   args?: any[];
 }
+
+/**
+ * Method of an `AsyncJobService` a {@link LambdaCaller} launches to run a job
+ */
+export const LAMBDA_JOB_METHOD = "runAsyncOperationAction";
+
 /**
  * A service that calls a Lambda function and retrieve its result
  *
@@ -99,7 +105,7 @@ export class LambdaCaller<T extends LambdaCallerParameters = LambdaCallerParamet
       {
         command: "launch",
         service: info.JOB_ORCHESTRATOR,
-        method: "runAsyncOperationAction",
+        method: LAMBDA_JOB_METHOD,
         action,
         args: [info],
         // We also put the value in JOB_INFO for other type of runner

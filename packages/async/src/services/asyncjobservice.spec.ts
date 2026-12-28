@@ -463,16 +463,21 @@ class AsyncJobServiceTest extends AsyncTest {
   @test
   async findsJobsOfEveryModel() {
     const service: any = this.getValidService();
-    await AsyncAction.create(<any>{ uuid: "job-plain" });
-    await AsyncWebdaAction.create(<any>{ uuid: "job-method" });
-    await AsyncOperationAction.create(<any>{ uuid: "job-operation" });
+    await AsyncAction.create(<any>{ uuid: "job-plain", __secretKey: "secret" });
+    await AsyncWebdaAction.create(<any>{ uuid: "job-method", __secretKey: "secret" });
+    await AsyncOperationAction.create(<any>{ uuid: "job-operation", __secretKey: "secret" });
     for (const uuid of ["job-plain", "job-method", "job-operation"]) {
       assert.strictEqual((await (await service.findJob(uuid)).get()).uuid, uuid);
-      await service.postHook({ JOB_HOOK: "store", JOB_ID: uuid }, { status: "SUCCESS" });
+      const info = { JOB_HOOK: "store", JOB_ID: uuid, JOB_SECRET_KEY: "secret" };
+      await assert.rejects(() => service.postHook({ ...info, JOB_SECRET_KEY: "other" }, {}), /Invalid job/);
+      await service.postHook(info, { status: "SUCCESS" });
       assert.strictEqual((await (await service.findJob(uuid)).get()).status, "SUCCESS");
     }
     assert.strictEqual(await service.findJob("job-none"), undefined);
-    await assert.rejects(() => service.postHook({ JOB_HOOK: "store", JOB_ID: "job-none" }, {}), /Not found/);
+    await assert.rejects(
+      () => service.postHook({ JOB_HOOK: "store", JOB_ID: "job-none", JOB_SECRET_KEY: "secret" }, {}),
+      /Invalid job/
+    );
   }
 
   @test
@@ -727,6 +732,101 @@ class AsyncJobServiceTest extends AsyncTest {
       sinon.restore();
       delete useCore().getServices()["mine"];
       delete useCore().getServices()["async"];
+    }
+  }
+
+  @test
+  async aJobGivenByACallerIsTheStoredOne() {
+    const service = this.getValidService();
+    this.registerService(service);
+    const calls: any[] = [];
+    this.registerService(
+      <any>{
+        run: async (...args: any[]) => calls.push(args),
+        runAsyncOperationAction: async () => calls.push("other")
+      },
+      "target"
+    );
+    const action = await new AsyncWebdaAction("target", "run", "stored").save();
+    await action.patch({ __secretKey: "secret", status: "STARTING" });
+    const post = sinon.stub(axios, "post").rejects(new Error("not reachable"));
+    const info = service.getJobInfo(action);
+    const status = async () => {
+      await action.refresh();
+      return [action.status, action.errorMessage];
+    };
+    try {
+      assert.strictEqual(info.JOB_HOOK, "store");
+      // Another job, another secret, or a job without secret
+      const other = await new AsyncWebdaAction("target", "run", "other").save();
+      for (const wrong of [{ JOB_SECRET_KEY: "wrong" }, { JOB_ID: "unknown" }, { JOB_ID: other.uuid }]) {
+        await assert.rejects(() => service.runAsyncOperationAction({ ...info, ...wrong }), WebdaError.Forbidden);
+        await service.refuseJob({ ...info, ...wrong }, "refused");
+      }
+      for (const wrong of [null, {}, { ...info, JOB_ID: ["a"] }, { ...info, JOB_SECRET_KEY: {} }] as any[]) {
+        await assert.rejects(() => service.runAsyncOperationAction(wrong), /without context/);
+        await service.refuseJob(wrong, "refused");
+      }
+      // Not the way to call the method of another service
+      await assert.rejects(
+        () => service.runAsyncOperationAction({ ...info, JOB_ORCHESTRATOR: "target" }),
+        WebdaError.Forbidden
+      );
+      assert.deepStrictEqual(await status(), ["STARTING", undefined]);
+      // A hook chosen by the caller is not called, and the job ends
+      await assert.rejects(
+        () => service.runAsyncOperationAction({ ...info, JOB_HOOK: "http://caller.test/hook" }),
+        WebdaError.Forbidden
+      );
+      assert.deepStrictEqual(await status(), [
+        "ERROR",
+        "The hook of the job is not one of the application that runs it"
+      ]);
+      assert.strictEqual(post.callCount, 0);
+      assert.deepStrictEqual(calls, []);
+      await service.refuseJob(info, "refused");
+      assert.deepStrictEqual(await status(), ["ERROR", "refused"]);
+      // What runs is the stored job
+      await service.runAsyncOperationAction({ ...info, serviceName: "target", method: "drop" } as any);
+      assert.deepStrictEqual(calls, [["stored"]]);
+      assert.strictEqual((await status())[0], "SUCCESS");
+    } finally {
+      post.restore();
+      delete useCore().getServices()["target"];
+      delete useCore().getServices()["async"];
+    }
+  }
+
+  @test
+  async theJobsOfAConfiguredHookRun() {
+    const calls: any[] = [];
+    this.registerService(<any>{ run: async (...args: any[]) => calls.push(args) }, "target");
+    const post = sinon.stub(axios, "post").resolves({ data: { serviceName: "target", method: "run", arguments: [1] } });
+    const remoteHook = "https://api.test/async/status";
+    const { apiUrl } = useParameters();
+    try {
+      const service = this.newService({ queue: "AsyncQueue", runners: [], remoteHook }).resolve();
+      const run = (JOB_HOOK: string) =>
+        service.runAsyncOperationAction({
+          JOB_ORCHESTRATOR: "async",
+          JOB_ID: "job",
+          JOB_SECRET_KEY: "secret",
+          JOB_HOOK
+        });
+      await run(remoteHook);
+      useParameters().apiUrl = "https://own.test";
+      await run("https://own.test/async/status");
+      assert.deepStrictEqual(
+        post.getCalls().map(call => call.args[0]),
+        [remoteHook, remoteHook, "https://own.test/async/status", "https://own.test/async/status"]
+      );
+      assert.deepStrictEqual(calls, [[1], [1]]);
+      await assert.rejects(() => run(`${remoteHook}/`), WebdaError.Forbidden);
+      assert.strictEqual(post.callCount, 4);
+    } finally {
+      useParameters().apiUrl = apiUrl;
+      post.restore();
+      delete useCore().getServices()["target"];
     }
   }
 

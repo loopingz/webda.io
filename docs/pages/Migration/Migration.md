@@ -291,6 +291,9 @@ Two methods that remain do less: `load(data)` assigns every attribute, those sta
 `toJSON()` returns every attribute. Neither applies a permission: do not give them the input of a client, nor send
 their result to one.
 
+`AsyncAction.checkAct()`, which refuses a report that does not come from the job, is named `requireAct()`: change the code
+that calls it, and write a rule of your own in `canAct()`.
+
 An operation (`@Action`, `@Operation`) named like a former hook is called and not reported. Rename another method of
 yours that has one of these names, such as a `validate()` that your code calls itself, to remove the warning.
 

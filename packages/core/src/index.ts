@@ -14,6 +14,7 @@ export * from "./contexts/sanitize.js";
 export * from "./contexts/simplecontext.js";
 export * from "./contexts/icontext.js";
 export * from "./contexts/execution.js";
+export * from "./contexts/scanbudget.js";
 export * from "./contexts/dryrun.js";
 export * from "./contexts/webcontext.js";
 export * from "./contexts/httpcontext.js";
@@ -68,6 +69,14 @@ export * from "./models/visibility.js";
 export * from "./contexts/output.js";
 export * from "./models/polymorphic.js";
 export { ModelLinksAny, ModelAnyRef, modelLinkIdentity, sameModelLink } from "@webda/models";
+export {
+  DEFAULT_SCAN_LIMITS,
+  scanBudget,
+  ScanBudget,
+  ScanLimitError,
+  setScanLimits,
+  type ScanLimits
+} from "@webda/models";
 export type { ModelLinkData, ModelAnyRefWithData, PolymorphicKey } from "@webda/models";
 export * from "./models/registry.model.js";
 export * from "./models/user.model.js";

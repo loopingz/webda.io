@@ -4,6 +4,8 @@ import {
   InstanceCache,
   MemoryRepository,
   ModelNotFoundError,
+  scanBudget,
+  ScanLimitError,
   SecretString,
   Store,
   StoreNotFoundError,
@@ -78,6 +80,33 @@ export class MongoParameters extends StoreParameters {
     }
     this.options ??= {};
     return this;
+  }
+}
+
+/**
+ * Least time given to a read, in milliseconds: a query whose time is spent still gets a chance to end
+ */
+const MIN_READ_TIME = 100;
+
+/**
+ * Run a read of a client query with the time it has left: MongoDB stops the operation past it
+ * @param run - runs the read with the options to add
+ * @returns the result
+ * @throws ScanLimitError when MongoDB stopped it
+ */
+async function withinScanTime<R>(run: (options: { maxTimeMS?: number }) => Promise<R>): Promise<R> {
+  const budget = scanBudget();
+  if (!budget) {
+    return run({});
+  }
+  try {
+    return await run({ maxTimeMS: Math.max(MIN_READ_TIME, Math.ceil(budget.remainingTime)) });
+  } catch (err: any) {
+    // MaxTimeMSExpired
+    if (err?.code === 50) {
+      throw new ScanLimitError(`Query longer than ${budget.limits.maxTime} ms`);
+    }
+    throw err;
   }
 }
 
@@ -642,9 +671,10 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
 
   /** @override — `countDocuments`, with a limit of max + 1 for a capped count */
   protected async executeCount(filter: WebdaQL.Expression, max?: number): Promise<CountResult> {
-    const n = await (
-      await this.getCollection()
-    ).countDocuments(this.buildFilter(filter), max !== undefined ? { limit: max + 1 } : {});
+    const collection = await this.getCollection();
+    const n = await withinScanTime(timeout =>
+      collection.countDocuments(this.buildFilter(filter), { ...(max !== undefined && { limit: max + 1 }), ...timeout })
+    );
     return max !== undefined && n > max
       ? { value: max, relation: "gte", native: true }
       : { value: n, relation: "eq", native: true };
@@ -666,7 +696,10 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     }
     const limit = parsed.limit || 1000;
     const filter = this.buildFilter(parsed.filter);
-    const docs = await (await this.getCollection()).find(filter).sort(sort).skip(offset).limit(limit).toArray();
+    const collection = await this.getCollection();
+    const docs = await withinScanTime(timeout =>
+      collection.find(filter, timeout).sort(sort).skip(offset).limit(limit).toArray()
+    );
     const results = docs.map(doc => this.fromDocument(doc));
     return {
       results,

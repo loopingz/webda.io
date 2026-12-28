@@ -17,7 +17,7 @@ import type {
   TablePlan
 } from "@webda/sql-schema";
 import { SQLComparisonExpression } from "../comparison.js";
-import { sqlString } from "../dialect.js";
+import { sqlString, sqlValue } from "../dialect.js";
 import type { SQLClient } from "../dialect.js";
 import { SQLRepository } from "../repository.js";
 import { SQLColumnComparisonExpression, SQLConditionExpression } from "./comparison.js";
@@ -308,7 +308,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     const conditions: string[] = [];
     let rest = path.slice(1);
     if (relation.kind === "linksMap" && rest.length) {
-      conditions.push(`${this.junctionColumn(table, KEY_COLUMN)} = ${sqlString(rest[0])}`);
+      conditions.push(`${this.junctionColumn(table, KEY_COLUMN)} = ${sqlValue(rest[0])}`);
       rest = rest.slice(1);
       if (!rest.length) {
         if (!unary) {
@@ -378,7 +378,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     if (parts.length !== targets.length) {
       return "FALSE";
     }
-    return targets.map((c, i) => `${this.junctionColumn(table, c.name)} = ${sqlString(parts[i])}`).join(" AND ");
+    return targets.map((c, i) => `${this.junctionColumn(table, c.name)} = ${sqlValue(parts[i])}`).join(" AND ");
   }
 
   /**
@@ -473,7 +473,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
       return new SQLConditionExpression(this.dialect.like(text, String(expression.value)));
     }
     return new SQLConditionExpression(
-      typeof expression.value === "string" ? `${text} ${expression.operator} ${sqlString(expression.value)}` : "FALSE"
+      typeof expression.value === "string" ? `${text} ${expression.operator} ${sqlValue(expression.value)}` : "FALSE"
     );
   }
 
@@ -779,7 +779,8 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     // A query object built or changed by code goes back through the grammar before any SQL is written
     const parsed = typeof queryStr === "string" ? WebdaQL.parse(queryStr) : WebdaQL.normalizeQuery(queryStr);
     WebdaQL.assertFilterQuery(parsed);
-    let sql = this.getFilterCondition(parsed.filter);
+    const args: any[] = [];
+    let sql = this.getFilterCondition(parsed.filter, args);
     const offset = parseInt((parsed as any).continuationToken || "0", 10);
     if (parsed.orderBy?.length) {
       sql += ` ORDER BY ${parsed.orderBy
@@ -795,7 +796,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     if (offset) {
       sql += ` OFFSET ${offset}`;
     }
-    const res = await this.execute(`SELECT ${this.selectList()} FROM ${this.q(this.table)} WHERE ${sql}`, []);
+    const res = await this.executeRead(`SELECT ${this.selectList()} FROM ${this.q(this.table)} WHERE ${sql}`, args);
     const results = await this.toInstances(res.rows);
     return {
       results,
@@ -1398,7 +1399,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
       }
     }
     const res = await this.execute(
-      `UPDATE ${this.q(this.table)} SET ${sets.join(", ")} WHERE ${this.getStatementCondition(parsed)}`,
+      `UPDATE ${this.q(this.table)} SET ${sets.join(", ")} WHERE ${this.getStatementCondition(parsed, args)}`,
       args
     );
     return res.rowCount;

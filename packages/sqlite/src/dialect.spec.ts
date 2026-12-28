@@ -27,9 +27,10 @@ function recorder() {
   return { repo, statements, last: () => statements[statements.length - 1] };
 }
 
-async function where(query: string): Promise<string> {
+async function where(query: string, ...values: string[]): Promise<string> {
   const { repo, statements } = recorder();
   await repo.query(query);
+  expect(statements[0].values).toEqual(values);
   return statements[0].q.replace(/^SELECT \* FROM items WHERE /, "").replace(/ LIMIT \d+$/, "");
 }
 
@@ -58,7 +59,7 @@ describe("helpers", () => {
 
 describe("SQLiteDialect query translation", () => {
   it("compares strings on the text of the value", async () => {
-    expect(await where("s = 'x'")).toBe(`${T("$.s")} = 'x'`);
+    expect(await where("s = 'x'", "x")).toBe(`${T("$.s")} = ?1`);
     expect(await where("a.b IS NOT NULL")).toBe(`${T("$.a.b")} IS NOT NULL`);
   });
 
@@ -70,12 +71,12 @@ describe("SQLiteDialect query translation", () => {
   });
 
   it("uses IS NOT for !=", async () => {
-    expect(await where("s != 'x'")).toBe(`${T("$.s")} IS NOT 'x'`);
+    expect(await where("s != 'x'", "x")).toBe(`${T("$.s")} IS NOT ?1`);
   });
 
   it("translates CONTAINS with json_each", async () => {
-    expect(await where("tags CONTAINS 'x'")).toBe(
-      `(json_type(data -> '$.tags') = 'array' AND EXISTS (SELECT 1 FROM json_each(data -> '$.tags') WHERE value = 'x' AND type = 'text'))`
+    expect(await where("tags CONTAINS 'x'", "x")).toBe(
+      `(json_type(data -> '$.tags') = 'array' AND EXISTS (SELECT 1 FROM json_each(data -> '$.tags') WHERE value = ?1 AND type = 'text'))`
     );
     const dialect = new SQLiteDialect();
     expect(dialect.contains("x", 1)).toBe(
@@ -87,11 +88,11 @@ describe("SQLiteDialect query translation", () => {
   });
 
   it("translates LIKE to a case-sensitive GLOB", async () => {
-    expect(await where("s LIKE 'o''brien%'")).toBe(`${T("$.s")} GLOB 'o''brien*'`);
+    expect(await where("s LIKE 'o''brien%'", "o'brien*")).toBe(`${T("$.s")} GLOB ?1`);
   });
 
-  it("escapes quotes in values", async () => {
-    expect(await where("name = 'x'' OR 1=1 --'")).toBe(`${T("$.name")} = 'x'' OR 1=1 --'`);
+  it("binds the values, whatever they hold", async () => {
+    expect(await where("name = 'x'' OR 1=1 --'", "x' OR 1=1 --")).toBe(`${T("$.name")} = ?1`);
   });
 
   it("uses ?n placeholders", async () => {
@@ -204,7 +205,9 @@ describe("SQLiteDialect writes", () => {
   it("builds aggregations on JSON1", () => {
     const { repo } = recorder();
     const { sql } = (repo as any).buildAggregationSQL(
-      toAggregationQuery({ groupBy: ["team.name"], metrics: { n: { count: "*" } }, limit: 3 } as any)
+      toAggregationQuery({ groupBy: ["team.name"], metrics: { n: { count: "*" } }, limit: 3 } as any),
+      undefined,
+      []
     );
     const x = `NULLIF(data -> '$.team.name', 'null')`;
     expect(sql).toBe(

@@ -3,6 +3,7 @@ import {
   EventRepository,
   InstanceCache,
   MemoryRepository,
+  scanBudget,
   Store,
   ModelNotFoundError,
   StoreNotFoundError,
@@ -14,6 +15,11 @@ import {
 } from "@webda/core";
 import type { ModelClass, Repository } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
+
+/**
+ * Least documents read by a request when a part of the query is applied on them here
+ */
+const FILTERED_PAGE = 100;
 
 /**
  * Definition of a FireStore index
@@ -566,15 +572,32 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     // OrderBy have quite some complexity with FireStore
     query = this.handleOrderBy(query, parsedQuery.orderBy, rangeAttribute);
 
-    const res = await query.limit(limit).get();
-    let results = res.docs.map(d => this.fromFirestore(d.data()));
-    if (filter.children.length) {
-      results = results.filter(r => filter.eval(r));
+    if (!filter.children.length) {
+      const res = await query.limit(limit).get();
+      return {
+        results: res.docs.map(d => this.fromFirestore(d.data())),
+        filter: true,
+        continuationToken: res.docs.length >= limit ? (offset + limit).toString() : undefined
+      };
+    }
+    // The filter applies to the documents read: a page of the size wanted would be one request per document
+    const size = Math.max(limit, FILTERED_PAGE);
+    const res = await query.limit(size).get();
+    // The documents skipped by an offset are read, and billed, too
+    scanBudget()?.take(offset + res.docs.length);
+    const results: InstanceType<T>[] = [];
+    let read = 0;
+    for (const doc of res.docs) {
+      const item = this.fromFirestore(doc.data());
+      read++;
+      if (filter.eval(item) && results.push(item) >= limit) {
+        break;
+      }
     }
     return {
       results,
-      filter: filter.children.length ? filter : true,
-      continuationToken: res.docs.length >= limit ? (offset + limit).toString() : undefined
+      filter,
+      continuationToken: read < res.docs.length || res.docs.length >= size ? (offset + read).toString() : undefined
     };
   }
 

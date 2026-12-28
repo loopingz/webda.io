@@ -11,7 +11,16 @@ import {
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
-import { EventRepository, MemoryRepository, StoreNotFoundError, UpdateConditionFailError, useModel } from "@webda/core";
+import {
+  EventRepository,
+  MemoryRepository,
+  runWithScanBudget,
+  ScanBudget,
+  ScanLimitError,
+  StoreNotFoundError,
+  UpdateConditionFailError,
+  useModel
+} from "@webda/core";
 import { MongoParameters, MongoRepository, MongoStore, mapExpression } from "./mongodb.service.js";
 
 /** A model without metadata */
@@ -107,6 +116,46 @@ export class MongoParametersTest {
     }
     const params = new MongoParameters().load({ mongoUrl: "", collection: "c" });
     assert.deepStrictEqual(params.options, {});
+  }
+
+  @test
+  async clientReadsHaveATimeLimit() {
+    const timeouts: any[] = [];
+    let failure: any;
+    const answer = async (options: any, value: any) => {
+      timeouts.push(options.maxTimeMS);
+      if (failure) throw failure;
+      return value;
+    };
+    const collection = {
+      find: (_filter: any, options: any) => {
+        const cursor: any = { toArray: () => answer(options, []) };
+        cursor.sort = cursor.skip = cursor.limit = () => cursor;
+        return cursor;
+      },
+      countDocuments: (_filter: any, options: any) => answer(options, 0)
+    };
+    const repo = new MongoRepository<any>(Item as any, ["uuid"], (async () => collection) as any);
+    const reads = [() => repo.query("name = 'a'"), () => repo.count("name = 'a'")];
+    for (const read of reads) {
+      await read();
+      await runWithScanBudget(new ScanBudget({ maxItems: 10, maxTime: 3000 }), read);
+      // Out of time: the last page still gets a chance
+      await runWithScanBudget(new ScanBudget({ maxItems: 10, maxTime: 0 }), read);
+    }
+    assert.strictEqual(timeouts[0], undefined);
+    assert.ok(timeouts[1] > 0 && timeouts[1] <= 3000);
+    assert.strictEqual(timeouts[2], 100);
+    assert.strictEqual(timeouts[3], undefined);
+    for (const [error, expected] of [
+      [Object.assign(new Error("exceeded time limit"), { code: 50 }), ScanLimitError],
+      [new Error("other"), /other/]
+    ] as const) {
+      failure = error;
+      for (const read of reads) {
+        await assert.rejects(() => runWithScanBudget(new ScanBudget(), read), expected as any);
+      }
+    }
   }
 
   @test

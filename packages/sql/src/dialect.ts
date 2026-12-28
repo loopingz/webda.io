@@ -51,6 +51,43 @@ export function sqlString(value: string): string {
 }
 
 /**
+ * Binds the values of the condition being rendered, set by {@link bindValues}
+ */
+let binder: ((value: string) => string) | undefined;
+
+/**
+ * A string value of a condition: the placeholder of a new parameter inside {@link bindValues}, a literal outside
+ *
+ * Every string coming from a query goes through it. {@link sqlString} is for the texts the application wrote (model
+ * identifiers, constraint names), which stay readable in the statement.
+ * @param value - the string
+ * @returns the SQL expression
+ */
+export function sqlValue(value: string): string {
+  return binder ? binder(value) : sqlString(value);
+}
+
+/**
+ * Render a condition with its string values as parameters: whatever they hold and whatever the settings of the server,
+ * they are never read as SQL. Numbers and booleans, which have no quote to close, stay in the statement.
+ *
+ * Rendering is synchronous, so the values of two statements never mix.
+ * @param dialect - the engine syntax
+ * @param args - the statement parameters, the values are appended
+ * @param render - renders the condition, `toString()` of its expression included
+ * @returns the condition
+ */
+export function bindValues(dialect: Pick<SQLDialect, "placeholder">, args: any[], render: () => string): string {
+  const previous = binder;
+  binder = value => dialect.placeholder(args.push(value));
+  try {
+    return render();
+  } finally {
+    binder = previous;
+  }
+}
+
+/**
  * Engine syntax for the "one JSON document per row" model of SQLRepository: a `uuid` key column and a `data` JSON
  * column. Paths handed to a dialect are validated (`[A-Za-z0-9_]+` segments) and safe to interpolate.
  *
@@ -131,14 +168,14 @@ export interface SQLDialect {
    */
   distinctFrom(left: string, right: string): string;
   /**
-   * Condition: the JSON value is an array holding the value (a literal, inlined)
+   * Condition: the JSON value is an array holding the value, a string through {@link sqlValue}
    * @param json - a JSON value expression
    * @param value - the value
    * @returns the condition
    */
   contains(json: string, value: string | number | boolean): string;
   /**
-   * Case-sensitive LIKE condition on the text (`%` / `_`, `\%` / `\_` literal)
+   * Case-sensitive LIKE condition on the text (`%` / `_`, `\%` / `\_` literal), the pattern through {@link sqlValue}
    * @param text - the text expression
    * @param pattern - the LIKE pattern
    * @returns the condition
@@ -256,6 +293,20 @@ export interface SQLDialect {
    * @returns the condition
    */
   isObjectRow(): string;
+  /**
+   * Run a read of a client query so that the engine stops it past a delay. An engine without it runs the read as is
+   * @param client - the client
+   * @param timeout - the delay in milliseconds
+   * @param q - the statement
+   * @param values - its parameters
+   * @returns the result, undefined when the engine stopped the statement
+   */
+  queryWithin?(
+    client: SQLClient,
+    timeout: number,
+    q: string,
+    values: any[]
+  ): Promise<{ rows: any[]; rowCount: number } | undefined>;
   /**
    * Decode a JSON column of a result row: the object (pg parses jsonb), parsed text otherwise
    * @param value - the column value

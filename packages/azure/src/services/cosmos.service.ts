@@ -3,6 +3,7 @@ import {
   EventRepository,
   InstanceCache,
   MemoryRepository,
+  scanBudget,
   ModelClass,
   Repository,
   SecretString,
@@ -18,6 +19,11 @@ import * as QL from "@webda/ql";
 import { AzureServiceParameters, getAzureCredential, loadAzureParameters } from "./azure-parameters.js";
 import { AzureContributor, AzureDeployerInfo, AzureResourceContribution } from "./contributors.js";
 import { armLiteral, armValue } from "../template.js";
+
+/**
+ * Items an empty Cosmos page counts for in the scan budget of a client query: the service does not tell how many it read
+ */
+const EMPTY_PAGE_ITEMS = 1000;
 
 /** Cosmos DB NoSQL settings. All models in the store share a typed container. */
 export class CosmosStoreParameters extends StoreParameters implements AzureServiceParameters {
@@ -508,10 +514,14 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
       parsed.filter = new QL.AndExpression([new QL.ComparisonExpression("IN", "__type", types), parsed.filter]);
     const result = await this.container()
       .items.query<CosmosDocument>(cosmosQuery(parsed), {
-        maxItemCount: parsed.limit,
+        maxItemCount: parsed.limit || 1000,
         continuationToken: parsed.continuationToken
       })
       .fetchNext();
+    // Cosmos ends a page on its own request budget: an empty page with a token is one step of a longer scan
+    if (!result.resources.length && result.continuationToken) {
+      scanBudget()?.take(EMPTY_PAGE_ITEMS);
+    }
     return {
       results: result.resources.map(document => this.fromDocument(document)),
       continuationToken: result.continuationToken

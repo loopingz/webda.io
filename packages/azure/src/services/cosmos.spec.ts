@@ -1,5 +1,13 @@
 import { suite, test } from "@webda/test";
-import { ModelNotFoundError, SecretString, useDynamicService, useModel, UpdateConditionFailError } from "@webda/core";
+import {
+  ModelNotFoundError,
+  runWithScanBudget,
+  ScanBudget,
+  SecretString,
+  useDynamicService,
+  useModel,
+  UpdateConditionFailError
+} from "@webda/core";
 import { checkCreateWithoutPrimaryKey, checkTimestamps } from "@webda/core/lib/test/index.js";
 import * as QL from "@webda/ql";
 import { expect, vi } from "vitest";
@@ -10,6 +18,7 @@ const sdk = vi.hoisted(() => ({
   documents: new Map<string, any>(),
   version: 0,
   failWrite: false,
+  emptyPage: false,
   patches: vi.fn(),
   query: vi.fn(),
   create: vi.fn(async () => ({})),
@@ -74,6 +83,7 @@ vi.mock("@azure/cosmos", () => {
         sdk.query(query, options);
         return {
           async fetchNext() {
+            if (sdk.emptyPage) return { resources: [], continuationToken: "next" };
             return {
               resources: [...sdk.documents.values()].slice(0, options.maxItemCount),
               continuationToken: undefined
@@ -159,6 +169,16 @@ class CosmosTest extends AzureTest {
     expect(await repo.exists("crud")).toBe(false);
     await repo.create({ uuid: "unsaved" } as any, false);
     expect(await repo.exists("unsaved")).toBe(false);
+    await repo.query("name = 'item-0'");
+    expect(sdk.query.mock.calls.at(-1)![1].maxItemCount).toBe(1000);
+    // An empty page with a token: Cosmos read items without a match
+    const budget = new ScanBudget({ maxItems: 2000, maxTime: 600_000 });
+    await runWithScanBudget(budget, () => repo.query("name = 'item-0'"));
+    expect(budget.used).toBe(0);
+    sdk.emptyPage = true;
+    await runWithScanBudget(budget, () => repo.query("name = 'item-0'"));
+    sdk.emptyPage = false;
+    expect(budget.used).toBe(1000);
     await repo.query("name = :name LIMIT 2", { name: "item-0" });
     expect(sdk.query.mock.calls.at(-1)![0].parameters).toContainEqual({ name: expect.any(String), value: "item-0" });
     const resources = store.getAzureResources({

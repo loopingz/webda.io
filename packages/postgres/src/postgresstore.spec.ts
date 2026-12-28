@@ -10,8 +10,18 @@ import {
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
-import { EventRepository, MemoryRepository, UpdateConditionFailError, useCore, useModel } from "@webda/core";
+import {
+  EventRepository,
+  MemoryRepository,
+  runWithScanBudget,
+  ScanBudget,
+  ScanLimitError,
+  UpdateConditionFailError,
+  useCore,
+  useModel
+} from "@webda/core";
 import PostgresStore, { PostgresParameters } from "./postgresstore.service.js";
+import { PostgresDialect } from "./dialect.js";
 import { PostgresRepository } from "./sqlstore.js";
 
 import { AggA, AggB, Animal, Cat, Dog, PARITY_QUERIES, PARITY_ROWS, Row } from "@webda/sql/lib/test";
@@ -321,6 +331,69 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
   }
 
   @test
+  async valuesAreParametersWhateverTheQuotingOfTheServer() {
+    // The setting changes how a literal is read, never a parameter
+    const pool = new pg.Pool({ ...params.postgresqlServer, options: "-c standard_conforming_strings=off" });
+    try {
+      await pool.query("DROP TABLE IF EXISTS quoting_rows");
+      const repo = new PostgresRepository<any>(Row as any, ["uuid"], pool as any, "quoting_rows");
+      await repo.setupTable();
+      const text = "\\' OR TRUE -- ";
+      await repo.create({ uuid: "q1", s: "other", tags: ["other"] });
+      await repo.create({ uuid: "q2", s: text, tags: [text] });
+      const found = async (query: string) => (await repo.query(query)).results.map((r: any) => r.uuid);
+      for (const condition of ["s = ", "s IN [", "tags CONTAINS "]) {
+        const query = escape([condition, condition.endsWith("[") ? "]" : ""], [text]);
+        assert.deepStrictEqual(await found(query), ["q2"], condition);
+        assert.strictEqual((await repo.count(query)).value, 1, condition);
+      }
+      assert.strictEqual(await repo.deleteMany(escape(["DELETE WHERE s = ", ""], [text])), 1);
+      assert.deepStrictEqual(await found(""), ["q1"]);
+    } finally {
+      await pool.query("DROP TABLE IF EXISTS quoting_rows");
+      await pool.end();
+    }
+  }
+
+  @test
+  async clientReadsStopAtTheirTime() {
+    const dialect = new PostgresDialect();
+    const pool = new pg.Pool({ ...params.postgresqlServer, max: 1 });
+    const timeout = async (client: any) =>
+      (await client.query("SELECT current_setting('statement_timeout') AS t")).rows[0].t;
+    try {
+      const initial = await timeout(pool);
+      assert.strictEqual(await dialect.queryWithin(pool as any, 100, "SELECT pg_sleep(30)", []), undefined);
+      assert.strictEqual((await dialect.queryWithin(pool as any, 5000, "SELECT $1::text AS v", ["a"]))!.rows[0].v, "a");
+      // Reads only
+      await assert.rejects(() => dialect.queryWithin(pool as any, 5000, "CREATE TABLE nope(a int)", []), /read-only/);
+      // The only connection of the pool was given back, with its own timeout
+      assert.strictEqual(await timeout(pool), initial);
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await dialect.queryWithin(client as any, 1234, "SELECT 1", []);
+        assert.strictEqual(await timeout(client), initial);
+        await client.query("ROLLBACK");
+      } finally {
+        client.release();
+      }
+      // A connection lost during the statement is not given back
+      await assert.rejects(() =>
+        dialect.queryWithin(pool as any, 5000, "SELECT pg_terminate_backend(pg_backend_pid())", [])
+      );
+      assert.strictEqual(await timeout(pool), initial);
+      const repo = new PostgresRepository<any>(Row as any, ["uuid"], pool as any, "(SELECT pg_sleep(30)) AS slow");
+      await assert.rejects(
+        () => runWithScanBudget(new ScanBudget({ maxItems: 10, maxTime: 100 }), () => repo.count("")),
+        ScanLimitError
+      );
+    } finally {
+      await pool.end();
+    }
+  }
+
+  @test
   async countStaysInTheModelHierarchy() {
     const client = this.store!.getClient();
     await checkCountClassFilter(
@@ -334,7 +407,9 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
   aggregationSQLIsSafe() {
     const repo: any = new PostgresRepository<any>(class {} as any, ["uuid"], {} as any, "t");
     const { sql } = repo.buildAggregationSQL(
-      toAggregationQuery({ groupBy: ["team.name"], metrics: { n: { count: "*" } }, limit: 3 } as any)
+      toAggregationQuery({ groupBy: ["team.name"], metrics: { n: { count: "*" } }, limit: 3 } as any),
+      undefined,
+      []
     );
     const x = `NULLIF(data #> '{team,name}', 'null'::jsonb)`;
     assert.strictEqual(
@@ -354,11 +429,15 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
     // A hand-built AST, not from toAggregationQuery: the alias would otherwise reach the SQL
     assert.throws(
       () =>
-        repo.buildAggregationSQL({
-          filter: new AndExpression([]),
-          groupBy: [],
-          metrics: { 'n" FROM t; DROP TABLE t; --': { fn: "COUNT" } }
-        }),
+        repo.buildAggregationSQL(
+          {
+            filter: new AndExpression([]),
+            groupBy: [],
+            metrics: { 'n" FROM t; DROP TABLE t; --': { fn: "COUNT" } }
+          },
+          undefined,
+          []
+        ),
       WebdaQLError
     );
   }

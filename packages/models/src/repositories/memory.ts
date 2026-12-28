@@ -19,6 +19,7 @@ import {
 } from "@webda/serialize";
 import { AbstractRepository } from "./abstract.js";
 import { Repository, WEBDA_TEST } from "./repository.js";
+import { scanBudget, ScanLimitError } from "./scanbudget.js";
 import { TypeIndexedMap } from "./typeindexedmap.js";
 
 import { ModelNotFoundError } from "../errors.js";
@@ -52,6 +53,51 @@ export type FindResult<T> = {
   continuationToken?: string;
   filter: boolean;
 };
+/**
+ * Page size of a query without LIMIT, the one of every store
+ */
+const DEFAULT_PAGE_SIZE = 1000;
+
+/**
+ * Reading of the items of a storage within the {@link scanBudget} of a client query
+ */
+class StorageScan {
+  /**
+   * Budget of the client query, undefined for a query of the application
+   */
+  private readonly budget = scanBudget();
+  /**
+   * Items read by this scan
+   */
+  private read = 0;
+
+  /**
+   * Create a scan
+   * @param sorted - every item is needed before the first one can be returned: there is no page to continue from
+   */
+  constructor(private readonly sorted: boolean) {}
+
+  /**
+   * Called before each item is read
+   * @returns true when the scan must stop there; never before its first item
+   * @throws ScanLimitError when a sorted scan is larger than the budget
+   */
+  stops(): boolean {
+    const { budget } = this;
+    if (!budget) return false;
+    if (this.sorted) {
+      if (this.read >= budget.limits.maxItems) {
+        throw new ScanLimitError(`ORDER BY on more than ${budget.limits.maxItems} objects`);
+      }
+    } else if (this.read > 0 && budget.exhausted) {
+      return true;
+    }
+    this.read++;
+    budget.take(1);
+    return false;
+  }
+}
+
 /**
  * This is a simple in-memory repository implementation
  * It is used for testing purposes only
@@ -534,7 +580,8 @@ export class MemoryRepository<
     const hasOrderBy = Boolean(query.orderBy && query.orderBy.length);
     const offset = hasOrderBy ? 0 : parseInt(query.continuationToken || "0");
     const originalOffset = parseInt(query.continuationToken || "0");
-    const limit = hasOrderBy ? Number.MAX_SAFE_INTEGER : query.limit;
+    const limit = hasOrderBy ? Number.MAX_SAFE_INTEGER : query.limit || DEFAULT_PAGE_SIZE;
+    const scan = new StorageScan(hasOrderBy);
     let count = 0;
 
     const useTypeIndex = !ids || typeof (this.storage as any).keysOfTypes === "function";
@@ -550,6 +597,10 @@ export class MemoryRepository<
         count++;
         if (offset >= count) {
           continue;
+        }
+        if (scan.stops()) {
+          result.continuationToken = (count - 1).toString();
+          return result;
         }
         const storageKey = this.getPrimaryKey(key as any).toString();
         const raw = this.storage.get(storageKey);
@@ -578,6 +629,10 @@ export class MemoryRepository<
         count++;
         if (offset >= count) {
           continue;
+        }
+        if (scan.stops()) {
+          result.continuationToken = (count - 1).toString();
+          return result;
         }
         const storageKey = this.getPrimaryKey(key as any).toString();
         const itemRaw = storageKey === key ? raw : this.storage.get(storageKey);
@@ -632,13 +687,11 @@ export class MemoryRepository<
       }
       return -1;
     });
-    if (query.limit !== undefined) {
-      result.results = result.results.slice(originalOffset, query.limit + originalOffset);
-      if (result.results.length >= query.limit) {
-        result.continuationToken = (query.limit + originalOffset).toString();
-      }
-    } else if (originalOffset > 0) {
-      result.results = result.results.slice(originalOffset);
+    const limit = query.limit || DEFAULT_PAGE_SIZE;
+    const more = result.results.length > limit + originalOffset;
+    result.results = result.results.slice(originalOffset, limit + originalOffset);
+    if (more || (query.limit && result.results.length >= limit)) {
+      result.continuationToken = (limit + originalOffset).toString();
     }
   }
 
@@ -696,7 +749,7 @@ export class MemoryRepository<
       filter: true
     };
     let count = 0;
-    let limit = query.limit;
+    let limit = query.limit || DEFAULT_PAGE_SIZE;
     let offset = parseInt(query.continuationToken || "0");
     const originalOffset = offset;
 
@@ -705,12 +758,17 @@ export class MemoryRepository<
       // We need to retrieve everything to orderBy after
       limit = Number.MAX_SAFE_INTEGER;
     }
+    const scan = new StorageScan(limit === Number.MAX_SAFE_INTEGER);
     // Need to transfert to Array
     for (const uuid of uuids) {
       count++;
       // Offset start
       if (offset >= count) {
         continue;
+      }
+      if (scan.stops()) {
+        result.continuationToken = (count - 1).toString();
+        return result;
       }
       const obj = (await repository.get(uuid as any)) as InstanceType<T>;
       if (obj && query.filter.eval(obj)) {

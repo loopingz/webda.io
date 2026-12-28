@@ -39,6 +39,43 @@ const page2 = await posts.query(
 );
 ```
 
+A query without `LIMIT` returns a page of 1000 objects, on every store. `continuationToken` is set when more may follow:
+page on the token, not on the size of the page.
+
+### Work done for a client query
+
+A query sent by a client (REST, GraphQL, snapshots of the offline sync) reads a bounded number of items, whatever its
+filter matches. The limits apply to the whole request, refills after a permission check included:
+
+| Limit      | Default | Description                                             |
+| ---------- | ------- | ------------------------------------------------------- |
+| `maxItems` | `20000` | Most items the store reads                              |
+| `maxTime`  | `5000`  | Longest time spent reading, in milliseconds             |
+
+Past them the page is returned as it is, with a `continuationToken`: **a page can be empty and have a next one**. A query
+that cannot be continued is refused with a `400`, and a count becomes a lower bound (`relation: "gte"`).
+
+| Store               | What bounds the query                                                                               |
+| ------------------- | --------------------------------------------------------------------------------------------------- |
+| Memory, file        | items read; `ORDER BY` on more than `maxItems` objects is refused                                   |
+| DynamoDB            | items read, matching or not                                                                         |
+| Firestore           | documents read for the conditions Firestore cannot evaluate                                         |
+| Cosmos DB           | pages of the service (an empty one counts for 1000 items)                                           |
+| PostgreSQL, MongoDB | time: the server stops the statement (`statement_timeout`, `maxTimeMS`) and the query is refused    |
+| SQLite              | the page size only: a statement cannot be interrupted, index the attributes that clients filter on  |
+| Kubernetes          | the objects evaluated; the resources of the model are listed first                                  |
+
+Change the limits for the process with `setScanLimits()`:
+
+```typescript
+import { setScanLimits } from "@webda/core";
+
+setScanLimits({ maxItems: 50_000, maxTime: 10_000 });
+```
+
+The queries of the application (`Model.query()`, `Model.iterate()`) are not limited. To limit one, run it in
+`runWithScanBudget(new ScanBudget(), () => Task.query(filter))`.
+
 ## Repository events
 
 Repositories emit events before and after each mutation (`ModelEvents` in `@webda/models`):

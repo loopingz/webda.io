@@ -278,11 +278,15 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
     const repo: any = this.repo(class {}, "t");
     assert.throws(
       () =>
-        repo.buildAggregationSQL({
-          filter: new AndExpression([]),
-          groupBy: [],
-          metrics: { 'n" FROM t; DROP TABLE t; --': { fn: "COUNT" } }
-        }),
+        repo.buildAggregationSQL(
+          {
+            filter: new AndExpression([]),
+            groupBy: [],
+            metrics: { 'n" FROM t; DROP TABLE t; --': { fn: "COUNT" } }
+          },
+          undefined,
+          []
+        ),
       WebdaQLError
     );
   }

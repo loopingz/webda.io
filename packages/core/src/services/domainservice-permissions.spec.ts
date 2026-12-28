@@ -1,6 +1,14 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { MemoryRepository, Model, registerRepository, UuidModel, WEBDA_PRIMARY_KEY } from "@webda/models";
+import {
+  MemoryRepository,
+  Model,
+  registerRepository,
+  scanBudget,
+  setScanLimits,
+  UuidModel,
+  WEBDA_PRIMARY_KEY
+} from "@webda/models";
 import { AggregationError, QueryValidator } from "@webda/ql";
 import { WebdaApplicationTest } from "../test/index.js";
 import { RESTOperationsTransport, RESTOperationsTransportParameters } from "../rest/restoperationstransport.service.js";
@@ -2145,6 +2153,95 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     assert.deepStrictEqual(capped.results, []);
     assert.strictEqual(capped.continuationToken, undefined);
     assert.ok(pages <= MAX_REFILL_PAGES, `${pages} store pages`);
+  }
+
+  @test
+  async aStoreThatStopsCountingEndsTheQuery() {
+    let pages = 0;
+    const model: any = {
+      prototype: { canAct: () => true },
+      query: async () => {
+        // Counted for the first page only
+        if (++pages === 1) scanBudget()!.take(1);
+        return {
+          results: Array.from({ length: 200 }, (_, i) => ({ uuid: `h${i}`, canAct: async () => false })),
+          continuationToken: "t"
+        };
+      }
+    };
+    const res = await queryModelWithPermissions(model, "LIMIT 10", { getCurrentUserId: () => "u" } as any);
+    assert.deepStrictEqual(res.results, []);
+    assert.strictEqual(res.continuationToken, undefined);
+    assert.strictEqual(pages, 2);
+  }
+
+  @test
+  async aQueryOutOfTimeHasATokenOnlyWithRowsOrCountedItems() {
+    const slow = (counted: number): any => ({
+      prototype: { canAct: () => true },
+      query: async () => {
+        scanBudget()!.take(counted);
+        await new Promise(resolve => setTimeout(resolve, 5));
+        return { results: [], continuationToken: "t" };
+      }
+    });
+    setScanLimits({ maxTime: 1 });
+    try {
+      const ctx: any = { getCurrentUserId: () => "u" };
+      assert.strictEqual((await queryModelWithPermissions(slow(0), "LIMIT 10", ctx)).continuationToken, undefined);
+      assert.ok((await queryModelWithPermissions(slow(1), "LIMIT 10", ctx)).continuationToken);
+    } finally {
+      setScanLimits();
+    }
+  }
+
+  @test
+  async aClientQueryReadsABoundedNumberOfItems() {
+    const ctx: any = { getCurrentUserId: () => "u" };
+    // A store of `size` items reading a hundred per call, all refused (`hidden`) or none matching
+    const store = (size: number, hidden: boolean) => {
+      const state = { read: 0, checks: 0 };
+      const model: any = {
+        prototype: { canAct: () => true },
+        query: async (q: string) => {
+          const budget = scanBudget()!;
+          const from = Number(new QueryValidator(q).getOffset() || 0);
+          const limit = hidden ? Math.min(100, new QueryValidator(q).getLimit()) : 100;
+          const end = Math.min(size, from + Math.min(limit, budget.limits.maxItems - budget.used));
+          budget.take(end - from);
+          state.read += end - from;
+          const row = (_: unknown, i: number) => ({
+            uuid: `h${from + i}`,
+            canAct: async () => (state.checks++, false)
+          });
+          return {
+            results: hidden ? Array.from({ length: end - from }, row) : [],
+            continuationToken: end < size ? String(end) : undefined
+          };
+        }
+      };
+      return { model, state };
+    };
+    setScanLimits({ maxItems: 5000, maxTime: 600_000 });
+    try {
+      for (const [size, more] of [
+        [50_000, true],
+        [3_000, false]
+      ] as const) {
+        for (const hidden of [false, true]) {
+          const { model, state } = store(size, hidden);
+          const res = await queryModelWithPermissions(model, "LIMIT 10", ctx);
+          assert.deepStrictEqual(res.results, []);
+          // Refused rows and no match answer the same, for the same items read
+          assert.strictEqual(res.continuationToken !== undefined, more, `size ${size} hidden ${hidden}`);
+          assert.strictEqual(state.read, Math.min(size, 5000));
+          assert.ok(state.checks <= 100);
+        }
+      }
+    } finally {
+      setScanLimits();
+    }
+    assert.strictEqual(scanBudget(), undefined);
   }
 
   @test

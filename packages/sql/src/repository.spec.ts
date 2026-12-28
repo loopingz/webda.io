@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { StoreNotFoundError, UpdateConditionFailError } from "@webda/core";
+import { ScanBudget, ScanLimitError, setScanBudgetProvider } from "@webda/models";
 import type { SQLClient, SQLDialect } from "./dialect.js";
-import { sqlString } from "./dialect.js";
+import { sqlValue } from "./dialect.js";
 import { SQLRepository } from "./repository.js";
 
 /** A dialect that tags every fragment so the repository assembly can be read in the SQL */
@@ -19,7 +20,7 @@ class TagDialect implements SQLDialect {
   typedAttribute = (_t: string, j: string, type: string) => `TYPED(${j},${type})`;
   distinctFrom = (l: string, r: string) => `${l} <> ${r}`;
   contains = (j: string, v: any) => `${j} HAS ${JSON.stringify(v)}`;
-  like = (t: string, p: string) => `${t} LIKE ${sqlString(p)}`;
+  like = (t: string, p: string) => `${t} LIKE ${sqlValue(p)}`;
   createTable = (t: string) => `CREATE ${t}`;
   isUniqueViolation = (err: any) => err?.code === "DUP";
   hasStoredType = () => "HASTYPE";
@@ -140,13 +141,13 @@ describe("SQLRepository", () => {
       );
       // And a bulk update, as one more assignment
       await repo.updateMany("UPDATE SET name = 'x' WHERE name = 'y'");
-      expect(last().q).toBe("UPDATE items SET data = ASSIGN(name,modified) WHERE (T(name) = 'y')");
+      expect(last().q).toBe("UPDATE items SET data = ASSIGN(name,modified) WHERE (T(name) = ?3)");
     } finally {
       delete (Item as any).Metadata;
     }
     await repo.updateMany("UPDATE SET name = 'x', a.b = 1 WHERE name = 'y'");
-    expect(last().q).toBe("UPDATE items SET data = ASSIGN(name,a.b) WHERE (T(name) = 'y')");
-    expect(last().values).toEqual(['"x"', "1"]);
+    expect(last().q).toBe("UPDATE items SET data = ASSIGN(name,a.b) WHERE (T(name) = ?3)");
+    expect(last().values).toEqual(['"x"', "1", "y"]);
     await repo.backfillTypes();
   });
 
@@ -170,11 +171,38 @@ describe("SQLRepository", () => {
   });
 
   it("translates comparisons through the dialect", async () => {
-    const { repo, sql } = make();
+    const { repo, sql, last } = make();
     await repo.query("n < 2 AND s != 'x' AND tags CONTAINS 'x' AND s LIKE 'a%' AND b IS NULL");
     expect(sql()[1]).toBe(
-      "SELECT * FROM items WHERE TYPED(V(n),number) < 2 AND T(s) <> 'x' AND V(tags) HAS \"x\" AND T(s) LIKE 'a%' AND T(b) IS NULL LIMIT 1000"
+      'SELECT * FROM items WHERE TYPED(V(n),number) < 2 AND T(s) <> ?1 AND V(tags) HAS "x" AND T(s) LIKE ?2 AND T(b) IS NULL LIMIT 1000'
     );
+    expect(last().values).toEqual(["x", "a%"]);
+  });
+
+  it("gives a client read the time left to it when the engine can stop a statement", async () => {
+    const { repo, sql } = make();
+    const timeouts: number[] = [];
+    let stopped = false;
+    (repo as any).dialect.queryWithin = async (client: SQLClient, timeout: number, q: string, values: any[]) => {
+      timeouts.push(timeout);
+      return stopped ? undefined : client.query(q, values);
+    };
+    await repo.query("s = 'x'");
+    expect(timeouts).toEqual([]);
+    try {
+      setScanBudgetProvider(() => new ScanBudget({ maxItems: 10, maxTime: 3000 }));
+      await repo.query("s = 'x'");
+      expect(timeouts[0]).toBeGreaterThan(0);
+      expect(timeouts[0]).toBeLessThanOrEqual(3000);
+      expect(sql().slice(-2)[0]).toBe("prepare");
+      stopped = true;
+      await expect(repo.query("s = 'x'")).rejects.toThrow(ScanLimitError);
+      await expect(repo.count("s = 'x'")).rejects.toThrow("Query longer than 3000 ms");
+      (repo as any).dialect.queryWithin = undefined;
+      expect((await repo.query("s = 'x'")).results).toHaveLength(1);
+    } finally {
+      setScanBudgetProvider();
+    }
   });
 
   it("refuses an invalid LIMIT on a bulk statement", async () => {
@@ -219,7 +247,7 @@ describe("SQLRepository", () => {
   it("hooksKeepTheJsonStatements: field, type and key hooks drive the shared statements", async () => {
     const WebdaQL = await import("@webda/ql");
     const { repo } = make();
-    const statement = (r: any, q: string) => r.getStatementCondition(WebdaQL.parse(q));
+    const statement = (r: any, q: string) => r.getStatementCondition(WebdaQL.parse(q), []);
     expect(statement(repo, "DELETE LIMIT 1")).toContain("uuid IN (SELECT uuid FROM items WHERE");
     expect((repo as any).getClassCondition()).toBeUndefined();
     class Composite extends SQLRepository<any> {
@@ -336,8 +364,8 @@ describe("SQLRepository", () => {
     const customExpr = Object.create(WebdaQL.Expression.prototype);
     expect(repo.duplicateExpression(customExpr)).toBe(customExpr);
     await repo.query("name = 'x' ORDER BY a.b ASC OFFSET '5'");
-    expect(() => repo.buildCountSQL(new WebdaQL.AndExpression([]), 0)).toThrow("Invalid count max: 0");
-    expect(() => (repo as any).getStatementCondition({ filter: new WebdaQL.AndExpression([]), limit: -1 })).toThrow(
+    expect(() => repo.buildCountSQL(new WebdaQL.AndExpression([]), 0, [])).toThrow("Invalid count max: 0");
+    expect(() => (repo as any).getStatementCondition({ filter: new WebdaQL.AndExpression([]), limit: -1 }, [])).toThrow(
       "Invalid LIMIT: -1"
     );
 

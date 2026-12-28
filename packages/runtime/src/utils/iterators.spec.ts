@@ -154,6 +154,130 @@ class IteratorsTest {
     // Without `ignoreUndefined`, the end of a source is a value too
     assert.deepStrictEqual(seen.at(-1), { short: "end", long: "end" });
   }
+
+  @test
+  async leavingClosesEverySource() {
+    const emitter = new EventEmitter();
+    const max = emitter.getMaxListeners();
+    const listeners = () => emitter.listenerCount("test");
+    const events = () => new EventIterator(emitter, "test").iterate();
+    // As the aggregate subscription does: a merged iterator is a source of another one
+    const open = () => MergedIterator.iterate({ all: MergedIterator.iterate({ a: events(), b: events() }, true) });
+    const flush = () => new Promise(resolve => setImmediate(resolve));
+
+    // Before the first value
+    const unread = open();
+    await unread.return(undefined);
+    assert.deepStrictEqual(await unread.next(), { done: true, value: undefined });
+    assert.strictEqual(listeners(), 0);
+
+    // Between two values
+    const idle = open();
+    await idle.next();
+    await flush();
+    assert.strictEqual(listeners(), 2);
+    await idle.return(undefined);
+    await flush();
+    assert.strictEqual(listeners(), 0);
+
+    // While a value is awaited: nothing has to be sent for the listeners to go
+    const waiting = open();
+    await waiting.next();
+    await waiting.next();
+    const next = waiting.next();
+    await flush();
+    assert.strictEqual(listeners(), 2);
+    assert.strictEqual((await waiting.return("left")).value, "left");
+    assert.deepStrictEqual(await next, { done: true, value: undefined });
+    await flush();
+    assert.strictEqual(listeners(), 0);
+    assert.strictEqual(emitter.getMaxListeners(), max);
+
+    // One that never answers, or that cannot be closed, does not hold the others
+    const never: any = { [Symbol.asyncIterator]: () => never, next: () => new Promise(() => {}), throw: () => {} };
+    const failing = { ...never, return: () => Promise.reject(new Error("Cannot close")) };
+    const stuck = MergedIterator.iterate({ never, failing, nothing: null, a: events() });
+    await stuck.next();
+    const last = stuck.next();
+    await flush();
+    await stuck.return(undefined);
+    assert.strictEqual((await last).done, true);
+    await flush();
+    assert.strictEqual(listeners(), 0);
+  }
+
+  @test
+  async leavingAtTheInitialValueRegistersNothing() {
+    const emitter = new EventEmitter();
+    const max = emitter.getMaxListeners();
+    let give: (value: string) => void;
+    const initial = new Promise(resolve => (give = resolve));
+    const iterator = new EventIterator(emitter, "test", undefined, initial).iterate();
+    const next = iterator.next();
+    const left = iterator.return(undefined);
+    give!("initial");
+    assert.strictEqual((await next).value, "initial");
+    await left;
+    assert.strictEqual(emitter.listenerCount("test"), 0);
+    assert.strictEqual(emitter.getMaxListeners(), max);
+
+    // Stopped between two values: does not wait for an event
+    const events = new EventIterator(emitter, "test", undefined, "initial");
+    const stopped = events.iterate();
+    await stopped.next();
+    events.stop();
+    assert.strictEqual((await stopped.next()).done, true);
+    assert.strictEqual(emitter.listenerCount("test"), 0);
+  }
+
+  @test
+  async aSourceThatThrowsClosesTheOthers() {
+    const emitter = new EventEmitter();
+    const failing = async function* failing() {
+      yield 1;
+      throw new Error("Source failed");
+    };
+    const transform = (value: any) => {
+      if (value === "refused") throw new Error("Transform failed");
+      return value;
+    };
+    const pause = () => new Promise(resolve => setImmediate(resolve));
+    for (const [sources, message, values] of [
+      [() => ({ failing: failing() }), "Source failed", 1],
+      [() => ({ failing: Promise.reject(new Error("Promise failed")) }), "Promise failed", undefined],
+      [() => ({ failing: new EventIterator(emitter, "other", undefined, "refused").iterate() }), "Transform failed"]
+    ] as [() => any, string, any][]) {
+      const seen: any[] = [];
+      // The consumer is busy when the source throws: the error waits for it
+      const read = async () => {
+        const data = { ...sources(), events: new EventIterator(emitter, "test").iterate() };
+        for await (const value of MergedIterator.iterate(data, false, transform)) {
+          seen.push({ ...value });
+          await pause();
+        }
+      };
+      await assert.rejects(read, new Error(message));
+      assert.strictEqual(seen.at(-1).failing, values, message);
+      await pause();
+      assert.strictEqual(emitter.listenerCount("test") + emitter.listenerCount("other"), 0, message);
+    }
+  }
+
+  @test
+  async anEventThatCannotBeReadEndsTheIteration() {
+    const emitter = new EventEmitter();
+    const iterator = new EventIterator(emitter, {
+      test: (id: number) => {
+        if (id > 1) throw new Error(`Cannot read ${id}`);
+        return id;
+      }
+    }).iterate();
+    const first = iterator.next();
+    for (const id of [1, 2, 3]) emitter.emit("test", id);
+    assert.strictEqual((await first).value, 1);
+    await assert.rejects(() => iterator.next(), /Cannot read 2/);
+    assert.strictEqual(emitter.listenerCount("test"), 0);
+  }
 }
 
 export { IteratorsTest };

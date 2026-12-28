@@ -456,6 +456,15 @@ The [`InvitationService`](../Modules/runtime/InvitationService.md) changes:
 - Notifications are limited per address and per inviter, and a request to 50 invitations: see the `max...` parameters.
 - `Invitation.Sent` and `Invitation.Removed` list in `idents` what was not matched with a user, in the new form.
 
+## BinaryModel and ClusterService
+
+- The `data` of a [`BinaryModel`](../Modules/runtime/README.md) is uploaded by every write, `create()`, `patch()` and
+  the references included, before the object is stored. It is replaced as a whole: `incrementAttributes()`,
+  `updateMany()` and the operations on a collection are refused on it. An object that still holds its data keeps
+  working, and its data moves to the binary with the next write of the data.
+- The `ClusterService` only forwards, and accepts, the events of the stores and those listed in `getClientEvents()`,
+  that is static on a model.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

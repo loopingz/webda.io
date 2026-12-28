@@ -19,9 +19,15 @@ class MemoryPubSub extends PubSubService<ClusterMessage> {
   sent: ClusterMessage[] = [];
   subscribers: Set<(event: ClusterMessage) => Promise<void>> = new Set();
   rejects: ((reason: any) => void)[] = [];
+  failure?: Error;
+  failed: ClusterMessage[] = [];
 
   /** @override */
   async sendMessage(event: ClusterMessage): Promise<void> {
+    if (this.failure) {
+      this.failed.push(event);
+      throw this.failure;
+    }
     const message = JSON.stringify(event);
     this.sent.push(JSON.parse(message));
     for (const subscriber of this.subscribers) await subscriber(JSON.parse(message));
@@ -304,6 +310,164 @@ class ClusterServiceTest extends ClusterTest {
       this.cluster.log = log;
       this.cluster.getParameters().unsyncCodeAlert = undefined;
     }
+  }
+
+  /**
+   * @param run - what to run with the messages of the service recorded
+   * @returns the messages logged, with their level
+   */
+  async logged(run: () => Promise<any>): Promise<any[][]> {
+    const { log } = this.cluster;
+    const lines: any[][] = [];
+    this.cluster.log = (...args: any[]) => lines.push(args);
+    try {
+      await run();
+    } finally {
+      this.cluster.log = log;
+    }
+    return lines;
+  }
+
+  @test
+  async aFailureOfThePubSubIsLogged() {
+    await this.other.updateCluster();
+    await this.cluster.updateCluster();
+    const failures = [
+      ["ClusterService.MemberKeepAlive", () => this.cluster.updateCluster()],
+      ["ClusterService.MemberRemoved", () => this.cluster.updateCluster()],
+      ["ClusterService.MemberAdded", () => this.receive({ emitterId: "added", type: "cluster", event: "a" })],
+      ["Store.Updated", () => (useService("Models" as any) as any).emit("Store.Updated", {})],
+      ["shared", () => (useService("Forwarding" as any) as any).emit("shared", {})],
+      ["Shared", () => (SharedModel as any).getRepository().emit("Shared", {})],
+      [
+        "ClusterService.MemberKeepAlive",
+        () =>
+          this.receive({
+            type: "cluster",
+            event: "ClusterService.MemberRemoved",
+            data: { emitterId: this.cluster.emitterId }
+          })
+      ]
+    ] as [string, () => Promise<any>][];
+    const failure = new Error("Connection lost");
+    const unhandled: any[] = [];
+    const onUnhandled = (err: any) => unhandled.push(err);
+    process.on("unhandledRejection", onUnhandled);
+    this.pubSub.failure = failure;
+    try {
+      for (const [event, send] of failures) {
+        this.cluster.members.lost = { lastSeen: 1 };
+        this.pubSub.failed.length = 0;
+        const lines = await this.logged(async () => {
+          await send();
+          await until(() => this.pubSub.failed.some(m => m.event === event && m.emitterId === this.cluster.emitterId));
+          await new Promise(resolve => setTimeout(resolve, 20));
+        });
+        assert.ok(
+          lines.some(([level, , err]) => level === "ERROR" && err === failure),
+          event
+        );
+      }
+      // What the message is built from can fail too
+      const { getKeepAliveMessage } = this.cluster;
+      this.cluster.getKeepAliveMessage = async () => {
+        throw failure;
+      };
+      const lines = await this.logged(() => this.cluster.updateCluster());
+      this.cluster.getKeepAliveMessage = getKeepAliveMessage;
+      assert.ok(lines.some(([level]) => level === "ERROR"));
+    } finally {
+      delete this.pubSub.failure;
+      process.off("unhandledRejection", onUnhandled);
+    }
+    assert.deepStrictEqual(unhandled, []);
+    // The members are cleaned, and the next messages are sent
+    assert.strictEqual(this.cluster.members.lost, undefined);
+    this.pubSub.sent.length = 0;
+    await this.cluster.updateCluster();
+    assert.ok(this.pubSub.sent.length > 0);
+    delete this.cluster.members.added;
+    delete this.cluster.members.remote;
+  }
+
+  @test
+  async aFailingListenerIsReportedToThePubSub() {
+    const service: any = useService("Forwarding" as any);
+    const listener = async () => {
+      throw new Error("Listener failed");
+    };
+    service.on("shared", listener);
+    try {
+      await assert.rejects(
+        () => this.receive({ type: "service", emitter: "Forwarding", event: "shared" }),
+        /Listener failed/
+      );
+    } finally {
+      service.removeListener("shared", listener);
+      delete this.cluster.members.remote;
+    }
+  }
+
+  @test
+  async onlyTheSharedEventsAreAccepted() {
+    const received: any[] = [];
+    const service: any = useService("Forwarding" as any);
+    const store: any = useService("Models" as any);
+    const repository: any = (SharedModel as any).getRepository();
+    const events: [any, string, string, string][] = [
+      [service, "service", "Forwarding", "private"],
+      [service, "service", "Forwarding", "Store.PartialUpdated"],
+      [store, "store", "Models", "Store.Other"],
+      [repository, "model", "Test/SharedModel", "Deleted"]
+    ];
+    for (const [emitter, , , event] of events) emitter.on(event, () => received.push(event));
+    this.cluster.getParameters().unsyncCodeAlert = true;
+    try {
+      const lines = await this.logged(async () => {
+        for (const [, type, emitter, event] of events) await this.receive({ type: type as any, emitter, event });
+        for (const type of ["model", "store", "service"] as any[]) {
+          await this.receive({ type, emitter: "constructor", event: "a" });
+        }
+        await this.receive({ type: "constructor" as any, emitter: "name", event: "a" });
+      });
+      assert.deepStrictEqual(
+        lines.filter(([level]) => level === "WARN").map(([, message]) => message.split(" - ")[0]),
+        [
+          "Service Forwarding does not share the event private",
+          "Service Forwarding does not share the event Store.PartialUpdated",
+          "Store Models does not share the event Store.Other",
+          "Model Test/SharedModel does not share the event Deleted",
+          "Model not found constructor",
+          "Store not found constructor",
+          "Service not found constructor"
+        ]
+      );
+    } finally {
+      this.cluster.getParameters().unsyncCodeAlert = undefined;
+      delete this.cluster.members.remote;
+    }
+    assert.deepStrictEqual(received, []);
+  }
+
+  @test
+  async aMessageWithoutEmitterIsIgnored() {
+    const members = Object.keys(this.cluster.members);
+    const lines = await this.logged(async () => {
+      for (const message of [null, {}, { emitterId: "" }, { emitterId: 1 }, { emitterId: { id: "a" } }]) {
+        await this.cluster.handleMessage(message);
+      }
+    });
+    assert.deepStrictEqual(lines, Array(5).fill(["WARN", "Ignore a message without emitter"]));
+    assert.deepStrictEqual(Object.keys(this.cluster.members), members);
+    // Any string is a member, whatever its name, and a message can have no data
+    for (const emitterId of ["__proto__", "constructor"]) {
+      await this.receive({ emitterId, type: "cluster", event: "ClusterService.MemberKeepAlive", data: null });
+      await this.receive({ emitterId, type: "cluster", event: "ClusterService.MemberRemoved", data: null });
+      assert.ok(Object.hasOwn(this.cluster.getMembers(), emitterId), emitterId);
+      delete this.cluster.members[emitterId];
+    }
+    assert.strictEqual(({} as any).lastSeen, undefined);
+    assert.strictEqual((Object as any).lastSeen, undefined);
   }
 
   @test

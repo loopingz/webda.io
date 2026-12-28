@@ -34,9 +34,16 @@ pnpm add @webda/runtime
 - `ProxyService` — HTTP reverse proxy that forwards requests matching a URL prefix to an upstream host ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/proxy.service.ts))
 - `VersionService` — Exposes a `/version` endpoint returning the application version as `text/plain` ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/version.service.ts))
 
+What `ClusterService` shares between the instances:
+
+- Whoever can publish on the pub/sub channel is trusted: what is received is emitted locally. Restrict the channel to the instances of the application. Only the store events and the events listed in `getClientEvents()` are accepted; the others are ignored and reported as unsynchronized code.
+- A model event carries the whole stored object, `@serverOnly` attributes included.
+- A member is identified by the id of its machine: two processes on the same machine ignore each other.
+- When the pub/sub fails, the error is logged and the instance goes on; the messages that could not be sent are lost.
+
 ### Utility models and services
 
-- `BinaryModel` — Base model with binary attachment support ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/models/binarymodel.model.ts))
+- `BinaryModel` — Base model that keeps its `data` in a binary, uploaded by every write before the object is stored; the data is replaced as a whole ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/models/binarymodel.model.ts))
 - `PasswordEncryptionService` — Registers the `password` encrypter for configuration secrets ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/utils/password.service.ts))
 
 ## Quick config example

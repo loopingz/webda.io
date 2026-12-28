@@ -43,6 +43,16 @@ export interface ClusterMessage {
   type: "model" | "service" | "cluster" | "store";
 }
 
+/**
+ * Get an object by its own name
+ * @param objects - models, services or stores by name
+ * @param name - a name, that can come from another member
+ * @returns the object, undefined for a name inherited from `Object`
+ */
+function lookup<T>(objects: { [key: string]: T }, name: string): T | undefined {
+  return Object.prototype.hasOwnProperty.call(objects, name) ? objects[name] : undefined;
+}
+
 const storeEvents = ["Store.PartialUpdated", "Store.Saved", "Store.PatchUpdated", "Store.Updated", "Store.Deleted"];
 
 /**
@@ -115,7 +125,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
   hasCodeSyncAlert: boolean = false;
 
   /**
-   * Cluster member
+   * Cluster member, without prototype: the keys come from the other members
    */
   members: {
     [key: string]: {
@@ -125,7 +135,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
        */
       [key: string]: any;
     };
-  } = {};
+  } = Object.create(null);
   /**
    * Emitter id
    */
@@ -202,30 +212,17 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
     this.models = useApplication().getModels();
     for (const i in this.models) {
       // Only the models that ask for it: an event emitted again runs the listeners of every instance
-      for (const event of this.models[i].getClientEvents?.() ?? []) {
+      for (const event of this.sharedEvents("model", this.models[i])) {
         this.models[i].getRepository().on(<any>event, (data: unknown) => {
-          this.sendMessage({
-            event,
-            data,
-            type: "model",
-            emitter: i
-          });
+          this.broadcast({ event, data, type: "model", emitter: i });
         });
       }
     }
     this.services = useCore().getServices();
     for (const i in this.services) {
-      for (const event of this.services[i]?.getClientEvents() ?? []) {
-        if (storeEvents.includes(event)) {
-          continue;
-        }
+      for (const event of this.sharedEvents("service", this.services[i])) {
         this.services[i].on(<any>event, (data: any) => {
-          this.sendMessage({
-            event,
-            data,
-            type: "service",
-            emitter: i
-          });
+          this.broadcast({ event, data, type: "service", emitter: i });
         });
       }
     }
@@ -237,12 +234,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
     for (const i in this.stores) {
       for (const event of storeEvents) {
         this.stores[i].on(<any>event, (data: any) => {
-          this.sendMessage({
-            event,
-            data,
-            type: "store",
-            emitter: i
-          });
+          this.broadcast({ event, data, type: "store", emitter: i });
         });
       }
     }
@@ -256,6 +248,22 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
       this._ready = true;
     });
     return this;
+  }
+
+  /**
+   * The events shared with the other members: what is sent to them, and accepted from them
+   * @param type - the type of the emitter
+   * @param emitter - the model, the service or the store
+   * @returns the names of the events
+   */
+  protected sharedEvents(type: "model" | "service" | "store", emitter: any): string[] {
+    if (type === "store") {
+      return storeEvents;
+    }
+    // Those of a store are sent once, as events of a store
+    return (emitter?.getClientEvents?.() ?? []).filter(
+      (event: string) => type === "model" || !storeEvents.includes(event)
+    );
   }
 
   /**
@@ -309,8 +317,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    */
   async updateCluster(): Promise<void> {
     let time = Date.now();
-    const keepAliveEvent: Partial<ClusterMessage> = await this.getKeepAliveMessage();
-    await this.sendMessage(keepAliveEvent, true);
+    await this.broadcast(() => this.getKeepAliveMessage(), true);
     // Clean members
     time -= this.parameters.ttl;
     for (const i in this.members) {
@@ -318,14 +325,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
         this.log("INFO", `Lost cluster member ${i} ${Math.floor((time - this.members[i].lastSeen) / 1000)}s ago`);
         this.metrics.members.dec();
         delete this.members[i];
-        this.sendMessage(
-          {
-            type: "cluster",
-            event: "ClusterService.MemberRemoved",
-            data: { emitterId: i }
-          },
-          true
-        );
+        this.broadcast({ type: "cluster", event: "ClusterService.MemberRemoved", data: { emitterId: i } }, true);
       }
     }
   }
@@ -350,6 +350,24 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
   ready(): boolean {
     // Could have some state sync
     return this._ready;
+  }
+
+  /**
+   * Send a message to the other members: a failure is logged, the instance goes on without them
+   *
+   * Never rejects: it can be called without waiting for the pub/sub.
+   * @param message - the message, or what builds it
+   * @param force - send even if no other members are known
+   */
+  protected async broadcast(
+    message: Partial<ClusterMessage> | (() => Promise<Partial<ClusterMessage>>),
+    force?: boolean
+  ): Promise<void> {
+    try {
+      await this.sendMessage(typeof message === "function" ? await message() : message, force);
+    } catch (err) {
+      this.log("ERROR", "Cannot send a message to the cluster", err);
+    }
   }
 
   /**
@@ -400,10 +418,28 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
   }
 
   /**
+   * Report an emitter or an event that this instance does not have
+   * @param reason - what is missing
+   */
+  protected alertUnsyncCode(reason: string): void {
+    if (this.parameters.unsyncCodeAlert ?? !this.hasCodeSyncAlert) {
+      this.hasCodeSyncAlert = true;
+      this.log("WARN", `${reason} - code is probably out of sync`);
+    }
+  }
+
+  /**
    * Dispatch a message received from the pub/sub to the appropriate local emitter
+   *
+   * Who can publish on the channel is trusted: only the shape of the message is checked, and that its event is one the
+   * members share.
    * @param message - incoming cluster message with type, emitter, and event data
    */
   protected async handleMessage(message: ClusterMessage) {
+    if (typeof message?.emitterId !== "string" || !message.emitterId) {
+      this.log("WARN", "Ignore a message without emitter");
+      return;
+    }
     // Skip if we are the emitter
     if (message.emitterId === this.emitterId) {
       this.log("TRACE", "Skipping message: same emitter");
@@ -414,12 +450,8 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
       this.log("INFO", `Add cluster member ${message.emitterId}`);
       this.metrics.members.inc();
       this.members[message.emitterId] = { lastSeen: Date.now() };
-      this.sendMessage(
-        {
-          type: "cluster",
-          event: "ClusterService.MemberAdded",
-          data: { emitterId: message.emitterId }
-        },
+      this.broadcast(
+        { type: "cluster", event: "ClusterService.MemberAdded", data: { emitterId: message.emitterId } },
         true
       );
     } else {
@@ -427,57 +459,37 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
       this.members[message.emitterId].lastSeen = Date.now();
     }
 
-    const data = { ...message.data, emitterId: message.emitterId };
+    const { type, event, emitter } = message;
     // Skip if we are too old ?
 
-    // Dispatch the event
-    if (message.type === "model") {
-      const model = this.models[message.emitter];
-      if (!model) {
-        if (
-          (this.parameters.unsyncCodeAlert === undefined && this.hasCodeSyncAlert === false) ||
-          this.parameters.unsyncCodeAlert
-        ) {
-          this.hasCodeSyncAlert = true;
-          this.log("WARN", `Model not found ${message.emitter} - code is probably out of sync`);
-        }
-        return;
-      }
-      await model.getRepository().emit(<any>message.event, data);
-    } else if (message.type === "store") {
-      const store = this.stores[message.emitter];
-      if (!store) {
-        if (
-          (this.parameters.unsyncCodeAlert === undefined && this.hasCodeSyncAlert === false) ||
-          this.parameters.unsyncCodeAlert
-        ) {
-          this.hasCodeSyncAlert = true;
-          this.log("WARN", `Store not found ${message.emitter} - code is probably out of sync`);
-        }
-        return;
-      }
-      // Store will emit the event but manage the cache first
-      await store.emit(<any>message.event, data);
-    } else if (message.type === "service") {
-      const service = this.services[message.emitter];
-      if (!service) {
-        if (
-          (this.parameters.unsyncCodeAlert === undefined && this.hasCodeSyncAlert === false) ||
-          this.parameters.unsyncCodeAlert
-        ) {
-          this.hasCodeSyncAlert = true;
-          this.log("WARN", `Service not found ${message.emitter} - code is probably out of sync`);
-        }
-        return;
-      }
-      service.emit(<any>message.event, data);
-    } else if (message.type === "cluster") {
-      if (message.event === "ClusterService.MemberRemoved" && message.data.emitterId === this.emitterId) {
+    if (type === "cluster") {
+      if (event === "ClusterService.MemberRemoved" && message.data?.emitterId === this.emitterId) {
         this.log("WARN", "Received a ClusterService.MemberRemoved for myself - sending a KeepAlive");
         this.updateCluster();
-      } else if (message.event === "ClusterService.MemberKeepAlive") {
+      } else if (event === "ClusterService.MemberKeepAlive") {
         this.members[message.emitterId] = { ...message.data, lastSeen: Date.now() };
       }
+      return;
     }
+    const emitters = { model: this.models, store: this.stores, service: this.services };
+    const candidates = lookup<{ [key: string]: any }>(emitters, type);
+    if (!candidates) {
+      return;
+    }
+    const target = lookup(candidates, emitter);
+    const label = type[0].toUpperCase() + type.substring(1);
+    if (!target) {
+      this.alertUnsyncCode(`${label} not found ${emitter}`);
+      return;
+    }
+    if (!this.sharedEvents(type, target).includes(event)) {
+      this.alertUnsyncCode(`${label} ${emitter} does not share the event ${event}`);
+      return;
+    }
+    // Store will emit the event but manage the cache first
+    await (type === "model" ? target.getRepository() : target).emit(event, {
+      ...message.data,
+      emitterId: message.emitterId
+    });
   }
 }

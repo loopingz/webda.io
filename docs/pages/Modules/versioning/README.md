@@ -100,6 +100,11 @@ larger than the document and the delta together.
 const document = patch(stored, received, { limits: { maxSize: 1_000_000 } });
 ```
 
+`reverse` returns a delta that undoes the changes in the opposite order: when it has both structural and line changes, it
+carries `textsFirst: true` and `patch` applies the lines first. `patch(patch(a, delta), reverse(delta))` is always `a`,
+also for the deltas already stored. Keep the property when you store a reversed delta, and apply it with this version or a
+later one.
+
 To bound several calls together, for instance the deltas of one request, share a budget:
 
 ```typescript

@@ -1,10 +1,10 @@
 import { deltaBudgetOf, type VersioningConfig } from "../config.js";
-import { DELTA_LEVELS } from "../limits.js";
+import { DELTA_LEVELS, type VersioningBudget } from "../limits.js";
 import type { Delta, Path } from "../types.js";
 import { lineApply } from "../strings/line-diff.js";
 import { VersioningError } from "../errors.js";
 import { createPatcher } from "./arrays.js";
-import { checkHunkMap, checkOps } from "./check-delta.js";
+import { checkHunkMap, checkOps, isTextsFirst } from "./check-delta.js";
 import { escapeReservedKeys, unescapeReservedKeys } from "./reserved-keys.js";
 
 /**
@@ -76,6 +76,28 @@ export function getAtPointer(root: unknown, path: Path): unknown {
 }
 
 /**
+ * Apply the changes of the texts of a document
+ * @param document - the document, left as it is
+ * @param stringHunks - the hunks of each text, by path
+ * @param budget - bounds the work
+ * @returns the changed document
+ */
+function applyHunks(document: unknown, stringHunks: Delta["stringHunks"], budget: VersioningBudget): unknown {
+  if (stringHunks === undefined) return document;
+  checkHunkMap(stringHunks);
+  // Clone once before the loop; subsequent per-hunk writes mutate in place.
+  let result = structuredClone(document);
+  for (const [path, hunks] of Object.entries(stringHunks)) {
+    const base = getAtPointer(result, path);
+    if (typeof base !== "string") {
+      throw new VersioningError("STRATEGY_MISMATCH", `patch: expected string at ${path}, got ${typeof base}`, path);
+    }
+    result = setAtPointerMut(result, path, lineApply(base, hunks, budget, path));
+  }
+  return result;
+}
+
+/**
  * Apply a `Delta` to a value, producing the patched result.
  *
  * Its shape and its ranges are checked against the value before it is applied: the result is never larger than the value
@@ -95,24 +117,16 @@ export function patch<T>(a: T, delta: Delta, cfg: VersioningConfig = {}): T {
   const budget = deltaBudgetOf(cfg);
   budget.measure(a);
   budget.measure(delta, DELTA_LEVELS);
+  const { ops, stringHunks } = delta;
   let result: unknown = a;
-  if (delta.ops !== undefined) {
+  const textsFirst = isTextsFirst(delta);
+  if (textsFirst) result = applyHunks(result, stringHunks, budget);
+  if (ops !== undefined) {
     // escapeReservedKeys returns a copy, so `a` is not mutated
-    const target = escapeReservedKeys(a);
-    checkOps(delta.ops, budget, { value: target });
-    result = unescapeReservedKeys(createPatcher().patch(target, delta.ops));
+    const target = escapeReservedKeys(result);
+    checkOps(ops, budget, { value: target });
+    result = unescapeReservedKeys(createPatcher().patch(target, ops));
   }
-  if (delta.stringHunks !== undefined) {
-    checkHunkMap(delta.stringHunks);
-    // Clone once before the loop; subsequent per-hunk writes mutate in place.
-    result = structuredClone(result);
-    for (const [path, hunks] of Object.entries(delta.stringHunks)) {
-      const base = getAtPointer(result, path);
-      if (typeof base !== "string") {
-        throw new VersioningError("STRATEGY_MISMATCH", `patch: expected string at ${path}, got ${typeof base}`, path);
-      }
-      result = setAtPointerMut(result, path, lineApply(base, hunks, budget, path));
-    }
-  }
+  if (!textsFirst) result = applyHunks(result, stringHunks, budget);
   return result as T;
 }

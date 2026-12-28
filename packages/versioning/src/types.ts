@@ -19,6 +19,11 @@ export type Delta = {
   /** Undefined when the inputs to `diff()` are equal. */
   readonly ops?: JsonDiffPatchDelta;
   readonly stringHunks?: Readonly<Record<Path, UnifiedDiff>>;
+  /**
+   * `stringHunks` apply before `ops`: set by `reverse()`, which undoes the last changes first. The paths of the hunks
+   * are the ones of the document with the changes of `ops`.
+   */
+  readonly textsFirst?: true;
 };
 
 /**

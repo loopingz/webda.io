@@ -3,7 +3,7 @@ import { DELTA_LEVELS } from "../limits.js";
 import { lineReverse } from "../strings/line-diff.js";
 import type { Delta, Path, UnifiedDiff } from "../types.js";
 import { createPatcher } from "./arrays.js";
-import { checkHunkMap, checkOps } from "./check-delta.js";
+import { checkHunkMap, checkOps, isTextsFirst } from "./check-delta.js";
 
 /**
  * Reverse a delta so it can be applied to `b` to recover `a` (i.e., undo the patch).
@@ -14,6 +14,7 @@ import { checkHunkMap, checkOps } from "./check-delta.js";
 export function reverse(delta: Delta, cfg: VersioningConfig = {}): Delta {
   const budget = deltaBudgetOf(cfg);
   budget.measure(delta, DELTA_LEVELS);
+  const textsFirst = isTextsFirst(delta);
   if (delta.ops !== undefined) checkOps(delta.ops, budget);
   const reversedOps = delta.ops ? createPatcher().reverse(delta.ops) : undefined;
   let reversedHunks: Record<Path, UnifiedDiff> | undefined;
@@ -27,6 +28,8 @@ export function reverse(delta: Delta, cfg: VersioningConfig = {}): Delta {
   return {
     __versioning: 1,
     ...(reversedOps !== undefined ? { ops: reversedOps } : {}),
-    ...(reversedHunks ? { stringHunks: reversedHunks } : {})
+    ...(reversedHunks ? { stringHunks: reversedHunks } : {}),
+    // The last changes are undone first: an item put back as a whole already has its former texts
+    ...(reversedOps !== undefined && reversedHunks && !textsFirst ? { textsFirst: true as const } : {})
   };
 }

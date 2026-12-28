@@ -1,5 +1,5 @@
 import type { VersioningBudget } from "../limits.js";
-import type { Path } from "../types.js";
+import type { Delta, Path } from "../types.js";
 import { badFormat, mismatch, moveItems, readArrayDelta } from "./arrays.js";
 
 /**
@@ -115,4 +115,15 @@ function checkHunk(hunk: unknown, path: Path): void {
     if (!Number.isSafeInteger(start) || (start as number) < 1) badFormat(path, "invalid position of a hunk");
   }
   if (hunk.oldLines !== before || hunk.newLines !== after) badFormat(path, "invalid length of a hunk");
+}
+
+/**
+ * Check the order in which a delta applies
+ * @param delta - the delta
+ * @returns true when its texts change before the rest
+ * @throws VersioningError BAD_FORMAT for a value `reverse()` does not produce
+ */
+export function isTextsFirst(delta: Delta): boolean {
+  if (delta.textsFirst !== undefined && delta.textsFirst !== true) badFormat("", "textsFirst can only be true");
+  return delta.textsFirst === true;
 }

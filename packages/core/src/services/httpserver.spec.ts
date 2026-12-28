@@ -5,7 +5,7 @@ import * as https from "node:https";
 import * as nodeFs from "node:fs";
 import * as nodeOs from "node:os";
 import * as nodePath from "node:path";
-import { PassThrough } from "node:stream";
+import { PassThrough, Readable } from "node:stream";
 import { WebdaApplicationTest } from "../test/index.js";
 import { HttpServer, HttpServerParameters } from "./httpserver.service.js";
 import { InsufficientScope } from "./scopeauthorizer.js";
@@ -2371,6 +2371,41 @@ class HttpServerTest extends WebdaApplicationTest {
     await done;
     assert.ok(source.destroyed, "the source is released");
     await vi.waitFor(() => assert.strictEqual((this.server as any).inflight, 0));
+  }
+
+  @test
+  async anHttp2DownloadCancelledHalfwayReleasesItsSource() {
+    const sources: Readable[] = [];
+    useRouter().addRouteToRouter("/test-endless", {
+      methods: ["GET"],
+      executor: "TestRoute",
+      _method: async (ctx: WebContext) => {
+        const source = new Readable({
+          read() {
+            this.push(Buffer.alloc(16384));
+          }
+        });
+        sources.push(source);
+        ctx.writeHead(200);
+        await ctx.pipeline(source, new PassThrough());
+      }
+    });
+    this.replaceServer({ h2c: true });
+    const client = http2.connect(`http://127.0.0.1:${await this.startServer()}`);
+    try {
+      for (let i = 0; i < 5; i++) {
+        const stream = client.request({ ":path": "/test-endless" });
+        await new Promise(resolve => stream.once("data", resolve));
+        stream.close(http2.constants.NGHTTP2_CANCEL);
+        await new Promise(resolve => stream.once("close", resolve));
+      }
+      await vi.waitFor(() => assert.strictEqual((this.server as any).inflight, 0));
+      assert.strictEqual(sources.length, 5);
+      assert.strictEqual(sources.filter(source => !source.destroyed).length, 0, "no source stays open");
+    } finally {
+      client.destroy();
+      sources.forEach(source => source.destroy());
+    }
   }
 
   @test

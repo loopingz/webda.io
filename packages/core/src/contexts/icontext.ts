@@ -159,7 +159,7 @@ export abstract class Context {
         ? [...(<Array<NodeJS.ReadWriteStream>>streams), item as NodeJS.ReadWriteStream]
         : <Array<NodeJS.ReadWriteStream>>streams)
     ];
-    // Nothing reads the sources anymore: they would stay open, with their file or connection
+    // Once nothing reads the sources they would stay open, with their file or connection
     const release = () => sources.forEach(source => (source as any).destroy?.());
     // A stream that fails without a listener is an uncaught exception, while the headers are sent too
     let failure: { err: any } | undefined;
@@ -175,12 +175,11 @@ export abstract class Context {
     // ERR_STREAM_PREMATURE_CLOSE unhandled rejections with ServerResponse
     return new Promise<void>((resolve, reject) => {
       let settled = false;
-      const settle = (complete: () => void, sent: boolean = false) => {
+      const settle = (complete: () => void) => {
         if (settled) return;
         settled = true;
-        if (!sent) {
-          release();
-        }
+        // Whatever the outcome: `finish` does not mean sent, an HTTP/2 response emits it when its client cancels too
+        release();
         complete();
       };
       const fail = (err: any) => settle(() => reject(err));
@@ -202,7 +201,7 @@ export abstract class Context {
         source.on("close", () => ended || closedEarly());
       }
       output.on("error", (err: any) => (err?.code === "ERR_STREAM_PREMATURE_CLOSE" ? settle(resolve) : fail(err)));
-      output.on("finish", () => settle(resolve, true));
+      output.on("finish", () => settle(resolve));
       // Closed before it finished: the client went away
       output.on("close", () => settle(resolve));
       sources.reduce((current, next) => (current as any).pipe(next));

@@ -1068,6 +1068,27 @@ class OperationContextStreamsTest {
   }
 
   @test
+  async pipelineReleasesASourceThatATransformDoesNotReadToItsEnd() {
+    const { PassThrough, Transform } = await import("node:stream");
+    const ctx = new OperationContextMock();
+    const output = new PassThrough();
+    output.resume();
+    ctx.getOutputStream = async () => output as any;
+    const source = new PassThrough();
+    const head = new Transform({
+      transform(chunk, _enc, cb) {
+        this.push(chunk);
+        this.push(null);
+        cb();
+      }
+    });
+    source.write("first");
+    await ctx.pipeline(source, head);
+    assert.ok(output.writableFinished, "the response is complete");
+    assert.ok(source.destroyed, "the source is released");
+  }
+
+  @test
   async pipelineReleasesItsSourcesWhenTheHeadersFail() {
     const { PassThrough } = await import("node:stream");
     const ctx = new OperationContextMock();

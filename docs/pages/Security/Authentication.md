@@ -456,7 +456,7 @@ explicitly behind a proxy: the default is built from the request host.
 
 1. `GET <url>?redirect=<target>` creates a random `state` (256 bits), a PKCE code verifier (the S256 challenge goes to
    the provider) and an OpenID `nonce`, and keeps them with the target and the `redirect_uri` in a dedicated cookie
-   `webda_oauth_<provider>`: encrypted with the CryptoService, `HttpOnly`, `SameSite=Lax`, `Secure` when the request
+   `webda_oauth_<provider>`, `__Secure-webda_oauth_<provider>` when it is `Secure`: encrypted with the CryptoService, `HttpOnly`, `SameSite=Lax`, `Secure` when the request
    or the `redirect_uri` is https, valid 10 minutes, with `Path` set to the path of the `redirect_uri` (so it includes
    any deployment prefix, such as an API Gateway stage or a path-stripping proxy; the callback must be served by the
    same host as the login). Nothing is written in the session, so the flow works whatever the session cookie

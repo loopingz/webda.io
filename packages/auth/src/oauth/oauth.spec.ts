@@ -134,14 +134,16 @@ class OAuthProviderTest extends AuthTest {
     await this.inContext(call, () => (this.fake as any)[method](call));
     browser.ctx.setSession(call.getSession());
     assert.strictEqual(call.statusCode, 302, `${method} must redirect`);
-    const set = (call.getResponseCookies() as any)?.[COOKIE];
+    const cookies = call.getResponseCookies() as any;
+    const name = Object.keys(cookies ?? {}).find(k => k.endsWith(COOKIE));
+    const set = cookies?.[name];
     if (set) {
       if (set.value && set.options.maxAge > 0) {
-        browser.jar[COOKIE] = set.value;
-        browser.paths[COOKIE] = set.options.path;
-      } else if (set.options.path === browser.paths[COOKIE]) {
+        browser.jar[name] = set.value;
+        browser.paths[name] = set.options.path;
+      } else if (set.options.path === browser.paths[name]) {
         // A clearing cookie only replaces the cookie of the same path
-        delete browser.jar[COOKIE];
+        delete browser.jar[name];
       }
     }
     const headers = call.getResponseHeaders();
@@ -190,7 +192,7 @@ class OAuthProviderTest extends AuthTest {
     assert.ok(q.nonce && q.nonce.length >= 16);
     assert.strictEqual(res.headers["Cache-Control"], "no-store");
     // Dedicated short-lived cookie, encrypted
-    assert.strictEqual(res.cookie.name, COOKIE);
+    assert.strictEqual(res.cookie.name, `__Secure-${COOKIE}`);
     assert.strictEqual(res.cookie.options.httpOnly, true);
     assert.strictEqual(res.cookie.options.secure, true);
     assert.strictEqual(res.cookie.options.sameSite, "lax");
@@ -467,7 +469,7 @@ class OAuthProviderTest extends AuthTest {
       const back = await this.route(browser, "callback", { code: "sub30,,0", state: q.state }, true, "/prod");
       assert.strictEqual(back.location, "https://app.example.com/after", redirectUri);
       assert.strictEqual(back.cookie.options.path, "/prod/auth/fake/callback", "cleared on the same path");
-      assert.strictEqual(browser.jar[COOKIE], undefined);
+      assert.deepStrictEqual(browser.jar, {});
       assert.ok(browser.ctx.getSession().isLogged());
     }
   }

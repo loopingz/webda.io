@@ -361,7 +361,7 @@ export abstract class OAuthProvider<
 
   /**
    * Get the name of the pending login cookie
-   * @returns the name of the pending login cookie
+   * @returns the name of the pending login cookie, without the prefix it has over https
    */
   protected getCookieName(): string {
     return `webda_oauth_${this.providerName}`;
@@ -561,19 +561,21 @@ export abstract class OAuthProvider<
   }
 
   /**
-   * Set (or clear, without value) the pending login cookie, scoped to the callback path: the path of the effective
+   * Attributes of the pending login cookie, scoped to the callback path: the path of the effective
    * redirect_uri, which includes any deployment prefix (API Gateway stage, path-stripping proxy) the routes do not see
+   *
+   * Over https its name has the `__Secure-` prefix: a page served over http cannot set it
    * @param ctx - web context
    * @param redirectUri - callback url
-   * @param value - encrypted pending login
+   * @returns the cookie options, its name included
    */
-  protected sendPendingCookie(ctx: WebContext, redirectUri: string, value?: string): void {
+  protected getPendingCookie(ctx: WebContext, redirectUri: string): CookieOptions {
     const callback = parseHttpUrl(redirectUri);
     const options = new CookieOptions(
       {
         name: this.getCookieName(),
         path: callback?.pathname || "/",
-        maxAge: value ? PENDING_TTL : 0,
+        maxAge: PENDING_TTL,
         sameSite: "lax",
         httpOnly: true
       },
@@ -581,11 +583,8 @@ export abstract class OAuthProvider<
     );
     // Secure when the request or the callback is https
     options.secure = options.secure || callback?.protocol === "https:";
-    if (value) {
-      SecureCookie.sendCookie(ctx, this.getCookieName(), value, options);
-    } else {
-      ctx.cookie(this.getCookieName(), "", options);
-    }
+    if (options.secure) options.name = `__Secure-${options.name}`;
+    return options;
   }
 
   /**
@@ -594,9 +593,11 @@ export abstract class OAuthProvider<
    * @returns the pending login, undefined when absent, invalid, expired or of another provider
    */
   protected async consumePending(ctx: WebContext): Promise<PendingLogin | undefined> {
-    const raw = ctx.getHttpContext()?.getCookies?.()?.[this.getCookieName()];
+    const options = this.getPendingCookie(ctx, this.getRedirectUri(ctx));
+    const raw = ctx.getHttpContext()?.getCookies?.()?.[options.name!];
     // Always cleared, on the path it was set on (the callback): single use
-    this.sendPendingCookie(ctx, this.getRedirectUri(ctx));
+    options.maxAge = 0;
+    ctx.cookie(options.name!, "", options);
     if (typeof raw !== "string" || !raw) return undefined;
     let pending: PendingLogin;
     try {
@@ -682,7 +683,8 @@ export abstract class OAuthProvider<
         codeChallengeMethod: "S256",
         nonce: pending.nonce
       });
-      this.sendPendingCookie(ctx, pending.redirectUri, await useCrypto().encrypt(pending));
+      const cookie = this.getPendingCookie(ctx, pending.redirectUri);
+      SecureCookie.sendCookie(ctx, cookie.name!, await useCrypto().encrypt(pending), cookie);
       this.redirect(ctx, url);
     } catch (err) {
       this.log("ERROR", `Cannot start ${this.providerName} login:`, safeErrorReason(err));

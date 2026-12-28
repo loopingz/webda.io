@@ -456,12 +456,13 @@ export class InvitationService<
       }
     }
     // The save of an object that was read before does not bring back an invitation or a right removed since
-    for (const [model, attributes] of [
-      [this.model, [attribute, pendingAttribute!, revisionAttribute!]],
-      [userModel, [mapAttribute]]
-    ] as [any, string[]][]) {
+    const protect = (model: any, attributes: string[]) => {
       model.WriteProtectedAttributes = [...new Set([...(model.WriteProtectedAttributes ?? []), ...attributes])];
-    }
+      // One with its own list copied the one of its parent before
+      useModelMetadata(model)?.Subclasses?.forEach(subclass => protect(subclass, attributes));
+    };
+    protect(this.model, [attribute, pendingAttribute!, revisionAttribute!]);
+    protect(userModel, [mapAttribute]);
     const url = this.getParameters().url || `/${Metadata.Plural}`;
     // Register routes
     this.addRoute(`${url}/{uuid}/invitations`, ["GET", "POST", "PUT", "DELETE"], this.invite, {

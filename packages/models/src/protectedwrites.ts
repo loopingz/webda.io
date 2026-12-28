@@ -96,23 +96,48 @@ function formOf(object: any): any {
  * @returns the object
  */
 export function rememberProtected<T>(object: T): T {
-  if (object) protectedWrite(object).written();
+  if (object && protectedAttributes(object).length) states.set(object as object, stateOf(object));
   return object;
 }
 
 /**
- * Prepare the write of a whole object: without the protected attributes that did not change since it was read
+ * Whether a store that writes the `toJSON()` of an object holds the value of an attribute
+ * @param form - what `toJSON()` gave
+ * @param values - the object
+ * @param name - the attribute
+ * @returns false when `toJSON()` computes, seals, masks or hides it
+ */
+function keepsValue(form: any, values: any, name: string): boolean {
+  try {
+    return form[name] === values[name] || JSON.stringify(form[name]) === JSON.stringify(values[name]);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Prepare the write of a whole object: without the protected attributes that did not change since it was read, unless
+ * `toJSON()` gives another value for them
  * @param object - the object
+ * @param replace - whether the whole record is replaced: an attribute that `toJSON()` hides is then removed from it
  * @returns what to write, the object itself when nothing is left out, and a function to call once it is written, with
  *   the object that holds the record
  */
-export function protectedWrite<T>(object: T): { data: T; written: (holder?: any) => void } {
+export function protectedWrite<T>(object: T, replace = false): { data: T; written: (holder?: any) => void } {
   const names = protectedAttributes(object);
   if (!names.length) return { data: object, written: () => {} };
   const now = stateOf(object);
   const read = states.get(object as object);
   // An object given another key is saved over another record
-  const untouched = read?.get(KEY) === now.get(KEY) ? names.filter(name => read?.get(name) === now.get(name)) : [];
+  const same = read?.get(KEY) === now.get(KEY) && !replace;
+  const form = formOf(object);
+  const kept = names.filter(name => keepsValue(form, object, name));
+  // A hidden attribute is not in the write of a database: its record still holds what was read
+  const untouched = names.filter(
+    name => same && read!.get(name) === now.get(name) && (kept.includes(name) || !(name in form))
+  );
+  // Anything else is written again by the next save: the store may not hold the value of the object
+  names.filter(name => !kept.includes(name) && !untouched.includes(name)).forEach(name => now.delete(name));
   return {
     data: untouched.length ? without(object, untouched) : object,
     written: (holder = object) => void states.set(holder, now)
@@ -135,7 +160,7 @@ export function protectedPatch(object: any): (patch: object) => void {
     for (const name of names.filter(name => name in patch)) {
       state.delete(name);
       // Written again by the next save when the store holds another value: a listener changed it, or `toJSON()` seals it
-      if (now.get(name) === fingerprint(patch[name]) && JSON.stringify(form[name]) === JSON.stringify(patch[name])) {
+      if (now.get(name) === fingerprint(patch[name]) && keepsValue(form, patch, name)) {
         state.set(name, now.get(name)!);
       }
     }
@@ -174,11 +199,12 @@ export function withStoredAttributes<T>(item: any, data: T): T {
   if (!patch) return data;
   const leftOut: string[] | undefined = patch[LEFT_OUT];
   if (!leftOut) {
-    const missing = protectedAttributes(item).filter(name => !(name in patch));
+    // `load()` would take one without value as an input
+    const missing = protectedAttributes(item).filter(name => !(name in patch) && item[name] !== undefined);
     return missing.length ? { ...patch, ...Object.fromEntries(missing.map(name => [name, item[name]])) } : data;
   }
   const stored = item[WEBDA_STORAGE] ?? {};
-  for (const name of leftOut) {
+  for (const name of leftOut.filter(name => item[name] !== undefined)) {
     Object.defineProperty(patch, name, { value: item[name], enumerable: true, configurable: true });
     if (name in stored) patch[WEBDA_STORAGE][name] = stored[name];
   }

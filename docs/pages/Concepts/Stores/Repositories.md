@@ -137,10 +137,11 @@ by this object. When the object changes it, it is written.
   use `saveWhen` below, or an atomic update such as `incrementAttributes`.
 - `patch()` writes the attributes it is given and `Repository.update()` replaces the whole record: both write the listed
   ones too. A record that was deleted is created again, whole.
-- List the attributes that the code sets, with their name in the class. The value itself is compared, not what `toJSON()`
-  gives for it.
-- A default value or a correction made by `load()` is not a change: it is only stored once the code sets another value.
-  Do not list an attribute with a random default, set it when the object is created.
+- List the attributes that the code sets, with their name in the class. One for which `toJSON()` gives another value,
+  because it computes, seals or masks it, is written by every save: it is not protected.
+- A default value or a correction made by `load()`, such as an email put in lower case, is not a change: the record keeps
+  the former value until the code sets another one, and a query on the corrected value does not find it. Store such a
+  correction with `markChanged`. Do not list an attribute with a random default, set it when the object is created.
 - The File store has no lock between processes: use another store when several of them write the same records.
 
 `markChanged(object, names)` makes the next save write listed attributes that hold the value that was read, for a value

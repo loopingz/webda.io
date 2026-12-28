@@ -215,4 +215,64 @@ class ProtectedWritesTest {
       assert.strictEqual(protectedWrite(wallet).data, wallet);
     }
   }
+
+  @test
+  async formOfTheSave() {
+    /** Computes its balance, and hides it from a viewer */
+    class Computed extends Wallet {
+      viewer = false;
+      amount?: number;
+      /** @returns the stored form */
+      toJSON(): any {
+        const { viewer, _balance, ...form } = { ...this };
+        return viewer ? form : { ...form, _balance: this.amount ?? _balance };
+      }
+    }
+    const repo = this.repo(Computed);
+    const written: any[] = [];
+    repo.repository.patch = async (_key: any, data: any) => void written.push(JSON.parse(JSON.stringify(data)));
+    repo.repository.update = async () => {};
+    const read = (data: any = {}): any =>
+      rememberProtected(new Computed().load({ uuid: "w", _balance: 1, ...data } as any));
+    const save = async (wallet: any) => {
+      await repo.patch("w", wallet);
+      return "_balance" in written.at(-1) ? written.at(-1)._balance : "left out";
+    };
+
+    // Computed from another attribute
+    const computed = read();
+    assert.strictEqual(await save(computed), "left out");
+    computed.amount = 2;
+    assert.strictEqual(await save(computed), 2);
+    assert.strictEqual(await save(computed), 2);
+
+    // Changed while hidden: written once visible
+    const hidden = read({ viewer: true });
+    hidden._balance = 3;
+    assert.strictEqual(await save(hidden), "left out");
+    hidden.viewer = false;
+    assert.strictEqual(await save(hidden), 3);
+    assert.strictEqual(await save(hidden), "left out");
+
+    // Hidden without change: the record still holds it, unless it was replaced
+    const seen = read({ viewer: true });
+    assert.strictEqual(await save(seen), "left out");
+    seen.viewer = false;
+    assert.strictEqual(await save(seen), "left out");
+    seen.viewer = true;
+    await repo.update(seen);
+    seen.viewer = false;
+    assert.strictEqual(await save(seen), 1);
+    // Not comparable
+    assert.strictEqual(protectedWrite(read({ _balance: 1n, amount: 2 })).data._balance, 1n);
+  }
+
+  @test
+  storedWithoutValue() {
+    // `load()` does not get an attribute that nobody sent
+    const stored = new Wallet().load({ uuid: "w" } as any);
+    assert.deepStrictEqual(Object.keys(withStoredAttributes(stored, { note: "a" })), ["note"]);
+    const { data } = protectedWrite(rememberProtected(new Wallet().load({ uuid: "w", note: "a" } as any)));
+    assert.strictEqual(Object.keys(withStoredAttributes(stored, data)).includes("_balance"), false);
+  }
 }

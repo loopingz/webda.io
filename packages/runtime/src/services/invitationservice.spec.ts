@@ -54,6 +54,11 @@ class Company extends UuidModel {
   }
 }
 
+/** A company with its own list of protected attributes, a copy of the one of its parent */
+class Branch extends Company {
+  static WriteProtectedAttributes = [...Company.WriteProtectedAttributes, "_balance"];
+}
+
 /**
  * The part of the authentication that the invitations use
  */
@@ -152,12 +157,19 @@ abstract class InvitationTest extends WebdaApplicationTest {
     app.addModda("Webda/InvitationService", InvitationService);
     app.addModda("Test/Authentication", TestAuthentication);
     app.addModda("Test/Notifications", TestNotifications);
+    app.addModel("Test/Branch", Branch, {
+      Identifier: "Test/Branch",
+      Plural: "Branches",
+      PrimaryKey: ["uuid"],
+      Subclasses: [],
+      Ancestors: []
+    } as any);
     app.addModel("Test/Company", Company, {
       ...app.getModel("Webda/User").Metadata,
       Identifier: "Test/Company",
       Plural: "Companies",
       Ancestors: [],
-      Subclasses: [],
+      Subclasses: [Branch],
       Relations: {},
       Schemas: {
         ServerOnly: {
@@ -748,6 +760,12 @@ class InvitationServiceTest extends InvitationTest {
 
   @test
   async aSaveKeepsWhatTheInvitationsWrote() {
+    assert.deepStrictEqual(Branch.WriteProtectedAttributes, [
+      "_balance",
+      "members",
+      "membersPending",
+      "membersPendingRevision"
+    ]);
     const [owner, member, invited] = await Promise.all([this.user(), this.user(), this.user()]);
     const company = await this.company({ [owner.getUUID()]: "admin", [member.getUUID()]: "read" });
     const [stale, staleUser]: any[] = [await this.stored(company), await User.ref(invited.getUUID()).get()];

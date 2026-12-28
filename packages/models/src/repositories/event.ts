@@ -646,7 +646,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     const object_id = this.getPrimaryKey(item);
     this.checkKey(item);
     await this.emit("Create", { object_id, object: item } as any);
-    const { written } = protectedWrite(item);
+    const { written } = protectedWrite(item, true);
     const res = await this.createRecord(item as Helpers<InstanceType<T>>, save);
     if (save !== false) written(res);
     await this.emit("Created", { object_id, object: res } as any);
@@ -701,7 +701,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     await this.checkExistingKey(data);
     this.stampUpdate(data);
     await this.emit("Update", { object_id: this.getPrimaryKey(data), object: data } as any);
-    const { written } = protectedWrite(data);
+    const { written } = protectedWrite(data, true);
     await this.onRecord(data, repository => repository.update(data, conditionField, condition));
     written();
     await this.emit("Updated", { object_id: this.getPrimaryKey(data), object: data } as any);

@@ -33,10 +33,9 @@ const LISTED = ["name", "note", "role", "nested", "count", "added", ...DEFAULTS]
 
 /**
  * With a list, a value that nobody changed stays as it is stored: the sequences that start from a record without it, or
- * with an older one, and the models whose `load()` or `toJSON()` gives another value each time
+ * with an older one
  */
 const ABSENT = ["storedBefore", "storedBeforeThenSaves", "storedWithoutDefaults"];
-const OWN_FORM = /^(sealed|masked|ignored)\b/;
 
 /** The one of `Ident` */
 const SEPARATOR = ":";
@@ -557,7 +556,7 @@ class RecordsOfMainTest extends WebdaApplicationTest {
     assert.deepStrictEqual(Object.keys(records), Object.keys(fixture[name]));
     const differences: string[] = [];
     for (const [id, expected] of Object.entries<any>(fixture[name])) {
-      if (listed && (OWN_FORM.test(id) || ABSENT.includes(id.split(": ")[1]))) continue;
+      if (listed && ABSENT.includes(id.split(": ")[1])) continue;
       try {
         assert.deepStrictEqual(records[id], expected);
       } catch {

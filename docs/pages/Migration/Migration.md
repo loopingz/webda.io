@@ -1800,8 +1800,9 @@ meanwhile stays. A model without a list writes what it wrote before. See
 `User`, `SimpleUser` and `Ident` have a list, and the invitation service adds its attributes to the ones of its model:
 
 - a class of yours that extends them and has its own balance, right or counter should add it to the list;
-- to write again a listed attribute that did not change, for instance to store it in a new format, call
-  `markChanged(object, ["password"])` before `save()`.
+- a correction that your `load()` makes on a listed attribute, such as an email put in lower case, is no longer stored by
+  the next save: a query keeps missing the record until the attribute changes. To store it, or any listed attribute that
+  did not change, call `markChanged(object, ["email"])` before `save()`.
 
 Writes on an account are refused when another request made them obsolete:
 

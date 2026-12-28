@@ -43,7 +43,8 @@ import {
   useModel,
   User,
   Ident,
-  SimpleUser
+  SimpleUser,
+  registerRepository
 } from "@webda/core";
 import PostgresStore, { PostgresParameters } from "./postgresstore.service.js";
 import { PostgresDialect } from "./dialect.js";
@@ -195,6 +196,47 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
       (model, primaryKey) =>
         new PostgresRepository<any>(model, primaryKey, this.store!.getClient(), "smoke_idents") as any
     );
+  }
+
+  @test
+  async protectedAttributesOfTheForm() {
+    let viewer = false;
+    /** Its email comes from another attribute, and a viewer sees neither the email nor the password */
+    class Contact extends SimpleUser {
+      _mail?: string;
+      /** @returns the stored form */
+      toJSON(): any {
+        const { email, password, ...form } = { ...super.toJSON() } as any;
+        return viewer ? form : { ...form, password, email: this._mail ?? email };
+      }
+    }
+    (Contact as any).Metadata = { ...(SimpleUser as any).Metadata, Identifier: "Test/Contact", Subclasses: [] };
+    const repo = new EventRepository<any>(
+      Contact as any,
+      ["uuid"],
+      new PostgresRepository<any>(Contact as any, ["uuid"], this.store!.getClient(), "smoke_idents") as any
+    );
+    registerRepository(Contact as any, repo as any);
+    const record = async () =>
+      (await this.store!.getClient().query("SELECT data FROM smoke_idents WHERE uuid = 'contact'")).rows[0].data;
+    await repo.create(new Contact({ uuid: "contact", email: "a@webda.io" } as any));
+
+    const computed = await repo.get("contact");
+    computed._mail = "b@webda.io";
+    await computed.save();
+    assert.strictEqual((await record()).email, "b@webda.io");
+
+    await repo.patch("contact", { _mail: null, email: "a@webda.io" });
+    const hidden = await repo.get("contact");
+    viewer = true;
+    hidden.email = "c@webda.io";
+    await hidden.password.set("first-password");
+    await hidden.save();
+    viewer = false;
+    assert.strictEqual((await record()).email, "a@webda.io");
+    await hidden.save();
+    const { email, password } = await record();
+    assert.deepStrictEqual([email, password.__hash], ["c@webda.io", hidden.password.__hash]);
   }
 
   @test

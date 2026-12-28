@@ -212,6 +212,14 @@ export class PostgresStore<K extends PostgresParameters = PostgresParameters>
   }
 
   /**
+   * The connection is opened with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "postgresqlServer", "usePool"];
+  }
+
+  /**
    * @override
    */
   async init(): Promise<this> {

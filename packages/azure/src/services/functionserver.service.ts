@@ -120,12 +120,10 @@ export class AzureFunctionServer extends Service<AzureFunctionServerParameters> 
 
   /**
    * @override
-   * @returns this
    */
-  resolve(): this {
-    super.resolve();
+  computeParameters(): void {
+    super.computeParameters();
     this.isProxyTrusted = createSubnetChecker(this.parameters.trustedProxies);
-    return this;
   }
 
   /**

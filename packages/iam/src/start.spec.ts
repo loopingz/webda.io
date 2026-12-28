@@ -3,6 +3,7 @@ import { callOperation, Core, runWithInstanceStorage, Service, SimpleOperationCo
 import type { TestApplication } from "@webda/core/lib/test/objects.js";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import * as assert from "assert";
+import { vi } from "vitest";
 import { IAMTest } from "../test/fixture.js";
 import { IAMPolicy } from "./iampolicy.model.js";
 import { IAMPolicyAttachment } from "./iampolicyattachment.model.js";
@@ -333,5 +334,30 @@ class IAMStartTest extends IAMTest {
     } finally {
       Seeder.policies = [];
     }
+  }
+
+  @test
+  async aChangeOfTheConfiguredPoliciesApplies() {
+    const attachments = { "app:internal/orders": ["Policy"] };
+    const policies = (effect: string) => [{ name: "Policy", statements: statement(effect) }];
+    const { error } = await this.start({ policies: policies("allow"), attachments }, async service => {
+      assert.deepStrictEqual(service.getStartParameters(), ["reloadInterval", "versionInterval"]);
+      const engine = service.engine;
+      service.getParameters().load({ policies: policies("deny"), attachments });
+      service.computeParameters();
+      await vi.waitFor(() => assert.ok(service.engine !== engine), { timeout: 10000 });
+      assert.strictEqual(service.configRows[0][2], "deny");
+      const rows = service.configRows;
+      // What the start refuses, a change does not bring
+      for (const [refused, reason] of <[any, RegExp][]>[
+        [{ scope: ["not a pattern"] }, /Invalid scope pattern/],
+        [{ policies: policies("deny"), attachments: { "app:orders": ["Policy"] } }, /app:orders to Policy denies/]
+      ]) {
+        service.getParameters().load({ scope: ["*"], ...refused });
+        assert.throws(() => service.computeParameters(), reason);
+        assert.strictEqual(service.configRows, rows);
+      }
+    });
+    assert.strictEqual(error, undefined);
   }
 }

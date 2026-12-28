@@ -90,6 +90,12 @@ export default class SQSQueue<T = any, K extends SQSQueueParameters = SQSQueuePa
     return this;
   }
 
+  /** @override */
+  computeParameters(): void {
+    super.computeParameters();
+    if (this.sqs) this.sqs = new SQS(getAWSClientConfig(this.parameters));
+  }
+
   /**
    * @override
    * @returns approximate number of messages in the queue

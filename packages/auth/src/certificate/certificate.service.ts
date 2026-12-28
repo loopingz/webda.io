@@ -213,6 +213,16 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
   /** @override */
   resolve(): this {
     super.resolve();
+    registerCertificateResolver(this);
+    return this;
+  }
+
+  /**
+   * Compile `allowedSubjects`, and read the CAs again once they are known
+   * @override
+   */
+  computeParameters(): void {
+    super.computeParameters();
     this.parameters.allowedSubjects?.forEach(pattern => {
       this.subjectPattern(pattern);
       if (!SUBJECT_START.test(pattern)) {
@@ -222,8 +232,10 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
         );
       }
     });
-    registerCertificateResolver(this);
-    return this;
+    if (this.getState() === "running") {
+      this.loadAuthorities();
+      this.cache.clear();
+    }
   }
 
   /**

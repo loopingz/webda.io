@@ -72,6 +72,14 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
   }
 
   /**
+   * The connection is opened with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "url", "queue", "queueOptions"];
+  }
+
+  /**
    * @override
    * @returns this service
    */

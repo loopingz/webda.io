@@ -188,6 +188,14 @@ export default class PostgresQueueService<
   }
 
   /**
+   * The connection is opened with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "postgresqlServer", "usePool"];
+  }
+
+  /**
    * @override
    * @returns this service
    */

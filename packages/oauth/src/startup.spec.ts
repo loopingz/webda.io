@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { Core, runWithInstanceStorage, WebdaError } from "@webda/core";
+import { Core, runWithInstanceStorage, useService, WebdaError } from "@webda/core";
 import { OAuthTest } from "./test/oauthtest.js";
 
 /** What the configuration of the server may not contain */
@@ -82,5 +82,19 @@ class StartupTest extends OAuthTest {
     // What the server sets itself
     await refused({ id: "other" }, /id can only be "app"/);
     await refused({ registered: false }, /unknown attribute registered:/);
+  }
+
+  @test
+  async aChangeWithoutLoginUrlIsRefused() {
+    const server: any = useService("OAuthServer" as any);
+    const { loginUrl } = server.getParameters();
+    try {
+      server.getParameters().loginUrl = undefined;
+      assert.throws(() => server.computeParameters(), /requires the 'loginUrl' parameter/);
+    } finally {
+      server.getParameters().loginUrl = loginUrl;
+    }
+    server.computeParameters();
+    assert.deepStrictEqual(server.getStartParameters(), ["url", "clientMetadataMaxRequests"]);
   }
 }

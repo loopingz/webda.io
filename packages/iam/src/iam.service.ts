@@ -377,19 +377,39 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
   protected stopped = false;
 
   /**
-   * Validate and compile the configuration, register the authorizer
-   * @returns this
+   * Validate and compile the configuration, then build the engine again if it is loaded
+   * @override
    */
-  resolve(): this {
-    super.resolve();
+  computeParameters(): void {
+    super.computeParameters();
     const invalid = this.parameters.scope.find(
       pattern => typeof pattern !== "string" || !OPERATION_PATTERN.test(pattern)
     );
     if (invalid !== undefined) {
       throw new PolicyCompileError(`Invalid scope pattern ${JSON.stringify(invalid)}`);
     }
-    this.configRows = compilePolicies(this.parameters.policies);
+    const rows = compilePolicies(this.parameters.policies);
+    // At the start, the build checks it once the issuers are known
+    if (this.engine) this.checkConfiguredDenies(rows);
+    this.configRows = rows;
     this.configNames = new Set(this.parameters.policies.map(policy => policy.name));
+    if (this.engine) void this.reload();
+  }
+
+  /**
+   * The timers are set once
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "reloadInterval", "versionInterval"];
+  }
+
+  /**
+   * Register the authorizer
+   * @returns this
+   */
+  resolve(): this {
+    super.resolve();
     if (!this.authorizer) {
       this.authorizer = Object.assign(
         (

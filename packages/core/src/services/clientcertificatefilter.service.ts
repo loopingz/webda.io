@@ -47,10 +47,9 @@ export class ClientCertificateFilter<T extends ClientCertificateFilterParameters
   protected patterns?: RegExp[];
 
   /** @override */
-  resolve(): this {
-    super.resolve();
+  computeParameters(): void {
+    super.computeParameters();
     this.patterns = this.parameters.paths?.map(p => new RegExp(p));
-    return this;
   }
 
   /**

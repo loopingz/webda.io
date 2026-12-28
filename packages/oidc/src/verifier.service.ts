@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   type BearerTokenResolver,
   Context,
@@ -370,11 +371,26 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
   protected verifyCounter: Counter<string>;
 
   /**
-   * Validate the configuration and register as a Bearer resolver
+   * Register as a Bearer resolver
    * @returns this
    */
   resolve(): this {
     super.resolve();
+    this.verifyCounter = useMetric(Counter, {
+      name: "oidc_verify_total",
+      help: "OIDC token verifications",
+      labelNames: ["issuer", "result"]
+    });
+    registerBearerResolver(this);
+    return this;
+  }
+
+  /**
+   * Validate the configuration of the trusted issuers
+   * @override
+   */
+  computeParameters(): void {
+    super.computeParameters();
     const { audience, trustedIssuers, maxTokenAge } = this.parameters;
     const issuers = new Map<string, IssuerState>();
     const namespaces = new Set<string | undefined>();
@@ -460,18 +476,16 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
           `same subject is the same local user. Set the same userSpace on each if they share their users`
       );
     }
+    for (const [issuer, state] of issuers) {
+      const former = this.issuers.get(issuer);
+      // Its keys are already known
+      if (former && isDeepStrictEqual(former.config, state.config)) issuers.set(issuer, former);
+    }
     this.issuers = issuers;
     // Fail closed: the scope of a user token is enforced even without a TokenService
     if ([...issuers.values()].some(state => state.config.session === "user")) {
       registerOperationAuthorizer(scopeAuthorizer);
     }
-    this.verifyCounter = useMetric(Counter, {
-      name: "oidc_verify_total",
-      help: "OIDC token verifications",
-      labelNames: ["issuer", "result"]
-    });
-    registerBearerResolver(this);
-    return this;
   }
 
   /**

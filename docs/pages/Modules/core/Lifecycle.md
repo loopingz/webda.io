@@ -80,6 +80,47 @@ async init(): Promise<this> {
 
 The service is fully initialized. The application handles requests and the service processes them normally.
 
+#### Configuration changes
+
+When a configuration service (a file, a Kubernetes `ConfigMap`, a secrets manager) publishes new values, each service whose
+configuration changed gets its new parameters, then its `computeParameters()` is called again. Compute there, and not in
+`init()`, what derives from the parameters: a compiled pattern, a list of addresses, a key.
+
+```typescript
+export class GateService extends Service<GateParameters> {
+  private allowed: RegExp[] = [];
+  private keys?: KeySet;
+
+  computeParameters(): void {
+    super.computeParameters();
+    // Throws for an invalid pattern: at the start the application stops, later the former parameters are kept
+    this.allowed = this.parameters.allowed.map(pattern => new RegExp(pattern));
+  }
+
+  // Changing them needs a restart
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "address"];
+  }
+
+  async init(): Promise<this> {
+    await super.init();
+    this.keys = await loadKeys(this.parameters.keysUrl);
+    // What is asynchronous, or needs another service, is refreshed by the event
+    useCoreEvents("Webda.Configuration.Applied", async ({ delta }) => {
+      if (delta[this.getName()]) this.keys = await loadKeys(this.parameters.keysUrl);
+    });
+    return this;
+  }
+}
+```
+
+- `computeParameters()` runs during `resolve()` and after each change: it must be synchronous and repeatable.
+- When it throws after a change, the service keeps its former parameters, an `ERROR` names it, and the other services
+  still get theirs.
+- A parameter that is not in the configuration anymore has its default value again.
+- `getStartParameters()` lists the parameters that are only read at the start, such as the ones of a connection: a new
+  value is not applied, and a `WARN` says that it waits for the next start.
+
 ### 5. `stop(): Promise<void>`
 
 Called during graceful shutdown (SIGINT, `Core.stop()`). `Core.stop()` stops all services concurrently via `Promise.all(...)`. Inside a service, release its own resources before calling `await super.stop()`:

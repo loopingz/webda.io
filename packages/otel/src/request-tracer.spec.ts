@@ -927,4 +927,16 @@ class RequestTracerTest extends WebdaApplicationTest {
       client.close();
     }
   }
+
+  @test
+  async aChangeOfTheTrustedSourcesApplies() {
+    const service = this.createOtel({ trustedTraceSources: ["10.0.0.0/8"] });
+    const tracer: any = useRequestTracer();
+    assert.strictEqual(tracer.isTrustedSource("10.1.2.3"), true);
+    service.getParameters().trustedTraceSources = ["192.168.0.0/16"];
+    service.computeParameters();
+    assert.strictEqual(tracer.isTrustedSource("10.1.2.3"), false);
+    assert.strictEqual(tracer.isTrustedSource("192.168.1.1"), true);
+    assert.ok(service.getStartParameters().includes("traceExporter"));
+  }
 }

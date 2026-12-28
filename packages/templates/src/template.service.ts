@@ -128,6 +128,14 @@ export class TemplateService<T extends TemplateServiceParameters = TemplateServi
   }
 
   /**
+   * The renderer is created with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "folders", "engine", "engines", "cache"];
+  }
+
+  /**
    * Warn on missing folders and build the renderer
    * @override
    */

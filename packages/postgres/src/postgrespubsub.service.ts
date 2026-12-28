@@ -216,6 +216,14 @@ export default class PostgresPubSubService<
   }
 
   /**
+   * The connection is opened with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "postgresqlServer", "channel"];
+  }
+
+  /**
    * @override
    * @param event - the event to publish
    */

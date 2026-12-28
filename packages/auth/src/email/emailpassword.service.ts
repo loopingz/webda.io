@@ -323,6 +323,16 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   /** @override */
   resolve(): this {
     super.resolve();
+    registerPasswordThrottle(this.attemptThrottle());
+    return this;
+  }
+
+  /**
+   * Set the policy and the hashing of the passwords
+   * @override
+   */
+  computeParameters(): void {
+    super.computeParameters();
     const verifierName = this.parameters.password.verifier;
     const regexp = new RegExp(this.parameters.password.policy);
     registerPasswordPolicy(
@@ -331,8 +341,6 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
         : { validate: async p => regexp.test(p) }
     );
     registerPasswordHashing(this.parameters.hashing);
-    registerPasswordThrottle(this.attemptThrottle());
-    return this;
   }
 
   /** @override */

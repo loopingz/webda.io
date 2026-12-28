@@ -268,8 +268,21 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
     this.storage ??= new (this.parameters.banStorage === "store" ? StoreFail2BanStorage : CacheFail2BanStorage)(
       this.parameters.maxCacheEntries
     );
-    this.compilePatterns();
     return this;
+  }
+
+  /** @override */
+  computeParameters(): void {
+    super.computeParameters();
+    this.compilePatterns();
+  }
+
+  /**
+   * The bans are kept in one storage, and the events are listened to once
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "banStorage", "maxCacheEntries", "authenticationFailureEvents"];
   }
 
   /**

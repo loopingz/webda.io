@@ -127,6 +127,31 @@ export abstract class AbstractService<
   }
 
   /**
+   * Check the parameters, and compute the attributes that derive from them
+   *
+   * Called when the service is resolved, then each time the configuration service changes its parameters: it must give
+   * the same result when it is called again. When it throws, the application does not start; later, the service keeps
+   * its former parameters and the error is logged.
+   *
+   * What depends on another service, or cannot be computed synchronously, is refreshed on the
+   * `Webda.Configuration.Applied` core event.
+   */
+  computeParameters(): void {
+    // Can be overriden by subclasses if needed
+  }
+
+  /**
+   * Names of the parameters that are only read when the service starts, such as the ones of a connection
+   *
+   * The configuration service does not change them while the application runs: the service keeps the former values, and a
+   * warning says that they wait for the next start.
+   * @returns the names, none by default
+   */
+  getStartParameters(): string[] {
+    return [];
+  }
+
+  /**
    * All services should be able to resolve themselves
    */
   abstract resolve(): this;

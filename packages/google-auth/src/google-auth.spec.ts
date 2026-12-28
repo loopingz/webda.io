@@ -565,4 +565,22 @@ class GoogleAuthTest extends AuthTest {
     const url = await this.start(ctx);
     assert.strictEqual(await this.route(ctx, "callback", { code: "u12", state: url.searchParams.get("state") }), OK);
   }
+
+  @test
+  async aChangeOfTheClientApplies() {
+    const service: any = this.google;
+    const { client_id } = service.getParameters();
+    const verifier = service.verifier;
+    try {
+      service.getParameters().client_id = IOS;
+      service.computeParameters();
+      assert.notStrictEqual(service.verifier, verifier);
+      assert.strictEqual(service.verifier._clientId, IOS);
+      service.getParameters().client_id = "";
+      assert.throws(() => service.computeParameters(), /requires the 'client_id' parameter/);
+    } finally {
+      service.getParameters().client_id = client_id;
+      service.verifier = verifier;
+    }
+  }
 }

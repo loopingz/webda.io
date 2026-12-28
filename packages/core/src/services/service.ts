@@ -191,14 +191,6 @@ abstract class Service<
   }
 
   /**
-   * Used to compute or derivate input parameter to attribute
-   * @deprecated
-   */
-  computeParameters(): void {
-    // Can be overriden by subclasses if needed
-  }
-
-  /**
    * Get the service parameters
    * @returns the result
    */

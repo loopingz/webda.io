@@ -587,6 +587,14 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
   }
 
   /**
+   * The objects are read from the file once, and written with the key that opened it
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "persistence"];
+  }
+
+  /**
    * @override
    */
   async init(): Promise<this> {

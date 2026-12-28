@@ -133,10 +133,10 @@ export class OIDCIssuer<T extends OIDCIssuerParameters = OIDCIssuerParameters> e
 
   /**
    * Validate the configuration
-   * @returns this
+   * @override
    */
-  resolve(): this {
-    super.resolve();
+  computeParameters(): void {
+    super.computeParameters();
     const { issuer, algorithm, tokenTtl } = this.parameters;
     if (!issuer) {
       throw new OIDCConfigurationError(`${this.getName()}: issuer is required`);
@@ -157,7 +157,6 @@ export class OIDCIssuer<T extends OIDCIssuerParameters = OIDCIssuerParameters> e
     if (!this.parameters.name) {
       throw new OIDCConfigurationError(`${this.getName()}: name is required when the application has no package name`);
     }
-    return this;
   }
 
   /**

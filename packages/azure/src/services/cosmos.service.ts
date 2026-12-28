@@ -671,6 +671,24 @@ export class CosmosStore extends Store<CosmosStoreParameters> implements AzureCo
   protected client!: CosmosClient;
 
   /**
+   * The client is created with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [
+      ...super.getStartParameters(),
+      "endpoint",
+      "key",
+      "database",
+      "container",
+      "partitionKey",
+      "tenantId",
+      "clientId",
+      "clientSecret"
+    ];
+  }
+
+  /**
    * Perform init.
    * @override
    */

@@ -178,11 +178,18 @@ export class OtelRequestTracer implements RequestTracer {
   protected unsubscribe: () => void;
 
   /**
+   * Read `trustedTraceSources`
+   */
+  refreshTrustedSources(): void {
+    this.isTrustedSource = createSubnetChecker(this.service.getParameters().trustedTraceSources ?? []);
+  }
+
+  /**
    * Create a new OtelRequestTracer instance
    * @param service - the service holding the configuration and verifying the tokens
    */
   constructor(protected service: OtelService) {
-    this.isTrustedSource = createSubnetChecker(service.getParameters().trustedTraceSources ?? []);
+    this.refreshTrustedSources();
     const meter = metrics.getMeter("@webda/otel");
     this.httpDuration = meter.createHistogram("http.server.request.duration", {
       description: "Duration of HTTP server requests",

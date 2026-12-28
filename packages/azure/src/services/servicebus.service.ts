@@ -185,6 +185,23 @@ export class ServiceBusQueue<T = any> extends Queue<T, ServiceBusQueueParameters
   protected pending = new Map<string, ServiceBusReceivedMessage>();
 
   /**
+   * The client is created with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [
+      ...super.getStartParameters(),
+      "namespace",
+      "connectionString",
+      "endpoint",
+      "queue",
+      "tenantId",
+      "clientId",
+      "clientSecret"
+    ];
+  }
+
+  /**
    * Perform init.
    * @override
    */
@@ -351,6 +368,23 @@ export class ServiceBusPubSub<T = any>
    * Consumers
    */
   protected consumers = new Set<CancelablePromise>();
+
+  /**
+   * The client is created with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [
+      ...super.getStartParameters(),
+      "namespace",
+      "connectionString",
+      "endpoint",
+      "topic",
+      "tenantId",
+      "clientId",
+      "clientSecret"
+    ];
+  }
 
   /**
    * Perform init.

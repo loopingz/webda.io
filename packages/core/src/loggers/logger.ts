@@ -7,16 +7,24 @@ import { LoggerServiceParameters } from "./params.js";
  */
 export class LoggerService<T extends LoggerServiceParameters = LoggerServiceParameters> extends Service<T> {
   /**
-   * Ensure that if addLogProducerLine is set, we set it on the output, and apply the redaction options
-   * @returns the result
+   * Whether this service set the redaction of the outputs
    */
-  resolve() {
+  private redacting = false;
+
+  /**
+   * Ensure that if addLogProducerLine is set, we set it on the output, and apply the redaction options
+   * @override
+   */
+  computeParameters(): void {
+    super.computeParameters();
     if (this.parameters.addLogProducerLine) {
       useWorkerOutput().addLogProducerLine = true;
     }
-    if (this.parameters.redaction !== undefined) {
-      useRedactor(this.parameters.redaction);
+    const { redaction } = this.parameters;
+    if (redaction !== undefined || this.redacting) {
+      // Without the parameter anymore, the default redaction is back
+      useRedactor(redaction ?? {});
+      this.redacting = redaction !== undefined;
     }
-    return super.resolve();
   }
 }

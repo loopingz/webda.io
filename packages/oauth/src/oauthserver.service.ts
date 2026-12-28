@@ -374,12 +374,25 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
   registrationRequests: Map<string, number[]> = new Map();
 
   /** @override */
-  resolve(): this {
-    super.resolve();
+  computeParameters(): void {
+    super.computeParameters();
     if (!this.parameters.loginUrl) {
       throw new WebdaError.CodeError("OAUTH_LOGIN_URL", "OAuthServer requires the 'loginUrl' parameter");
     }
     this.checkRemoteResources();
+  }
+
+  /**
+   * The routes and the places of the running requests are created with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "url", "clientMetadataMaxRequests"];
+  }
+
+  /** @override */
+  resolve(): this {
+    super.resolve();
     this.clients = new ClientRegistry(this.parameters);
     const url = this.parameters.url;
     this.addRoute("/.well-known/oauth-authorization-server", ["GET"], this.metadata, { hidden: true });

@@ -148,6 +148,14 @@ export default class ElasticSearchService<
   protected indexes: { [key: string]: IndexInfo } = {};
 
   /**
+   * The client and the listeners of the indexes are created with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "client", "indexes"];
+  }
+
+  /**
    * Create the ElasticSearch client
    * @override
    * @returns this

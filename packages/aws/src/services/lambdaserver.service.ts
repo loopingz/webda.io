@@ -134,12 +134,10 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
 
   /**
    * @override
-   * @returns this
    */
-  resolve(): this {
-    super.resolve();
+  computeParameters(): void {
+    super.computeParameters();
     this.isProxyTrusted = createSubnetChecker(this.parameters.trustedProxies);
-    return this;
   }
 
   /**

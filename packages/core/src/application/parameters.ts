@@ -435,6 +435,31 @@ export class Parameters {
   }
 
   /**
+   * Remove values, so that the next {@link load} gives these parameters their default
+   * @param names - the parameters
+   */
+  unset(names: string[]): void {
+    for (const name of names) {
+      delete (this as any)[name];
+      delete this.__storage[name];
+    }
+  }
+
+  /**
+   * Remember the current values
+   * @returns a function that puts them back
+   */
+  snapshot(): () => void {
+    const values = { ...this };
+    const storage = { ...this.__storage };
+    return () => {
+      this.unset([...Object.keys(this), ...Object.keys(this.__storage)]);
+      Object.assign(this, values);
+      Object.assign(this.__storage, storage);
+    };
+  }
+
+  /**
    * Update parameters and call watchers if a parameter was changed
    * @param params - the service parameters
    * @param delta - the delta

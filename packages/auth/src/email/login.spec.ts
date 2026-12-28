@@ -551,4 +551,23 @@ class EmailLoginTest extends EmailTest {
       [{ name: "email", type: "password" }]
     );
   }
+
+  @test
+  async aChangeOfThePolicyApplies() {
+    const provider: any = this.email;
+    const { password } = provider.getParameters();
+    const register = (email: string) => this.op("Auth.Email.Register", { email, password: "longenough" });
+    try {
+      provider.getParameters().password = { ...password, policy: "^.{20,}$" };
+      provider.computeParameters();
+      await assert.rejects(() => register("policy1@x.com"));
+      provider.getParameters().password = { ...password, policy: "(" };
+      assert.throws(() => provider.computeParameters(), SyntaxError);
+      await assert.rejects(() => register("policy2@x.com"));
+    } finally {
+      provider.getParameters().password = password;
+      provider.computeParameters();
+    }
+    await register("policy3@x.com");
+  }
 }

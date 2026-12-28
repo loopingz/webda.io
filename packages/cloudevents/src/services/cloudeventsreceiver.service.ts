@@ -313,8 +313,8 @@ export class CloudEventsReceiver<
   /**
    * @override
    */
-  resolve(): this {
-    super.resolve();
+  computeParameters(): void {
+    super.computeParameters();
     const { bearerToken, requireAuthentication, allowedUsers, allowAnonymous } = this.parameters;
     if (!bearerToken && !requireAuthentication && !allowedUsers && !allowAnonymous) {
       throw new Error(
@@ -325,7 +325,6 @@ export class CloudEventsReceiver<
     this.filter = this.parameters.filters?.length
       ? FiltersHelper.get({ all: this.parameters.filters as Filter[] })
       : undefined;
-    return this;
   }
 
   /**

@@ -128,6 +128,23 @@ export class AzureBlobBinary extends CloudBinary<AzureBlobBinaryParameters> impl
   protected client!: BlobServiceClient;
 
   /**
+   * The client is created with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [
+      ...super.getStartParameters(),
+      "account",
+      "connectionString",
+      "endpoint",
+      "serviceVersion",
+      "tenantId",
+      "clientId",
+      "clientSecret"
+    ];
+  }
+
+  /**
    * Perform init.
    * @override
    */

@@ -999,6 +999,14 @@ export class MongoStore<K extends MongoParameters = MongoParameters> extends Sto
   }
 
   /**
+   * The connection is opened with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "mongoUrl", "options", "database", "databaseOptions", "collection"];
+  }
+
+  /**
    * @override
    */
   async init(): Promise<this> {

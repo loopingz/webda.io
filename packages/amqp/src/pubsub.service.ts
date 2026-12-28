@@ -119,6 +119,14 @@ export default class AMQPPubSubService<
   }
 
   /**
+   * The connection is opened with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "url", "channel", "exchange"];
+  }
+
+  /**
    * @override
    * @returns this service
    */

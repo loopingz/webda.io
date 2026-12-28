@@ -1372,6 +1372,14 @@ export class DynamoStore<K extends DynamoStoreParameters = DynamoStoreParameters
   _client: DynamoDBDocument;
 
   /**
+   * The repositories are created with the client
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "credentials", "region", "endpoint"];
+  }
+
+  /**
    * Create the AWS client
    * @returns this
    */

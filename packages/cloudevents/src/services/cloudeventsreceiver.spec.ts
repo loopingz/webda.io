@@ -589,4 +589,17 @@ class CloudEventsReceiverTest extends WebdaApplicationTest {
     await route({ authorization: "Bearer secret-token" });
     assert.strictEqual(orders.received.length, 1);
   }
+
+  @test
+  async aChangeOfTheTokenApplies() {
+    const receiver = await this.receiver({ allowAnonymous: false, bearerToken: "first" });
+    receiver
+      .getParameters()
+      .load({ allowAnonymous: false, bearerToken: "second", filters: [{ exact: { type: "a" } }] });
+    receiver.computeParameters();
+    assert.ok(receiver["filter"]);
+    receiver.getParameters().load({ allowAnonymous: false });
+    receiver.getParameters().bearerToken = undefined;
+    assert.throws(() => receiver.computeParameters());
+  }
 }

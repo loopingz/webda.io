@@ -19,6 +19,14 @@ export class FileLoggerService<
    */
   workoutLogger: FileLogger;
   /**
+   * The logger is created with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "logLevel", "file", "sizeLimit", "format"];
+  }
+
+  /**
    * Resolve operation
    * @returns the result
    */

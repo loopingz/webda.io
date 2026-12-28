@@ -90,6 +90,22 @@ export class AzureMonitorLogger extends Service<AzureMonitorLoggerParameters> {
   lastDeliveryFailed = false;
 
   /**
+   * The client is created with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [
+      ...super.getStartParameters(),
+      "endpoint",
+      "flushInterval",
+      "logLevel",
+      "tenantId",
+      "clientId",
+      "clientSecret"
+    ];
+  }
+
+  /**
    * Perform init.
    * @override
    */

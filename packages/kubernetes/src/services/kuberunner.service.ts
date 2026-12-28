@@ -200,14 +200,12 @@ export default class KubeRunner<T extends KubeRunnerParameters = KubeRunnerParam
   }
 
   /**
-   * Resolve operation
-   * @inheritdoc
-   * @returns this
+   * Create the client
+   * @override
    */
-  resolve(): this {
-    super.resolve();
+  computeParameters(): void {
+    super.computeParameters();
     this.client = <k8s.KubernetesObjectApi>getKubernetesApiClient(this.parameters);
-    return this;
   }
 }
 

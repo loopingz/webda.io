@@ -738,6 +738,24 @@ class CertificateProviderTest extends AuthTest {
     assert.strictEqual(useCertificateResolver(), this.provider);
   }
 
+  @test
+  aChangeOfTheAuthoritiesApplies() {
+    const provider: any = this.provider;
+    const params = provider.getParameters();
+    const { authorities } = params;
+    provider.cache.set("known", { value: { userId: "u" } });
+    try {
+      params.authorities = { ours: this.pki.files.ours };
+      provider.computeParameters();
+      assert.strictEqual(provider.cache.get("known"), undefined);
+      params.authorities = { ours: "/does/not/exist.pem" };
+      assert.throws(() => provider.computeParameters(), /cannot read the CA/);
+    } finally {
+      params.authorities = authorities;
+      provider.computeParameters();
+    }
+  }
+
   // The last one: the application it starts takes the models of the suite with its own stores
   @test
   async aNameOfSeveralAuthoritiesStopsTheApplication() {

@@ -18,6 +18,14 @@ export class MemoryLoggerService<
   workoutLogger: MemoryLogger;
 
   /**
+   * The logger is created with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "logLevel", "limit"];
+  }
+
+  /**
    * Resolve dependencies and create the underlying MemoryLogger
    * @returns the result
    */

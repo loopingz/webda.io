@@ -119,6 +119,14 @@ export class CloudWatchLogger<T extends CloudWatchLoggerParameters = CloudWatchL
   protected resultListenerOff: () => void;
 
   /**
+   * The log stream is opened with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "credentials", "region", "endpoint", "logGroupName", "logStreamNamePrefix"];
+  }
+
+  /**
    * Create the log group and stream, then forward the logs
    * @returns this
    */

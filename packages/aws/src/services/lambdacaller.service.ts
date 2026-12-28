@@ -129,12 +129,11 @@ export class LambdaCaller<T extends LambdaCallerParameters = LambdaCallerParamet
 
   /**
    * Create the Lambda client
-   * @returns this
+   * @override
    */
-  resolve(): this {
-    super.resolve();
+  computeParameters(): void {
+    super.computeParameters();
     this.client = new Lambda(getAWSClientConfig(this.parameters));
-    return this;
   }
 
   /**

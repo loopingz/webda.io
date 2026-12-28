@@ -141,6 +141,14 @@ export class SQLiteStore<K extends SQLiteStoreParameters = SQLiteStoreParameters
   }
 
   /**
+   * The database is opened with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "database", "persistence", "busyTimeout", "pragmas"];
+  }
+
+  /**
    * @override
    */
   async init(): Promise<this> {

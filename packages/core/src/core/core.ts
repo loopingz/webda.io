@@ -58,6 +58,15 @@ function fingerprintSecrets(value: any): any {
 }
 
 /**
+ * Whether a service computed its parameters
+ * @param service - the service
+ * @returns false for a service that is only created
+ */
+function isResolved(service: AbstractService): boolean {
+  return service.getState() !== "initial";
+}
+
+/**
  * Core states type definition
  */
 export type CoreStates =
@@ -170,6 +179,10 @@ export class Core implements ICore {
    * Application parameters with the latest dynamic updates (see updateConfiguration)
    */
   protected applicationParameters?: Configuration["parameters"];
+  /**
+   * Values that wait for the next start, by service name, see {@link keepStartParameters}
+   */
+  protected waitingParameters: Record<string, string> = {};
   /**
    * Last error of the services that could not be created, by service name
    */
@@ -534,6 +547,12 @@ export class Core implements ICore {
     checkModelRestrictions(models);
     warnUnbuiltReplacements(models);
     warnFormerModelHooks(models);
+    warnFormerSettings(
+      this.applicationConfiguration,
+      (name, key) =>
+        (this.moddas[name] as any)?.prototype instanceof Store &&
+        !this.application.getSchema(this.configuration[name].type)?.properties?.[key]
+    );
     // Decrypt the configuration secrets before any service reads them
     await this.decryptConfiguration();
     this.refuseMaskedSecrets();
@@ -547,12 +566,6 @@ export class Core implements ICore {
     if (this.configurationService && options.configurationSources !== false) {
       const service = this.createService(this.configurationService) as ConfigurationService;
       if (!service) {
-    warnFormerSettings(
-      this.applicationConfiguration,
-      (name, key) =>
-        (this.moddas[name] as any)?.prototype instanceof Store &&
-        !this.application.getSchema(this.configuration[name].type)?.properties?.[key]
-    );
         const cause = this.serviceErrors[this.configurationService];
         throw new Error(
           `Cannot create configuration service ${this.configurationService}${cause ? `: ${cause.message || cause}` : ""}`,
@@ -869,6 +882,11 @@ export class Core implements ICore {
         this.log("WARN", `Cannot update configuration for unknown service ${key}`);
         continue;
       }
+      if (updates.services[key] === null || typeof updates.services[key] !== "object") {
+        this.log("ERROR", `The new configuration of ${key} is ${updates.services[key]} and not an object: ignored`);
+        delete updates.services[key];
+        continue;
+      }
       if (updates.services[key].type && updates.services[key].type !== this.configuration[key].type) {
         delete updates.services[key];
         this.log("WARN", `Cannot update type for service ${key}`);
@@ -889,7 +907,7 @@ export class Core implements ICore {
       );
       newConfiguration[key].type = this.configuration[key].type;
     }
-    Object.freeze(newConfiguration);
+    this.keepStartParameters(newConfiguration);
     // Kept even when no service changes: an application without services still reads them
     this.applicationParameters = mergeConfigurations(configuration.parameters || {}, updates.parameters);
     // Secrets are compared through a fingerprint: their value is not enumerable
@@ -902,9 +920,13 @@ export class Core implements ICore {
     for (const service in this.services) {
       if (delta[service]) {
         this.log("DEBUG", `Updating ${service} due to configuration change`);
-        this.services[service]?.parameters.load(newConfiguration[service]);
+        if (!this.applyParameters(service, newConfiguration[service])) {
+          newConfiguration[service] = this.configuration[service];
+          delete delta[service];
+        }
       }
     }
+    Object.freeze(newConfiguration);
     // Update the configuration
     this.configuration = newConfiguration;
     emitCoreEvent("Webda.Configuration.Applied", { configuration: newConfiguration, delta });
@@ -943,12 +965,83 @@ export class Core implements ICore {
   }
 
   /**
+   * Keep the former value of the parameters that the services only read when they start
+   * @param newConfiguration - the new configuration of the services, updated
+   */
+  protected keepStartParameters(newConfiguration: Record<string, any>): void {
+    for (const [name, service] of Object.entries(this.services)) {
+      const former = this.configuration[name];
+      if (!former || !service || !isResolved(service)) continue;
+      const kept = service.getStartParameters().filter(parameter => {
+        const [before, after] = [former, newConfiguration[name]].map(values => fingerprintSecrets(values[parameter]));
+        return jsondiffpatch.diff(before, after) !== undefined;
+      });
+      const waiting = JSON.stringify(fingerprintSecrets(kept.map(key => [key, newConfiguration[name][key]])));
+      // Said once for a value, not at each change of the configuration
+      if (kept.length > 0 && this.waitingParameters[name] !== waiting) {
+        this.log("WARN", `The new value of ${kept.join(", ")} of ${name} is only used once the application restarts`);
+      }
+      this.waitingParameters[name] = waiting;
+      for (const parameter of kept) {
+        if (former[parameter] === undefined) {
+          delete newConfiguration[name][parameter];
+        } else {
+          newConfiguration[name][parameter] = former[parameter];
+        }
+      }
+    }
+  }
+
+  /**
+   * Give a service its new parameters, and have it compute what derives from them
+   * @param name - the service name
+   * @param values - its new configuration
+   * @returns false when the service refuses them: it keeps the former ones
+   */
+  protected applyParameters(name: string, values: Record<string, any>): boolean {
+    const service = this.services[name];
+    if (!service) return true;
+    const parameters = service.parameters;
+    // A class of parameters that does not extend Parameters only has load()
+    const restore = parameters.snapshot?.() ?? (() => parameters.load(this.configuration[name]));
+    const compute = () => {
+      if (isResolved(service)) service.computeParameters();
+    };
+    try {
+      parameters.unset?.(Object.keys(this.configuration[name]).filter(key => !(key in values)));
+      parameters.load(values);
+      compute();
+      return true;
+    } catch (err) {
+      this.log("ERROR", `${name} refuses its new parameters and keeps the former ones: ${err.message}`);
+      restore();
+      try {
+        // What was computed before the refusal derives from the new ones
+        compute();
+      } catch (restoreError) {
+        this.log("ERROR", `${name} cannot use its former parameters`, restoreError);
+      }
+      return false;
+    }
+  }
+
+  /**
    * Declare application beans as services if not already configured.
    * The services themselves are created along with the configured ones.
+   * The ones of `ignoreBeans` are not declared: `true` for all of them, or a list of names, with their namespace or not.
    * Tests can disable by overriding registerBeans().
    */
   registerBeans() {
     const appBeans = (this.application as any).beans || {};
+    const { parameters, application } = this.applicationConfiguration;
+    const ignoreBeans = parameters?.ignoreBeans ?? application?.ignoreBeans;
+    const names: string[] = Array.isArray(ignoreBeans) ? ignoreBeans : [];
+    const isNamed = (name: string, bean: string) => name === bean || name === bean.split("/").pop();
+    const unknown = names.filter(name => !Object.keys(appBeans).some(bean => isNamed(name, bean)));
+    if (unknown.length) {
+      this.log("WARN", `ignoreBeans names no bean of the application: ${unknown.join(", ")}`);
+    }
+    const ignored: string[] = [];
     for (const beanName in appBeans) {
       const beanClass = appBeans[beanName];
       if (!beanClass) continue;
@@ -956,6 +1049,10 @@ export class Core implements ICore {
       if (Object.values(this.moddas).includes(beanClass)) continue;
       const serviceName = beanName.split("/").pop();
       if (this.configuration[serviceName]) continue;
+      if (ignoreBeans === true || names.some(name => isNamed(name, beanName))) {
+        ignored.push(beanName);
+        continue;
+      }
       this.moddas[serviceName] = beanClass;
       const filtered = (beanClass.filterParameters || (p => p))({
         ...this.applicationConfiguration.parameters
@@ -963,6 +1060,9 @@ export class Core implements ICore {
       filtered.type = beanName;
       // Configuration can be frozen once updated by the configuration service
       this.configuration = { ...this.configuration, [serviceName]: Object.freeze(filtered) };
+    }
+    if (ignored.length) {
+      this.log("INFO", `Beans not started because of ignoreBeans: ${ignored.join(", ")}`);
     }
   }
 
@@ -1035,20 +1135,10 @@ export class Core implements ICore {
     return {
       configuration: this.configuration,
       application: this.application
-   * The ones of `ignoreBeans` are not declared: `true` for all of them, or a list of names, with their namespace or not.
     };
   }
 
   /* v8 ignore start */
-    const { parameters, application } = this.applicationConfiguration;
-    const ignoreBeans = parameters?.ignoreBeans ?? application?.ignoreBeans;
-    const names: string[] = Array.isArray(ignoreBeans) ? ignoreBeans : [];
-    const isNamed = (name: string, bean: string) => name === bean || name === bean.split("/").pop();
-    const unknown = names.filter(name => !Object.keys(appBeans).some(bean => isNamed(name, bean)));
-    if (unknown.length) {
-      this.log("WARN", `ignoreBeans names no bean of the application: ${unknown.join(", ")}`);
-    }
-    const ignored: string[] = [];
   /**
    * Deserialize a Core instance from a plain JSON object
    * @param json - the JSON data
@@ -1056,10 +1146,6 @@ export class Core implements ICore {
    */
   static deserialize(json: any): Core {
     const core = new Core();
-      if (ignoreBeans === true || names.some(name => isNamed(name, beanName))) {
-        ignored.push(beanName);
-        continue;
-      }
     if (json.configuration) {
       core.configuration = json.configuration;
     }
@@ -1067,6 +1153,3 @@ export class Core implements ICore {
   }
   /* v8 ignore stop */
 }
-    if (ignored.length) {
-      this.log("INFO", `Beans not started because of ignoreBeans: ${ignored.join(", ")}`);
-    }

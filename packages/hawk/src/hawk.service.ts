@@ -263,6 +263,21 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
   }
 
   /**
+   * The nonces already seen are kept: a new cache would accept them again
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [
+      ...super.getStartParameters(),
+      "timestampSkewSec",
+      "nonceCacheSize",
+      "nonceModel",
+      "keyModel",
+      "redirectUrl"
+    ];
+  }
+
+  /**
    * Add the Request listeners
    * @returns this
    */

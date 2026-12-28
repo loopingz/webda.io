@@ -185,6 +185,14 @@ export default class SQLitePubSubService<
   }
 
   /**
+   * The database is opened with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "database", "persistence", "busyTimeout", "pragmas"];
+  }
+
+  /**
    * @override
    * @returns this service
    */

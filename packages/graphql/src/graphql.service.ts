@@ -2375,6 +2375,21 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     return checked;
   }
 
+  /** @override */
+  computeParameters(): void {
+    super.computeParameters();
+    // Read by the server at each upgrade
+    if (this.wss) this.wss.options.maxPayload = this.parameters.limits.messageSize;
+  }
+
+  /**
+   * The schema and its handlers are created with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "url", "introspection", "exposeGraphiQL"];
+  }
+
   /**
    * @override
    */

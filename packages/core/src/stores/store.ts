@@ -648,6 +648,14 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
   }
 
   /**
+   * The repositories are given to the models once: another store would not have the objects already written
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "models", "strict"];
+  }
+
+  /**
    * Query monitor options applied to the repositories of this store
    * @returns the options for repository query monitoring
    */

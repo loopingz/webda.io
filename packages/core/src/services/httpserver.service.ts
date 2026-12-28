@@ -835,6 +835,57 @@ export class HttpServer<
   }
 
   /**
+   * Give the limits of the parameters to the Node.js server
+   * @param server - the server
+   * @param params - the server parameters
+   */
+  private applyLimits(server: Server, params: HttpServerParameters): void {
+    // Node.js has its own limit for HTTP/1 requests, 5 minutes: it must not be shorter than the configured one
+    const bodyTimeout = getBodyTimeout(params.requestTimeout);
+    if (bodyTimeout === 0 || bodyTimeout > server.requestTimeout) {
+      server.requestTimeout = bodyTimeout;
+    }
+    for (const limit of SERVER_LIMITS) {
+      if (params[limit] !== undefined) {
+        server[limit] = params[limit];
+      }
+    }
+    // Node.js applies it to the HTTP/1 connections and to the HTTP/2 sessions
+    server.timeout = params.connectionTimeout;
+  }
+
+  /**
+   * Read the trusted proxies, and the limits when the server listens already
+   * @override
+   */
+  computeParameters(): void {
+    super.computeParameters();
+    this.subnetChecker = createSubnetChecker(this.parameters.trustedProxies);
+    if (this.server) this.applyLimits(this.server as Server, this.parameters);
+  }
+
+  /**
+   * The server listens with them, the files of `clientCrl` are read again when they change
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [
+      ...super.getStartParameters(),
+      "port",
+      "key",
+      "cert",
+      "autoTls",
+      "http2",
+      "h2c",
+      "maxConcurrentStreams",
+      "clientCa",
+      "clientCrl",
+      "clientAuth",
+      "onUnhandledRejection"
+    ];
+  }
+
+  /**
    * Start the HTTP server
    * @param bind - the bind address
    * @param port - the port number
@@ -930,19 +981,7 @@ export class HttpServer<
         this.server = createServer({ shouldUpgradeCallback }, (req, res) => this.onRequest(req, res));
       }
 
-      // Node.js has its own limit for HTTP/1 requests, 5 minutes: it must not be shorter than the configured one
-      const bodyTimeout = getBodyTimeout(params.requestTimeout);
-      const http1 = this.server as Server;
-      if (bodyTimeout === 0 || bodyTimeout > http1.requestTimeout) {
-        http1.requestTimeout = bodyTimeout;
-      }
-      for (const limit of SERVER_LIMITS) {
-        if (params[limit] !== undefined) {
-          http1[limit] = params[limit];
-        }
-      }
-      // Node.js applies it to the HTTP/1 connections and to the HTTP/2 sessions
-      http1.timeout = params.connectionTimeout;
+      this.applyLimits(this.server as Server, params);
 
       if (this.isHttp2) {
         this.trackSessions(this.server as Http2Server);
@@ -962,10 +1001,7 @@ export class HttpServer<
       emitCoreEvent("Webda.Init.Http" as any, this.server as any);
     });
 
-    // Set up trusted proxy checker
-    this.parameters.with(params => {
-      this.subnetChecker = createSubnetChecker(params.trustedProxies);
-    });
+    this.subnetChecker = createSubnetChecker(this.parameters.trustedProxies);
 
     const server = this.server;
     if (!server.listening) {

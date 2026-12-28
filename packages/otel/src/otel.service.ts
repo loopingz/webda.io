@@ -288,6 +288,20 @@ export class OtelService<T extends OtelServiceParameters = OtelServiceParameters
     return diagLevel;
   }
 
+  /** @override */
+  computeParameters(): void {
+    super.computeParameters();
+    this.requestTracer?.refreshTrustedSources();
+  }
+
+  /**
+   * The SDK starts with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "name", "diagnostic", "traceExporter", "metricExporter", "loggerExporter"];
+  }
+
   /**
    * Start the SDK as early as possible so instrumentations are in place
    * @returns this

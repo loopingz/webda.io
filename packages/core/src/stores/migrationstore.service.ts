@@ -639,7 +639,15 @@ export class MigrationStore<
 
     this.sourceStore._migratedBy = this;
     this.targetStore._migratedBy = this;
-    this.cachedStatus = this.createInitialStatus();
+    // Kept when the parameters change: it tells which store is read
+    this.cachedStatus ??= this.createInitialStatus();
+  }
+
+  /**
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "source", "target"];
   }
 
   /**

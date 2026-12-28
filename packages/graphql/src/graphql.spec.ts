@@ -1652,6 +1652,13 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     assert.strictEqual((await this.gql(`{ __typename }`)).data.__typename, "Query");
     // A WebSocket message is limited like a request body
     assert.strictEqual(this.service.wss.options.maxPayload, 1024 * 1024);
+    const { limits } = this.service.getParameters();
+    this.service.getParameters().limits = { ...limits, messageSize: 2048 };
+    this.service.computeParameters();
+    assert.strictEqual(this.service.wss.options.maxPayload, 2048);
+    this.service.getParameters().limits = limits;
+    this.service.computeParameters();
+    assert.deepStrictEqual(this.service.getStartParameters(), ["url", "introspection", "exposeGraphiQL"]);
     assert.strictEqual(GraphQLService.createConfiguration({ limits: { depth: 5 } }).limits.depth, 5);
     assert.strictEqual(GraphQLService.createConfiguration({}).limits.fields, 1000);
   }

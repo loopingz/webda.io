@@ -299,6 +299,14 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
   }
 
   /**
+   * The route, the authenticator and the sessions are created with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "url", "authenticator", "resources", "sessionTimeout", "abandonDelay"];
+  }
+
+  /**
    * Build registries, mount the HTTP route and start session eviction
    * @returns this
    */
@@ -317,11 +325,31 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
       : undefined;
     await this.sessions?.closeAll();
     this.sessions = new McpSessionManager(this.parameters.sessionTimeout * 1000);
+    const { parameters } = this;
     this.calls = new RunningCalls(
       {
-        session: this.parameters.maxSessionCalls,
-        caller: this.parameters.maxCallerCalls,
-        anonymous: this.parameters.maxAnonymousCalls
+        // Read at each call: they follow the configuration
+        /**
+         * Limit of a session
+         * @returns the number of calls
+         */
+        get session() {
+          return parameters.maxSessionCalls;
+        },
+        /**
+         * Limit of a user, or of an address
+         * @returns the number of calls
+         */
+        get caller() {
+          return parameters.maxCallerCalls;
+        },
+        /**
+         * Limit of all the calls without user
+         * @returns the number of calls
+         */
+        get anonymous() {
+          return parameters.maxAnonymousCalls;
+        }
       },
       this.parameters.abandonDelay * 1000
     );

@@ -1,6 +1,14 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { HttpContext, registerOperation, useApplication, useCoreEvents, useService, WebContext } from "@webda/core";
+import {
+  HttpContext,
+  registerOperation,
+  useApplication,
+  useCoreEvents,
+  useService,
+  WebContext,
+  WebdaError
+} from "@webda/core";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -14,7 +22,7 @@ import {
   McpFixtureTest,
   registerFixture
 } from "../test/fixture.js";
-import { McpService } from "./mcpservice.service.js";
+import { McpService, McpServiceParameters } from "./mcpservice.service.js";
 import { toRequest, writeResponse } from "./bridge.js";
 import { EventEmitter, once } from "node:events";
 import { request } from "node:http";
@@ -881,5 +889,25 @@ class McpHttpTest extends McpFixtureTest {
     } finally {
       delete auth.bindResource;
     }
+  }
+
+  @test
+  aChangeOfTheLimitsApplies() {
+    const service: any = new McpService("Limits", new McpServiceParameters().load({ url: false, maxCallerCalls: 1 }));
+    const start = (caller: any) => service.calls.start({}, caller, "Test.Run", new AbortController().signal);
+    return service
+      .resolve()
+      .init()
+      .then(() => {
+        start({ userId: "alice" });
+        assert.throws(() => start({ userId: "alice" }), WebdaError.TooManyRequests);
+        service.getParameters().load({ url: false, maxSessionCalls: 5, maxCallerCalls: 2, maxAnonymousCalls: 1 });
+        start({ userId: "alice" });
+        assert.throws(() => start({ userId: "alice" }), WebdaError.TooManyRequests);
+        start({ address: "10.0.0.1" });
+        assert.throws(() => start({ address: "10.0.0.2" }), WebdaError.TooManyRequests);
+        assert.ok(service.getStartParameters().includes("authenticator"));
+      })
+      .finally(() => service.stop());
   }
 }

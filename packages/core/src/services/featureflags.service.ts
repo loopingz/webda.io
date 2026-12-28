@@ -10,7 +10,6 @@ import {
 } from "./featureflags.js";
 import { QueryValidator } from "@webda/ql";
 import { createHash } from "node:crypto";
-import { useCoreEvents } from "../events/events.js";
 
 /**
  * Detailed feature flag definition
@@ -76,10 +75,6 @@ export class FeatureFlagsService extends Service<FeatureFlagsServiceParameters> 
    * Registered mappings
    */
   protected registeredMappings: { pattern: string; flag: string }[] = [];
-  /**
-   * Off config applied
-   */
-  protected offConfigApplied?: () => void;
 
   /**
    * Compile conditions and register operation pattern mappings from current parameters
@@ -109,12 +104,17 @@ export class FeatureFlagsService extends Service<FeatureFlagsServiceParameters> 
    */
   resolve(): this {
     super.resolve();
-    this.recompile();
     registerFeatureFlagProvider(this, 0);
-    this.offConfigApplied = useCoreEvents("Webda.Configuration.Applied", () => {
-      this.recompile();
-    });
     return this;
+  }
+
+  /**
+   * Compile the flags again when they change: a condition that does not compile keeps the former flags
+   * @override
+   */
+  computeParameters(): void {
+    super.computeParameters();
+    this.recompile();
   }
 
   /**
@@ -127,7 +127,6 @@ export class FeatureFlagsService extends Service<FeatureFlagsServiceParameters> 
       unregisterOperationFeatureFlag(mapping.pattern, mapping.flag);
     }
     this.registeredMappings = [];
-    this.offConfigApplied?.();
     return super.stop();
   }
 

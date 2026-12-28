@@ -295,6 +295,10 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
    */
   protected csrfOrigins: CorsOriginFilter = new CorsOriginFilter([]);
   /**
+   * Filter of the `website` parameter, without it when it is not set
+   */
+  private _websiteFilter?: CorsOriginFilter;
+  /**
    * Request headers a browser is allowed to send cross-origin (`Access-Control-Allow-Headers`)
    */
   private _corsAllowedHeaders: string[] = ["Content-Type", "Authorization", "X-Requested-With"];
@@ -328,10 +332,6 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
         this.aliases[key] = val as RouteAliasDefinition;
       }
     }
-    if (this.parameters.website?.length) {
-      this.registerCORSFilter(new CorsOriginFilter([].concat(this.parameters.website)));
-    }
-    this.csrfOrigins = new CorsOriginFilter(this.parameters.csrfOrigins ?? []);
     // Discover routes + filters once every service is resolved and initialized
     useCoreEvents("Webda.Init.Services", services => {
       const list = Object.values(services) as unknown as Service[];
@@ -343,6 +343,27 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
       this.remapRoutes();
     });
     return super.resolve();
+  }
+
+  /**
+   * Read the origins of `website` and `csrfOrigins`
+   * @override
+   */
+  computeParameters(): void {
+    super.computeParameters();
+    const { website, csrfOrigins } = this.parameters;
+    this.csrfOrigins = new CorsOriginFilter(csrfOrigins ?? []);
+    this._requestCORSFilters = this._requestCORSFilters.filter(filter => filter !== this._websiteFilter);
+    this._websiteFilter = website?.length ? new CorsOriginFilter(website) : undefined;
+    if (this._websiteFilter) this.registerCORSFilter(this._websiteFilter);
+  }
+
+  /**
+   * The routes are mapped with their aliases once
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "aliases"];
   }
 
   /**

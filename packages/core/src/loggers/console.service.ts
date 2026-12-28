@@ -19,6 +19,14 @@ export class ConsoleLoggerService<
    */
   workoutLogger: ConsoleLogger;
   /**
+   * The logger is created with them
+   * @override
+   */
+  getStartParameters(): string[] {
+    return [...super.getStartParameters(), "logLevel", "format"];
+  }
+
+  /**
    * Resolve dependencies and create the underlying ConsoleLogger
    * @returns the result
    */

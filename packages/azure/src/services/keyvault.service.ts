@@ -179,6 +179,12 @@ export class AzureKeyVault extends Service<AzureKeyVaultParameters> implements C
     return this;
   }
 
+  /** @override */
+  computeParameters(): void {
+    super.computeParameters();
+    if (this.client) this.client = new SecretClient(this.parameters.vaultUrl, getAzureCredential(this.parameters));
+  }
+
   /**
    * Key Vault has no push-based configuration subscription; ConfigurationService polls.
    * @param _id - Configuration source identifier

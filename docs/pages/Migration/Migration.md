@@ -1337,6 +1337,16 @@ await runAsSystem(async () => {
   its owner exists the next time it is used: delete the keys of the users deleted before.
 - `RefreshToken` and `ApiKey` have a new optional attribute `hadUser`; a SQL table that stores the objects as JSON needs no change.
 
+## Configuration changed while the application runs
+
+`reinit()` does not exist anymore. After a change, a service gets its new parameters and its `computeParameters()` is called
+again: move there what your `reinit()` computed, see
+[Configuration changes](../Modules/core/Lifecycle.md#configuration-changes). The services of Webda follow the change of a
+secret, of a limit and of a list of trusted addresses. The parameters of a connection (address and credentials of a database
+or of a message broker), of a listening server (port, certificates) and the models of a store need a restart: a warning says it.
+
+A configuration that a service refuses does not replace its former parameters, and an error is logged.
+
 ## Session cookies expire and can be ended
 
 The session cookie used to be valid for ever: the 7 days of `cookie.maxAge` were not applied, and a logout only

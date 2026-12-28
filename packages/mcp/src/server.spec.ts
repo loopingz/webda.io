@@ -6,6 +6,7 @@ import {
   registerOperation,
   registerOperationAuthorizer,
   Session,
+  MarkdownTimeout,
   unregisterFeatureFlagProvider,
   unregisterOperationAuthorizer,
   useApplication,
@@ -399,19 +400,26 @@ class McpServerTest extends McpFixtureTest {
       context: { model: BrokenModel }
     });
     const client = await this.connect();
-    let cursor: string | undefined;
-    let error: Error | undefined;
-    try {
-      do {
-        const page = await client.listResources(cursor ? { cursor } : {});
-        cursor = page.nextCursor;
-      } while (cursor);
-    } catch (err) {
-      error = err as Error;
-    }
-    assert.ok(error);
-    assert.match(error.message, /Internal error/);
-    assert.ok(!/db password/.test(error.message));
+    const failure = async () => {
+      let cursor: string | undefined;
+      try {
+        do {
+          const page = await client.listResources(cursor ? { cursor } : {});
+          cursor = page.nextCursor;
+        } while (cursor);
+      } catch (err) {
+        return (err as Error).message;
+      }
+      return "";
+    };
+    const message = await failure();
+    assert.match(message, /Internal error/);
+    assert.ok(!/db password/.test(message));
+    // A server too busy says so: the client can try again
+    (useService("Fixture" as any) as any).brokenQuery = () => {
+      throw new MarkdownTimeout("too slow");
+    };
+    assert.match(await failure(), /too slow/);
   }
 
   @test

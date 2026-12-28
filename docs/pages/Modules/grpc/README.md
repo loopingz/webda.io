@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/grpc"
 ---
+
 # grpc
 
 <!-- webda-video:webda-grpc -->
+
 [![Webda gRPC](https://i.ytimg.com/vi/7U8lNqhHHcY/hqdefault.jpg)](https://www.youtube.com/watch?v=7U8lNqhHHcY)
 <!-- /webda-video -->
 
@@ -132,7 +134,8 @@ a model is sent as its `toDTO()`, without its `@serverOnly` attributes. A compre
 4 MiB (`GRPC_MAX_MESSAGE_SIZE`) with `RESOURCE_EXHAUSTED`, one that cannot be decoded with `INVALID_ARGUMENT`, and a request that ends in the middle of a message with
 `INTERNAL`: an incomplete message is never handed to the operation. When
 the client cancels, the generator's `return()` is called so its `finally` runs; an operation that throws
-`OperationCancelledError` while the client is still connected ends with `CANCELLED`.
+`OperationCancelledError` while the client is still connected ends with `CANCELLED`. A server that had no time to parse a
+Markdown text answers `UNAVAILABLE`: the message is valid, send it again later.
 
 ## Deadlines and limits
 

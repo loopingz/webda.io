@@ -1,6 +1,7 @@
 import {
   canCallOperation,
   formatScope,
+  MarkdownTimeout,
   probeOperation,
   Session,
   SimpleOperationContext,
@@ -186,7 +187,7 @@ export interface McpServerOptions {
  *
  * With a `uri` (resources/read) a NotFound becomes RESOURCE_NOT_FOUND; without
  * one (resources/list) a NotFound is treated like any other client error.
- * Other 4xx messages are forwarded, anything else is logged and masked.
+ * Other 4xx messages, and the one of a server too busy, are forwarded, anything else is logged and masked.
  * @param err - thrown error
  * @param uri - requested resource uri, when reading one resource
  * @returns the error to throw
@@ -200,7 +201,7 @@ function toResourceError(err: unknown, uri?: string): McpError {
   }
   if (err instanceof WebdaError.CodeError) {
     const code = err.getResponseCode();
-    if (code >= 400 && code < 500) {
+    if ((code >= 400 && code < 500) || err instanceof MarkdownTimeout) {
       return new McpError(ErrorCode.InternalError, err.message);
     }
   }

@@ -133,7 +133,8 @@ Without option, it lists the rules to correct. `--policy` prints the change of a
   covered with the operation the report asks for: for a `deny` on `Post.*` that no longer covers the list, use
   `--from 'Post.*' --to 'Post.*,Posts.Query'`. An `allow` on `Post.*` in the same policy is not changed.
 - An `allow` is only moved to the new id of the same operation. It is kept as it is when `--to` has anything else.
-- `--remove` only accepts an id that names no operation; a statement left without operation is removed.
+- `--remove` only accepts an id that names no operation; a statement left without operation is removed. It is refused
+  for a `deny` when the id was replaced by another one that the statement does not cover: use `--to`.
 
 The command exits with `1` while there are rules to correct. Those of the configuration are corrected in the
 configuration.

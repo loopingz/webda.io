@@ -420,8 +420,8 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
       }
       const operations = [...new Set(statement.operations.flatMap(id => (id === from ? ids : [id])))];
       const left = expected.filter(id => !operations.some(pattern => iamGlobMatch(id, pattern)));
-      if (statement.effect === "deny" && !remove && left.length > 0) {
-        throw new Error(`${label} would leave ${left.join(", ")}: name it in --to`);
+      if (statement.effect === "deny" && left.length > 0) {
+        throw new Error(`${label} would leave ${left.join(", ")}: name it in --to${remove ? ", not --remove" : ""}`);
       }
       this.log("INFO", `${label}: ${statement.operations.join(", ")} becomes ${operations.join(", ") || "nothing"}`);
       return operations.length > 0 ? [{ ...statement, operations }] : [];

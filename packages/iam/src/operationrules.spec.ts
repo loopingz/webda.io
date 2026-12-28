@@ -371,6 +371,26 @@ class IAMOperationRulesTest extends IAMTest {
   }
 
   @test
+  async theCommandKeepsADenyWhoseNewIdIsKnown() {
+    const deny = (...operations: string[]) => ({ effect: "deny", operations });
+    const remove = { policy: "P", from: "IAMPolicy.Query", remove: true, apply: true };
+    const { results, policies } = await this.repair([{ name: "P", statements: [deny("IAMPolicy.Query")] }], remove, {
+      ...remove,
+      apply: false
+    });
+    const refused =
+      "The deny statement 0 of the stored IAM policy P would leave IAMPolicies.Query: name it in --to, not --remove";
+    assert.deepStrictEqual(results, [refused, refused]);
+    assert.deepStrictEqual(policies, [[deny("IAMPolicy.Query")]]);
+    // Nothing is left open when the statement already names the new id, nor by an allow
+    const covered = [deny("IAMPolicy.Query", "IAMPolicies.*"), { effect: "allow", operations: ["IAMPolicy.Query"] }];
+    assert.deepStrictEqual(await this.repair([{ name: "P", statements: covered }], remove), {
+      results: [0],
+      policies: [[deny("IAMPolicies.*")]]
+    });
+  }
+
+  @test
   async theCommandCompletesADenyOnly() {
     const deny = (...operations: string[]) => ({ effect: "deny", operations });
     const statements = [deny("IAMPolicy.*"), { effect: "allow", operations: ["IAMPolicy.*"] }];

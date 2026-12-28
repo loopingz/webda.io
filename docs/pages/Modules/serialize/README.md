@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/serialize"
 ---
+
 # serialize
 
 <!-- webda-video:webda-serialize -->
+
 [![Webda Serialize](https://i.ytimg.com/vi/1tvxfkXtqO8/hqdefault.jpg)](https://www.youtube.com/watch?v=1tvxfkXtqO8)
 <!-- /webda-video -->
 
@@ -43,23 +45,28 @@ const obj = {
   buf: Buffer.from("Hello")
 };
 
-const json = serialize(obj);          // JSON string with $serializer metadata
-const restored = deserialize(json);   // all types reconstructed correctly
+const json = serialize(obj); // JSON string with $serializer metadata
+const restored = deserialize(json); // all types reconstructed correctly
 // restored.date instanceof Date === true
 // restored.map instanceof Map === true
 
 // Register a custom class
 class Point {
-  constructor(public x: number, public y: number) {}
+  constructor(
+    public x: number,
+    public y: number
+  ) {}
 
-  toJSON() { return { x: this.x, y: this.y }; }
+  toJSON() {
+    return { x: this.x, y: this.y };
+  }
 
   static deserialize(data: any): Point {
     return new Point(data.x, data.y);
   }
 }
 
-registerSerializer(Point);  // uses class name "Point" as type tag
+registerSerializer(Point); // uses class name "Point" as type tag
 
 const p = new Point(1, 2);
 const restored2 = deserialize<Point>(serialize(p));
@@ -68,7 +75,7 @@ const restored2 = deserialize<Point>(serialize(p));
 // Circular references are handled automatically
 const a: any = { name: "root" };
 a.self = a;
-const json2 = serialize(a);          // no "Converting circular structure" error
+const json2 = serialize(a); // no "Converting circular structure" error
 const restored3 = deserialize(json2); // restored3.self === restored3
 ```
 

@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/kubernetes"
 ---
+
 # kubernetes
 
 <!-- webda-video:webda-kubernetes -->
+
 [![Webda Kubernetes](https://i.ytimg.com/vi/04uWTd03Fjc/hqdefault.jpg)](https://www.youtube.com/watch?v=04uWTd03Fjc)
 <!-- /webda-video -->
 

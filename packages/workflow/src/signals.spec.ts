@@ -376,34 +376,73 @@ class SignalsTest extends WorkflowTestBase {
     assert.strictEqual(wait.runAt, NO_TIMEOUT);
   }
 
+  /**
+   * Buffer a signal on ("approval", "o1") without the limits of the service
+   * @param senderId - the sender, the system when omitted
+   * @param n - the payload, and when it was sent
+   * @returns the signal
+   */
+  buffer(senderId: string | undefined, n: number): Promise<WorkflowSignal> {
+    return runAsSystem(() =>
+      WorkflowSignal.create({
+        event: "approval",
+        key: "o1",
+        payload: { n },
+        senderId,
+        system: senderId ? undefined : true,
+        createdAt: n,
+        expiresAt: Date.now() + 3600_000
+      } as any)
+    ) as Promise<WorkflowSignal>;
+  }
+
   @test
-  async signalsOfOtherSendersDoNotHideTheAcceptedOne() {
-    const create = (senderId: string, n: number) =>
-      runAsSystem(() =>
-        WorkflowSignal.create({
-          event: "approval",
-          key: "o1",
-          payload: { n },
-          senderId,
-          createdAt: n,
-          expiresAt: Date.now() + 3600_000
-        } as any)
-      );
-    for (let n = 0; n < 1100; n++) await create(`other-${n % 11}`, n);
-    await create("alice", 5000);
-    // A store answers one page of the rows to a query
-    const query = WorkflowSignal.query.bind(WorkflowSignal);
-    const cut = vi
-      .spyOn(WorkflowSignal, "query")
-      .mockImplementation((async (q: string, params: any[]) =>
-        query(/LIMIT/.test(q) ? q : `${q} LIMIT 1000`, params)) as any);
-    try {
-      const uuid = await this.launch(this.flow(approvalFlow({}), ["order"]), { order: "o1" }, "alice");
-      await this.drain();
-      assert.strictEqual((await this.instance(uuid)).status, "SUCCESS");
-    } finally {
-      cut.mockRestore();
+  async signalsOfOtherSendersAreNotRead() {
+    for (let n = 0; n < 10_000; n++) await this.buffer(`other-${n % 100}`, n);
+    for (const [sender, n] of [
+      ["alice", 20_003],
+      ["bob", 20_002],
+      [undefined, 20_001]
+    ] as [string, number][]) {
+      await this.buffer(sender, n);
     }
-    assert.strictEqual((await this.buffered()).length, 1100);
+    const query = vi.spyOn(WorkflowSignal, "query");
+    const iterate = vi.spyOn(WorkflowSignal, "iterate");
+    // The system, bob in the `allow` of the wait and the launcher, the oldest first
+    const wait = { allow: { lit: ["bob", "alice"] } };
+    for (const output of [20_002, 20_003, 20_004]) {
+      query.mockClear();
+      const uuid = await this.launch(this.flow(approvalFlow(wait), ["order"]), { order: "o1" }, "alice");
+      await this.drain();
+      assert.strictEqual((await this.instance(uuid)).output, output);
+      assert.strictEqual(query.mock.calls.length, 3);
+      let rows = 0;
+      for (const { value } of query.mock.results) rows += (await value).results.length;
+      assert.ok(rows <= 3, `${rows} rows read`);
+    }
+    assert.strictEqual(iterate.mock.calls.length, 0);
+    vi.restoreAllMocks();
+    assert.strictEqual((await this.buffered()).length, 10_000);
+  }
+
+  @test
+  async signalConsumedByAnotherWorkflowBetweenTwoReads() {
+    const taken = await this.buffer("alice", 1);
+    await this.buffer("alice", 2);
+    const query = WorkflowSignal.query.bind(WorkflowSignal);
+    let reads = 0;
+    vi.spyOn(WorkflowSignal, "query").mockImplementation((async (q: string, params: any[]) => {
+      const page = await query(q, params);
+      if (!params?.includes("alice") || reads++) return page;
+      // The first page stops before the second signal, and another workflow takes the first one
+      await runAsSystem(() => WorkflowSignal.ref(taken.uuid).delete());
+      return { ...page, results: page.results.filter((signal: any) => signal.uuid === taken.uuid) };
+    }) as any);
+    const uuid = await this.launch(this.flow(approvalFlow(), ["order"]), { order: "o1" }, "alice");
+    await this.drain();
+    vi.restoreAllMocks();
+    assert.strictEqual(reads, 2);
+    assert.strictEqual((await this.instance(uuid)).output, 3);
+    assert.strictEqual((await this.buffered()).length, 0);
   }
 }

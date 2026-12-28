@@ -1932,20 +1932,29 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
    * @returns true when a signal was consumed
    */
   protected async consumeBuffered(instance: WorkflowInstance, task: WorkflowTask): Promise<boolean> {
-    const signals: WorkflowSignal[] = [];
-    // Read by pages, keeping the accepted senders only: the others cannot hide their signals, nor fill the memory
-    for await (const signal of WorkflowSignal.iterate(`event = ? AND key = ? AND expiresAt > ?`, [
-      task.event,
-      task.eventKey,
-      Date.now()
-    ]) as AsyncIterable<WorkflowSignal>) {
-      if (await this.canSignal(this.senderContext(signal), instance, task)) signals.push(signal);
+    // Only the senders `canSignal` accepts: the signals of the others are not read
+    const senders = [...new Set([instance.launcher?.userId, ...(task.allow ?? [])])].filter(id => id);
+    const read = async (filter: string, ...values: unknown[]): Promise<WorkflowSignal[]> =>
+      (
+        await WorkflowSignal.query(`event = ? AND key = ? AND expiresAt > ? AND ${filter}`, [
+          task.event,
+          task.eventKey,
+          Date.now(),
+          ...values
+        ])
+      ).results as WorkflowSignal[];
+    const tried = new Set<string>();
+    for (;;) {
+      const pages = await Promise.all([read("system = TRUE"), ...senders.map(id => read("senderId = ?", id))]);
+      const signals = pages.flat().filter(({ uuid }) => !tried.has(uuid));
+      if (!signals.length) return false;
+      for (const signal of signals.sort((a, b) => a.createdAt - b.createdAt)) {
+        // Advanced by the caller (advance)
+        if (await this.consumeSignal(signal, instance, task, false)) return true;
+        // Consumed by another instance: ask again once these are tried
+        tried.add(signal.uuid);
+      }
     }
-    for (const signal of signals.sort((a, b) => a.createdAt - b.createdAt)) {
-      // Advanced by the caller (advance)
-      if (await this.consumeSignal(signal, instance, task, false)) return true;
-    }
-    return false;
   }
 
   /**

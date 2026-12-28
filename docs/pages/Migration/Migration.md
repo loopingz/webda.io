@@ -32,6 +32,100 @@ The v3 to v4 guides cover the changes `webdac code` does not rewrite:
 - [Authentication](./Authentication-v3-to-v4.md)
 - [Cron](./Cron-v3-to-v4.md)
 
+## Upgrade in order
+
+From Webda 3 or from a first version of Webda 4. A step that starts with "Only" can be skipped by the other applications. Each
+step links to its section, which has the details.
+
+**This is not a rolling update: stop every instance of the earlier version, workers included, before you start the new
+one.** The new version reads what the earlier one wrote, but the earlier one does not read the sessions, the encrypted
+values, the passwords nor the Kubernetes status of the new one, and the two refuse the cluster messages and the job reports of
+each other. An option such as `acceptUnsigned` or `hashing.algorithm` only covers one of these points.
+
+### Before the deployment
+
+The earlier version still serves. Prepare the new one, and start it on a copy of the data.
+
+1. Update [Node.js](#nodejs), run `webdac code`, then build the application and its modules again
+   ([exposure of the models](#exposure-of-the-models), [its defaults](#defaults-of-the-exposure)). Declare the package of each
+   service in `dependencies`, and compare with `webda config modules`
+   ([modules](#modules-of-the-packages-the-application-does-not-declare)).
+2. Complete the configuration. The start stops, or a login answers `503`, without:
+   - **`baseUrl`** of the [email provider](#address-of-the-emailed-links) when it sends mails, and every other parameter of
+     [Services that do not start](#services-that-do-not-start);
+   - Only with OAuth: the **`redirect_uri`** of each [provider](#oauth-providers-redirect_uri-is-required), the **`issuer`** of
+     the [server](#oauth-server-issuer-device-flow-and-remembered-consent);
+   - Only with application tokens of an OIDC issuer: its [**`namespace`** and **`claims`**](#principals-of-the-oidc-applications);
+   - Only with client certificates of several CAs: their [**`authorities`**](#client-certificates);
+   - Only with a CloudEvents receiver: [who may post](#cloudevents-receiver-and-subscriptions);
+   - Only with invitations: [`canInvite()` and the hidden attributes](#invitations) of the model.
+3. Behind a proxy or a load balancer, list it in **`trustedProxies`**: the [scheme](#scheme-of-a-request), the
+   [check of the origin](#requests-sent-by-another-site) and the limits for each client depend on it. Add the other sites that
+   post to the application to `website` or `csrfOrigins`.
+4. Map to a store that every instance shares: the `Registry`, `RevokedAccess` ([sessions](#session-cookies-expire-and-can-be-ended))
+   and `Webda/LoginAttempts` ([passwords](#password-checks)). Only with fail2ban and `banStorage: "store"`: its
+   [two models](#fail2ban-defaults-addresses-and-storage). Only with a relational store: the columns of the
+   [`User`](#attributes-of-the-user).
+5. Use `healthPath` for the readiness probe only, and `tcpSocket` for the other ones
+   ([probes](#services-that-do-not-start)).
+6. Review the rules, stored ones included: [`LIKE`](#like-matches-the-whole-value) and the
+   [absent values](#absent-values-in-the-queries) in the permission queries, the
+   [names of the GraphQL operations](#graphql-checks-the-registered-operation), the
+   [exclusions](#exclusions-of-the-operations-lists). Only with `@webda/iam`: the
+   [conditions](#iam-conditions-that-cannot-be-evaluated), and the [principals](#principals-of-the-oidc-applications).
+7. Look for the objects of a [model that the `models` of a store misspells](#unknown-model-in-the-models-of-a-store).
+8. Only with a YAML configuration: check the [aliases, the merges](#yaml-configuration-files) and the
+   [encrypted values](#encrypted-values-of-a-yaml-configuration). In JSON too, encrypt the values of the `local` and `password`
+   encrypters again with `webda config encrypt --upgrade`, in the configuration of the new version.
+9. Package the application, and read the warnings on the [key files](#key-files-are-not-packaged) and the folders left out.
+   Only with precompiled [mail templates](#mail-templates): build them again.
+10. Give the rights that the platform needs. Only on Google Cloud Storage: [`storage.objects.update`](#permissions-of-the-google-cloud-storage-service).
+    Only with a `KubeRunner`: [the Secrets and the Jobs](#key-of-the-kubernetes-jobs). Only with generated manifests:
+    [the user 1000](#generated-manifests). Only on Lambda: the [payload format 1.0](#origin-and-size-of-a-serverless-request) and
+    [`allowedLaunchServices`](#launch-events-of-a-lambda-function).
+11. Prepare the clients: [gRPC ones](#grpc-fields-that-are-not-set) generated again, direct uploads that call
+    [`complete`](#direct-uploads-to-google-cloud-storage), pages that link an account with
+    [`link=1`](#linking-an-identity-and-google-addresses), senders of [workflow signals](#workflows) that name their target.
+12. Start the new version on the copy: read its warnings, log in, then call the public routes and the scripts
+    ([command line](#command-line)).
+
+### During the deployment
+
+1. Stop the traffic and what fills the queues, and let the running [jobs](#messages-of-the-job-queue) end.
+2. **Stop every instance of the earlier version**: servers, workers, crons, operators.
+3. Back up the `keys` entry of the `Registry`, or the `keysFile`, together with the data
+   ([keys](#tokens-hmacs-and-encrypted-values-of-the-cryptoservice)).
+4. Move the objects of the misspelled models, found before. Only with `@webda/iam`: correct the stored policies with
+   `webda iam repair-policies`, and rename the stored attachments. Only with a `KubernetesStore`: apply the
+   [new definitions](#fields-only-the-application-writes).
+5. Start the new version and its workers together. Set for this first start, if they apply:
+   - `hashing: { "algorithm": "bcrypt" }`, to be able to [go back](#password-checks);
+   - Only with a `KubernetesStore`: `serverFieldsFromSpec: true`;
+   - Only with encrypted values in YAML: the [former text](#encrypted-values-of-a-yaml-configuration) of the keys that still
+     protect data.
+6. Only from Webda 3: run `webda migrate`, then `webda auth migrate`, before the first login
+   ([stores](./Stores-v3-to-v4.md#before-the-first-webda-4-login)).
+7. Read the warnings and the health check, log in, then open the traffic.
+
+**Decide before you open the traffic whether you go back.** After that, the earlier version reads neither the sessions nor
+the encrypted values written since, see [Upgrade and rollback](../Concepts/Services/CryptoService.md#upgrade-and-rollback).
+
+### After the deployment
+
+- Users whose session cookie is older than 7 days [log in again](#session-cookies-expire-and-can-be-ended).
+- Once you will not go back: remove `hashing.algorithm`, run `webda crypto reencrypt`, then set
+  `legacyEncryption: false`. Schedule `webda crypto reencrypt` once per
+  [rotation period](#keys-of-the-cryptoservice-rotate-and-end).
+- End the access of the [users deleted before](#deleted-users), and ask the users to verify the
+  [addresses never verified](#existing-unverified-accounts).
+- Update the dashboards and the alerts: [metrics](#prometheus-metrics), [logs](#logs).
+- Only with workflows: send again the [signals](#workflows) that the log names, and save the stored workflows with crons.
+- Only with invitations of Webda 3: [send them again](#invitations).
+- Only with composite keys that hold their separator: update [what stores the former string](#composite-primary-keys).
+- Only with a `KubernetesStore`: remove `serverFieldsFromSpec` when nothing is left to copy, and the
+  [former rights](#rights-of-the-service-account).
+- Only with encrypted values in YAML: move the data to a new key, and remove the former text.
+
 ## Exposure of the models
 
 Webda 3 exposed the models that had an `@Expose` decorator. Webda 4 exposes every model, except what
@@ -222,7 +316,8 @@ The records of the framework models (registry, idents, sessions, tokens) keep th
 already has the key of a framework record, the framework record is written under a second key, starting with `$Webda.`
 and naming its model. No model can create a key with this prefix. A record of another model found under a second key,
 created before the prefix was reserved, is replaced, and the store logs a warning. An earlier Webda 4 version does not
-find by key the records written under a second key; every other record is where it expects it, so going back to it needs no migration.
+find by key the records written under a second key; every other record is where it expects it. What else limits a return is
+in [Upgrade in order](#upgrade-in-order).
 
 ## Primary keys the stores refuse
 
@@ -236,7 +331,7 @@ deletable. An array or an object given as a key is refused by every operation. S
 
 The file a `MemoryStore` persists to (the default `Registry` writes `.registry`) keeps its format, with an end line
 that tells a complete file from a cut one, an authentication code when it is encrypted, and mode `0600`. Going back to
-an earlier version loses nothing: it reads the file. Only a key holding a tab or a line feed, which that version could
+an earlier version loses no line of the file: it reads it. Only a key holding a tab or a line feed, which that version could
 not store, is not found under its name; it is still there when you upgrade again.
 
 An application no longer starts with an empty store when its file cannot be read (cut, changed outside the store, wrong
@@ -528,7 +623,7 @@ anonymous instance cannot start a child flow that is not public.
 
   The instances that wait during the update need a name too, and the signals kept before it have none:
 
-  1. update the senders before the workers, or with them: an older worker ignores the name;
+  1. update the senders of the other applications before the upgrade: an older worker ignores the name;
   2. fail when the answer has `needsName`, so that the provider of a webhook sends it again:
 
      ```ts
@@ -917,9 +1012,9 @@ it) now escapes, inside each field, the characters of the separator and `%`: `("
 - Records whose key fields hold neither the separator nor `%` are unchanged.
 - The other records need no migration either. The document stores look for a record under both forms, and take the one
   whose own key fields are the ones asked for. A record stored under its former form is read, updated and deleted
-  there, and a new record is created there too, so instances of both versions can run on the same store. When the former
+  there, and a new record is created there too, so an earlier version still finds it if you go back. When the former
   form already belongs to another key, or to a record of another model sharing the table, the escaped form is used:
-  instances of the previous version do not see that record. Such a key costs one or two more reads per operation (consistent ones on DynamoDB), and its writes hold the
+  the previous version does not see that record. Such a key costs one or two more reads per operation (consistent ones on DynamoDB), and its writes hold the
   key fields in their condition: a record of another key written meanwhile under the same former form is never changed,
   deleted or returned. A write that finds another record looks its own up once more, then fails as for a missing or changed one.
 - A store of your own that extends `MemoryRepository` or `AbstractRepository` gets this through `readAt()`,
@@ -1010,8 +1105,9 @@ The previous id is not accepted any more. With the default naming, what named `P
 
 **The application does not start** while a `deny`, an IAM `scope`, a feature flag or a fail2ban rule is left on
 `Post.Query`, or covers it with `Post.*` while no rule of the same kind covers `Posts.Query`: the list would be open. The
-error names the rule and the id to use. Correct the stored policies before the upgrade, or with
-[`webda iam repair-policies`](../Modules/iam/README.md#repairing-the-stored-policies), which runs in that state. To keep a rule off the list on purpose, name each operation it covers (`Post.Get`, `Post.Create`...)
+error names the rule and the id to use. Correct the stored policies with
+[`webda iam repair-policies`](../Modules/iam/README.md#repairing-the-stored-policies), which runs in that state, once the
+earlier version is stopped: its GraphQL still checks the former ids. To keep a rule off the list on purpose, name each operation it covers (`Post.Get`, `Post.Create`...)
 instead of `Post.*`. More generally, a rule that names an operation that does not exist now stops the start, see
 [Rules that name operations](../Concepts/Operations.md#rules-that-name-operations).
 
@@ -1129,9 +1225,7 @@ See [linking](../Security/Authentication.md#link-parameter). What changes for an
 - The owner of an account receives a mail for each linked identity: add the template `EMAIL_IDENTITY_LINKED`
   (`{ to, provider, email }`) to your mailer. Without it an error is logged, and nothing else changes.
 - The cookie of a pending login is named `__Secure-webda_oauth_<provider>` over https. A login started before the upgrade
-  and finished after it answers `STATE_MISMATCH` once. During a rolling update, a login that starts on an instance of one
-  version and ends on one of the other fails each time, in both directions: send a browser to the same instance, or replace all
-  the instances at once.
+  and finished after it answers `STATE_MISMATCH` once.
 - A custom `OAuthProvider` with its own `token()` method: the operation now calls `tokenRequest(link, token, tokens)`, which
   calls `token(token, tokens, link)`. `leaveForeignSession()` is gone.
 
@@ -1432,7 +1526,8 @@ of at most 128 characters. The hashes computed by Webda (md5) are unaffected. A 
 `autoRotate` and `keyLifespan` were documented but had no effect: a key signed and verified for ever. They are now
 applied, see [key rotation](../Concepts/Services/CryptoService.md#rotation):
 
-- the current key is replaced when it is older than `autoRotate` (30 days by default; `0` keeps the Webda 3 behavior)
+- the current key is replaced when it is older than `autoRotate` (30 days by default). `0` never rotates it, as Webda 3, but
+  for the first start, which always replaces the key of an earlier version
 - a replaced key verifies no token and no HMAC `keyLifespan` hours after its replacement (720 by default, `0` for
   never): a token or a session that must live longer needs a longer `keyLifespan`
 - a replaced key still decrypts until the data it encrypted was encrypted again: schedule `webda crypto reencrypt`
@@ -1682,10 +1777,10 @@ The [`InvitationService`](../Modules/runtime/InvitationService.md) changes:
   that is static on a model.
 - The messages of the `ClusterService` are signed with the keys of the `CryptoService`, and ignored without a valid
   signature: all the instances must share these keys, and their clocks must not differ by more than 30 seconds
-  (`messageWindow`). An instance that signs and one that does not cannot read each other. For a rolling update, set
-  `"acceptUnsigned": true` on the service: the instances then sign, but accept both forms and send messages that both
-  can read. Whoever can publish on the pub/sub is trusted meanwhile, and the service warns at the start. Remove the
-  parameter with the next deployment, once every instance signs: it will not be in the next major version.
+  (`messageWindow`). An instance that signs and one that does not cannot read each other. The upgrade needs no option, as
+  [every instance is stopped](#upgrade-in-order). `"acceptUnsigned": true` accepts both forms, for another program that still
+  publishes unsigned messages: whoever can publish on the pub/sub is trusted meanwhile, and the service warns at the start.
+  It will not be in the next major version.
 - The `emitterId` of the `ClusterService` is the one of the process, new at each start, and no longer the id of the
   machine: two processes of one host now receive the events of each other.
 
@@ -1699,10 +1794,10 @@ the wait for a connection in use.
 
 Passwords are hashed with scrypt instead of bcrypt. The stored bcrypt hashes are still verified and are replaced at the next
 login of each user. An earlier version of the application cannot verify a scrypt hash: it would refuse the users who
-logged in, registered or changed their password on the new version. For a rolling deployment, or to be able to roll back:
+logged in, registered or changed their password on the new version. To be able to go back:
 
 1. deploy with `hashing: { "algorithm": "bcrypt" }` on the email provider: the new version then writes bcrypt hashes only;
-2. once no earlier instance runs and you no longer plan to go back, remove the option: the hashes are replaced at the next
+2. once you no longer plan to go back, remove the option: the hashes are replaced at the next
    login of each user.
 
 If scrypt hashes were already written, set the option and let the users log in once on the new version before you go
@@ -1733,7 +1828,8 @@ of the second factors works the same way. See [Login throttling](../Security/Aut
 ## Status reports of the async jobs
 
 The signature a job sends with its status reports (`X-Job-Hash`) now covers the job, the body and the time of the
-request, and is accepted once. A job built on an earlier version is refused: deploy the runners with the orchestrator.
+request, and is accepted once. A job built on an earlier version is refused: let the running jobs end before you stop the
+earlier version, and deploy the runners with the orchestrator.
 A job that is not a Webda process must sign as described in
 [Status hook](../Modules/async/AsyncActions.md#status-hook), and send its reports one after the other.
 
@@ -1928,12 +2024,12 @@ The GCS Storage updates the metadata of a stored content when an object starts t
 `storage.objects.update` on the bucket, which `roles/storage.objectUser` and `roles/storage.objectAdmin` contain.
 Without it, new contents still work, and attaching a content that is already stored fails.
 
-## Rollout of the binary services
+## Removal of a shared content
 
 A content is no longer removed while another object is attaching it, see
 [Deleting a model](../Concepts/Services/Binary.md#deleting-a-model). An instance of an earlier version does not follow
-this protocol: it can still remove a content that a new instance has just attached. Finish the rollout, with every earlier
-instance stopped, before you rely on it, and avoid deleting binaries until then.
+this protocol: it can still remove a content that a new instance has just attached. This is one more reason to
+[stop every earlier instance](#upgrade-in-order) before you start the new version.
 
 ## Principals of the OIDC applications
 
@@ -1968,7 +2064,8 @@ new name of the application does not have it:
 - For a stored `IAMPolicyAttachment`, an ERROR is logged at each build of the policies, and the `deny` statements keep
   applying to the applications that had this name: the name inside the namespace, `<namespace>:<name>`, or the subject.
   Another name, given by a `principal` template you replaced, cannot be recognised: that application is **not denied**
-  until its attachment is renamed. Rename every attachment reported before the upgrade.
+  until its attachment is renamed. Start the new version on a copy of the data to have the list, and rename every
+  attachment while the application is stopped, see [Upgrade in order](#upgrade-in-order).
 - An attachment whose name starts with one of your namespaces is not reported: with the namespace `acme`,
   `app:acme/orders` is an application of that issuer. Do not choose a namespace that the former names start with.
 

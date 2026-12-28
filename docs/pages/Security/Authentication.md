@@ -440,7 +440,7 @@ The bcrypt hashes of the earlier versions are still verified. A hash made with a
 with a bcrypt hash does not take exactly the same time to answer as an unknown email.
 
 A version of the application that only knows bcrypt refuses the passwords hashed with scrypt. Set `hashing.algorithm` to
-`"bcrypt"` while such instances still run on the same data, see the
+`"bcrypt"` while you may still go back to such a version, see the
 [migration guide](../Migration/Migration.md#password-checks).
 
 The hashing options are process-wide, like the [password policy](#password-policy).

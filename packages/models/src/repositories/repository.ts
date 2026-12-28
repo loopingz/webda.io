@@ -367,6 +367,25 @@ export interface AtomicOperations<T extends ModelClass = ModelClass> {
   ): Promise<void>;
 
   /**
+   * Atomically replace one string of a stored object, only if it still holds the expected one
+   *
+   * Nothing else of the object changes: no event is emitted and the `@updatedAt` attribute is left as it is. For a
+   * rewrite that does not change what the object means, such as encrypting a value again with another key.
+   * @param primaryKeyOrUid - Primary key of object to update
+   * @param path - Path of the string in the object: attribute names and array indexes
+   * @param expected - The string the object must hold
+   * @param value - The string to store
+   * @returns true when replaced, false when the object is gone or holds something else, undefined when the backend
+   * cannot do it atomically for this path: nothing was written
+   */
+  compareAndSet?(
+    primaryKeyOrUid: PrimaryKeyType<InstanceType<T>> | string,
+    path: (string | number)[],
+    expected: string,
+    value: string
+  ): Promise<boolean | undefined>;
+
+  /**
    * Atomically remove an attribute
    * @param primaryKeyOrUid - Primary key of object to update
    * @param attribute - Attribute name to remove

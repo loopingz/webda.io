@@ -77,8 +77,9 @@ class CryptoServiceTest extends WebdaApplicationTest {
   @test
   async failedRotation() {
     // Check failed rotate
-    // An id of this time: the keys the next tests create after it are not past their lifespan
-    await useRegistry().put("keys", { current: Math.floor(Date.now() / 1000 + 600).toString(36) });
+    // An id close to this time: the keys the next tests create after it are not past their lifespan. No key has it
+    await useRegistry().delete("keys");
+    await useRegistry().put("keys", { current: (Math.floor(Date.now() / 1000) + 3).toString(36) });
     await assert.rejects(() => useCrypto().rotate(), /Current key does not match/);
   }
 
@@ -115,8 +116,9 @@ class CryptoServiceTest extends WebdaApplicationTest {
     await crypto.serveJWKS(ctx2);
     body = JSON.parse(<string>ctx2.getResponseBody());
     assert.strictEqual(body.keys.length, count + 1);
-    // The published kid is the one written by jwtSign
-    assert.strictEqual(jose.decodeProtectedHeader(newToken).kid, `A${crypto.current}`);
+    // The published kid is the one written by jwtSign: the previous key signs until the new one is known everywhere
+    assert.ok(body.keys.some(k => k.kid === `A${crypto.current}`));
+    assert.strictEqual(jose.decodeProtectedHeader(newToken).kid, jose.decodeProtectedHeader(oldToken).kid);
     // A third-party library verifies both the old and the new tokens from the published set
     const keySet = jose.createLocalJWKSet(body);
     assert.strictEqual((await jose.jwtVerify(oldToken, keySet)).payload.sub, "old");

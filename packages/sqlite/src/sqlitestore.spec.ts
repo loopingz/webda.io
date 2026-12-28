@@ -1,6 +1,7 @@
 import { EventRepository, MemoryRepository, UpdateConditionFailError, useModel } from "@webda/core";
 import {
   checkAggregation,
+  checkCompareAndSet,
   checkCount,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
@@ -149,6 +150,12 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
         }
       }
     );
+  }
+
+  @test
+  async compareAndSet() {
+    const model = useModel("Webda/OwnerModel");
+    await checkCompareAndSet(this.store.getRepository(model), { uuid: "cas" });
   }
 
   @test

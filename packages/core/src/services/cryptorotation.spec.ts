@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { CryptoService, useCrypto } from "./cryptoservice.service.js";
 import { CryptoServiceParameters } from "./icryptoservice.js";
 import { WebdaApplicationTest } from "../test/application.js";
+import { useCore } from "../core/hooks.js";
 import { useRegistry } from "../models/registry.model.js";
 import { EncryptedField } from "../models/encrypted.model.js";
 import { Ident } from "../models/ident.model.js";
@@ -251,7 +252,7 @@ class CryptoRotationTest extends ClockedTest {
     assert.strictEqual(await empty.checkKey(newer(1)), false);
     assert.strictEqual(await empty.hmacVerify("data", `${newer(1)}.abcd`), false);
     assert.deepStrictEqual(await empty.retireKeys(), []);
-    assert.strictEqual(await empty.retireCommand(), 0);
+    await assert.rejects(() => empty.retireCommand(), /The stored keys cannot be read/);
   }
 
   @test
@@ -498,7 +499,16 @@ class CryptoRotationTest extends ClockedTest {
     let report = await crypto.reencryptStores();
     assert.deepStrictEqual(
       { ...report, scanned: undefined },
-      { key: first, dryRun: false, scanned: undefined, reencrypted: 0, failed: 0, complete: true }
+      {
+        key: first,
+        dryRun: false,
+        scanned: undefined,
+        reencrypted: 0,
+        failed: 0,
+        failures: [],
+        keys: { [first]: 2 },
+        complete: true
+      }
     );
     assert.ok(report.scanned >= 3);
 
@@ -516,8 +526,9 @@ class CryptoRotationTest extends ClockedTest {
     assert.strictEqual(report.complete, false);
     assert.deepStrictEqual(await kid(), [first, first]);
     assert.strictEqual((await useRegistry().get<any>("keys")).reencrypted, parseInt(first, 36));
-    // For real, every model
-    report = await crypto.reencryptStores({ all: true });
+    // For real
+    report = await crypto.reencryptStores();
+    assert.deepStrictEqual(report.keys, { [first]: 2 });
     assert.strictEqual(report.reencrypted, 2);
     assert.strictEqual(report.failed, 0);
     assert.strictEqual(report.complete, true);
@@ -541,17 +552,17 @@ class CryptoRotationTest extends ClockedTest {
     this.clock += 1000;
     await crypto.rotate();
     // A record that cannot be saved
-    const patch = this.stub(Ident.getRepository() as any, "patch").callsFake(async () => {
+    const replace = this.stub(Ident.getRepository() as any, "compareAndSet").callsFake(async () => {
       throw new Error("Store unavailable");
     });
     let report = await crypto.reencryptStores();
     assert.strictEqual(report.failed, 1);
     assert.strictEqual(report.complete, false);
     assert.ok(
-      this.logs.some(l => /Cannot save Webda\/Ident .*: Store unavailable/.test(l)),
+      this.logs.some(l => /Cannot re-encrypt Webda\/Ident .* tokens: Store unavailable/.test(l)),
       this.logs.join("\n")
     );
-    patch.restore();
+    replace.restore();
     // A value that cannot be decrypted
     const stored = await Ident.ref(key).get();
     const [header, payload, signature] = stored.tokens.__ciphertext.split(".");
@@ -582,7 +593,7 @@ class CryptoRotationTest extends ClockedTest {
     });
     report = await crypto.reencryptStores();
     assert.strictEqual(report.complete, false);
-    assert.ok(this.logs.some(l => l.includes("Cannot read the Webda/Ident records: Store unavailable")));
+    assert.ok(this.logs.some(l => l.includes("Cannot re-encrypt Webda/Ident: Store unavailable")));
     iterate.restore();
     // The record of the re-encryption cannot be written
     const set = this.stub(useRegistry() as any, "setAttribute").callsFake(async () => {
@@ -592,13 +603,6 @@ class CryptoRotationTest extends ClockedTest {
     assert.strictEqual(report.complete, true);
     assert.ok(this.logs.some(l => l.includes("The re-encryption cannot be recorded")));
     set.restore();
-    // Values out of reach are left alone
-    const values: any = { buffer: Buffer.from("abc"), text: "abc", none: null };
-    values.loop = values;
-    let deep: any = { __ciphertext: stored.tokens.__ciphertext };
-    for (let i = 0; i < 10; i++) deep = { deep };
-    values.deep = deep;
-    assert.strictEqual(await (crypto as any).reencryptValues(stored, values, "values", report, "test"), false);
     assert.strictEqual(crypto.needsReencryption("not-a-token"), true);
   }
 
@@ -630,11 +634,11 @@ class CryptoRotationTest extends ClockedTest {
     // The value is still returned when it cannot be saved
     this.clock += 1000;
     await crypto.rotate();
-    this.stub(Ident.getRepository() as any, "patch").callsFake(async () => {
+    this.stub(Ident.getRepository() as any, "compareAndSet").callsFake(async () => {
       throw new Error("Store unavailable");
     });
     assert.deepStrictEqual(await stored.tokens.get(), SECRET);
-    assert.strictEqual(stored.tokens.__ciphertext.split(".")[1], crypto.current);
+    assert.strictEqual(stored.tokens.__ciphertext.split(".")[1], kid);
   }
 
   @test
@@ -716,9 +720,507 @@ class CryptoRotationTest extends ClockedTest {
     this.clock += 1000;
     await crypto.rotate();
     await Ident.ref(key).patch({ tokens: { __ciphertext: stored.tokens.__ciphertext.slice(0, -2) } } as any);
-    assert.strictEqual(await crypto.reencryptCommand(false, true), 1);
+    assert.strictEqual(await crypto.reencryptCommand(false), 1);
     assert.strictEqual(await crypto.retireCommand(true, true), 0);
     assert.deepStrictEqual(await this.storedKeys(), [crypto.current]);
+  }
+}
+
+@suite
+class CryptoConcurrentWritesTest extends ClockedTest {
+  /**
+   * Store an ident with tokens encrypted with a key that is then replaced
+   * @param uid - the provider uid
+   * @returns its key
+   */
+  async staleIdent(uid: string) {
+    const crypto = useCrypto();
+    crypto.getParameters().autoRotate = 0;
+    const key = Ident.key(uid, "google");
+    const ident = new Ident({ ...key } as any);
+    await ident.tokens.set(SECRET);
+    await Ident.getRepository().create(ident);
+    this.clock += 1000;
+    await crypto.rotate();
+    return key;
+  }
+
+  /**
+   * Encrypt a value with the current key
+   * @param value - the value
+   * @returns the stored attribute
+   */
+  async encrypted(value: any) {
+    const field = new EncryptedField();
+    await field.set(value);
+    return { __ciphertext: field.__ciphertext };
+  }
+
+  @test
+  async readKeepsNewerValue() {
+    const key = await this.staleIdent("race1");
+    const reader = await Ident.ref(key).get();
+    await Ident.ref(key).patch({ tokens: await this.encrypted("newer") } as any);
+    const read = reader.tokens.__ciphertext;
+    assert.deepStrictEqual(await reader.tokens.get(), SECRET);
+    assert.strictEqual(await (await Ident.ref(key).get()).tokens.get(), "newer");
+    // The object read is left as it was
+    assert.strictEqual(reader.tokens.__ciphertext, read);
+  }
+
+  @test
+  async readKeepsClearedValue() {
+    const key = await this.staleIdent("race2");
+    const reader = await Ident.ref(key).get();
+    await Ident.ref(key).patch({ tokens: {} } as any);
+    assert.deepStrictEqual(await reader.tokens.get(), SECRET);
+    assert.strictEqual((await Ident.ref(key).get()).tokens.isSet(), false);
+    // Nor is a deleted record created again
+    const other = await this.staleIdent("race3");
+    const deleted = await Ident.ref(other).get();
+    await Ident.ref(other).delete();
+    assert.deepStrictEqual(await deleted.tokens.get(), SECRET);
+    assert.strictEqual(await Ident.ref(other).exists(), false);
+  }
+
+  @test
+  async readKeepsValueSetMeanwhile() {
+    const key = await this.staleIdent("race4");
+    const ident = await Ident.ref(key).get();
+    const reading = ident.tokens.get();
+    ident.tokens.__ciphertext = "set-meanwhile";
+    assert.deepStrictEqual(await reading, SECRET);
+    assert.strictEqual(ident.tokens.__ciphertext, "set-meanwhile");
+    const detached = new EncryptedField();
+    detached.__ciphertext = (await this.encrypted(SECRET)).__ciphertext;
+    this.clock += 1000;
+    await useCrypto().rotate();
+    const read = detached.get();
+    detached.clear();
+    assert.deepStrictEqual(await read, SECRET);
+    assert.strictEqual(detached.isSet(), false);
+  }
+
+  @test
+  async readNeverFailsNorWritesWithoutConditionalWrite() {
+    const key = await this.staleIdent("race5");
+    const repository: any = Ident.getRepository();
+    const stored = async () => (await Ident.ref(key).get()).tokens.__ciphertext;
+    const before = await stored();
+    const patch = this.stub(repository, "patch").callsFake(async () => {
+      throw new Error("Unconditional write");
+    });
+    // A store that cannot replace the value atomically, one that fails, a key that cannot encrypt
+    const replace = this.stub(repository, "compareAndSet").callsFake(async () => undefined);
+    assert.deepStrictEqual(await (await Ident.ref(key).get()).tokens.get(), SECRET);
+    replace.callsFake(async () => {
+      throw new Error("Store unavailable");
+    });
+    assert.deepStrictEqual(await (await Ident.ref(key).get()).tokens.get(), SECRET);
+    replace.restore();
+    const encrypt = this.stub(useCrypto(), "encrypt").callsFake(async () => {
+      throw new Error("No keys");
+    });
+    assert.deepStrictEqual(await (await Ident.ref(key).get()).tokens.get(), SECRET);
+    encrypt.restore();
+    assert.strictEqual(await stored(), before);
+    patch.restore();
+  }
+
+  @test
+  async commandKeepsNewerValues() {
+    const key = await this.staleIdent("race6");
+    const repository: any = Ident.getRepository();
+    const replace = repository.compareAndSet.bind(repository);
+    const newer = await this.encrypted("newer");
+    // The value changes between the read and the write of the command
+    const stub = this.stub(repository, "compareAndSet").callsFake(async (...args: any[]) => {
+      stub.restore();
+      await Ident.ref(key).patch({ tokens: newer } as any);
+      return replace(...args);
+    });
+    const report = await useCrypto().reencryptStores();
+    assert.strictEqual(report.complete, true);
+    assert.strictEqual(report.failed, 0);
+    assert.strictEqual(useCrypto().needsReencryption((await Ident.ref(key).get()).tokens.__ciphertext), false);
+    assert.strictEqual(await (await Ident.ref(key).get()).tokens.get(), "newer");
+  }
+
+  @test
+  async commandKeepsTheOtherValuesOfAnAttribute() {
+    const crypto = useCrypto();
+    crypto.getParameters().autoRotate = 0;
+    const user = new User({ uuid: "race7", displayName: "Alice" } as any);
+    await user.mfa.totp.set({ secret: "JBSWY3DPEHPK3PXP" } as any);
+    await User.getRepository().create(user);
+    this.clock += 1000;
+    await crypto.rotate();
+    const repository: any = User.getRepository();
+    const replace = repository.compareAndSet.bind(repository);
+    const stub = this.stub(repository, "compareAndSet").callsFake(async (...args: any[]) => {
+      stub.restore();
+      const other = await User.ref("race7").get();
+      await other.mfa.getFactor("sms").data.set("+1555" as any);
+      await User.ref("race7").patch({ mfa: other.mfa } as any);
+      return replace(...args);
+    });
+    assert.strictEqual((await crypto.reencryptStores()).complete, true);
+    const stored = await User.ref("race7").get();
+    assert.strictEqual(await stored.mfa.getFactor("sms").data.get(), "+1555");
+    assert.strictEqual((await stored.mfa.totp.get()).secret, "JBSWY3DPEHPK3PXP");
+    assert.strictEqual(crypto.needsReencryption(stored.mfa.totp.__ciphertext), false);
+  }
+
+  @test
+  async commandReportsWhatItCannotReplace() {
+    const crypto = useCrypto();
+    const key = await this.staleIdent("race8");
+    const repository: any = Ident.getRepository();
+    const uid = JSON.stringify((await Ident.ref(key).get()).getPrimaryKey());
+    const replace = this.stub(repository, "compareAndSet").callsFake(async () => undefined);
+    let report = await crypto.reencryptStores();
+    assert.strictEqual(report.complete, false);
+    assert.strictEqual(report.reencrypted, 0);
+    assert.deepStrictEqual(report.failures, [
+      { model: "Webda/Ident", key: uid, path: "tokens", reason: "the store cannot replace a value atomically" }
+    ]);
+    replace.callsFake(async () => {
+      throw new Error("Store unavailable");
+    });
+    report = await crypto.reencryptStores();
+    assert.strictEqual(report.failures[0].reason, "Store unavailable");
+    // Changed at each attempt
+    let writes = 0;
+    replace.callsFake(async () => {
+      writes++;
+      return false;
+    });
+    report = await crypto.reencryptStores();
+    assert.strictEqual(writes, 3);
+    assert.strictEqual(report.failures[0].reason, "changed during each attempt");
+    // Gone, or stored under another key than the one it declares
+    replace.callsFake(async () => {
+      await Ident.ref(key).delete();
+      return false;
+    });
+    report = await crypto.reencryptStores();
+    assert.strictEqual(report.complete, false);
+    assert.match(report.failures[0].reason, /not found/i);
+    replace.restore();
+    assert.strictEqual((await crypto.reencryptStores()).complete, true);
+  }
+
+  @test
+  async valuesAtAnyDepthAndInAnyModel() {
+    const crypto = useCrypto();
+    crypto.getParameters().autoRotate = 0;
+    let deep: any = await this.encrypted("deep");
+    for (let i = 0; i < 12; i++) deep = i % 2 ? [deep] : { deep };
+    await Ident.getRepository().create(new Ident({ ...Ident.key("deep", "google"), __profile: deep } as any));
+    // A model that holds no behavior
+    await useRegistry().put("other-values", { hidden: await this.encrypted("hidden") });
+    this.clock += 1000;
+    await crypto.rotate();
+    const report = await crypto.reencryptStores();
+    assert.strictEqual(report.reencrypted, 2);
+    assert.deepStrictEqual(report.failures, []);
+    assert.strictEqual(report.complete, true);
+    let value: any = (await Ident.ref(Ident.key("deep", "google")).get()).__profile;
+    while (!value.__ciphertext) value = Array.isArray(value) ? value[0] : value.deep;
+    assert.strictEqual(crypto.needsReencryption(value.__ciphertext), false);
+    assert.strictEqual(await crypto.decrypt(value.__ciphertext), "deep");
+    const hidden = (await useRegistry().get<any>("other-values")).hidden.__ciphertext;
+    assert.strictEqual(await crypto.decrypt(hidden), "hidden");
+    await useRegistry().delete("other-values");
+  }
+
+  @test
+  async unreadableValuesAreListed() {
+    const crypto = useCrypto();
+    const key = await this.staleIdent("list1");
+    const stored = (await Ident.ref(key).get()).tokens.__ciphertext;
+    // Not a value of the service, and the value of an unknown key
+    await Ident.ref(key).patch({ tokens: { __ciphertext: { plain: "clear" } } } as any);
+    let report = await crypto.reencryptStores();
+    assert.strictEqual(report.complete, false);
+    assert.strictEqual(report.failures[0].reason, "not an encrypted value");
+    await Ident.ref(key).patch({ tokens: { __ciphertext: "clear-value" } } as any);
+    report = await crypto.reencryptStores();
+    assert.strictEqual(report.failed, 1);
+    assert.strictEqual(report.failures[0].model, "Webda/Ident");
+    assert.strictEqual(report.failures[0].path, "tokens");
+    assert.ok(!JSON.stringify([report, this.logs]).includes("clear-value"));
+    // Content that is not the JSON encrypt() stores: its text is not in the report
+    const decrypt = this.stub(crypto, "decrypt").callsFake(async () => JSON.parse("clear-text"));
+    report = await crypto.reencryptStores();
+    assert.strictEqual(report.failures[0].reason, "invalid content");
+    decrypt.restore();
+    // The list is bounded, the count is not
+    const many: any = { reencrypted: 0, failed: 0, failures: [] };
+    for (let i = 0; i < 120; i++) (crypto as any).reportFailure(many, { model: "Test", reason: "test" });
+    assert.strictEqual(many.failed, 120);
+    assert.strictEqual(many.failures.length, 100);
+    await Ident.ref(key).patch({ tokens: { __ciphertext: stored } } as any);
+  }
+
+  @test
+  async failuresOfARecordAreCountedOnce() {
+    const crypto = useCrypto();
+    const key = await this.staleIdent("once1");
+    const stored = await Ident.ref(key).get();
+    const profile = {
+      object: { __ciphertext: { plain: "clear" } },
+      text: { __ciphertext: "clear-value" },
+      noKey: { __ciphertext: "eyJhbGciOiJIUzI1NiJ9.e30.x" },
+      cleared: { __ciphertext: null }
+    };
+    await Ident.ref(key).patch({ __profile: profile } as any);
+    const repository: any = Ident.getRepository();
+    // The good value changes once: the record is read twice
+    const stub = this.stub(repository, "compareAndSet").callsFake(async (...args: any[]) => {
+      stub.restore();
+      await Ident.ref(key).patch({ tokens: { __ciphertext: stored.tokens.__ciphertext }, name: "x" } as any);
+      return false;
+    });
+    const report = await crypto.reencryptStores();
+    assert.strictEqual(report.reencrypted, 1);
+    assert.strictEqual(report.failed, 3);
+    assert.deepStrictEqual(report.failures.map(f => f.path).sort(), [
+      "__profile.noKey",
+      "__profile.object",
+      "__profile.text"
+    ]);
+    assert.strictEqual(report.keys.unknown, 2);
+  }
+
+  @test
+  async rowsNoModelReachesBlockCompletion() {
+    const crypto = useCrypto();
+    const key = await this.staleIdent("raw1");
+    const value = (await Ident.ref(key).get()).tokens.__ciphertext;
+    await Ident.ref(key).delete();
+    let repository: any = Ident.getRepository();
+    while (!repository.storage && repository.repository) repository = repository.repository;
+    // Rows of a model the application does not have anymore, and a row that is not JSON
+    repository.storage.set("removed", JSON.stringify({ __type: "App/Removed", secret: { __ciphertext: value } }));
+    let report = await crypto.reencryptStores();
+    assert.strictEqual(report.complete, false);
+    assert.strictEqual(report.failures.length, 1);
+    assert.strictEqual(report.failures[0].key, "removed");
+    assert.strictEqual((await useRegistry().get<any>("keys")).reencrypted, undefined);
+    repository.storage.delete("removed");
+    const store: any = Object.values(useCore().getServices()).find((s: any) => s.getName?.() === "AuthStore");
+    const pages = this.stub(store, "rawPages").callsFake(async (table: string) => ({
+      rows: [{ table, key: "broken", data: {}, unreadable: true }]
+    }));
+    report = await crypto.reencryptStores();
+    assert.strictEqual(report.failures[0].reason, "the stored row cannot be read");
+    pages.callsFake(async () => {
+      throw new Error("Store unavailable");
+    });
+    report = await crypto.reencryptStores();
+    assert.strictEqual(report.failures[0].reason, "Store unavailable");
+    pages.restore();
+    assert.strictEqual((await crypto.reencryptStores()).complete, true);
+  }
+
+  @test
+  async lateWritesAreFoundByAnotherPass() {
+    const crypto = useCrypto();
+    const key = await this.staleIdent("late1");
+    const late = await Ident.ref(key).get();
+    // A request that read the record before the command saves it while the command settles
+    const { sleep } = crypto as any;
+    let slept = 0;
+    sleep.callsFake(async (ms: number) => {
+      slept++;
+      this.clock += ms;
+      if (slept === 1) await Ident.ref(key).patch({ tokens: { __ciphertext: late.tokens.__ciphertext } } as any);
+    });
+    const report = await crypto.reencryptStores({ settle: 1000 });
+    assert.strictEqual(report.complete, true);
+    assert.strictEqual(report.reencrypted, 2);
+    assert.strictEqual(crypto.needsReencryption((await Ident.ref(key).get()).tokens.__ciphertext), false);
+    // One that never stops
+    this.clock += 1000;
+    await crypto.rotate();
+    sleep.callsFake(async () => {
+      await Ident.ref(key).patch({ tokens: { __ciphertext: late.tokens.__ciphertext } } as any);
+    });
+    const endless = await crypto.reencryptStores({ settle: 1000 });
+    assert.strictEqual(endless.complete, false);
+    assert.ok(this.logs.some(l => l.includes("still written with a previous key")));
+  }
+
+  @test
+  async forcedRemovalSaysWhatIsLost() {
+    const crypto = useCrypto();
+    await this.staleIdent("force1");
+    assert.strictEqual(await crypto.retireCommand(true, true), 0);
+    assert.ok(
+      this.logs.some(l => /WARN 1 stored values? .*cannot be read anymore/.test(l)),
+      this.logs.join("\n")
+    );
+    // They cannot be counted: still removed
+    this.logs.length = 0;
+    this.clock += 1000;
+    this.stub(crypto, "reencryptStores").callsFake(async () => {
+      throw new Error("Store unavailable");
+    });
+    await crypto.rotate(true, true);
+    assert.ok(this.logs.some(l => l.includes("Cannot count the values")));
+    assert.deepStrictEqual(await this.storedKeys(), [crypto.current]);
+  }
+}
+
+@suite
+class CryptoSharedRegistryTest extends ClockedTest {
+  /**
+   * Make the registry answer after a delay
+   * @param delay - milliseconds of a call
+   */
+  slowRegistry(delay: () => number) {
+    let repository: any = useRegistry().getRepository();
+    while (!repository.storage && repository.repository) repository = repository.repository;
+    for (const method of ["get", "exists", "create", "patch"]) {
+      const call = repository[method].bind(repository);
+      this.stub(repository, method).callsFake(async (...args: any[]) => {
+        await new Promise(done => setTimeout(done, delay()));
+        const result = await call(...args);
+        await new Promise(done => setTimeout(done, delay()));
+        return result;
+      });
+    }
+  }
+
+  @test
+  async concurrentFirstStartsShareOneKeySet() {
+    let seed = 7;
+    const random = () => (seed = (seed * 16807) % 2147483647) % 12;
+    this.slowRegistry(random);
+    for (let round = 0; round < 10; round++) {
+      await useRegistry().delete("keys");
+      const instances = await Promise.all([1, 2, 3].map(() => this.newInstance()));
+      const secrets = new Set(instances.map(i => i.keys[i.current].symetric));
+      assert.strictEqual(secrets.size, 1, `round ${round}`);
+      assert.deepStrictEqual(await this.storedKeys(), [instances[0].current]);
+      const value = await instances[1].encrypt("shared");
+      for (const instance of instances) assert.strictEqual(await instance.decrypt(value), "shared");
+    }
+  }
+
+  @test
+  async tokensWaitForTheReload() {
+    const a = useCrypto();
+    const b = await this.newInstance();
+    this.clock += 1000;
+    await a.rotate();
+    const token = await a.jwtSign({ sub: "u1" });
+    this.slowRegistry(() => 10);
+    const counter = this.countReads();
+    const results = await Promise.all(Array.from({ length: 10 }, () => b.jwtVerify(token).catch(err => err)));
+    assert.deepStrictEqual(
+      results.map(r => r.sub),
+      Array(10).fill("u1")
+    );
+    assert.strictEqual(counter.reads, 1);
+    // Also while the periodic read is in progress
+    this.clock += 61 * 1000;
+    await a.rotate();
+    const next = await a.jwtSign({ sub: "u2" });
+    const more = await Promise.all(Array.from({ length: 10 }, () => b.jwtVerify(next).catch(err => err)));
+    assert.deepStrictEqual(
+      more.map(r => r.sub),
+      Array(10).fill("u2")
+    );
+    // Forged ids stay bounded
+    const reads = counter.reads;
+    const forged = (i: number) => (Math.floor(this.clock / 1000) + i).toString(36);
+    await Promise.all(Array.from({ length: 50 }, (_, i) => b.checkKey(forged(i + 1))));
+    assert.ok(counter.reads - reads <= 1);
+  }
+
+  @test
+  async anOlderReadNeverReplacesNewerKeys() {
+    const crypto: any = useCrypto();
+    const old = JSON.parse(JSON.stringify(await useRegistry().get("keys")));
+    let answer: (value: any) => void;
+    const get = this.stub(useRegistry() as any, "get").callsFake(() => new Promise(done => (answer = done)));
+    const slow = crypto.load();
+    get.restore();
+    this.clock += 1000;
+    await crypto.rotate();
+    const { current } = crypto;
+    answer!(old);
+    assert.strictEqual(await slow, true);
+    assert.strictEqual(crypto.current, current);
+    assert.ok(crypto.keys[current]);
+  }
+
+  @test
+  async jwksOnlyInstanceLearnsRotations() {
+    const a = useCrypto();
+    const b = await this.newInstance({ url: "/jwks" });
+    const removed = a.current;
+    this.clock += 1000;
+    await a.rotate(true, true);
+    this.clock += 3600 * 1000;
+    const serve = async () => {
+      let content: any;
+      await b.serveJWKS({ setHeader: () => {}, write: (value: any) => (content = value) } as any);
+      return content.keys.map((k: any) => k.kid);
+    };
+    this.slowRegistry(() => 5);
+    // Concurrent requests all wait for the read
+    for (const kids of await Promise.all([serve(), serve(), serve()])) {
+      assert.deepStrictEqual(kids, [`A${a.current}`]);
+      assert.ok(!kids.includes(`A${removed}`));
+    }
+  }
+
+  @test
+  async newAsymmetricKeyIsPublishedBeforeItSigns() {
+    const a = useCrypto();
+    const first = a.current;
+    const kid = async () => a.getJWTHeader(await a.jwtSign({ sub: "u1" }, { algorithm: "RS256" })).kid;
+    this.clock += 1000;
+    await a.rotate();
+    const second = a.current;
+    assert.deepStrictEqual(
+      a
+        .getJWKS()
+        .keys.map(k => k.kid)
+        .sort(),
+      [`A${first}`, `A${second}`].sort()
+    );
+    // The verifiers and the instances serving the JWKS do not know the new key yet
+    assert.strictEqual(await kid(), `A${first}`);
+    this.clock += (a.getParameters().keysRefresh + a.getJWKSMaxAge() + 1) * 1000;
+    assert.strictEqual(await kid(), `A${second}`);
+    // A previous key of another type cannot sign: the new one does at once
+    this.clock += 1000;
+    a.getParameters().asymetricType = "ec";
+    Object.assign(a.getParameters().asymetricOptions, { namedCurve: "P-256" });
+    await a.rotate();
+    assert.strictEqual(a.getJWTHeader(await a.jwtSign({}, { algorithm: "ES256" })).kid, `A${a.current}`);
+    // Neither can a removed one
+    a.getParameters().asymetricType = "rsa";
+    delete a.getParameters().asymetricOptions.namedCurve;
+    this.clock += 1000;
+    await a.rotate(true, true);
+    assert.strictEqual(await kid(), `A${a.current}`);
+  }
+
+  @test
+  async registryFailuresAreLogged() {
+    const crypto = useCrypto();
+    this.stub(useRegistry() as any, "get").callsFake(async () => {
+      throw new Error("Store unavailable");
+    });
+    this.clock += 61 * 1000;
+    await crypto.getCurrentKeys();
+    assert.ok(this.logs.some(l => /WARN Cannot read the keys, keeping the loaded ones: Store unavailable/.test(l)));
+    await assert.rejects(() => crypto.retireCommand(), /The stored keys cannot be read/);
   }
 }
 

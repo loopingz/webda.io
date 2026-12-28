@@ -404,6 +404,41 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     await this.mutate(primaryKey, repo => repo.patch(primaryKey, data), field, expected);
   }
   /**
+   * Replace one string of the document read, under its ETag: another write meanwhile is a mismatch.
+   * @override
+   */
+  async compareAndSet(
+    primaryKey: any,
+    path: (string | number)[],
+    expected: string,
+    value: string
+  ): Promise<boolean | undefined> {
+    let original: CosmosDocument;
+    try {
+      original = await this.read(primaryKey);
+    } catch (error) {
+      if (error instanceof StoreNotFoundError) return false;
+      throw error;
+    }
+    const current = path.reduce<any>(
+      (holder, segment) =>
+        holder !== null && typeof holder === "object" && Object.hasOwn(holder, segment) ? holder[segment] : undefined,
+      original.value
+    );
+    if (current !== expected) return false;
+    const pointer = path.map(segment => String(segment).replace(/~/g, "~0").replace(/\//g, "~1")).join("/");
+    try {
+      await this.item(primaryKey).patch([{ op: "set", path: `/value/${pointer}`, value }], {
+        accessCondition: { type: "IfMatch", condition: original._etag! }
+      });
+      return true;
+    } catch (error) {
+      const code = (error as { code?: number }).code;
+      if (code === 404 || code === 412) return false;
+      throw error;
+    }
+  }
+  /**
    * Perform delete.
    * @override
    */

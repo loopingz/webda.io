@@ -10,6 +10,7 @@ import * as protoLoader from "@grpc/proto-loader";
 import {
   FeatureFlagProvider,
   HttpContext,
+  InputTimeout,
   type OperationAuthorizer,
   type WebContext,
   WebdaError,
@@ -539,6 +540,13 @@ class GrpcLiveTest extends WebdaApplicationTest {
     );
     assert.strictEqual(cancelled.code, grpc.status.CANCELLED);
     assert.strictEqual(cancelled.details, "Operation cancelled");
+  }
+
+  @test
+  async anInputTheServerHadNoTimeToReadCanBeSentAgain() {
+    const late: any = await this.echoFailingWith(new InputTimeout("Too long to validate"));
+    assert.strictEqual(late.code, grpc.status.UNAVAILABLE);
+    assert.strictEqual(late.details, "Too long to validate");
   }
 
   @test

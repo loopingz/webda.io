@@ -211,7 +211,7 @@ schema already serves (`X`, `Xs`, `createX`, `updateX`, `deleteX`):
 - arguments are the input schema properties (`uuid` for an instance model action), the result a model type for a
   model output, `Boolean` for void, else the output schema;
 - errors are `NOT_FOUND`, `PERMISSION_DENIED` and `BAD_USER_INPUT` like the model fields; any other 4xx error keeps its
-  message (`OPERATION_REFUSED`), a Markdown text the server had no time to parse is `BUSY`, everything else is logged and reported as `Internal server error`
+  message (`OPERATION_REFUSED`), an input the server had no time to parse or validate is `BUSY`, everything else is logged and reported as `Internal server error`
   (`INTERNAL_SERVER_ERROR`) without its internal message;
 - leaving a subscription cancels the operation, so the generator's `finally` blocks run;
 - the `exposeOperations` parameter filters them with the transports' patterns (`["*", "!User.Delete"]`); every
@@ -337,6 +337,37 @@ An input that does not match its schema is a `400` whose `details.errors` lists 
 message ends with the number of the others (`; and 12 more`). The size of the error does not depend on the input: a path
 over 256 characters is cut in the middle (`/labels/aaaa...(1500 characters omitted)...aaaa/names/0`), a message or a
 parameter over 1,024 characters too, and fewer errors are listed when they exceed 128 KB.
+
+### Time of the validation
+
+The process answers nothing else while it validates an input against its schema, so what the validations of a request can
+take is limited, all together, on every transport and in `Sync.Push` (each message of a streamed input has its own limits):
+
+- the values checked against a definition (`$ref`) and the errors are counted, and an input that needs more than
+  10,000,000 of them is a `400` (`The input takes too much work to validate`). A recursive type with a union reaches it
+  with a few dozen levels, when several branches of the union each hold the type again: give them a property that tells
+  them apart, and put the recursion in one branch;
+- an input with more than 100,000 errors is a `400`;
+- a clock stops the validation after 1 second: a `503` with the code `BUSY` (`UNAVAILABLE` over gRPC). It is for the
+  patterns that backtrack, and for a server that is too slow. A short validation has no clock, and costs what it did.
+
+The parameters of the services, and the other values of the application, have no limit. Change the time, and the
+10,000,000 in proportion, with one parameter:
+
+```json
+{
+  "parameters": {
+    "maxValidationTime": 3000
+  }
+}
+```
+
+**Patterns.** Until the clock stops it, a `@pattern` that can match the same text in several ways holds the server with a
+text of 30 characters: `^([a-z]+)*$`, `^(\w+\s?)*$`. The start logs a warning with each such pattern found in the input of an
+operation. Write it so that each character can only be matched in one way: `^[a-z]*$`, `^\w+(\s\w+)*$`. The time of a
+pattern like `^[^@]+@[^@]+\.[^@]+$`, or of one without `^`, grows with the square of the text: there is no warning, and the clock
+stops it with a text of tens of thousands of characters. `@maxLength` does not protect a pattern: both are checked, to answer all
+the errors.
 
 ## Operation lifecycle and transactions
 

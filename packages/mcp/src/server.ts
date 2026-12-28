@@ -1,4 +1,5 @@
 import {
+  InputTimeout,
   canCallOperation,
   formatScope,
   probeOperation,
@@ -200,7 +201,7 @@ function toResourceError(err: unknown, uri?: string): McpError {
   }
   if (err instanceof WebdaError.CodeError) {
     const code = err.getResponseCode();
-    if (code >= 400 && code < 500) {
+    if ((code >= 400 && code < 500) || err instanceof InputTimeout) {
       return new McpError(ErrorCode.InternalError, err.message);
     }
   }

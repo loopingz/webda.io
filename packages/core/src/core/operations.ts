@@ -22,6 +22,7 @@ import { AnyMethod } from "@webda/decorators";
 import type { Service } from "../services/service.js";
 import type { Model } from "@webda/models";
 import { runWithContext, useContext } from "../contexts/execution.js";
+import { getMarkdownBudget } from "../contexts/markdownbudget.js";
 import { toOperationOutput } from "../contexts/output.js";
 import { checkStaticModelPermission, loadModelForAction } from "../models/permissions.js";
 import { MfaRequired, MfaStepUpRequired } from "../errors/mfa.js";
@@ -486,6 +487,7 @@ export function validateOperationInput(operationId: string, schema: string, inpu
 async function* validatedStream(operationId: string, schema: string, source: AsyncIterable<unknown>) {
   for await (const item of source) {
     if (schema && schema !== "void") {
+      getMarkdownBudget(useContext()).validation.renew();
       validateOperationInput(operationId, schema, item);
     }
     yield item;

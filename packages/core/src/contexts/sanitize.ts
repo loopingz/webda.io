@@ -3,13 +3,8 @@ import { resolveInputSchema } from "../rest/binding.js";
 import { BadRequest, NotImplemented } from "../errors/errors.js";
 import { useModelMetadata } from "../core/hooks.js";
 import { useContext } from "./execution.js";
-import {
-  atMarkdownAttribute,
-  getInputLimit,
-  getMarkdownBudget,
-  type MarkdownBudget,
-  MarkdownTooComplex
-} from "./markdownbudget.js";
+import { atMarkdownAttribute, getMarkdownBudget, type MarkdownBudget, MarkdownTooComplex } from "./markdownbudget.js";
+import { getInputLimit } from "./inputlimit.js";
 
 /**
  * sanitize-html, imported with the first input to sanitize: it loads an HTML and CSS parsing stack

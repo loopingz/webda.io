@@ -84,6 +84,7 @@ vi.mock("@webda/core", () => {
     OperationContext: class {},
     AsyncQueue: class {},
     HttpContext: class {},
+    InputTimeout: class extends Error {},
     WebdaError: { OperationCancelledError: class extends Error {} },
     getOperationStreaming: (op: any) => op?.streaming ?? op?.grpc?.streaming ?? "none",
     SimpleOperationContext: class {
@@ -145,6 +146,7 @@ vi.mock("@grpc/proto-loader", () => ({
 // Dynamic import so mocks are applied first
 const { GrpcService, GrpcServiceParameters } = await import("./grpcservice.service.js");
 const { GrpcStatus } = await import("./grpc-stream.js");
+const { InputTimeout } = await import("@webda/core");
 
 @suite
 class GrpcServiceParametersTest {
@@ -271,6 +273,12 @@ class GrpcServiceErrorMappingTest {
     const service = new GrpcService("testGrpc", new GrpcServiceParameters().load({}));
     const err = { getResponseCode: () => 429, message: "Too many requests" };
     assert.strictEqual((service as any).errorToGrpcStatus(err), GrpcStatus.RESOURCE_EXHAUSTED);
+  }
+
+  @test
+  mapsInputTimeoutToUnavailable() {
+    const service = new GrpcService("testGrpc", new GrpcServiceParameters().load({}));
+    assert.strictEqual((service as any).errorToGrpcStatus(new InputTimeout("late")), GrpcStatus.UNAVAILABLE);
   }
 
   @test

@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { ModelNotFoundError, registerOperation, Session, useService, WebdaError } from "@webda/core";
+import { InputTimeout, ModelNotFoundError, registerOperation, Session, useService, WebdaError } from "@webda/core";
 import { McpFixtureTest, registerFixture } from "../test/fixture.js";
 import { CancelledError, errorToToolResult, runOperation, toToolResult, truncateUtf8 } from "./invoke.js";
 import { operationToTool } from "./tools.js";
@@ -199,6 +199,10 @@ class InvokeTest extends McpFixtureTest {
     assert.deepStrictEqual(errorToToolResult(new WebdaError.ServiceUnavailable("db-1 is down")), {
       isError: true,
       content: [{ type: "text", text: "Internal error" }]
+    });
+    assert.deepStrictEqual(errorToToolResult(new InputTimeout("too long to validate")), {
+      isError: true,
+      content: [{ type: "text", text: "BUSY: too long to validate" }]
     });
     assert.deepStrictEqual(errorToToolResult(new CancelledError()), {
       isError: true,

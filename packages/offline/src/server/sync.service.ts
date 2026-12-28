@@ -4,8 +4,9 @@ import {
   Service,
   ServiceParameters,
   WebdaError,
-  MarkdownTimeout,
+  InputTimeout,
   MarkdownTooComplex,
+  ValidationTooComplex,
   assertFilterOnly,
   checkModelPermission,
   getMarkdownBudget,
@@ -758,12 +759,16 @@ export class SyncService extends Service<SyncServiceParameters> {
    * @param modelId - the model
    * @param candidate - the full object
    * @returns undefined when valid, the error message otherwise
+   * @throws ValidationTooComplex when it takes too much work
+   * @throws ValidationTimeout when it takes too much time
    */
   protected invalid(modelId: string, candidate: any): string | undefined {
     try {
       const res: any = validateModelSchema(modelId, candidate);
       return res === true || res === null || res === undefined ? undefined : String(res?.message ?? res);
     } catch (err) {
+      // It takes too much to validate: whether it can be sent again depends on the other mutations
+      if (err instanceof WebdaError.HttpError) throw err;
       return (err as Error).message;
     }
   }
@@ -793,7 +798,8 @@ export class SyncService extends Service<SyncServiceParameters> {
     }
     const context = useContext<OperationContext>();
     // Read before the mutation: what it uses itself is not to blame on the others
-    const budgetShared = getMarkdownBudget(context).spent;
+    const budget = getMarkdownBudget(context);
+    const budgetShared = budget.spent || budget.validation.spent;
     const id = refId(m.ref);
     const keyFields = typeof pk === "object" ? pk : { [fields[0] ?? "uuid"]: pk };
     try {
@@ -887,8 +893,10 @@ export class SyncService extends Service<SyncServiceParameters> {
     } catch (err) {
       if (WebdaError.isNotFound(err)) return this.rejected(mutationId, "NOT_FOUND", "Object not found");
       if (err instanceof WebdaError.Forbidden) return this.rejected(mutationId, "FORBIDDEN", err.message);
-      if (budgetShared && err instanceof MarkdownTooComplex && err.shared) return undefined;
-      if (err instanceof MarkdownTimeout) {
+      if (budgetShared && (err instanceof MarkdownTooComplex || err instanceof ValidationTooComplex) && err.shared) {
+        return undefined;
+      }
+      if (err instanceof InputTimeout) {
         // Alone, it must have a result: the client would send it first, and nothing after it, forever
         return budgetShared ? undefined : this.rejected(mutationId, BUSY, err.message);
       }

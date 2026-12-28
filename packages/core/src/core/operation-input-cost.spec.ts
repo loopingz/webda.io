@@ -12,9 +12,10 @@ import { useRouter } from "../rest/hooks.js";
 import { RESTOperationsTransport, RESTOperationsTransportParameters } from "../rest/restoperationstransport.service.js";
 import { Router, RouterParameters } from "../rest/router.service.js";
 import { ValidationError } from "../schemas/hooks.js";
+import { withValidationClock } from "../test/validation.js";
 import type { DomainService } from "../services/domainservice.service.js";
 import { WebdaApplicationTest } from "../test/index.js";
-import { useDynamicService } from "./hooks.js";
+import { useCore, useDynamicService } from "./hooks.js";
 import { callOperation, registerOperation, validateOperationInput } from "./operations.js";
 
 /**
@@ -69,6 +70,7 @@ class OperationInputCostTest extends WebdaApplicationTest {
             properties: { names: { type: "array", items: { type: "string" } } }
           }
         },
+        slow: { type: "string", pattern: "^([a-z]+)*$" },
         named: { type: "object", propertyNames: { maxLength: 3 } },
         closed: { type: "object", properties: { size: { type: "number" } }, additionalProperties: false }
       }
@@ -211,6 +213,47 @@ class OperationInputCostTest extends WebdaApplicationTest {
     const size = Buffer.byteLength(JSON.stringify({ message: error.message, details: error.details }));
     assert.ok(size <= 140 * 1024, `The error is ${size} bytes`);
     return error;
+  }
+
+  /** A validation the clock stops is a 503, and never runs the operation */
+  @test
+  async lateValidationIsRefused() {
+    this.calls = 0;
+    const late = (err: any) => err instanceof WebdaError.ServiceUnavailable && err.getCode() === "BUSY";
+    const body = JSON.stringify({ slow: "abc" });
+    await withValidationClock(
+      async () => {
+        await assert.rejects(() => this.post(body, "/c/map"), late);
+        const ctx = new SimpleOperationContext();
+        await ctx.init();
+        ctx.setInput(Buffer.from(body));
+        await assert.rejects(() => callOperation(ctx, "Map.Send"), late);
+      },
+      () => 0
+    );
+    assert.strictEqual(this.calls, 0);
+    await withValidationClock(() => this.post(body, "/c/map"));
+    assert.strictEqual(this.calls, 1);
+  }
+
+  /** The pattern is only known to be slow when the application starts */
+  @test
+  slowPatternsAreReported() {
+    const core: any = useCore();
+    const logs: any[] = [];
+    const { log } = core;
+    core.log = (...args: any[]) => logs.push(args);
+    try {
+      core.checkInputPatterns();
+    } finally {
+      core.log = log;
+    }
+    assert.deepStrictEqual(logs, [
+      [
+        "WARN",
+        "The pattern ^([a-z]+)*$ in the input of Map.Send can take seconds to refuse a short text: it can match the same text in several ways"
+      ]
+    ]);
   }
 
   /** The size of an error does not depend on the length of the names in the body */

@@ -1,7 +1,8 @@
-import { createContext, Script } from "node:vm";
-import { useParameters } from "../application/hooks.js";
-import { BadRequest, ServiceUnavailable } from "../errors/errors.js";
+import { getInputLimit } from "./inputlimit.js";
+import { BadRequest } from "../errors/errors.js";
 import { excerpt } from "../errors/excerpt.js";
+import { ValidationBudget } from "../schemas/validationbudget.js";
+import { InputTimeout, runWithin } from "./clock.js";
 import type { Context } from "./icontext.js";
 import { measureMarkdown } from "./markdowncost.js";
 
@@ -80,7 +81,7 @@ export class MarkdownTooComplex extends BadRequest {
  * The clock stopped the parse of a Markdown text that the estimate accepts: the server is slow, the text is not wrong.
  * The same request can pass later
  */
-export class MarkdownTimeout extends ServiceUnavailable {
+export class MarkdownTimeout extends InputTimeout {
   /**
    * Create a new MarkdownTimeout
    * @param reason - what took too long
@@ -91,7 +92,6 @@ export class MarkdownTimeout extends ServiceUnavailable {
     readonly attribute?: string
   ) {
     super(attribute ? `${excerpt(attribute)}: ${reason}` : reason);
-    this.code = "BUSY";
   }
 }
 
@@ -106,32 +106,6 @@ export function atMarkdownAttribute(err: unknown, attribute: string | undefined)
   if (err instanceof MarkdownTimeout) return new MarkdownTimeout(err.reason, attribute);
   return err;
 }
-
-/**
- * A limit on the client input, read from the parameters of the application
- * @param name - the parameter
- * @param defaultValue - the limit without application, or when the parameter is not a positive number
- * @returns the limit
- */
-export function getInputLimit(name: "maxInputDepth" | "maxMarkdownLength", defaultValue: number): number {
-  let configured: unknown;
-  try {
-    configured = useParameters()?.[name];
-  } catch {
-    // Outside an application
-  }
-  return typeof configured === "number" && configured > 0 ? configured : defaultValue;
-}
-
-/**
- * Calls the parse in the context below, which holds nothing else
- */
-const PARSE_SCRIPT = new Script("parse()");
-
-/**
- * The context {@link PARSE_SCRIPT} runs in, created with the first long Markdown text
- */
-let parseContext: ReturnType<typeof createContext>;
 
 /**
  * What the Markdown texts of a request can take to parse, all together
@@ -157,6 +131,10 @@ export class MarkdownBudget {
    * The milliseconds left
    */
   private time: number = this.maxTime;
+  /**
+   * What the validation of the inputs of the request can take, apart from the Markdown texts
+   */
+  readonly validation: ValidationBudget = new ValidationBudget();
 
   /**
    * Whether the request already parsed a text: the next ones have less than the whole budget
@@ -200,30 +178,15 @@ export class MarkdownBudget {
     }
     const start = performance.now();
     try {
-      return value.length < SHORT_MARKDOWN ? parse(value) : this.parseWithin(timeout, () => parse(value));
+      return value.length < SHORT_MARKDOWN
+        ? parse(value)
+        : runWithin(
+            timeout,
+            () => parse(value),
+            () => this.outOfTime()
+          );
     } finally {
       this.time -= performance.now() - start;
-    }
-  }
-
-  /**
-   * Run a synchronous parse, stopped after a time: nothing else than `node:vm` can stop synchronous code
-   * @param timeout - the milliseconds it can take
-   * @param parse - the parse, which still runs in the current realm
-   * @returns what it returns
-   */
-  private parseWithin<T>(timeout: number, parse: () => T): T {
-    parseContext ??= createContext({});
-    parseContext.parse = parse;
-    try {
-      return PARSE_SCRIPT.runInContext(parseContext, { timeout });
-    } catch (err) {
-      if (err?.code !== "ERR_SCRIPT_EXECUTION_TIMEOUT") throw err;
-      // The timer can expire a fraction of a millisecond early
-      this.time = 0;
-      throw this.outOfTime();
-    } finally {
-      parseContext.parse = undefined;
     }
   }
 
@@ -232,6 +195,8 @@ export class MarkdownBudget {
    * @returns the error
    */
   private outOfTime(): MarkdownTimeout {
+    // The timer can expire a fraction of a millisecond early
+    this.time = 0;
     return new MarkdownTimeout(`The Markdown texts of the request take more than ${this.maxTime} ms to parse`);
   }
 }

@@ -222,7 +222,7 @@ mutation or unknown op), `INVALID_KEY`, `KEY_IN_USE` (create on an existing key 
 failed), `BUSY` and `INTERNAL`. The change stays in `error` until it is edited, deleted or discarded. When it was already
 edited or deleted while the refusal was on its way, what it holds now is sent instead.
 
-`BUSY` is temporary: the server had no time to parse a Markdown text. The client keeps the change, sends the others and
+`BUSY` is temporary: the server had no time to parse a Markdown text, or to validate the change. The client keeps the change, sends the others and
 pulls, then `sync()` fails with a `ServerBusyError`, and a started client tries again after its `retry` delay. The change is in
 `error` after 5 attempts, counted across restarts; an edit starts the count again.
 

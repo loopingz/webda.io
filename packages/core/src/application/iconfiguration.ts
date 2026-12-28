@@ -175,6 +175,14 @@ export type UnpackedConfiguration = {
      */
     maxMarkdownLength?: number;
     /**
+     * Milliseconds the validation of the inputs of a request against their schemas can take: beyond it, the request is
+     * refused with a 503. The work it can do, whatever the speed of the server, grows with it: beyond it, the request
+     * is refused with a 400
+     *
+     * @default 1000
+     */
+    maxValidationTime?: number;
+    /**
      * Dry run configuration for operations
      */
     dryRun?: {

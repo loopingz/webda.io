@@ -11,7 +11,7 @@ import {
   isOperationEnabled,
   listOperationAuthorizers,
   loadModelForAction,
-  MarkdownTimeout,
+  InputTimeout,
   prepareCreateInput,
   sanitizeModelInput,
   sanitizeModelText,
@@ -74,7 +74,7 @@ export async function asGraphQL<T>(check: () => Promise<T>): Promise<T> {
 /**
  * The GraphQL error of a failed operation: NotFound → NOT_FOUND, Forbidden/Unauthorized → PERMISSION_DENIED,
  * BadRequest → BAD_USER_INPUT (with the `details` REST answers, e.g. the validation errors), any other 4xx
- * WebdaError keeps its message (OPERATION_REFUSED), MarkdownTimeout → BUSY (can pass later); everything else is
+ * WebdaError keeps its message (OPERATION_REFUSED), InputTimeout → BUSY (can pass later); everything else is
  * logged and reported as a generic INTERNAL_SERVER_ERROR so internal details never reach the client
  * @param err - what the operation threw
  * @returns the error to report
@@ -97,7 +97,7 @@ export function operationError(err: unknown): GraphQLError {
   if (err instanceof WebdaError.CodeError && err.getResponseCode() >= 400 && err.getResponseCode() < 500) {
     return new GraphQLError(err.message, { extensions: { code: "OPERATION_REFUSED" } });
   }
-  if (err instanceof MarkdownTimeout) {
+  if (err instanceof InputTimeout) {
     return new GraphQLError(err.message, { extensions: { code: err.getCode() } });
   }
   useLog("ERROR", "GraphQL operation failed:", err);

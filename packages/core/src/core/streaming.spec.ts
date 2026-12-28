@@ -9,6 +9,8 @@ import { Service } from "../services/service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { useApplication } from "../application/hooks.js";
 import { registerSchema } from "../schemas/hooks.js";
+import { getMarkdownBudget } from "../contexts/markdownbudget.js";
+import { ValidationBudget } from "../schemas/validationbudget.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import { registerOperationAuthorizer, unregisterOperationAuthorizer, type OperationAuthorizer } from "./operations.js";
 import { useCoreEvents } from "../events/events.js";
@@ -191,6 +193,28 @@ class StreamingOperationTest extends WebdaApplicationTest {
         return true;
       }
     );
+  }
+
+  @test
+  async eachMessageHasItsOwnValidationBudget() {
+    this.register();
+    const ctx = await this.context([{ value: 2 }, { value: 3 }]);
+    const { validation } = getMarkdownBudget(ctx);
+    const spent = [validation.spent];
+    const { renew } = ValidationBudget.prototype;
+    ValidationBudget.prototype.renew = function renewSpent(this: ValidationBudget) {
+      // What the previous message left
+      this["work"] = this["time"] = 0;
+      spent.push(this.spent);
+      renew.call(this);
+      spent.push(this.spent);
+    };
+    try {
+      await callOperation(ctx, "Stream.Sum");
+    } finally {
+      ValidationBudget.prototype.renew = renew;
+    }
+    assert.deepStrictEqual(spent, [false, true, false, true, false]);
   }
 
   @test

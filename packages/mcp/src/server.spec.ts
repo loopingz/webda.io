@@ -2,6 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import {
   FeatureFlagProvider,
+  InputTimeout,
   registerFeatureFlagProvider,
   registerOperation,
   registerOperationAuthorizer,
@@ -426,12 +427,16 @@ class McpServerTest extends McpFixtureTest {
       if (slug === "bad_req") {
         throw new WebdaError.BadRequest("Bad slug format");
       }
+      if (slug === "late") {
+        throw new InputTimeout("Too long to validate");
+      }
       return origGetThing.call(fixture, slug);
     };
     try {
       const client = await this.connect();
       await assert.rejects(client.readResource({ uri: "webda://Thing/mcp_err" }), /Custom MCP error/);
       await assert.rejects(client.readResource({ uri: "webda://Thing/bad_req" }), /Bad slug format/);
+      await assert.rejects(client.readResource({ uri: "webda://Thing/late" }), /Too long to validate/);
       await assert.rejects(client.listResources({ cursor: encodeCursor({ model: "UnknownModel" }) }), /Invalid cursor/);
     } finally {
       fixture.getThing = origGetThing;

@@ -13,6 +13,7 @@ import { ICore, AbstractService, OperationDefinitionInfo } from "./icore.js";
 import { emitCoreEvent } from "../events/events.js";
 import { logOperationRules, verifyOperationRules, type OperationRule } from "./operationrules.js";
 import { matchesAnyPattern } from "./operations.js";
+import { findSlowPatterns } from "../schemas/hooks.js";
 import { getFeatureFlagRules } from "../services/featureflags.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import { useApplication, useModel, useModelId } from "../application/hooks.js";
@@ -494,6 +495,7 @@ export class Core implements ICore {
       await this.initService(service);
     }
     this.checkOperationRules();
+    this.checkInputPatterns();
     await emitCoreEvent("Webda.Init.Services", this.services);
   }
 
@@ -529,6 +531,26 @@ export class Core implements ICore {
       throw new WebdaError.FatalInitError(`Operation rules without effect:\n - ${errors.join("\n - ")}${absent}`);
     }
     this.operationRulesChecked = true;
+  }
+
+  /**
+   * Warn about the patterns of the operation inputs that can hold the server: the clock of the validation stops them,
+   * but only the application can correct them
+   */
+  protected checkInputPatterns(): void {
+    const schemas = new Map<string, string>();
+    for (const [id, { input }] of Object.entries(useInstanceStorage().operations ?? {})) {
+      const schema = useApplication().getSchema(input);
+      for (const pattern of schema ? findSlowPatterns(schema) : []) {
+        if (!schemas.has(pattern)) schemas.set(pattern, id);
+      }
+    }
+    for (const [pattern, id] of schemas) {
+      this.log(
+        "WARN",
+        `The pattern ${pattern} in the input of ${id} can take seconds to refuse a short text: it can match the same text in several ways`
+      );
+    }
   }
 
   /**

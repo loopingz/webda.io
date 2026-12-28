@@ -358,6 +358,15 @@ the body anymore. With `POST /tasks/{uuid}/close{?note?}`, a client that sends `
 `?note=text`, or the operation must declare `note` as a body value: remove it from the `{?...}` of its route. Calls by
 operation id (`POST /operations/{id}`) still send every value in the body.
 
+## Prometheus metrics
+
+The `handler` label of the request metrics (`http_request_total`, and the histograms with `partitionHistogram`) used to
+be the URL of the request with its query string. It is now the template of the matched route (`/tasks/{uuid}`), or
+`unmatched`: update the dashboards and alerts that select a concrete URL.
+
+The metrics are now served only to the loopback and private networks: a scraper with a public address gets a 403 until
+its network is in `allowedSubnets`. See [Prometheus](../Monitoring/Prometheus.md#who-can-read-the-metrics).
+
 ## Authorization runs before the input validation
 
 A refused call with an invalid input used to answer 400, it now answers 401 or 403. An operation authorizer that needs the

@@ -20,7 +20,7 @@
               },
               "cost": {
                 "default": 100000,
-                "description": "Estimated number of values in the response: a field counts for one, and what a list field selects counts once\nper item of the list — the `LIMIT` of its query (1000 without one, and never more than\n`maxOperationsPerRequest` for the query of a relation, which counts its results as operations), 10 for any other\nlist",
+                "description": "Estimated number of values in the response: a field counts for one, plus one per 10 characters of its `query`, and what a list field selects counts once\nper item of the list — the `LIMIT` of its query (1000 without one, and never more than\n`maxOperationsPerRequest` for the query of a relation, which counts its results as operations), 10 for any other\nlist",
                 "type": "number"
               },
               "depth": {
@@ -31,6 +31,11 @@
               "fields": {
                 "default": 1000,
                 "description": "Number of fields selected, fragments expanded where they are spread",
+                "type": "number"
+              },
+              "filterSize": {
+                "default": 10000,
+                "description": "Size of one `query` argument, in characters, whether it is written in the document or sent as a variable",
                 "type": "number"
               },
               "messageSize": {

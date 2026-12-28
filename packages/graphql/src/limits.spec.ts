@@ -1,6 +1,7 @@
-import { describe, it } from "vitest";
+import { describe, it, vi } from "vitest";
 import * as assert from "assert";
 import { MemoryRepository, OwnerModel, registerRepository, User, WebdaError } from "@webda/core";
+import * as WebdaQL from "@webda/ql";
 import { useWorkerOutput } from "@webda/workout";
 import {
   GraphQLInt,
@@ -256,16 +257,16 @@ describe("GraphQL request limits", () => {
   it("counts a list with the page size of its query", () => {
     const s = schema();
     const cost = (query: string, variables?: any, relationPage?: number) =>
-      estimateCost(s, parse(query), variables, relationPage);
+      estimateCost(s, parse(query), variables, { relationPage });
     // Posts + results + one title per item
     assert.strictEqual(cost(`{ Posts(query: "LIMIT 5") { results { title } } }`), 2 + 5);
     assert.strictEqual(cost(`{ Posts { results { title } } }`), 2 + 1000);
     assert.strictEqual(cost(`{ Posts(query: null) { results { title } } }`), 2 + 1000);
-    assert.strictEqual(cost(`{ Posts(query: "LIMIT 5000") { results { title } } }`), 2 + 1000);
+    assert.strictEqual(cost(`{ Posts(query: "LIMIT 5000") { results { title } } }`), 2 + 1 + 1000);
     assert.strictEqual(cost(`{ Posts(query: "title = ") { results { title } } }`), 2 + 1000);
     // A variable is read from the request; unknown, it is the largest page
     const withVariable = `query ($q: String) { Posts(query: $q) { results { title } } }`;
-    assert.strictEqual(cost(withVariable, { q: "title = 'a' LIMIT 3" }), 2 + 3);
+    assert.strictEqual(cost(withVariable, { q: "title = 'a' LIMIT 3" }), 2 + 1 + 3);
     assert.strictEqual(cost(withVariable, {}), 2 + 1000);
     assert.strictEqual(cost(withVariable), 2 + 1000);
     assert.strictEqual(cost(withVariable, "not an object"), 2 + 1000);
@@ -292,6 +293,70 @@ describe("GraphQL request limits", () => {
     // What the validation refuses counts for nothing instead of looping
     assert.strictEqual(cost(`{ ...loop } fragment loop on Query { hello ...loop ...missing }`), 1);
     assert.strictEqual(cost(`{ unknown { hello } }`), 1);
+  });
+
+  it("bounds the work of the estimate, whatever the document", () => {
+    const s = schema();
+    const parsed = vi.spyOn(WebdaQL.QueryValidator.prototype, "getLimit");
+    const selected = vi.spyOn(s, "getType");
+    const limits = limitsWith({ aliases: 1000 });
+    const prepare = (query: string, variables?: any, more: Partial<GraphQLLimits> = {}) => {
+      parsed.mockClear();
+      selected.mockClear();
+      const res = prepareRequest(s, { query, variables }, { limits: { ...limits, ...more }, introspection: true });
+      return Array.isArray(res) ? res[0].message : "accepted";
+    };
+    const posts = (count: number, argument: (i: number) => string) =>
+      Array.from({ length: count }, (_, i) => `p${i}: Posts(query: ${argument(i)}) { continuationToken }`).join(" ");
+    try {
+      // One value is read once, wherever it comes from
+      const text = "title = 'abc' LIMIT 3";
+      assert.strictEqual(prepare(`query ($q: String) { ${posts(300, () => "$q")} }`, { q: text }), "accepted");
+      assert.strictEqual(parsed.mock.calls.length, 1);
+      assert.strictEqual(prepare(`{ ${posts(300, i => `"${text}${i % 2}"`)} }`), "accepted");
+      assert.strictEqual(parsed.mock.calls.length, 2);
+      // A long value is refused unread: a literal, a variable, the default of a variable
+      const long = "a".repeat(10_001);
+      const tooLong = "A `query` argument is longer than the limit of 10000 characters";
+      assert.strictEqual(prepare(`{ ${posts(1, () => `"${long}"`)} }`), tooLong);
+      assert.strictEqual(prepare(`query ($q: String) { ${posts(1, () => "$q")} }`, { q: long }), tooLong);
+      assert.strictEqual(prepare(`query ($q: String = "${long}") { ${posts(1, () => "$q")} }`), tooLong);
+      assert.strictEqual(parsed.mock.calls.length, 0);
+      // The length counts in the cost: many long values stop the estimate
+      const variables = Object.fromEntries(
+        Array.from({ length: 400 }, (_, i) => [`v${i}`, `title = '${"a".repeat(9000)}${i}'`])
+      );
+      const names = Object.keys(variables);
+      const many = `query (${names.map(n => `$${n}: String`).join(" ")}) { ${posts(400, i => `$${names[i]}`)} }`;
+      assert.match(prepare(many, variables), /may return more values than the limit of 100000/);
+      assert.ok(parsed.mock.calls.length <= 112, `${parsed.mock.calls.length} values read`);
+      // What selects no field counts as work too
+      const chain = `${"... on Query { ".repeat(50)} hello ${"} ".repeat(50)}`;
+      const spread = `{ ${"...chain ".repeat(900)} } fragment chain on Query { ${chain} }`;
+      assert.match(prepare(spread, undefined, { cost: 5000 }), /may return more values than the limit of 5000/);
+      const estimated = selected.mock.calls.length;
+      assert.strictEqual(prepare(spread), "accepted");
+      assert.ok(selected.mock.calls.length > estimated + 30_000, "the estimate stopped at its budget");
+    } finally {
+      parsed.mockRestore();
+      selected.mockRestore();
+    }
+  });
+
+  it("refuses a document nested beyond the call stack", () => {
+    for (const depth of [500, 1000, 2000, 3000, 5000, 6500]) {
+      const query = `{ ${"...{".repeat(depth)} hello ${"}".repeat(depth)} }`;
+      const res = prepareRequest(schema(), { query }, { limits: DEFAULT_LIMITS, introspection: true });
+      if (Array.isArray(res)) assert.match(res[0].message, /nested deeper than the limit of 20/);
+    }
+  });
+
+  it("reads the default of a variable", () => {
+    const query = `query ($q: String = "LIMIT 5") { Posts(query: $q) { results { title } } }`;
+    const cost = (variables?: any) => estimateCost(schema(), parse(query), variables);
+    assert.strictEqual(cost(), 2 + 5);
+    assert.strictEqual(cost({ q: "LIMIT 7" }), 2 + 7);
+    assert.strictEqual(cost({ q: null }), 2 + 1000);
   });
 
   it("measures a document with its fragments expanded", () => {

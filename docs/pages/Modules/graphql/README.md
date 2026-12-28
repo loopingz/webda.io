@@ -124,12 +124,13 @@ A request is refused before anything runs (`QUERY_TOO_COMPLEX`) when it is over 
 | Limit | Default | Counts |
 | --- | --- | --- |
 | `querySize` | `100000` | Characters of the query text |
-| `depth` | `20` | Nesting of the selection sets, fragments followed |
+| `depth` | `20` | Nesting of the fields, fragments followed (an inline fragment is not a level) |
 | `fields` | `1000` | Fields selected, fragments expanded where they are spread |
 | `aliases` | `100` | Aliased fields, fragments expanded where they are spread |
 | `operations` | `10` | Operations defined in one document (one of them runs) |
-| `cost` | `100000` | Estimated values of the response: a field counts for one, and what a list selects counts once per item — the `LIMIT` of its `query` (1000 without one, at most `maxOperationsPerRequest` for the query of a relation), 10 for any other list |
-| `responseSize` | `10485760` | Bytes of one response or of one event of a subscription: a larger one is replaced by a `RESPONSE_TOO_LARGE` error |
+| `filterSize` | `10000` | Characters of one `query` argument, written in the document or sent as a variable |
+| `cost` | `100000` | Estimated values of the response: a field counts for one, plus one per 10 characters of its `query`, and what a list selects counts once per item — the `LIMIT` of its `query` (1000 without one, at most `maxOperationsPerRequest` for the query of a relation), 10 for any other list |
+| `responseSize` | `10485760` | Bytes of one response or of one event of a subscription: a larger one is replaced by a `RESPONSE_TOO_LARGE` error. Checked once the result is built: `cost` is what bounds the work |
 | `messageSize` | `10485760` | Bytes of one message received on the WebSocket |
 
 ```json

@@ -87,6 +87,11 @@
             "$ref": "#/definitions/Record%3Cstring%2C%20string%5B%5D%3E",
             "description": "Principal to policy names"
           },
+          "maxStale": {
+            "default": 300,
+            "description": "How long the last policies are used while the store does not answer, in seconds. The operations in `scope` are then\nrefused until it answers. It is never less than two intervals of the reads",
+            "type": "number"
+          },
           "policies": {
             "description": "Policies defined in configuration (read-only)",
             "items": {
@@ -96,7 +101,7 @@
           },
           "reloadDelay": {
             "default": 100,
-            "description": "Debounce of a rebuild after a model change, in ms",
+            "description": "Delay of a rebuild after a model change, in ms: the changes made meanwhile share it",
             "type": "number"
           },
           "reloadInterval": {
@@ -117,6 +122,11 @@
           "type": {
             "description": "Type of the service",
             "type": "string"
+          },
+          "versionInterval": {
+            "default": 5,
+            "description": "Interval between two reads of the version of the stored policies, in seconds; 0 disables\n\nThe policies are read again when another instance changed them.",
+            "type": "number"
           },
           "openapi": {
             "type": "object",

@@ -203,7 +203,10 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
     }
     this.services = useCore().getServices();
     for (const i in this.services) {
-      for (const event of this.services[i].getClientEvents()) {
+      for (const event of new Set<string>([
+        ...this.services[i].getClientEvents(),
+        ...(this.services[i].getClusterEvents?.() ?? [])
+      ])) {
         if (storeEvents.includes(event)) {
           continue;
         }

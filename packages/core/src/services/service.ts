@@ -325,6 +325,16 @@ abstract class Service<
   }
 
   /**
+   * Return the events that the `ClusterService` shares with the other instances, without offering them to the clients
+   *
+   * The events of {@link getClientEvents} are shared as well
+   * @returns the event names
+   */
+  getClusterEvents(): string[] {
+    return [];
+  }
+
+  /**
    * Authorize a public event subscription
    * @param event - the event name
    * @param context - the execution context

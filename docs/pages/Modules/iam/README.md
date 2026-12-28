@@ -106,14 +106,35 @@ are not literals are rejected. A condition that fails while evaluated refuses th
 ## Runtime policies
 
 `IAMPolicy` (`name`, `description`, `statements`) and `IAMPolicyAttachment` (`principal`, `policy`) models add
-policies at runtime; map them to a store. Their operations are always governed by IAM. Changes are applied after
-`reloadDelay` ms, and every `reloadInterval` seconds for multi-instance deployments. A stored policy may not reuse a
+policies at runtime; map them to a store. Their operations are always governed by IAM. A stored policy may not reuse a
 configuration policy name.
+
+### When a change is applied
+
+| Where                                                            | Delay                                       |
+| ---------------------------------------------------------------- | ------------------------------------------- |
+| The instance that made the change                                | `reloadDelay` (100 ms)                      |
+| The other instances                                              | `versionInterval` (5 seconds)               |
+| The other instances, with a `ClusterService` of `@webda/runtime` | `reloadDelay`, once the message is received |
+| A change that IAM does not see (below)                           | `reloadInterval` (300 seconds)              |
+
+After each change, the instance writes a new version in the `iam:policies` entry of the `Registry`. The others read this
+entry every `versionInterval` seconds, and the policies only when it changed: the store of the `RegistryEntry` model has
+to be shared by the instances, a warning is logged when it is in memory. The message of the `ClusterService` only asks to
+read the policies again, it never carries one.
+
+IAM does not see a change made directly in the database, by `updateMany` or `deleteMany`, or by a process without an
+`IAMService`.
+
+When the store does not answer, an ERROR is logged and the last policies are used for `maxStale` seconds (300, never less
+than two `versionInterval`). The operations in `scope` are then refused until it answers. `versionInterval: 0` disables
+the version: the other instances then see a change after `reloadInterval`, and `maxStale` is at least two of these. With
+both at 0, nothing is read again and the last policies are kept without a limit.
 
 A stored policy that is not valid, written outside the API, is named in an ERROR at each rebuild. The other policies are
 applied, with its last valid version if there was one, and a call must also be allowed by the policies that were in force
 before: until it is corrected, a new `deny` applies and nothing more is allowed. At the start there are no such policies:
-the operations in `scope` are refused. When the store cannot be read, the previous policies are kept.
+the operations in `scope` are refused.
 
 A write is refused (`400`) when it would stop the next start of the application: a `deny` naming no registered operation,
 a policy leaving a `deny` of another one incomplete, a deletion included, or a `deny` in a policy that the configuration
@@ -180,6 +201,7 @@ The call is refused when:
 - `input` or `session` cannot be JSON-serialized;
 - the `IAMService` is stopped (the authorizer stays registered and refuses during and after a graceful shutdown), not
   yet initialized, or its first policy load failed (it keeps retrying on changes and every `reloadInterval`);
+- the store of the policies has not answered for `maxStale` seconds;
 - no `allow` matches, or any `deny` matches.
 
 The client only sees `Forbidden`; reasons are logged at DEBUG. An authorizer that throws an `HttpError` is not turned

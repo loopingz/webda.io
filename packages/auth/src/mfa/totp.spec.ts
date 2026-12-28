@@ -59,6 +59,7 @@ class TotpTest extends AuthTest {
         emailAuth: {
           type: "Webda/EmailPasswordProvider",
           mailer: "DefinedMailer",
+          baseUrl: "https://api.test",
           verification: "none",
           redirects: {
             verified: "https://app/verified",

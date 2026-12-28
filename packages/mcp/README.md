@@ -192,11 +192,12 @@ an application token (`aud` `webda-access`) or a token issued for another resour
 
 ### Request headers
 
-An operation run over MCP sees no HTTP request by default: `useContext().getHttpContext()` is `undefined`. When an
-operation needs a per-request credential besides the bearer token (a client-held key that unlocks server-side secrets
-for this request only, a scoped grant), list its header in `forwardHeaders`: the operation then gets an `HttpContext`
-on the MCP request's host and path carrying **only** those headers, so `getUniqueHeader("x-example-key")` works as on
-REST.
+An operation run over MCP sees a reduced HTTP request: `useContext().getHttpContext()` has the host and path of
+the MCP request and the client address the `HttpServer` resolved (`getClientIp()`, so the rules that count or
+match an address apply as on REST), and none of its headers. When an operation needs a per-request credential
+besides the bearer token (a client-held key that unlocks server-side secrets for this request only, a scoped grant),
+list its header in `forwardHeaders`: the `HttpContext` then carries **only** those headers, so
+`getUniqueHeader("x-example-key")` works as on REST. Over stdio there is no HTTP request.
 
 - `authorization` and `cookie` are never forwarded, even when listed.
 - Values come from the HTTP request that carried the `tools/call` (or resource read), never from an earlier request of

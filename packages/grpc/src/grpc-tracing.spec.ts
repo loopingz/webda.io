@@ -10,6 +10,8 @@ import {
   registerRequestTracer,
   registerSchema,
   useApplication,
+  useCoreEvents,
+  WebContext,
   type RequestTracer,
   type TracedRequest
 } from "@webda/core";
@@ -145,12 +147,19 @@ class GrpcTracingTest extends WebdaApplicationTest {
   @test
   async unaryCallIsTraced() {
     await this.setup();
-    const server = { resolveClientIp: () => "203.0.113.9" };
+    const server = { resolveClientIp: () => "203.0.113.9", isProxyTrusted: () => true };
+    const addresses: (string | undefined)[] = [];
+    const off = useCoreEvents("Webda.OperationSuccess", ({ context }) => {
+      addresses.push((context as WebContext).getHttpContext().getClientIp());
+    });
     const status = await this.unary(PATH, "title = 'x'", server, {
       traceparent: "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01",
+      "x-forwarded-for": "203.0.113.9",
       "x-webda-trace": "token"
     });
+    off();
     assert.strictEqual(status, GrpcStatus.OK);
+    assert.deepStrictEqual(addresses, ["203.0.113.9"]);
     assert.strictEqual(this.traced.length, 1);
     const { request, statuses, done } = this.traced[0];
     assert.strictEqual(request.protocol, "grpc");

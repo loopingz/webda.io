@@ -691,7 +691,8 @@ class GrpcServiceInitTest {
     mockCoreServices = {
       HttpServer: { registerRequestInterceptor: (fn: Function) => interceptorsA.push(fn) },
       HttpServerH2c: { registerRequestInterceptor: (fn: Function) => interceptorsB.push(fn) },
-      Plain: {} // no registerRequestInterceptor — must be skipped
+      Plain: {}, // no registerRequestInterceptor — must be skipped
+      Failed: undefined // could not be created
     };
 
     const service = new GrpcService(

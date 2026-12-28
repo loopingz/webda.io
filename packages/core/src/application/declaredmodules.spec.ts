@@ -315,6 +315,130 @@ class DeclaredModulesTest extends WebdaApplicationTest {
   }
 
   @test
+  async undeclaredModuleOfADeployment() {
+    const root = this.createApplication({
+      "package.json": { name: "app", dependencies: {} },
+      "webda.config.json": { version: 4, services: { Replaced: { type: "Hidden/Thing" } } },
+      "deployments/Prod.json": { services: { Ban: { type: "Hidden/Thing" }, Replaced: { type: "App/Own" } } },
+      "deployments/Other.json": { services: { Replaced: { type: "App/Own" } } },
+      "webda.module.json": moduleOf({ "App/Own": "Own" }),
+      "lib/index.js": sourceOf("app", ["Own"]),
+      ...this.modulePackage("node_modules/hidden", "hidden", { "Hidden/Thing": "Thing" })
+    });
+    await assert.rejects(
+      () => new UnpackedApplication(root).setCurrentDeployment("Prod").load(),
+      (err: any) =>
+        err.code === "MODULE_NOT_DECLARED" &&
+        err.message.startsWith("Service 'Ban' has the type 'Hidden/Thing' of the package 'hidden'")
+    );
+    assert.deepStrictEqual(this.imported(), []);
+    // What the deployment replaces is not used
+    await new UnpackedApplication(root).setCurrentDeployment("Other").load();
+  }
+
+  @test
+  async undeclaredModelIsReported() {
+    const model = {
+      models: { "Hidden/Task": { Import: "lib/index:Task" }, "Hidden/Unused": { Import: "lib/index:U" } }
+    };
+    const root = this.createApplication({
+      "package.json": { name: "app", dependencies: { declared: "*" } },
+      "webda.config.json": {
+        version: 4,
+        services: {
+          Store: { type: "Test/Store", models: ["Hidden/Task", "Test/Known", "No/Where", 12] },
+          Old: { type: "Test/Store", model: "Test/Known" }
+        }
+      },
+      ...this.modulePackage(
+        "node_modules/declared",
+        "declared",
+        { "Test/Store": "Store" },
+        {},
+        {
+          models: { "Test/Known": { Import: "lib/index:Store" } }
+        }
+      ),
+      "node_modules/empty/package.json": { name: "empty" },
+      "node_modules/empty/webda.module.json": {},
+      ...this.modulePackage("node_modules/hidden", "hidden", {}, {}, model)
+    });
+    const app = new UnpackedApplication(root);
+    const logs = new MemoryLogger(app.getWorkerOutput(), "WARN");
+    try {
+      // The code of the modules is not the subject
+      (app as any).loadModule = async () => {};
+      await app.load();
+      assert.deepStrictEqual(
+        logs
+          .getMessages()
+          .map(m => m.log?.args.join(" "))
+          .filter(line => line?.includes("model '")),
+        [
+          "Service 'Store' uses the model 'Hidden/Task' of the package 'hidden', which is installed but is not a " +
+            'dependency app declares: only the modules of declared dependencies are loaded, add "hidden" to the ' +
+            "dependencies in the package.json of app"
+        ]
+      );
+    } finally {
+      logs.close();
+    }
+  }
+
+  @test
+  async servicesOfDevelopmentDependenciesAreNotPackaged() {
+    const files = {
+      "package.json": { name: "app", devDependencies: { tool: "*" } },
+      ...this.modulePackage("node_modules/tool", "tool", {}, { dependencies: { inner: "*" } }, { moddas: undefined }),
+      ...this.modulePackage("node_modules/inner", "inner", { "Inner/Thing": "Thing" })
+    };
+    const service = { services: { Thing: { type: "Inner/Thing" }, Unknown: { type: "No/One" } } };
+    let app = await new UnpackedApplication(
+      this.createApplication({ ...files, "webda.config.json": { version: 4, ...service } })
+    ).load();
+    assert.throws(
+      () => getDeployedConfiguration(app),
+      (err: any) =>
+        err.code === "MODULE_NOT_PACKAGED" &&
+        err.message ===
+          "Service 'Thing' has the type 'Inner/Thing' of the package 'inner', a development dependency (app > tool > " +
+            'inner) that is not packaged: move "tool" to the dependencies in the package.json of app, or configure ' +
+            "the service only in a deployment that is not packaged"
+    );
+    // Not in the packaged configuration
+    assert.ok(getDeployedConfiguration(app, { excludeServices: ["Thing"] }));
+    const root = this.createApplication({ ...files, "deployments/Dev.json": service, "deployments/Prod.json": {} });
+    app = await new UnpackedApplication(root).setCurrentDeployment("Prod").load();
+    assert.ok(getDeployedConfiguration(app));
+    app = await new UnpackedApplication(root).setCurrentDeployment("Dev").load();
+    assert.throws(() => getDeployedConfiguration(app), { code: "MODULE_NOT_PACKAGED" });
+  }
+
+  @test
+  async schemaCopiesAreIgnored() {
+    const schema = (description: string) => ({ schemas: { "Base/File": { type: "object", description } } });
+    const root = this.createApplication({
+      // The folder of a workspace whose root has overrides of its own
+      "package.json": { name: "root", workspaces: ["app"], webda: { overrides: ["Any/Type"] } },
+      "app/webda.config.json": { version: 4 },
+      "app/package.json": { name: "app", dependencies: { a: "*", b: "*", base: "*" } },
+      ...this.modulePackage("app/node_modules/a", "a", {}, { dependencies: { base: "*" } }, schema("a")),
+      ...this.modulePackage("app/node_modules/b", "b", {}, { dependencies: { base: "*" } }, schema("b")),
+      ...this.modulePackage("app/node_modules/base", "base", {}, {}, schema("base"))
+    });
+    const app = new UnpackedApplication(join(root, "app"));
+    const logs = new MemoryLogger(app.getWorkerOutput(), "DEBUG");
+    try {
+      await app.load();
+      assert.strictEqual((app.getModules().schemas["Base/File"] as any).description, "base");
+      const lines = logs.getMessages().map(m => m.log?.args.join(" "));
+      assert.ok(lines.includes("The schema 'Base/File' written by 'a' is ignored: the one of 'base' is used"));
+    } finally {
+      logs.close();
+    }
+  }
+
+  @test
   async moduleWithoutPackage() {
     // A module read on its own, without package.json: it can only name its own files
     const root = this.createApplication({
@@ -380,6 +504,19 @@ class DeclaredModulesTest extends WebdaApplicationTest {
           "  first@1.0.0: app > first\n" +
           "  tool@1.0.0: app > tool (development dependency, not packaged)"
       ]);
+    } finally {
+      useWorkerOutput().removeListener("message", listener);
+      useInstanceStorage().application = previous;
+    }
+    // Packaged before the list was written
+    outputs.length = 0;
+    const older = new Application(root);
+    (older as any).baseConfiguration = { version: 4, cachedModules: {} };
+    useWorkerOutput().on("message", listener);
+    try {
+      useInstanceStorage().application = older;
+      assert.deepStrictEqual(await ConfigurationService.listModules(), []);
+      assert.match(outputs.join(), /The modules are unknown/);
     } finally {
       useWorkerOutput().removeListener("message", listener);
       useInstanceStorage().application = previous;

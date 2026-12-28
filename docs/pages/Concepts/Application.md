@@ -32,8 +32,12 @@ that the application and its modules depend on.
 An application folder without `package.json` (a test fixture) uses the closest one of its parent folders.
 
 The modules of the `devDependencies` are loaded when the application runs from its sources. They are left out of a
-packaged application (`webda package`), like the packages themselves: a service the deployment needs must come from a
-`dependencies` entry.
+packaged application (`webda package`), like the packages themselves. Packaging is refused (`MODULE_NOT_PACKAGED`) when a
+service of the packaged configuration comes from one of them: move the package to `dependencies`, or configure the
+service only in a deployment that is not packaged.
+
+An optional peer dependency of a module (`peerDependenciesMeta`) counts as well: its module is loaded as soon as the
+package is installed, whatever installed it.
 
 `webdac build` and `webdac lint` read the same modules, so a type known when building is known when running.
 
@@ -57,9 +61,11 @@ The definition of the application `webda.module.json` is then used, and the star
 
 Two sections are shared between packages:
 
-- `schemas`: a package writes again the schemas of the types it takes from another one. The copy of the package the
-  others depend on is kept; packages that do not depend on each other must agree on the content.
-- `capabilities`: the application decides over its modules, and a module over the modules it depends on.
+- `schemas`: a package writes again the schemas of the types it takes from another one. The package declaring the type
+  decides, or the package the others depend on when the type is in no other section. The other copies are ignored, with a
+  `DEBUG` line. Packages that do not depend on each other nor on such a package must have the same content.
+- `capabilities`: the application decides over its modules (`webda.capabilities` of its `package.json`), and a module
+  over the modules it depends on. Two modules that do not depend on each other must agree, or the application chooses.
 
 ### What a module can name
 
@@ -68,6 +74,9 @@ package: an absolute path, a path with `..`, or a file of another package. The e
 class taken from a dependency, `node_modules/<package>/<path>`, accepted when the package declares `<package>` as a
 dependency. A file whose `$schema` is not `https://webda.io/schemas/webda.module.v4.json` is skipped with a warning.
 The beans of a module are ignored: only the application has beans.
+
+This check catches mistakes, it does not isolate a module: symbolic links are not followed, and the code of a declared
+module can import what it wants.
 
 ### Which modules are loaded
 

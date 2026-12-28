@@ -341,6 +341,10 @@ class ConfigurationService<
   })
   static async listModules(): Promise<LoadedModule[]> {
     const modules = useApplication().getLoadedModules();
+    if (!useApplication().getConfiguration().cachedModules?.modules) {
+      useOutput("The modules are unknown: the application was packaged without their list, package it again");
+      return modules;
+    }
     useOutput(
       [
         `${modules.length} module(s) loaded:`,

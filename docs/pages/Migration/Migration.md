@@ -388,10 +388,11 @@ What to do:
   (`MODULE_NOT_DECLARED`). Add it to the `dependencies` of the `package.json` of the application. This is the case of a
   module that is only installed because a package that is not a Webda module depends on it, and of a module declared in
   the `package.json` of the workspace root but not in the one of the application.
-- **Models, deployers and commands of such a package** are no longer known either, without this message: run
-  `webda config modules` and compare with what you use.
+- **A model of such a package named by a store** is reported by a warning naming the package. Other models, deployers and
+  commands are no longer known either: run `webda config modules` and compare with what you use.
 - **A module declared in `devDependencies`** is loaded when running from the sources but is not in the package written
-  by `webda package`: move it to `dependencies` if a deployed service uses it.
+  by `webda package`, which refuses (`MODULE_NOT_PACKAGED`) when a packaged service uses it: move it to `dependencies`.
+- **An application packaged before the upgrade** keeps the modules found when it was packaged: package it again.
 - **A type declared by two packages** stops the start and the build (`MODULE_CONFLICT`): the last module found used to
   win silently. Remove one of the packages, or, when the application itself replaces a type of a module, list the type
   in `webda.overrides` of its `package.json`.

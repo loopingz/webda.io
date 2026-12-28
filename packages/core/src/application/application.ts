@@ -325,6 +325,7 @@ export class Application {
   async load(): Promise<this> {
     await this.prepare();
     this.applyCurrentDeployment();
+    await this.checkConfiguration();
     for (const { name, version, via, dev } of this.getLoadedModules()) {
       this.log(
         "DEBUG",
@@ -346,10 +347,18 @@ export class Application {
   }
 
   /**
+   * Check the configuration once the deployment is applied, before any code is imported
+   *
+   * A packaged application was checked when it was built.
+   */
+  protected async checkConfiguration(): Promise<void> {}
+
+  /**
    * Modules to package with the application: without the ones of its development dependencies
+   * @param _services - the services packaged, their types must come from these modules
    * @returns the cached modules
    */
-  getProductionModules(): CachedModule {
+  getProductionModules(_services?: Configuration["services"]): CachedModule {
     return this.baseConfiguration.cachedModules;
   }
 

@@ -281,6 +281,22 @@ releases of Webda 4 dropped the modifiers and the decorators, so code they accep
   decorator from a date that has to be stored.
 - An attribute that cannot be converted is an error (`WQL9007`), where it was stored as it was given.
 
+## Key of the Kubernetes jobs
+
+`KubeRunner` gives `JOB_SECRET_KEY` to the job through a Secret owned by the Job, instead of a value of the Job. The name
+of the variable does not change. Give the service account of the application the right to create Secrets, and to delete
+Jobs, in the namespace of the Jobs: without the first one the launch fails.
+
+## Messages of the queues and of the pub/sub
+
+`consume(callback, MyEvent)` and `receiveMessage(MyEvent)` only fill the data of the event: a key of the message named as
+a method of the class, `constructor` or `__proto__` is ignored.
+
+## `@Masked` attributes
+
+`@Masked("XXXX-")` did nothing: the attribute kept its clear value. It now stores the masked value only. The records
+already stored are masked when they are saved again.
+
 ## Input is validated against the model schema
 
 A request is checked against the input schema `webdac build` generates from the model: a payload Webda 3 let

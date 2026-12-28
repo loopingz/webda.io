@@ -51,7 +51,8 @@ It can only be used with AsyncOperationAction
 
 ### KubeRunner
 
-This runner launch a Job in a Kubernetes
+This runner launch a Job in a Kubernetes. The job reads its `JOB_SECRET_KEY` from a Secret owned by the Job, so the
+service account of the application needs the right to create Secrets.
 
 ## Job
 

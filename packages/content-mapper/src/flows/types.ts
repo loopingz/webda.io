@@ -150,6 +150,8 @@ export interface CompiledFlow {
    * Source
    */
   source: "code";
+  /** Whether a caller who is not signed in may launch it, from `@Public()` */
+  public?: true;
   /** Launch schedules */
   crons?: FlowCron[];
 }

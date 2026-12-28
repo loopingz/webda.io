@@ -130,11 +130,13 @@ class StoredTest extends WorkflowTestBase {
   async storedCanAct() {
     const wf = await this.save();
     const user = await this.userContext("bob");
-    assert.strictEqual(await wf.canAct(user, "get"), true);
+    // The graph is for those who write it
+    assert.notStrictEqual(await wf.canAct(user, "get"), true);
     assert.notStrictEqual(await wf.canAct(user, "update"), true);
     assert.notStrictEqual(await wf.canAct(user, "create"), true);
     user.getSession().roles = ["workflow-admin"];
     assert.strictEqual(await wf.canAct(user, "delete"), true);
+    assert.strictEqual(await wf.canAct(user, "get"), true);
     const anonymous = new (user.constructor as any)();
     assert.notStrictEqual(await wf.canAct(anonymous, "get"), true);
     assert.strictEqual(await wf.canAct(useSystem(), "delete"), true);
@@ -229,7 +231,7 @@ class StoredTest extends WorkflowTestBase {
       await useCore().getServices()["WorkflowService"]["unregisterStored"](wf.uuid);
       // The other replica still serves its operation: it knows who it runs as
       assert.strictEqual(useInstanceStorage().operations[wf.name].service, "Workflow2");
-      assert.strictEqual(this.service.storedRunAs(wf.name), "admin");
+      assert.strictEqual(this.service.storedRunAs(wf.name)!.userId, "admin");
       await Workflow.ref(wf.uuid).delete();
       await vi.advanceTimersByTimeAsync(60000);
       assert.strictEqual(other.getFlow(wf.name), undefined);

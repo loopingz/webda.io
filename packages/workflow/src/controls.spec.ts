@@ -98,11 +98,12 @@ class ControlsTest extends WorkflowTestBase {
         event: "e",
         key: "k",
         system: true,
+        targetLauncher: "alice",
         createdAt: 5000 - i,
         expiresAt: Date.now() + 3600_000
       } as any);
     }
-    assert.strictEqual((await this.service["waitsFor"]("e", "k")).length, 1100);
+    assert.strictEqual((await this.service["waitsFor"]("e", "k", {})).length, 1100);
     const consume = vi.spyOn(this.service as any, "consumeSignal").mockResolvedValue(true);
     try {
       await this.service["consumeBuffered"](await this.instance(uuid), { event: "e", eventKey: "k" } as any);
@@ -261,9 +262,9 @@ class ControlsTest extends WorkflowTestBase {
     // Back to an explicit version, unknown version refused
     const other = await this.launch(v2, {}, "alice");
     await this.drain();
-    await this.act("alice", other, "migrate", v1.version);
+    await this.act(undefined, other, "migrate", v1.version);
     assert.strictEqual((await this.instance(other)).version, v1.version);
-    await assert.rejects(() => this.act("alice", other, "migrate", "nope"), /migrate/);
+    await assert.rejects(() => this.act(undefined, other, "migrate", "nope"), /migrate/);
   }
 
   @test

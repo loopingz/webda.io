@@ -63,7 +63,7 @@ class ChildrenTest extends WorkflowTestBase {
     await this.drain();
     const instance = await this.instance(uuid);
     assert.strictEqual(instance.status, "SUCCESS");
-    assert.deepStrictEqual(instance.output, { code: "FlowError", message: "bad", operation: child.id });
+    assert.deepStrictEqual(instance.output, { code: "FlowError", message: "bad", operation: child.id, system: false });
     // Uncaught: the parent fails
     const failing = this.flow([task("p/child", child.id, { lit: {} })]);
     const failed = await this.launch(failing, {}, "alice");

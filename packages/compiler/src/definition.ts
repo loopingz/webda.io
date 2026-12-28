@@ -763,6 +763,10 @@ export interface FlowMetadata {
    */
   source: "code";
   /**
+   * Whether a caller who is not signed in may launch the flow, from `@Public()` on the method
+   */
+  public?: true;
+  /**
    * Launch schedules, from `@Cron` on the method
    */
   crons?: { cron: string; description?: string; input?: Record<string, any> }[];

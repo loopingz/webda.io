@@ -1460,6 +1460,19 @@ this address and to contact its administrator, and a warning is logged at startu
 "google": { "type": "Webda/GoogleAuthentication", "redirect_uri": "https://api.example.com/auth/google/callback" }
 ```
 
+## Permissions of the Google Cloud Storage service
+
+The GCS Storage updates the metadata of a stored content when an object starts to use it. Its service account needs
+`storage.objects.update` on the bucket, which `roles/storage.objectUser` and `roles/storage.objectAdmin` contain.
+Without it, new contents still work, and attaching a content that is already stored fails.
+
+## Rollout of the binary services
+
+A content is no longer removed while another object is attaching it, see
+[Deleting a model](../Concepts/Services/Binary.md#deleting-a-model). An instance of an earlier version does not follow
+this protocol: it can still remove a content that a new instance has just attached. Finish the rollout, with every earlier
+instance stopped, before you rely on it, and avoid deleting binaries until then.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

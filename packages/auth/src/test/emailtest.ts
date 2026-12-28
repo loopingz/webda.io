@@ -1,4 +1,4 @@
-import { useService } from "@webda/core";
+import { runAsSystem, useService } from "@webda/core";
 import type { TestApplication } from "@webda/core/lib/test/objects.js";
 import { AuthTest } from "./authtest.js";
 import { addStubProviders } from "./stubprovider.js";
@@ -32,6 +32,15 @@ export abstract class EmailTest extends AuthTest {
     // Cheap hashes: what they cost by default is tested in core
     params.hashing = { cost: 10 };
     this.email.resolve();
+  }
+
+  /**
+   * @param email - normalised email
+   * @returns the attempts of the unknown sources counted on it
+   */
+  async attemptsOn(email: string): Promise<number> {
+    const { ref } = await (this.email as any).logins.keys({ email, source: "", network: "", known: false });
+    return (await runAsSystem(() => ref.getOrNull()))?.attempts ?? 0;
   }
 
   /**

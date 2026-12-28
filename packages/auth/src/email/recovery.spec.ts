@@ -434,7 +434,7 @@ class RecoveryTest extends EmailTest {
     await this.op("Auth.Password.StartRecovery", { email: "lk@x.com" });
     await this.flush();
     await this.op("Auth.Password.Recover", { token: this.tokenOf(this.lastMailUrl()), password: "brandnewpass" });
-    assert.strictEqual((await Ident.ref(Ident.key("lk@x.com", "email")).get())._loginAttempts, 0);
+    assert.strictEqual(await this.attemptsOn("lk@x.com"), 0);
     assert.strictEqual(
       (await this.op("Auth.Email.Login", { email: "lk@x.com", password: "brandnewpass" })).status,
       "ok"

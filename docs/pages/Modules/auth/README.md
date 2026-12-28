@@ -1,6 +1,7 @@
 ---
 sidebar_label: "@webda/auth"
 ---
+
 # auth
 
 Authentication for Webda: login providers, account linking, access/refresh tokens, email + password with verification
@@ -19,7 +20,10 @@ pnpm add @webda/auth
   "services": {
     "Authentication": { "type": "Webda/Authentication" },
     "emailAuth": { "type": "Webda/EmailPasswordProvider", "mailer": "Mailer", "baseUrl": "https://api.example.com" },
-    "db": { "type": "MemoryStore", "models": ["Webda/User", "Webda/Ident", "Webda/RefreshToken"] }
+    "db": {
+      "type": "MemoryStore",
+      "models": ["Webda/User", "Webda/Ident", "Webda/RefreshToken", "Webda/LoginAttempts"]
+    }
   }
 }
 ```

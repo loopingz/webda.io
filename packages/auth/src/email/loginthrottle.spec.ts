@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { AttemptLedger, Ident, Password, PasswordBusy, runAsSystem, useCrypto, usePasswordHashing } from "@webda/core";
 import { EmailTest } from "../test/emailtest.js";
-import { NetworkShares, PhantomAttempts } from "../throttle.js";
+import { LoginAttempts } from "./loginattempts.model.js";
 import { signEmailToken } from "./tokens.js";
 
 let EMAIL = "owner@x.com";
@@ -52,11 +52,12 @@ class LoginThrottleTest extends EmailTest {
   async beforeEach() {
     await super.beforeEach();
     // The service outlives a test: each one starts with nothing counted and its own account
-    for (const ledger of ["attempts", "sources", "devices", "registrations"]) {
+    for (const ledger of ["sources", "registrations"]) {
       (this.email as any)[ledger] = new AttemptLedger();
     }
-    (this.email as any).phantoms = new PhantomAttempts();
-    (this.email as any).shares = new NetworkShares();
+    await runAsSystem(async () => {
+      for await (const record of LoginAttempts.iterate("")) await record.delete();
+    });
     EMAIL = `owner${accounts++}@x.com`;
   }
 
@@ -122,13 +123,13 @@ class LoginThrottleTest extends EmailTest {
   @test
   async refusedAttemptsStoreNothing() {
     this.email.getParameters().throttle.sourceFailedBeforeDelay = 2;
-    const { attempts, sources, phantoms } = this.email as any;
+    const { sources } = this.email as any;
+    const records = () => runAsSystem(async () => (await LoginAttempts.query("")).results.map((r: any) => r.rev));
     await this.logins(2, "first%@x.com", "198.51.100.1");
-    const kept = [attempts.size, sources.size, phantoms.records.size];
+    const kept = [sources.size, await records()];
     assert.deepStrictEqual([...new Set(await this.logins(20, "other%@x.com", "198.51.100.1"))], [429]);
-    assert.deepStrictEqual([attempts.size, sources.size], kept.slice(0, 2));
+    assert.deepStrictEqual([sources.size, await records()], kept);
     // The accounts tried do not take the place of the sources
-    (this.email as any).attempts = new AttemptLedger(1);
     await this.logins(5, "again%@x.com", "203.0.113.%");
     assert.strictEqual(await this.login("last@x.com", undefined, "198.51.100.1"), 429);
   }
@@ -162,9 +163,9 @@ class LoginThrottleTest extends EmailTest {
       events = [];
       return res;
     };
-    // This address on this account
+    // This address on this account: refused before the user is looked for
     await this.logins(4, EMAIL, "198.51.100.1");
-    assert.deepStrictEqual(reported().slice(-1), [[true, true, "198.51.100.1"]]);
+    assert.deepStrictEqual(reported().slice(-1), [[true, false, "198.51.100.1"]]);
     // This address on many accounts
     await this.logins(3, "nobody%@x.com", "198.51.100.1");
     assert.deepStrictEqual(reported(), [
@@ -256,13 +257,13 @@ class LoginThrottleTest extends EmailTest {
     const codes = await this.logins(34, EMAIL, "198.51.100.%");
     assert.deepStrictEqual([...new Set(codes.slice(0, 30))], [403]);
     assert.deepStrictEqual([...new Set(codes.slice(30))], [429]);
-    assert.strictEqual((await Ident.ref(Ident.key(EMAIL, "email")).get())._loginAttempts, 30);
+    assert.strictEqual(await this.attemptsOn(EMAIL), 30);
     // A source that never logged in waits, even with the right password
     assert.strictEqual(await this.login(EMAIL, PASSWORD, "198.51.100.200"), 429);
     // The owner, from the address they already used, does not
     assert.strictEqual(await this.login(EMAIL, PASSWORD, "192.0.2.10"), 200);
     // and that success leaves the count of the others as it is
-    assert.strictEqual((await Ident.ref(Ident.key(EMAIL, "email")).get())._loginAttempts, 30);
+    assert.strictEqual(await this.attemptsOn(EMAIL), 30);
     // Their own mistakes are delayed on their own address only
     assert.deepStrictEqual(await this.logins(4, EMAIL, "192.0.2.10"), [403, 403, 403, 429]);
     assert.strictEqual(await this.login(EMAIL, PASSWORD, "192.0.2.10"), 429);
@@ -270,7 +271,7 @@ class LoginThrottleTest extends EmailTest {
     assert.strictEqual(await this.login(EMAIL, PASSWORD, "192.0.2.10"), 200);
     // A new source that logs in once the delay has passed clears the account count
     assert.strictEqual(await this.login(EMAIL, PASSWORD, "198.51.100.200"), 200);
-    assert.strictEqual((await Ident.ref(Ident.key(EMAIL, "email")).get())._loginAttempts, 0);
+    assert.strictEqual(await this.attemptsOn(EMAIL), 0);
   }
 
   @test
@@ -522,7 +523,7 @@ class LoginThrottleTest extends EmailTest {
     await this.register();
     const throttle = this.email.getParameters().throttle;
     throttle.accountFailedBeforeDelay = 6;
-    const count = async () => (await Ident.ref(Ident.key(EMAIL, "email")).get())._loginAttempts;
+    const count = () => this.attemptsOn(EMAIL);
     for (const email of [EMAIL, "nobody@x.com"]) {
       // Many subnetworks of one /48, then one address, for hours
       const codes = await this.logins(8, email, "2001:db8:1:%::1");

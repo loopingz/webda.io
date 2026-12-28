@@ -3579,7 +3579,7 @@
           "description": "An identity linked to a user: `<providerUid>:<provider>`",
           "properties": {
             "_lastLoginAttemptAt": {
-              "description": "Timestamp (ms) of the last counted login attempt",
+              "description": "Timestamp (ms) of the last failed login counted by an earlier version",
               "readOnly": true,
               "type": "number"
             },
@@ -3599,7 +3599,7 @@
               "type": "number"
             },
             "_loginAttempts": {
-              "description": "Login attempts counted since the last successful login\n\nTop-level so stores can increment it atomically (nested-path atomic operations are not portable)",
+              "description": "Failed logins counted by an earlier version: `@webda/auth` now counts them in `Webda/LoginAttempts`, for every email",
               "readOnly": true,
               "type": "number"
             },
@@ -3719,7 +3719,7 @@
               "serverOnly": true
             },
             "_lastLoginAttemptAt": {
-              "description": "Timestamp (ms) of the last counted login attempt",
+              "description": "Timestamp (ms) of the last failed login counted by an earlier version",
               "readOnly": true,
               "type": "number"
             },
@@ -3739,7 +3739,7 @@
               "type": "number"
             },
             "_loginAttempts": {
-              "description": "Login attempts counted since the last successful login\n\nTop-level so stores can increment it atomically (nested-path atomic operations are not portable)",
+              "description": "Failed logins counted by an earlier version: `@webda/auth` now counts them in `Webda/LoginAttempts`, for every email",
               "readOnly": true,
               "type": "number"
             },

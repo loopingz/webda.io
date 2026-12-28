@@ -55,19 +55,39 @@ export const WEBDA_CLI_CLIENT: Omit<OAuthClient, "id"> = {
   maxSessionAge: 30 * 24 * 3600
 };
 
+/** Attributes of a client of the configuration: the others of {@link OAuthClient} are set by the server */
+const CLIENT_ATTRIBUTES: Record<keyof Omit<OAuthClient, "id" | "metadataDocument" | "registered">, true> = {
+  name: true,
+  redirect_uris: true,
+  logo: true,
+  client_uri: true,
+  defaultScope: true,
+  allowedScopes: true,
+  defaultResource: true,
+  resources: true,
+  deviceFlow: true,
+  maxSessionAge: true
+};
+
 /**
  * Validate a statically configured client
  *
  * @param id - client_id
  * @param client - definition
- * @throws CodeError when the definition is invalid
+ * @throws FatalInitError when the definition is invalid or has an attribute the server does not know: the application
+ * does not start with a client that is not what its configuration says
  */
 export function validateClient(id: string, client: any): void {
   const fail = (reason: string) => {
-    throw new WebdaError.CodeError("OAUTH_INVALID_CLIENT", `Invalid OAuth client "${id}": ${reason}`);
+    throw new WebdaError.FatalInitError(`Invalid OAuth client "${id}": ${reason}`);
   };
   if (!id) fail("empty client id");
   if (typeof client !== "object" || Array.isArray(client)) fail("definition must be an object or null");
+  if (client.client_secret !== undefined || client.token_endpoint_auth_method !== undefined) {
+    fail("the clients are public, protected by PKCE: client_secret and token_endpoint_auth_method are not supported");
+  }
+  const unknown = Object.keys(client).filter(name => !Object.prototype.hasOwnProperty.call(CLIENT_ATTRIBUTES, name));
+  if (unknown.length) fail(`unknown attribute ${unknown.join(", ")}`);
   if (typeof client.name !== "string" || !client.name) fail("name must be a non-empty string");
   if (!Array.isArray(client.redirect_uris) || !client.redirect_uris.every((u: unknown) => typeof u === "string")) {
     fail("redirect_uris must be an array of strings");

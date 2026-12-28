@@ -224,8 +224,8 @@ export class OperationCancelledError extends Error {
 }
 
 /**
- * Raised by a service `init()` when the application must not start: `Core` stops its startup instead of logging the
- * error and starting the other services (an invalid configuration for example)
+ * Raised by a service `init()`, or while its parameters are loaded, when the application must not start: `Core` stops
+ * its startup instead of logging the error and starting the other services (an invalid configuration for example)
  */
 export class FatalInitError extends Error {
   /**

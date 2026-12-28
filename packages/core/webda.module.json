@@ -1181,7 +1181,7 @@
             "default": [
               "*"
             ],
-            "description": "List of models to include\n\nIf model is prefixed with a ! it will be excluded\n\nWhat a model declares with `@Restrict` stays out, even for a model listed here",
+            "description": "List of models to include\n\nIf model is prefixed with a ! it will be excluded. A list of exclusions only means every other model\n\nAn exclusion of a `DomainService` holds for the other ones too, `GraphQLService` included, unless they list the model\nby name. An exclusion of a `GraphQLService` only holds for its own schema\n\nWhat a model declares with `@Restrict` stays out, even for a model listed here",
             "items": {
               "type": "string"
             },
@@ -3185,7 +3185,8 @@
       "PrimaryKey": [
         "uuid"
       ],
-      "Identifier": "Webda/AbstractOwnerModel"
+      "Identifier": "Webda/AbstractOwnerModel",
+      "Abstract": true
     },
     "Webda/AuditEntry": {
       "Plural": "AuditEntries",
@@ -4784,7 +4785,8 @@
         "Aggregated"
       ],
       "PrimaryKey": [],
-      "Identifier": "Webda/RoleModel"
+      "Identifier": "Webda/RoleModel",
+      "Abstract": true
     },
     "Webda/SessionModel": {
       "Plural": "SessionModels",

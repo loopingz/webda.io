@@ -250,7 +250,8 @@ schema already serves (`X`, `Xs`, `createX`, `updateX`, `deleteX`):
   subscriptions and the relations read with a query, `!User.Get` the object, its subscriptions and the links to it,
   `!User.Create`, `!User.Update` and `!User.Delete` their mutation, `!Auth.Me` the current user. The inclusions do not
   select the fields of the models: `[]` keeps them, and `["Posts.Query"]` serves every model too, with a warning at start.
-  To hide models from GraphQL, use its `models` parameter: `["*", "!MyApp/Invoice"]`, or the list of the ones to serve.
+  To hide models from GraphQL, use its `models` parameter: `["*", "!MyApp/Invoice"]`, or the list of the ones to serve. The
+  other transports still serve them, see [The `models` parameter](./Models/Models.md#the-models-parameter).
 
 ```graphql
 query {

@@ -239,6 +239,8 @@ class TombstoneTest extends SyncTest {
     } finally {
       log.mockRestore();
       hook.mockRestore();
+      // It removed the listeners of the first one
+      await this.sync.init();
     }
   }
 

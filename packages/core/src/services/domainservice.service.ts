@@ -13,7 +13,7 @@ import { runAsSystem, runWithContext, useContext } from "../contexts/execution.j
 import * as WebdaError from "../errors/errors.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { useApplication } from "../application/hooks.js";
-import { useModelMetadata } from "../core/hooks.js";
+import { useCore, useModelMetadata } from "../core/hooks.js";
 import { useInstanceStorage } from "../core/instancestorage.js";
 import { ARGUMENTS_KEYWORD, registerOperation, splitKeyArguments } from "../core/operations.js";
 import { hasSchema, registerSchema } from "../schemas/hooks.js";
@@ -28,6 +28,9 @@ import {
   CONDITIONED_QUERY,
   type ConditionedQuery,
   createModel,
+  getInstanceRuleBelowStatic,
+  getInstanceRuleSkippedBySuper,
+  getPropertyRule,
   getParentRelation,
   hasModelPermissionCheck,
   hasStaticPermissionCheck,
@@ -193,6 +196,22 @@ export const INTERNAL_MODELS: readonly string[] = [
 ];
 
 /**
+ * Base classes of the framework: never exposed by a DomainService unless listed by name in its `models` parameter.
+ * Their subclasses are the models of the applications, they are not concerned.
+ */
+export const BASE_MODELS: readonly string[] = [
+  "Webda/Model",
+  "Webda/UuidModel",
+  "Webda/CoreModel",
+  "Webda/AbstractOwnerModel",
+  "Webda/OwnerModel",
+  "Webda/RoleModel",
+  "Webda/RegistryEntry",
+  "Webda/SessionModel",
+  "Webda/AuditEntry"
+];
+
+/**
  * The class of the behavior of an attribute, taken from the generated hydration of the model: the application only
  * has the metadata of the behaviors
  * @param model - the model class
@@ -268,18 +287,16 @@ export class DomainServiceParameters extends ServiceParameters {
   /**
    * List of models to include
    *
-   * If model is prefixed with a ! it will be excluded
+   * If model is prefixed with a ! it will be excluded. A list of exclusions only means every other model
+   *
+   * An exclusion of a `DomainService` holds for the other ones too, `GraphQLService` included, unless they list the model
+   * by name. An exclusion of a `GraphQLService` only holds for its own schema
    *
    * What a model declares with `@Restrict` stays out, even for a model listed here
    *
    * @default ["*"]
    */
   models?: string[];
-  /**
-   * Used to store the excluded models
-   * @SchemaIgnore
-   */
-  private excludedModels: string[];
 
   /**
    * Load parameters with defaults for operations, naming, and query method
@@ -294,11 +311,6 @@ export class DomainServiceParameters extends ServiceParameters {
     this.nameTransfomer ??= "camelCase";
     this.queryMethod ??= "PUT";
     this.models ??= ["*"];
-    this.excludedModels = this.models.filter(i => i.startsWith("!")).map(i => i.substring(1));
-    // Only contains excluded models so a wildcard is implied
-    if (this.models.length === this.excludedModels.length) {
-      this.models = ["*"];
-    }
     return this;
   }
 
@@ -308,7 +320,11 @@ export class DomainServiceParameters extends ServiceParameters {
    * @returns the result
    */
   isIncluded(model: string) {
-    return !this.isExcluded(model) && (this.models.includes("*") || this.models.includes(model));
+    if (this.isExcluded(model)) {
+      return false;
+    }
+    // Only exclusions: a wildcard is implied
+    return this.models.every(i => i.startsWith("!")) || this.models.includes("*") || this.models.includes(model);
   }
 
   /**
@@ -326,7 +342,7 @@ export class DomainServiceParameters extends ServiceParameters {
    * @returns the result
    */
   isExcluded(model: string) {
-    return this.excludedModels.includes(model);
+    return this.models.includes(`!${model}`);
   }
 }
 
@@ -356,6 +372,15 @@ export class DomainService<
    * Application instance
    */
   app: Application;
+  /**
+   * Models left out because of the exclusion of another DomainService, already reported
+   */
+  private excludedElsewhere = new Set<string>();
+  /**
+   * Whether the exclusions of `models` only hold for the service itself: true for a service bound to one transport,
+   * whose list chooses what this transport shows
+   */
+  static ownExclusions = false;
   /**
    * Schemas
    */
@@ -921,8 +946,36 @@ export class DomainService<
   }
 
   /**
-   * Whether a model may be exposed: models of {@link INTERNAL_MODELS} and their subclasses need an explicit listing
-   * in the `models` parameter, and a model `@Restrict` leaves nothing of is never exposed
+   * The other DomainService excluding a model by name (`"!<identifier>"` in its `models` parameter) for every service:
+   * the ones with {@link DomainService.ownExclusions} are not asked
+   *
+   * The services are resolved one after the other: the configuration tells what the ones not created yet exclude.
+   * @param identifier - model identifier
+   * @returns the name of the service, undefined when none excludes the model
+   */
+  protected getExcludingService(identifier: string): string | undefined {
+    const core = useCore();
+    const configuration = core.getConfiguration();
+    const services = core.getServices();
+    return [...new Set([...Object.keys(services), ...Object.keys(configuration)])].find(name => {
+      if (name === this.getName()) {
+        return false;
+      }
+      const service = services[name];
+      const type: any = service?.constructor ?? core["moddas"][name];
+      if ((type !== DomainService && !(type?.prototype instanceof DomainService)) || type.ownExclusions) {
+        return false;
+      }
+      return service
+        ? (service as DomainService).parameters.isExcluded(identifier)
+        : configuration[name].models?.includes(`!${identifier}`);
+    });
+  }
+
+  /**
+   * Whether a model may be exposed: models of {@link INTERNAL_MODELS} and their subclasses, those of
+   * {@link BASE_MODELS} and the ones another DomainService excludes need an explicit listing in the `models` parameter,
+   * and a model `@Restrict` leaves nothing of is never exposed
    * @param model - model class
    * @param identifier - model identifier
    * @returns true when the model may be exposed
@@ -934,7 +987,21 @@ export class DomainService<
       }
       return false;
     }
-    return !isInternalModel(model) || this.parameters.isExplicitlyIncluded(identifier);
+    if (this.parameters.isExplicitlyIncluded(identifier)) {
+      return true;
+    }
+    if (isInternalModel(model) || BASE_MODELS.includes(identifier)) {
+      return false;
+    }
+    const excluding = this.getExcludingService(identifier);
+    if (excluding && !this.excludedElsewhere.has(identifier)) {
+      this.excludedElsewhere.add(identifier);
+      this.log(
+        "WARN",
+        `${identifier} is not exposed by ${this.getName()}: ${excluding} excludes it, list it by name in the models of ${this.getName()} to expose it`
+      );
+    }
+    return !excluding;
   }
 
   /**
@@ -1033,6 +1100,27 @@ export class DomainService<
           );
         }
       }
+      const below = getInstanceRuleBelowStatic(model);
+      if (below) {
+        this.log(
+          "WARN",
+          `${Metadata.Identifier}: the instance canAct of ${below.instance.name} is under the static canAct of ${below.static.name}, an action needs both to allow it. To decide alone, write the rule as static canAct(context, action, object) in ${below.instance.name}`
+        );
+      }
+      const skipped = getInstanceRuleSkippedBySuper(model);
+      if (skipped) {
+        this.log(
+          "WARN",
+          `${Metadata.Identifier}: super.canAct in the static canAct of ${skipped.static.name} is the one of ${skipped.super.name}, the instance canAct of ${skipped.instance.name} may not be asked. Call object.canAct(context, action) to ask it`
+        );
+      }
+      const property = hasStaticPermissionCheck(model) && getPropertyRule(model);
+      if (property) {
+        this.log(
+          "WARN",
+          `${Metadata.Identifier}: the instance canAct of ${property.name} seems to be a property, an action needs both this one and the static canAct to allow it. As a method, it is not asked when a static canAct is below it or in the same class: move its rule there first`
+        );
+      }
       const shortId = Metadata.Identifier.split("/").pop();
       const plural = Metadata.Plural;
       this.checkExposedNames(modelKey, [shortId, plural], exposed, models);
@@ -1041,8 +1129,12 @@ export class DomainService<
       const queryModelName = naming === "singular" ? shortId : plural;
       const modelSchema = modelKey;
       const actionsName = Object.keys(Metadata.Actions);
-      // Generated operations an action replaces or `@Restrict` keeps out of the domain
-      const isGenerated = (name: string) => !actionsName.includes(name) && !isModelRestricted(model, name);
+      // Generated operations an action replaces or `@Restrict` keeps out of the domain, and the creation of an
+      // abstract class
+      const isGenerated = (name: string) =>
+        !actionsName.includes(name) &&
+        !isModelRestricted(model, name) &&
+        !(name === "create" && Metadata.Abstract === true);
 
       // Build primary key schema for this model
       const pkSchemaName = `${modelKey}.primaryKey`;

@@ -57,6 +57,16 @@ class SecretChild extends PubBase {
   }
 }
 PubBase.Metadata.Subclasses = [SecretChild];
+/**
+ * Closed by the instance form, below the open static form of its parent
+ */
+class Notice extends PubBase {
+  static Metadata: any = { Identifier: "Test/Notice", PrimaryKey: ["uuid"], Relations: {}, Subclasses: [] };
+  canAct(): boolean | string {
+    return this.title.startsWith("secret") ? "secret" : true;
+  }
+}
+Notice.registerSerializer();
 PubBase.registerSerializer();
 SecretChild.registerSerializer();
 
@@ -151,6 +161,36 @@ describe("GraphQL permissions go through the core helper", () => {
       code: "NOT_FOUND"
     });
     assert.strictEqual((await ClosedDoc.ref("c1").get()).name, "closed");
+  });
+
+  it("an instance canAct below a static one closes every path", async () => {
+    const repo = new EventRepository(Notice, ["uuid"], new MemoryRepository(Notice, ["uuid"]));
+    registerRepository(Notice, repo as any);
+    const shown = await Notice.create({ uuid: "n1", title: "public" } as any);
+    await Notice.create({ uuid: "n2", title: "secret" } as any);
+    const svc = service();
+    const refused = { message: "Object not found", code: "NOT_FOUND" };
+    assert.deepStrictEqual(await error(() => svc.loadModelInstance("n2", Notice as any, alice)), refused);
+    assert.deepStrictEqual(await error(() => updateFromInput(Notice, "n2", { title: "x" }, alice)), refused);
+    assert.deepStrictEqual(await error(() => loadForAction(Notice, "n2", alice, "delete")), refused);
+    assert.deepStrictEqual(await error(() => createFromInput(Notice, { title: "secret" }, alice)), {
+      message: "Permission denied",
+      code: "PERMISSION_DENIED"
+    });
+    assert.deepStrictEqual(await error(() => svc.registerAsyncIterator(Notice as any, "n2", alice, "Notice")), refused);
+    const list = await svc.queryRelated({ getQuery: (q: string) => q } as any, Notice, "", alice);
+    assert.deepStrictEqual(
+      list.results.map((r: any) => r.uuid),
+      ["n1"]
+    );
+    // A subscription stops delivering an object closed after it started
+    const iterator = await svc.registerAsyncIterator(Notice as any, "n1", alice, "Notice");
+    assert.strictEqual((await iterator.next()).value.Notice.title, "public");
+    const pending = iterator.next();
+    await new Promise(resolve => setImmediate(resolve));
+    await shown.patch({ title: "secret now" } as any);
+    assert.strictEqual((await pending).value.Notice, null);
+    await iterator.return?.(undefined);
   });
 
   it("a subclass row reached through its parent is checked with both classes", async () => {

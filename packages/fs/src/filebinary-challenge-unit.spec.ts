@@ -491,7 +491,7 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     for (const [sent, served] of [
       [query.get("content-type"), "image/svg+xml; charset=utf-8"],
       ["text/html\r\nSet-Cookie: a=b", "application/octet-stream"],
-      ["text/plain;\u000bfoo=bar", "application/octet-stream"],
+      ["text/plain;\u000bfoo=bar", "text/plain"],
       [undefined, "application/octet-stream"]
     ]) {
       const ctx: WebContext = await this.newContext();

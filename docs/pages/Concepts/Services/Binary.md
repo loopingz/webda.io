@@ -49,10 +49,12 @@ download, never as a document of the application:
   which sets `Content-Disposition: attachment` and the content type;
 - otherwise the framework streams the content itself, with `Content-Disposition: attachment` and the stored file name
   (RFC 6266, with an ASCII fallback), `X-Content-Type-Options: nosniff` and
-  `Content-Security-Policy: default-src 'none'; sandbox`. There is no `Content-Length`: the response is chunked.
+  `Content-Security-Policy: default-src 'none'; sandbox`. There is no `Content-Length`: the response is chunked, and
+  cut when the content cannot be read to its end.
 
-A content type that is not a media type (`type/subtype` with optional parameters, printable ASCII) is refused with a 400
-when a binary is uploaded or announced; one that is already stored is sent as `application/octet-stream`.
+The content type is normalised when a binary is uploaded or announced: `video/webm;codecs=vp8,opus` is stored as
+`video/webm; codecs="vp8,opus"`, and a parameter that cannot be parsed is dropped. One without a valid `type/subtype` is
+refused with a 400; when it is already stored, the binary is sent as `application/octet-stream`.
 
 `streamBinary(context, { mimetype, name }, content)` from `@webda/core` sends a stored binary this way from an operation
 of yours, and `binaryDownloadHeaders({ mimetype, name })` only builds the headers.

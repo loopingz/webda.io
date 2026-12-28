@@ -424,8 +424,11 @@ A page that opened such a URL in a tab or in a frame to display an image or a PD
 URL as a resource (`<img>`, `<video>`, `<audio>`, `fetch`) still works. The signed links of GCS Storage and Azure now
 download the binary too, as the ones of S3Binary and `FileBinary` did.
 
-A stored content type that is not a media type is sent as `application/octet-stream`, and an upload or a challenge that
-announces one is refused with a 400. The size stored with a binary is the one of its content, no longer the announced
+The content type is normalised (`video/webm;codecs=vp8,opus` becomes `video/webm; codecs="vp8,opus"`, a parameter that
+cannot be parsed is dropped). An upload or a challenge whose content type has no valid `type/subtype` is refused with a
+400, and a binary already stored with one is sent as `application/octet-stream`.
+
+A binary sent by the framework has no `Content-Length`: a client cannot display the progress of the download. The size stored with a binary is the one of its content, no longer the announced
 one (a new direct upload to GCS Storage excepted). See [Binary](../Concepts/Services/Binary.md#downloads).
 
 ## Node.js

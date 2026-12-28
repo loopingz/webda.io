@@ -148,7 +148,7 @@ class StorageChallengeTest extends WebdaApplicationTest {
         `attachment; filename="l'_t__.html"; filename*=UTF-8''l%27%C3%A9t%C3%A9%22.html`
       ],
       [
-        { originalname: "o.png", mimetype: "text/plain;\u000ba=b" },
+        { originalname: "o.png", mimetype: "text/plain\u000b;a=b" },
         "application/octet-stream",
         `attachment; filename="o.png"; filename*=UTF-8''o.png`
       ],

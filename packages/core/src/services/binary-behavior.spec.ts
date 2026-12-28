@@ -5,12 +5,14 @@ import { EventEmitter } from "events";
 import { PassThrough, Readable } from "stream";
 import * as crypto from "crypto";
 import * as http from "http";
+import * as http2 from "http2";
 import * as net from "net";
 import { WebdaApplicationTest } from "../test/index.js";
 import {
   attachmentDisposition,
   binaryDownloadHeaders,
-  isMediaType,
+  safeMediaType,
+  streamBinary,
   Binary,
   BinariesImpl,
   BinariesItem,
@@ -1456,6 +1458,182 @@ class BinaryBehaviorTest extends WebdaApplicationTest {
   }
 
   /**
+   * The source of a download is released whatever happens to the response, so its file or connection never stays open
+   */
+  @test
+  async streamedBinaryReleasesItsSource() {
+    const context = (output: any): any => ({ writeHead: () => {}, getOutputStream: async () => output });
+    const info = { mimetype: "text/plain" };
+
+    // The headers cannot be sent
+    let content = new PassThrough();
+    await assert.rejects(
+      () =>
+        streamBinary(
+          {
+            ...context(undefined),
+            getOutputStream: async () => {
+              throw new Error("no output");
+            }
+          },
+          info,
+          content
+        ),
+      /no output/
+    );
+    assert.ok(content.destroyed);
+
+    // The client left before the content was ready, over HTTP/1 or HTTP/2
+    const gone = new PassThrough();
+    gone.destroy();
+    for (const output of [gone, Object.assign(new PassThrough(), { stream: { destroyed: true } })]) {
+      content = new PassThrough();
+      await streamBinary(context(output), info, content);
+      assert.ok(content.destroyed);
+    }
+
+    // The source failed while the headers were sent
+    content = new PassThrough();
+    await assert.rejects(
+      () =>
+        streamBinary(
+          {
+            ...context(undefined),
+            getOutputStream: async () => {
+              content.emit("error", new Error("early failure"));
+              return new PassThrough();
+            }
+          },
+          info,
+          content
+        ),
+      /early failure/
+    );
+    assert.ok(content.destroyed);
+
+    // The source closes before its end, before the transfer or during it: not a complete download
+    for (const early of [true, false]) {
+      content = new PassThrough();
+      content.write("part");
+      const output = new PassThrough();
+      if (early) {
+        content.destroy();
+      } else {
+        setImmediate(() => content.destroy());
+      }
+      await assert.rejects(() => streamBinary(context(output), info, content), /closed before its end/);
+      assert.ok(output.destroyed);
+    }
+
+    // The response fails: the client left, or another error
+    for (const code of ["ERR_STREAM_PREMATURE_CLOSE", "EOTHER"]) {
+      content = new PassThrough();
+      const output = new PassThrough();
+      const sent = streamBinary(context(output), info, content);
+      setImmediate(() => output.emit("error", Object.assign(new Error("output failure"), { code })));
+      if (code === "EOTHER") {
+        await assert.rejects(sent, /output failure/);
+      } else {
+        await sent;
+      }
+      assert.ok(content.destroyed);
+    }
+  }
+
+  /**
+   * Over real connections: a client gone before the content is ready, an HTTP/2 download cancelled midway, for which
+   * Node.js emits `finish`, and an HTTP/2 download whose content fails, which is not a complete one
+   */
+  @test
+  async streamedBinaryCancelledByTheClient() {
+    const parent = { instance: makeFakeParent(), attribute: "image" };
+    let content: PassThrough;
+    const service = makeServiceStub();
+    let outcome: Promise<void>;
+    let started: () => void;
+    const listener = async (_req: any, res: any) => {
+      const ctx = new WebContext(new HttpContext("localhost", "GET", "/"), res);
+      await ctx.init();
+      outcome = runWithContext(ctx, () =>
+        makeBinary(parent, service, { hash: "0a", mimetype: "text/plain" }).download()
+      ) as Promise<void>;
+      outcome.catch(() => {});
+      started();
+    };
+    for (const [server, protocol] of [
+      [http.createServer(listener), "http1"],
+      [http2.createServer(listener), "http2"]
+    ] as const) {
+      await new Promise<void>(resolve => server.listen(0, "127.0.0.1", () => resolve()));
+      const port = (server.address() as any).port;
+      let client: http2.ClientHttp2Session;
+      try {
+        // Gone before the content is ready
+        let requested = new Promise<void>(resolve => (started = resolve));
+        let ready: () => void;
+        service.get = async () => {
+          await new Promise<void>(resolve => (ready = resolve));
+          return (content = new PassThrough());
+        };
+        const closed = new Promise<void>(resolve => {
+          server.once("request", (_req: any, res: any) => (res.stream ?? res).once("close", () => resolve()));
+        });
+        if (protocol === "http1") {
+          const socket = net.connect(port, "127.0.0.1");
+          socket.on("error", () => {});
+          socket.write("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n");
+          await requested;
+          socket.destroy();
+        } else {
+          client = http2.connect(`http://127.0.0.1:${port}`);
+          const req = client.request({ ":path": "/" });
+          req.on("error", () => {});
+          req.end();
+          await requested;
+          req.close(http2.constants.NGHTTP2_CANCEL);
+        }
+        await closed;
+        while (!ready) {
+          await new Promise(resolve => setImmediate(resolve));
+        }
+        ready();
+        await outcome;
+        assert.ok(content.destroyed, protocol);
+
+        if (protocol === "http2") {
+          service.get = async () => {
+            content = new PassThrough();
+            content.write("part");
+            return content;
+          };
+          // Cancelled midway
+          requested = new Promise<void>(resolve => (started = resolve));
+          let req = client.request({ ":path": "/" });
+          req.on("error", () => {});
+          await new Promise(resolve => req.once("data", resolve));
+          await requested;
+          req.close(http2.constants.NGHTTP2_CANCEL);
+          await outcome;
+          assert.ok(content.destroyed);
+          // The content fails midway
+          requested = new Promise<void>(resolve => (started = resolve));
+          req = client.request({ ":path": "/" });
+          const failed = new Promise(resolve => req.once("error", resolve));
+          await new Promise(resolve => req.once("data", resolve));
+          await requested;
+          content.destroy(new Error("disk failure"));
+          await assert.rejects(outcome, /disk failure/);
+          assert.ok((await failed) instanceof Error);
+        }
+      } finally {
+        client?.destroy();
+        (server as any).closeAllConnections?.();
+        await new Promise<void>(resolve => server.close(() => resolve()));
+      }
+    }
+  }
+
+  /**
    * The size stored with a binary was announced by its uploader: it never frames the response. Whatever it says,
    * the client receives one response holding the whole content
    */
@@ -1554,7 +1732,7 @@ class BinaryBehaviorTest extends WebdaApplicationTest {
       "text/html",
       "text/plain; charset=utf-8",
       "image/svg+xml",
-      "application/vnd.api+json;charset=UTF-8",
+      "application/vnd.api+json; charset=UTF-8",
       'multipart/x; boundary="a b"; x=y'
     ]) {
       assert.strictEqual(type(valid), valid);
@@ -1568,9 +1746,7 @@ class BinaryBehaviorTest extends WebdaApplicationTest {
       "/html",
       "text/html\r\nSet-Cookie: x=1",
       "text/html\n",
-      "text/html; x",
       "text/html, text/plain",
-      'text/html; a="b\r\n"',
       "é/è",
       `a/${"b".repeat(300)}`,
       42,
@@ -1579,21 +1755,33 @@ class BinaryBehaviorTest extends WebdaApplicationTest {
     ]) {
       assert.strictEqual(type(invalid), "application/octet-stream", JSON.stringify(invalid));
     }
-    // Every character a regular expression calls a space, and anything outside visible ASCII, is refused
-    for (const space of "\t\n\v\f\r\u00a0\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000\ufeff") {
-      for (const invalid of [`text/plain;${space}a=b`, `text/plain${space};a=b`, `text/plain; a="b${space}"`]) {
-        assert.strictEqual(type(invalid), "application/octet-stream", JSON.stringify(invalid));
-        assert.strictEqual(isMediaType(invalid), false);
+    // A parameter that cannot be parsed is dropped, with every character that is not printable ASCII
+    for (const space of "\n\v\f\r\u00a0\u1680\u2000\u200a\u2028\u2029\u202f\u205f\u3000\ufeff") {
+      for (const mimetype of [`text/plain;${space}a=b`, `text/plain; a="b${space}"`, `text/plain; a=b${space}c`]) {
+        assert.strictEqual(type(mimetype), "text/plain", JSON.stringify(mimetype));
       }
+      assert.strictEqual(type(`text/plain${space};a=b`), "application/octet-stream", JSON.stringify(space));
     }
-    for (const invalid of [
-      "text/plain;\r\nfoo=bar",
-      "text/plain;\u2028a=b",
-      "text/plain ;\x0b a=b",
-      "text/pl\x7fain"
+    // What browsers send is parsed leniently, and written strictly
+    for (const [sent, served] of [
+      ["video/webm;codecs=vp8,opus", 'video/webm; codecs="vp8,opus"'],
+      ["video/x-matroska;codecs=avc1,opus", 'video/x-matroska; codecs="avc1,opus"'],
+      ['audio/webm;codecs="opus"', "audio/webm; codecs=opus"],
+      ["text/plain;", "text/plain"],
+      ["text/plain; charset=utf-8;", "text/plain; charset=utf-8"],
+      [" Text/HTML \t;\tCharset = UTF-8 ;; ", "text/html; charset=UTF-8"],
+      ['a/b; t="x;y\\"z\\\\"; u=1', 'a/b; t="x;y\\"z\\\\"; u=1'],
+      ['a/b; t=""; u=', 'a/b; t=""'],
+      ["a/b; x; =1; é=1; y=2; Y=3", "a/b; y=2"],
+      ['a/b; t="open; u=1', "a/b; u=1"],
+      [`a/b; long=${"c".repeat(260)}; y=2`, "a/b; y=2"]
     ]) {
-      assert.strictEqual(type(invalid), "application/octet-stream", JSON.stringify(invalid));
+      assert.strictEqual(type(sent), served, sent);
+      assert.strictEqual(safeMediaType(served), served, "stable");
     }
+    assert.strictEqual(type(`a/b;${'"'.repeat(1_000_000)}`), "application/octet-stream");
+    assert.strictEqual(type(`a/b;${'"'.repeat(4000)}`), "a/b");
+    assert.strictEqual(type(`${"a".repeat(200)}/${"b".repeat(200)}`), "application/octet-stream");
     // What is sent is what Node accepts as a header value
     const response = new http.ServerResponse(new http.IncomingMessage(null as any));
     for (let code = 0; code < 0x3100; code++) {
@@ -1844,7 +2032,7 @@ class BinaryServiceUnitTest extends WebdaApplicationTest {
     ctx.setParameters({ size: 3, mimetype: "text/plain", name: "f.txt" } as any);
     assert.strictEqual((await svc.getFile(ctx)).size, 5);
     // A content type that is not a media type is refused
-    for (const mimetype of ["text/plain;\u000ba=b", "text/html\r\nX: 1", "nope", ["text/plain"]]) {
+    for (const mimetype of ["text/plain\u000b;a=b", "text/html\r\nX: 1", "nope", ["text/plain"]]) {
       ctx.setParameters({ mimetype } as any);
       await assert.rejects(() => svc.getFile(ctx), WebdaError.BadRequest, JSON.stringify(mimetype));
     }
@@ -2001,7 +2189,7 @@ class BinaryServiceUnitTest extends WebdaApplicationTest {
     const single = makeBinary({ instance: makeFakeParent(), attribute: "image" }, service);
     const many = makeBinaries({ instance: makeFakeParent(), attribute: "photos" }, service);
     await runWithCtx({}, async () => {
-      for (const mimetype of ["text/plain;\u000ba=b", "text/html\r\nX: 1", "nope", 42, ["text/plain"]]) {
+      for (const mimetype of ["text/plain\u000b;a=b", "text/html\r\nX: 1", "nope", 42, ["text/plain"]]) {
         for (const target of [single, many]) {
           await assert.rejects(
             () => target.attachChallenge({ hash: "0a", challenge: "0b", mimetype } as any),
@@ -2017,9 +2205,16 @@ class BinaryServiceUnitTest extends WebdaApplicationTest {
       }
     });
     assert.strictEqual(service.putRedirectUrl.callCount, 4);
+    // The store receives the normalised type
+    await runWithCtx({}, async () => {
+      for (const target of [single, many]) {
+        await target.attachChallenge({ hash: "0a", challenge: "0b", mimetype: "video/webm;codecs=vp8,opus" } as any);
+        assert.strictEqual(service.putRedirectUrl.lastCall.args[2].mimetype, 'video/webm; codecs="vp8,opus"');
+      }
+    });
     const svc = this.makeService();
     for (const [sent, stored] of [
-      ["text/plain;\u000ba=b", "application/octet-stream"],
+      ["text/plain;\u000ba=b", "text/plain"],
       ["text/html\r\nX: 1", "application/octet-stream"],
       ["", "application/octet-stream"],
       ["image/png", "image/png"],

@@ -171,7 +171,7 @@ class BlobTest extends AzureTest {
       contentType: "text/html"
     });
     await service.getSignedUrlFromMap(
-      { hash, originalname: "o.txt", mimetype: "text/plain;\u000ba=b" } as any,
+      { hash, originalname: "o.txt", mimetype: "text/plain\u000b;a=b" } as any,
       60,
       {} as any
     );

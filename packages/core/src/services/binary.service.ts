@@ -2,8 +2,7 @@ import * as crypto from "crypto";
 import * as fs from "fs";
 import * as mime from "mime-types";
 import * as path from "path";
-import { Readable } from "stream";
-import { pipeline } from "stream/promises";
+import { Readable, Writable } from "stream";
 import * as WebdaError from "../errors/errors.js";
 import { Service } from "./service.js";
 import { NotEnumerable, streamToBuffer, FileSize } from "@webda/utils";
@@ -595,7 +594,7 @@ export class Binary<T extends object = {}> extends BinaryMap<T> {
       return; // already linked
     }
     checkUploadSize(service, body);
-    checkMimetype(body.mimetype);
+    body.mimetype = announcedMediaType(body.mimetype);
     const url = await service.putRedirectUrl(parent.instance, parent.attribute, body, context);
     const md5 = Buffer.from(body.hash, "hex").toString("base64");
     return {
@@ -984,7 +983,7 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
       return; // dedup
     }
     checkUploadSize(service, body);
-    checkMimetype(body.mimetype);
+    body.mimetype = announcedMediaType(body.mimetype);
     const url = await service.putRedirectUrl(parent.instance, parent.attribute, body, context);
     const md5 = Buffer.from(body.hash, "hex").toString("base64");
     return {
@@ -1216,44 +1215,85 @@ function checkUploadSize(service: { parameters?: { maxUploadSize?: number } }, b
 }
 
 /**
- * A media type with its parameters (RFC 9110, section 8.3.1), limited to printable ASCII: the only white space is the
- * space, and a quoted value holds no escape
+ * A token (RFC 9110, section 5.6.2)
  */
-const MEDIA_TYPE =
-  /^[\w!#$%&'*+.^`|~-]+\/[\w!#$%&'*+.^`|~-]+(?: *; *[\w!#$%&'*+.^`|~-]+=(?:[\w!#$%&'*+.^`|~-]+|"[\x20\x21\x23-\x5b\x5d-\x7e]*"))*$/;
+const TOKEN = /^[\w!#$%&'*+.^`|~-]+$/;
 
 /**
- * Longest media type accepted, in characters
+ * Longest media type written, in characters
  */
 const MAX_MEDIA_TYPE = 255;
 
 /**
- * Whether a value is a media type that can be sent in a `Content-Type` header
- * @param value - the value to check
- * @returns true for a media type
+ * Longest media type read, in characters
  */
-export function isMediaType(value: unknown): value is string {
-  return typeof value === "string" && value.length <= MAX_MEDIA_TYPE && MEDIA_TYPE.test(value);
+const MAX_MEDIA_TYPE_INPUT = 4096;
+
+/**
+ * Rewrite a content type so it can be sent in a `Content-Type` header (RFC 9110, section 8.3.1), in printable ASCII
+ *
+ * Browsers and libraries do not all write it strictly (`video/webm;codecs=vp8,opus`, `text/plain;`): it is written
+ * again from its parts, names in lower case and values quoted when needed. A parameter that cannot be parsed, is
+ * repeated, or does not fit is dropped
+ * @param value - the content type
+ * @returns the media type, undefined when the value has no valid `type/subtype`
+ */
+function normalizeMediaType(value: unknown): string | undefined {
+  if (typeof value !== "string" || value.length > MAX_MEDIA_TYPE_INPUT) {
+    return undefined;
+  }
+  const trim = (text: string) => text.replace(/^[ \t]+/, "").replace(/(?<![ \t])[ \t]+$/, "");
+  const [essence] = value.split(";", 1);
+  let result = trim(essence).toLowerCase();
+  const names = result.split("/");
+  if (names.length !== 2 || !names.every(name => TOKEN.test(name)) || result.length > MAX_MEDIA_TYPE) {
+    return undefined;
+  }
+  const seen = new Set<string>();
+  // A separator inside a quoted value does not end the parameter; a quote that is never closed is a plain character
+  const parameters = value.substring(essence.length).match(/(?:[^;"]|"(?:[^"\\]|\\[^])*"|")+/g) ?? [];
+  for (const parameter of parameters) {
+    const equal = parameter.indexOf("=");
+    const name = trim(parameter.substring(0, Math.max(equal, 0))).toLowerCase();
+    const raw = trim(parameter.substring(equal + 1));
+    const quoted = /^"((?:[^"\\]|\\[^])*)"$/.exec(raw);
+    const content = quoted ? quoted[1].replace(/\\([^])/g, "$1") : raw;
+    if (!TOKEN.test(name) || seen.has(name) || (!quoted && !/^[^"\\]+$/.test(raw)) || !/^[\x20-\x7e]*$/.test(content)) {
+      continue;
+    }
+    const written = `; ${name}=${TOKEN.test(content) ? content : `"${content.replace(/["\\]/g, "\\$&")}"`}`;
+    if (result.length + written.length <= MAX_MEDIA_TYPE) {
+      seen.add(name);
+      result += written;
+    }
+  }
+  return result;
 }
 
 /**
- * The media type to serve a binary with
- * @param value - the stored content type, chosen by the uploader
- * @returns the value when it is a media type, `application/octet-stream` otherwise
+ * The media type to store or serve a binary with
+ * @param value - the content type, chosen by the uploader
+ * @returns the normalised media type, `application/octet-stream` when the value is not one
  */
 export function safeMediaType(value: unknown): string {
-  return isMediaType(value) ? value : "application/octet-stream";
+  return normalizeMediaType(value) ?? "application/octet-stream";
 }
 
 /**
- * Reject an announced content type that is not a media type. None (or an empty one: a browser that does not know the
- * type of a file) is accepted
+ * Normalise an announced content type, and reject one that is not a media type. None (or an empty one: a browser that
+ * does not know the type of a file) is accepted
  * @param mimetype - the announced content type
+ * @returns the normalised media type, or the value when none is announced
  */
-function checkMimetype(mimetype: unknown): void {
-  if (mimetype !== undefined && mimetype !== null && mimetype !== "" && !isMediaType(mimetype)) {
+function announcedMediaType(mimetype: any): string | undefined {
+  if (mimetype === undefined || mimetype === null || mimetype === "") {
+    return mimetype;
+  }
+  const normalized = normalizeMediaType(mimetype);
+  if (normalized === undefined) {
     throw new WebdaError.BadRequest("Invalid mimetype");
   }
+  return normalized;
 }
 
 /**
@@ -1265,8 +1305,8 @@ const MAX_DISPOSITION_NAME = 255;
  * Build the `Content-Disposition` header of a download (RFC 6266) for a file name chosen by an uploader
  *
  * The name is sent twice: a quoted ASCII fallback for old clients and an RFC 5987 UTF-8 `filename*`. Control
- * characters and the ones that reorder the displayed text are dropped, and quotes, backslashes, separators and non-ASCII characters never reach the quoted
- * form, so a name can neither end the header nor add a parameter to it
+ * characters and the ones that reorder the displayed text are dropped, and quotes, backslashes, separators and
+ * non-ASCII characters never reach the quoted form, so a name can neither end the header nor add a parameter to it
  * @param name - the file name, as stored with the binary
  * @returns the header value
  */
@@ -1318,7 +1358,7 @@ export function binaryDownloadHeaders(info: { mimetype?: unknown; name?: unknown
  *
  * The headers are flushed before the first byte: written to the response stream directly, the content would leave
  * with the default headers of the transport, without content type. When the content cannot be read to its end the
- * response is destroyed, so the client does not take a part for the whole
+ * response is destroyed, so the client does not take a part for the whole. The content is released in every case
  * @param context - the operation context
  * @param info - the stored binary information
  * @param info.mimetype - its content type
@@ -1331,17 +1371,53 @@ export async function streamBinary(
   content: Readable
 ): Promise<void> {
   context.writeHead(200, binaryDownloadHeaders(info));
-  // Without a listener, a read error raised while the headers are flushed stops the process: the pipeline reports it
-  content.on("error", () => {});
-  const output = await context.getOutputStream();
+  // A stream that fails without a listener is an uncaught exception, while the headers are sent too
+  let failure: { err: any } | undefined;
+  content.on("error", err => (failure ??= { err }));
+  let output: Writable;
   try {
-    await pipeline(content, output);
+    output = await context.getOutputStream();
   } catch (err) {
-    // The client left before the end: there is nobody to answer
-    if (err?.code !== "ERR_STREAM_PREMATURE_CLOSE") {
-      throw err;
-    }
+    content.destroy();
+    throw err;
   }
+  await new Promise<void>((resolve, reject) => {
+    let settled = false;
+    const settle = (complete: () => void) => {
+      if (settled) return;
+      settled = true;
+      // Whatever the outcome: `finish` does not mean sent, an HTTP/2 response emits it when its client cancels too
+      content.destroy();
+      complete();
+    };
+    const fail = (err: any) =>
+      settle(() => {
+        output.destroy(err);
+        reject(err);
+      });
+    const closedEarly = () => fail(new Error("The binary content closed before its end"));
+    // The client left before the content was ready: `close` is not emitted again
+    if (output.destroyed || (output as any).stream?.destroyed) {
+      return settle(resolve);
+    }
+    output.on("error", (err: any) => (err?.code === "ERR_STREAM_PREMATURE_CLOSE" ? settle(resolve) : fail(err)));
+    output.on("finish", () => settle(resolve));
+    // Closed before it finished: the client went away
+    output.on("close", () => settle(resolve));
+    // Destroyed with an error that is not emitted yet, or already emitted
+    const failed = failure?.err ?? content.errored;
+    if (failed) {
+      return fail(failed);
+    }
+    if (content.destroyed) {
+      return closedEarly();
+    }
+    let ended = false;
+    content.on("error", fail);
+    content.on("end", () => (ended = true));
+    content.on("close", () => ended || closedEarly());
+    content.pipe(output);
+  });
 }
 
 /** Parameters for BinaryService, defining model mappings and max upload size */
@@ -2014,8 +2090,7 @@ export abstract class BinaryService<
     if (contentType && !contentType.toLowerCase().startsWith("multipart/")) {
       mimetype ??= contentType;
     }
-    checkMimetype(mimetype);
-    mimetype ||= "application/octet-stream";
+    mimetype = announcedMediaType(mimetype) || "application/octet-stream";
     name ??= "data.bin";
     return new MemoryBinaryFile(buffer, {
       mimetype,

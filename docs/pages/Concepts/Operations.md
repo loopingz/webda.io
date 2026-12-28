@@ -347,13 +347,16 @@ input has its own time.
 
 - Only a small input, checked by a schema that is proven to be fast, has no clock, and costs what it did. For the others the
   clock costs less than a tenth of a millisecond.
-- The references (`$ref`) that are followed, the items, the names and the characters read are counted, and an input that needs
-  more than 10,000,000 of them is a `400` (`The input takes too much work to validate`). A recursive type with a union reaches
-  one of the two limits with about 20 levels, when several branches of the union each hold the type again: give them a property that
-  tells them apart, and put the recursion in one branch.
-- A small input gets all its errors. A large one, above 100,000 of what is counted, or 1,000,000 divided by the size of the
-  schema when that is less, only gets the first: the list of its errors could fill the memory. For a
-  schema of 100 values, that is a list of thousands of objects, or a text of 80,000 characters. Correct it, and the next one comes.
+- The references (`$ref`) that are followed, the items, the names and the characters read are counted, and an input
+  that needs more than 10,000,000 of them is a `400` (`The input takes too much work to validate`). A recursive type
+  with a union reaches one of the two limits with 23 levels, when two branches of the union each validate the type
+  again before they fail. The first property that does not match ends a branch: declare the one that tells the
+  branches apart (`kind: "a"`) before the recursive one, or put the recursion in one branch.
+- A small input gets all its errors. A large one, above 100,000 of what is counted, or 1,000,000 divided by the size
+  of the schema when that is less, only gets the first, with the ones of each branch when it is a union: the list of
+  its errors could fill the memory. For a schema of 100 values, that is a list of thousands of objects, or a text of
+  80,000 characters. The limit is 2,000 for a schema that refers to another one. Correct the error, and the next one
+  comes.
 
 Change the time, and the 10,000,000 in proportion, with one parameter:
 

@@ -797,15 +797,15 @@ class PushTest extends SyncTest {
       op: "create" as const,
       patch: { title: "t", status, tree }
     });
-    // Each branch of the union validates the values below again
+    // Each branch of the union validates the values below again, before it looks at the kind
     const tree = { $ref: "#/definitions/Tree" };
-    const branch = { type: "object", properties: { a: tree }, required: ["a"] };
+    const branch = (kind: object) => ({ type: "object", properties: { a: tree, kind }, required: ["a"] });
     const schema = {
       ...NOTE_SCHEMA,
       properties: { ...NOTE_SCHEMA.properties, status: { type: "string", pattern: "^([a-z]+)*$" }, tree },
-      definitions: { Tree: { anyOf: [{ ...branch, required: ["a", "b"] }, branch, { type: "number" }] } }
+      definitions: { Tree: { anyOf: [branch({ const: 1 }), branch({}), { type: "number" }] } }
     };
-    const deep = (levels: number) => JSON.parse('{"a":'.repeat(levels) + "1" + "}".repeat(levels));
+    const deep = (levels: number) => JSON.parse('{"a":'.repeat(levels) + "1" + ',"kind":2}'.repeat(levels));
     const summary = (results: any[]) => results.map(r => [r.mutationId, r.status, r.error?.code]);
     registerSchema("$WEBDA_Test/Note", schema, true);
     // Less work than by default, for the slow machines
@@ -828,9 +828,10 @@ class PushTest extends SyncTest {
           ["v4", "ok", undefined]
         ]);
       });
-      // The clock expires with the second one
-      const late = (value: any) => (value.status === "late" ? 0 : 1e6);
-      const mutations = [create(6, "open"), create(7, "late"), create(8, "open")];
+      // The pattern never ends on the second one: only the clock stops it
+      const endless = `${"a".repeat(60)}!`;
+      const late = (value: any) => (value.status === endless ? 50 : 1e6);
+      const mutations = [create(6, "open"), create(7, endless), create(8, "open")];
       assert.deepStrictEqual(summary(await withValidationClock(() => this.push(mutations), late)), [
         ["v6", "ok", undefined]
       ]);

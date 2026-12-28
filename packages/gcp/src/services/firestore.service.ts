@@ -599,7 +599,8 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     const res = await query.limit(limit).get();
     let results = res.docs.map(d => this.fromFirestore(d.data()));
     if (filter.children.length) {
-      results = results.filter(r => filter.eval(r));
+      const budget = WebdaQL.evaluationBudget();
+      results = results.filter(r => filter.eval(r, budget));
     }
     return {
       results,

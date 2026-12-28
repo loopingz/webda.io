@@ -13,6 +13,7 @@ import {
   parseSubjectKey,
   useApplication,
   useModel,
+  runWithQueryBudget,
   useContext,
   useModelMetadata,
   useRepository,
@@ -576,7 +577,9 @@ export class SyncService extends Service<SyncServiceParameters> {
         continue;
       }
       const synced = this.toSynced(ref.model, object);
-      const inScope = validated.some(s => s.model === ref.model && s.validator.eval(synced.object));
+      const inScope = runWithQueryBudget(useContext(), () =>
+        validated.some(s => s.model === ref.model && s.validator.eval(synced.object))
+      );
       if (inScope && (await this.canRead(object, ref.model))) {
         upserts.push(synced);
       } else {
@@ -615,7 +618,7 @@ export class SyncService extends Service<SyncServiceParameters> {
       query += escape([" OFFSET ", ""], [await unsealContinuationToken(continuationToken, binding)]);
     }
     // Not queryModelWithPermissions: it drops the token when its scan budget finds no readable row
-    const res = await (useModel(valid.model) as any).query(query);
+    const res = await runWithQueryBudget<Promise<any>>(useContext(), () => (useModel(valid.model) as any).query(query));
     const objects: SyncedObject[] = [];
     for (const object of res.results) {
       if (await this.canRead(object, valid.model)) objects.push(this.toSynced(valid.model, object));

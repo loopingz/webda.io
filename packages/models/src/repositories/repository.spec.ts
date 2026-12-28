@@ -661,6 +661,13 @@ export class CovRepositoryTest {
       [5, 4, 3]
     );
 
+    // simulateFind with a filter
+    const filtered = await MemoryRepository.simulateFind(parse("order > 3 AND state LIKE 'C%'"), ids, repo);
+    assert.deepStrictEqual(
+      filtered.results.map(d => d.id),
+      [1, 2]
+    );
+
     // findInStorage throws when a listed key disappears before get (type-indexed path)
     const indexedStorage = {
       keys: () => ["1"],

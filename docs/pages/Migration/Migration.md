@@ -198,6 +198,34 @@ variable is not escaped: put its values in [parameters](../Modules/ql/Parameters
 - The `continuationToken` of `Sync.Snapshot` is sealed. A client in the middle of a snapshot during the upgrade gets a
   `400` and starts its snapshot again.
 
+## `LIKE` matches the whole value
+
+`LIKE` evaluated in the process (MemoryStore, FileStore, the filters DynamoDB and Firestore evaluate after their
+query, permission queries, GraphQL filters) and on MongoDB matched a value that **contained** the pattern. It now
+matches the whole value, as the SQL stores always did: `name LIKE 'adm'` no longer matches `admin`.
+
+- Write `name LIKE '%adm%'` for "contains", `name LIKE 'adm%'` for "starts with".
+- `\\` in a pattern is now a literal backslash, next to `\%` and `\_`; a lone backslash before another character is
+  still itself. PostgreSQL read `\x` as `x`: it now follows the same rule.
+- `ComparisonExpression.likeToRegex()` is removed: use `WebdaQL.likeMatch(value, pattern)`, or
+  `WebdaQL.parseLikePattern(pattern)` to translate a pattern. The limit of 16 wildcards is gone, the limit of 512
+  characters is checked when the query is parsed.
+- MongoDB receives `{ $regex, $options: "s" }` built by `likeToMongoRegex()` of `@webda/mongodb` instead of a `RegExp`.
+
+## Size of a query
+
+A query longer than 65,536 characters, nesting parentheses deeper than 64 levels or holding more than 1,024 terms
+(comparisons and values of `IN` lists) is refused with a `SyntaxError`. Code that builds a larger query, for instance an
+`IN` list of several thousand keys, should send it in batches, or raise the limits at startup with
+`WebdaQL.setQueryLimits({ maxTerms: 5000 })`.
+
+A filter the process evaluates by itself (MemoryStore, FileStore, the part of a filter DynamoDB and Firestore cannot
+run, `LIKE` on SQLite, offline scopes, GraphQL filters) may take 50 million steps for one client request, or for one
+query of the application: about 25 MB of text searched by a `LIKE`. Past it the query fails with a
+`WebdaQL.QueryCostError` (400 for a client). Add a selective condition before the `LIKE` (terms are evaluated from left
+to right), or raise `maxSteps`. SQLite databases opened outside of `@webda/sqlite` do not have the `webda_like()`
+function the generated SQL uses.
+
 ## Attributes in the client queries
 
 A query sent by a client can only filter and sort on the attributes of the output schema of the model

@@ -1,5 +1,7 @@
 import { registerWebdaPackage } from "@webda/utils";
 export * from "./query.js";
+export * from "./like.js";
+export * from "./limits.js";
 export * from "./webdaql-string.js";
 export * from "./bind.js";
 export * from "./aggregation.js";

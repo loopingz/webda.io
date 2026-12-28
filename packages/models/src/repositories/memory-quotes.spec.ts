@@ -57,6 +57,18 @@ class MemoryQuotesTest {
   }
 
   @test
+  async likeMatchesTheWholeValueInOnePass() {
+    const repo = await this.fill();
+    await repo.create({ uuid: "c", name: `${"a".repeat(20000)}!`, files: [] } as any);
+    assert.deepStrictEqual(await this.uuids(repo, "name LIKE 'other'"), ["b"]);
+    assert.deepStrictEqual(await this.uuids(repo, "name LIKE 'the'"), []);
+    assert.deepStrictEqual(await this.uuids(repo, "name LIKE '%the%'"), ["b"]);
+    // Many wildcards with many places to go, on a value that matches none: one pass per wildcard
+    assert.deepStrictEqual(await this.uuids(repo, "name LIKE '%a%a%a%a%a%a%b'"), []);
+    assert.deepStrictEqual(await this.uuids(repo, "name LIKE '%a%a%a%a%a%a%!'"), ["c"]);
+  }
+
+  @test
   async collectionItemsWithApostrophes() {
     const repo = await this.fill();
     await repo.upsertItemToCollection("a", "files" as any, { name: this.name, hash: this.injection } as any);

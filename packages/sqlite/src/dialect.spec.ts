@@ -53,6 +53,8 @@ describe("helpers", () => {
     expect(globPattern("100\\%")).toBe("100%");
     expect(globPattern("x\\_y")).toBe("x_y");
     expect(globPattern("*?[")).toBe("[*][?][[]");
+    expect(globPattern("a\\\\%")).toBe("a\\*");
+    expect(globPattern("a\\b%%c")).toBe("a\\b*c");
   });
 });
 
@@ -86,8 +88,13 @@ describe("SQLiteDialect query translation", () => {
     );
   });
 
-  it("translates LIKE to a case-sensitive GLOB", async () => {
+  it("translates a LIKE prefix to a case-sensitive GLOB, any other pattern to the function of the client", async () => {
     expect(await where("s LIKE 'o''brien%'")).toBe(`${T("$.s")} GLOB 'o''brien*'`);
+    expect(await where("s LIKE 'a*'")).toBe(`${T("$.s")} GLOB 'a[*]'`);
+    expect(await where("s LIKE '%'")).toBe(`${T("$.s")} GLOB '*'`);
+    expect(await where("s LIKE '%o''brien%'")).toBe(`webda_like(${T("$.s")}, '%o''brien%')`);
+    expect(await where("s LIKE 'a_'")).toBe(`webda_like(${T("$.s")}, 'a_')`);
+    expect(await where("s LIKE 'a%b'")).toBe(`webda_like(${T("$.s")}, 'a%b')`);
   });
 
   it("escapes quotes in values", async () => {

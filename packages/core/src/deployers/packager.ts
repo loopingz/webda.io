@@ -56,7 +56,30 @@ const DEFAULT_IGNORES = [
 /**
  * Names of the files holding keys or passwords, packaged only when they are named
  */
-const KEY_FILES = /^(keys\.json|\.env.*|.*\.(pem|key))$/i;
+const KEY_FILES = new RegExp(
+  "^(" +
+    [
+      "keys\\.json",
+      "\\.env.*|.*\\.env",
+      // Certificates are read to find a private key
+      ".*\\.(pem|crt|cer)",
+      ".*\\.(key|p8|p12|pfx|jks|keystore|ppk)",
+      "id_(rsa|dsa|ecdsa|ed25519)(?!.*\\.pub$).*",
+      "\\.npmrc|[._]netrc|\\.pgpass|\\.git-credentials|kubeconfig"
+    ].join("|") +
+    ")(\\.(bak|old|orig|save)|~)?$",
+  "i"
+);
+
+/**
+ * Names of the {@link KEY_FILES} that can also hold only a public key or a certificate
+ */
+const PEM_FILES = /\.(pem|crt|cer)(\.\w+|~)?$/i;
+
+/**
+ * Content of the JSON key of a Google service account, whatever the name of the file
+ */
+const SERVICE_ACCOUNT = [/"type"\s*:\s*"service_account"/, /"private_key"\s*:/];
 
 /**
  * Types of the PEM blocks anybody can read
@@ -103,8 +126,9 @@ export interface PackageOptions {
   /**
    * Key files to package, as paths within the package like `certs/client.pem`
    *
-   * `keys.json`, `.env*`, `*.key` and `*.pem` (except a public key or certificate) are left out, unless they are
-   * named here or in the `files` of the `package.json`.
+   * The files that hold a key or a password by their name (`keys.json`, `.env*`, `*.key`, `*.p12`, `id_rsa`, `.npmrc`…)
+   * or their content (a private key in a `.pem`, a Google service account) are left out, unless they are named here or
+   * in the `files` of the `package.json`.
    */
   keyFiles?: string[];
   /**
@@ -219,18 +243,27 @@ interface PackageRules {
  * Whether a file holds a key or a password
  * @param target - its path within the package
  * @param source - the file
- * @returns false for the other files, and for a `.pem` file with only public keys and certificates
+ * @returns false for the other files, and for a certificate or `.pem` file with only public keys and certificates
  */
 function isKeyFile(target: string, source: string): boolean {
-  const names = [basename(target), basename(source)].filter(name => KEY_FILES.test(name));
-  if (!names.length) {
-    return false;
+  const names = [basename(target), basename(source)];
+  const keyNames = names.filter(name => KEY_FILES.test(name));
+  if (!keyNames.length) {
+    if (!names.some(name => /\.json$/i.test(name))) {
+      return false;
+    }
+    const content = readFileSync(source, "utf-8");
+    return SERVICE_ACCOUNT.every(pattern => pattern.test(content));
   }
-  if (!names.every(name => /\.pem$/i.test(name) && !name.toLowerCase().startsWith(".env"))) {
+  if (!keyNames.every(name => PEM_FILES.test(name) && !/^(\.env|id_)/i.test(name))) {
     return true;
   }
   const blocks = [...readFileSync(source, "latin1").matchAll(/-----BEGIN ([^-\r\n]*)-----/g)];
-  return !blocks.length || !blocks.every(([, type]) => PUBLIC_PEM.test(type));
+  if (!blocks.length) {
+    // A certificate can be binary, a `.pem` file cannot
+    return keyNames.some(name => /\.pem/i.test(name));
+  }
+  return !blocks.every(([, type]) => PUBLIC_PEM.test(type));
 }
 
 /**
@@ -511,12 +544,13 @@ export function writeApplicationPackage(pkg: ApplicationPackage, output: string)
  * units, its `cachedModules` imports rewritten to the packaged locations and the git information baked;
  * with the {@link PACKAGED_MARKER} file, the CLI loads it without scanning the modules.
  *
- * @param app - the loaded application
  * The files holding keys are left out with a warning, unless they are named: see {@link PackageOptions.keyFiles}.
  *
+ * @param app - the loaded application
  * @param options - ignores, excludes and modules
  * @returns the files and configuration of the package
  * @throws CodeError PACKAGE_OUTSIDE_PROJECT if a link or an entry of `files` leads out of the project
+ * @throws CodeError PACKAGE_KEY_FILE_NOT_FOUND if an entry of `keyFiles` is not a file of the package
  */
 export async function packageApplication(app: Application, options: PackageOptions = {}): Promise<ApplicationPackage> {
   const appPath = app.applicationPath;
@@ -598,6 +632,14 @@ export async function packageApplication(app: Application, options: PackageOptio
     placed.push({ real, target });
     addPackageFiles(real, target, files, accept, keyFiles);
     queue.push(...dependenciesOf(readPackage(real), false).map(dep => ({ ...dep, from: real, parent: target })));
+  }
+
+  const missing = keyFiles.filter(name => !files.some(file => file.target === name));
+  if (missing.length) {
+    throw new WebdaError.CodeError(
+      "PACKAGE_KEY_FILE_NOT_FOUND",
+      `The 'keyFiles' package option names ${missing.join(", ")}: not a file of the package, name each file and not its folder`
+    );
   }
 
   // Packaged configuration

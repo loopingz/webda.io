@@ -405,8 +405,9 @@ versions of Webda 4 ignored it.
 
 ## Key files are not packaged
 
-`webda package` and the container, Lambda and Azure packages no longer contain `keys.json`, `.env*`, `*.key` and the `*.pem`
-files that hold a private key. An application that reads one of them from its package must get it from the platform at
+`webda package` and the container, Lambda and Azure packages no longer contain the usual key files: `keys.json`, `.env*`,
+`.npmrc`, `.netrc`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `id_rsa`, the `*.pem` that hold a private key, the JSON key of a Google
+service account… An application that reads one of them from its package must get it from the platform at
 runtime, or name it in the `files` of its `package.json` or in the `keyFiles` package option. A link that leaves the
 application stops the packaging, and a file that only its owner can read is not made readable by everybody. See
 [Files left out of a package](../Deployments/Deployments.md#files-left-out-of-a-package).

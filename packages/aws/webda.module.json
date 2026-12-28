@@ -407,7 +407,7 @@
                 "type": "array"
               },
               "keyFiles": {
-                "description": "Key files to package, as paths within the package like `certs/client.pem`\n\n`keys.json`, `.env*`, `*.key` and `*.pem` (except a public key or certificate) are left out, unless they are\nnamed here or in the `files` of the `package.json`.",
+                "description": "Key files to package, as paths within the package like `certs/client.pem`\n\nThe files that hold a key or a password by their name (`keys.json`, `.env*`, `*.key`, `*.p12`, `id_rsa`, `.npmrc`…)\nor their content (a private key in a `.pem`, a Google service account) are left out, unless they are named here or\nin the `files` of the `package.json`.",
                 "items": {
                   "type": "string"
                 },
@@ -1206,7 +1206,7 @@
                 "type": "array"
               },
               "keyFiles": {
-                "description": "Key files to package, as paths within the package like `certs/client.pem`\n\n`keys.json`, `.env*`, `*.key` and `*.pem` (except a public key or certificate) are left out, unless they are\nnamed here or in the `files` of the `package.json`.",
+                "description": "Key files to package, as paths within the package like `certs/client.pem`\n\nThe files that hold a key or a password by their name (`keys.json`, `.env*`, `*.key`, `*.p12`, `id_rsa`, `.npmrc`…)\nor their content (a private key in a `.pem`, a Google service account) are left out, unless they are named here or\nin the `files` of the `package.json`.",
                 "items": {
                   "type": "string"
                 },

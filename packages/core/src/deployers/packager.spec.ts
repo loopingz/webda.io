@@ -459,6 +459,59 @@ class PackagerTest {
   }
 
   @test
+  async keyFilesOfEveryKind() {
+    const account = { type: "service_account", project_id: "p", private_key: "-----BEGIN PRIVATE KEY-----" };
+    const block = (type: string) => `-----BEGIN ${type}-----\nAA==\n-----END ${type}-----\n`;
+    const left: Record<string, any> = {
+      "conf/service-account.json": account,
+      "conf/Renamed.JSON": JSON.stringify(account, undefined, 2),
+      "conf/renamed.crt": block("CERTIFICATE") + block("PRIVATE KEY"),
+      "conf/server.pem.bak": block("PRIVATE KEY")
+    };
+    for (const name of [
+      ...["a.p12", "a.PFX", "a.jks", "a.keystore", "a.p8", "a.ppk", "a.key~", "prod.env", "keys.json.bak"],
+      ...["id_rsa", "ID_ED25519", "id_ecdsa_deploy", ".npmrc", ".netrc", "_netrc", ".pgpass", "kubeconfig"]
+    ]) {
+      left[`conf/${name}`] = "x";
+    }
+    const kept: Record<string, any> = {
+      "conf/id_rsa.pub": "x",
+      "conf/id_mapping.json": {},
+      "conf/environment": "x",
+      "conf/account.json": { type: "service_account", client_email: "a@b.c" },
+      "conf/ca.crt": block("CERTIFICATE"),
+      "conf/binary.cer": "\x30\x82"
+    };
+    Object.entries({ ...left, ...kept }).forEach(([file, content]) => write(join(this.appPath, file), content));
+
+    const { targets, warnings } = await this.packagePaths();
+    for (const file of Object.keys(left)) {
+      assert.ok(!targets.includes(file), `${file} is packaged`);
+      assert.strictEqual(warnings.filter(w => w.startsWith(`${file} can hold a secret`)).length, 1, file);
+    }
+    for (const file of Object.keys(kept)) {
+      assert.ok(targets.includes(file), `${file} is not packaged`);
+    }
+    const keyFiles = Object.keys(left);
+    const named = await this.packagePaths({ keyFiles });
+    assert.deepStrictEqual(
+      keyFiles.filter(file => !named.targets.includes(file)),
+      []
+    );
+  }
+
+  @test
+  async keyFilesMustExist() {
+    write(join(this.appPath, "certs/a.pem"), "key");
+    for (const name of ["certs/nope.pem", "certs"]) {
+      await assert.rejects(
+        () => this.packagePaths({ keyFiles: ["certs/a.pem", name] }),
+        (err: any) => err.getCode() === "PACKAGE_KEY_FILE_NOT_FOUND" && err.message.includes(`names ${name}:`)
+      );
+    }
+  }
+
+  @test
   async keyFilesNamedInFiles() {
     write(join(this.appPath, "conf/server.key"), "key");
     write(join(this.appPath, "conf/other.key"), "key");

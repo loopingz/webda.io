@@ -215,14 +215,18 @@ export class OperationCancelledError extends Error {
  * error and starting the other services (an invalid configuration for example)
  */
 export class FatalInitError extends Error {
+  /** Code of the error, when it has one */
+  code?: string;
+
   /**
    * Create a new FatalInitError instance
    * @param message - the reason
-   * @param options - the error options, with its `cause`
+   * @param options - the error options, with its `cause`, and the code of the error
    */
-  constructor(message: string, options?: ErrorOptions) {
+  constructor(message: string, options?: ErrorOptions & { code?: string }) {
     super(message, options);
     this.name = "FatalInitError";
+    if (options?.code) this.code = options.code;
   }
 }
 

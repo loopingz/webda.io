@@ -373,6 +373,10 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    * Secret the persistence file is encrypted with, undefined for a plain file
    */
   private secret?: string;
+  /**
+   * Whether the store holds what its persistence file holds: until then, a save would replace the file by less
+   */
+  private loaded: boolean = false;
 
   /**
    * Encryption key of the persistence file, the same in every version
@@ -397,6 +401,10 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
     if (this.persistenceTimeout) {
       clearTimeout(this.persistenceTimeout);
       this.persistenceTimeout = null;
+    }
+    if (!this.loaded) {
+      this.log("WARN", `${this.getName()} did not load its persistence file: nothing is written`);
+      return;
     }
     const { cipher, compressionLevel, path: targetPath } = this.parameters.persistence;
     const stages: any[] = [new PersistenceWriter(this.storage, this.secret ? persistenceHmac(this.secret) : undefined)];
@@ -518,9 +526,9 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
       const { keyEnv, path } = this.parameters.persistence;
       const key = keyEnv ? process.env[keyEnv] : this.parameters.persistence.key;
       if (keyEnv && !key) {
-        throw new WebdaError.CodeError(
-          "PERSISTENCE_KEY_MISSING",
-          `${this.getName()} persistence is encrypted with the key of the ${keyEnv} environment variable: set it`
+        throw new WebdaError.FatalInitError(
+          `${this.getName()} persistence is encrypted with the key of the ${keyEnv} environment variable: set it`,
+          { code: "PERSISTENCE_KEY_MISSING" }
         );
       }
       this.secret = key || undefined;
@@ -529,14 +537,15 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
           await this.load();
         } catch (err) {
           // Starting empty would overwrite the file at the first write
-          throw new WebdaError.CodeError(
-            "PERSISTENCE_UNREADABLE",
+          throw new WebdaError.FatalInitError(
             `${this.getName()} cannot read its persistence file ${path} (${err.message}). It was cut or changed, or ` +
               `it is ${this.secret ? "not encrypted with the configured key" : "encrypted and no key is set"}: ` +
-              "restore it, or remove it to start empty"
+              "restore it, or remove it to start empty",
+            { cause: err, code: "PERSISTENCE_UNREADABLE" }
           );
         }
       }
+      this.loaded = true;
       this.setPersistence();
     }
     return super.init();

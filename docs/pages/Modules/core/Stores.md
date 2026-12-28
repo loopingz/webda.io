@@ -107,9 +107,9 @@ With a `key` (or `keyEnv`, the name of an environment variable holding it), the 
 (`aes-256-ctr` by default) and the last line also holds an authentication code (HMAC-SHA256) of the entries. Use a long
 random key: the encryption key is its SHA-256 hash.
 
-A store does not start on a file it cannot read to its end: one that was cut, changed outside the store, written
+An application does not start on a file it cannot read to its end: one that was cut, changed outside the store, written
 with another key, or encrypted while no key is configured (and the reverse). It fails with
-`PERSISTENCE_UNREADABLE` and leaves the file as it is; restore the file, or remove it to start empty.
+`PERSISTENCE_UNREADABLE` and never writes the file, not even when it stops; restore the file, or remove it to start empty.
 
 A file written by an earlier version has no last line of this kind. It is read, with a `WARN` when it is encrypted
 since nothing authenticates it: start the store on a file you trust. Lines that are not entries are left out, and a copy

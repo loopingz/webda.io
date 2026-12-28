@@ -645,6 +645,7 @@ class StoreAggregationTest extends WebdaApplicationTest {
         persistence: { path: tmpDir, delay: 0 }
       } as any);
       errStore.resolve();
+      errStore["loaded"] = true;
       await assert.rejects(() => errStore.persist());
     } finally {
       rmSync(tmpDir, { recursive: true, force: true });
@@ -923,6 +924,7 @@ class StoreSlowQueryTest extends WebdaApplicationTest {
         "memPersist",
         new MemoryStoreParameters().load({ persistence: { path: target, delay: 10000 } })
       );
+      await store.init();
       (store as any).storage.set("k1", JSON.stringify({ uuid: "k1" }));
       await store.persist();
       assert.strictEqual(existsSync(target), true);
@@ -938,6 +940,7 @@ class StoreSlowQueryTest extends WebdaApplicationTest {
         new MemoryStoreParameters().load({ persistence: { path: dirTarget, delay: 10000 } })
       );
       (badStore as any).storage.set("k1", JSON.stringify({ uuid: "k1" }));
+      badStore["loaded"] = true;
       await assert.rejects(() => badStore.persist());
       const parentFiles = readdirSync(join(dir, "nested"));
       assert.strictEqual(

@@ -168,8 +168,9 @@ that tells a complete file from a cut one, an authentication code when it is enc
 an earlier version loses nothing: it reads the file. Only a key holding a tab or a line feed, which that version could
 not store, is not found under its name; it is still there when you upgrade again.
 
-A store no longer starts empty when its file cannot be read (cut, changed outside the store, wrong key): it fails
-with `PERSISTENCE_UNREADABLE` and leaves the file as it is. Remove the file to start empty. When lines of the file are
+An application no longer starts with an empty store when its file cannot be read (cut, changed outside the store, wrong
+or missing key): the start fails with `PERSISTENCE_UNREADABLE`, or `PERSISTENCE_KEY_MISSING`, and nothing writes the
+file, the stop included. Remove the file to start empty. When lines of the file are
 not entries (the fragments of a key holding a line feed), the store starts without them, keeps a copy of the file beside
 it (`<path>.<hash>.bak`) and says so in a `WARN`. See [Stores](../Modules/core/Stores.md).
 

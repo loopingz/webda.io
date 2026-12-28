@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
+import { runWithInstanceStorage } from "../core/instancestorage.js";
+import { FatalInitError } from "../errors/errors.js";
 import { WebdaApplicationTest } from "../test/application.js";
 import { decodePersistedEntry, encodePersistedEntry, MemoryStore, MemoryStoreParameters } from "./memory.service.js";
 
@@ -187,6 +189,7 @@ class MemoryPersistenceTest extends WebdaApplicationTest {
     }
     // An empty store stays an empty store
     const empty = this.store();
+    await empty.init();
     await empty.persist();
     assert.strictEqual(readAsBefore(readFileSync(join(this.dir, "data"))).size, 0);
   }
@@ -439,5 +442,84 @@ class MemoryPersistenceTest extends WebdaApplicationTest {
     const again = this.store({ key: "secret" });
     await again.init();
     assert.strictEqual(again.storage.size, 0);
+  }
+}
+
+/**
+ * The persistence file of an application that starts and stops
+ */
+@suite
+class PersistenceStartTest extends WebdaApplicationTest {
+  persistence: any;
+
+  /** @override */
+  getTestConfiguration(): any {
+    return {
+      parameters: { ignoreBeans: true },
+      services: {
+        Data: { type: "Webda/MemoryStore", persistence: this.persistence },
+        Other: {
+          type: "Webda/MemoryStore",
+          persistence: this.persistence && { ...this.persistence, path: `${this.persistence.path}.other` }
+        }
+      }
+    };
+  }
+
+  /**
+   * Start and stop an application
+   * @param persistence - persistence of its store
+   * @param entries - entries to add once started
+   * @returns the error that stopped the start, if any
+   */
+  async run(persistence: any, entries: Record<string, string> = {}): Promise<any> {
+    this.persistence = persistence;
+    let error: any;
+    await runWithInstanceStorage({}, async () => {
+      const core = await this.buildWebda();
+      try {
+        await core.init();
+        const store = core.getService("Data" as any) as unknown as MemoryStore;
+        for (const [key, value] of Object.entries(entries)) store.storage.set(key, value);
+      } catch (err) {
+        error = err;
+      } finally {
+        await core.stop();
+      }
+    });
+    return error;
+  }
+
+  @test
+  async unreadableFileIsNeverWritten() {
+    const dir = mkdtempSync(join(tmpdir(), "webda-start-"));
+    const path = join(dir, "data");
+    const secret = { path, delay: 1, key: "secret" };
+    try {
+      assert.strictEqual(await this.run(secret, { k: '{"uuid":"k"}' }), undefined);
+      const written = readFileSync(path);
+      const other = readFileSync(`${path}.other`);
+      const cases: [any, Buffer, string][] = [
+        [{ ...secret, key: "wrong" }, written, "PERSISTENCE_UNREADABLE"],
+        [{ path, delay: 1 }, written, "PERSISTENCE_UNREADABLE"],
+        [{ path, delay: 1, keyEnv: "WEBDA_TEST_NO_SUCH_KEY" }, written, "PERSISTENCE_KEY_MISSING"],
+        [secret, written.subarray(0, written.length - 20), "PERSISTENCE_UNREADABLE"]
+      ];
+      for (const [persistence, content, code] of cases) {
+        writeFileSync(path, content);
+        const error = await this.run(persistence);
+        assert.ok(error instanceof FatalInitError, code);
+        assert.strictEqual(error.code, code);
+        assert.ok(readFileSync(path).equals(content), `${code} should leave the file as it is`);
+        // Nor the file of a store whose turn to load did not come
+        assert.ok(readFileSync(`${path}.other`).equals(other));
+      }
+      // With the right key and file, the entry is still there
+      writeFileSync(path, written);
+      assert.strictEqual(await this.run(secret, { k2: '{"uuid":"k2"}' }), undefined);
+      assert.match(open(readFileSync(path), "secret"), /k\t\{"uuid":"k"\}[^]*k2\t/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 }

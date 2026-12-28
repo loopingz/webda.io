@@ -946,6 +946,28 @@ Also:
 
 See [Open connections](../Security/CookieConfiguration.md#open-connections).
 
+## IAM conditions that cannot be evaluated
+
+The conditions of `@webda/iam` policies no longer coerce their operands, and a condition that cannot be evaluated
+fails closed per statement: the `deny` applies, the `allow` does not. Before, a missing or `null` attribute compared
+as `false` (a conditional `deny` was skipped), `null < 10` was true, `["a"] == "a"` was true and two missing values
+were equal. See [the table](../Modules/iam/README.md#a-condition-that-cannot-be-evaluated). To review in your
+policies, stored ones included:
+
+- a `deny` on an optional attribute now refuses the calls that omit it. If omitting it is fine, write
+  `r.ctx.input.amount != null && r.ctx.input.amount > 1000`;
+- an `allow` on `r.ctx.input.status != 'archived'` no longer allows a call without `status`. Write
+  `r.ctx.input.status == null || r.ctx.input.status != 'archived'` if it should;
+- a condition used for its truthiness (`r.ctx.input.count`, `!r.ctx.input.name`) has a result only for a boolean:
+  compare explicitly (`r.ctx.input.count > 0`);
+- `==` between values of different types (a number and a numeric string) has no result;
+- `length` is read on arrays only: `r.ctx.input.name.length > 3` on a string has no result, so an `allow` with it never
+  applies and a `deny` always does. Put the length of a text in the input schema (`@minLength`, `@maxLength`);
+- bitwise operators and the unary `+` are refused when the policy is compiled; a stored policy that uses one stops
+  the policy load, like any invalid stored policy;
+- an `allow` whose condition cannot be evaluated (for example `ipMatch(r.ctx.http.ip, ...)` outside HTTP) no longer
+  refuses the whole call: the other statements decide.
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below

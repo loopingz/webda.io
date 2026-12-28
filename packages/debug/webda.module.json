@@ -73,6 +73,11 @@
               "type": "boolean",
               "default": true,
               "description": "With --web: allow usage analytics on the hosted dashboard (--no-telemetry or WEBDA_TELEMETRY=0 to disable)"
+            },
+            "bind": {
+              "type": "string",
+              "default": "127.0.0.1",
+              "description": "Application server address, 0.0.0.0 to open it to the network (needed in a container)"
             }
           },
           "requires": [

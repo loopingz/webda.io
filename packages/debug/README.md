@@ -40,7 +40,7 @@ pnpm add @webda/debug
 }
 ```
 
-`webda debug` starts the debug server on port **18181** by default (`--port`), next to the application server (`--servePort`, 18080). No additional parameters are required for basic use — the service auto-wires to core events on `resolve()`.
+`webda debug` starts the debug server on port **18181** by default (`--port`), next to the application server (`--servePort`, 18080). Both listen on `127.0.0.1`; `--bind 0.0.0.0` opens the application server, for a container. No additional parameters are required for basic use — the service auto-wires to core events on `resolve()`.
 
 ## Usage
 

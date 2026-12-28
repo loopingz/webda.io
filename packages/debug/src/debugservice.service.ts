@@ -442,6 +442,7 @@ export class DebugService extends Service<DebugServiceParameters> {
    * @param local - Serve the bundled dashboard from the debug server instead of the hosted one
    * @param open - Open the dashboard in the default browser (`--no-open` to disable)
    * @param telemetry - Allow usage analytics on the hosted dashboard (`--no-telemetry` to disable)
+   * @param bind - Address of the application HTTP server
    * @returns a promise settled once the service stops or the TUI quits
    */
   @Command("debug", {
@@ -468,13 +469,15 @@ export class DebugService extends Service<DebugServiceParameters> {
     /** @description With --web: open the dashboard in the browser (--no-open to only print the URL) */
     open: boolean = true,
     /** @description With --web: allow usage analytics on the hosted dashboard (--no-telemetry or WEBDA_TELEMETRY=0 to disable) */
-    telemetry: boolean = true
+    telemetry: boolean = true,
+    /** @description Application server address, 0.0.0.0 to open it to the network (needed in a container) */
+    bind: string = "127.0.0.1"
   ): CancelablePromise<void> {
     // Stays pending until the service stops or the TUI quits
     return new CancelablePromise<void>(
       (resolve, reject) => {
         this.running = resolve;
-        this.startDebug(port, servePort, web, local, open, telemetry).catch(reject);
+        this.startDebug(port, servePort, web, local, open, telemetry, bind).catch(reject);
       },
       async () => {
         this.tui?.stop();
@@ -494,6 +497,7 @@ export class DebugService extends Service<DebugServiceParameters> {
    * @param local - Serve the bundled dashboard instead of the hosted one
    * @param open - Open the browser
    * @param telemetry - Allow usage analytics on the hosted dashboard
+   * @param bind - Address of the application HTTP server
    */
   protected async startDebug(
     port: number,
@@ -501,13 +505,14 @@ export class DebugService extends Service<DebugServiceParameters> {
     web?: boolean,
     local?: boolean,
     open: boolean = true,
-    telemetry: boolean = true
+    telemetry: boolean = true,
+    bind: string = "127.0.0.1"
   ): Promise<void> {
     // Start the main application server
     const httpServer = useDynamicService<any>("HttpServer");
     if (httpServer?.start) {
-      await httpServer.start(undefined, servePort);
-      this.log("INFO", `Application server started on port ${servePort}`);
+      await httpServer.start(bind, servePort);
+      this.log("INFO", `Application server started on ${bind}:${servePort}`);
     }
 
     // Start the debug HTTP + WebSocket server

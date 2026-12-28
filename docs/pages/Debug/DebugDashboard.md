@@ -31,6 +31,16 @@ origin named by `WEBDA_DEBUG_UI_URL`, and its own origin for `--local`).
 
 :::
 
+## Network access
+
+`webda debug` listens on `127.0.0.1` only, for the debug server and for the application server: the application runs in
+debug mode, with its development settings. `--bind` changes the address of the application server, which a container
+needs to publish its port, and never the one of the debug server:
+
+```bash
+webda debug --bind 0.0.0.0   # every machine that reaches this one can call the application
+```
+
 ## Hosted or local
 
 ```bash

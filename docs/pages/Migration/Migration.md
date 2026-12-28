@@ -376,6 +376,11 @@ instead of `Post.*`. More generally, a rule that names an operation that does no
 What was declared on `Posts.Query` for the other transports (`permission`, `maxMfaAge`, `featureFlag`) now applies to
 GraphQL too.
 
+## `webda debug` listens on this machine only
+
+The application server of `webda debug` listened on every network interface. It now listens on `127.0.0.1`. In a
+container, or to call it from another device, run `webda debug --bind 0.0.0.0`. `webda serve` does not change.
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below

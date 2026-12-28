@@ -54,7 +54,9 @@ Starts the application in development mode with the debug dashboard enabled. The
 webda debug
 ```
 
-The debug server starts on port 18080 by default (configured in `HttpServer.port`).
+The application server starts on `127.0.0.1`, port 18080 (`--servePort`), next to the debug server on port 18181 (`--port`).
+Only this machine reaches it: in a container, or to test from another device, open it with `webda debug --bind 0.0.0.0`.
+The debug server itself always stays on `127.0.0.1`.
 
 The application runs in debug mode: `useCore().isDebug()` returns `true`, so the REST transport serves its OpenAPI
 spec, GraphQL serves GraphiQL and the templates are re-read on every render (each unless configured otherwise).

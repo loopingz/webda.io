@@ -1,4 +1,12 @@
-import { callOperation, HttpContext, Session, SimpleOperationContext, toPublicChunk, WebdaError } from "@webda/core";
+import {
+  callOperation,
+  HttpContext,
+  MarkdownTimeout,
+  Session,
+  SimpleOperationContext,
+  toPublicChunk,
+  WebdaError
+} from "@webda/core";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { useLog } from "@webda/workout";
 import type { ToolEntry } from "./tools.js";
@@ -253,7 +261,7 @@ export function toToolResult(
 
 /**
  * Convert an error into an MCP tool error result.
- * Client errors (4xx) are returned so the agent can correct its input;
+ * Client errors (4xx) are returned so the agent can correct its input, a server too busy so that it can try again;
  * anything else is logged and masked.
  * @param err - the error
  * @returns the tool error result
@@ -267,7 +275,7 @@ export function errorToToolResult(err: unknown): CallToolResult {
   }
   if (err instanceof WebdaError.CodeError) {
     const code = err.getResponseCode();
-    if (code >= 400 && code < 500) {
+    if ((code >= 400 && code < 500) || err instanceof MarkdownTimeout) {
       return { isError: true, content: [{ type: "text", text: `${err.getCode()}: ${err.message}` }] };
     }
   }

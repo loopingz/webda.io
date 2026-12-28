@@ -16,6 +16,7 @@ export const fixtureState = {
   floodClosed: false,
   echoCalls: 0,
   sums: [] as string[],
+  notes: [] as any[],
   /** How the input of each Fixture.Connect ended */
   connects: [] as string[],
   release: undefined as undefined | (() => void),
@@ -113,6 +114,42 @@ export class GrpcFixtureService extends Service {
   }
 
   /**
+   * Keep a note
+   * @param note - the note, as the operation receives it
+   * @returns nothing of interest
+   */
+  save(note: unknown) {
+    fixtureState.notes.push(note);
+    return { total: 1 };
+  }
+
+  /**
+   * Keep streamed notes
+   * @param notes - the notes, as the operation receives them
+   * @returns their number
+   */
+  async saveAll(notes: AsyncIterable<unknown>) {
+    let total = 0;
+    for await (const note of notes) {
+      fixtureState.notes.push(note);
+      total++;
+    }
+    return { total };
+  }
+
+  /**
+   * Keep streamed notes, each acknowledged
+   * @param notes - the notes
+   * @returns the acknowledgements
+   */
+  async *saveEach(notes: AsyncIterable<unknown>) {
+    for await (const note of notes) {
+      fixtureState.notes.push(note);
+      yield { total: 1 };
+    }
+  }
+
+  /**
    * Client stream
    * @param values - the values
    * @returns their sum
@@ -165,6 +202,21 @@ const schema = (name: string, value: any) => {
 
 /** Registers the fixture's schemas and operations (call once the app is up). */
 export function registerGrpcFixture(): void {
+  const note = {
+    type: "object",
+    properties: {
+      title: { type: "string" },
+      body: { type: "string", "x-webda-sanitize": "html" },
+      source: { type: "string", "x-webda-sanitize": "markdown" },
+      raw: { type: "string", "x-webda-sanitize": "none" },
+      tags: { type: "array", items: { type: "string" } }
+    },
+    required: ["title", "body", "source", "raw", "tags"],
+    additionalProperties: false
+  };
+  schema("Fixture.Save.input", { type: "object", properties: { note }, required: ["note"] });
+  schema("Fixture.Note", { ...note, "x-webda-stream": true });
+  schema("Fixture.Saved", { type: "object", properties: { total: { type: "number" } }, "x-webda-stream": true });
   const envelope = { type: "object", properties: { frame: { type: "string" } }, required: ["frame"] };
   schema("Fixture.Echo.input", { type: "object", properties: { text: { type: "string" } }, required: ["text"] });
   schema("Fixture.Echo.output", {
@@ -192,6 +244,9 @@ export function registerGrpcFixture(): void {
   op("Fixture.Abort", "abort", { input: "Fixture.Echo.input", output: "Fixture.Echo.output" });
   op("Fixture.Ticks", "ticks", { input: "Fixture.Ticks.input", output: "Fixture.Tick" });
   op("Fixture.Sum", "sum", { input: "Fixture.Value", output: "Fixture.Total" });
+  op("Fixture.Save", "save", { input: "Fixture.Save.input", output: "Fixture.Total" });
+  op("Fixture.SaveAll", "saveAll", { input: "Fixture.Note", output: "Fixture.Total" });
+  op("Fixture.SaveEach", "saveEach", { input: "Fixture.Note", output: "Fixture.Saved" });
   op("Fixture.Connect", "connect", { input: "Fixture.Frame", output: "Fixture.FrameOut" });
   // Gated by a feature flag nobody enables: in the proto, NOT_FOUND on call
   op("Fixture.Hidden", "echo", {

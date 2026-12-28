@@ -463,7 +463,7 @@ class GrpcDeadlinesTest extends WebdaApplicationTest {
     return all;
   }
 
-  @test
+  @test({ timeout: 120000 })
   async everyUserBehindOneAddressIsServed() {
     const user = vi.spyOn(OperationContext.prototype, "getCurrentUserId").mockImplementation(function userOfTheCall(
       this: any

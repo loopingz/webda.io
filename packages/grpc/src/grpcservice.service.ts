@@ -4,6 +4,8 @@ import {
   type ClientCertificate,
   createHttpContext,
   normalizeIp,
+  MarkdownTimeout,
+  queueFlow,
   type HttpContext,
   OperationDefinition,
   OperationsTransport,
@@ -627,17 +629,37 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
     const streaming = getOperationStreaming(this.getOperations()[opId]);
     const streamed = streaming === "client" || streaming === "bidi";
     const ctx = new GrpcOperationContext(httpContext, stream, res);
-    const input = new AsyncQueue<unknown>();
+    const input = new AsyncQueue<unknown>({
+      flow: queueFlow(
+        this.parameters.maxQueuedMessages,
+        this.parameters.maxQueuedBytes,
+        () => req.pause?.(),
+        () => req.resume?.()
+      )
+    });
     // What a client sent before a streamed operation starts is not held against it
     let consumed = !streamed;
+    const isOver = () =>
+      !input.paused &&
+      (input.pendingBytes > this.parameters.maxQueuedBytes || input.pending > this.parameters.maxQueuedMessages);
     const checkQueue = () => {
-      const bytes = input.pendingBytes > this.parameters.maxQueuedBytes;
-      if ((bytes || input.pending > this.parameters.maxQueuedMessages) && !finished()) {
+      if (isOver() && !finished()) {
+        const bytes = input.pendingBytes > this.parameters.maxQueuedBytes;
         // The operation does not keep up: stop it rather than buffering without limit
         stream.sendError(GrpcStatus.RESOURCE_EXHAUSTED, bytes ? "Too many queued bytes" : "Too many queued messages");
         ctx.cancel();
         input.fail(new WebdaError.OperationCancelledError(), true);
       }
+    };
+    // The messages of a packet come all at once: an operation that keeps up reads them before this runs
+    let checking = false;
+    const scheduleCheck = () => {
+      if (checking || !isOver()) return;
+      checking = true;
+      setImmediate(() => {
+        checking = false;
+        checkQueue();
+      });
     };
     const deadlines = this.armDeadlines(req, streaming, message => {
       if (finished()) return;
@@ -651,7 +673,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       deadlines.received();
       deadlines.active();
       input.push(this.cleanMessage(message), size);
-      if (consumed) checkQueue();
+      if (consumed) scheduleCheck();
     });
     stream.onEnd(async () => {
       deadlines.received();
@@ -748,10 +770,11 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
         stream.sendError(GrpcStatus.CANCELLED, err.message || "Operation cancelled");
         return;
       }
-      if (!(err?.getResponseCode?.() < 500)) useLog("ERROR", `[gRPC ${opId}] handler threw:`, err);
-      // Only client errors (4xx) carry their message: anything else may leak internals
+      const busy = err instanceof MarkdownTimeout;
+      if (!busy && !(err?.getResponseCode?.() < 500)) useLog("ERROR", `[gRPC ${opId}] handler threw:`, err);
+      // Only client errors (4xx) and a server too busy carry their message: anything else may leak internals
       const code = err?.getResponseCode?.();
-      const visible = typeof code === "number" && code >= 400 && code < 500;
+      const visible = busy || (typeof code === "number" && code >= 400 && code < 500);
       stream.sendError(this.errorToGrpcStatus(err), visible ? err.message || "Bad request" : "Internal server error");
     } finally {
       deadlines.clear();
@@ -795,6 +818,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
    * @returns the corresponding gRPC status code integer
    */
   private errorToGrpcStatus(err: any): number {
+    if (err instanceof MarkdownTimeout) return GrpcStatus.UNAVAILABLE;
     const code = err?.getResponseCode?.();
     switch (code) {
       case 400:

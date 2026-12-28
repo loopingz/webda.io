@@ -122,8 +122,9 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
 }
 ```
 
-- Each incoming message is validated against `T` as it is read; an invalid one fails the call (`INVALID_ARGUMENT`,
-  WebSocket close `4400`).
+- Each incoming message is sanitized (`@sanitize`, `maxInputDepth`, `maxMarkdownLength`), then validated against `T`, as
+  it is read, like the body of a request; one that is refused fails the call (`INVALID_ARGUMENT`, WebSocket close
+  `4400`).
 - The operation authorizers (token scopes, IAM policies, fail2ban, `registerOperationAuthorizer`) run once, before the
   first message is read, with `probe: false` and no `input`. The messages are not submitted to them: an authorizer that
   needs the input refuses the call, and a rule on the content of a message belongs in the operation. A WebSocket is
@@ -134,7 +135,8 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
   every transport: a generator suspended on an external `await` stays suspended until it yields again. Output waits
   while the client cannot keep up.
 - An input cut before its end (the client left, the connection was lost, a message was refused or incomplete) throws an
-  `OperationCancelledError` once the messages received are read. Over a WebSocket, a close with the code 1000 or without
+  `OperationCancelledError` once the messages received are read; the ones with a text that still wait to be sanitized are
+  dropped. Over a WebSocket, a close with the code 1000 or without
   a code is the end of the input. Over gRPC this is a best effort: a client on Node.js 24 or older ends its stream just
   before it cancels, and the input looks complete when the cancellation arrives late, which a network can always cause.
   An operation that must not act on a cut input asks for an explicit last message, or a count, in its own protocol:
@@ -336,7 +338,9 @@ what the request holds:
 The process answers nothing else while it parses. With these limits, the slowest requests we found take 0.75 second, the
 parser keeps up to 125 MB, and the process grows by up to 280 MB with what is not collected yet (measured on a recent
 laptop). As a last resort, it is stopped after 2 seconds, which a slow or paused server can reach with a text the estimate
-accepts. The text is not wrong: the answer is a `503` with the code `BUSY` (over GraphQL too), and the client can send the request again.
+accepts. The text is not wrong, and the client can send the request again: the answer is a `503` with the code `BUSY`. It is
+`BUSY` over GraphQL and in the result of an MCP tool, `UNAVAILABLE` over gRPC, and a WebSocket closes with `4503`. A stream
+ends there: the operation has received the messages before this one.
 
 An application that stores long documents raises all these limits, but the 100 levels, with one parameter:
 
@@ -352,8 +356,22 @@ The time and the memory a request can take grow in proportion: with 1,048,576 ch
 parser is stopped after 8 seconds. A lower value only shortens the texts: the limits of the request stay the same. Any client that can write such an attribute can use them: check the heap of the process
 (`--max-old-space-size`), and how many of these requests a client can send.
 
-The messages of a streamed input are not sanitized, so these limits do not apply to them, nor to a value read with the
-`raw` option of `getInput()`.
+The messages of a streamed input are sanitized and validated one by one, like the body of a request: the same text is
+accepted or refused over gRPC, a WebSocket and REST. Each message can take as much Markdown work as a request, and the
+stream earns that much every 5 seconds: when its messages take more, the next one waits. A message without a text never
+waits. A stream is never refused for its length nor for its speed: while the server is busy with a message, it stops
+reading from the client. It takes about 2,000 short Markdown texts per second, or one large document every few seconds.
+
+An operation that does other work for each message can still be too slow for its client. A burst above
+`webSocketMaxQueuedMessages` or `maxQueuedMessages` (1,000 messages waiting) then disconnects it, as when the messages have
+no text: the client waits for an acknowledgement of the operation from time to time, or the limit is raised.
+
+A stream sending without pause takes 3 to 35% of a processor core for its Markdown (measured on a recent laptop). This is
+per stream: a gRPC connection can hold several, nothing limits the number of WebSockets, and 15 streams can fill a core. They
+are served in turn, so the other requests wait for one message at most. When the client leaves, nothing more is parsed; the
+messages sent before a normal close of a WebSocket are still received, unless they have to wait for more than 5 seconds.
+
+These limits do not apply to a value read with the `raw` option of `getInput()`.
 
 An input that does not match its schema is a `400` whose `details.errors` lists the first 100 validation errors; the
 message ends with the number of the others (`; and 12 more`). The size of the error does not depend on the input: a path

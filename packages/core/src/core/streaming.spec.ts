@@ -1,7 +1,16 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { AsyncQueue, callOperation, getOperationStreaming, registerOperation, useContext } from "../index.js";
+import { vi } from "vitest";
+import {
+  AsyncQueue,
+  queueFlow,
+  callOperation,
+  getOperationStreaming,
+  registerOperation,
+  useContext
+} from "../index.js";
 import { WebdaApplicationTest } from "../test/index.js";
+import { withoutMarkdownClock } from "../test/markdown.js";
 import { TestApplication } from "../test/objects.js";
 import { OperationContext } from "../contexts/operationcontext.js";
 import * as WebdaError from "../errors/errors.js";
@@ -151,6 +160,85 @@ class StreamingOperationTest extends WebdaApplicationTest {
     ended.end();
     ended.fail(new Error("cut"));
     assert.strictEqual((await ended.next()).done, true);
+  }
+
+  @test
+  async anEndedQueueThatIsCutIsNotComplete() {
+    const queue = new AsyncQueue<string>();
+    queue.push("a");
+    queue.end();
+    queue.fail(new Error("cut"));
+    assert.strictEqual((await queue.next()).value, "a");
+    await assert.rejects(() => queue.next(), /cut/);
+    await assert.rejects(() => queue.sleep(1000), /cut/);
+    // The last item is not consumed while it is held
+    const last = new AsyncQueue<string>();
+    last.end();
+    last.hold();
+    const waiting = assert.rejects(last.sleep(60000), /cut/);
+    last.fail(new Error("cut"));
+    await waiting;
+  }
+
+  @test
+  async aHeldQueueStopsItsProducer() {
+    const calls: string[] = [];
+    const queue = new AsyncQueue<number>({
+      flow: queueFlow(
+        20,
+        1000,
+        () => calls.push("pause"),
+        () => calls.push("resume")
+      )
+    });
+    // Not held: the operation is the slow one
+    [1, 2, 3].forEach(item => queue.push(item, 1));
+    assert.deepStrictEqual([calls, queue.paused], [[], false]);
+    queue.hold();
+    assert.deepStrictEqual([calls, queue.paused], [["pause"], true]);
+    queue.push(4, 1);
+    queue.release();
+    for (let i = 0; i < 3; i++) await queue.next();
+    assert.deepStrictEqual(calls, ["pause"]);
+    await queue.next();
+    assert.deepStrictEqual([calls, queue.paused], [["pause", "resume"], false]);
+    // On the bytes too, while it is held; what is dropped lets the producer go on
+    queue.hold();
+    queue.push(5, 101);
+    assert.strictEqual(queue.paused, true);
+    queue.fail(new Error("cut"), true);
+    assert.deepStrictEqual([calls.length, queue.paused], [4, false]);
+  }
+
+  @test
+  async theMessagesOfAStreamArePaced() {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    try {
+      const note = { type: "object", properties: { text: { type: "string", "x-webda-sanitize": "markdown" } } };
+      useApplication().getSchemas()["Stream.Markdown"] = note as any;
+      registerSchema("Stream.Markdown", note);
+      const ctx = new StreamCtx();
+      const queue = new AsyncQueue<unknown>();
+      // Each takes more than half of what a stream can spend at once. A message without a text does not wait
+      const slow = { text: "a\n=\n".repeat(2000) };
+      [slow, slow, { count: 1 }, { text: "" }, slow].forEach(item => queue.push(item));
+      ctx.setExtension("operationInputStream", queue);
+      const definition: any = { id: "Stream.Markdown", input: "Stream.Markdown", streaming: "client" };
+      const [input] = await resolveArguments(ctx, definition);
+      await withoutMarkdownClock(async () => {
+        for (let i = 0; i < 4; i++) await input.next();
+      });
+      let received = false;
+      const last = input.next().then(() => (received = true));
+      for (let i = 0; i < 10; i++) await new Promise(resolve => setImmediate(resolve));
+      assert.strictEqual(received, false);
+      await withoutMarkdownClock(async () => {
+        await vi.advanceTimersByTimeAsync(5000);
+        await last;
+      });
+    } finally {
+      vi.useRealTimers();
+    }
   }
 
   @test

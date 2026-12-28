@@ -1,5 +1,6 @@
 import { CloudEvent } from "cloudevents";
 import { FilterImplementation } from "./abstract.js";
+import { FilterBudget } from "./budget.js";
 import type { Filter, ExactFilter, PrefixFilter, SuffixFilter } from "./types.js";
 
 export type { ExactFilter, PrefixFilter, SuffixFilter } from "./types.js";
@@ -24,7 +25,8 @@ export abstract class StringPropertyFilterImplementation<T extends Filter> exten
     super(definition);
     this.filterProperty = filterProperty;
     // @ts-ignore
-    if (Object.keys(definition[filterProperty]).length !== 1) {
+    const properties = definition[filterProperty];
+    if (!properties || typeof properties !== "object" || Object.keys(properties).length !== 1) {
       throw new Error("Filter only accept one property filtering");
     }
     // @ts-ignore
@@ -35,8 +37,10 @@ export abstract class StringPropertyFilterImplementation<T extends Filter> exten
    * @override
    */
   match(event: CloudEvent): boolean {
-    const value: string = <string>event[this.property];
-    if (!event[this.property] || typeof value !== "string") {
+    // The comparison is bounded by the length of the condition, so by the size of the definition
+    FilterBudget.charge(1);
+    const value = Object.prototype.hasOwnProperty.call(event, this.property) ? event[this.property] : undefined;
+    if (!value || typeof value !== "string") {
       return false;
     }
     // @ts-ignore

@@ -8,7 +8,7 @@ import {
   WebContext,
   WebdaError
 } from "@webda/core";
-import { timingSafeEqual } from "node:crypto";
+import { createHash, timingSafeEqual } from "node:crypto";
 import { type AnyMethod, createMethodDecorator, getMetadata } from "@webda/decorators";
 import { CloudEvent, HTTP, type Message } from "cloudevents";
 import { isCloudEvent } from "../models/cloudevent.js";
@@ -152,15 +152,34 @@ export class CloudEventsReceiverParameters extends ServiceParameters {
    */
   dedupeSize: number;
   /**
-   * Require an authenticated Webda session on incoming CloudEvent HTTP requests
+   * Shared secret the sender presents in `Authorization: Bearer <token>`
+   *
+   * For a sender that is a service: a producer, a broker, a webhook. Keep it out of the
+   * configuration file with a configuration secret.
+   */
+  bearerToken?: string;
+  /**
+   * Require the request to carry an authenticated Webda session
+   *
+   * Any signed-in user is then a sender: restrict it with `allowedUsers`.
    *
    * @default false
    */
   requireAuthentication?: boolean;
   /**
-   * Shared bearer token required in `Authorization: Bearer <token>` on incoming requests
+   * Identifiers of the only users allowed to post events, implies `requireAuthentication`
    */
-  bearerToken?: string;
+  allowedUsers?: string[];
+  /**
+   * Accept events from anybody who reaches the route
+   *
+   * Only for a route that nothing but the trusted sender can reach, like a cluster-local service
+   * behind a Knative `Trigger`: an event runs its handlers whoever sent it. The receiver refuses to
+   * start when neither this, `bearerToken`, `requireAuthentication` nor `allowedUsers` is set.
+   *
+   * @default false
+   */
+  allowAnonymous?: boolean;
 
   /**
    * @override
@@ -172,7 +191,8 @@ export class CloudEventsReceiverParameters extends ServiceParameters {
     this.dedupe ??= false;
     this.dedupeTtl ??= 3600000;
     this.dedupeSize ??= 10000;
-    this.requireAuthentication ??= false;
+    this.requireAuthentication ??= !!this.allowedUsers;
+    this.allowAnonymous ??= false;
     return this;
   }
 }
@@ -225,8 +245,12 @@ export const CloudEventHandler = createMethodDecorator(
  * `@CloudEventHandler("com.acme.type")` decorator on any service. The `CloudEvents.Received`,
  * `CloudEvents.Handled` and `CloudEvents.Failed` Webda events are emitted around the dispatch.
  *
+ * The sender must be identified: `bearerToken` (a shared secret), `requireAuthentication` or
+ * `allowedUsers` (a Webda session). `allowAnonymous` opens the route to whoever reaches it; the
+ * receiver refuses to start when none is set.
+ *
  * ```json
- * "CloudEventsReceiver": { "type": "Webda/CloudEventsReceiver", "url": "/cloudevents", "dedupe": true }
+ * "CloudEventsReceiver": { "type": "Webda/CloudEventsReceiver", "url": "/cloudevents", "bearerToken": "..." }
  * ```
  *
  * @WebdaModda
@@ -290,6 +314,13 @@ export class CloudEventsReceiver<
    */
   resolve(): this {
     super.resolve();
+    const { bearerToken, requireAuthentication, allowedUsers, allowAnonymous } = this.parameters;
+    if (!bearerToken && !requireAuthentication && !allowedUsers && !allowAnonymous) {
+      throw new Error(
+        `${this.getName()}: no sender is trusted. Set 'bearerToken', 'requireAuthentication' or 'allowedUsers', ` +
+          `or 'allowAnonymous: true' when only the trusted sender can reach the route`
+      );
+    }
     this.filter = this.parameters.filters?.length
       ? FiltersHelper.get({ all: this.parameters.filters as Filter[] })
       : undefined;
@@ -530,6 +561,38 @@ export class CloudEventsReceiver<
   }
 
   /**
+   * Check the sender of a request against `bearerToken`, `requireAuthentication` and `allowedUsers`:
+   * every one that is set must pass
+   *
+   * Runs before the body is read. Override it to add a check: a role of the user, a signature.
+   *
+   * @param context - the request
+   * @throws WebdaError.Unauthorized when the sender is not identified
+   * @throws WebdaError.Forbidden when the user is not one of `allowedUsers`
+   */
+  async authorize(context: WebContext): Promise<void> {
+    const { bearerToken, requireAuthentication, allowedUsers } = this.parameters;
+    if (bearerToken) {
+      const authHeader = (context.getHttpContext().getUniqueHeader("authorization") || "").trim();
+      const provided = authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "";
+      // Digests have the same length whatever was sent
+      const digest = (value: string) => createHash("sha256").update(value).digest();
+      if (!timingSafeEqual(digest(provided), digest(bearerToken))) {
+        throw new WebdaError.Unauthorized("Invalid or missing CloudEvents bearer token");
+      }
+    }
+    if (requireAuthentication || allowedUsers) {
+      const user = context.getCurrentUserId();
+      if (!user) {
+        throw new WebdaError.Unauthorized("Authentication required for CloudEvents receiver");
+      }
+      if (allowedUsers && !allowedUsers.includes(user)) {
+        throw new WebdaError.Forbidden("Not allowed to post CloudEvents");
+      }
+    }
+  }
+
+  /**
    * Receive one event, or a batch, and dispatch them
    *
    * A batch is acknowledged as a whole: a failing handler refuses the whole batch, the sender
@@ -550,18 +613,11 @@ export class CloudEventsReceiver<
     }
   })
   async receive(context: WebContext): Promise<void> {
-    if (this.parameters.bearerToken) {
-      const expected = Buffer.from(this.parameters.bearerToken);
-      const authHeader = (context.getHttpContext().getUniqueHeader("authorization") || "").trim();
-      const provided = Buffer.from(authHeader.toLowerCase().startsWith("bearer ") ? authHeader.slice(7).trim() : "");
-      if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) {
-        this.metrics.rejected.inc();
-        throw new WebdaError.Unauthorized("Invalid or missing CloudEvents bearer token");
-      }
-    }
-    if (this.parameters.requireAuthentication && !context.getCurrentUserId()) {
+    try {
+      await this.authorize(context);
+    } catch (err) {
       this.metrics.rejected.inc();
-      throw new WebdaError.Unauthorized("Authentication required for CloudEvents receiver");
+      throw err;
     }
     const { events, batch } = await this.parse(context);
     const replies: CloudEvent[] = [];

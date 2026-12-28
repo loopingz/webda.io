@@ -201,7 +201,13 @@ first request.
 ```jsonc title="webda.config.jsonc"
 {
   "services": {
-    "CloudEventsReceiver": { "type": "Webda/CloudEventsReceiver", "url": "/cloudevents", "dedupe": true },
+    "CloudEventsReceiver": {
+      "type": "Webda/CloudEventsReceiver",
+      "url": "/cloudevents",
+      "dedupe": true,
+      // A Trigger cannot add a header: the route must be reachable by the Broker only
+      "allowAnonymous": true
+    },
     "Events": { "type": "Webda/KnativeBrokerPubSub", "namespace": "apps", "broker": "default" }
   }
 }
@@ -218,6 +224,12 @@ first request.
   ]
 }
 ```
+
+The receiver refuses to start until it knows who may send events (`bearerToken`, `requireAuthentication`,
+`allowedUsers`, or `allowAnonymous`). A Trigger delivers without a credential, so the receiver of a Trigger is
+`allowAnonymous`: every event that reaches the route runs the handlers and the `consume` callbacks. Deploy it with
+`visibility: "cluster-local"`, or in a Service of its own that is not on the external ingress, so that only the Broker
+reaches it.
 
 `knative manifest` prints the Triggers after the Service (one YAML document each), `deploy` applies them once
 the Service is Ready (server-side apply, like the Service) and `knative delete --yes` removes them first. A

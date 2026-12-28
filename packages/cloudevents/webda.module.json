@@ -65,8 +65,20 @@
         },
         "description": "Parameters of the {@link CloudEventsReceiver}",
         "properties": {
+          "allowAnonymous": {
+            "default": false,
+            "description": "Accept events from anybody who reaches the route\n\nOnly for a route that nothing but the trusted sender can reach, like a cluster-local service\nbehind a Knative `Trigger`: an event runs its handlers whoever sent it. The receiver refuses to\nstart when neither this, `bearerToken`, `requireAuthentication` nor `allowedUsers` is set.",
+            "type": "boolean"
+          },
+          "allowedUsers": {
+            "description": "Identifiers of the only users allowed to post events, implies `requireAuthentication`",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "bearerToken": {
-            "description": "Shared bearer token required in `Authorization: Bearer <token>` on incoming requests",
+            "description": "Shared secret the sender presents in `Authorization: Bearer <token>`\n\nFor a sender that is a service: a producer, a broker, a webhook. Keep it out of the\nconfiguration file with a configuration secret.",
             "type": "string"
           },
           "dedupe": {
@@ -105,7 +117,7 @@
           },
           "requireAuthentication": {
             "default": false,
-            "description": "Require an authenticated Webda session on incoming CloudEvent HTTP requests",
+            "description": "Require the request to carry an authenticated Webda session\n\nAny signed-in user is then a sender: restrict it with `allowedUsers`.",
             "type": "boolean"
           },
           "strict": {

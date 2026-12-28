@@ -1,6 +1,14 @@
 import { suite, test } from "@webda/test";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
-import { HttpContext, Service, ServiceParameters, useRouter, WebContext, WebdaError } from "@webda/core";
+import {
+  HttpContext,
+  runWithContext,
+  Service,
+  ServiceParameters,
+  useRouter,
+  WebContext,
+  WebdaError
+} from "@webda/core";
 import { getMetadata } from "@webda/decorators";
 import { CloudEvent } from "cloudevents";
 import * as assert from "node:assert";
@@ -42,7 +50,10 @@ class CloudEventsReceiverTest extends WebdaApplicationTest {
    * @returns the receiver
    */
   async receiver(params: any = {}): Promise<CloudEventsReceiver> {
-    const receiver = new CloudEventsReceiver("CloudEventsReceiver", new CloudEventsReceiverParameters().load(params));
+    const receiver = new CloudEventsReceiver(
+      "CloudEventsReceiver",
+      new CloudEventsReceiverParameters().load({ allowAnonymous: true, ...params })
+    );
     this.registerService(receiver);
     await receiver.resolve().init();
     return receiver;
@@ -451,5 +462,117 @@ class CloudEventsReceiverTest extends WebdaApplicationTest {
     context.getCurrentUserId = () => "user-1";
     await secured.receive(context);
     assert.ok(context.getResponseCode() === 200 || context.getResponseCode() === 202);
+  }
+
+  @test
+  async refusesToStartWithoutATrustedSender() {
+    const create = (params: any) =>
+      new CloudEventsReceiver("CloudEventsReceiver", new CloudEventsReceiverParameters().load(params));
+    // The parameters that do not identify the sender do not open the route
+    for (const params of [{}, { url: "/cloudevents", strict: false, dedupe: true }, { allowAnonymous: false }]) {
+      assert.throws(() => create(params).resolve(), /no sender is trusted/);
+    }
+    for (const params of [
+      { bearerToken: "secret-token" },
+      { requireAuthentication: true },
+      { allowedUsers: ["broker"] },
+      { allowAnonymous: true }
+    ]) {
+      assert.ok(create(params).resolve());
+    }
+    const params = new CloudEventsReceiverParameters().load({});
+    assert.strictEqual(params.allowAnonymous, false);
+    assert.strictEqual(params.requireAuthentication, false);
+    assert.strictEqual(new CloudEventsReceiverParameters().load({ allowedUsers: [] }).requireAuthentication, true);
+  }
+
+  @test
+  async bearerToken() {
+    const receiver = await this.receiver({ allowAnonymous: undefined, bearerToken: "secret-token" });
+    const orders = new Orders("Orders", new ServiceParameters().load({}));
+    receiver.discoverHandlers([orders]);
+    const body = JSON.stringify(attributes);
+    for (const authorization of [
+      undefined,
+      "",
+      "Bearer",
+      "Bearer wrong-token!",
+      "Bearer secret-token-and-more",
+      "Bearer secret",
+      "Basic secret-token",
+      "secret-token"
+    ]) {
+      const headers: Record<string, string> = { "content-type": "application/cloudevents+json" };
+      if (authorization !== undefined) {
+        headers.authorization = authorization;
+      }
+      await assert.rejects(this.post(receiver, headers, body), WebdaError.Unauthorized, authorization);
+    }
+    assert.strictEqual(orders.received.length, 0);
+    for (const authorization of ["Bearer secret-token", "bearer   secret-token  "]) {
+      const context = await this.post(
+        receiver,
+        { "content-type": "application/cloudevents+json", authorization },
+        body
+      );
+      assert.strictEqual(context.getResponseCode(), 200);
+    }
+    assert.strictEqual(orders.received.length, 2);
+  }
+
+  @test
+  async allowedUsers() {
+    const receiver = await this.receiver({ allowAnonymous: undefined, allowedUsers: ["broker"] });
+    const orders = new Orders("Orders", new ServiceParameters().load({}));
+    receiver.discoverHandlers([orders]);
+    const send = async (user?: string) => {
+      const http = new HttpContext("test.webda.io", "POST", "/cloudevents", "http", 80, {
+        "content-type": "application/cloudevents+json"
+      });
+      http.setBody(JSON.stringify(attributes));
+      const context = await this.newWebContext(http);
+      context.getCurrentUserId = () => user as string;
+      await receiver.receive(context);
+      return context;
+    };
+    await assert.rejects(send(), WebdaError.Unauthorized);
+    await assert.rejects(send("someone-else"), WebdaError.Forbidden);
+    assert.strictEqual(orders.received.length, 0);
+    assert.strictEqual((await send("broker")).getResponseCode(), 200);
+    assert.strictEqual(orders.received.length, 1);
+    // Any signed-in user without the list
+    const open = await this.receiver({ allowAnonymous: undefined, requireAuthentication: true });
+    open.discoverHandlers([orders]);
+    const http = new HttpContext("test.webda.io", "POST", "/cloudevents", "http", 80, {
+      "content-type": "application/cloudevents+json"
+    });
+    http.setBody(JSON.stringify(attributes));
+    const context = await this.newWebContext(http);
+    await assert.rejects(open.receive(context), WebdaError.Unauthorized);
+    context.getCurrentUserId = () => "someone-else";
+    await open.receive(context);
+    assert.strictEqual(orders.received.length, 2);
+  }
+
+  @test
+  async anonymousRequestThroughTheRouter() {
+    const receiver = await this.receiver({ allowAnonymous: undefined, bearerToken: "secret-token" });
+    const orders = new Orders("Orders", new ServiceParameters().load({}));
+    receiver.discoverHandlers([orders]);
+    useRouter().discoverRoutes([receiver]);
+    const route = async (headers: Record<string, string>) => {
+      const http = new HttpContext("test.webda.io", "POST", "/cloudevents", "http", 80, {
+        "content-type": "application/cloudevents+json",
+        ...headers
+      });
+      http.setBody(JSON.stringify(attributes));
+      const context = await this.newWebContext(http);
+      await runWithContext(context, () => useRouter().execute(context));
+      return context;
+    };
+    await assert.rejects(route({}), WebdaError.Unauthorized);
+    assert.strictEqual(orders.received.length, 0);
+    await route({ authorization: "Bearer secret-token" });
+    assert.strictEqual(orders.received.length, 1);
   }
 }

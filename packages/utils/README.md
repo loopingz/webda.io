@@ -47,11 +47,11 @@ await throttler.wait();
 // At most 5 processItem() calls were running at any point in time
 
 // Duration — parse human-readable time strings (a plain number is seconds)
-const ms = new Duration("2m30s").toMs();     // → 150000
+const ms = new Duration("2m30s").toMs(); // → 150000
 const secs = new Duration("1h").toSeconds(); // → 3600
 
 // FileUtils — load JSON, JSONC, or YAML transparently
-const config = FileUtils.load("./webda.config.jsonc");  // plain data, comments ignored
+const config = FileUtils.load("./webda.config.jsonc"); // plain data, comments ignored
 const data = JSONUtils.loadFile("./data.json");
 
 // Opt into edit mode when saving JSONC back with its comments and formatting
@@ -67,10 +67,16 @@ const sorted = JSONUtils.sortObject({ b: 2, a: 1 });
 
 // WaitFor — poll until a condition is met with backoff
 import { WaitFor, WaitLinearDelay } from "@webda/utils";
-await WaitFor(async () => {
-  const status = await checkDeploymentStatus();
-  return status === "COMPLETE";
-}, 150 /* retries */, "deployment", undefined, WaitLinearDelay(200));
+await WaitFor(
+  async () => {
+    const status = await checkDeploymentStatus();
+    return status === "COMPLETE";
+  },
+  150 /* retries */,
+  "deployment",
+  undefined,
+  WaitLinearDelay(200)
+);
 ```
 
 JSONC loading and parsing now return plain objects and arrays by default. Code that
@@ -102,6 +108,49 @@ type SessionAttributes = Attributes<Session>; // every non-method key
 
 The decorator factories `createClassDecorator`, `createPropertyDecorator` and
 `createMethodDecorator` come from `@webda/decorators`.
+
+### Requests to an address you did not choose
+
+A webhook, a subscription sink, a metadata document: an address typed by a user or sent by a third party is requested
+by your server, from inside your network. `outboundRequest` (Node only) sends it under an `OutboundPolicy`:
+
+```typescript
+import { checkOutboundUrl, outboundRequest, OutboundError } from "@webda/utils";
+
+// When the address is stored: scheme, credentials, host list, and the address when the host is one
+checkOutboundUrl(webhook.url);
+
+// When it is requested
+const { status, headers, body } = await outboundRequest(
+  webhook.url,
+  { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(payload) },
+  { timeout: 5000, maxResponseSize: 65536 }
+);
+```
+
+| Policy            | Default      | Description                                                                                      |
+| ----------------- | ------------ | ------------------------------------------------------------------------------------------------ |
+| `protocols`       | `["https:"]` | Schemes accepted, `http:` and `https:` are the only ones supported                               |
+| `allowedHosts`    | every host   | Exact names or addresses, `*.example.com` for sub-domains; case and a trailing dot do not matter |
+| `allowedNetworks` | none         | CIDR networks accepted on top of the public addresses: `10.0.0.0/8`                              |
+| `timeout`         | `10000`      | Milliseconds for the whole exchange                                                              |
+| `maxResponseSize` | `1048576`    | Bytes of response body read at most (`discardBody: true` on the request answers without reading) |
+
+Every address the host resolves to must be public, or inside `allowedNetworks`: loopback, link-local (the cloud
+metadata services), private, carrier-grade NAT, multicast and reserved addresses are refused, and so is a URL with
+credentials. The connection is made to the addresses that were checked, so a name cannot resolve to another address
+between the check and the connection. A redirection is returned with its status, never followed. The request carries
+only the headers and body you pass. A refusal or an exceeded limit throws an `OutboundError` with a `code`
+(`PROTOCOL_REFUSED`, `HOST_REFUSED`, `ADDRESS_REFUSED`, `CREDENTIALS_REFUSED`, `INVALID_URL`, `TIMEOUT`,
+`RESPONSE_TOO_LARGE`).
+
+The message of an `OutboundError` can be shown to who chose the address. When a name resolves to a refused address, that
+address is only in the `address` property of the error, which is not enumerable: log it, do not return it.
+
+An entry of `allowedNetworks` is an address, or an address, `/` and a prefix length. Any other entry is an error with the
+code `POLICY_INVALID`, thrown before anything is resolved. Call `checkOutboundPolicy(policy)` where your application
+reads its configuration, so it refuses to start on a mistake. The message of `POLICY_INVALID` names the wrong entry: it is
+for you, not for who chose the address.
 
 ## Reference
 

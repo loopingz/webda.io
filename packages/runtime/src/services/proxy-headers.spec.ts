@@ -78,6 +78,19 @@ describe("ProxyService.getRequestHeaders", () => {
     assert.strictEqual(headers["x-forwarded-port"], "8443");
   });
 
+  it("forwards the value of the closest upstream proxy, as the server reads it", () => {
+    const headers = proxy().getRequestHeaders(
+      context({
+        "X-Forwarded-Host": "client.example, public.webda.io",
+        "X-Forwarded-Proto": "http, https",
+        "X-Forwarded-Port": "80, 8443"
+      })
+    );
+    assert.strictEqual(headers["x-forwarded-host"], "public.webda.io");
+    assert.strictEqual(headers["x-forwarded-proto"], "https");
+    assert.strictEqual(headers["x-forwarded-port"], "8443");
+  });
+
   it("does not forward duplicate X-Forwarded-* headers with different casing", () => {
     const headers = proxy().getRequestHeaders(
       context({

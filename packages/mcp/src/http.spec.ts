@@ -10,12 +10,15 @@ import {
   createInProcessConnection,
   FIXTURE_SERVICES,
   fixtureGate,
+  fixtureTrace,
   McpFixtureTest,
   registerFixture
 } from "../test/fixture.js";
 import { McpService } from "./mcpservice.service.js";
-import { toRequest } from "./bridge.js";
+import { toRequest, writeResponse } from "./bridge.js";
+import { EventEmitter, once } from "node:events";
 import { request } from "node:http";
+import { vi } from "vitest";
 
 const INIT = {
   jsonrpc: "2.0",
@@ -38,7 +41,13 @@ class McpHttpTest extends McpFixtureTest {
         ...FIXTURE_SERVICES,
         HttpServer: { type: "Webda/HttpServer", port: 0, requestLimit: 3000 },
         TestAuth: { type: "Webda/HeaderAuthenticator" },
-        Mcp: { type: "Webda/McpService", authenticator: "TestAuth", maxOutputBytes: 1024 }
+        Mcp: {
+          type: "Webda/McpService",
+          authenticator: "TestAuth",
+          maxOutputBytes: 1024,
+          maxSessionCalls: 2,
+          maxAnonymousCalls: 3
+        }
       }
     };
   }
@@ -230,6 +239,277 @@ class McpHttpTest extends McpFixtureTest {
     assert.ok((await client.listTools()).tools.length > 0);
   }
 
+  @test
+  async clientLeavingWithoutCancellingStopsTheCall() {
+    const { client, transport } = await this.client();
+    fixtureTrace.reset();
+    const closed = new Promise<void>(resolve => (fixtureTrace.closed = resolve));
+    const res = await fetch(await this.url(), {
+      method: "POST",
+      headers: { ...HEADERS, "mcp-session-id": transport.sessionId! },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 77,
+        method: "tools/call",
+        params: { name: "Fixture.Wait", arguments: {}, _meta: { progressToken: 77 } }
+      })
+    });
+    const reader = res.body!.getReader();
+    const first = await reader.read();
+    assert.match(Buffer.from(first.value!).toString(), /notifications\/progress/);
+    // The connection closes, no notifications/cancelled is sent
+    await reader.cancel();
+    await closed;
+    assert.deepStrictEqual(fixtureTrace.steps, ["aborted", "closed"]);
+    assert.ok((await client.listTools()).tools.length > 0);
+    await client.close();
+  }
+
+  @test
+  async aCancelledCallOfABatchLeavesTheOthers() {
+    const { client, transport } = await this.client();
+    await this.noCallLeft();
+    fixtureTrace.reset();
+    const closed = new Promise<void>(resolve => (fixtureTrace.closed = resolve));
+    const post = async (body: unknown) =>
+      fetch(await this.url(), {
+        method: "POST",
+        headers: { ...HEADERS, "mcp-session-id": transport.sessionId! },
+        body: JSON.stringify(body)
+      });
+    const call = (id: number) => ({
+      jsonrpc: "2.0",
+      id,
+      method: "tools/call",
+      params: { name: "Fixture.Wait", arguments: {}, _meta: { progressToken: id } }
+    });
+    const reader = (await post([call(81), call(82)])).body!.getReader();
+    let text = "";
+    while (!text.includes('"progressToken":81') || !text.includes('"progressToken":82')) {
+      text += Buffer.from((await reader.read()).value!).toString();
+    }
+    await post({ jsonrpc: "2.0", method: "notifications/cancelled", params: { requestId: 81 } });
+    await closed;
+    assert.deepStrictEqual(fixtureTrace.steps, ["aborted", "closed"], "only one is stopped");
+    const { calls } = useService<McpService>("Mcp") as any;
+    assert.strictEqual(calls.count("anonymous"), 2, "the connection is still open");
+    await reader.cancel();
+    await this.noCallLeft();
+    assert.strictEqual(fixtureTrace.steps.length, 4);
+    await client.close();
+  }
+
+  /** Wait until every place is given back */
+  async noCallLeft(): Promise<void> {
+    const { calls } = useService<McpService>("Mcp") as any;
+    while (calls.taken.size > 0) await new Promise(resolve => setImmediate(resolve));
+  }
+
+  /**
+   * A response whose client reads when the test says so
+   * @returns the response, as `writeResponse` gets it, and what was written
+   */
+  lateClient() {
+    const written: string[] = [];
+    const out: any = Object.assign(new EventEmitter(), {
+      write: (chunk: Buffer) => {
+        written.push(chunk.toString());
+        out.emit("written");
+        return false;
+      },
+      destroy: () => {
+        out.destroyed = true;
+        out.emit("close");
+      }
+    });
+    return { out, written, ctx: { writeHead: () => {}, getOutputStream: async () => out } as any };
+  }
+
+  @test
+  async writesNoFasterThanTheClientReads() {
+    const { out, written, ctx } = this.lateClient();
+    const chunks = ["a", "b", "c"];
+    const body = new ReadableStream(
+      {
+        /** @param controller - takes the next chunk */
+        pull(controller) {
+          if (chunks.length) controller.enqueue(Buffer.from(chunks.shift()!));
+          else controller.close();
+        }
+      },
+      { highWaterMark: 0 }
+    );
+    let over = false;
+    const first = once(out, "written");
+    const response = writeResponse(ctx, new Response(body)).then(() => (over = true));
+    await first;
+    for (const expected of [["a"], ["a", "b"], ["a", "b", "c"]]) {
+      await new Promise(resolve => setImmediate(resolve));
+      assert.deepStrictEqual(written, expected);
+      assert.strictEqual(over, false);
+      const next = expected.length < 3 ? once(out, "written") : undefined;
+      out.emit("drain");
+      await next;
+    }
+    await response;
+    assert.deepStrictEqual([out.listenerCount("drain"), out.listenerCount("close")], [0, 0]);
+  }
+
+  @test
+  async eachPartThatIsReadIsProgress() {
+    const { out, written, ctx } = this.lateClient();
+    vi.useFakeTimers();
+    try {
+      const response = writeResponse(ctx, new Response("a".repeat(300_000)), { stallDelay: 1000 });
+      const parts = Math.ceil(300_000 / 65_536);
+      for (let i = 1; i <= parts; i++) {
+        await vi.advanceTimersByTimeAsync(999);
+        assert.strictEqual(written.length, i);
+        assert.strictEqual(!!out.destroyed, false);
+        out.emit("drain");
+      }
+      await response;
+      assert.strictEqual(written.join("").length, 300_000);
+
+      const stalled = this.lateClient();
+      const cut = writeResponse(stalled.ctx, new Response("a".repeat(300_000)), { stallDelay: 1000 });
+      await vi.advanceTimersByTimeAsync(1000);
+      await cut;
+      assert.strictEqual(stalled.out.destroyed, true);
+      assert.strictEqual(stalled.written.length, 1, "nothing is written once it is gone");
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  @test
+  async aClientThatReadsNothingIsDisconnected() {
+    const endless = () => new Response(new ReadableStream({ start: c => c.enqueue(Buffer.from("a")) }));
+    let left = 0;
+    const late = this.lateClient();
+    await writeResponse(late.ctx, endless(), { onLeave: () => left++, stallDelay: 1 });
+    assert.strictEqual(late.out.destroyed, true);
+    assert.strictEqual(left, 1);
+    // At once when nothing more has to be written
+    const cancelled = this.lateClient();
+    const controller = new AbortController();
+    cancelled.out.once("written", () => setImmediate(() => controller.abort()));
+    await writeResponse(cancelled.ctx, endless(), { signal: controller.signal });
+    assert.strictEqual(cancelled.out.destroyed, true);
+  }
+
+  @test
+  async aCallKeepsItsPlaceUntilItsAnswerIsDelivered() {
+    const { transport, client } = await this.client();
+    const mcp = useService<McpService>("Mcp") as any;
+    const http = useService("HttpServer" as any) as any;
+    await this.noCallLeft();
+    // The socket of the client is always late
+    let out: any;
+    const seen = new Promise<void>(resolve => {
+      /**
+       * Take the response of the call: the client also opens a stream of notifications
+       * @param req - the request
+       * @param res - its response
+       */
+      const take = (req: any, res: any) => {
+        if (req.method !== "POST") return;
+        http.server.off("request", take);
+        out = res;
+        const { write } = res;
+        res.write = (...args: any[]) => {
+          write.apply(res, args);
+          if (String(args[0]).includes("1.2.3")) resolve();
+          return false;
+        };
+      };
+      http.server.prependListener("request", take);
+    });
+    const res = fetch(await this.url(), {
+      method: "POST",
+      headers: { ...HEADERS, "mcp-session-id": transport.sessionId! },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 5,
+        method: "tools/call",
+        params: { name: "Fixture.Version", arguments: {} }
+      })
+    });
+    await seen;
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(mcp.calls.count("anonymous"), 1);
+    out.emit("drain");
+    await (await res).text();
+    await this.noCallLeft();
+    await client.close();
+  }
+
+  @test
+  async runningCallsAreLimitedPerSessionAndForAnonymousCallers() {
+    fixtureTrace.reset();
+    const controller = new AbortController();
+    const running: Promise<unknown>[] = [];
+    /**
+     * Start a call that runs until it is cancelled
+     * @param client - the caller
+     * @returns once the operation yielded
+     */
+    const start = (client: Client) =>
+      new Promise<void>((resolve, reject) => {
+        const call = client.callTool({ name: "Fixture.Wait", arguments: {} }, undefined, {
+          onprogress: () => resolve(),
+          signal: controller.signal
+        });
+        running.push(assert.rejects(call));
+        call.then(result => reject(new Error(JSON.stringify(result))), reject);
+      });
+    /**
+     * @param client - the caller
+     * @returns the result of a call that ends at once
+     */
+    const version = (client: Client) => client.callTool({ name: "Fixture.Version", arguments: {} });
+    const refused = {
+      isError: true,
+      content: [{ type: "text", text: "TOO_MANY_REQUESTS: Too many running calls, try again once one of them is over" }]
+    };
+    const [first, second, alice] = [await this.client(), await this.client(), await this.client("alice")];
+
+    await start(first.client);
+    await start(first.client);
+    assert.deepStrictEqual(await version(first.client), refused, "limit of the session");
+    await assert.rejects(first.client.readResource({ uri: "webda://Thing/alpha" }), /Too many running calls/);
+    assert.ok(!(await version(second.client)).isError, "another session");
+    await start(second.client);
+    assert.deepStrictEqual(await version(second.client), refused, "limit of the anonymous callers");
+    assert.ok(!(await version(alice.client)).isError, "a known caller");
+
+    const closed = new Promise<void>(resolve => {
+      fixtureTrace.closed = () => fixtureTrace.steps.filter(s => s === "closed").length === 3 && resolve();
+    });
+    controller.abort();
+    await Promise.all(running);
+    await closed;
+    await this.noCallLeft();
+    assert.ok(!(await version(first.client)).isError, "the calls are over");
+    await Promise.all([first, second, alice].map(c => c.client.close()));
+  }
+
+  @test
+  async clientGoneBeforeTheAnswerIsNoticed() {
+    let left = 0;
+    let cancelled = false;
+    const body = new ReadableStream({
+      /** The answer is not read anymore */
+      cancel() {
+        cancelled = true;
+      }
+    });
+    const ctx: any = { writeHead: () => {}, getOutputStream: async () => ({ destroyed: true }) };
+    await writeResponse(ctx, new Response(body), { onLeave: () => left++ });
+    assert.strictEqual(left, 1);
+    assert.ok(cancelled);
+  }
+
   /**
    * POST with an explicit Host header (fetch does not allow overriding it)
    * @param headers - request headers
@@ -300,6 +580,10 @@ class McpHttpTest extends McpFixtureTest {
         await this.rawPost({ host: "internal.proxy", "x-forwarded-host": `localhost:${port}` }, INIT),
         200
       );
+      // The closest proxy adds the last value
+      const post = (forwarded: string) => this.rawPost({ host: "internal.proxy", "x-forwarded-host": forwarded }, INIT);
+      assert.strictEqual(await post(`localhost:${port}, evil.example`), 403);
+      assert.strictEqual(await post(`evil.example, localhost:${port}`), 200);
     } finally {
       http.subnetChecker = checker;
     }

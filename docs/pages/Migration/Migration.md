@@ -1165,6 +1165,20 @@ Also:
 
 See [Open connections](../Security/CookieConfiguration.md#open-connections).
 
+## Limits of the MCP calls
+
+`@webda/mcp` stops a streaming operation when its output passes `maxOutputBytes` (1 MiB by default) or when its client
+closes the connection. It used to run to its end, all its output kept in memory. A session can run 16 operations at the
+same time, a user or the anonymous callers of one network 25, and all the anonymous callers together 100: a call over the
+limit gets a `TOO_MANY_REQUESTS` error. A call counts until its answer is delivered, and a client that does not read
+64 KB in `abandonDelay` (30 seconds) is disconnected. The progress messages count in `maxOutputBytes`.
+
+What to check: a streaming operation called for its effects more than for its output should return a result instead of
+streaming, or it is stopped, and its transaction rolled back, before its end. Raise `maxSessionCalls`,
+`maxCallerCalls` and `maxAnonymousCalls` for clients that run more calls at once, and list your reverse proxy in the
+`trustedProxies` of the HttpServer, or its clients count as one network. See
+[Running calls](../Modules/mcp/README.md#running-calls).
+
 ## IAM conditions that cannot be evaluated
 
 The conditions of `@webda/iam` policies no longer coerce their operands, and a condition that cannot be evaluated
@@ -1401,6 +1415,7 @@ The proxy of `@webda/runtime` is stricter on what it forwards and no longer hide
   escape (send `%25`), or an encoded control character.
 - `Forwarded`, `X-Real-IP`, `X-Original-*` and the `X-Forwarded-*` headers other than `-For`, `-Host`, `-Proto` and
   `-Port` are no longer forwarded to the backend. Override `getRequestHeaders` if it needs one of them.
+- `X-Forwarded-Host`, `-Proto` and `-Port` are forwarded with their last value only, the one the application reads.
 - The proxy sets `Content-Length` or `Transfer-Encoding` from the body it sends: those of the client, or given to
   `rawProxy` by a subclass, are ignored. The body of a `GET` was not forwarded, its length is not anymore either. A
   body with another transfer coding than `chunked` gets a 501.

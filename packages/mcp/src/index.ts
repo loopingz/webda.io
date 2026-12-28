@@ -1,6 +1,7 @@
 export * from "./schema.js";
 export * from "./tools.js";
 export * from "./invoke.js";
+export * from "./calls.js";
 export * from "./resources.js";
 export * from "./auth.js";
 export * from "./oauth.service.js";

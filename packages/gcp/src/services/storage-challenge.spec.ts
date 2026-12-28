@@ -67,10 +67,11 @@ class StorageChallengeTest extends WebdaApplicationTest {
           file: (key: string) => ({
             getMetadata: async () => {
               if (!this.objects.has(key)) {
-                throw new Error("No such object");
+                throw Object.assign(new Error("No such object"), { code: 404 });
               }
               return [{ ...this.stats.get(key), metadata: this.objects.get(key) }];
             },
+            setMetadata: async () => {},
             exists: async () => [this.objects.has(key)],
             save: async (content: string, options: any) => {
               await this.before(key);
@@ -414,7 +415,7 @@ class StorageChallengeTest extends WebdaApplicationTest {
     const holder = await User.create({ uuid: "gcs-store" } as any);
     removeBeforeUsageOf("gcs-store");
     await this.binary.store(holder, "images", file);
-    assert.strictEqual(putContent.mock.calls.length, 2);
+    assert.strictEqual(putContent.mock.calls.length, 1);
     assert.strictEqual((await images("gcs-store")).hash, file.hash);
     assert.ok(this.objects.has(data));
     // A client has to upload it again: nothing is attached
@@ -452,6 +453,13 @@ class StorageChallengeTest extends WebdaApplicationTest {
     vi.spyOn(this.binary, "getStorageBucket").mockImplementation(
       () =>
         <any>{
+          file: (name: string) => ({
+            save: async () => {},
+            getMetadata: async () => [{}],
+            delete: async () => {
+              if (!name.includes("@removal")) deleted.push(name);
+            }
+          }),
           getFiles: async ({ prefix }) => [
             keys
               .filter(name => name.startsWith(prefix) && !deleted.includes(name))

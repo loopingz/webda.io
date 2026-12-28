@@ -382,19 +382,78 @@ export class AzureBlobBinary extends CloudBinary<AzureBlobBinaryParameters> impl
   }
 
   /**
-   * Persist an exact ownership marker and attach the verified file.
+   * Attach a verified content to its owner: the ownership marker first, then the content, then the attribute.
    * @param object - Model owning the binary
    * @param property - Binary or model attribute
    * @param info - Binary metadata or increment specification
+   * @param upload - Store the content when it is missing, a content stored meanwhile is not an error
+   * @returns false when the content is missing and there is no `upload`: nothing is attached
    */
-  protected async attach(object: CoreModelWithBinary, property: string, info: BinaryFileInfo): Promise<void> {
+  protected async attach(
+    object: CoreModelWithBinary,
+    property: string,
+    info: BinaryFileInfo,
+    upload?: () => Promise<void>
+  ): Promise<boolean> {
     const model = useModelId(object.constructor)!;
-    await this.putContent(
-      this.getContentUrl(this._getKey(info.hash!, this.marker(model, property, object.getUUID()))),
-      "",
-      { metadata: { webdamodel: model } }
-    );
+    const marker = this.getContentUrl(this._getKey(info.hash!, this.marker(model, property, object.getUUID())));
+    const claim = async () => {
+      await this.putContent(marker, "", { metadata: { webdamodel: model } });
+      while (!(await this.claimContent(info.hash!))) {
+        if (!upload) return false;
+        await upload();
+      }
+      return true;
+    };
+    if (!(await claim())) return false;
     await this.uploadSuccess(object, property, info);
+    // The removal of a previous usage by the same attribute has the same marker
+    if ((await this.headContent(marker)) || (await claim())) return true;
+    await this.unlink(object, property, info.hash!);
+    return false;
+  }
+
+  /**
+   * Keep the content of a hash from a deletion that did not see the marker just written, see
+   * {@link deleteUnusedContent}.
+   * @param hash - Hexadecimal content hash
+   * @returns false when there is no content
+   */
+  protected async claimContent(hash: string): Promise<boolean> {
+    const url = this.getContentUrl(this._getKey(hash));
+    const content = await this.headContent(url);
+    if (!content) return false;
+    try {
+      await this.blob(url).setMetadata(
+        { ...content.metadata, webdaused: `${Date.now()}` },
+        { conditions: { ifMatch: content.etag } }
+      );
+    } catch (error) {
+      const { statusCode } = error as { statusCode?: number };
+      if (statusCode === 404) return false;
+      if (statusCode !== 412) throw error;
+      // Changed since the marker was written: a deletion that did not see the marker is refused as well. Or deleted
+      return (await this.headContent(url)) !== undefined;
+    }
+    return true;
+  }
+
+  /**
+   * Delete the content of a hash when it has no ownership marker.
+   *
+   * The ETag of the content is read before the markers and is a condition of the deletion: an object that starts to use
+   * the content writes its marker, then changes that ETag. Either its marker is seen here, or the deletion is refused.
+   * @param hash - Hexadecimal content hash
+   */
+  protected async deleteUnusedContent(hash: string): Promise<void> {
+    const url = this.getContentUrl(this._getKey(hash));
+    const content = await this.headContent(url);
+    if (!content || (await this.getUsageCount(hash)) > 0) return;
+    try {
+      await this.blob(url).delete({ conditions: { ifMatch: content.etag } });
+    } catch (error) {
+      if (![404, 412].includes((error as { statusCode: number }).statusCode)) throw error;
+    }
   }
 
   /**
@@ -405,20 +464,24 @@ export class AzureBlobBinary extends CloudBinary<AzureBlobBinaryParameters> impl
     this.checkMap(object, property);
     const computed = await this.verifiedHashes(file);
     const url = this.getContentUrl(this._getKey(computed.hash));
-    try {
-      await this.putContent(url, await file.get(), {
-        ifNotExists: true,
-        metadata: { ...file.metadata, webdaproof: computed.challenge },
-        contentType: file.mimetype,
-        contentLength: file.size
-      });
-    } catch (error) {
-      if (!(error instanceof ContentExistsError)) throw error;
-    }
+    const upload = async () => {
+      try {
+        await this.putContent(url, await file.get(), {
+          ifNotExists: true,
+          metadata: { ...file.metadata, webdaproof: computed.challenge },
+          contentType: file.mimetype,
+          contentLength: file.size
+        });
+      } catch (error) {
+        if (!(error instanceof ContentExistsError)) throw error;
+      }
+    };
+    await upload();
     const stored = await this.headContent(url);
-    if (stored?.metadata?.webdaproof !== computed.challenge)
+    // Removed since the upload when missing: it is stored again once the marker is written
+    if (stored && stored.metadata?.webdaproof !== computed.challenge)
       throw new WebdaError.Conflict("Stored binary proof does not match");
-    await this.attach(object, property, { ...file.toBinaryFileInfo(), size: stored.size! });
+    await this.attach(object, property, { ...file.toBinaryFileInfo(), size: stored?.size ?? file.size }, upload);
   }
 
   /**
@@ -440,8 +503,7 @@ export class AzureBlobBinary extends CloudBinary<AzureBlobBinaryParameters> impl
     if (stored?.metadata?.webdaproof === info.challenge) {
       if (this.parameters.maxUploadSize !== undefined && stored.size! > this.parameters.maxUploadSize)
         throw new WebdaError.BadRequest("File too big");
-      await this.attach(object, property, { ...info, size: stored.size! });
-      return undefined;
+      if (await this.attach(object, property, { ...info, size: stored.size! })) return undefined;
     }
     const stagingKey = posix.join(this.parameters.prefix ?? "", "_staging", randomUUID());
     const pending: PendingUpload = { info, stagingKey, created: Date.now() };
@@ -467,7 +529,12 @@ export class AzureBlobBinary extends CloudBinary<AzureBlobBinaryParameters> impl
     hash = normalizeHash(hash);
     this.checkHash(hash);
     this.checkMap(object, property);
-    if (this.isLinked(object, property, hash, await this.getStoredValue(object, property))) return;
+    // A linked content that is missing is repaired by the upload
+    if (
+      this.isLinked(object, property, hash, await this.getStoredValue(object, property)) &&
+      (await this.headContent(this.getContentUrl(this._getKey(hash))))
+    )
+      return;
     const pendingUrl = this.getContentUrl(this.pendingKey(object, property, hash));
     const pendingBlob = this.blob(pendingUrl);
     let response;
@@ -501,19 +568,23 @@ export class AzureBlobBinary extends CloudBinary<AzureBlobBinaryParameters> impl
     if (md5.digest("hex") !== hash || challenge !== pending.info.challenge)
       throw new WebdaError.BadRequest("Uploaded content does not match the challenge");
     const url = this.getContentUrl(this._getKey(hash));
-    try {
-      await this.putContent(url, await read(), {
-        ifNotExists: true,
-        metadata: { ...pending.info.metadata, webdaproof: challenge },
-        contentType: pending.info.mimetype,
-        contentLength: head.size
-      });
-    } catch (error) {
-      if (!(error instanceof ContentExistsError)) throw error;
-    }
-    if ((await this.headContent(url))?.metadata?.webdaproof !== challenge)
+    const upload = async () => {
+      try {
+        await this.putContent(url, await read(), {
+          ifNotExists: true,
+          metadata: { ...pending.info.metadata, webdaproof: challenge },
+          contentType: pending.info.mimetype,
+          contentLength: head.size
+        });
+      } catch (error) {
+        if (!(error instanceof ContentExistsError)) throw error;
+      }
+    };
+    await upload();
+    const stored = await this.headContent(url);
+    if (stored && stored.metadata?.webdaproof !== challenge)
       throw new WebdaError.Conflict("Stored binary proof does not match");
-    await this.attach(object, property, { ...pending.info, hash, size: head.size! });
+    await this.attach(object, property, { ...pending.info, hash, size: head.size! }, upload);
     await pendingBlob.delete({ conditions: { ifMatch: response.etag } });
     await this.deleteContent(stagingUrl);
   }
@@ -538,8 +609,20 @@ export class AzureBlobBinary extends CloudBinary<AzureBlobBinaryParameters> impl
    */
   async _cleanUsage(hash: string, uuid: string, attribute: string, model: string): Promise<void> {
     if (!attribute || !model) return;
-    await this.deleteContent(this.getContentUrl(this._getKey(hash, this.marker(model, attribute, uuid))));
-    if ((await this.getUsageCount(hash)) === 0) await this.deleteContent(this.getContentUrl(this._getKey(hash)));
+    const url = (marker: string) => this.getContentUrl(this._getKey(hash, marker));
+    const marker = url(this.marker(model, attribute, uuid));
+    // The removal is a usage until the attribute is read: another removal does not delete the content meanwhile
+    const removal = url(this.marker("removal", attribute, randomUUID()));
+    await this.putContent(removal, "");
+    let linked = true;
+    try {
+      await this.deleteContent(marker);
+      linked = await this.isStoredLink(model, uuid, attribute, hash);
+    } finally {
+      if (linked) await this.putContent(marker, "", { metadata: { webdamodel: model } });
+      await this.deleteContent(removal);
+    }
+    if (!linked) await this.deleteUnusedContent(hash);
   }
 
   /**

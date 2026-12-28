@@ -646,10 +646,11 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
    */
   async completeUpload(object: CoreModelWithBinary, property: string, hash: string): Promise<void> {
     hash = normalizeHash(hash);
-    if (this.isLinked(object, property, hash)) {
+    this.checkHash(hash);
+    // A linked content that is missing is repaired by the upload
+    if (this.isLinked(object, property, hash) && (await this._exists(hash))) {
       return;
     }
-    this.checkHash(hash);
     const pendingKey = this.getPendingKey(<any>object, property, hash);
     const pending = await this.getPendingUpload(pendingKey);
     if (!pending) {

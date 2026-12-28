@@ -16,6 +16,7 @@ import {
   WebdaError
 } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
+import { withoutMarkdownClock } from "@webda/core/lib/test/markdown.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import * as assert from "assert";
 import {
@@ -404,10 +405,12 @@ class GraphQLSanitizeTest extends WebdaApplicationTest {
     const message = "body: The Markdown texts of the request are too long to parse together";
     // The mutations of a request share the work
     const mutations = Array.from({ length: 9 }, (_, i) => `m${i}: createArticle(Article: $input) { uuid }`).join(" ");
-    const { data, errors } = await this.send("POST", "/graphql", {
-      query: `mutation ($input: ArticleInput) { ${mutations} }`,
-      variables: { input: { title: "t", body: heavy } }
-    });
+    const { data, errors } = await withoutMarkdownClock(() =>
+      this.send("POST", "/graphql", {
+        query: `mutation ($input: ArticleInput) { ${mutations} }`,
+        variables: { input: { title: "t", body: heavy } }
+      })
+    );
     assert.ok(errors?.length > 0, JSON.stringify({ data, errors }).slice(0, 500));
     assert.strictEqual(errors[0].message, message);
     assert.strictEqual(errors[0].extensions.code, "BAD_USER_INPUT");

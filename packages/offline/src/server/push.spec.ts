@@ -1,4 +1,5 @@
 import { runWithContext, useRepository } from "@webda/core";
+import { withoutMarkdownClock } from "@webda/core/lib/test/markdown.js";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { vi } from "vitest";
@@ -737,7 +738,9 @@ class PushTest extends SyncTest {
       });
       // The mutations share the work of the request, and the short texts are still accepted
       const heavy = "a\n=\n".repeat(1000);
-      const shared = await this.push([...Array(12).keys()].map(id => create(10 + id, id < 11 ? heavy : "a *b*")));
+      const shared = await withoutMarkdownClock(() =>
+        this.push([...Array(12).keys()].map(id => create(10 + id, id < 11 ? heavy : "a *b*")))
+      );
       const refused = shared.filter((result: any) => result.status === "rejected");
       assert.ok(refused.length > 0 && refused.length < 11, `${refused.length}`);
       assert.deepStrictEqual(refused[0].error, {

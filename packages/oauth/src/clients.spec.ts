@@ -143,9 +143,19 @@ describe("ClientRegistry", () => {
     const doc = { client_id: url, redirect_uris: ["http://127.0.0.1/cb"] };
     const publicAddress = async () => ["93.184.216.34"];
     const guarded = vi.fn(async () => ({ status: 200, headers: {}, body: Buffer.from(JSON.stringify(doc)) }));
-    const reg = new ClientRegistry(params(), undefined, publicAddress, guarded as any);
-    expect(await reg.get(url)).toMatchObject({ id: url, metadataDocument: true });
-    expect((guarded.mock.calls[0] as any[])[2]).toEqual({ timeout: 5000, maxResponseSize: 65536 });
+    vi.useFakeTimers({ toFake: ["Date"] });
+    try {
+      const slowName = async () => {
+        vi.setSystemTime(Date.now() + 1000);
+        return publicAddress();
+      };
+      const reg = new ClientRegistry(params(), undefined, slowName, guarded as any);
+      expect(await reg.get(url)).toMatchObject({ id: url, metadataDocument: true });
+      // What the name took is no longer available to the request
+      expect((guarded.mock.calls[0] as any[])[2]).toEqual({ timeout: 4000, maxResponseSize: 65536 });
+    } finally {
+      vi.useRealTimers();
+    }
     // A redirection is an answer, not a document
     const redirected = new ClientRegistry(params(), undefined, publicAddress, (async () => ({
       status: 302,

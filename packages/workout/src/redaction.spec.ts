@@ -183,6 +183,11 @@ describe("Redactor strings", () => {
       '"name":"password",{'.repeat(2e4),
       '"name":"password",'.repeat(2e4),
       "Bearer%20".repeat(4e4),
+      "%25".repeat(1e5),
+      "%5C".repeat(1e5),
+      "\\u0020".repeat(5e4),
+      "\u001b[1;1".repeat(5e4),
+      "\\n".repeat(1e5),
       "ssn%20".repeat(6e4),
       "-----BEGIN A ".repeat(3e4) + "KEY-----",
       "sk-".repeat(1e5),
@@ -866,6 +871,10 @@ describe("Redactor patterns", () => {
     google: () => prefixed("AIza", 35),
     apiKey: () => [
       ...prefixed("sk- sk-proj- sk-ant-api03- glpat-", 48).map(([value, secret]): Sample => [`${value}A1`, secret]),
+      ...prefixed("sk-or-v1- sk-", 64, "abcdef0123456789"),
+      ...prefixed("sk-", 32, "abcdef0123456789"),
+      ...prefixed("glpat-", 20, "abcdefXYZ"),
+      ...prefixed("glpat-", 20).map(([value, secret]): Sample => [`${value}.01.a1b2c3d4e`, `${secret}.01.a1b2c3d4e`]),
       ...prefixed("npm_", 36)
     ],
     card: () => [
@@ -904,7 +913,7 @@ describe("Redactor patterns", () => {
       )
     ],
     ssnBare: () => [["536978745", "536978745"]],
-    keyValue: () => prefixed("password= token: api_key= clientSecret= DB_PASS_PROD=", 20),
+    keyValue: () => prefixed("password= token: api_key= clientSecret= DB_PASS_PROD= pin= otp: auth=", 20),
     iban: () => ["GB", "FR", "DE"].map(country => iban(country)).map((value): Sample => [value, value]),
     email: () => [["jane.doe+x@mail.example.com", "jane.doe"]],
     phone: () => [
@@ -916,6 +925,68 @@ describe("Redactor patterns", () => {
   };
 
   const optIn = { ssnBare: true, iban: true, email: true, phone: true, entropy: true };
+
+  /** What can be written before and after a value: escapes end with a letter or a digit that is not a part of it */
+  const SEPARATORS = [
+    ...[" ", "\n", "\t", '"', "'", "=", "(", "[", "|", "/", "_", "-", "\u00a0"],
+    // JSON, and JSON in JSON
+    ...["n", "r", "t", "b", "f", '"', "\\", "/", "u0020", "u000a", "u00A0", "x20", "x0A"].flatMap(escape =>
+      ["\\", "\\\\", "\\\\\\\\"].map(backslashes => backslashes + escape)
+    ),
+    // URL, and URL in a URL
+    ...["20", "3D", "0A", "0a", "2F", "22", "7C"].flatMap(code => [`%${code}`, `%25${code}`, `%2525${code}`]),
+    "%5Cn",
+    "%255Cn",
+    // Colours of a terminal
+    ...[
+      "\u001b[",
+      "\u009b",
+      "\\u001b[",
+      "\\\\u001b[",
+      "\\u001B[",
+      "\\x1b[",
+      "\\033[",
+      "\\e[",
+      "%1B%5B",
+      "%1b[",
+      "%251B%255B"
+    ].flatMap(start => ["31m", "0m", "1;38;5;12m", "m", "2K"].map(end => start + end)),
+    // HTML
+    ...["&nbsp;", "&quot;", "&#32;", "&#x20;", "&amp;nbsp;", "&amp;#32;", "<br>"]
+  ];
+
+  it.each(Object.keys(SAMPLES))("finds %s next to every separator and escape", name => {
+    const others = Object.fromEntries(Object.keys(SAMPLES).map(other => [other, other === name]));
+    const redactor = new Redactor({ patterns: others });
+    for (const [value, secret] of SAMPLES[name]()) {
+      for (const separator of SEPARATORS) {
+        if (name === "keyValue" && value.includes(":") && /[/\\]$/.test(separator)) {
+          // The name of a file or of a host
+          continue;
+        }
+        for (const text of [
+          `${separator}${value}${separator}`,
+          `bad${separator}${value}${separator}end`,
+          `bad${separator}${separator}${value}`,
+          // A digit and a sign are a part of a number, not what is before it
+          `${separator.length > 1 ? 9 : ""}${separator}${value} end`
+        ]) {
+          const safe = redactor.redactString(text);
+          const label = `${JSON.stringify(text)} gives ${JSON.stringify(safe)}`;
+          for (let i = 0; i + 8 <= secret.length; i += 4) {
+            expect(safe.includes(secret.substring(i, i + 8)), label).toBe(false);
+          }
+          expect(safe.includes(secret), label).toBe(false);
+          expect(safe.includes("[REDACTED:"), label).toBe(true);
+          // What is before is as it was: no half of an escape
+          const before = text.substring(0, text.indexOf(value));
+          if (!["entropy", "email"].includes(name) || !/[/=_-]$/.test(separator)) {
+            expect(safe.startsWith(before), label).toBe(true);
+          }
+        }
+      }
+    }
+  });
 
   it.each(Object.keys(SAMPLES))("finds every form of %s, wherever it is", name => {
     const samples = SAMPLES[name]();
@@ -965,12 +1036,31 @@ describe("Redactor patterns", () => {
     }
   });
 
+  it("reads an ambiguous escape both ways", () => {
+    const redactor = new Redactor();
+    const digits = card("4", 16);
+    const dashed = `sk-${Array.from({ length: 5 }, () => random(10)).join("-")}A1`;
+    expect(redactor.redactString(`100%25${digits}`)).toBe("100%25[REDACTED:card]");
+    expect(redactor.redactString(`100%25${digits.slice(0, -1)}`)).toBe(`100%25${digits.slice(0, -1)}`);
+    expect(redactor.redactString(`LIKE '%${digits}%'`)).toBe("LIKE '%[REDACTED:card]%'");
+    expect(redactor.redactString(`a%20${digits} ${card("37", 15)}`)).toBe("a%20[REDACTED:card] [REDACTED:card]");
+    expect(redactor.redactString(`LIKE '%536-97-8745%'`)).toBe("LIKE '%[REDACTED:ssn]%'");
+    expect(redactor.redactString(`Bearer+${dashed}`)).toBe("Bearer+[REDACTED:credential]");
+    expect(redactor.redactString("a%5Ctoken=x1y2")).toBe("a%5Ctoken=[REDACTED:secret]");
+    expect(redactor.redactString("\\token=x1y2")).toBe("\\token=[REDACTED:secret]");
+    expect(redactor.redactString("a;my%20pin=x1y2")).toBe("a;my%20pin=[REDACTED:secret]");
+    expect(redactor.redactString("\\n=x1y2")).toBe("\\n=x1y2");
+    expect(redactor.redactString(dashed)).toBe("[REDACTED:api-key]");
+  });
+
   it("does not take ordinary names for keys", () => {
     const redactor = new Redactor();
     for (const text of [
       "sk-learn-pipeline-with-many-long-words",
       "task-ABCDEFGH12345678ABCDEFGH",
       "npm_config_cache",
+      "sk-learn-pipeline-Version-2-Final",
+      "sk-SK-Locale-Translation-File-2026",
       "github_pat_",
       "Basic%20plan"
     ]) {

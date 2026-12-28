@@ -227,7 +227,7 @@ In a Webda application the same options are the `redaction` parameter of a logge
 
 It is a safety net, not a guarantee. It knows key names and formats, not your data: a secret under a key it does not
 know (`{ value: "…" }`, `["Cookie", "…"]`), in a format it does not know, split over
-two log calls or two arguments, or encoded (base64, or URL-encoded as in `token%3Dabc`: only card and social security numbers are found there) is
+two log calls or two arguments, or encoded (base64, or URL-encoded as in `token%3Dabc`: only card and social security numbers, and the tokens of the table, are found there) is
 logged. So is a card number glued to other digits, separated by `_`, `/`, line feeds or HTML entities, or written in
 groups of one, two or three digits next to another number, a UATP card (it starts with 1), nine digits without
 separators when the text does not say that they are a social security number,

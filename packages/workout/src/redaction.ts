@@ -95,6 +95,8 @@ interface StringPattern {
   anyFlag?: number;
   /** Number of digits, less than 9 characters apart, a string must hold for the pattern to match */
   digits?: number;
+  /** The same expression for a string without escapes, faster */
+  plain?: RegExp;
   /** A string must hold one of these for the pattern to match */
   needles?: string[];
   /** Replacement of a match: returning the match keeps it */
@@ -182,8 +184,68 @@ const DASHES = "\\u2010-\\u2015\\u2212-";
 /** What separates the groups of a number: blanks, dashes, characters without width, and their form in a URL or a form */
 const NUMBER_SEPARATOR = `(?:[ \\t+\\u00a0\\u2007-\\u200d\\u202f\\u2060\\ufeff${DASHES}]|%20|%09|%2[Dd]|\\\\{1,2}t)`;
 
-/** Where a number can start: after a digit only if it ends a URL escape, and not in an escape, which `%B` of a card track is not */
-const NUMBER_START = "(?=\\d)(?:(?<=%[\\dA-Fa-f]{2})|(?<!\\d|%|%[\\dA-Fa-f])|(?<=%[Bb])(?=[\\d -]{13,24}\\^))";
+const HEX = "[\\dA-Fa-f]";
+
+/** A percent sign, encoded up to twice */
+const PERCENT = "%(?:25){0,2}";
+
+/** The start of an escape in JSON or in code, as it is or in a URL */
+const BACKSLASH = `(?:\\\\|${PERCENT}5[Cc])`;
+
+/** The start of a colour, or of another command, of a terminal */
+const TERMINAL = `(?:\\x9b|(?:\\x1b|${BACKSLASH}(?:u001[Bb]|x1[Bb]|033|e)|${PERCENT}1[Bb])(?:\\[|${PERCENT}5[Bb]))[\\d;?]{0,16}`;
+
+/**
+ * An escape that ends with a letter or a digit, which is not a part of what follows: `\n`, `\u0020`, `\x20`, `%20`, a
+ * colour of a terminal. One that is escaped again ends in the same way. The others end with a sign: `\"`, `&nbsp;`
+ */
+const ESCAPE = `(?:${TERMINAL}[A-Za-z]|${BACKSLASH}(?:[nrtbf]|u${HEX}{4}|x${HEX}{2})|${PERCENT}${HEX}{2})`;
+
+/** What is before a digit that is inside an escape. After `%` it can be the first one of a number: `LIKE '%4111…'` */
+const DIGIT_IN_ESCAPE = `(?:${BACKSLASH}(?:u${HEX}{0,3}|x${HEX}?)|${PERCENT}${HEX}|${TERMINAL})`;
+
+/** What is before a letter or a digit that is inside an escape */
+const IN_ESCAPE = `(?:${BACKSLASH}(?=[nrtbf]|u${HEX}{4}|x${HEX}{2})|${PERCENT}|${DIGIT_IN_ESCAPE})`;
+
+/**
+ * Where a value can start: at the start of the text, after a character that cannot be a part of it, or after an escape.
+ * Every pattern uses it. It looks at a bounded number of characters
+ * @param characters - what cannot be before the value: letters and digits for most
+ * @returns the source of the expression
+ */
+const startOf = (characters = "A-Za-z0-9") => `(?:(?<![${characters}])|(?<=${ESCAPE}))`;
+
+/**
+ * The same, for a value that can start with any letter or digit: not in the middle of an escape. `%2520` is read as a
+ * whole
+ * @param characters - what cannot be before the value
+ * @returns the source of the expression
+ */
+const startOfAny = (characters?: string) => `(?<!${IN_ESCAPE}|%25(?=${HEX}{2}))${startOf(characters)}`;
+
+/**
+ * Remove from an expression what looks for escapes
+ * @param regexp - the expression
+ * @returns the expression for a string without a backslash, a percent sign or a control character
+ */
+function withoutEscapes(regexp: RegExp): RegExp {
+  return new RegExp(
+    regexp.source
+      .replaceAll(`(?<=${ESCAPE})`, "(?!)")
+      .replaceAll(IN_ESCAPE, "(?!)")
+      .replaceAll(DIGIT_IN_ESCAPE, "(?!)"),
+    regexp.flags
+  );
+}
+
+/** Where a number can start. `%B` is the start of a card track, not of an escape */
+const NUMBER_START = `(?=\\d)(?:(?<!${DIGIT_IN_ESCAPE})${startOf("\\d")}|(?<=%[Bb])(?=[\\d -]{13,24}\\^))`;
+
+/** Escapes of a URL, encoded up to twice */
+const PERCENT_ESCAPES = new RegExp(`${PERCENT}${HEX}{2}`, "g");
+
+/** All escapes, those of JSON and of a terminal too, as in `%5Cn` */
+const ESCAPES = new RegExp(ESCAPE, "g");
 
 /** Groups of digits and what separates them, from an index */
 const NUMBER_RUN = new RegExp(`\\d+(?:(?:${NUMBER_SEPARATOR}{1,3}|\\.)\\d+)*`, "y");
@@ -222,10 +284,12 @@ const DASH = 1,
   QUOTE = 32,
   UNDERSCORE = 64,
   LETTER_B = 256,
-  LETTER_A = 512;
+  LETTER_A = 512,
+  ESCAPE_SIGN = 1024;
 const CHAR_FLAGS = new Uint16Array(128);
 CHAR_FLAGS[66] = CHAR_FLAGS[98] = LETTER_B;
 CHAR_FLAGS[65] = LETTER_A;
+CHAR_FLAGS[27] = CHAR_FLAGS[37] = CHAR_FLAGS[92] = ESCAPE_SIGN;
 CHAR_FLAGS[45] = DASH;
 CHAR_FLAGS[46] = DOT;
 CHAR_FLAGS[64] = AT;
@@ -363,6 +427,32 @@ function isKeyCharacter(code: number): boolean {
     code === 46 ||
     code === 37
   );
+}
+
+/**
+ * Tell if what follows a character can be the end of an escape
+ * @param code - the code of the character before a key
+ * @returns true for a backslash, and for what starts or separates the numbers of a colour of a terminal
+ */
+function startsInEscape(code: number): boolean {
+  return code === 92 || code === 0x1b || code === 0x9b || code === 59;
+}
+
+/**
+ * Find where a key starts when an escape is before it
+ * @param value - the string
+ * @param start - where the characters of the key start, those of the escape included
+ * @param end - where the key ends
+ * @returns the index after the escape, `start` if there is none
+ */
+function afterEscape(value: string, start: number, end: number): number {
+  const from = Math.max(0, start - 32);
+  for (const match of value.substring(from, end).matchAll(ESCAPES)) {
+    if (from + match.index + match[0].length > start) {
+      return from + match.index < start ? from + match.index + match[0].length : start;
+    }
+  }
+  return start;
 }
 
 /**
@@ -662,7 +752,13 @@ export class Redactor {
         const setting = configured[p.name];
         return OPT_IN.includes(p.name) ? setting === true : setting !== false;
       })
-      .map(p => ({ ...p, flags: p.flags ?? 0, anyFlag: p.anyFlag ?? 0, digits: p.digits ?? 0 }));
+      .map(p => ({
+        ...p,
+        plain: withoutEscapes(p.regexp),
+        flags: p.flags ?? 0,
+        anyFlag: p.anyFlag ?? 0,
+        digits: p.digits ?? 0
+      }));
     this.customPatterns = [];
     for (const name in configured) {
       const setting = configured[name];
@@ -724,7 +820,14 @@ export class Redactor {
    * @returns the kind of data it holds, undefined if it is not sensitive
    */
   protected readKeyWords(key: string): KeyKind | undefined {
-    const words = (key.replace(/%[\dA-Fa-f]{2}/g, " ").match(KEY_WORD) ?? [])
+    if (key.includes("%")) {
+      // `%5Cnpin`: a new line, then `pin`. `%5Ctoken`: a backslash, then `token`
+      return (
+        this.readKeyWords(key.replace(ESCAPES, " ").replaceAll("%", " ")) ??
+        this.readKeyWords(key.replace(PERCENT_ESCAPES, " ").replaceAll("%", " "))
+      );
+    }
+    const words = (key.match(KEY_WORD) ?? [])
       .join(" ")
       .toLowerCase()
       .replace(/last 4$/, "last4")
@@ -763,6 +866,31 @@ export class Redactor {
    */
   protected cardMarker(digits: string): string {
     return this.options.keepCardLast4 ? `[REDACTED:card:${digits.slice(-4)}]` : "[REDACTED:card]";
+  }
+
+  /**
+   * Replace the payment card numbers in digits that follow a percent sign
+   *
+   * `%20` and `%2520` are escapes, `%4111` is the start of a number: each reading is tried, the one that hides the most
+   * digits is kept
+   * @param run - groups of digits and what separates them
+   * @returns the run without the card numbers
+   */
+  protected replaceCardsAfterPercent(run: string): string {
+    let result = run;
+    let fewest = Infinity;
+    for (const skip of [6, 4, 2, 0]) {
+      if (skip < 4 || run.startsWith("25".repeat(skip / 2 - 1))) {
+        const safe = this.replaceCards(run.substring(skip));
+        const left = safe.replace(/\[REDACTED:card(?::\d{4})?\]|\D/g, "").length;
+        // The digits of an escape do not count, unless nothing is found after them
+        if (left < fewest && safe !== run.substring(skip)) {
+          fewest = left;
+          result = run.substring(0, skip) + safe;
+        }
+      }
+    }
+    return result;
   }
 
   /**
@@ -862,7 +990,17 @@ export class Redactor {
         continue;
       }
       let key = value.substring(nameStart, nameEnd);
-      let kind = key === "" ? undefined : this.getKeyKind(key);
+      let kind: KeyKind | undefined;
+      const rest = startsInEscape(value.charCodeAt(nameStart - 1)) ? afterEscape(value, nameStart, nameEnd) : nameStart;
+      if (rest > nameStart && rest < nameEnd) {
+        // `\npin=1234`: the `n` is not a part of the key, unless it is one with it: `C:\token`
+        kind = this.getKeyKind(value.substring(rest, nameEnd));
+        if (kind) {
+          key = value.substring(rest, nameEnd);
+          nameStart = rest;
+        }
+      }
+      kind ??= key === "" ? undefined : this.getKeyKind(key);
       let isPair = false;
       if (!kind) {
         const role = key.toLowerCase();
@@ -1071,21 +1209,24 @@ export class Redactor {
       {
         name: "jwt",
         // An encrypted one: five parts, the second can be empty. First: it can start like a signed one
-        regexp: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+){3}/g,
+        regexp: new RegExp(`(?=eyJ)${startOf()}eyJ[A-Za-z0-9_-]{5,}\\.[A-Za-z0-9_-]*(?:\\.[A-Za-z0-9_-]+){3}`, "g"),
         flags: DOT,
         needles: ["eyJ"],
         replace: marker("jwt")
       },
       {
         name: "jwt",
-        regexp: /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{5,}\.eyJ[A-Za-z0-9_-]{5,}\.[A-Za-z0-9_-]*/g,
+        regexp: new RegExp(`(?=eyJ)${startOf()}eyJ[A-Za-z0-9_-]{5,}\\.eyJ[A-Za-z0-9_-]{5,}\\.[A-Za-z0-9_-]*`, "g"),
         flags: DOT,
         needles: ["eyJ"],
         replace: marker("jwt")
       },
       {
         name: "authorization",
-        regexp: /\b(Bearer|Basic)((?:\s|%20|%0[9Aa]|\\{1,2}[tn]){1,8})([A-Za-z0-9._~+/=-]{8,})/gi,
+        regexp: new RegExp(
+          `(?=b)${startOf()}(Bearer|Basic)((?:[\\s+]|\\\\|${ESCAPE}){1,8})([A-Za-z0-9._~+/=-]{8,})`,
+          "gi"
+        ),
         flags: LETTER_B,
         // A word in lowercase is the rest of a sentence, not a credential
         replace: (match, scheme, space, value) =>
@@ -1094,8 +1235,10 @@ export class Redactor {
       {
         name: "urlCredentials",
         // The password can hold `@`, or `/` when what is before it is not a port
-        regexp:
-          /\b([a-z][a-z0-9+.-]{1,30}:\/\/[^\s:@/?#]{0,256}:)(?:[^\s/?#]{1,512}|(?!\d{1,5}[/?#])[^\s@"'<>]{1,512})@/gi,
+        regexp: new RegExp(
+          `${startOfAny()}([a-z][a-z0-9+.-]{1,30}://[^\\s:@/?#]{0,256}:)(?:[^\\s/?#]{1,512}|(?!\\d{1,5}[/?#])[^\\s@"'<>]{1,512})@`,
+          "gi"
+        ),
         flags: AT | COLON,
         needles: ["://"],
         replace: (_match, prefix) => `${prefix}[REDACTED:credential]@`
@@ -1103,7 +1246,7 @@ export class Redactor {
       {
         name: "urlCredentials",
         // A token alone, not the name of a user
-        regexp: /\b([a-z][a-z0-9+.-]{1,30}:\/\/)([^\s:@/?#]{10,512})@/gi,
+        regexp: new RegExp(`${startOfAny()}([a-z][a-z0-9+.-]{1,30}://)([^\\s:@/?#]{10,512})@`, "gi"),
         flags: AT | COLON,
         needles: ["://"],
         replace: (match, scheme, user) =>
@@ -1111,53 +1254,63 @@ export class Redactor {
       },
       {
         name: "aws",
-        regexp: /(?<![A-Z0-9])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])/g,
+        regexp: new RegExp(`(?=A[KS]IA)${startOf("A-Z0-9")}(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Z0-9])`, "g"),
         flags: LETTER_A,
         needles: ["AKIA", "ASIA"],
         replace: marker("aws-key")
       },
       {
         name: "github",
-        regexp: /(?<![A-Za-z0-9_])(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})/g,
+        regexp: new RegExp(`(?=g)${startOf()}(?:gh[pousr]_[A-Za-z0-9]{36,255}|github_pat_[A-Za-z0-9_]{22,255})`, "g"),
         flags: UNDERSCORE,
         needles: ["gh", "github_pat_"],
         replace: marker("github-token")
       },
       {
         name: "slack",
-        regexp: /(?<![A-Za-z0-9-])xox[abeprs]-[A-Za-z0-9-]{10,255}/g,
+        regexp: new RegExp(`(?=xox)${startOf()}xox[abeprs]-[A-Za-z0-9-]{10,255}`, "g"),
         flags: DASH,
         needles: ["xox"],
         replace: marker("slack-token")
       },
       {
         name: "stripe",
-        regexp: /(?<![A-Za-z0-9_])[sr]k_live_[A-Za-z0-9]{16,255}/g,
+        regexp: new RegExp(`(?=[sr]k_)${startOf()}[sr]k_live_[A-Za-z0-9]{16,255}`, "g"),
         flags: UNDERSCORE,
         needles: ["k_live_"],
         replace: marker("stripe-key")
       },
       {
         name: "google",
-        regexp: /(?<![A-Za-z0-9_-])AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9_-])/g,
+        regexp: new RegExp(`(?=AIza)${startOf()}AIza[A-Za-z0-9_-]{35}(?![A-Za-z0-9])`, "g"),
         flags: LETTER_A,
         needles: ["AIza"],
         replace: marker("google-key")
       },
       {
         name: "apiKey",
-        // Of model providers, npm and GitLab. A name with dashes has no digit or no capital
-        regexp: /(?<![A-Za-z0-9_-])(?:(?:sk|glpat)-[A-Za-z0-9_-]{20,255}|npm_[A-Za-z0-9]{36})(?![A-Za-z0-9_-])/g,
+        // Of model providers, npm and GitLab
+        regexp: new RegExp(
+          `(?=sk-|glpat-|npm_)${startOf()}(?:sk-[A-Za-z0-9_-]{20,255}|glpat-[A-Za-z0-9_-]{20,255}(?:\\.[A-Za-z0-9_-]{2,20}){0,2}|npm_[A-Za-z0-9]{36}(?![A-Za-z0-9]))`,
+          "g"
+        ),
         anyFlag: DASH | UNDERSCORE,
         needles: ["sk-", "glpat-", "npm_"],
-        replace: match => (/\d/.test(match) && /[A-Z]/.test(match) ? "[REDACTED:api-key]" : match)
+        // `sk-` also starts names: their words are short, and have no digit in them
+        replace: match =>
+          !match.startsWith("sk-") ||
+          match.split(/[-_]/).some(part => part.length >= 16 && /\d/.test(part)) ||
+          (match.length >= 40 && /\d/.test(match) && /[A-Z]/.test(match))
+            ? "[REDACTED:api-key]"
+            : match
       },
       {
         name: "card",
         // Not the decimals of a ratio
         regexp: new RegExp(`${NUMBER_START}(?<!(?<!\\d)0\\.)\\d(?:${NUMBER_SEPARATOR}{0,3}\\d){12,}`, "g"),
         digits: 13,
-        replace: match => this.replaceCards(match)
+        replace: (match, offset, text) =>
+          text[offset - 1] === "%" ? this.replaceCardsAfterPercent(match) : this.replaceCards(match)
       },
       {
         name: "card",
@@ -1176,7 +1329,7 @@ export class Redactor {
       {
         name: "ssn",
         regexp: new RegExp(
-          `(?=\\d)(?:(?<=%[\\dA-Fa-f]{2})|(?<!%|%[\\dA-Fa-f]|\\d[.${DASHES}]?))(\\d{3})((?: |%20)?[${DASHES}](?: |%20)?|[ .+\\u00a0\\u202f]|%20|%2[Dd])(\\d{2})\\2(\\d{4})(?!\\d|\\.\\d|[${DASHES}]\\d{3})`,
+          `${NUMBER_START}(?<!\\d[.${DASHES}])(\\d{3})((?: |%20)?[${DASHES}](?: |%20)?|[ .+\\u00a0\\u202f]|%20|%2[Dd])(\\d{2})\\2(\\d{4})(?!\\d|\\.\\d|[${DASHES}]\\d{3})`,
           "g"
         ),
         digits: 9,
@@ -1185,14 +1338,16 @@ export class Redactor {
       {
         name: "ssn",
         // Nine digits are any number, unless the text says what they are
-        regexp:
-          /\b(?:ssns?|social(?:[ _-]|%20)?security|tax(?:[ _-]|%20)?id|itin|tin)(?:(?:[ _-]|%20)?(?:numbers?|num|no)\b)?(?:(?:%[\dA-Fa-f]{2}|\W){1,6}|(?:\s|%20){1,2}is(?:\s|%20){1,2})\d{9}(?!\d)(?:[,;]? ?\d{9}(?!\d))*/gi,
+        regexp: new RegExp(
+          `(?=[sti])${startOf()}(?:ssns?|social(?:[ _-]|${ESCAPE})?security|tax(?:[ _-]|${ESCAPE})?id|itin|tin)(?:(?:[ _-]|${ESCAPE})?(?:numbers?|num|no)(?![A-Za-z]))?(?:(?:${ESCAPE}|\\W|_){1,6}|(?:\\s|${ESCAPE}){1,2}is(?:\\s|${ESCAPE}){1,2})\\d{9}(?!\\d)(?:[,;]? ?\\d{9}(?!\\d))*`,
+          "gi"
+        ),
         digits: 9,
         replace: match => match.replace(/\d{9}/g, "[REDACTED:ssn]")
       },
       {
         name: "ssnBare",
-        regexp: /(?<!\d)(\d{3})(\d{2})(\d{4})(?!\d)/g,
+        regexp: new RegExp(`${NUMBER_START}(\\d{3})(\\d{2})(\\d{4})(?!\\d)`, "g"),
         digits: 9,
         replace: (match, area, group, serial) => (isSsn(area, group, serial) ? "[REDACTED:ssn]" : match)
       },
@@ -1205,26 +1360,34 @@ export class Redactor {
       },
       {
         name: "iban",
-        regexp: /(?<![A-Za-z0-9])[A-Z]{2}\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?(?![A-Za-z0-9])/g,
+        regexp: new RegExp(
+          `(?=[A-Z]{2}\\d)${startOf()}[A-Z]{2}\\d{2}(?: ?[A-Z0-9]{4}){2,7}(?: ?[A-Z0-9]{1,3})?(?![A-Za-z0-9])`,
+          "g"
+        ),
         digits: 2,
         replace: match => (isIban(match) ? "[REDACTED:iban]" : match)
       },
       {
         name: "email",
-        regexp: /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){1,8}/g,
+        regexp: new RegExp(
+          `${startOfAny("A-Za-z0-9._+-")}[A-Za-z0-9._+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\\.[A-Za-z0-9-]{1,63}){1,8}`,
+          "g"
+        ),
         flags: AT | DOT,
         replace: marker("email")
       },
       {
         name: "phone",
-        regexp:
-          /(?<![\w+])\+[1-9](?:(?:[ .-]|%20)?\d){7,14}(?!\d)|(?<!\w)(?:\(\d{3}\)|\d{3})(?:[ .-]|%20)\d{3}(?:[ .-]|%20)\d{4}(?!\d)/g,
+        regexp: new RegExp(
+          `(?=[+(\\d])${startOfAny()}(?:\\+[1-9](?:(?:[ .-]|%20)?\\d){7,14}|(?:\\(\\d{3}\\)|\\d{3})(?:[ .-]|%20)\\d{3}(?:[ .-]|%20)\\d{4})(?!\\d)`,
+          "g"
+        ),
         digits: 8,
         replace: marker("phone")
       },
       {
         name: "entropy",
-        regexp: /(?<![A-Za-z0-9+/_=-])[A-Za-z0-9+/_=-]{32,}/g,
+        regexp: new RegExp(`${startOfAny("A-Za-z0-9+/_=-")}[A-Za-z0-9+/_=-]{32,}`, "g"),
         replace: match =>
           /\d/.test(match) && /[A-Za-z]/.test(match) && entropy(match) >= 3.5 ? "[REDACTED:token]" : match
       }
@@ -1270,6 +1433,8 @@ export class Redactor {
         code >= 0xff10 ? code <= 0xff19 : (code >= 0x660 && code <= 0x669) || (code >= 0x6f0 && code <= 0x6f9)
       ) {
         otherDigits++;
+      } else if (code === 0x9b) {
+        flags |= ESCAPE_SIGN;
       }
     }
     if (otherDigits >= 9) {
@@ -1294,7 +1459,7 @@ export class Redactor {
         found = result.includes(pattern.needles![i]);
       }
       if (found) {
-        result = result.replace(pattern.regexp, pattern.replace);
+        result = result.replace(flags & ESCAPE_SIGN ? pattern.regexp : pattern.plain!, pattern.replace);
       }
     }
     if (this.customPatterns.length) {

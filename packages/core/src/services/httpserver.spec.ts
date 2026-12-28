@@ -3,6 +3,8 @@ import * as assert from "assert";
 import * as http from "node:http";
 import * as https from "node:https";
 import * as nodeFs from "node:fs";
+import * as nodeNet from "node:net";
+import * as nodeTls from "node:tls";
 import * as nodeOs from "node:os";
 import * as nodePath from "node:path";
 import { PassThrough } from "node:stream";
@@ -312,6 +314,38 @@ class HttpServerTest extends WebdaApplicationTest {
     } finally {
       await tlsServer.stop();
     }
+  }
+
+  @test
+  async aResetDuringAnUpgradeIsNotUncaught() {
+    const errors: string[] = [];
+    const previous = process.listeners("uncaughtException");
+    process.removeAllListeners("uncaughtException");
+    const collect = (err: Error) => errors.push(err.message);
+    process.on("uncaughtException", collect);
+    const tls = { key: certs.server.key, cert: certs.server.cert };
+    try {
+      for (const params of [{}, { ...tls, http2: true }, { ...tls, http2: false }]) {
+        const server = new HttpServer("ResetServer", new HttpServerParameters().load({ port: 0, ...params }));
+        await server.start("127.0.0.1", 0);
+        const { server: listener } = server as any;
+        if (!listener.listening) await new Promise(resolve => listener.once("listening", resolve));
+        const upgraded = new Promise<void>(resolve => listener.on("upgrade", () => resolve()));
+        const raw = nodeNet.connect(listener.address().port, "127.0.0.1");
+        raw.on("error", () => {});
+        const socket = "key" in params ? nodeTls.connect({ socket: raw, rejectUnauthorized: false }) : raw;
+        socket.on("error", () => {});
+        socket.write("GET / HTTP/1.1\r\nHost: localhost\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n");
+        await upgraded;
+        raw.resetAndDestroy();
+        await new Promise(resolve => setTimeout(resolve, 100));
+        await server.stop();
+      }
+    } finally {
+      process.off("uncaughtException", collect);
+      previous.forEach(listener => process.on("uncaughtException", listener));
+    }
+    assert.deepStrictEqual(errors, []);
   }
 
   @test

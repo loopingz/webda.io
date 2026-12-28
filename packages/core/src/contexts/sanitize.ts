@@ -232,6 +232,9 @@ function sanitizeMarkdownText(value: string, budget: MarkdownBudget): string {
   // micromark drops a leading byte order mark, and counts its offsets without it
   const bom = value.charCodeAt(0) === 0xfeff ? value[0] : "";
   let text = value.slice(bom.length);
+  if (text === "") {
+    return value;
+  }
   // One parse more than the passes: the text is only returned once a parse finds nothing left to neutralize
   for (let pass = 0; pass <= MAX_MARKDOWN_PASSES; pass++) {
     const edits = markdownEdits(text, budget);

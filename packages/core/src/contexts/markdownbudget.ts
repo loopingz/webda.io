@@ -34,6 +34,11 @@ export const MAX_MARKDOWN_MEMORY = 1e8;
 export const MAX_MARKDOWN_TIME = 2000;
 
 /**
+ * The longest timeout `node:vm` takes, in milliseconds
+ */
+const MAX_TIMEOUT = 2 ** 31 - 1;
+
+/**
  * Length under which a text is parsed directly: `node:vm` would take longer than the parse, which cannot last
  */
 const SHORT_MARKDOWN = 1024;
@@ -104,9 +109,9 @@ export class MarkdownBudget {
    */
   private readonly maxLength: number = getInputLimit("maxMarkdownLength", DEFAULT_MAX_MARKDOWN_LENGTH);
   /**
-   * What the other limits are multiplied by
+   * What the other limits are multiplied by: a request can hold several short texts, so a lower length keeps them
    */
-  private readonly scale: number = this.maxLength / DEFAULT_MAX_MARKDOWN_LENGTH;
+  private readonly scale: number = Math.max(1, this.maxLength / DEFAULT_MAX_MARKDOWN_LENGTH);
   /**
    * The work left, in the units of `measureMarkdown`
    */
@@ -114,7 +119,7 @@ export class MarkdownBudget {
   /**
    * The milliseconds the texts can take
    */
-  private readonly maxTime: number = Math.ceil(MAX_MARKDOWN_TIME * this.scale);
+  private readonly maxTime: number = Math.min(MAX_TIMEOUT, Math.ceil(MAX_MARKDOWN_TIME * this.scale));
   /**
    * The milliseconds left
    */

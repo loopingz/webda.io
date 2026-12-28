@@ -369,7 +369,9 @@ See [Open objects](../Concepts/Models/Models.md#open-objects).
 
 A text tagged `@sanitize markdown` is a `400` when it is longer than 262,144 characters, when a line is in more than 100
 block quotes and lists, or when it holds too many lists, paragraphs, or delimiters in one paragraph. The texts of a request
-also share a limit. An application that stores longer documents raises `parameters.maxMarkdownLength`. See [Input limits](../Concepts/Operations.md#input-limits).
+also share a limit. An application that stores longer documents raises `parameters.maxMarkdownLength`. A stored text over
+a limit can still be read, and the other attributes patched, but an update that sends the whole object is a `400` until the
+text is shortened. See [Input limits](../Concepts/Operations.md#input-limits).
 
 `Sync.Push` answers such a text, and any other bad request of a mutation, with the code `VALIDATION` and its message, for
 that mutation only; it was `INTERNAL`.

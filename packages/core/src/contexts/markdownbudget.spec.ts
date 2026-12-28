@@ -101,6 +101,8 @@ class MarkdownCostTest {
       "<?",
       "a\n=\n",
       "a\r\n---\r\n",
+      "a\n-\n",
+      "> a\n> - \n",
       "- \n- ",
       "- a\n  - b\n",
       "+ 2. a\n",
@@ -200,6 +202,45 @@ class MarkdownBudgetTest {
   }
 
   @test
+  async aLowerLengthKeepsTheBudgetOfTheRequest() {
+    const modes = { "*": "markdown" };
+    const texts = (length: number) =>
+      Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`t${i}`, "*a* b\n\n".repeat(200).slice(0, length)]));
+    await this.request(
+      async () => {
+        const input = texts(900);
+        assert.deepStrictEqual(await sanitizeInput(input, { modes }), input);
+        await assert.rejects(
+          () => sanitizeInput(texts(1001), { modes }),
+          refused(/^t0: Markdown is longer than 1000 characters$/)
+        );
+      },
+      { maxMarkdownLength: 1000 }
+    );
+  }
+
+  @test
+  async anAbsurdLengthDoesNotBreakTheClock() {
+    await this.request(async () => assert.strictEqual(await sanitizeMarkdown("a ".repeat(1000)), "a ".repeat(1000)), {
+      maxMarkdownLength: 1e15
+    });
+  }
+
+  @test
+  async everyTextCosts() {
+    const modes = { "texts.*": "markdown" };
+    // Nothing to parse
+    for (const text of ["", "\ufeff"]) {
+      const empty = { texts: Array(100000).fill(text) };
+      assert.deepStrictEqual(await sanitizeInput(empty, { modes }), empty);
+    }
+    await assert.rejects(
+      () => sanitizeInput({ texts: Array(100000).fill("a") }, { modes }),
+      refused(/too long to parse together$/)
+    );
+  }
+
+  @test
   async emphasisHidesNothing() {
     for (const [text, expected] of [
       ["*<b>*", "*&lt;b>*"],
@@ -262,27 +303,26 @@ class MarkdownBudgetTest {
       for (;;);
     };
     const long = "a".repeat(2000);
-    const late = refused(/^The Markdown texts of the request take more than 50 ms to parse$/);
-    await this.request(
-      async () => {
-        const budget = new MarkdownBudget();
-        assert.strictEqual(
-          budget.parse(long, value => value.length),
-          2000
-        );
-        assert.throws(() => budget.parse(long, endless), late);
-        // No time is left for the next one, however short
-        assert.throws(() => budget.parse("a", value => value), late);
-        // An error of the parser is not hidden
-        const failure = new Error("parser");
-        const fail = () => {
-          throw failure;
-        };
-        assert.throws(() => new MarkdownBudget().parse(long, fail), failure);
-        assert.throws(() => new MarkdownBudget().parse("a", fail), failure);
-      },
-      { maxMarkdownLength: 6553 }
-    );
+    const late = refused(/^The Markdown texts of the request take more than 2000 ms to parse$/);
+    await this.request(async () => {
+      const budget = new MarkdownBudget();
+      // Do not wait for the whole time
+      (budget as any).time = 50;
+      assert.strictEqual(
+        budget.parse(long, value => value.length),
+        2000
+      );
+      assert.throws(() => budget.parse(long, endless), late);
+      // No time is left for the next one, however short
+      assert.throws(() => budget.parse("a", value => value), late);
+      // An error of the parser is not hidden
+      const failure = new Error("parser");
+      const fail = () => {
+        throw failure;
+      };
+      assert.throws(() => new MarkdownBudget().parse(long, fail), failure);
+      assert.throws(() => new MarkdownBudget().parse("a", fail), failure);
+    }, {});
   }
 
   @test

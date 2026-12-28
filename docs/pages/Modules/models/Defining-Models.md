@@ -209,7 +209,7 @@ Sanitizing a text twice gives the same text, so a stored text can be sent back i
 Limits to know:
 
 - a text that would take too much to parse (deep nesting, thousands of delimiters in a paragraph) is a `400`: see [Input limits](../../Concepts/Operations.md#input-limits);
-- it follows CommonMark as micromark parses it. A renderer with other rules (a different flavor, syntax extensions that give other constructs a meaning) can read the same source differently;
+- it follows CommonMark as micromark parses it. A renderer with other rules (a different flavor, syntax extensions that give other constructs a meaning) can read the same source differently: with GitHub tables and bare URLs, some code spans end elsewhere, and the HTML in them is not code anymore;
 - it is defense in depth: the renderer must still not enable raw HTML, or must sanitize its output;
 - it is not for MDX, where the source is code.
 

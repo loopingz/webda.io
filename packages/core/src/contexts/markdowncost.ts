@@ -114,6 +114,11 @@ const CLOSING_BRACKET = 93;
 const BACKTICK = 96;
 
 /**
+ * Work of a text, however short
+ */
+const TEXT_WORK = 6000;
+
+/**
  * Work of an image for each token in it
  */
 const IMAGE_WORK = 35;
@@ -367,7 +372,7 @@ class Paragraph {
  */
 export function measureMarkdown(value: string, maxDepth: number): MarkdownCost {
   let depth = 0;
-  let work = 40 * value.length;
+  let work = TEXT_WORK + 40 * value.length;
   let memory = 20 * value.length;
   // Upper bound of the block quotes and list items still open
   let open = 0;
@@ -400,14 +405,16 @@ export function measureMarkdown(value: string, maxDepth: number): MarkdownCost {
       return { depth, work, memory };
     }
     work += (walked + 1) ** 2;
-    parsed += 3 + 4 * markers;
+    // A heading or a definition holds more than a text
+    parsed += (code === 35 || code === BRACKET ? 6 : 3) + 4 * markers;
     memory += (blank ? 1200 : 800) + 4500 * markers;
     // The start of a paragraph or a heading
     if (!blank && (afterBlank || markers > 0 || code === 35)) memory += 4800;
     if (bullet || (blank && markers === 0)) {
       endParagraph();
     }
-    let underline = !blank && (code === 61 || code === 45);
+    // A `-` alone was read as a list item
+    let underline = blank ? items === 1 && !afterBlank : code === 61 || code === 45;
     while (position < value.length) {
       code = value.charCodeAt(position);
       if (code === LINE_FEED || code === CARRIAGE_RETURN) break;

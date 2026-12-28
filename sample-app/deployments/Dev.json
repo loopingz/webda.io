@@ -5,10 +5,6 @@
       "dev.webda-demo.com",
       "dev.webda-demo.com:28080"
     ],
-    "csrfOrigins": [
-      "^accounts\\.google\\.\\w{2,}$",
-      "\\w+\\.facebook\\.com"
-    ],
     "region": "eu-west-1",
     "accessKeyId": "DEV_ACCESS",
     "secretAccessKey": "DEV_KEY",

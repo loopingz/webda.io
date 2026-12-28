@@ -3,7 +3,7 @@ import * as assert from "assert";
 import { request } from "node:http";
 import WebSocket from "ws";
 import { afterAll } from "vitest";
-import { registerCertificateResolver, registerOperation, useContext, useService } from "../index.js";
+import { registerCertificateResolver, registerOperation, useContext, useService, WebdaError } from "../index.js";
 import type { WebContext } from "../contexts/webcontext.js";
 import { WebdaApplicationTest } from "../test/index.js";
 import { TestApplication } from "../test/objects.js";
@@ -139,7 +139,11 @@ class OriginCheckTest extends WebdaApplicationTest {
   /** @override */
   getTestConfiguration(): any {
     return {
-      parameters: { website: [UI], csrfOrigins: [FORMS] },
+      parameters: {
+        website: [UI],
+        csrfOrigins: [FORMS],
+        aliases: { "/moved": { target: "/signed", mode: "redirect" } }
+      },
       services: {
         Fix: { type: "Webda/OriginFixtureService" },
         HttpServer: {
@@ -385,12 +389,56 @@ class OriginCheckTest extends WebdaApplicationTest {
     for (const type of ["text/plain", "application/json"]) {
       const res = await this.send("POST", "/fix/login", { origin: FOREIGN, "content-type": type }, "{}");
       assert.strictEqual(res.status, 403);
-      const claims = JSON.parse(Buffer.from(res.cookie.split(".")[1], "base64url").toString());
-      assert.strictEqual(claims.userId, undefined);
+      assert.strictEqual(res.headers.get("set-cookie"), null);
     }
     assert.deepStrictEqual(await this.everyTransport({ origin: FOREIGN }), OriginCheckTest.REFUSED);
     assert.deepStrictEqual(await this.everyTransport({ origin: this.own }), OriginCheckTest.accepted("anonymous"));
     assert.deepStrictEqual(await this.everyTransport({}), OriginCheckTest.accepted("anonymous"));
+  }
+
+  @test
+  async refusedRequestChangesNoCookie() {
+    // A form another site posts arrives without the Lax cookie, but a cookie in the answer would replace it
+    const form = { origin: FOREIGN, "content-type": "application/x-www-form-urlencoded" };
+    const cookies = async (path: string, headers: Record<string, string>) => {
+      const res = await fetch(this.own + path, { method: "POST", headers, body: "a=b", redirect: "manual" });
+      await res.text();
+      return [res.status, res.headers.getSetCookie().map(c => c.split("=")[0])];
+    };
+    const filter = {
+      answer: async (): Promise<boolean> => true,
+      checkRequest: async (ctx: any) => {
+        ctx.cookie("filter", "seen");
+        return filter.answer();
+      }
+    };
+    useRouter().registerRequestFilter(filter);
+    const own = { ...form, origin: this.own };
+    try {
+      for (const headers of [form, { ...form, cookie: await this.login() }]) {
+        assert.deepStrictEqual(await cookies("/signed", headers), [403, []]);
+        assert.deepStrictEqual(await cookies("/operations/Fix.Login", headers), [403, []]);
+        // Answered without asking the filters
+        assert.deepStrictEqual(await cookies("/unknown", headers), [404, []]);
+        assert.deepStrictEqual(await cookies("/moved", headers), [302, []]);
+      }
+      assert.deepStrictEqual((await cookies("/signed", own))[0], 200);
+      assert.ok((await cookies("/signed", own))[1].includes("filter"));
+      // Refused by a filter
+      filter.answer = async () => false;
+      assert.deepStrictEqual(await cookies("/signed", own), [403, []]);
+      // A filter that sends the user somewhere else may need a cookie, but not for another site
+      filter.answer = async () => {
+        throw new WebdaError.Redirect("Need Auth", "https://login.example.com");
+      };
+      const [status, set] = await cookies("/signed", own);
+      assert.strictEqual(status, 302);
+      assert.ok(set.includes("filter"));
+      assert.deepStrictEqual(await cookies("/signed", form), [302, []]);
+    } finally {
+      const filters: any[] = (useRouter() as any)._requestFilters;
+      filters.splice(filters.indexOf(filter), 1);
+    }
   }
 
   @test

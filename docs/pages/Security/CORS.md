@@ -28,7 +28,19 @@ upgrade. It is accepted when its `Origin` header is:
 
 Any other origin, `Origin: null` included, gets a 403 before the route runs. The decision does not depend on the
 content type of the request, on its other headers, nor on whether the session is logged in: the request that opens a
-session is checked like the others.
+session is checked like the others. The answer to a refused request sets no cookie, so it cannot replace the session
+of the user either.
+
+The Lambda server and the Azure Functions server apply the same rule: they leave it to the router.
+
+**Mapped ports.** The port of the API's own origin is the one the server listens on, or the one a trusted proxy
+forwards in `X-Forwarded-Port`. When a container or a load balancer publishes another port without a proxy that
+forwards it (`docker run -p 8080:18080`), the pages of the API itself have an origin the server does not know: add it
+to `csrfOrigins` (`http://localhost:8080`).
+
+**Browser extensions and other schemes.** `website` and `csrfOrigins` only take `http` and `https` origins. A client
+whose origin has another scheme (`chrome-extension://…`, `moz-extension://…`, a desktop shell) is refused, its login
+included, unless a service of the application registers a CORS filter that accepts that origin.
 
 ```json
 {

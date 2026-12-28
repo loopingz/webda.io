@@ -6,10 +6,6 @@
       "url": "prod.webda-demo.com"
     },
     "requestLimit": "1mb",
-    "csrfOrigins": [
-      "^accounts\\.google\\.\\w{2,}$",
-      "\\w+\\.facebook\\.com"
-    ],
     "region": "eu-west-1",
     "accessKeyId": "PROD_KEY",
     "secretAccessKey": "PROD_SECRET",

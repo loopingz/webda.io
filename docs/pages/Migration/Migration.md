@@ -397,6 +397,10 @@ What to check:
 - `csrfOrigins` was a parameter of the HTTP server that nothing read, documented as a list of regular expressions.
   It is now read by the router, as global parameter or parameter of the `Router` service, with the syntax of
   `website`: exact origins and `https://*.example.com`.
+- The Lambda and Azure Functions servers no longer answer 401 to an `Origin` the CORS filters do not accept: the
+  router decides, as with the HTTP server. A state-changing request gets a 403, a read is answered without CORS
+  headers, a preflight gets a 404; the API's own origin and `csrfOrigins` are accepted.
+- The answer to a refused request no longer sets a cookie.
 - A request filter that authenticates a signature or a key of its own calls
   `context.setExtension("explicitCredentials", true)` to keep its callers out of the check.
 

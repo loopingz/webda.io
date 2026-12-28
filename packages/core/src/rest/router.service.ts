@@ -1183,6 +1183,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
     const resolved = this.resolveAlias(ctx, method, url);
     if (resolved) {
       if (resolved.mode === "redirect") {
+        await this.discardForeignCookies(ctx);
         const redirectUrl = httpContext.getAbsoluteUrl(resolved.url);
         const code = resolved.redirectCode || 302;
         ctx.writeHead(code, { Location: redirectUrl });
@@ -1198,6 +1199,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
       ctx.setParameters(match.parameters);
     }
     if (!match) {
+      await this.discardForeignCookies(ctx);
       this.writeNotFound(ctx, method, targetUrl);
       return;
     }
@@ -1238,7 +1240,8 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
   /**
    * Verify if a request can be done: the request filters, then the origin of the request
    *
-   * Every transport asks it before it runs a request or accepts a WebSocket.
+   * Every transport asks it before it runs a request or accepts a WebSocket. The answer to a refused request sets no
+   * cookie.
    * @param ctx - the operation context
    * @returns true if the condition is met
    */
@@ -1247,13 +1250,41 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
     if (ctx.getHttpContext().getMethod() === "OPTIONS") {
       return true;
     }
-    if (
-      this._requestFilters.length > 0 &&
-      !(await Promise.all(this._requestFilters.map(filter => filter.checkRequest(ctx, "AUTH")))).some(v => v)
-    ) {
-      return false;
+    let allowed: boolean;
+    try {
+      allowed =
+        this._requestFilters.length === 0 ||
+        (await Promise.all(this._requestFilters.map(filter => filter.checkRequest(ctx, "AUTH")))).some(v => v);
+    } catch (err) {
+      await this.discardForeignCookies(ctx);
+      throw err;
     }
-    return this.checkRequestOrigin(ctx);
+    if (allowed && (await this.checkRequestOrigin(ctx))) {
+      return true;
+    }
+    this.discardCookies(ctx);
+    return false;
+  }
+
+  /**
+   * Answer a request without any cookie
+   * @param ctx - the operation context, that has no response cookies on every transport
+   */
+  protected discardCookies(ctx: IWebContext): void {
+    (<Partial<WebContext>>(<unknown>ctx)).discardCookies?.();
+  }
+
+  /**
+   * Answer without any cookie a request that another site makes a browser send
+   *
+   * It arrives without the `SameSite` cookies of the browser, so the cookie of the anonymous session it gets would
+   * replace the one of the user.
+   * @param ctx - the operation context
+   */
+  protected async discardForeignCookies(ctx: IWebContext): Promise<void> {
+    if (!(await this.checkRequestOrigin(ctx))) {
+      this.discardCookies(ctx);
+    }
   }
 
   /**

@@ -10,6 +10,10 @@ import type { ReactNode } from "react";
 export type EmailComponent = ((props: any) => ReactNode) & {
   Subject?: string | ((props: any) => string);
   PreviewProps?: Record<string, any>;
+  /**
+   * `PreviewProps` keys the precompiled html inserts as raw html (`{{{key}}}`); every other key is html-escaped
+   */
+  UnescapedProps?: string[];
   Text?: (props: any) => string;
 };
 

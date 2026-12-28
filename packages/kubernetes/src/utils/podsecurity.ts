@@ -38,7 +38,7 @@ const SECRET_NAME =
 /** Ends of the names giving information about a secret, not its value */
 const SECRET_REFERENCE = /_(FILE|PATH|NAME|ID|TTL|URL|TYPE)$/;
 /** A user and a password in a URL */
-const URL_CREDENTIALS = /:\/\/[^/@\s]*:[^/@\s]+@/;
+const URL_CREDENTIALS = /:\/\/[^/@\s:]*:[^/@\s]+@/;
 
 /**
  * Whether a variable looks like it holds a secret, from its name or a password in a URL

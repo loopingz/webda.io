@@ -24,6 +24,7 @@ class PodSecurityTest {
     assert.ok(!looksLikeSecret("DB_PASSWORD", ""));
     assert.ok(looksLikeSecret("DATABASE_URL", "postgres://app:pass@db:5432/app"));
     assert.ok(looksLikeSecret("REDIS", "redis://:pass@cache"));
+    assert.ok(looksLikeSecret("DATABASE_URL", "postgres://app:pa:ss@db:5432/app"));
     assert.ok(!looksLikeSecret("DATABASE_URL", "postgres://app@db:5432/app"));
   }
 }

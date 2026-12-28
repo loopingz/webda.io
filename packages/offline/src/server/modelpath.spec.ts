@@ -1,4 +1,4 @@
-import { CoreModel, useDynamicService, useRepository } from "@webda/core";
+import { CoreModel, useDynamicService, useModelMetadata, useRepository } from "@webda/core";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { diff } from "@webda/versioning";
@@ -250,6 +250,37 @@ class SyncModelPathTest extends SyncTest {
       "44444444-4444-4444-8444-444444444444"
     );
     assert.strictEqual(anonymous.error.code, "FORBIDDEN");
+  }
+
+  @test
+  async aRequiredParentIsNeitherOmittedNorEmptied() {
+    const folder = await Note.create({ title: "alice folder", owner: "alice" } as any);
+    const schemas: any = useModelMetadata(Doc as any).Schemas;
+    // The input schema does not list it, as for a parent the server sets
+    schemas.Stored = { ...DOC_SCHEMA, required: ["title", "folder"] };
+    try {
+      for (const patch of [{ title: "orphan" }, { title: "orphan", folder: "" }]) {
+        const refused = await this.push("alice", { baseRev: 0, op: "create", patch });
+        assert.deepStrictEqual(refused.error, { code: "VALIDATION", message: '"folder" is required' });
+        assert.strictEqual(await this.stored(), undefined);
+      }
+      const created = await this.push("alice", {
+        baseRev: 0,
+        op: "create",
+        patch: { title: "child", folder: folder.uuid }
+      });
+      assert.strictEqual(created.status, "ok");
+      const dto = (await this.stored()).toDTO();
+      const emptied = await this.push("alice", {
+        baseRev: 1,
+        op: "patch",
+        patch: diff(dto, { ...dto, folder: "" })
+      });
+      assert.deepStrictEqual(emptied.error, { code: "VALIDATION", message: '"folder" is required' });
+      assert.strictEqual((await this.stored()).folder, folder.uuid);
+    } finally {
+      delete schemas.Stored;
+    }
   }
 
   @test

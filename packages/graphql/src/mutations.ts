@@ -5,6 +5,7 @@ import {
   checkModelReparent,
   checkOperationMfa,
   checkOperationPermission,
+  checkParentPresence,
   createModel,
   getAuthorizerOptions,
   getParentRelation,
@@ -423,6 +424,7 @@ export async function createFromInput(model: any, input: any, context: any): Pro
   await object.prepareCreate?.(context);
   // The same check as the REST create: the model's static canAct, a throwing canAct refuses
   await asGraphQL(() => checkModelPermission(object, context, "create", model));
+  checkParentPresence(model, object);
   await checkLinks(model, data, context);
   try {
     // Create, never upsert: an existing key must not be overwritten

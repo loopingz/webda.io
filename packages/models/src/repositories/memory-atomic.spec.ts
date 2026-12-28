@@ -1,6 +1,9 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { UuidModel } from "../model.model.js";
+import { AbstractRepository } from "./abstract.js";
+import { checkCompareAndSet } from "./conformance.js";
+import { EventRepository } from "./event.js";
 import { MemoryRepository } from "./memory";
 
 /** Model with a nested counter */
@@ -132,5 +135,52 @@ class MemoryAtomicTest {
     assert.ok(item instanceof Counter);
     assert.strictEqual(item.count, 2);
     assert.ok(!(await repo.exists("draft")), "the instance is built but not stored");
+  }
+
+  @test
+  async compareAndSet() {
+    const storage = new Map<string, string>();
+    const repo = new MemoryRepository(Counter, ["uuid"], ":", storage);
+    await checkCompareAndSet(repo as any, { uuid: "c" });
+    // A plain row, as Webda 3 wrote it
+    storage.set("v3", JSON.stringify({ uuid: "v3", nested: { text: "one" } }));
+    assert.strictEqual(await repo.compareAndSet("v3", ["nested", "text"], "one", "two"), true);
+    assert.deepStrictEqual(JSON.parse(storage.get("v3")!), { uuid: "v3", nested: { text: "two" } });
+    // Never through a prototype
+    assert.strictEqual(await repo.compareAndSet("v3", ["__proto__", "text"], "one", "two"), false);
+    // Through the events, without any
+    const events = new EventRepository(Counter, ["uuid"], repo as any, ":");
+    let emitted = 0;
+    for (const event of ["Patch", "Patched", "Update", "Updated"]) events.on(event as any, () => void emitted++);
+    assert.strictEqual(await events.compareAndSet("v3" as any, ["nested", "text"], "two", "three"), true);
+    assert.strictEqual(emitted, 0);
+    // A backend that keeps its data elsewhere has to implement it, a repository may not have it at all
+    const backend = new BackendRepository(Counter, ["uuid"], ":", new Map());
+    await backend.create(new Counter({ uuid: "c" } as any));
+    assert.strictEqual(await backend.compareAndSet("c", ["nested"], "one", "two"), undefined);
+    assert.strictEqual(
+      await AbstractRepository.prototype.compareAndSet.call(backend, "c", ["nested"], "one", "two"),
+      undefined
+    );
+    const without = new EventRepository(Counter, ["uuid"], { compareAndSet: undefined } as any, ":");
+    assert.strictEqual(await without.compareAndSet("c" as any, ["nested"], "one", "two"), undefined);
+  }
+
+  @test
+  async removeAttributeIsConditionalAndAtomic() {
+    const repo = new MemoryRepository(Counter, ["uuid"], ":", new Map());
+    await repo.create(new Counter({ uuid: "c" } as any));
+    await repo.patch("c", { count: 1 } as any);
+    await assert.rejects(() => repo.removeAttribute("c" as any, "nested", "count", 2), /Condition failed/);
+    assert.deepStrictEqual(((await repo.get("c")) as any).nested, {});
+    // A write started at the same time is kept
+    await repo.patch("c", { extra: "x" } as any);
+    await Promise.all([
+      repo.removeAttribute("c" as any, "extra" as any, "count", 1),
+      repo.patch("c", { added: "kept" } as any)
+    ]);
+    const item: any = await repo.get("c");
+    assert.strictEqual(item.extra, undefined);
+    assert.strictEqual(item.added, "kept");
   }
 }

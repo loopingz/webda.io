@@ -9,6 +9,7 @@ import {
   checkCount,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
+  checkCompareAndSet,
   checkModelIsolation,
   checkSecondKeys,
   checkStoredTypes,
@@ -204,6 +205,22 @@ export class MongoRepositoryOfflineTest {
     assert.deepStrictEqual(calls.deleteOne[1][0], { _id: "k", counter: { $eq: 3 }, $and });
     const none = this.fake(Item, { deletedCount: 0 });
     await assert.rejects(() => none.repo.delete("k", "updated", date), UpdateConditionFailError);
+  }
+
+  @test
+  async compareAndSetIsOneConditionalUpdate() {
+    const { repo, calls } = this.fake(Item);
+    assert.strictEqual(await repo.compareAndSet("k", ["a", 0, "b"], "old", "new"), true);
+    const [{ $and: type, ...filter }, update] = calls.updateOne[0];
+    assert.deepStrictEqual([filter, update], [{ _id: "k", "a.0.b": { $eq: "old" } }, { $set: { "a.0.b": "new" } }]);
+    assert.strictEqual(type.length, 1);
+    const none = this.fake(Item, { matchedCount: 0 });
+    assert.strictEqual(await none.repo.compareAndSet("k", ["a"], "old", "new"), false);
+    // Names a dotted path cannot hold
+    for (const segment of ["", "a.b", "$a"]) {
+      assert.strictEqual(await none.repo.compareAndSet("k", [segment], "old", "new"), undefined);
+    }
+    assert.strictEqual(none.calls.updateOne.length, 1);
   }
 
   @test
@@ -783,6 +800,12 @@ export class MongoStoreTest extends WebdaApplicationTest {
     assert.strictEqual(user.uuid, "u1");
     const res = await repo.query("email = 'u1@webda.io'");
     assert.strictEqual(res.results.length, 1);
+  }
+
+  @test
+  async compareAndSet() {
+    const User = useModel("Webda/User");
+    await checkCompareAndSet(this.store.getRepository(User), { uuid: "cas" });
   }
 
   @test

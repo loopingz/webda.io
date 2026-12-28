@@ -214,6 +214,26 @@ class ModelIsolationTest {
     }
   }
 
+  /**
+   * A store without `compareAndSet` passes the same checks, and an unreadable row raises its own error
+   */
+  @test
+  async compareAndSetOfAStore() {
+    const storage = new Map<string, string>();
+    const without = (model: any) => {
+      const repository: any = this.repo(model, storage);
+      repository.repository.compareAndSet = async () => undefined;
+      return repository;
+    };
+    await checkSecondKeys(without(Note), without(Secret), { data: i => ({ uuid: `k${i}` }) });
+    await checkStoredTypes(without(Secret), {
+      seed: async (key: string, data: any) => storage.set(key, JSON.stringify(data)),
+      type: async (key: string) => JSON.parse(storage.get(key)!).__type
+    });
+    storage.set("bad", "{");
+    await assert.rejects(() => this.repo(Note, storage).compareAndSet("bad", ["note"], "a", "b"), SyntaxError);
+  }
+
   @test
   async rowsOfARemovedClass() {
     (Secret as any).StorageNamespace = "Gone";

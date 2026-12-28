@@ -7,6 +7,7 @@ import {
   useModel
 } from "@webda/core";
 import {
+  checkCompareAndSet,
   checkConditionalWrites,
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
@@ -95,6 +96,12 @@ class FireStoreTest extends WebdaApplicationTest {
     assert.strictEqual(store.getKeyspace(useModel("Webda/User")), "people");
     assert.strictEqual(store2.getKeyspace(useModel("Webda/OwnerModel")), "webda_ownermodel");
     assert.ok(store2.getRepository(useModel("Webda/OwnerModel")) instanceof EventRepository);
+  }
+
+  @test
+  async compareAndSet() {
+    const model = useModel("Webda/OwnerModel");
+    await checkCompareAndSet(this.store.getRepository(model), { uuid: "cas" });
   }
 
   @test

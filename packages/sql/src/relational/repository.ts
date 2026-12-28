@@ -1178,6 +1178,32 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     return [`${this.q(target.column.name)} = ${this.dialect.placeholder(args.length)}`];
   }
 
+  /**
+   * One UPDATE of the JSON column holding the attribute
+   * @override
+   */
+  async compareAndSet(
+    primaryKey: any,
+    path: (string | number)[],
+    expected: string,
+    value: string
+  ): Promise<boolean | undefined> {
+    const segments = path.map(String);
+    if (segments.some(segment => !/^[A-Za-z0-9_]+$/.test(segment))) {
+      return undefined;
+    }
+    const target = this.mapping.resolve(segments);
+    if ((target.kind !== "json" && target.kind !== "extra") || !target.path.length) {
+      return undefined;
+    }
+    const column = target.column.name;
+    const args: unknown[] = [JSON.stringify(value)];
+    let q = `UPDATE ${this.q(this.table)} SET ${this.q(column)} = ${this.sql.columnJsonSetPath(column, target.path, 1)} WHERE ${this.pkCondition(primaryKey, args)}`;
+    args.push(expected);
+    q += ` AND ${this.sql.columnJsonText(column, target.path)}=${this.dialect.placeholder(args.length)}`;
+    return (await this.execute(q, args)).rowCount === 1;
+  }
+
   /** @override */
   async incrementAttributes(primaryKey: any, info: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getPrimaryKey(primaryKey).toString();

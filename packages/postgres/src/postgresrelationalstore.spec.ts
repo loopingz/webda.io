@@ -1,6 +1,6 @@
 import { EventRepository, WebdaError, useCore, useModel, useRepository } from "@webda/core";
 import type { Application } from "@webda/core";
-import { WebdaApplicationTest } from "@webda/core/lib/test";
+import { checkCompareAndSet, WebdaApplicationTest } from "@webda/core/lib/test";
 import { RelationalRepository, SchemaDriftError } from "@webda/sql";
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
@@ -77,6 +77,19 @@ export class PostgresRelationalStoreTest extends WebdaApplicationTest {
   async another(name: string, extra: Record<string, any>): Promise<PostgresRelationalStore> {
     this.extra.push(name);
     return this.addService(PostgresRelationalStore, { ...params, models: RELATIONAL_MODELS, ...extra } as any, name);
+  }
+
+  @test
+  async compareAndSet() {
+    const repo: any = useRepository(RelPost);
+    await checkCompareAndSet(repo, { uuid: "cas" }, "meta");
+    // An attribute without a column of its own
+    await repo.patch("cas", { other: { text: "one" } });
+    assert.strictEqual(await repo.compareAndSet("cas", ["other", "text"], "one", "two"), true);
+    assert.strictEqual((await repo.get("cas")).other.text, "two");
+    // Not part of a JSON column
+    assert.strictEqual(await repo.compareAndSet("cas", ["title"], "one", "two"), undefined);
+    assert.strictEqual(await repo.compareAndSet("cas", ["meta"], "one", "two"), undefined);
   }
 
   @test

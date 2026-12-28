@@ -10,6 +10,7 @@ import {
   checkConditionalWrites,
   checkCount,
   checkCreateWithoutPrimaryKey,
+  checkCompareAndSet,
   checkModelIsolation,
   checkStoredTypes,
   checkTimestamps,
@@ -736,6 +737,37 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     assert.throws(() => this.store.getRootModel(useModel("Webda/Ident")), /not handled by the store k8s/);
     await this.store.__clean();
     assert.strictEqual(this.api.list(GROUP, "users").length, 0);
+  }
+
+  @test
+  async compareAndSet() {
+    const User = useModel("Webda/User");
+    const repo = this.store.getRepository(User);
+    await checkCompareAndSet(repo, { uuid: "cas" });
+    // The status is not written atomically
+    assert.strictEqual(await repo.compareAndSet!("cas" as any, ["_mfaAttempts"], "1", "2"), undefined);
+    const inner: any = (repo as any).repository;
+    // Written meanwhile: compared again
+    await repo.patch("cas" as any, { displayName: "one" } as any);
+    const write = inner.write.bind(inner);
+    let writes = 0;
+    const conflicts = this.stub(inner, "write").callsFake(async (...args: any[]) => {
+      if (writes++ === 0) throw new k8s.ApiException(409, "Conflict", "", {});
+      return write(...args);
+    });
+    assert.strictEqual(await repo.compareAndSet!("cas" as any, ["displayName"], "one", "two"), true);
+    assert.strictEqual(writes, 2);
+    conflicts.restore();
+    const failing = this.stub(inner, "write").callsFake(async () => {
+      throw new Error("Unavailable");
+    });
+    await assert.rejects(() => repo.compareAndSet!("cas" as any, ["displayName"], "two", "three"), /Unavailable/);
+    failing.restore();
+    const reading = this.stub(inner, "read").callsFake(async () => {
+      throw new Error("Unavailable");
+    });
+    await assert.rejects(() => repo.compareAndSet!("cas" as any, ["displayName"], "two", "three"), /Unavailable/);
+    reading.restore();
   }
 
   @test

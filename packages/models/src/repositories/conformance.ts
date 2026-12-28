@@ -453,6 +453,58 @@ export async function checkCountClassFilter(
 }
 
 /**
+ * Check `compareAndSet()` replaces a string only when the stored object still holds the expected one
+ *
+ * @param repo - the repository to check
+ * @param data - the attributes a new object needs, its key included
+ * @param attribute - an attribute the store keeps as JSON
+ */
+export async function checkCompareAndSet(
+  repo: Repository<any>,
+  data: Record<string, any>,
+  attribute: string = "note"
+): Promise<void> {
+  const content = { deep: { text: "one", other: "kept" }, list: [{ text: "a" }, { text: "b" }], "a.b": "dotted" };
+  const created: any = await repo.create({ ...data, [attribute]: structuredClone(content) });
+  const key = repo.getPrimaryKey(created);
+  const stored = async () => JSON.parse(JSON.stringify(((await repo.get(key)) as any)[attribute]));
+  const path = [attribute, "deep", "text"];
+  assert.strictEqual(await repo.compareAndSet!(key, path, "one", "two"), true);
+  assert.deepStrictEqual(await stored(), { ...content, deep: { text: "two", other: "kept" } }, "only that string");
+  // Changed since it was read, missing, not a string, or in an object that is gone
+  assert.strictEqual(await repo.compareAndSet!(key, path, "one", "three"), false, "another value");
+  assert.strictEqual(await repo.compareAndSet!(key, [attribute, "none", "text"], "one", "three"), false, "no parent");
+  assert.strictEqual(await repo.compareAndSet!(key, [attribute, "deep", "none"], "one", "three"), false, "no value");
+  assert.strictEqual(await repo.compareAndSet!(key, [attribute, "deep"], "one", "three"), false, "an object");
+  const gone: any = await repo.create({ ...data, uuid: "compare-and-set-gone", [attribute]: content });
+  await repo.delete(repo.getPrimaryKey(gone));
+  assert.strictEqual(await repo.compareAndSet!(repo.getPrimaryKey(gone), path, "one", "three"), false, "no object");
+  assert.deepStrictEqual(await stored(), { ...content, deep: { text: "two", other: "kept" } }, "nothing written");
+  // Concurrent writers: one wins
+  const results = await Promise.all(
+    ["x", "y", "z"].map(value =>
+      // A store detecting the conflict itself may raise it
+      repo.compareAndSet!(key, path, "two", value).catch(() => false)
+    )
+  );
+  assert.strictEqual(results.filter(r => r).length, 1, "one writer wins");
+  // Items of an array, and names holding a dot, are replaced or refused: never something else
+  const { text } = (await stored()).deep;
+  const item = await repo.compareAndSet!(key, [attribute, "list", 1, "text"], "b", "c");
+  const dotted = await repo.compareAndSet!(key, [attribute, "a.b"], "dotted", "new");
+  const replaced = (from: string, to: string) =>
+    new Map<unknown, string>([
+      [true, to],
+      [undefined, from]
+    ]);
+  assert.deepStrictEqual(await stored(), {
+    deep: { text, other: "kept" },
+    list: [{ text: "a" }, { text: replaced("b", "c").get(item) }],
+    "a.b": replaced("dotted", "new").get(dotted)
+  });
+}
+
+/**
  * Options of {@link checkTimestamps}
  */
 export interface TimestampsOptions {
@@ -900,6 +952,12 @@ export async function checkModelIsolation(
     assert.deepStrictEqual(await answer(key), await answer(gone), `${name} should answer as for a missing record`);
     assert.strictEqual(await snapshot(), before, `${name} should leave the record of another model as it was`);
   }
+  // Undefined where the store cannot replace this attribute
+  assert.ok(
+    !(await other.compareAndSet?.(key, [attribute], "one", "changed")),
+    "compareAndSet should not see a record of another model"
+  );
+  assert.strictEqual(await snapshot(), before, "compareAndSet should leave the record of another model as it was");
   assert.strictEqual(await other.exists(key), false, "exists should not see a record of another model");
   const removal = async (target: any) => (await Promise.allSettled([other.delete(target)]))[0].status;
   assert.strictEqual(await removal(key), await removal(gone), "delete should answer as for a missing record");
@@ -999,6 +1057,12 @@ export async function checkSecondKeys(
       [key.toString()]
     );
     assert.strictEqual(await note(application, key), "application");
+
+    assert.ok(!(await records.compareAndSet(key, [attribute], "application", "changed")));
+    if (await records.compareAndSet(key, [attribute], "updated", "replaced")) {
+      assert.strictEqual(await note(records, key), "replaced");
+      assert.strictEqual(await records.compareAndSet(key, [attribute], "replaced", "updated"), true);
+    }
 
     await assert.rejects(() => records.delete(key, attribute, "framework" as never));
     await records.delete(key, attribute, "updated" as never);
@@ -1122,6 +1186,12 @@ async function storedTypeChecks(
       repository.update(
         Object.assign(new model(), { [attribute]: "changed" }, (repository as any).getPrimaryKey(target, true))
       ),
+    compareAndSet: async target => {
+      const set = await repository.compareAndSet(target, [attribute], "stored", "changed");
+      // A store without this operation reads nothing
+      if (set === undefined) await repository.exists(target);
+      else assert.strictEqual(set, true);
+    },
     incrementAttributes: target => repository.incrementAttributes(target, [counter]),
     removeAttribute: target => repository.removeAttribute(target, removable),
     upsertItemToCollection: target => repository.upsertItemToCollection(target, collection, { name: "b" } as never),

@@ -508,6 +508,29 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     });
   }
 
+  /** @override */
+  async compareAndSet(
+    primaryKey: any,
+    path: (string | number)[],
+    expected: string,
+    value: string
+  ): Promise<boolean | undefined> {
+    if (path.some(segment => typeof segment === "number")) {
+      // Firestore cannot update one item of an array
+      return undefined;
+    }
+    const docRef = this.getDocumentRef(primaryKey);
+    const field = new FieldPath(...(path as string[]));
+    return this.firestore.runTransaction(async t => {
+      const doc = await t.get(docRef);
+      if (!doc.exists || !this.reachesRow(storedType(doc.data())) || doc.get(field) !== expected) {
+        return false;
+      }
+      t.update(docRef, field, value);
+      return true;
+    });
+  }
+
   /**
    * The `@updatedAt` attribute of the model with the date of the write, for a partial update
    * @returns the field to set, empty when the model tags none

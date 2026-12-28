@@ -8,6 +8,7 @@ import {
 } from "@aws-sdk/client-dynamodb";
 import { ModelNotFoundError, StoreNotFoundError, UpdateConditionFailError, User, useRepository } from "@webda/core";
 import {
+  checkCompareAndSet,
   checkConditionalWrites,
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
@@ -143,6 +144,11 @@ class DynamoDBTest extends WebdaAwsTest {
   getRepository(store: DynamoStore): DynamoRepository<typeof User> {
     const repo: any = store.getRepository(User);
     return repo.repository ?? repo;
+  }
+
+  @test
+  async compareAndSet() {
+    await checkCompareAndSet(this.store.getRepository(User), { uuid: "cas" });
   }
 
   @test
@@ -630,6 +636,26 @@ class DynamoDBTest extends WebdaAwsTest {
     } finally {
       Object.assign(client, originals);
     }
+  }
+
+  @test
+  async compareAndSetIsOneConditionalUpdate() {
+    const calls: any[] = [];
+    let fails = false;
+    const update = this.stub((this.repo as any).client, "update").callsFake(async (params: any) => {
+      calls.push(params);
+      if (fails) throw new Error("Unavailable");
+      return {};
+    });
+    assert.strictEqual(await this.repo.compareAndSet("k", ["a", 0, "b.c"], "old", "new"), true);
+    assert.strictEqual(calls[0].UpdateExpression, "SET #p0[0].#p2 = :value");
+    assert.ok(calls[0].ConditionExpression.startsWith("#p0[0].#p2 = :expected AND (#type IN ("));
+    assert.deepStrictEqual(calls[0].ExpressionAttributeNames, { "#p0": "a", "#p2": "b.c", "#type": "__type" });
+    const { ":value": value, ":expected": expected } = calls[0].ExpressionAttributeValues;
+    assert.deepStrictEqual([value, expected], ["new", "old"]);
+    fails = true;
+    await assert.rejects(() => this.repo.compareAndSet("k", ["a"], "old", "new"), /Unavailable/);
+    update.restore();
   }
 
   @test

@@ -238,10 +238,8 @@ export const REMOVED_COMMANDS: Record<string, CliHint> = {
     replacements: ["webdac build"]
   },
   "rotate-keys": {
-    text:
-      "'rotate-keys' was removed: the CryptoService rotates its keys with its autoRotate parameter. " +
-      "%s generates a keys file.",
-    replacements: ["webda crypto generate-keys"]
+    text: "'rotate-keys' was renamed: use %s. The CryptoService also rotates its keys by itself, every autoRotate days.",
+    replacements: ["webda crypto rotate"]
   },
   stores: { text: "'stores' was removed, without replacement.", replacements: [] }
 };

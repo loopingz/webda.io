@@ -408,6 +408,44 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
     });
   }
 
+  /**
+   * Compared again after a conflict: the resource version makes the write atomic
+   * @override
+   */
+  async compareAndSet(
+    primaryKey: any,
+    path: (string | number)[],
+    expected: string,
+    value: string
+  ): Promise<boolean | undefined> {
+    if (this.statusFields.includes(String(path[0]))) {
+      // The status is written over a concurrent change, see write
+      return undefined;
+    }
+    const key = this.getPrimaryKey(primaryKey).toString();
+    for (let attempt = 1; ; attempt++) {
+      let current: CustomResource;
+      try {
+        current = await this.read(key);
+      } catch (err) {
+        if (err instanceof ModelNotFoundError) return false;
+        throw err;
+      }
+      const storage = new Map<string, string>();
+      const memory = this.scratch(storage);
+      storage.set(key, memory.serialize(this.fromResource(current)));
+      if (!(await memory.compareAndSet(key as any, path, expected, value))) {
+        return false;
+      }
+      try {
+        await this.write(current, memory.deserialize(storage.get(key)!));
+        return true;
+      } catch (err) {
+        if (!isApiStatus(err, 409) || attempt >= this.maxRetries) throw err;
+      }
+    }
+  }
+
   /** @override */
   async incrementAttributes(primaryKey: any, info: any, conditionField?: any, condition?: any): Promise<any> {
     return this.mutate(primaryKey, (memory, key) => memory.incrementAttributes(key as any, info), {

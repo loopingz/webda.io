@@ -54,6 +54,16 @@ export type FindResult<T> = {
   filter: boolean;
 };
 /**
+ * Whether a value holds a property itself, not through its prototype
+ * @param holder - the value
+ * @param key - the property name or array index
+ * @returns true for an own property of an object or array
+ */
+function isOwn(holder: any, key: string | number): boolean {
+  return holder !== null && typeof holder === "object" && Object.hasOwn(holder, key);
+}
+
+/**
  * This is a simple in-memory repository implementation
  * It is used for testing purposes only
  */
@@ -252,6 +262,39 @@ export class MemoryRepository<
       key = this.checkFree(this.getPrimaryKey(item));
     }
     this.storage.set(key, this.serializeOver(item));
+  }
+
+  /**
+   * Read, compare and write the stored JSON without yielding: the rest of the row is written back as it was
+   * @override
+   */
+  async compareAndSet(
+    primaryKey: PK<InstanceType<T>, InstanceType<T>[typeof WEBDA_PRIMARY_KEY][number]> | string,
+    path: (string | number)[],
+    expected: string,
+    value: string
+  ): Promise<boolean | undefined> {
+    if (this.get !== MemoryRepository.prototype.get) {
+      // A store extending this repository keeps its data elsewhere
+      return undefined;
+    }
+    const key = this.getPrimaryKey(primaryKey).toString();
+    const row = this.readRow(key);
+    if (!row) {
+      return false;
+    }
+    const raw = row.parsed ?? JSON.parse(row.raw);
+    let holder: any = this.isPlainRow(raw) ? raw : raw.value;
+    const last = path[path.length - 1];
+    for (const segment of path.slice(0, -1)) {
+      holder = isOwn(holder, segment) ? holder[segment] : undefined;
+    }
+    if (!isOwn(holder, last) || holder[last] !== expected) {
+      return false;
+    }
+    holder[last] = value;
+    this.storage.set(key, JSON.stringify(raw));
+    return true;
   }
 
   /**

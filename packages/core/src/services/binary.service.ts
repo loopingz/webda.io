@@ -656,12 +656,7 @@ export class Binary<T extends object = {}> extends BinaryMap<T> {
         "Content-Type": this.mimetype === undefined ? "application/octet-stream" : this.mimetype,
         "Content-Length": this.size
       });
-      const readStream: any = await service.get(this as unknown as BinaryMap);
-      await new Promise<void>((resolve, reject) => {
-        (context as any)._stream.on("finish", resolve);
-        (context as any)._stream.on("error", reject);
-        readStream.pipe((context as any)._stream);
-      });
+      await context.pipeline(await service.get(this as unknown as BinaryMap));
     } else {
       context.writeHead(302, { Location: url });
     }
@@ -1046,12 +1041,7 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
         "Content-Type": file.mimetype === undefined ? "application/octet-stream" : file.mimetype,
         "Content-Length": file.size
       });
-      const readStream: any = await service.get(file);
-      await new Promise<void>((resolve, reject) => {
-        (context as any)._stream.on("finish", resolve);
-        (context as any)._stream.on("error", reject);
-        readStream.pipe((context as any)._stream);
-      });
+      await context.pipeline(await service.get(file));
     } else {
       context.writeHead(302, { Location: url });
     }

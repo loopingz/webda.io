@@ -400,6 +400,12 @@ replaces the target of a link with the executable of `webda.cli`: remove the lin
 files under the folder of `tsconfig.json`, outside `node_modules`: it lists the other files it would have changed, run it
 in their project.
 
+## Options of a rendered template
+
+The compiled templates are shared by all the calls. An engine registered with `registerTemplateEngine` now receives the
+`partials` found in the folders, or the `part`, when it compiles or loads a template, and the options of the call
+(`locale`, `partials`…) only when it renders: read them from the second argument of the compiled template.
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below

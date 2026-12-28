@@ -428,7 +428,8 @@ Also:
 
 - A stream ends when its caller loses the right to call it (a role removed, an authorizer that now refuses) and every
   connection of a user ends when the user is deleted. The operation authorizers are called again during a stream, with
-  `renewal: true`: one that counts the calls must ignore these.
+  `renewal: true`: one that counts the calls must ignore these, none may trust what it kept on the context when the call
+  was accepted, and one that throws ends the stream at once, even when only its own store is down.
 - What a handler still does as its caller after the session ended is refused with `Session ended`: calls of operations and
   accesses to models that check permissions. Run a cleanup that must succeed as the system (`runAsSystem`).
 - `ProxyService` closes the backend connection with the one of the client, and with `requireAuthentication` cuts a

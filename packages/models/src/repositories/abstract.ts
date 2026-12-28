@@ -2,7 +2,7 @@ import type { PK, PrimaryKey, PrimaryKeyType, ModelClass } from "../storable.js"
 import type { Helpers, JSONed, NumericPropertyPaths, PropertyPaths, PropertyPathType } from "../types.js";
 import { WEBDA_PRIMARY_KEY, WEBDA_EVENTS, WEBDA_LEGACY_UID } from "../storable.js";
 import { ModelRefWithCreate } from "../relations.js";
-import { GET_MANY_SIZE, Repository } from "./repository.js";
+import { GET_MANY_SIZE, readOneByOne, Repository } from "./repository.js";
 import { ModelNotFoundError } from "../errors.js";
 import type { ArrayElement } from "@webda/utils";
 import {
@@ -953,29 +953,29 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
    * @override
    */
   async getMany(primaryKeys: PrimaryKeyType<InstanceType<T>>[]): Promise<(Helpers<InstanceType<T>> | undefined)[]> {
-    return Promise.all(
-      primaryKeys.map(async primaryKey => {
-        try {
-          return await this.get(primaryKey);
-        } catch (err) {
-          if (err instanceof ModelNotFoundError) return undefined;
-          throw err;
-        }
-      })
-    );
+    return readOneByOne(primaryKeys, async primaryKey => {
+      try {
+        return await this.get(primaryKey);
+      } catch (err) {
+        if (err instanceof ModelNotFoundError) return undefined;
+        throw err;
+      }
+    });
   }
 
   /**
    * Read objects by groups of {@link GET_MANY_SIZE} keys
    * @param primaryKeys - the primary keys
-   * @param load - reads the objects of a group, given as stored keys and as primary keys, by stored key
+   * @param load - reads the objects of a group, given as stored keys and as primary keys, by the text of their key
+   * @param identify - text of a key: the stored key by default
    * @returns the objects in the order of the keys, undefined for the ones that do not exist
    */
   protected async getByGroups(
     primaryKeys: PrimaryKeyType<InstanceType<T>>[],
-    load: (keys: string[], primaryKeys: any[]) => Promise<Map<string, any>>
+    load: (keys: string[], primaryKeys: any[]) => Promise<Map<string, any>>,
+    identify: (primaryKey: any) => string = primaryKey => this.getPrimaryKey(primaryKey).toString()
   ): Promise<(Helpers<InstanceType<T>> | undefined)[]> {
-    const keys = primaryKeys.map(primaryKey => this.getPrimaryKey(primaryKey).toString());
+    const keys = primaryKeys.map(identify);
     const unique = [...new Map(keys.map((key, i) => [key, primaryKeys[i]]))];
     const groups: Promise<Map<string, any>>[] = [];
     for (let i = 0; i < unique.length; i += GET_MANY_SIZE) {

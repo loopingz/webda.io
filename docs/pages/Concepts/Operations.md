@@ -393,6 +393,12 @@ registerOperationAuthorizer(async (context, operationId, operation, { probe, inp
 });
 ```
 
+During a stream the authorizers are asked again with `renewal: true` and the input of the call. Refuse a caller who lost the
+right, do not count a new call, and read again what the decision needs: what was kept on the context when the call was
+accepted may have changed. An authorizer that throws, for example because its own store is down, refuses as it does for a
+new call: the stream ends at once, without the grace of the sessions. To keep it, return `true` on such an error, only when
+`renewal` is set.
+
 A transport that reads or completes the input itself does it in the `prepareInput` option of `callOperation`, called
 between steps 3 and 4. To check a call without running it, use the two steps of `canCallOperation`:
 `{ step: "access" }` before the input is read, then `{ step: "input", input }`.

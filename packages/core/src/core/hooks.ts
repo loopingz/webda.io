@@ -1,7 +1,7 @@
 import type { IStore } from "./icore.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import pkg from "node-machine-id";
-import type { Model, ModelClass, Repository } from "@webda/models";
+import { type Model, type ModelClass, readOneByOne, type Repository } from "@webda/models";
 import type { CustomConstructor } from "@webda/utils";
 import type { Service } from "../services/service.js";
 import type CryptoService from "../services/cryptoservice.service.js";
@@ -159,7 +159,7 @@ export async function readMany(repository: any, keys: string[]): Promise<any[]> 
   if (typeof repository.getMany === "function") {
     return repository.getMany(keys);
   }
-  return Promise.all(keys.map(async key => ((await repository.exists(key)) ? repository.get(key) : undefined)));
+  return readOneByOne(keys, async key => ((await repository.exists(key)) ? repository.get(key) : undefined));
 }
 
 const defaultUserResolver: UserResolver = {

@@ -5,6 +5,7 @@ import { useService } from "../core/hooks.js";
 import { runWithInstanceStorage, useInstanceStorage } from "../core/instancestorage.js";
 import { type HttpError, isHttpError, SessionEnded, SessionUnverified } from "../errors/errors.js";
 import { getSessionCredential, type Session, type SessionCredential } from "./session.js";
+import { inTime } from "./groupedreads.js";
 import type { SessionManager } from "./manager.model.js";
 
 /**
@@ -21,6 +22,11 @@ const GRACE = 300;
 const CHECK_TIMEOUT = 5000;
 const FAILURE_AGE = 5000;
 const RETRY_INTERVAL = 10000;
+
+/**
+ * For how long (ms) a connection waits for the grouped reads, above what the session managers of this package need
+ */
+const PREPARE_TIMEOUT = 30000;
 
 /**
  * Longest delay (ms) of a Node.js timer: a longer one fires at once
@@ -64,27 +70,6 @@ function logFailure(err: any): void {
   if (now - loggedAt >= RETRY_INTERVAL) {
     loggedAt = now;
     useLog("WARN", "Cannot check the sessions of the open connections, they are kept for now", err?.message);
-  }
-}
-
-/**
- * Wait for an answer, for {@link CHECK_TIMEOUT} at most
- * @param ask - asks
- * @returns the answer
- * @throws Error when it does not come
- */
-async function inTime<R>(ask: () => Promise<R>): Promise<R> {
-  let timer: NodeJS.Timeout;
-  try {
-    return await Promise.race([
-      ask(),
-      new Promise<never>((_, reject) => {
-        timer = setTimeout(() => reject(new Error(`No answer after ${CHECK_TIMEOUT}ms`)), CHECK_TIMEOUT);
-        timer.unref();
-      })
-    ]);
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -166,14 +151,27 @@ class CheckPlan {
     this.slots.delete(second);
     const due = [...sessions];
     sessions.clear();
+    const known = due.filter(live => live.credential !== undefined && !live.hasJustFailed);
+    const ready = new Map<LiveSession, Promise<void>>();
     let failure: any;
     try {
-      const credentials = due.map(live => live.credential).filter(credential => credential !== undefined);
-      await inTime(async () => runAsSystem(() => this.manager.prepareChecks?.(credentials)));
+      const reads = await runAsSystem(async () => this.manager.prepareChecks?.(known.map(live => live.credential)));
+      reads?.forEach((read, i) => ready.set(known[i], read));
     } catch (err) {
       failure = err ?? new Error("Cannot read the sessions");
     }
-    await Promise.all(due.map(live => live.checkNow(failure)));
+    // Each one goes on as soon as it can: the others may wait for a slow read
+    await Promise.all(
+      due.map(async live => {
+        let reason = failure;
+        try {
+          await inTime(async () => ready.get(live), PREPARE_TIMEOUT);
+        } catch (err) {
+          reason = err ?? new Error("Cannot read the session");
+        }
+        await live.checkNow(reason);
+      })
+    );
   }
 }
 
@@ -261,6 +259,14 @@ class LiveSession {
    */
   get isUnverified(): boolean {
     return this.error instanceof SessionUnverified;
+  }
+
+  /**
+   * Whether its last check failed a moment ago: the store is not asked again yet
+   * @returns true when the last answer is kept
+   */
+  get hasJustFailed(): boolean {
+    return this.failedAt !== undefined && Date.now() - this.failedAt < FAILURE_AGE;
   }
 
   /**
@@ -395,7 +401,7 @@ class LiveSession {
    */
   async check(): Promise<void> {
     this.assertAlive();
-    if (this.failedAt === undefined || Date.now() - this.failedAt >= FAILURE_AGE) {
+    if (!this.hasJustFailed) {
       this.running ??= this.verify().finally(() => {
         this.running = undefined;
       });
@@ -436,7 +442,7 @@ class LiveSession {
     }
     let error: HttpError;
     try {
-      await inTime(watcher.renew);
+      await inTime(watcher.renew, CHECK_TIMEOUT);
       watcher.failingSince = undefined;
       return;
     } catch (err) {
@@ -470,8 +476,9 @@ class LiveSession {
    */
   private async verify(): Promise<void> {
     try {
-      const active = await inTime(() =>
-        runAsSystem(() => this.manager.isActive(this.holder.getSession(), this.credential))
+      const active = await inTime(
+        () => runAsSystem(() => this.manager.isActive(this.holder.getSession(), this.credential)),
+        CHECK_TIMEOUT
       );
       this.failedAt = this.failingSince = undefined;
       if (!active && !this.error) {

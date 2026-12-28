@@ -7,6 +7,7 @@ import { useCrypto } from "./cryptoservice.service.js";
 import { readMany, useService } from "../core/hooks.js";
 import { RefreshToken } from "../models/refreshtoken.model.js";
 import { RevokedAccess } from "../models/revokedaccess.model.js";
+import { readInGroups } from "../session/groupedreads.js";
 import { covers, formatScope, InvalidScope, parseScope, type Scope } from "../session/scope.js";
 import { registerOperationAuthorizer } from "../core/operations.js";
 import { scopeAuthorizer } from "./scopeauthorizer.js";
@@ -419,28 +420,34 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
    *
    * Nothing is read when the caches are disabled.
    * @param sessions - the sessions
+   * @returns for each session, a promise that is rejected when one of its entries cannot be read
    */
-  async readRevocations(sessions: Partial<Pick<Session, "sid" | "refreshFamily" | "userId">>[]): Promise<void> {
+  readRevocations(sessions: Partial<Pick<Session, "sid" | "refreshFamily" | "userId">>[]): Promise<void>[] {
     const ttl = this.parameters.revocationCacheTtl;
-    if (!this.parameters.revocationCheck || !(ttl > 0)) return;
-    const now = Date.now();
-    const keys = new Set<string>();
-    for (const { sid, refreshFamily, userId } of sessions) {
-      if (sid) keys.add(`sid:${sid}`);
-      if (refreshFamily) keys.add(`fam:${refreshFamily}`);
-      if (userId) keys.add(`user:${userId}`);
-    }
-    const missing = [...keys].filter(
-      key => !(this.revocationHits.get(key)?.until > now) && !(this.revocationMisses.get(key) > now)
+    if (!this.parameters.revocationCheck || !(ttl > 0)) return sessions.map(async () => {});
+    const start = Date.now();
+    const keys = sessions.map(({ sid, refreshFamily, userId }) => [
+      ...(sid ? [`sid:${sid}`] : []),
+      ...(refreshFamily ? [`fam:${refreshFamily}`] : []),
+      ...(userId ? [`user:${userId}`] : [])
+    ]);
+    const missing = [...new Set(keys.flat())].filter(
+      key => !(this.revocationHits.get(key)?.until > start) && !(this.revocationMisses.get(key) > start)
     );
-    if (missing.length === 0) return;
-    const entries: RevokedAccess[] = await readMany(RevokedAccess.getRepository(), missing);
-    entries.forEach((entry, i) => {
-      if (entry && entry.expiresAt > now) {
-        this.cacheHit(missing[i], entry);
-      } else if (!(this.revocationHits.get(missing[i])?.until > now)) {
-        this.revocationMisses.set(missing[i], now + ttl * 1000);
-      }
+    const answers = readInGroups(missing, async group => {
+      const now = Date.now();
+      const entries: RevokedAccess[] = await readMany(RevokedAccess.getRepository(), group);
+      entries.forEach((entry, i) => {
+        if (entry && entry.expiresAt > now) {
+          this.cacheHit(group[i], entry);
+        } else if (!(this.revocationHits.get(group[i])?.until > now)) {
+          this.revocationMisses.set(group[i], now + ttl * 1000);
+        }
+      });
+      return entries;
+    });
+    return keys.map(async own => {
+      await Promise.all(own.map(key => answers.get(key)));
     });
   }
 

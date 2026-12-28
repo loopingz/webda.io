@@ -13,6 +13,7 @@ import { useCertificateResolver, useService, useUserResolver } from "../core/hoo
 import type { IUser } from "../models/types.js";
 import { runAsSystem } from "../contexts/execution.js";
 import { isNotFound, SessionNotEnded } from "../errors/errors.js";
+import { readInGroups } from "./groupedreads.js";
 import { useCrypto } from "../services/cryptoservice.service.js";
 import { type ModelClass, type Repository, UuidModel } from "@webda/models";
 
@@ -73,22 +74,32 @@ export function useBearerResolvers(): readonly BearerTokenResolver[] {
 const CHECK_AGE = 10000;
 
 /**
+ * For how long (ms) an open connection does not ask again what a grouped read could not answer
+ */
+const FAILURE_AGE = 5000;
+
+/**
+ * A read of a store: when it started, until when it is used (ms) and what it returns
+ */
+type Read<V> = { at: number; until: number; value: Promise<V> };
+
+/**
  * The last reads of the stores for the open connections, each reused for {@link CHECK_AGE}
  */
 class RecentReads<V> {
   /**
    * Oldest first
    */
-  private readonly reads = new Map<string, { at: number; value: Promise<V> }>();
+  private readonly reads = new Map<string, Read<V>>();
 
   /**
    * Get a read that can be used again
    * @param key - what was read
-   * @returns when it started (ms) and what it returns, undefined when it is too old or failed
+   * @returns the read, undefined when it is too old. A single read that failed is forgotten
    */
-  get(key: string): { at: number; value: Promise<V> } | undefined {
+  get(key: string): Read<V> | undefined {
     const read = this.reads.get(key);
-    return read && Date.now() - read.at < CHECK_AGE ? read : undefined;
+    return read && Date.now() < read.until ? read : undefined;
   }
 
   /**
@@ -98,37 +109,55 @@ class RecentReads<V> {
    * @returns what it returns
    */
   add(key: string, value: Promise<V>): Promise<V> {
-    const now = Date.now();
-    const read = { at: now, value };
-    this.reads.delete(key);
-    this.reads.set(key, read);
+    const read = this.set(key, value, Date.now() + CHECK_AGE);
     value.catch(() => this.reads.get(key) === read && this.reads.delete(key));
-    for (const [old, { at }] of this.reads) {
-      if (now - at < CHECK_AGE) break;
-      this.reads.delete(old);
-    }
     return value;
   }
 
   /**
-   * Read together what is not known
+   * Keep a read, and forget the old ones
+   * @param key - what is read
+   * @param value - what it returns
+   * @param until - until when it is used (ms)
+   * @returns the read
+   */
+  private set(key: string, value: Promise<V>, until: number): Read<V> {
+    const now = Date.now();
+    const read = { at: now, until, value };
+    this.reads.delete(key);
+    this.reads.set(key, read);
+    for (const [old, known] of this.reads) {
+      if (now < known.until) break;
+      this.reads.delete(old);
+    }
+    return read;
+  }
+
+  /**
+   * Read together what is not known. A failure is kept for {@link FAILURE_AGE}: the checks do not ask one by one what
+   * the store just refused
    * @param keys - what to read
    * @param load - reads some of the keys, in the same order
    */
-  async load(keys: Iterable<string>, load: (keys: string[]) => Promise<V[]>): Promise<void> {
+  load(keys: Iterable<string>, load: (keys: string[]) => Promise<V[]>): void {
     const missing = [...new Set(keys)].filter(key => !this.get(key));
-    if (missing.length === 0) {
-      return;
+    for (const [key, value] of readInGroups(missing, load)) {
+      const read = this.set(key, value, Infinity);
+      value.then(
+        // Usable by the check that waits for it, even when it took longer
+        () => (read.until = Math.max(read.at + CHECK_AGE, Date.now() + 1000)),
+        () => (read.until = Date.now() + FAILURE_AGE)
+      );
     }
-    const values = load(missing);
-    await Promise.all(
-      missing.map((key, i) =>
-        this.add(
-          key,
-          values.then(all => all[i])
-        )
-      )
-    );
+  }
+
+  /**
+   * Wait for a read
+   * @param key - what is read
+   * @returns once it is known or failed
+   */
+  async settled(key: string | undefined): Promise<void> {
+    await Promise.allSettled([this.get(key)?.value]);
   }
 }
 
@@ -343,9 +372,10 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
       return false;
     }
     try {
+      const at = Date.now();
       const user = await this.readUser(session.userId);
       if (user) {
-        this.knownUsers.set(session, session.userId);
+        this.knownUsers.set(session, { userId: session.userId, at });
       }
       return isNewer(user?.password?.changedAt, session.authAt);
     } catch (err) {
@@ -360,9 +390,10 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
   private readonly users = new RecentReads<SessionUser | undefined>();
 
   /**
-   * User that existed when a session was loaded or checked: the application may have sessions without user object
+   * User that existed when a session was loaded or checked, and when (ms): the application may have sessions without
+   * user object
    */
-  private readonly knownUsers = new WeakMap<Session, string>();
+  private readonly knownUsers = new WeakMap<Session, { userId: string; at: number }>();
 
   /**
    * Read a user
@@ -399,11 +430,24 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
     if (userId === undefined || typeof authAt !== "number") {
       return false;
     }
-    const user = await (this.users.get(userId)?.value ?? this.users.add(userId, this.readUser(userId)));
-    if (!user) {
-      return this.knownUsers.get(session) === userId;
+    let at = Date.now();
+    let user: SessionUser | undefined;
+    const recent = this.users.get(userId);
+    if (recent) {
+      ({ at } = recent);
+      user = await recent.value;
     }
-    this.knownUsers.set(session, userId);
+    const known = this.knownUsers.get(session);
+    const existed = known?.userId === userId;
+    // Another connection may have looked for the user before it was created
+    if (!recent || (!user && existed && at <= known.at)) {
+      at = Date.now();
+      user = await this.users.add(userId, this.readUser(userId));
+    }
+    if (!user) {
+      return existed;
+    }
+    this.knownUsers.set(session, { userId, at });
     return isNewer(user.password?.changedAt, authAt);
   }
 
@@ -412,18 +456,24 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
    *
    * What a store cannot read in groups is read by each check.
    * @param credentials - what the connections were opened with
-   * @throws any error when a store does not answer
+   * @returns for each credential, a promise that is resolved when its check can be done, and rejected when it cannot:
+   * a connection does not wait for the others, nor fails with them
    */
-  async prepareChecks(credentials: SessionCredential[]): Promise<void> {
-    const reads = credentials.map(credential => credential.reads).filter(read => read !== undefined);
+  prepareChecks(credentials: SessionCredential[]): Promise<void>[] {
+    const reads = credentials.map(credential => credential.reads ?? {});
     const resolver = useUserResolver();
-    const users = resolver.resolveMany
-      ? reads.filter(read => typeof read.authAt === "number").map(read => read.userId)
-      : [];
-    await Promise.all([
-      useService("TokenService").readRevocations(reads),
-      this.users.load(users, ids => runAsSystem(() => resolver.resolveMany(ids)))
-    ]);
+    if (resolver.resolveMany) {
+      const users = reads.filter(read => read.userId !== undefined && typeof read.authAt === "number");
+      this.users.load(
+        users.map(read => read.userId),
+        ids => runAsSystem(() => resolver.resolveMany(ids))
+      );
+    }
+    const revocations = useService("TokenService").readRevocations(reads);
+    return reads.map(async ({ userId }, i) => {
+      await revocations[i];
+      await this.users.settled(userId);
+    });
   }
 
   /**
@@ -759,14 +809,18 @@ export class CookieSessionManager<
   /**
    * @override
    */
-  async prepareChecks(credentials: SessionCredential[]): Promise<void> {
-    const records = this.sessionModel?.getMany
-      ? credentials.map(({ reads }) => reads?.record).filter(uuid => uuid !== undefined)
-      : [];
-    await Promise.all([
-      super.prepareChecks(credentials),
-      this.records.load(records, uuids => this.sessionModel.getMany(uuids))
-    ]);
+  prepareChecks(credentials: SessionCredential[]): Promise<void>[] {
+    const records = credentials.map(({ reads }) => reads?.record);
+    if (this.sessionModel?.getMany) {
+      this.records.load(
+        records.filter(uuid => uuid !== undefined),
+        uuids => this.sessionModel.getMany(uuids)
+      );
+    }
+    return super.prepareChecks(credentials).map(async (ready, i) => {
+      await ready;
+      await this.records.settled(records[i]);
+    });
   }
 
   /**

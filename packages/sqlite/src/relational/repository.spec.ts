@@ -226,6 +226,17 @@ export class SQLiteRelationalRepositoryTest extends WebdaApplicationTest {
       ["second", undefined, "first"]
     );
     assert.strictEqual(reads.length, 2);
+    // The same text once the fields are joined
+    await pairs.create({ a: "1_2", b: "3", label: "left" });
+    await pairs.create({ a: "1", b: "2_3", label: "right" });
+    const joined: any[] = await pairs.getMany([
+      { a: "1_2", b: "3" },
+      { a: "1", b: "2_3" }
+    ]);
+    assert.deepStrictEqual(
+      joined.map(pair => pair?.label),
+      ["left", "right"]
+    );
   }
 
   @test

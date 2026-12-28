@@ -106,7 +106,8 @@ then checked as long as the connection is open, whatever opened it: cookie, bear
 
 A handler may still run after its connection ended, or after its client left: it is not interrupted before its next write,
 but every operation it calls and every model it reads or writes with permissions is refused once the session is over
-(`Session ended`). What it does as the system, or on a repository directly, is not checked.
+(`Session ended`). What it does as the system, or on a repository directly, is not checked. An operation accepted before
+the end runs to its own end, like a normal request.
 
 The session can change under an operation that runs: its roles are read again, its record too, and another login on the
 same connection changes the identity of all its operations. Copy what must not change (`session.userId`) when the
@@ -163,6 +164,11 @@ seconds.
 `connectionGrace`: a short outage does not close them all. After it, each one ends when its own grace does, spread over
 the check interval. During the outage an operation does not wait for the store more than 5 seconds, nor ask it again
 for the next 5 seconds. The expiry applies all the same, and the roles that cannot be read are removed.
+
+**One key that cannot be read**, such as a damaged record, only counts for its own connections. A group that fails, or does
+not answer in 5 seconds, is read again in halves until the key is found, and the other sessions get their answer in the
+same round. After a few failures in a row the store is considered down: at most about ten requests are made for each
+round, which is tried again after 10 seconds.
 
 A service that opens its own long connections uses `watchSession(context, onEnd)`, exported by `@webda/core`. A custom
 `SessionManager` or `BearerTokenResolver` declares what a session was loaded from with `setSessionCredential`; without

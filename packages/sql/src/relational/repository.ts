@@ -768,7 +768,12 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
 
   /** @override */
   async getMany(primaryKeys: any[]): Promise<any[]> {
-    return this.getByGroups(primaryKeys, async (_, group) => {
+    // Two composite keys may have the same stored form: the fields are compared
+    const identify = (key: any) => {
+      const fields: any = this.getPrimaryKey(key, true);
+      return JSON.stringify(this.pks.map(field => String(fields[field])));
+    };
+    const load = async (_: string[], group: any[]) => {
       const args: unknown[] = [];
       const conditions = group.map(key => `(${this.pkCondition(key, args)})`).join(" OR ");
       const { rows } = await this.execute(
@@ -776,8 +781,9 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
         args
       );
       const objects = await this.toInstances(rows);
-      return new Map(objects.map(object => [this.getPrimaryKey(object).toString(), object]));
-    });
+      return new Map(objects.map(object => [identify(object), object]));
+    };
+    return this.getByGroups(primaryKeys, load, identify);
   }
 
   /** @override */

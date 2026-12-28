@@ -1,5 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
+import { vi } from "vitest";
 import WebSocket from "ws";
 import { WebdaApplicationTest } from "../test/index.js";
 import { TestApplication } from "../test/objects.js";
@@ -1037,6 +1038,7 @@ class LiveSessionTest extends WebdaApplicationTest {
   @test
   async theStoresAreReadTogetherWhenTheyCan() {
     const manager: any = useService("SessionManager");
+    const prepare = async (credentials: any[]) => void (await Promise.all(manager.prepareChecks(credentials)));
     const tokens = useService("TokenService");
     const { user, headers } = await this.cookie();
     const { session } = await this.connect(headers);
@@ -1045,22 +1047,22 @@ class LiveSessionTest extends WebdaApplicationTest {
     this.elapse(11000);
     // Known for a while, whatever asked
     let reads = await this.countReads(async () => {
-      await manager.prepareChecks([credential, credential, { isActive: async () => true }]);
-      await manager.prepareChecks([credential]);
+      await prepare([credential, credential, { isActive: async () => true }]);
+      await prepare([credential]);
       assert.ok(await credential.isActive());
     });
     assert.deepStrictEqual(reads, { denylist: [2], users: [1], single: 0 });
     // Without any cache, there is nothing to prepare
     tokens.getParameters().revocationCacheTtl = 0;
     this.elapse(11000);
-    reads = await this.countReads(() => manager.prepareChecks([credential]));
+    reads = await this.countReads(() => prepare([credential]));
     assert.deepStrictEqual(reads.denylist, []);
     tokens.getParameters().revocationCacheTtl = 10;
 
     // What was read says that the session is over
     await this.revokeKey(`user:${user}`);
     this.elapse(11000);
-    await manager.prepareChecks([credential]);
+    await prepare([credential]);
     assert.strictEqual(await credential.isActive(), false);
 
     // A revocation made by this instance while the group is read
@@ -1071,7 +1073,7 @@ class LiveSessionTest extends WebdaApplicationTest {
       return keys.map(() => undefined);
     };
     try {
-      await tokens.readRevocations([{ userId: "meanwhile" }, { sid: "anonymous" }]);
+      await Promise.all(tokens.readRevocations([{ userId: "meanwhile" }, { sid: "anonymous" }]));
     } finally {
       denylist.getMany = getMany;
     }
@@ -1079,7 +1081,7 @@ class LiveSessionTest extends WebdaApplicationTest {
 
     // A resolver that only reads one user, and a repository that only reads one object
     registerUserResolver({ resolve: async () => undefined });
-    await manager.prepareChecks([credential]);
+    await prepare([credential]);
     const repository = { exists: async (key: string) => key === "a", get: async (key: string) => ({ key }) };
     assert.deepStrictEqual(await readMany(repository, ["a", "b"]), [{ key: "a" }, undefined]);
   }
@@ -1095,6 +1097,7 @@ class LiveSessionTest extends WebdaApplicationTest {
   @test
   async theRecordsOfTheSessionsAreReadTogether() {
     const manager: any = useService("SessionManager");
+    const prepare = async (credentials: any[]) => void (await Promise.all(manager.prepareChecks(credentials)));
     const records = new Map<string, any>();
     let single = 0;
     const groups: string[][] = [];
@@ -1114,15 +1117,123 @@ class LiveSessionTest extends WebdaApplicationTest {
     const connections = [await this.connect(headers), await this.connect(headers)];
     single = 0;
     this.elapse(11000);
-    await manager.prepareChecks(connections.map(connection => getSessionCredential(connection.session)));
+    await prepare(connections.map(connection => getSessionCredential(connection.session)));
     for (const { context } of connections) await checkLiveSession(context);
     assert.deepStrictEqual(groups, [[session.uuid]]);
     assert.strictEqual(single, 0);
     records.clear();
     this.elapse(11000);
-    await manager.prepareChecks(connections.map(connection => getSessionCredential(connection.session)));
+    await prepare(connections.map(connection => getSessionCredential(connection.session)));
     await assert.rejects(checkLiveSession(connections[0].context), SessionEnded);
     assert.strictEqual(single, 0);
+  }
+
+  /**
+   * Open connections that are all checked in the same second, with a clock that only moves when the test wants
+   * @param count - number of users
+   * @param read - reads a group of users
+   * @returns the connections, and a function that does some rounds of checks
+   */
+  async connections(count: number, read: (ids: string[]) => Promise<void>) {
+    const parameters: any = useService("SessionManager").getParameters();
+    parameters.connectionCheckInterval = 1;
+    parameters.connectionGrace = 20;
+    const { getMany } = RevokedAccess.getRepository() as any;
+    assert.ok(getMany);
+    registerUserResolver({
+      resolve: async () => ({}) as any,
+      resolveMany: async ids => {
+        await read(ids);
+        return ids.map(() => ({}) as any);
+      }
+    });
+    const opened: any[] = [];
+    for (let i = 0; i < count; i++) {
+      const { user, headers } = await this.bearer();
+      opened.push({ user, headers });
+    }
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: Date.now() });
+    for (const connection of opened) Object.assign(connection, await this.connect(connection.headers));
+    return opened;
+  }
+
+  @test({ timeout: 90000 })
+  async aUserThatCannotBeReadDoesNotEndTheOthers() {
+    let bad: string;
+    const opened = await this.connections(150, async ids => {
+      if (ids.includes(bad)) throw new Error("bad record");
+    });
+    try {
+      bad = opened[42].user;
+      await this.revokeKey(`user:${opened[43].user}`);
+      await vi.advanceTimersByTimeAsync(15000);
+      // In the group of the bad one, and after the 10 seconds a denylist entry is reused
+      assert.deepStrictEqual(
+        opened.filter(({ errors }) => errors.length).map(({ user }) => user),
+        [opened[43].user]
+      );
+      assert.ok(opened[43].errors[0] instanceof SessionEnded);
+      await vi.advanceTimersByTimeAsync(45000);
+      assert.deepStrictEqual(
+        opened.filter(({ errors }) => errors.length).map(({ user }) => user),
+        [bad, opened[43].user]
+      );
+      assert.ok(opened[42].errors[0] instanceof SessionUnverified);
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  @test({ timeout: 90000 })
+  async aSlowReadDoesNotDelayTheOthersNorTheNextRound() {
+    let slow = false;
+    const opened = await this.connections(150, ids =>
+      slow && ids.includes(opened[42].user) ? new Promise(() => {}) : Promise.resolve()
+    );
+    const manager: any = useService("SessionManager");
+    const { isActive } = manager;
+    const checked = new Map<string, number>();
+    manager.isActive = async (session: Session, credential: any) => {
+      checked.set(credential.userId, (checked.get(credential.userId) ?? 0) + 1);
+      return isActive.call(manager, session, credential);
+    };
+    try {
+      await vi.advanceTimersByTimeAsync(2000);
+      slow = true;
+      // The users are read again once the first answers are too old: some are in the slow group, the others are not
+      await vi.advanceTimersByTimeAsync(10000);
+      checked.clear();
+      await vi.advanceTimersByTimeAsync(3000);
+      const twice = opened.filter(({ user }) => checked.get(user) >= 2);
+      assert.ok(twice.length >= 50, `${twice.length} go on with their rounds`);
+      assert.ok(!checked.has(opened[42].user));
+      await vi.advanceTimersByTimeAsync(20000);
+      assert.deepStrictEqual(
+        opened.filter(({ errors }) => errors.length),
+        []
+      );
+      assert.ok(opened.every(({ user }) => checked.has(user)));
+    } finally {
+      delete manager.isActive;
+      vi.useRealTimers();
+    }
+  }
+
+  @test
+  async aUserCreatedAfterItsFirstConnectionIsNotLost() {
+    const users = new Set<string>();
+    const resolve = async (id: string) => (users.has(id) ? ({} as any) : undefined);
+    registerUserResolver({ resolve });
+    const { user, headers } = await this.bearer();
+    const first = await this.connect(headers);
+    await checkLiveSession(first.context);
+    users.add(user);
+    const second = await this.connect(headers);
+    await checkLiveSession(second.context);
+    assert.deepStrictEqual(second.errors, []);
+    users.delete(user);
+    this.elapse(11000);
+    await assert.rejects(checkLiveSession(second.context), SessionEnded);
   }
 
   @test
@@ -1148,6 +1259,12 @@ class LiveSessionTest extends WebdaApplicationTest {
       assert.ok(errors[0] instanceof SessionUnverified);
       assert.ok(groups >= 3);
       assert.strictEqual(asked, 0, "the store is not asked for each connection");
+      // Or only the reads of a connection
+      const second = await this.connect((await this.bearer()).headers);
+      manager.prepareChecks = () => [Promise.reject(undefined)];
+      await until(() => second.errors.length === 1);
+      assert.ok(second.errors[0] instanceof SessionUnverified);
+      assert.strictEqual(asked, 0);
     } finally {
       delete manager.prepareChecks;
       delete manager.isActive;

@@ -105,6 +105,7 @@ export default defineConfig({
       "src/services/serviceparameters.spec.ts",
       "src/session/session.spec.ts",
       "src/session/lifetime.spec.ts",
+      "src/session/groupedreads.spec.ts",
       "src/session/live.spec.ts",
       "src/session/scope.spec.ts",
       "src/stores/*.spec.ts",

@@ -99,10 +99,13 @@ export class RepositoryTest {
       ["b", undefined, "a", "b"]
     );
     assert.deepStrictEqual(await repo.getMany([]), []);
+    let reads = 0;
     memory.get = async () => {
+      reads++;
       throw new Error("store is down");
     };
-    await assert.rejects(() => repo.getMany(["a"]), /store is down/);
+    await assert.rejects(() => repo.getMany(Array.from({ length: 100 }, (_, i) => `k${i}`)), /store is down/);
+    assert.strictEqual(reads, 10, "nothing more is read after a failure");
   }
 
   @test

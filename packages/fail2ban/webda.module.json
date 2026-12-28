@@ -150,6 +150,10 @@
             "additionalProperties": false,
             "description": "Matching criteria for a {@link Fail2BanRule}",
             "properties": {
+              "authenticationFailure": {
+                "description": "Count the authentication failures reported to the service, whatever the transport, path or operation: the\nevents of `authenticationFailureEvents` and the calls of `reportAuthenticationFailure`. The other criteria\nnarrow it; `statusCodes`, `errorCodes` and `countAllRequests` do not apply",
+                "type": "boolean"
+              },
               "countAllRequests": {
                 "description": "Count every matching request/operation regardless of status code (useful for rate limiting)",
                 "type": "boolean"
@@ -196,7 +200,7 @@
         "description": "Configuration parameters for {@link Fail2BanService}",
         "properties": {
           "allowIps": {
-            "description": "IP addresses or IPv4 CIDR ranges exempt from Fail2Ban (e.g. `[\"127.0.0.1\", \"10.0.0.0/8\"]`)",
+            "description": "IP addresses or CIDR ranges, IPv4 or IPv6, exempt from Fail2Ban (e.g. `[\"127.0.0.1\", \"10.0.0.0/8\", \"fd00::/8\"]`)",
             "items": {
               "type": "string"
             },
@@ -204,6 +208,17 @@
           },
           "allowUsers": {
             "description": "Authenticated user IDs exempt from Fail2Ban",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "authenticationFailureEvents": {
+            "default": [
+              "Authentication.LoginFailed",
+              "Authentication.MfaFailed"
+            ],
+            "description": "Events of the other services that report an authentication failure: their `context` is counted by the rules\nwith `match.authenticationFailure`",
             "items": {
               "type": "string"
             },
@@ -232,9 +247,19 @@
             },
             "type": "array"
           },
+          "ipv6PrefixLength": {
+            "default": 64,
+            "description": "Length of the IPv6 prefix counted and banned as one client, between 16 and 128. `128` tracks each address",
+            "type": "number"
+          },
           "maxCacheEntries": {
             "default": 50000,
-            "description": "Maximum number of entries in the default in-memory cache storage",
+            "description": "Maximum number of counters, and of bans, kept by the default in-memory storage. Over it, the least recently\nwritten one is dropped",
+            "type": "number"
+          },
+          "maxCaptchaFailures": {
+            "default": 5,
+            "description": "Number of refused CAPTCHA tokens after which a `captcha` ban is no longer liftable until it expires",
             "type": "number"
           },
           "requireCaptchaOperations": {

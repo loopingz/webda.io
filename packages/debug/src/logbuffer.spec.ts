@@ -5,7 +5,8 @@ import { LogBuffer } from "./logbuffer.js";
 
 // Mock @webda/workout to test subscribe/unsubscribe
 const mockListeners = new Map<string, Set<Function>>();
-vi.mock("@webda/workout", () => ({
+vi.mock("@webda/workout", async importOriginal => ({
+  ...(await importOriginal<typeof import("@webda/workout")>()),
   useWorkerOutput: () => ({
     on: (event: string, fn: Function) => {
       if (!mockListeners.has(event)) mockListeners.set(event, new Set());
@@ -24,6 +25,20 @@ class LogBufferTest {
   beforeEach() {
     this.buffer = new LogBuffer(5);
     mockListeners.clear();
+  }
+
+  @test
+  writesAnyArgumentAsText() {
+    assert.strictEqual(LogBuffer.stringify("a"), "a");
+    assert.strictEqual(LogBuffer.stringify(undefined), "undefined");
+    assert.strictEqual(LogBuffer.stringify({ a: 1 }), '{"a":1}');
+    // JSON cannot write these: the record is kept anyway
+    const circular: any = {};
+    circular.self = circular;
+    assert.strictEqual(LogBuffer.stringify(circular), "[object Object]");
+    assert.strictEqual(LogBuffer.stringify({ big: 1n }), '{"big":"1"}');
+    const shown = { value: "hidden", [Symbol.for("nodejs.util.inspect.custom")]: () => ({ kind: "shown" }) };
+    assert.strictEqual(LogBuffer.stringify({ shown }), '{"shown":{"kind":"shown"}}');
   }
 
   @test

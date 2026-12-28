@@ -1118,7 +1118,7 @@
               "type": "array"
             },
             "context": {
-              "description": "Context to call the operation with"
+              "description": "What the operation is called with: the session of the caller and the input, see {@link getStoredContext}"
             },
             "errorMessage": {
               "description": "If an error occured it should contain the message",
@@ -1237,7 +1237,7 @@
               "type": "array"
             },
             "context": {
-              "description": "Context to call the operation with"
+              "description": "What the operation is called with: the session of the caller and the input, see {@link getStoredContext}"
             },
             "errorMessage": {
               "description": "If an error occured it should contain the message",

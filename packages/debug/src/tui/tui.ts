@@ -6,7 +6,10 @@ import { OperationsPanel } from "./panels/operations.js";
 import { RequestsPanel } from "./panels/requests.js";
 import { LogsPanel } from "./panels/logs.js";
 import type { Panel } from "./panels/panel.js";
-const { terminal: term } = termkit;
+import { safeTerminal } from "./safeterminal.js";
+const { terminal } = termkit;
+/** What the screens are printed with */
+const term = safeTerminal(terminal);
 
 /**
  * Terminal UI dashboard for the Webda debug server.
@@ -80,12 +83,12 @@ export class DebugTui {
     this.running = true;
 
     // Set up terminal
-    term.fullscreen(true);
-    term.hideCursor();
-    term.grabInput(true);
+    terminal.fullscreen(true);
+    terminal.hideCursor();
+    terminal.grabInput(true);
 
     // Handle input
-    term.on("key", (key: string) => this.handleKey(key));
+    terminal.on("key", (key: string) => this.handleKey(key));
 
     // Connect WebSocket for live events
     this.client.connectWebSocket();
@@ -290,16 +293,16 @@ export class DebugTui {
     this.client.disconnect();
 
     // Restore terminal
-    term.hideCursor(false);
-    term.grabInput(false);
-    term.fullscreen(false);
-    term.clear();
+    terminal.hideCursor(false);
+    terminal.grabInput(false);
+    terminal.fullscreen(false);
+    terminal.clear();
 
     if (this.onStop) {
       // The command owning the TUI stops the application, then exits
       this.onStop();
     } else {
-      term.processExit(0);
+      terminal.processExit(0);
     }
   }
 }

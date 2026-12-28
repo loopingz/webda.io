@@ -112,6 +112,41 @@ describe("InteractiveConsoleLoggerTest", () => {
     assert.ok(!logger.spinner.interval);
   });
 
+  it("escapes titles and keeps the icon of a status", async () => {
+    const hostile = "a\nb\u001b[2J";
+    output.startActivity(hostile, "myTask");
+    output.updateProgress(1, "myTask", `${hostile}2`);
+    logger.spinner.render();
+    output.stopActivity("success", hostile, "myTask");
+    logger.spinner.title = <any>undefined;
+    assert.strictEqual(logger.spinner.title, "");
+    const written = stubs[0]
+      .getCalls()
+      .map(c => String(c.args[0]))
+      .join("");
+    assert.ok(written.includes("a\\nb\\x1b[2J"), JSON.stringify(written));
+    assert.ok(!written.includes("\u001b[2J") && !written.includes("a\nb"), JSON.stringify(written));
+    // The colors of the icon are not part of what is escaped
+    assert.match(written, /\[ INFO\] (?:\u001b\[32m)?[✔√](?:\u001b\[39m)? a/);
+    assert.ok(!written.includes("\\x1b[32m"));
+  });
+
+  it("escapes the question of an input", async () => {
+    let message = "";
+    sinon.stub(logger as any, "importInquirer").resolves({
+      input: async (options: any) => {
+        message = options.message;
+        return "x";
+      }
+    });
+    await logger.onInput(
+      new WorkerMessage("input.request", output, {
+        input: new WorkerInput("u1", "name\u001b[2J?", WorkerInputType.STRING, [])
+      })
+    );
+    assert.strictEqual(message, "name\\x1b[2J?");
+  });
+
   it("testLogWithProgress", async () => {
     output.startProgress("test", 100, "Testing");
     await new Promise(resolve => setTimeout(resolve, 10));
@@ -357,7 +392,7 @@ describe("InteractiveConsoleLoggerTest", () => {
     // No progress is known by the output: the spinner starts untitled
     await logger.onProgress(new WorkerMessage("progress.start", output));
     assert.ok(logger.spinner.interval);
-    assert.strictEqual(logger.spinner.title, undefined);
+    assert.strictEqual(logger.spinner.title, "");
     logger.spinner.title = "Spinner title";
     // Elapsed time is measured up to now while running
     logger.spinner.started = Date.now() - 5000;

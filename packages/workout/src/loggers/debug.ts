@@ -37,6 +37,6 @@ export class DebugLogger extends FileLogger {
    * @returns JSON formatted log line with newline
    */
   getLine(msg: WorkerMessage) {
-    return `${msg.type}:${msg.timestamp}:${JSON.stringify(msg)}\n`;
+    return `${msg.type}:${msg.timestamp}:${WorkerMessage.stringify(msg)}\n`;
   }
 }

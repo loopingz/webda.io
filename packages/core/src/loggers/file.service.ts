@@ -31,8 +31,26 @@ export class FileLoggerService<
       this.parameters.logLevel,
       this.parameters.file,
       this.parameters.sizeLimit,
-      this.parameters.format
+      this.parameters.format,
+      this.getMode()
     );
     return super.resolve();
+  }
+
+  /**
+   * Get the permissions of the files
+   * @returns the mode, undefined for the default one
+   * @throws Error if the parameter is not octal digits
+   */
+  protected getMode(): number | undefined {
+    const { mode } = this.parameters;
+    if (mode === undefined) {
+      return undefined;
+    }
+    const digits = /^(?:0o?)?([0-7]{3})$/.exec(String(mode))?.[1];
+    if (!digits) {
+      throw new Error(`FileLogger: 'mode' must be three octal digits such as "640", not "${mode}"`);
+    }
+    return parseInt(digits, 8);
   }
 }

@@ -1,8 +1,8 @@
 {
   "compilerOptions": {
-    "target": "es2020",
+    "target": "es2022",
     "lib": [
-      "es2019",
+      "es2022",
       "DOM"
     ],
     "module": "preserve",

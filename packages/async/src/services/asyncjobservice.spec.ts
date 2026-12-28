@@ -34,12 +34,14 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import axios from "axios";
 import * as crypto from "node:crypto";
+import { Readable } from "node:stream";
 import * as sinon from "sinon";
 import { stub } from "sinon";
 import { AsyncTest, jobHeaders } from "../../test/fixture.js";
 import { AsyncAction, AsyncOperationAction, AsyncWebdaAction } from "../asyncaction.model.js";
 import { AsyncJobService, AsyncJobServiceParameters } from "./asyncjobservice.service.js";
 import { Runner } from "./runner.service.js";
+import { getActionOperationContext } from "../asyncaction.model.js";
 
 /**
  * Service with crons
@@ -865,8 +867,9 @@ class AsyncJobServiceTest extends AsyncTest {
       assert.ok(action instanceof AsyncOperationAction);
       assert.strictEqual(action.operationId, "Fake.Cron2");
       // The operation runs as the system with the cron input
-      assert.strictEqual(action.context.getCurrentUserId(), "system");
-      assert.deepStrictEqual(await action.context.getInput(), { full: true });
+      const context = getActionOperationContext(action.context, action.system);
+      assert.strictEqual(context.getCurrentUserId(), "system");
+      assert.deepStrictEqual(await context.getInput(), { full: true });
     } finally {
       stubLaunch.restore();
       delete useCore().getServices()["fake"];
@@ -1063,6 +1066,32 @@ class AsyncJobServiceTest extends AsyncTest {
       assert.strictEqual(stored.context.session.secretToken, "session-secret");
     } finally {
       delete useCore().getServices()["async"];
+    }
+  }
+
+  @test
+  async callOperationStoresNoRequest() {
+    const service = this.getValidService();
+    service.operationModel = AsyncOperationAction;
+    const launch = stub(service, "launchAction").callsFake(async action => action);
+    try {
+      const http = new HttpContext("test.webda.io", "POST", "/x", "https", 443, { cookie: "sid=COOKIE-CANARY" });
+      http.setBody(Readable.from([Buffer.from(JSON.stringify({ hello: "world" }))]));
+      const web = await this.newWebContext(http);
+      web.newSession().login("user-1", "ident-1");
+      web.setExtension("operation", "User.Revoke");
+      const action = <AsyncOperationAction>await service.callOperation(web);
+      assert.strictEqual(action.operationId, "User.Revoke");
+      assert.ok(!JSON.stringify(action).includes("CANARY"));
+      const restored = getActionOperationContext(action.context, action.system);
+      assert.strictEqual(restored.getCurrentUserId(), "user-1");
+      // The body of the request is the input of the job
+      assert.deepStrictEqual(await restored.getInput(), { hello: "world" });
+      // A context without input
+      const empty = <AsyncOperationAction>await service.callOperation(new OperationContext());
+      assert.deepStrictEqual(empty.context, {});
+    } finally {
+      launch.restore();
     }
   }
 

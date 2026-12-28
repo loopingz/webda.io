@@ -24,9 +24,14 @@ export class TaskService<T extends TaskServiceParameters = TaskServiceParameters
    */
   @Operation()
   async summary(project: string): Promise<{ open: number; done: number }> {
-    const { results } = await Task.query("project = ?", [project]);
-    const done = results.filter(task => task.done).length;
+    let open = 0;
+    let done = 0;
+    // query() returns one page, iterate() follows them all
+    for await (const task of Task.iterate("project = ?", [project])) {
+      if (task.done) done++;
+      else open++;
+    }
     useLog("INFO", "Summary of project", project);
-    return { open: results.length - done, done };
+    return { open, done };
   }
 }

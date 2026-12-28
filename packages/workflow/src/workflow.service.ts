@@ -38,7 +38,7 @@ import { WorkflowTask, type WorkflowTaskStatus } from "./models/workflowtask.mod
 import { WorkflowSignal } from "./models/workflowsignal.model.js";
 import { Workflow as StoredWorkflow } from "./models/workflow.model.js";
 import { validateExpr } from "./expression.js";
-import { useRepository } from "@webda/models";
+import { collect, useRepository } from "@webda/models";
 
 /**
  * Output schema of every flow launch operation
@@ -1568,8 +1568,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
    * @returns true when the task was resolved at once (a buffered signal): the journal changed
    */
   protected async scheduleTask(instance: WorkflowInstance, scheduled: ScheduledTask): Promise<boolean> {
-    const existing = (await WorkflowTask.query(`instance = ? AND key = ?`, [instance.uuid, scheduled.key]))
-      .results as WorkflowTask[];
+    const existing = await collect(WorkflowTask.iterate(`instance = ? AND key = ?`, [instance.uuid, scheduled.key]));
     // A SUCCESS row is journaled before it is finished: the replay read the instance before it
     if (existing.some(t => LIVE_TASK.includes(t.status) || t.status === "SUCCESS")) return false;
     const now = Date.now();
@@ -1643,12 +1642,12 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     await runAsSystem(async () => {
       const child = (await WorkflowInstance.ref(childId).get()) as WorkflowInstance;
       if (!child?.parent || isActive(child)) return;
-      const rows = (
-        await WorkflowTask.query(`instance = ? AND key = ? AND status = 'WAITING_CHILD'`, [
+      const rows = await collect(
+        WorkflowTask.iterate(`instance = ? AND key = ? AND status = 'WAITING_CHILD'`, [
           child.parent.instance,
           child.parent.key
         ])
-      ).results as WorkflowTask[];
+      );
       const row = rows.find(r => r.child === child.uuid);
       if (!row) return;
       const outcome: Partial<WorkflowTask> =
@@ -1691,7 +1690,8 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       if (!isActive(instance)) return false;
       if (await this.patchInstance(instance, { status: "CANCELLED" })) break;
     }
-    for (const row of (await WorkflowTask.query(`instance = ?`, [uuid])).results as WorkflowTask[]) {
+    // Listed before the first change: a page is not read among rows being updated
+    for (const row of await collect(WorkflowTask.iterate(`instance = ?`, [uuid]))) {
       if (!LIVE_TASK.includes(row.status)) continue;
       // A local attempt stops now, a remote one loses its lease and drops its outcome
       this.running.get(row.uuid)?.controller.abort(DROPPED);
@@ -1746,7 +1746,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
         if (await this.patchInstance(instance, { status: "RUNNING", journal: kept, error: null as any })) break;
       }
       // Finished rows of the dropped keys would stop them from being scheduled again
-      for (const row of (await WorkflowTask.query(`instance = ?`, [uuid])).results as WorkflowTask[]) {
+      for (const row of await collect(WorkflowTask.iterate(`instance = ?`, [uuid]))) {
         if ((row.status === "SUCCESS" || row.status === "ERROR") && !kept[row.key]) {
           await this.supersede(row);
         }
@@ -1774,7 +1774,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
           throw new WebdaError.BadRequest(`migrate: unknown version ${version ?? "(latest)"} of ${instance.flowId}`);
         }
         const ids = keysOf(target);
-        const live = ((await WorkflowTask.query(`instance = ?`, [uuid])).results as WorkflowTask[])
+        const live = (await collect(WorkflowTask.iterate(`instance = ?`, [uuid])))
           .filter(row => LIVE_TASK.includes(row.status))
           .map(row => row.key);
         const missing = [...new Set([...Object.keys(instance.journal), ...live])].filter(
@@ -1840,8 +1840,9 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
    * @returns the waits and their instance
    */
   protected async waitsFor(event: string, key: string): Promise<{ instance: WorkflowInstance; task: WorkflowTask }[]> {
-    const tasks = (await WorkflowTask.query(`status = 'WAITING_EVENT' AND event = ? AND eventKey = ?`, [event, key]))
-      .results as WorkflowTask[];
+    const tasks = await collect(
+      WorkflowTask.iterate(`status = 'WAITING_EVENT' AND event = ? AND eventKey = ?`, [event, key])
+    );
     const waits: { instance: WorkflowInstance; task: WorkflowTask }[] = [];
     for (const task of tasks) {
       const instance = (await WorkflowInstance.ref(task.instance).get()) as WorkflowInstance;
@@ -1933,8 +1934,9 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
    */
   protected async consumeBuffered(instance: WorkflowInstance, task: WorkflowTask): Promise<boolean> {
     const signals = (
-      (await WorkflowSignal.query(`event = ? AND key = ? AND expiresAt > ?`, [task.event, task.eventKey, Date.now()]))
-        .results as WorkflowSignal[]
+      await collect(
+        WorkflowSignal.iterate(`event = ? AND key = ? AND expiresAt > ?`, [task.event, task.eventKey, Date.now()])
+      )
     ).sort((a, b) => a.createdAt - b.createdAt);
     for (const signal of signals) {
       // Advanced by the caller (advance)
@@ -2037,7 +2039,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     extra: Partial<WorkflowTask> = {}
   ): Promise<WorkflowTask | undefined> {
     return runAsSystem(async () => {
-      index ??= (await WorkflowTask.query(`instance = ? AND key = ?`, [instance, scheduled.key])).results.length + 1;
+      index ??= (await collect(WorkflowTask.iterate(`instance = ? AND key = ?`, [instance, scheduled.key]))).length + 1;
       const uuid = taskUuid(instance, scheduled.key, index);
       try {
         return (await WorkflowTask.create({

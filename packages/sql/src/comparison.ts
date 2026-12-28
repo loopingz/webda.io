@@ -1,6 +1,6 @@
 import * as WebdaQL from "@webda/ql";
 import type { SQLDialect } from "./dialect.js";
-import { sqlString } from "./dialect.js";
+import { sqlValue } from "./dialect.js";
 
 /**
  * Extends ComparisonExpression to emit SQL for JSON comparisons
@@ -34,11 +34,11 @@ export class SQLComparisonExpression extends WebdaQL.ComparisonExpression {
   /**
    * @override
    * @param value - the value to stringify
-   * @returns SQL-compatible literal
+   * @returns the parameter or literal of a string, the literal of a number or a boolean
    */
   toStringValue(value: Parameters<WebdaQL.ComparisonExpression["toStringValue"]>[0]): string {
     if (typeof value === "string") {
-      return sqlString(value);
+      return sqlValue(value);
     }
     return super.toStringValue(value);
   }

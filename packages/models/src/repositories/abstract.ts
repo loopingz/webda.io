@@ -28,6 +28,7 @@ import { ModelTypeResolver, useTypeResolver, WEBDA3_ROOT_IDENTIFIER } from "../t
 import { isServerOnlyPath, serverOnlySchemas } from "../visibility.js";
 import { getTimestamps } from "../timestamps.js";
 import { assertKeyLength, assertKeyValue } from "../errors.js";
+import { scanBudget } from "./scanbudget.js";
 import type { QueryExecutionInfo, QueryMonitorOptions, QueryOperation } from "./monitoring.js";
 
 /**
@@ -1180,13 +1181,28 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
   }
 
   /**
-   * Count by streaming the filtered items, stopping at max + 1
+   * Count by streaming the filtered items, stopping at max + 1, or when the {@link scanBudget} of a client query is
+   * spent: the value is then a lower bound
    * @param filter - the filter
    * @param max - stop after max objects, undefined for an exact count
    * @returns the value and its relation
    */
   protected async countInMemory(filter: Expression, max?: number): Promise<Omit<CountResult, "native">> {
     let n = 0;
+    const scan = scanBudget();
+    if (scan) {
+      const { escape, parse } = await import("@webda/ql");
+      let token: string | undefined;
+      do {
+        const query = `${filter.toString()} LIMIT 1000${token ? escape([" OFFSET ", ""], [token]) : ""}`.trim();
+        const page = await this.query(parse(query) as any);
+        n += page.results.length;
+        token = page.continuationToken;
+        if (max !== undefined && n > max) return { value: max, relation: "gte" };
+        if (token && scan.exhausted) return { value: n, relation: "gte" };
+      } while (token);
+      return { value: n, relation: "eq" };
+    }
     for await (const _item of this.iterate(filter.toString())) {
       // One past max proves the total is larger: closing the iterator stops the scan
       if (++n > (max ?? Number.POSITIVE_INFINITY)) break;

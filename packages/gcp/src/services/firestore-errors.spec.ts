@@ -1,4 +1,4 @@
-import { User } from "@webda/core";
+import { runWithScanBudget, ScanBudget, User } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test";
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
@@ -12,6 +12,52 @@ import { GCSFinder } from "./storage.service.js";
 
 @suite
 class FireStoreErrorsTest extends WebdaApplicationTest {
+  @test
+  async filteredQueriesReadByPages() {
+    const items = Array.from({ length: 450 }, (_, n) => ({ uuid: `r${n}`, name: n % 50 === 49 ? "wanted" : "other" }));
+    const requests: number[] = [];
+    const cursor = (offset: number, limit: number): any => ({
+      offset: (n: number) => cursor(n, limit),
+      limit: (n: number) => cursor(offset, n),
+      where: () => cursor(offset, limit),
+      get: async () => {
+        const docs = items.slice(offset, offset + limit);
+        requests.push(docs.length);
+        return { docs: docs.map(item => ({ data: () => item })) };
+      }
+    });
+    class Plain {
+      constructor(data?: any) {
+        Object.assign(this, data);
+      }
+    }
+    const repo = new FireStoreRepository<any>(
+      Plain as any,
+      ["uuid"],
+      { collection: () => cursor(0, 0) } as any,
+      "unit"
+    );
+    const budget = new ScanBudget({ maxItems: 1000, maxTime: 600_000 });
+    const seen: string[] = [];
+    let token: string | undefined;
+    do {
+      const query = `name LIKE 'want%' LIMIT 1${token ? ` OFFSET '${token}'` : ""}`;
+      const page = await runWithScanBudget(budget, () => repo.find(WebdaQL.parse(query)));
+      seen.push(...page.results.map((r: any) => r.uuid));
+      token = page.continuationToken;
+    } while (token);
+    assert.deepStrictEqual(
+      seen,
+      items.filter(i => i.name === "wanted").map(i => i.uuid)
+    );
+    assert.ok(requests.length <= 10, `${requests.length} requests`);
+    assert.ok(budget.used > 450);
+    // Without such a filter the LIMIT is the number of documents read
+    requests.length = 0;
+    assert.strictEqual((await repo.find(WebdaQL.parse("LIMIT 3"))).results.length, 3);
+    assert.deepStrictEqual(requests, [3]);
+  }
+
   @test
   async rejectsPrototypeCollectionIndexes() {
     const transaction = vi.fn();

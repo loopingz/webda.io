@@ -20,6 +20,8 @@ import {
 } from "@webda/serialize";
 import { AbstractRepository } from "./abstract.js";
 import { Repository, WEBDA_TEST } from "./repository.js";
+import { InvalidPageTokenError, keyToken, readPageToken } from "./pagetoken.js";
+import { scanBudget, ScanLimitError } from "./scanbudget.js";
 import { TypeIndexedMap } from "./typeindexedmap.js";
 
 import { ModelNotFoundError } from "../errors.js";
@@ -68,6 +70,67 @@ export type FindResult<T> = {
  */
 function isOwn(holder: any, key: string | number): boolean {
   return holder !== null && typeof holder === "object" && Object.hasOwn(holder, key);
+}
+
+/**
+ * Page size of a query without LIMIT, the one of every store
+ */
+const DEFAULT_PAGE_SIZE = 1000;
+
+/**
+ * Reading of the items of a storage within the {@link scanBudget} of a client query
+ */
+class StorageScan {
+  /**
+   * Budget of the client query, undefined for a query of the application
+   */
+  private readonly budget = scanBudget();
+  /**
+   * Items read by this scan
+   */
+  private read = 0;
+
+  /**
+   * Create a scan
+   * @param sorted - every item is needed before the first one can be returned: there is no page to continue from
+   */
+  constructor(private readonly sorted: boolean) {}
+
+  /**
+   * Called before each item is read
+   * @returns true when the scan must stop there; never before its first item
+   * @throws ScanLimitError when a sorted scan is larger than the budget
+   */
+  stops(): boolean {
+    const { budget } = this;
+    if (!budget) return false;
+    if (this.sorted) {
+      if (this.read >= budget.limits.maxItems) {
+        throw new ScanLimitError(`ORDER BY on more than ${budget.limits.maxItems} objects`);
+      }
+    } else if (this.read > 0 && budget.exhausted) {
+      return true;
+    }
+    this.read++;
+    // A sorted scan reads the same items whatever they match, once for every page: it takes nothing from the budget, or
+    // the pages following the objects a caller cannot read would tell that there are some
+    if (!this.sorted) budget.take(1);
+    return false;
+  }
+}
+
+/**
+ * Read and sort the results of a query once for the pages of a client query, each time without budget
+ * @param repository - the repository
+ * @param query - the parsed query
+ * @param read - gives the sorted results
+ * @returns the results
+ */
+function sortedOnce<R>(repository: object, query: Query, read: () => R): R {
+  const budget = scanBudget();
+  if (!budget) return read();
+  const orderBy = query.orderBy!.map(o => `${o.field} ${o.direction}`).join(", ");
+  return budget.once(repository, `${query.filter} ORDER BY ${orderBy}`, read);
 }
 
 /**
@@ -597,27 +660,48 @@ export class MemoryRepository<
    * Synchronous single-pass scan over `this.storage`, avoiding per-item `await` and duplicate reads/parses
    * @param query - the parsed query
    * @param ids - class identifiers (model and subclasses), undefined to keep everything
+   * @param all - return every match, unsorted, whatever the page
    * @returns the query results with optional continuation token
    */
-  protected findInStorage(query: Query, ids?: string[]): { results: InstanceType<T>[]; continuationToken?: string } {
+  protected findInStorage(
+    query: Query,
+    ids?: string[],
+    all: boolean = false
+  ): { results: InstanceType<T>[]; continuationToken?: string } {
+    if (query.orderBy?.length && !all) {
+      const matches = sortedOnce(this, query, () =>
+        MemoryRepository.sortMatches(this.findInStorage(query, ids, true).results, query, this)
+      );
+      return MemoryRepository.slicePage(matches, query);
+    }
     const result: FindResult<InstanceType<T>> = {
       results: [],
       continuationToken: undefined,
       filter: true
     };
-    const hasOrderBy = Boolean(query.orderBy && query.orderBy.length);
-    const offset = hasOrderBy ? 0 : parseInt(query.continuationToken || "0");
-    const originalOffset = parseInt(query.continuationToken || "0");
-    const limit = hasOrderBy ? Number.MAX_SAFE_INTEGER : query.limit;
+    // Duck-typed: the map may come from another copy of this module
+    const index: TypeIndexedMap | undefined =
+      typeof (this.storage as any).placeOf === "function" ? (this.storage as any) : undefined;
+    const { offset, after } = readPageToken(all ? undefined : query.continuationToken, index ? 3 : 0);
+    const limit = all ? Number.MAX_SAFE_INTEGER : query.limit || DEFAULT_PAGE_SIZE;
+    const scan = new StorageScan(all);
     let count = 0;
     const budget = WebdaQL.evaluationBudget();
 
     const useTypeIndex = !ids || typeof (this.storage as any).keysOfTypes === "function";
-    const keys: Iterable<string> = !ids
+    let keys: Iterable<string> = !ids
       ? this.storage.keys()
       : useTypeIndex
         ? (this.storage as unknown as TypeIndexedMap).keysOfTypes(type => this.belongsToModel(type))
         : this.storage.keys();
+    if (after) {
+      const following = index!.after([...keys], after);
+      if (!following) throw new InvalidPageTokenError();
+      keys = following;
+    }
+    let last: string;
+    // Counting the entries would skip some once others are deleted
+    const token = (entries: number) => (index ? keyToken(index.placeOf(last)) : entries.toString());
 
     for (const key of keys) {
       let obj: InstanceType<T>;
@@ -626,6 +710,11 @@ export class MemoryRepository<
         if (offset >= count) {
           continue;
         }
+        if (scan.stops()) {
+          result.continuationToken = token(count - 1);
+          return result;
+        }
+        last = key;
         // The storage key is read as stored: a key this model cannot parse must not fail the query of the others
         const raw = this.storage.get(key);
         if (raw === undefined) {
@@ -654,6 +743,11 @@ export class MemoryRepository<
         if (offset >= count) {
           continue;
         }
+        if (scan.stops()) {
+          result.continuationToken = token(count - 1);
+          return result;
+        }
+        last = key;
         if (raw === undefined) {
           throw new ModelNotFoundError(key);
         }
@@ -663,34 +757,34 @@ export class MemoryRepository<
       if (obj && query.filter.eval(obj, budget)) {
         result.results.push(obj);
         if (result.results.length >= limit) {
-          result.continuationToken = count.toString();
+          result.continuationToken = token(count);
           return result;
         }
       }
     }
 
-    if (hasOrderBy) {
-      MemoryRepository.sortAndSliceResults(result, query, originalOffset);
-    }
     return result;
   }
 
   /**
-   * Sort results by `query.orderBy` and apply offset/limit slicing
-   * @param result - find result to mutate
+   * Sort results by `query.orderBy`, then by key: a page counts the results before it, their order must be the same
+   * each time
+   * @param matches - the results, sorted in place
    * @param query - parsed query with orderBy
-   * @param originalOffset - original continuation offset
+   * @param repository - gives the key of a result
+   * @returns the results
    */
-  private static sortAndSliceResults<T extends ModelClass>(
-    result: FindResult<InstanceType<T>>,
+  private static sortMatches<T extends ModelClass>(
+    matches: InstanceType<T>[],
     query: Query,
-    originalOffset: number
-  ): void {
+    repository: Repository<T>
+  ): InstanceType<T>[] {
+    const keyOf = (item: InstanceType<T>) => repository.getPrimaryKey(item as any).toString();
     const orderBys = query.orderBy!.map(o => ({
       path: o.field.split("."),
       invert: o.direction === "ASC" ? 1 : -1
     }));
-    result.results.sort((a, b) => {
+    return matches.sort((a, b) => {
       for (const orderBy of orderBys) {
         const valA = WebdaQL.ComparisonExpression.getAttributeValue(a, orderBy.path);
         const valB = WebdaQL.ComparisonExpression.getAttributeValue(b, orderBy.path);
@@ -702,16 +796,22 @@ export class MemoryRepository<
         }
         return (valA < valB ? -1 : 1) * orderBy.invert;
       }
-      return -1;
+      return keyOf(a) < keyOf(b) ? -1 : 1;
     });
-    if (query.limit !== undefined) {
-      result.results = result.results.slice(originalOffset, query.limit + originalOffset);
-      if (result.results.length >= query.limit) {
-        result.continuationToken = (query.limit + originalOffset).toString();
-      }
-    } else if (originalOffset > 0) {
-      result.results = result.results.slice(originalOffset);
-    }
+  }
+
+  /**
+   * The page of a query among all its sorted results
+   * @param matches - the results
+   * @param query - parsed query
+   * @returns the page, with the token of the next one
+   */
+  private static slicePage<R>(matches: R[], query: Query): { results: R[]; continuationToken?: string } {
+    const { offset } = readPageToken(query.continuationToken, 0);
+    const limit = query.limit || DEFAULT_PAGE_SIZE;
+    const results = matches.slice(offset, offset + limit);
+    const more = matches.length > offset + limit || (query.limit && results.length >= limit);
+    return { results, continuationToken: more ? (offset + limit).toString() : undefined };
   }
 
   /**
@@ -755,28 +855,34 @@ export class MemoryRepository<
    * @param query - the parsed query
    * @param uuids - the list of UIDs to search
    * @param repository - the repository to fetch objects from
+   * @param all - return every match, unsorted, whatever the page
    * @returns the query results with optional continuation token
    */
   static async simulateFind<T extends ModelClass>(
     query: Query,
     uuids: any[],
-    repository: Repository<T>
+    repository: Repository<T>,
+    all: boolean = false
   ): Promise<{ results: InstanceType<T>[]; continuationToken?: string }> {
+    if (query.orderBy?.length && !all) {
+      const matches = await sortedOnce(repository, query, async () =>
+        MemoryRepository.sortMatches(
+          (await MemoryRepository.simulateFind(query, uuids, repository, true)).results,
+          query,
+          repository
+        )
+      );
+      return MemoryRepository.slicePage(matches, query);
+    }
     const result: FindResult<InstanceType<T>> = {
       results: [],
       continuationToken: undefined,
       filter: true
     };
     let count = 0;
-    let limit = query.limit;
-    let offset = parseInt(query.continuationToken || "0");
-    const originalOffset = offset;
-
-    if (query.orderBy && query.orderBy.length) {
-      offset = 0;
-      // We need to retrieve everything to orderBy after
-      limit = Number.MAX_SAFE_INTEGER;
-    }
+    const limit = all ? Number.MAX_SAFE_INTEGER : query.limit || DEFAULT_PAGE_SIZE;
+    const { offset } = readPageToken(all ? undefined : query.continuationToken, 0);
+    const scan = new StorageScan(all);
     await loadQL();
     const budget = WebdaQL.evaluationBudget();
     // Need to transfert to Array
@@ -786,6 +892,10 @@ export class MemoryRepository<
       if (offset >= count) {
         continue;
       }
+      if (scan.stops()) {
+        result.continuationToken = (count - 1).toString();
+        return result;
+      }
       const obj = (await repository.get(uuid as any)) as InstanceType<T>;
       if (obj && query.filter.eval(obj, budget)) {
         result.results.push(obj);
@@ -794,11 +904,6 @@ export class MemoryRepository<
           return result;
         }
       }
-    }
-
-    // Order by
-    if (query.orderBy && query.orderBy.length) {
-      MemoryRepository.sortAndSliceResults(result, query, originalOffset);
     }
 
     return result;

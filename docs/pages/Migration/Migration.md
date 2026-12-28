@@ -269,6 +269,24 @@ variable is not escaped: put its values in [parameters](../Modules/ql/Parameters
 - The `continuationToken` of `Sync.Snapshot` is sealed. A client in the middle of a snapshot during the upgrade gets a
   `400` and starts its snapshot again.
 
+## Pages and limits of the queries
+
+- A query without `LIMIT` returns at most 1000 objects on the memory and file stores too, with a `continuationToken`
+  for the rest. Code that expects every object uses `Model.iterate()`, or `collect(Model.iterate(…))` for an array.
+- The results of the SQL stores, MongoDB and the memory store are sorted by primary key after the `ORDER BY` of the
+  query, or by it alone on the SQL stores and MongoDB: a page no longer misses objects with the same sort value. A test
+  comparing the exact SQL, or relying on the insertion order, has to be updated.
+- The `continuationToken` of a query without `ORDER BY` is no longer a number: do not compute one, send back the one of
+  the page before. A former token still works.
+- A client query reads a bounded number of items ([limits](../Modules/core/Stores.md#work-done-for-a-client-query)). A
+  client must follow `continuationToken` even when a page is empty, and stop only when there is none.
+- `400` is returned to a client whose query cannot end within the limits (`ORDER BY` on a large memory store, a slow
+  statement on PostgreSQL or MongoDB): add an index, or raise them with `setScanLimits()`.
+- The SQL stores send the strings of a query as parameters. A subclass of `SQLRepository` passes the list of parameters
+  to `filterSQL`, `getFilterCondition`, `getStatementCondition`, `buildCountSQL` and `buildAggregationSQL`, and a
+  dialect writes the value of a query with `sqlValue()` instead of `sqlString()`.
+- `DynamoRepository.find()` sends one request: follow its `continuationToken`.
+
 ## `LIKE` matches the whole value
 
 `LIKE` evaluated in the process (MemoryStore, FileStore, the filters DynamoDB and Firestore evaluate after their

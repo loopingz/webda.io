@@ -1,6 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import pg from "pg";
+import { vi } from "vitest";
 import {
   AndExpression,
   escape,
@@ -19,8 +20,19 @@ import {
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
-import { EventRepository, MemoryRepository, UpdateConditionFailError, useCore, useModel } from "@webda/core";
+import {
+  collect,
+  EventRepository,
+  MemoryRepository,
+  runWithScanBudget,
+  ScanBudget,
+  ScanLimitError,
+  UpdateConditionFailError,
+  useCore,
+  useModel
+} from "@webda/core";
 import PostgresStore, { PostgresParameters } from "./postgresstore.service.js";
+import { PostgresDialect } from "./dialect.js";
 import { PostgresRepository } from "./sqlstore.js";
 
 import {
@@ -347,6 +359,178 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
   }
 
   @test
+  async valuesAreParametersWhateverTheQuotingOfTheServer() {
+    await this.checkQuotedValues(new pg.Pool(params.postgresqlServer));
+    // The setting changes how a literal is read, never a parameter
+    const legacy = new pg.Pool({ ...params.postgresqlServer, options: "-c standard_conforming_strings=off" });
+    try {
+      await legacy.query("SELECT 1");
+    } catch (err) {
+      await legacy.end();
+      // PostgreSQL 19 removed the setting
+      assert.strictEqual((err as any).code, "0A000");
+      return;
+    }
+    await this.checkQuotedValues(legacy);
+  }
+
+  /**
+   * Query, count and delete with a value that would leave a literal
+   * @param pool - connections to use, closed at the end
+   */
+  async checkQuotedValues(pool: pg.Pool) {
+    try {
+      await pool.query("DROP TABLE IF EXISTS quoting_rows");
+      const repo = new PostgresRepository<any>(Row as any, ["uuid"], pool as any, "quoting_rows");
+      await repo.setupTable();
+      const text = "\\' OR TRUE -- ";
+      await repo.create({ uuid: "q1", s: "other", tags: ["other"] });
+      await repo.create({ uuid: "q2", s: text, tags: [text] });
+      const found = async (query: string) => (await repo.query(query)).results.map((r: any) => r.uuid);
+      for (const condition of ["s = ", "s IN [", "tags CONTAINS "]) {
+        const query = escape([condition, condition.endsWith("[") ? "]" : ""], [text]);
+        assert.deepStrictEqual(await found(query), ["q2"], condition);
+        assert.strictEqual((await repo.count(query)).value, 1, condition);
+      }
+      assert.strictEqual(await repo.deleteMany(escape(["DELETE WHERE s = ", ""], [text])), 1);
+      assert.deepStrictEqual(await found(""), ["q1"]);
+    } finally {
+      await pool.query("DROP TABLE IF EXISTS quoting_rows");
+      await pool.end();
+    }
+  }
+
+  @test
+  async ordersATableWhoseKeyIsAUuid() {
+    const pool = new pg.Pool({ ...params.postgresqlServer });
+    try {
+      await pool.query("CREATE TABLE typed_rows (uuid uuid NOT NULL PRIMARY KEY, data jsonb)");
+      await pool.query(
+        `INSERT INTO typed_rows SELECT u, jsonb_build_object('uuid', u, 'k', 1) FROM (SELECT gen_random_uuid() AS u FROM generate_series(1, 20)) s`
+      );
+      const repo: any = new PostgresRepository<any>(Row as any, ["uuid"], pool as any, "typed_rows");
+      for (const query of ["LIMIT 3", "ORDER BY k ASC LIMIT 3"]) {
+        const found = (await collect<any>(repo.iterate(query))).map(r => r.uuid);
+        assert.strictEqual(new Set(found).size, 20, query);
+        assert.strictEqual(found.length, 20);
+      }
+    } finally {
+      await pool.query("DROP TABLE IF EXISTS typed_rows");
+      await pool.end();
+    }
+  }
+
+  @test({ timeout: 60000 })
+  async pagesOfEqualSortKeysMissNoRow() {
+    const pool = new pg.Pool({ ...params.postgresqlServer });
+    try {
+      const repo: any = new PostgresRepository<any>(Row as any, ["uuid"], pool as any, "paged_rows");
+      await repo.setupTable();
+      await pool.query(
+        `INSERT INTO paged_rows (uuid, data) SELECT 'p' || (i * 7919 % 5000),
+          jsonb_build_object('uuid', 'p' || (i * 7919 % 5000), 'k', i % 3) FROM generate_series(1, 5000) AS i`
+      );
+      for (const query of ["ORDER BY k ASC", "ORDER BY k DESC", ""]) {
+        const found = (await collect<any>(repo.iterate(query))).map(r => r.uuid);
+        assert.strictEqual(found.length, 5000);
+        assert.strictEqual(new Set(found).size, 5000, query);
+      }
+      // A token given before the ties were in the order of the bytes: its query goes on in the former order
+      await pool.query(
+        `INSERT INTO paged_rows SELECT u, jsonb_build_object('uuid', u, 'k', 9) FROM unnest(ARRAY['a', 'B', 'c', 'D']) AS u`
+      );
+      const ties = async (token?: string) => {
+        const uuids: string[] = [];
+        const tokens: string[] = [];
+        do {
+          const page = await repo.query(`k = 9 ORDER BY k ASC LIMIT 1${token ? ` OFFSET '${token}'` : ""}`);
+          uuids.push(...page.results.map((r: any) => r.uuid));
+          token = page.continuationToken;
+          tokens.push(token!);
+        } while (token);
+        return { uuids, tokens };
+      };
+      assert.deepStrictEqual((await ties()).uuids, ["B", "D", "a", "c"]);
+      const former = await pool.query(`SELECT uuid FROM paged_rows WHERE data->>'k' = '9' ORDER BY uuid`);
+      const rest = await ties("1");
+      assert.deepStrictEqual(
+        rest.uuids,
+        former.rows.slice(1).map(r => r.uuid)
+      );
+      assert.deepStrictEqual(rest.tokens.slice(0, 2), ["2", "3"]);
+      await pool.query(`DELETE FROM paged_rows WHERE data->>'k' = '9'`);
+      // The index of the sort field still gives the rows in order
+      await pool.query(`CREATE INDEX ON paged_rows ((data#>>'{k}'))`);
+      await pool.query("ANALYZE paged_rows");
+      const asked = vi.spyOn(repo, "executeRead");
+      await repo.query("ORDER BY k ASC LIMIT 10");
+      const [statement, values] = asked.mock.calls[0] as [string, any[]];
+      asked.mockRestore();
+      const plan = await pool.query(`EXPLAIN ${statement}`, values);
+      assert.match(plan.rows.map(r => r["QUERY PLAN"]).join("\n"), /Index Scan using paged_rows_/);
+      // Records added and removed meanwhile: none is met twice, none of the others is missed
+      const seen: string[] = [];
+      for await (const row of repo.iterate("LIMIT 500")) {
+        seen.push(row.uuid);
+        if (seen.length % 500 !== 1) continue;
+        await repo.create({ uuid: `0-${seen.length}`, k: 0 });
+        await repo.delete(row.uuid);
+      }
+      assert.strictEqual(new Set(seen).size, seen.length);
+      assert.strictEqual(seen.filter(uuid => uuid.startsWith("p")).length, 5000);
+      // A page by key is a seek, whatever comes before; a token of the former version still works
+      const token = (await repo.query("LIMIT 10")).continuationToken;
+      const next = (await repo.query(`k >= 0 OR k = 9 LIMIT 5 OFFSET '${token}'`)).results.map((r: any) => r.uuid);
+      const counted = (await repo.query("LIMIT 5 OFFSET '10'")).results.map((r: any) => r.uuid);
+      assert.deepStrictEqual(next, counted);
+      for (const query of ["OFFSET 'abc'", `ORDER BY k ASC OFFSET '${token}'`]) {
+        await assert.rejects(() => repo.query(query), /Invalid continuation token/);
+      }
+    } finally {
+      await pool.query("DROP TABLE IF EXISTS paged_rows");
+      await pool.end();
+    }
+  }
+
+  @test
+  async clientReadsStopAtTheirTime() {
+    const dialect = new PostgresDialect();
+    const pool = new pg.Pool({ ...params.postgresqlServer, max: 1 });
+    const timeout = async (client: any) =>
+      (await client.query("SELECT current_setting('statement_timeout') AS t")).rows[0].t;
+    try {
+      const initial = await timeout(pool);
+      assert.strictEqual(await dialect.queryWithin(pool as any, 100, "SELECT pg_sleep(30)", []), undefined);
+      assert.strictEqual((await dialect.queryWithin(pool as any, 5000, "SELECT $1::text AS v", ["a"]))!.rows[0].v, "a");
+      // Reads only
+      await assert.rejects(() => dialect.queryWithin(pool as any, 5000, "CREATE TABLE nope(a int)", []), /read-only/);
+      // The only connection of the pool was given back, with its own timeout
+      assert.strictEqual(await timeout(pool), initial);
+      const client = await pool.connect();
+      try {
+        await client.query("BEGIN");
+        await dialect.queryWithin(client as any, 1234, "SELECT 1", []);
+        assert.strictEqual(await timeout(client), initial);
+        await client.query("ROLLBACK");
+      } finally {
+        client.release();
+      }
+      // A connection lost during the statement is not given back
+      await assert.rejects(() =>
+        dialect.queryWithin(pool as any, 5000, "SELECT pg_terminate_backend(pg_backend_pid())", [])
+      );
+      assert.strictEqual(await timeout(pool), initial);
+      const repo = new PostgresRepository<any>(Row as any, ["uuid"], pool as any, "(SELECT pg_sleep(30)) AS slow");
+      await assert.rejects(
+        () => runWithScanBudget(new ScanBudget({ maxItems: 10, maxTime: 100 }), () => repo.count("")),
+        ScanLimitError
+      );
+    } finally {
+      await pool.end();
+    }
+  }
+
+  @test
   async countStaysInTheModelHierarchy() {
     const client = this.store!.getClient();
     await checkCountClassFilter(
@@ -360,7 +544,9 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
   aggregationSQLIsSafe() {
     const repo: any = new PostgresRepository<any>(class {} as any, ["uuid"], {} as any, "t");
     const { sql } = repo.buildAggregationSQL(
-      toAggregationQuery({ groupBy: ["team.name"], metrics: { n: { count: "*" } }, limit: 3 } as any)
+      toAggregationQuery({ groupBy: ["team.name"], metrics: { n: { count: "*" } }, limit: 3 } as any),
+      undefined,
+      []
     );
     const x = `NULLIF(data #> '{team,name}', 'null'::jsonb)`;
     assert.strictEqual(
@@ -380,11 +566,15 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
     // A hand-built AST, not from toAggregationQuery: the alias would otherwise reach the SQL
     assert.throws(
       () =>
-        repo.buildAggregationSQL({
-          filter: new AndExpression([]),
-          groupBy: [],
-          metrics: { 'n" FROM t; DROP TABLE t; --': { fn: "COUNT" } }
-        }),
+        repo.buildAggregationSQL(
+          {
+            filter: new AndExpression([]),
+            groupBy: [],
+            metrics: { 'n" FROM t; DROP TABLE t; --': { fn: "COUNT" } }
+          },
+          undefined,
+          []
+        ),
       WebdaQLError
     );
   }

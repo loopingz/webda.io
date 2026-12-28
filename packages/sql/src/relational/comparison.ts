@@ -1,7 +1,7 @@
 import { WebdaError } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
 import type { ColumnType } from "@webda/sql-schema";
-import { sqlString } from "../dialect.js";
+import { sqlValue } from "../dialect.js";
 import type { RelationalDialect } from "./dialect.js";
 
 const TEXT_KINDS = new Set<ColumnType["kind"]>(["text", "varchar", "uuid"]);
@@ -42,7 +42,7 @@ export function valueMatchesType(value: unknown, type: ColumnType): boolean {
 }
 
 /**
- * SQL literal of a value matching the column type
+ * SQL parameter or literal of a value matching the column type
  * @param value - the value
  * @param type - the column type
  * @returns the literal
@@ -54,7 +54,7 @@ export function columnLiteral(value: unknown, type: ColumnType): string {
   if (NUMBER_KINDS.has(type.kind)) {
     return String(value);
   }
-  return sqlString(value instanceof Date ? value.toISOString() : String(value));
+  return sqlValue(value instanceof Date ? value.toISOString() : String(value));
 }
 
 /**
@@ -111,7 +111,7 @@ export class SQLColumnComparisonExpression extends WebdaQL.ComparisonExpression 
     }
     if (this.operator === "=" || this.operator === "!=") {
       const text = this.text(column);
-      const literal = sqlString(String(this.value));
+      const literal = sqlValue(String(this.value));
       return this.operator === "=" ? `${text} = ${literal}` : this.dialect.distinctFrom(text, literal);
     }
     return "FALSE";

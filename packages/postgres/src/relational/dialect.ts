@@ -70,6 +70,11 @@ export class PostgresRelationalDialect extends PostgresDialect implements Relati
   }
 
   /** @override */
+  exactValue(column: string): string {
+    return `${column}::text`;
+  }
+
+  /** @override */
   columnType(type: ColumnType): string {
     return type.kind === "varchar" ? `VARCHAR(${type.length})` : DDL_TYPES[type.kind];
   }

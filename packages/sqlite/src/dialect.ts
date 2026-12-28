@@ -1,5 +1,5 @@
 import type { JSONType, SQLDialect, UpdatedAt } from "@webda/sql";
-import { sqlString } from "@webda/sql";
+import { sqlString, sqlValue } from "@webda/sql";
 import * as WebdaQL from "@webda/ql";
 import { LIKE_FUNCTION } from "./connection.js";
 
@@ -134,7 +134,7 @@ export class SQLiteDialect implements SQLDialect {
   /** @override */
   contains(json: string, value: string | number | boolean): string {
     const literal =
-      typeof value === "string" ? sqlString(value) : typeof value === "boolean" ? (value ? "1" : "0") : String(value);
+      typeof value === "string" ? sqlValue(value) : typeof value === "boolean" ? (value ? "1" : "0") : String(value);
     const type =
       typeof value === "string"
         ? "type = 'text'"
@@ -150,9 +150,9 @@ export class SQLiteDialect implements SQLDialect {
    */
   like(text: string, pattern: string): string {
     if (!isPrefixPattern(pattern)) {
-      return `${LIKE_FUNCTION}(${text}, ${sqlString(pattern)})`;
+      return `${LIKE_FUNCTION}(${text}, ${sqlValue(pattern)})`;
     }
-    return `${text} GLOB ${sqlString(globPattern(pattern))}`;
+    return `${text} GLOB ${sqlValue(globPattern(pattern))}`;
   }
 
   /** @override */

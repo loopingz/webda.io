@@ -4,11 +4,16 @@ import {
   InstanceCache,
   MemoryRepository,
   ModelNotFoundError,
+  scanBudget,
+  ScanLimitError,
   SecretString,
   Store,
   StoreNotFoundError,
   StoreParameters,
   UNTYPED,
+  InvalidPageTokenError,
+  keyToken,
+  readPageToken,
   UpdateConditionFailError,
   useModelMetadata
 } from "@webda/core";
@@ -23,7 +28,7 @@ import type {
   StoredTypeCounts
 } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
-import { Collection, Db, DbOptions, Document, MongoClient } from "mongodb";
+import { BSON, Collection, Db, DbOptions, Document, MongoClient } from "mongodb";
 
 /**
  * MongoDB store parameters
@@ -78,6 +83,33 @@ export class MongoParameters extends StoreParameters {
     }
     this.options ??= {};
     return this;
+  }
+}
+
+/**
+ * Least time given to a read, in milliseconds: a query whose time is spent still gets a chance to end
+ */
+const MIN_READ_TIME = 100;
+
+/**
+ * Run a read of a client query with the time it has left: MongoDB stops the operation past it
+ * @param run - runs the read with the options to add
+ * @returns the result
+ * @throws ScanLimitError when MongoDB stopped it
+ */
+async function withinScanTime<R>(run: (options: { maxTimeMS?: number }) => Promise<R>): Promise<R> {
+  const budget = scanBudget();
+  if (!budget) {
+    return run({});
+  }
+  try {
+    return await run({ maxTimeMS: Math.max(MIN_READ_TIME, Math.ceil(budget.remainingTime)) });
+  } catch (err: any) {
+    // MaxTimeMSExpired
+    if (err?.code === 50) {
+      throw new ScanLimitError(`Query longer than ${budget.limits.maxTime} ms`);
+    }
+    throw err;
   }
 }
 
@@ -194,6 +226,33 @@ export function matchIgnoreCase(names: string[]): RegExp[] {
   return [...new Set(names.map(name => name.toLowerCase()))].map(
     name => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "i")
   );
+}
+
+/**
+ * Token of the page after a document
+ * @param id - its `_id`, of any type: a document written by another application can have an `ObjectId`
+ * @returns the token
+ */
+function idToken(id: unknown): string {
+  return keyToken(["bson", BSON.EJSON.stringify(id, { relaxed: false })]);
+}
+
+/**
+ * Filter of the documents following the one of an {@link idToken}
+ *
+ * `$expr` compares `_id` whatever its type, in the order of the sort, where `$gt` alone keeps the ones of the same type.
+ * `$literal` makes a value of what the token holds, never an operator.
+ * @param after - the values of the token
+ * @returns the filter
+ * @throws InvalidPageTokenError for another token
+ */
+function afterId(after: any[]): Document {
+  try {
+    if (after[0] !== "bson") throw new InvalidPageTokenError();
+    return { $expr: { $gt: ["$_id", { $literal: BSON.EJSON.parse(after[1], { relaxed: false }) }] } };
+  } catch {
+    throw new InvalidPageTokenError();
+  }
 }
 
 /**
@@ -732,9 +791,10 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
 
   /** @override — `countDocuments`, with a limit of max + 1 for a capped count */
   protected async executeCount(filter: WebdaQL.Expression, max?: number): Promise<CountResult> {
-    const n = await (
-      await this.getCollection()
-    ).countDocuments(this.buildFilter(filter), max !== undefined ? { limit: max + 1 } : {});
+    const collection = await this.getCollection();
+    const n = await withinScanTime(timeout =>
+      collection.countDocuments(this.buildFilter(filter), { ...(max !== undefined && { limit: max + 1 }), ...timeout })
+    );
     return max !== undefined && n > max
       ? { value: max, relation: "gte", native: true }
       : { value: n, relation: "eq", native: true };
@@ -746,21 +806,30 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     const parsed: any = typeof query === "string" ? WebdaQL.parse(query) : WebdaQL.normalizeQuery(query);
     // DELETE / UPDATE go to deleteMany / updateMany; a field list is not a projection here
     WebdaQL.assertFilterQuery(parsed);
-    let offset = parseInt(parsed.continuationToken);
-    if (isNaN(offset)) {
-      offset = 0;
-    }
+    const { offset, after } = readPageToken(parsed.continuationToken, parsed.orderBy?.length ? 0 : 2);
     const sort: Record<string, 1 | -1> = {};
     for (const order of parsed.orderBy ?? []) {
       sort[order.field] = order.direction === "ASC" ? 1 : -1;
     }
+    // The key last: a page counts the documents before it, their order must be the same each time
+    sort._id ??= 1;
     const limit = parsed.limit || 1000;
-    const filter = this.buildFilter(parsed.filter);
-    const docs = await (await this.getCollection()).find(filter).sort(sort).skip(offset).limit(limit).toArray();
+    const matching = this.buildFilter(parsed.filter);
+    // A seek in the index of the keys, where MongoDB would read every document before a `skip`
+    const filter = after ? { $and: [matching, afterId(after)] } : matching;
+    const collection = await this.getCollection();
+    const docs = await withinScanTime(timeout =>
+      collection.find(filter, timeout).sort(sort).skip(offset).limit(limit).toArray()
+    );
     const results = docs.map(doc => this.fromDocument(doc));
     return {
       results,
-      continuationToken: results.length >= limit ? (offset + limit).toString() : undefined
+      continuationToken:
+        results.length < limit
+          ? undefined
+          : parsed.orderBy?.length
+            ? (offset + limit).toString()
+            : idToken(docs[docs.length - 1]._id)
     };
   }
 

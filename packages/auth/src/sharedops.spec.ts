@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { Ident, runAsSystem, Session, useService } from "@webda/core";
+import { Ident, runAsSystem, Session, useRepository, useService } from "@webda/core";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import { AuthTest } from "./test/authtest.js";
 import { addStubProviders, stubProvidersConfig } from "./test/stubprovider.js";
@@ -111,6 +111,13 @@ class SharedOpsTest extends AuthTest {
     const other = await this.login("i2");
     const list2 = await this.op("Auth.Idents", {}, other.ctx);
     assert.strictEqual(list2.length, 2);
+    // more than a page of them
+    const repository: any = useRepository(Ident);
+    const user = (await Ident.ref(Ident.key("i2", "google")).get()) as any;
+    for (let i = 0; i < 1000; i++) {
+      await repository.create({ ...user.toJSON(), uuid: `many${i}_test`, providerUid: `many${i}`, _type: "test" });
+    }
+    assert.strictEqual((await this.op("Auth.Idents", {}, other.ctx)).length, 1002);
   }
 
   @test

@@ -1,8 +1,9 @@
 import { ComparisonExpression, LogicalExpression, projectFields, QueryValidator, type Expression } from "@webda/ql";
-import { isComparablePath, isOutputPath, isServerOnlyPath, Model, serverOnlySchemas } from "@webda/models";
+import { isComparablePath, isOutputPath, isServerOnlyPath, Model, ScanBudget, serverOnlySchemas } from "@webda/models";
 import { useLog } from "@webda/workout";
 import { createHash } from "node:crypto";
 import { runWithContext } from "../contexts/execution.js";
+import { runWithScanBudget } from "../contexts/scanbudget.js";
 import { runWithQueryBudget } from "../contexts/querybudget.js";
 import type { IOperationContext } from "../contexts/icontext.js";
 import { toOperationOutput } from "../contexts/output.js";
@@ -994,8 +995,10 @@ async function countClientQuery(
   }
   try {
     // The filter only: ORDER BY, LIMIT and OFFSET do not change a count
-    const { value, relation } = await runWithQueryBudget(context, () =>
-      model.count(prepared.merged.getExpression().toString(), undefined, { max: MAX_QUERY_COUNT })
+    const { value, relation } = await runWithScanBudget(new ScanBudget(), () =>
+      runWithQueryBudget(context, () =>
+        model.count(prepared.merged.getExpression().toString(), undefined, { max: MAX_QUERY_COUNT })
+      )
     );
     return { value, relation };
   } catch (err) {
@@ -1052,7 +1055,11 @@ export async function countModelWithPermissions(
  *   of a subclass that restricts `query` with `@Restrict`. Refused rows
  *   are replaced by continuing the scan (next store pages, asking only for the missing rows), within a budget of
  *   `SCAN_FACTOR` x LIMIT rows (between `MIN_SCANNED_ROWS` and `MAX_SCANNED_ROWS`) and {@link MAX_REFILL_PAGES}
- *   store pages. When the budget is spent, an empty page carries no token;
+ *   store pages;
+ * - the items the store reads for these pages, matching or not, and the time it takes are bounded
+ *   ({@link runWithScanBudget}): past it the page is returned as it is, even empty, with a token to continue;
+ * - while every row is refused it reads on, within the same limits, to where the same query matching nothing ends: both
+ *   answer the same. Past the limits the token is given: only a precise `getPermissionQuery` hides that rows match;
  * - what the process evaluates of the query is bounded for the whole request ({@link runWithQueryBudget}): past it the
  *   query is refused with a 400;
  * - the continuation token is sealed ({@link sealContinuationToken}): a store token counting or naming rows
@@ -1117,28 +1124,52 @@ export async function queryModelWithPermissions<T = any>(
   const results: T[] = [];
   let scanned = 0;
   let pages = 1;
-  const runPage = (count: number, token?: string) => runWithQueryBudget(context, () => model.query(page(count, token)));
-  let res = await runPage(limit, offset);
+  // Shared by the pages: a store reading many items for a few rows does not start again with each refill
+  const scan = new ScanBudget();
+  const runPage = (count: number, from?: string, within: ScanBudget = scan) =>
+    runWithScanBudget(within, () => runWithQueryBudget(context, () => model.query(page(count, from)) as Promise<any>));
+  // Each row is checked with the queried class and, for a subclass row, its own class too
+  const check = (rows: any[]) =>
+    Promise.all(rows.map(row => isModelActionAllowed(row, context, "get", model, "query")));
+  let from = offset;
+  let res = await runPage(limit, from);
+  let read = 0;
   let token: string | undefined;
   while (true) {
-    const rows = res.results ?? [];
+    let rows = res.results ?? [];
+    let readable = await check(rows);
+    const missing = limit - results.length;
+    if (readable.filter(Boolean).length > missing) {
+      // Asked for more than the rows missing: again, up to the one filling the page, where its token starts
+      let found = 0;
+      const last = readable.findIndex(allowed => allowed && ++found === missing);
+      res = await runPage(last + 1, from, new ScanBudget());
+      rows = res.results;
+      readable = await check(rows);
+    }
     scanned += rows.length;
-    // Each row is checked with the queried class and, for a subclass row, its own class too
-    const readable = await Promise.all(rows.map(r => isModelActionAllowed(r, context, "get", model, "query")));
-    results.push(...rows.filter((_r, i) => readable[i]));
+    results.push(...rows.filter((_r: any, i: number) => readable[i]));
     token = res.continuationToken;
     if (!token || results.length >= limit) {
       // Store exhausted, or page full
       break;
     }
-    if (scanned >= budget || pages >= MAX_REFILL_PAGES || rows.length === 0) {
-      // Budget spent, or a store that does not progress: a token on an empty page would only reveal hidden matches
-      token = results.length ? token : undefined;
+    // A page can be empty because the store dropped everything it read
+    const progressed = rows.length > 0 || scan.used > read;
+    read = scan.used;
+    // Without results it reads on to where the same query matching nothing ends, within the same budget: a token given
+    // before would tell that rows were refused
+    const most = results.length ? budget : scan.limits.maxItems;
+    if (scan.exhausted || !progressed || (scanned > 0 && (scanned >= most || pages >= MAX_REFILL_PAGES))) {
+      token = results.length || progressed ? token : undefined;
       break;
     }
-    // Refill: continue after the last scanned row, asking only for the rows still missing
+    // Refill: continue after the last scanned row, with only the rows still missing, or larger and larger pages while
+    // every row is refused
     pages++;
-    res = await runPage(Math.min(limit - results.length, budget - scanned), token);
+    from = token;
+    const count = results.length ? limit - results.length : Math.min(Math.max(limit, scanned), MAX_QUERY_LIMIT);
+    res = await runPage(Math.min(count, most - scanned), from);
   }
   const total = await counting;
   const fields = client.getQuery().fields;

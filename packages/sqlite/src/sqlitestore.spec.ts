@@ -97,6 +97,32 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
   }
 
   @test
+  async pagesFollowTheKeys() {
+    const repo: any = this.store.getRepository(useModel("Webda/OwnerModel") as any);
+    for (let i = 0; i < 1200; i++) await repo.create({ uuid: `p${(i * 7919) % 1200}`, k: i % 3 } as any);
+    // Records added and removed meanwhile: none is met twice, none of the others is missed
+    const seen: string[] = [];
+    for await (const row of repo.iterate("LIMIT 500")) {
+      seen.push(row.uuid);
+      if (seen.length % 500 !== 1) continue;
+      await repo.create({ uuid: `0-${seen.length}`, k: 0 });
+      await repo.delete(row.uuid);
+    }
+    assert.strictEqual(new Set(seen).size, seen.length);
+    assert.strictEqual(seen.filter(uuid => uuid.startsWith("p")).length, 1200);
+    // A page by key is a seek, whatever comes before; a token of the former version still works
+    const token = (await repo.query("LIMIT 10")).continuationToken;
+    const next = (await repo.query(`uuid != 'x' OR uuid = 'y' LIMIT 5 OFFSET '${token}'`)).results.map(
+      (r: any) => r.uuid
+    );
+    const former = (await repo.query("LIMIT 5 OFFSET '10'")).results.map((r: any) => r.uuid);
+    assert.deepStrictEqual(next, former);
+    for (const query of ["OFFSET 'abc'", `ORDER BY uuid ASC OFFSET '${token}'`]) {
+      await assert.rejects(() => repo.query(query), /Invalid continuation token/);
+    }
+  }
+
+  @test
   async createTableOnInit() {
     const res = await this.client().query(
       `SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'smoke_idents'`
@@ -439,11 +465,15 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
     const repo: any = this.repo(class {}, "t");
     assert.throws(
       () =>
-        repo.buildAggregationSQL({
-          filter: new AndExpression([]),
-          groupBy: [],
-          metrics: { 'n" FROM t; DROP TABLE t; --': { fn: "COUNT" } }
-        }),
+        repo.buildAggregationSQL(
+          {
+            filter: new AndExpression([]),
+            groupBy: [],
+            metrics: { 'n" FROM t; DROP TABLE t; --': { fn: "COUNT" } }
+          },
+          undefined,
+          []
+        ),
       WebdaQLError
     );
   }

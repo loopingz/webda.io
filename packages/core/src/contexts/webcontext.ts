@@ -27,6 +27,63 @@ class Cookie {
 }
 
 /**
+ * Headers of a response, unless the application sets its own
+ *
+ * - `Cache-Control: private` keeps a shared cache from storing the answer made for one user
+ * - `X-Content-Type-Options: nosniff` keeps a browser from running a response as another type than its `Content-Type`
+ * - `X-Frame-Options: SAMEORIGIN` keeps another site from displaying the application in a frame
+ * - `Referrer-Policy` keeps the path and the query of a page from the sites it links to
+ */
+export const DEFAULT_RESPONSE_HEADERS: Readonly<{ [key: string]: string }> = Object.freeze({
+  "Cache-Control": "private",
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "SAMEORIGIN",
+  "Referrer-Policy": "strict-origin-when-cross-origin"
+});
+
+/**
+ * `Strict-Transport-Security` of a response served over HTTPS
+ *
+ * Without `includeSubDomains`: the other hosts of the domain are not known to serve HTTPS
+ */
+export const DEFAULT_HSTS = "max-age=15552000";
+
+/**
+ * Default headers of the response to a request
+ *
+ * A configured header replaces the default with the same name, whatever its case, and an empty value removes it.
+ * `Strict-Transport-Security` is only sent over HTTPS, and not to `localhost`: a browser would then refuse plain HTTP
+ * on every port of the machine.
+ * @param httpContext - the request
+ * @param configured - headers to add to the defaults, or to replace them
+ * @returns the headers
+ */
+export function getDefaultResponseHeaders(
+  httpContext?: HttpContext,
+  configured: { [key: string]: string } = {}
+): http.OutgoingHttpHeaders {
+  const headers: { [key: string]: string } = { ...DEFAULT_RESPONSE_HEADERS, "Strict-Transport-Security": DEFAULT_HSTS };
+  for (const [name, value] of Object.entries(configured)) {
+    const known = Object.keys(headers).find(key => key.toLowerCase() === name.toLowerCase());
+    if (known) {
+      delete headers[known];
+    }
+    if (value) {
+      headers[name] = value;
+    }
+  }
+  const hsts = Object.keys(headers).find(key => key.toLowerCase() === "strict-transport-security");
+  const hostname = httpContext?.getHostName() ?? "";
+  if (
+    hsts &&
+    (httpContext?.getProtocol() !== "https:" || hostname === "localhost" || hostname.endsWith(".localhost"))
+  ) {
+    delete headers[hsts];
+  }
+  return headers;
+}
+
+/**
  * This represent in fact a WebContext
  * In 3.0 an abstract version of Context will replace this (closer to OperationContext)
  * @category CoreFeatures
@@ -432,7 +489,13 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
    * @returns the merged response headers
    */
   override getResponseHeaders(): http.OutgoingHttpHeaders {
-    return { ...this._outputHeaders, ...super.getResponseHeaders() };
+    const headers = super.getResponseHeaders();
+    const names = new Set(Object.keys(headers).map(name => name.toLowerCase()));
+    // A header of the response replaces the default with the same name, whatever its case
+    const defaults = Object.fromEntries(
+      Object.entries(this._outputHeaders).filter(([name]) => !names.has(name.toLowerCase()))
+    );
+    return { ...defaults, ...headers };
   }
 
   /**
@@ -471,11 +534,9 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
   ) {
     super(stream);
     this.setHttpContext(httpContext);
-    this._outputHeaders = defaultHeaders || {
-      // Gotta Cache ‘em all: bending the rules of web cache exploitation
-      // https://defcon.org/html/defcon-32/dc-32-speakers.html
-      "Cache-Control": "private"
-    };
+    // Cache-Control: "Gotta Cache 'em all: bending the rules of web cache exploitation"
+    // https://defcon.org/html/defcon-32/dc-32-speakers.html
+    this._outputHeaders = defaultHeaders || getDefaultResponseHeaders(httpContext);
     this.headersFlushed = false;
     this.statusCode = 204;
     this.headers = new Map();

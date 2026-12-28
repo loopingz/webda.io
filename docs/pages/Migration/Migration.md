@@ -512,6 +512,24 @@ The `x-forwarded-*` metadata of a call is refused (`PERMISSION_DENIED`) unless t
 of the `HttpServer`, as over HTTP: list the proxy that sits in front of a gRPC port. `getClientIp()` now returns the
 client address of a call, and the port of its context is the one the server listens on, not the one of `:authority`.
 
+## HTTP server defaults
+
+The `HttpServer` now sends `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`,
+`Referrer-Policy: strict-origin-when-cross-origin` and, over HTTPS, `Strict-Transport-Security` with every response.
+An application displayed in a frame by another site must change `X-Frame-Options` in `defaultHeaders`, which is now
+applied and merged with these defaults: an empty value removes a header.
+
+A connection without a byte received or sent for 5 minutes is closed (`connectionTimeout`): send a heartbeat on the
+streams that stay silent longer, or raise the value. An HTTP/2 client can keep 250 requests open on one connection
+(`maxConcurrentStreams`), and an HTTP/1 connection is closed after 10000 requests (`maxRequestsPerSocket`). The body of
+a request that is already answered can go on for 10 seconds, or as long as the application reads it and the client sends
+at least 64 KiB every 10 seconds.
+
+A path parameter with a malformed percent-encoding and a malformed `Host` header answer 400. A promise rejected
+without a handler is logged and no longer stops the server; an exception that nothing caught still does, unless it is
+a connection error. A response that fails once its headers are sent is cut, it used to end as a complete one. See
+[HTTP server](../Security/HttpServer.md).
+
 ## Input declared in the URL
 
 A `POST`, `PUT` or `PATCH` operation whose whole input is declared in its URL (path and query) does not read values from

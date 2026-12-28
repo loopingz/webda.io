@@ -3,7 +3,7 @@ import * as assert from "assert";
 import { Readable } from "stream";
 import * as WebdaQL from "@webda/ql";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
-import { WebContext } from "./webcontext";
+import { getDefaultResponseHeaders, WebContext } from "./webcontext";
 import { OperationContext } from "./operationcontext";
 import { HttpContext } from "./httpcontext";
 import { Session } from "../session/session";
@@ -1012,6 +1012,184 @@ class OperationContextStreamsTest {
     ctx.resetResponse();
     assert.strictEqual(ctx._stream, stream);
     assert.strictEqual(ctx.getOutput(), undefined);
+  }
+
+  @test
+  async pipelineSettlesWhenTheClientGoesAway() {
+    const { PassThrough } = await import("node:stream");
+    const ctx = new OperationContextMock();
+    const output = new PassThrough();
+    ctx.getOutputStream = async () => output as any;
+    const source = new PassThrough();
+    const sent = ctx.pipeline(source);
+    source.write("partial");
+    // Closed without having finished: the response is not sent to its end
+    setImmediate(() => output.destroy());
+    await sent;
+    assert.ok(source.destroyed, "the source is released");
+  }
+
+  @test
+  async pipelineRejectsWhenATransformFails() {
+    const { PassThrough, Transform } = await import("node:stream");
+    const ctx = new OperationContextMock();
+    const output = new PassThrough();
+    ctx.getOutputStream = async () => output as any;
+    const source = new PassThrough();
+    const failing = new Transform({
+      transform(_chunk, _enc, cb) {
+        cb(new Error("transform failed"));
+      }
+    });
+    const sent = ctx.pipeline(source, failing);
+    source.write("data");
+    await assert.rejects(sent, /transform failed/);
+    assert.ok(source.destroyed, "the source is released");
+    // What happens to the output afterwards changes nothing
+    output.destroy();
+  }
+
+  @test
+  async pipelineReleasesItsSourcesWhenTheOutputIsAlreadyClosed() {
+    const { PassThrough } = await import("node:stream");
+    const closed = new PassThrough();
+    closed.destroy();
+    await new Promise(resolve => closed.once("close", resolve));
+    // An HTTP/2 response only tells it through its stream
+    const http2Response = Object.assign(new PassThrough(), { stream: closed });
+    for (const output of [closed, http2Response]) {
+      const ctx = new OperationContextMock();
+      ctx.getOutputStream = async () => output as any;
+      const source = new PassThrough();
+      const transform = new PassThrough();
+      await ctx.pipeline(source, transform);
+      assert.ok(source.destroyed && transform.destroyed, "the sources are released");
+    }
+  }
+
+  @test
+  async pipelineReleasesASourceThatATransformDoesNotReadToItsEnd() {
+    const { PassThrough, Transform } = await import("node:stream");
+    const ctx = new OperationContextMock();
+    const output = new PassThrough();
+    output.resume();
+    ctx.getOutputStream = async () => output as any;
+    const source = new PassThrough();
+    const head = new Transform({
+      transform(chunk, _enc, cb) {
+        this.push(chunk);
+        this.push(null);
+        cb();
+      }
+    });
+    source.write("first");
+    await ctx.pipeline(source, head);
+    assert.ok(output.writableFinished, "the response is complete");
+    assert.ok(source.destroyed, "the source is released");
+  }
+
+  @test
+  async pipelineReleasesItsSourcesWhenTheHeadersFail() {
+    const { PassThrough } = await import("node:stream");
+    const ctx = new OperationContextMock();
+    ctx.getOutputStream = async () => {
+      throw new Error("headers failed");
+    };
+    const source = new PassThrough();
+    await assert.rejects(ctx.pipeline(source), /headers failed/);
+    assert.ok(source.destroyed, "the source is released");
+  }
+
+  @test
+  async pipelineRejectsWhenASourceFailsBeforeTheOutputIsReady() {
+    const { PassThrough } = await import("node:stream");
+    const ctx = new OperationContextMock();
+    const source = new PassThrough();
+    ctx.getOutputStream = async () => {
+      source.destroy(new Error("source failed"));
+      await new Promise(resolve => source.once("close", resolve));
+      return new PassThrough() as any;
+    };
+    await assert.rejects(ctx.pipeline(source), /source failed/);
+  }
+
+  @test
+  async pipelineRejectsWhenASourceClosesBeforeItsEnd() {
+    const { PassThrough } = await import("node:stream");
+    const premature = Object.assign(new Error("Premature close"), { code: "ERR_STREAM_PREMATURE_CLOSE" });
+    // With the error of a truncated source too: only the one of the output means that the client left
+    for (const [err, expected] of [
+      [undefined, /closed before its end/],
+      [premature, /Premature close/]
+    ] as [Error | undefined, RegExp][]) {
+      const ctx = new OperationContextMock();
+      ctx.getOutputStream = async () => new PassThrough() as any;
+      const source = new PassThrough();
+      const sent = ctx.pipeline(source);
+      source.write("partial");
+      setImmediate(() => source.destroy(err));
+      await assert.rejects(sent, expected);
+    }
+    // Closed before the pipeline starts
+    const ctx = new OperationContextMock();
+    ctx.getOutputStream = async () => new PassThrough() as any;
+    const source = new PassThrough();
+    source.destroy();
+    await new Promise(resolve => source.once("close", resolve));
+    await assert.rejects(ctx.pipeline(source), /closed before its end/);
+  }
+
+  @test
+  defaultResponseHeaders() {
+    const http = new HttpContext("test.webda.io", "GET", "/");
+    const https = new HttpContext("test.webda.io", "GET", "/", "https", 443);
+    const base = {
+      "Cache-Control": "private",
+      "X-Content-Type-Options": "nosniff",
+      "X-Frame-Options": "SAMEORIGIN",
+      "Referrer-Policy": "strict-origin-when-cross-origin"
+    };
+    assert.deepStrictEqual(getDefaultResponseHeaders(http), base);
+    assert.deepStrictEqual(getDefaultResponseHeaders(), base);
+    assert.deepStrictEqual(getDefaultResponseHeaders(https), {
+      ...base,
+      "Strict-Transport-Security": "max-age=15552000"
+    });
+    // A browser would refuse plain HTTP on every port of the machine
+    for (const host of ["localhost", "app.localhost"]) {
+      assert.deepStrictEqual(getDefaultResponseHeaders(new HttpContext(host, "GET", "/", "https", 443)), base);
+    }
+    // A configured header replaces the default whatever its case, an empty one removes it
+    const configured = {
+      "x-frame-options": "DENY",
+      "Referrer-Policy": "",
+      "strict-transport-security": "max-age=60; includeSubDomains",
+      "X-Custom": "1"
+    };
+    assert.deepStrictEqual(getDefaultResponseHeaders(https, configured), {
+      "Cache-Control": "private",
+      "X-Content-Type-Options": "nosniff",
+      "x-frame-options": "DENY",
+      "strict-transport-security": "max-age=60; includeSubDomains",
+      "X-Custom": "1"
+    });
+    assert.strictEqual(getDefaultResponseHeaders(http, configured)["strict-transport-security"], undefined);
+    assert.strictEqual(
+      getDefaultResponseHeaders(https, { "Strict-Transport-Security": "" })["Strict-Transport-Security"],
+      undefined
+    );
+
+    // The context of any transport has them, and a header of the response replaces the default with its name
+    const ctx = new WebContext(https);
+    ctx.setHeader("cache-control", "no-store");
+    ctx.setHeader("X-FRAME-OPTIONS", "DENY");
+    assert.deepStrictEqual(ctx.getResponseHeaders(), {
+      "X-Content-Type-Options": "nosniff",
+      "Referrer-Policy": "strict-origin-when-cross-origin",
+      "Strict-Transport-Security": "max-age=15552000",
+      "cache-control": "no-store",
+      "X-FRAME-OPTIONS": "DENY"
+    });
   }
 
   @test

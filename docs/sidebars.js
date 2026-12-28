@@ -126,6 +126,7 @@ const sidebars = {
             "Security/Authentication",
             "Security/CORS",
             "Security/ClientCertificate",
+            "Security/HttpServer",
             "Security/ConfigurationSecrets",
             "Security/CookieConfiguration",
             "Security/Hawk",

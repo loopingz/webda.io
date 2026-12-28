@@ -79,7 +79,8 @@ pnpm add @webda/auth @webda/google-auth
 - Other clients: `POST /auth/google/token` (`Auth.Google.Token`) with a JSON body `{ "token": "<Google ID token>" }`
   or the v3 body `{ "tokens": { "id_token": "...", "access_token": "...", ... } }` returns the `@webda/auth` result
   (`{ status: "ok", accessToken, refreshToken, ... }`). Only ID tokens are verified; access tokens alone are refused.
-  This operation never links the identity to an already logged-in user.
+- To add the Google identity to the logged user: `GET /auth/google?link=1`, or `"link": true` in the body of
+  `Auth.Google.Token`. Without it, a login replaces the session.
 
 The Google identity is the ID token `sub`; the email is only treated as verified when `email_verified` is `true`.
 Google credentials are stored encrypted on the ident (`await ident.tokens.get()`) and published after each login:

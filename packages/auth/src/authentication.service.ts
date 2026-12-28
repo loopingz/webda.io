@@ -462,25 +462,31 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
   }
 
   /**
-   * Complete a login for an identity proven by a provider
+   * Complete a login for an identity proven by a provider: a session of another user is replaced
+   *
+   * An identity added to an account that has a second factor is only linked once that factor is verified
    * @param identity - resolved identity
    * @param options - complete options
    * @param options.newUser - identity.user was just created by the provider: its first ident is not a "link"
    * @param options.startedAt - when the request to log in or link was made (ms), if earlier
+   * @param options.link - add the identity to the logged user instead of logging its own user in: only when the client
+   * asked for it
    * @returns the result
    * @throws ReauthenticationRequired when it links an identity to a session whose login is too old
-   * @throws IdentLinkedElsewhere when the ident belongs to another user than the logged one
+   * @throws WebdaError.Unauthorized when nobody is logged to link the identity to
+   * @throws IdentLinkedElsewhere when the ident to link belongs to another user than the logged one
    * @throws AccountExists when the email matches an account the linking policy does not allow
    * @throws RegistrationDisabled when a new user is needed but registration is off
    * @throws WebdaError.BadRequest when `identity.provider` is not a registered AuthProvider
    */
   async complete(
     identity: ResolvedIdentity,
-    options: { newUser?: boolean; startedAt?: number } = {}
+    options: { newUser?: boolean; startedAt?: number; link?: boolean } = {}
   ): Promise<AuthResult> {
     identity = this.applyPolicy(identity);
     const ctx = useContext<any>();
-    return runAsSystem(() => this.completeAs(identity, ctx, false, !!options.newUser, options.startedAt));
+    const linkTo = options.link ? this.requireUser() : undefined;
+    return runAsSystem(() => this.completeAs(identity, ctx, false, !!options.newUser, options.startedAt, linkTo));
   }
 
   /**
@@ -499,7 +505,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
    * Link an identity to the logged user without replacing their session or issuing credentials.
    * @param identity - identity proved by a provider
    * @returns a link acknowledgement
-   * @throws ReauthenticationRequired when the login of the session is too old
+   * @throws ReauthenticationRequired when the login of the session is too old, or without the second factor of the user
    */
   async linkIdentity(identity: ResolvedIdentity): Promise<{ status: "linked" }> {
     identity = this.applyPolicy(identity);
@@ -513,6 +519,9 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
         return { status: "linked" };
       }
       this.requireRecentLogin(ctx);
+      const user = await this.loadUser(userId);
+      if (this.mfaMethods(user).length && ctx.getSession().mfa !== "verified") throw new ReauthenticationRequired();
+      const to = await this.ownerAddress(user);
       const vouched = identity.email && identity.emailVerified ? Ident.normalizeEmail(identity.email) : undefined;
       const emailIdent = vouched ? await this.findIdent("email", vouched) : undefined;
       if (ident) {
@@ -538,11 +547,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       if (vouched && emailIdent?.getUser()?.toString() === userId) {
         await this.claimEmail(vouched, userId, emailIdent);
       }
-      await this.emit("Authentication.Linked", {
-        context: ctx,
-        user: await this.loadUser(userId),
-        ident
-      } as any);
+      await this.emitLinked(user, ident, ctx, to);
       return { status: "linked" };
     });
   }
@@ -570,6 +575,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
    * @param retried - already retried after a concurrent creation
    * @param newUser - identity.user was just created by the provider: its first ident is not a "link"
    * @param startedAt - when the login or link was asked (ms)
+   * @param currentUserId - logged user the identity is linked to, none for a login
    * @returns the result
    */
   protected async completeAs(
@@ -577,9 +583,9 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     ctx: any,
     retried: boolean,
     newUser: boolean = false,
-    startedAt?: number
+    startedAt?: number,
+    currentUserId?: string
   ): Promise<AuthResult> {
-    const currentUserId: string | undefined = ctx.getSession()?.isLogged() ? ctx.getCurrentUserId() : undefined;
     let ident = await this.findIdent(identity.provider, identity.providerUid);
     // Address the provider vouches for: the email provider proves its own address itself
     const vouched =
@@ -628,13 +634,19 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       }
       // Narrow the window of a phantom Register event when a concurrent login just created the ident
       if (!adopting && (await this.findIdent(identity.provider, identity.providerUid))) {
-        return this.completeAs(identity, ctx, retried, newUser, startedAt);
+        return this.completeAs(identity, ctx, retried, newUser, startedAt, currentUserId);
       }
       user = registered = await this.registerUser(identity, {}, ctx, !!(await this.holderOf(emailIdent)));
       userId = user.getUUID();
     }
+    user ??= await this.loadUser(userId);
+    const to = linked ? await this.ownerAddress(user) : undefined;
+    // Without the second factor, nothing proves that the owner of the account adds the identity: the ident waits for it
+    // without owner (see linkWaiting)
+    const passed = !!currentUserId && ctx.getSession().mfa === "verified";
+    const waiting = linked && !passed && this.mfaState(user, identity) === "pending";
     if (ident) {
-      ident.setUser(userId);
+      if (!waiting) ident.setUser(userId);
       // Verification is only kept when this identity proves it
       if (identity.emailVerified) {
         ident.verifiedAt ??= new Date();
@@ -650,7 +662,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
         __profile: identity.profile,
         verifiedAt: identity.emailVerified ? new Date() : undefined
       } as any);
-      ident.setUser(userId);
+      if (!waiting) ident.setUser(userId);
       // Provider tokens are only stored encrypted
       if (identity.tokens) {
         await ident.tokens.set(identity.tokens);
@@ -661,20 +673,70 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
         if (!retried && /Already exists/.test(`${err instanceof Error ? err.message : err}`)) {
           // Lost a concurrent first login: drop the user created for nothing, the retry finds the winner's ident
           await registered?.delete();
-          return this.completeAs(identity, ctx, true, newUser, startedAt);
+          return this.completeAs(identity, ctx, true, newUser, startedAt, currentUserId);
         }
         throw err;
       }
     }
+    if (waiting) {
+      return this.establish(user, ident, identity, ctx);
+    }
     const claim = vouched && (await this.claimEmail(vouched, userId, emailIdent));
     if (linked) {
-      await this.emit("Authentication.Linked", {
-        context: ctx,
-        user: user ?? (await this.loadUser(userId)),
-        ident
-      } as any);
+      await this.emitLinked(user, ident, ctx, to);
     }
-    return this.tell(await this.establish(user ?? userId, ident, identity, ctx), claim === "held");
+    return this.tell(await this.establish(user, ident, identity, ctx, passed), claim === "held");
+  }
+
+  /**
+   * Link the identity of a login that waited for the second factor
+   * @param user - user who verified it
+   * @param ident - ident of the login
+   * @param ctx - request context
+   * @returns whether another account holds, unproven, the address its provider vouches for
+   * @throws IdentLinkedElsewhere when another user got the identity meanwhile
+   */
+  protected async linkWaiting(user: User, ident: Ident, ctx: any): Promise<boolean> {
+    const userId = user.getUUID();
+    const owner = ident.getUser()?.toString();
+    if (owner) {
+      if (owner !== userId) throw new IdentLinkedElsewhere();
+      return false;
+    }
+    const to = await this.ownerAddress(user);
+    ident.setUser(userId);
+    await ident.save();
+    const vouched = ident.isVerified() ? ident.email : undefined;
+    const claim = vouched && (await this.claimEmail(vouched, userId, await this.findIdent("email", vouched)));
+    await this.emitLinked(user, ident, ctx, to);
+    return claim === "held";
+  }
+
+  /**
+   * Return where to tell the owner of an account what is added to it. To be read before the identity is linked: the
+   * address it brings may be the one of somebody else
+   * @param user - owner
+   * @returns the main address when it is proven, else another proven one, else the main one; undefined without any
+   */
+  protected async ownerAddress(user: User): Promise<string | undefined> {
+    const proven = (await this.listIdents(user.getUUID())).map(i => this.provenAddress(i)).filter(Boolean);
+    return user.email && proven.includes(user.email) ? user.email : (proven[0] ?? user.email);
+  }
+
+  /**
+   * Publish a new identity of an account, and tell its owner
+   * @param user - owner
+   * @param ident - linked ident
+   * @param ctx - request context
+   * @param to - address of the owner, see {@link ownerAddress}
+   */
+  protected async emitLinked(user: User, ident: Ident, ctx: any, to: string | undefined): Promise<void> {
+    await this.emit("Authentication.Linked", { context: ctx, user, ident } as any);
+    if (to) {
+      this.getProvider("email")?.identityLinked?.(ident, to);
+    } else {
+      this.log("INFO", `User ${user.getUUID()} has no address to be told of a linked identity at`);
+    }
   }
 
   /**
@@ -958,36 +1020,57 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
   }
 
   /**
+   * Return the state of the second factor of a login: satisfied by one of the user's enabled methods on top of a
+   * primary factor
+   * @param user - user who logs in
+   * @param identity - resolved identity
+   * @returns "none" for a user without second factor
+   */
+  protected mfaState(user: User, identity: ResolvedIdentity): "none" | "pending" | "verified" {
+    const methods = this.mfaMethods(user);
+    const amr = identity.amr ?? [];
+    if (!methods.length) return "none";
+    return amr.some(m => methods.includes(m)) && amr.some(m => PRIMARY_FACTORS.includes(m)) ? "verified" : "pending";
+  }
+
+  /**
    * Write the session, issue tokens, emit Login
    * @param user - user or uuid
    * @param ident - ident used
    * @param identity - resolved identity
    * @param ctx - request context (complete() runs as system, so it passes the real one)
+   * @param keepFactor - an identity is linked from a session whose second factor is verified: it stays, with its date
    * @returns the result
    */
   protected async establish(
     user: User | string,
     ident: Ident,
     identity: ResolvedIdentity,
-    ctx: any = useContext<any>()
+    ctx: any = useContext<any>(),
+    keepFactor: boolean = false
   ): Promise<AuthResult> {
     const userObj: User = typeof user === "string" ? await this.loadUser(user) : user;
     const userId = userObj.getUUID();
-    const session = ctx.getSession();
-    const methods = this.mfaMethods(userObj);
-    // MFA is satisfied by one of the user's enabled methods on top of a primary factor
-    const amr = identity.amr ?? [];
-    const secondFactor = amr.some(m => methods.includes(m)) && amr.some(m => PRIMARY_FACTORS.includes(m));
-    const mfa = methods.length ? (secondFactor ? "verified" : "pending") : "none";
+    let session = ctx.getSession();
+    if (session.userId !== undefined && session.userId !== userId) {
+      // Nothing of the session of somebody else goes on in this one
+      const { stateless } = session;
+      session = ctx.newSession();
+      if (stateless) session.stateless = true;
+    }
+    const { mfaAt, mfaVerifications } = session;
+    const mfa = keepFactor ? "verified" : this.mfaState(userObj, identity);
     session.login(userId, ident.getUUID(), {
       provider: identity.provider,
-      amr: identity.amr,
+      amr: keepFactor ? [...new Set([...session.getPersistentAmr(), ...(identity.amr ?? [])])] : identity.amr,
       mfa,
       // The provider verified the second factor with this login
-      ...(mfa === "verified" ? { mfaAt: Date.now() } : {})
+      ...(mfa === "verified" ? { mfaAt: Date.now() } : {}),
+      ...(keepFactor ? { mfaAt, mfaVerifications } : {})
     });
     // A later password change of the user ends this session (checked by the session manager on load)
     session.authAt = Date.now();
+    session.hadUser = true;
     // Provider profile and tokens are kept even when MFA is pending
     const update: any = {
       ...(identity.profile ? { __profile: identity.profile } : {}),
@@ -997,7 +1080,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       if (Object.keys(update).length) {
         await ident.ref().patch(update);
       }
-      return { status: "mfa_required", methods };
+      return { status: "mfa_required", methods: this.mfaMethods(userObj) };
     }
     return this.finish(userObj, ident, session, ctx, identity.provider, identity, update);
   }
@@ -1142,6 +1225,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     }
     const provider = session.provider;
     const ident = await runAsSystem(() => this.getIdentModel().ref(session.identUsed).get());
+    const held = await runAsSystem(() => this.linkWaiting(user, ident, ctx));
     const authAt = session.authAt;
     session.login(userId, session.identUsed, {
       provider,
@@ -1151,7 +1235,8 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       mfaVerifications: session.mfaVerifications
     });
     session.authAt = authAt;
-    return this.finish(user, ident, session, ctx, provider);
+    session.hadUser = true;
+    return this.tell(await this.finish(user, ident, session, ctx, provider), held);
   }
 
   /**

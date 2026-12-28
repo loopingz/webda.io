@@ -720,6 +720,11 @@
       },
       "description": "Input of the `Auth.<Provider>.Token` operations: `token`, or the provider credentials `tokens`",
       "properties": {
+        "link": {
+          "default": false,
+          "description": "Add the identity to the logged user, instead of logging its own user in",
+          "type": "boolean"
+        },
         "token": {
           "description": "Token issued by the provider to the client (an ID token for OpenID Connect providers)",
           "type": "string"

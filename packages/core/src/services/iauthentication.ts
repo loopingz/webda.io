@@ -115,8 +115,9 @@ export interface IAuthenticationService extends Service {
   /**
    * Complete the authentication of a resolved identity within the current context
    * @param identity resolved by a provider
+   * @param options `link` adds the identity to the logged user, instead of logging its own user in
    */
-  complete(identity: ResolvedIdentity): Promise<AuthResult>;
+  complete(identity: ResolvedIdentity, options?: { link?: boolean }): Promise<AuthResult>;
   /**
    * Record a verified second factor: completes the current pending session, or steps up a logged one
    * @param amr authentication methods used (e.g. ["totp"], ["recovery"])

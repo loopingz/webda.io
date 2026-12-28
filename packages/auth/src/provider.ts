@@ -1,4 +1,4 @@
-import { type ProviderInfo, type ResolvedIdentity, type Service, useDynamicService } from "@webda/core";
+import { type Ident, type ProviderInfo, type ResolvedIdentity, type Service, useDynamicService } from "@webda/core";
 import type { Authentication } from "./authentication.service.js";
 import { EmailDomainNotAllowed } from "./errors.js";
 
@@ -22,6 +22,12 @@ export interface AuthProvider extends Service {
    * @param to - proven address of the owner of the account
    */
   addressReleased?(email: string, to: string): void;
+  /**
+   * Called on the email provider when an identity is added to an account
+   * @param ident - linked ident
+   * @param to - address of the owner of the account
+   */
+  identityLinked?(ident: Ident, to: string): void;
 }
 
 /** Per-provider rules on asserted emails; read from the provider service parameters */

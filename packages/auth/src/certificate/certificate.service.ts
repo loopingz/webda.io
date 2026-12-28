@@ -368,7 +368,7 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
       this.cache.delete(identity.providerUid);
       return result;
     }
-    return useAuthentication().complete(identity);
+    return useAuthentication().complete(identity, { link: true });
   }
 }
 

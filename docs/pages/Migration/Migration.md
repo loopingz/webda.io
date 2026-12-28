@@ -466,6 +466,24 @@ instead of `Post.*`. More generally, a rule that names an operation that does no
 What was declared on `Posts.Query` for the other transports (`permission`, `maxMfaAge`, `featureFlag`) now applies to
 GraphQL too.
 
+## Linking an identity and Google addresses
+
+See [linking](../Security/Authentication.md#link-parameter). What changes for an application:
+
+- **A login with a provider while logged in no longer links the identity: it replaces the session.** The page that links
+  adds `link=1` to the login url (`GET /auth/google?link=1`) or `"link": true` to the body of `Auth.<Provider>.Token`,
+  which now links too. The page must be on the same site as the API. New reasons of the failure redirect:
+  `LOGIN_REQUIRED` and `LINK_NOT_ALLOWED`. Custom code passes `{ link: true }` to `Authentication.complete()`; without it,
+  the call logs in the user of the identity. `Auth.<Provider>.Token` no longer answers `IDENT_LINKED_ELSEWHERE` without `link`.
+- When the account has a second factor, an identity is linked after that factor is verified. `Authentication.Linked` is
+  emitted then. `linkIdentity()` answers `REAUTHENTICATION_REQUIRED` to a session that did not verify it.
+- The owner of an account receives a mail for each linked identity: add the template `EMAIL_IDENTITY_LINKED`
+  (`{ to, provider, email }`) to your mailer. Without it an error is logged, and nothing else changes.
+- The cookie of a pending login is named `__Secure-webda_oauth_<provider>` over https. A login started before the upgrade
+  and finished after it answers `STATE_MISMATCH` once.
+- A custom `OAuthProvider` with its own `token()` method: the operation now calls `tokenRequest(link, token, tokens)`, which
+  calls `token(token, tokens, link)`. `leaveForeignSession()` is gone.
+
 ## Deleted users
 
 Deleting a user now deletes its idents and refresh tokens and ends its sessions, and a session, a token or a client

@@ -210,6 +210,11 @@ class VersioningLimitsTest {
     const delta = lineDiff(a, a.replace("l100\n", "changed\n"));
     // Moved lines: found
     expect(lineApply("new\n" + a, delta)).toBe("new\n" + a.replace("l100\n", "changed\n"));
+    // The text lost its first lines: the hunk says a place after the end
+    const end = lineDiff(a, a.replace("l199\n", "changed\n"));
+    expect(lineApply(a.slice(a.indexOf("l150\n")), end)).toBe(
+      a.slice(a.indexOf("l150\n")).replace("l199\n", "changed\n")
+    );
     // A long hunk that fits nowhere in a long text is not searched
     const lines = [...Array(5000).fill(" a"), "-b", "+c"];
     const hunks: any = { hunks: [{ oldStart: 1, oldLines: 5001, newStart: 1, newLines: 5001, lines }] };
@@ -219,6 +224,10 @@ class VersioningLimitsTest {
     // A position far outside the text is a search too
     const far: any = { hunks: [{ oldStart: 4e12, oldLines: 1, newStart: 1, newLines: 1, lines: ["-b", "+c"] }] };
     expect(code(() => lineApply("a\n", far))).toBe("STRATEGY_MISMATCH");
+    far.hunks[0].oldStart = 100_000_000;
+    const refused = new VersioningBudget();
+    expect(code(() => lineApply("a\n", far, refused))).toBe("STRATEGY_MISMATCH");
+    expect(refused.used).toBe(0);
     // Applied where it says, whatever its size
     const large = text(50000, "l");
     const spent = new VersioningBudget();
@@ -299,6 +308,176 @@ class VersioningLimitsTest {
     expect(code(() => merge3(nest(0), nest(1), nest(2), { budget }))).toBe("LIMIT_EXCEEDED");
     expect(budget.used).toBeLessThanOrEqual(20000);
   }
+
+  @test
+  hunksOutsideTheTextAreRefused() {
+    const insertion = (oldStart: unknown, newStart: unknown = oldStart) => ({
+      oldStart,
+      oldLines: 0,
+      newStart,
+      newLines: 1,
+      lines: ["+x"]
+    });
+    const apply = (s: string, ...hunks: any[]) =>
+      patch({ s }, { __versioning: 1, stringHunks: { "/s": { hunks } } } as any).s;
+    // After the last line at most, whether or not the text ends with a line feed
+    expect(apply("a\nb\n", insertion(1))).toBe("x\na\nb\n");
+    expect(apply("a\nb\n", insertion(3))).toBe("a\nb\nx\n");
+    expect(apply("a\nb", insertion(3))).toBe("a\nb\nx");
+    expect(apply("", insertion(1))).toBe("x\n");
+    for (const [s, start] of [
+      ["", 2],
+      ["a\nb\n", 4],
+      ["a\nb", 4],
+      ["a\n", 5_000_000],
+      ["a\n", Number.MAX_SAFE_INTEGER]
+    ] as [string, number][]) {
+      expect(
+        code(() => apply(s, insertion(start))),
+        `${start}`
+      ).toBe("STRATEGY_MISMATCH");
+      // Undone, the position after the change is the one it applies to
+      const undo = reverse({ __versioning: 1, stringHunks: { "/s": { hunks: [insertion(1, start)] } } } as any);
+      expect(code(() => patch({ s }, undo))).toBe("STRATEGY_MISMATCH");
+    }
+    for (const start of [0, -1, 1.5, NaN, Infinity, 2 ** 53, "1", null, undefined]) {
+      expect(
+        code(() => apply("a\n", insertion(start, 1))),
+        `${start}`
+      ).toBe("BAD_FORMAT");
+      expect(
+        code(() => apply("a\n", insertion(1, start === undefined ? null : start))),
+        `${start}`
+      ).toBe("BAD_FORMAT");
+    }
+    // The place of a hunk that reads nothing is unknown once the text has changed
+    const moved = { oldStart: 1, oldLines: 1, newStart: 1, newLines: 1, lines: ["-b", "+c"] };
+    expect(apply("a\nb\n", moved)).toBe("a\nc\n");
+    expect(code(() => apply("a\nb\n", moved, insertion(3)))).toBe("STRATEGY_MISMATCH");
+  }
+
+  @test({ timeout: 60000 })
+  noNumberOfADeltaMakesTheResultLarger() {
+    const document = {
+      s: "a\nb\nc\nd\ne\nf\ng\nh\n",
+      unended: "a\nb",
+      empty: "",
+      list: [1, 2, { v: "x\ny\n" }, [3, 4, 5]],
+      sub: { list: [{ id: 1 }, { id: 2 }] }
+    };
+    const after = {
+      s: "a\nb\nC\nd\ne\nf\ng\nh\ni\n",
+      unended: "a\nb\nc\n",
+      empty: "x\ny\n",
+      list: [[3, 5, 6], 2, 7, { v: "x\nz\n" }],
+      sub: { list: [{ id: 2 }, { id: 3 }, { id: 1 }] }
+    };
+    const delta = JSON.stringify(diff(document, after));
+    const undo = JSON.stringify(reverse(JSON.parse(delta)));
+    const numbers = [-1, 0, 1, 3, 1.5, 100, 300_000, 2 ** 32, 2 ** 53, NaN, Infinity, "2", null];
+    /**
+     * List every number and every numeric key of a delta
+     * @param node - the delta
+     * @returns functions replacing one of them
+     */
+    const places = (node: any): ((value: any) => void)[] =>
+      Object.keys(node).flatMap(key => {
+        const change = (value: any) => (node[key] = value);
+        const digits = /^(_?)\d+$/.exec(key);
+        const rename = (value: any) => {
+          const child = node[key];
+          delete node[key];
+          node[`${digits![1]}${value}`] = child;
+        };
+        return [
+          ...(typeof node[key] === "number" ? [change] : []),
+          ...(digits && !Array.isArray(node) ? [rename] : []),
+          ...(node[key] && typeof node[key] === "object" ? places(node[key]) : [])
+        ];
+      });
+    let applied = 0;
+    for (const [target, source] of [
+      [document, delta],
+      [after, undo]
+    ] as [any, string][]) {
+      const bound = JSON.stringify(target).length + source.length + 100;
+      const count = places(JSON.parse(source)).length;
+      expect(count).toBeGreaterThan(30);
+      for (let i = 0; i < count; i++) {
+        for (const value of numbers) {
+          const changed = JSON.parse(source);
+          places(changed)[i](value);
+          for (const run of [() => patch(target, changed), () => patch(target, reverse(reverse(changed)))]) {
+            let result: unknown;
+            const outcome = code(() => (result = run()));
+            if (outcome !== "none") continue;
+            applied++;
+            expect(JSON.stringify(result).length, `${value} in ${JSON.stringify(changed)}`).toBeLessThan(bound);
+          }
+        }
+      }
+    }
+    expect(applied).toBeGreaterThan(0);
+  }
+
+  @test({ timeout: 60000 })
+  whateverDiffGivesIsAccepted() {
+    const check = (a: unknown, b: unknown) => {
+      const delta = diff(a, b);
+      expect(isEqual(patch(a, delta), b)).toBe(true);
+      expect(isEqual(patch(b, reverse(delta)), a)).toBe(true);
+      expect(isEqual(patch(a, reverse(reverse(delta))), b)).toBe(true);
+    };
+    const items = Array.from({ length: 60000 }, (_, i) => i);
+    check([], items);
+    check([-1, -2], [-1, ...items, -2]);
+    // Every item changed
+    const list = (n: number, v: number) => ({ list: Array.from({ length: n }, (_, id) => ({ id, v })) });
+    const delta = diff(list(20000, 1), list(20000, 2), { arrayId: { "/list": "id" } });
+    expect(Object.keys((delta.ops as any).list)).toHaveLength(20001);
+    expect(isEqual(patch(list(20000, 1), delta), list(20000, 2))).toBe(true);
+    expect(isEqual(patch(list(20000, 2), reverse(delta)), list(20000, 1))).toBe(true);
+    // The delta holds both documents: larger and deeper than each
+    const large = (letter: string) => ({ s: `${letter.repeat(6_000_000)}` });
+    check(large("a"), large("b"));
+    let [deep, other]: any[] = [[1], { x: 1 }];
+    for (let i = 0; i < 254; i++) [deep, other] = [{ n: deep }, { n: other }];
+    check(deep, other);
+    // A delta from a client has the limits it is given
+    const budget = () => new VersioningBudget({ maxSize: 1000 });
+    expect(code(() => patch({}, diff({}, { s: "x".repeat(2000) }), { budget: budget() }))).toBe("LIMIT_EXCEEDED");
+  }
+
+  @test
+  arrayChangesAreUndone() {
+    const next = random(11);
+    for (let round = 0; round < 1500; round++) {
+      const pool = Array.from({ length: 9 }, (_, id) => id);
+      const pick = () =>
+        [...pool]
+          .sort(() => next(3) - 1)
+          .slice(0, next(9))
+          .map(id => (id < 6 ? { id, v: next(3) } : id));
+      const [a, b] = [{ list: pick() }, { list: pick() }];
+      const delta = diff(a, b, { arrayId: { "/list": "id" } });
+      expect(patch(a, delta)).toEqual(b);
+      expect(patch(b, reverse(delta)), JSON.stringify([a, b])).toEqual(a);
+    }
+    // Two items cannot be moved to the same place
+    const twice = { _t: "a", _0: ["", 1, 3], _1: ["", 1, 3] };
+    expect(code(() => patch([1, 2, 3], { __versioning: 1, ops: twice } as any))).toBe("BAD_FORMAT");
+    expect(code(() => reverse({ __versioning: 1, ops: twice } as any))).toBe("BAD_FORMAT");
+  }
+}
+
+/**
+ * Compare two JSON documents without listing their differences
+ * @param a - a document
+ * @param b - the other one
+ * @returns true when they are the same
+ */
+function isEqual(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }
 
 /**

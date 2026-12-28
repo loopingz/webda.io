@@ -1,16 +1,6 @@
 import type { VersioningBudget } from "../limits.js";
 import type { Path } from "../types.js";
-import { VersioningError } from "../errors.js";
-
-/**
- * Key of an array delta: the index of an item, after `_` when it is an index of the original array
- */
-const ARRAY_KEY = /^(_?)(0|[1-9]\d{0,14})$/;
-
-/**
- * Items moved by a splice in the time of one step
- */
-const SPLICE = 1024;
+import { badFormat, mismatch, moveItems, readArrayDelta } from "./arrays.js";
 
 /**
  * Whether a value is an object with keys
@@ -22,22 +12,9 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Refuse a delta
- * @param path - where in the document
- * @param reason - what is wrong
+ * Changes of an array read in the time of one step
  */
-function badFormat(path: Path, reason: string): never {
-  throw new VersioningError("BAD_FORMAT", `delta: ${reason} at ${path || "the root"}`, path);
-}
-
-/**
- * Refuse a delta made for another document
- * @param path - where in the document
- * @param reason - what is wrong
- */
-function mismatch(path: Path, reason: string): never {
-  throw new VersioningError("STRATEGY_MISMATCH", `delta: ${reason} at ${path || "the root"}`, path);
-}
+const CHANGES = 8;
 
 /**
  * Check the structural part of a delta before jsondiffpatch applies or reverses it
@@ -88,57 +65,12 @@ function checkArrayOps(
 ): void {
   if (delta._t !== "a") badFormat(path, "unknown kind of change");
   if (target && !Array.isArray(target.value)) mismatch(path, "expected an array");
-  const items = target ? [...(target.value as unknown[])] : undefined;
-  const keys = Object.keys(delta).filter(key => key !== "_t");
-  // Each change moves the items after it; reversing one reads all the others
-  budget.spend((keys.length * (items ? items.length + keys.length : keys.length)) / (items ? SPLICE : 16), path);
-  const removed: [number, unknown[]][] = [];
-  const inserted: [number, unknown][] = [];
-  const nested: [number, unknown][] = [];
-  for (const key of keys) {
-    const [, original, digits] = ARRAY_KEY.exec(key) ?? badFormat(path, "invalid index");
-    const index = Number(digits);
-    const change = delta[key];
-    if (original) {
-      const moved = Array.isArray(change) && change.length === 3 && change[2] === 3;
-      if (moved ? !Number.isSafeInteger(change[1]) || change[1] < 0 : !isRemoval(change)) {
-        badFormat(`${path}/${index}`, "expected a removal or a move");
-      }
-      removed.push([index, change as unknown[]]);
-    } else if (Array.isArray(change) && change.length === 1) {
-      inserted.push([index, change[0]]);
-    } else if (isRemoval(change)) {
-      badFormat(`${path}/${index}`, "removal without its original index");
-    } else {
-      nested.push([index, change]);
-    }
+  budget.spend(Object.keys(delta).length / CHANGES, path);
+  const changes = readArrayDelta(delta, path);
+  const items = target && moveItems(target.value as unknown[], changes, path);
+  for (const { index, change } of changes.nested) {
+    checkOps(change, budget, items && { value: items[index] }, `${path}/${index}`);
   }
-  if (!items) {
-    for (const [index, change] of nested) checkOps(change, budget, undefined, `${path}/${index}`);
-    return;
-  }
-  for (const [index, change] of removed.sort((a, b) => b[0] - a[0])) {
-    if (index >= items.length) mismatch(`${path}/${index}`, "no such item");
-    const [item] = items.splice(index, 1);
-    if (change[2] === 3) inserted.push([change[1] as number, item]);
-  }
-  for (const [index, item] of inserted.sort((a, b) => a[0] - b[0])) {
-    if (index > items.length) mismatch(`${path}/${index}`, "index outside the array");
-    items.splice(index, 0, item);
-  }
-  for (const [index, change] of nested) {
-    if (index >= items.length) mismatch(`${path}/${index}`, "no such item");
-    checkOps(change, budget, { value: items[index] }, `${path}/${index}`);
-  }
-}
-
-/**
- * Whether a change removes a value
- * @param change - the change
- * @returns true for `[removed, 0, 0]`
- */
-function isRemoval(change: unknown): boolean {
-  return Array.isArray(change) && change.length === 3 && change[1] === 0 && change[2] === 0;
 }
 
 /**
@@ -180,7 +112,7 @@ function checkHunk(hunk: unknown, path: Path): void {
     else if (kind !== "\\") badFormat(path, "unknown line in a hunk");
   }
   for (const start of [hunk.oldStart, hunk.newStart]) {
-    if (!Number.isSafeInteger(start) || (start as number) < 0) badFormat(path, "invalid position of a hunk");
+    if (!Number.isSafeInteger(start) || (start as number) < 1) badFormat(path, "invalid position of a hunk");
   }
   if (hunk.oldLines !== before || hunk.newLines !== after) badFormat(path, "invalid length of a hunk");
 }

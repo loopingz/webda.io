@@ -1,9 +1,9 @@
-import { create as createJdp } from "jsondiffpatch";
-
-import { budgetOf, type VersioningConfig } from "../config.js";
+import { deltaBudgetOf, type VersioningConfig } from "../config.js";
+import { DELTA_LEVELS } from "../limits.js";
 import type { Delta, Path } from "../types.js";
 import { lineApply } from "../strings/line-diff.js";
 import { VersioningError } from "../errors.js";
+import { createPatcher } from "./arrays.js";
 import { checkHunkMap, checkOps } from "./check-delta.js";
 import { escapeReservedKeys, unescapeReservedKeys } from "./reserved-keys.js";
 
@@ -78,8 +78,9 @@ export function getAtPointer(root: unknown, path: Path): unknown {
 /**
  * Apply a `Delta` to a value, producing the patched result.
  *
- * The delta may come from a client: its shape, its ranges and its cost are checked against the value before it is
- * applied. The result is never larger than the value and the delta together.
+ * Its shape and its ranges are checked against the value before it is applied: the result is never larger than the value
+ * and the delta together. For a delta sent by a client, give `limits` or a `budget` to bound its size too: without them
+ * whatever `diff()` produced is accepted.
  * @param a - the base value to patch
  * @param delta - the delta produced by `diff(a, b)`
  * @param cfg - optional versioning config, for its limits
@@ -91,15 +92,15 @@ export function patch<T>(a: T, delta: Delta, cfg: VersioningConfig = {}): T {
   if (delta?.__versioning !== 1) {
     throw new VersioningError("BAD_FORMAT", `unsupported delta format version`);
   }
-  const budget = budgetOf(cfg);
+  const budget = deltaBudgetOf(cfg);
   budget.measure(a);
-  budget.measure(delta);
+  budget.measure(delta, DELTA_LEVELS);
   let result: unknown = a;
   if (delta.ops !== undefined) {
     // escapeReservedKeys returns a copy, so `a` is not mutated
     const target = escapeReservedKeys(a);
     checkOps(delta.ops, budget, { value: target });
-    result = unescapeReservedKeys(createJdp({}).patch(target, delta.ops));
+    result = unescapeReservedKeys(createPatcher().patch(target, delta.ops));
   }
   if (delta.stringHunks !== undefined) {
     checkHunkMap(delta.stringHunks);

@@ -23,7 +23,7 @@ import {
   unsealContinuationToken,
   validateModelSchema
 } from "@webda/core";
-import { patch as applyDelta, VersioningBudget } from "@webda/versioning";
+import { patch as applyDelta, VersioningBudget, VersioningError } from "@webda/versioning";
 import { escape, QueryValidator } from "@webda/ql";
 import { EventEmitter } from "node:events";
 import { randomUUID } from "node:crypto";
@@ -850,11 +850,15 @@ export class SyncService extends Service<SyncServiceParameters> {
           return { mutationId, status: "ok", rev: 0 };
         }
         const before = this.toSynced(modelId, current).object;
-        const after = await this.sanitizeChanges(
-          model,
-          before,
-          applyDelta(before, m.patch, { budget: this.deltaBudget.getStore() })
-        );
+        let patched: typeof before;
+        try {
+          patched = applyDelta(before, m.patch, { budget: this.deltaBudget.getStore() });
+        } catch (err) {
+          if (!(err instanceof VersioningError)) throw err;
+          this.log("DEBUG", "Sync.Push delta refused", err.message);
+          return this.rejected(mutationId, "INVALID", err.message);
+        }
+        const after = await this.sanitizeChanges(model, before, patched);
         // Server-managed attributes keep their stored value; client-writable ones come from `after`
         const writable = sanitizeModelInput(model, after, context);
         const writableBefore = sanitizeModelInput(model, before, context);

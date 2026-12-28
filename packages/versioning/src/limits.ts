@@ -5,7 +5,10 @@ import type { Path } from "./types.js";
  * Limits of the work done by one call, or by the calls sharing a {@link VersioningBudget}
  */
 export type VersioningLimits = {
-  /** Largest document or delta, in characters of its JSON form (approximate). Default: 10,000,000. */
+  /**
+   * Largest document or delta, in characters of its JSON form (approximate). Default: 10,000,000, and none for `patch`
+   * and `reverse` called without a budget.
+   */
   maxSize: number;
   /** Deepest document or delta. Default: 256. */
   maxDepth: number;
@@ -21,6 +24,11 @@ export const DEFAULT_LIMITS: Readonly<VersioningLimits> = Object.freeze({
   maxDepth: 256,
   maxSteps: 2_000_000
 });
+
+/**
+ * Levels a delta has above the values of the document it changes
+ */
+export const DELTA_LEVELS = 2;
 
 /**
  * Characters copied or compared in the time of one step
@@ -100,10 +108,11 @@ export class VersioningBudget {
   /**
    * Check the size and the depth of a document or a delta, before anything else walks it
    * @param value - the document or delta
+   * @param levels - levels allowed above `maxDepth`
    * @returns its size
    * @throws VersioningError LIMIT_EXCEEDED
    */
-  measure(value: unknown): number {
+  measure(value: unknown, levels: number = 0): number {
     const { maxSize, maxDepth } = this.limits;
     let size = 0;
     const add = (characters: number) => {
@@ -115,7 +124,7 @@ export class VersioningBudget {
     const walk = (node: unknown, depth: number): void => {
       add(typeof node === "string" ? node.length + 2 : 2);
       if (node === null || typeof node !== "object") return;
-      if (depth >= maxDepth) {
+      if (depth >= maxDepth + levels) {
         throw new VersioningError("LIMIT_EXCEEDED", `document or delta deeper than ${maxDepth} levels`);
       }
       if (Array.isArray(node)) {

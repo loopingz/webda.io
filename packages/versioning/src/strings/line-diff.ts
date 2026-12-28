@@ -13,6 +13,11 @@ const NO_NEWLINE = "\\ No newline at end of file";
 export const COMPARED_LINES = 64;
 
 /**
+ * Places where a hunk is tried in the time of one step, whatever its size
+ */
+const TRIED_PLACES = 12;
+
+/**
  * Give a number to each distinct line, so that comparing two lines costs the same whatever their length
  * @param texts - the texts
  * @returns the numbers of the lines of each text, and the lines by number. A line holds its line ending
@@ -165,8 +170,11 @@ export function coarseDiff(
  * @returns false when one has to be searched
  */
 function fits(lines: string[], patch: UnifiedDiff): boolean {
+  const count = lines[lines.length - 1] === "" ? lines.length - 1 : lines.length;
   for (const hunk of patch.hunks) {
     let position = hunk.oldStart - 1;
+    // A hunk that only adds lines reads none: jsdiff would fill the text up to its position
+    if (position + hunk.oldLines > count) return false;
     for (const line of hunk.lines) {
       if (line[0] === "+" || line[0] === "\\") continue;
       if (lines[position++] !== line.slice(1)) return false;
@@ -194,11 +202,21 @@ export function lineApply(
   // Identity patch: applyPatch also returns source unchanged, but this skips the parse round-trip.
   if (hunks.hunks.length === 0) return source;
   const lines = source.split("\n");
-  if (!fits(lines, hunks)) {
+  const inPlace = fits(lines, hunks);
+  if (!inPlace) {
+    if (hunks.hunks.some(hunk => hunk.oldLines === 0)) {
+      throw new VersioningError(
+        "STRATEGY_MISMATCH",
+        "line hunks do not apply where they say, and one has no line to be searched in the base string",
+        path
+      );
+    }
     let cost = 0;
     for (const hunk of hunks.hunks) {
       const characters = hunk.lines.reduce((total, line) => total + line.length, 0);
-      cost += (Math.max(lines.length, hunk.oldStart) * (hunk.lines.length + characters / 16)) / COMPARED_LINES;
+      cost += (lines.length * (hunk.lines.length + characters / 16)) / COMPARED_LINES;
+      // The search also goes through the places between the end of the text and the one the hunk gives
+      cost += Math.max(lines.length, hunk.oldStart) / TRIED_PLACES;
     }
     if (!budget.take(cost)) {
       throw new VersioningError(
@@ -209,7 +227,8 @@ export function lineApply(
     }
   }
   // Strict context match — no fuzzFactor. Drift produces an error rather than silently misapplying.
-  const result = applyPatch(source, hunks);
+  // Hunks that apply as they are keep their line endings: converted, they would have to be searched.
+  const result = applyPatch(source, hunks, { autoConvertLineEndings: !inPlace });
   if (result === false) {
     throw new VersioningError(
       "STRATEGY_MISMATCH",

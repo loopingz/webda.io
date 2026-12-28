@@ -74,7 +74,7 @@ Map `Webda/SyncChange` to a store like any model. Operations: `Sync.Pull`, `Sync
 
 The `continuationToken` of a snapshot is opaque: it is bound to the scope and the user and expires after an hour, like the
 one of a query. An invalid one is a `400`, and the snapshot starts again. The deltas of a `Sync.Push` share the
-[limits](../versioning/README.md#limits) of `@webda/versioning`: a mutation past them is rejected.
+[limits](../versioning/README.md#limits) of `@webda/versioning`: a mutation past them is rejected with `INVALID`.
 The routes are relative to the REST transport `url`: with `"url": "/api/"`, they are `/api/sync/...` and the client
 `baseUrl` must end with `/api`.
 
@@ -214,9 +214,9 @@ side. Editing an object that no longer exists on the server is such a conflict; 
 ### Push errors
 
 A rejected mutation carries one of these codes: `NOT_SYNCED` (model not handled by the service), `INVALID` (malformed
-mutation or unknown op), `INVALID_KEY`, `KEY_IN_USE` (create on an existing key the user cannot read), `NOT_FOUND`
-(an object the user cannot read: indistinguishable from a missing one), `FORBIDDEN`, `VALIDATION` (model validation
-failed) and `INTERNAL`.
+mutation, unknown op, or a delta that is malformed, does not apply to the object or is past the limits), `INVALID_KEY`,
+`KEY_IN_USE` (create on an existing key the user cannot read), `NOT_FOUND` (an object the user cannot read:
+indistinguishable from a missing one), `FORBIDDEN`, `VALIDATION` (model validation failed) and `INTERNAL`.
 
 ### Storage and transport
 

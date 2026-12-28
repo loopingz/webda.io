@@ -90,7 +90,15 @@ hunk from its first changed line to its last one, an array is replaced as a whol
 is one conflict.
 
 `patch` checks a delta before it applies it: a form that `diff` does not produce is refused with `BAD_FORMAT`, a change
-outside the document with `STRATEGY_MISMATCH`. The result is never larger than the document and the delta together.
+outside the document, such as a hunk placed after the last line of a text, with `STRATEGY_MISMATCH`. The result is never
+larger than the document and the delta together.
+
+`patch` and `reverse` accept whatever `diff` produced: `maxSize` applies to them only when you give `limits` or a
+`budget`. Give one for a delta sent by a client:
+
+```typescript
+const document = patch(stored, received, { limits: { maxSize: 1_000_000 } });
+```
 
 To bound several calls together, for instance the deltas of one request, share a budget:
 

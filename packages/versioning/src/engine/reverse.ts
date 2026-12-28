@@ -1,8 +1,8 @@
-import { create as createJdp } from "jsondiffpatch";
-
-import { budgetOf, type VersioningConfig } from "../config.js";
+import { deltaBudgetOf, type VersioningConfig } from "../config.js";
+import { DELTA_LEVELS } from "../limits.js";
 import { lineReverse } from "../strings/line-diff.js";
 import type { Delta, Path, UnifiedDiff } from "../types.js";
+import { createPatcher } from "./arrays.js";
 import { checkHunkMap, checkOps } from "./check-delta.js";
 
 /**
@@ -12,10 +12,10 @@ import { checkHunkMap, checkOps } from "./check-delta.js";
  * @returns a new `Delta` that, when applied to `b`, produces `a`
  */
 export function reverse(delta: Delta, cfg: VersioningConfig = {}): Delta {
-  const budget = budgetOf(cfg);
-  budget.measure(delta);
+  const budget = deltaBudgetOf(cfg);
+  budget.measure(delta, DELTA_LEVELS);
   if (delta.ops !== undefined) checkOps(delta.ops, budget);
-  const reversedOps = delta.ops ? createJdp({}).reverse(delta.ops) : undefined;
+  const reversedOps = delta.ops ? createPatcher().reverse(delta.ops) : undefined;
   let reversedHunks: Record<Path, UnifiedDiff> | undefined;
   if (delta.stringHunks !== undefined) {
     checkHunkMap(delta.stringHunks);

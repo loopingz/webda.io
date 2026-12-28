@@ -2,7 +2,7 @@ import { runWithContext, useRepository } from "@webda/core";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { vi } from "vitest";
-import { diff } from "@webda/versioning";
+import { diff, VersioningBudget } from "@webda/versioning";
 import { Member, Note, SyncTest, Tag, UserContext } from "../../test/fixture.js";
 import { serializeKey } from "../protocol/index.js";
 
@@ -50,6 +50,66 @@ class PushTest extends SyncTest {
     assert.ok(spent[0] > 0 && spent[0] <= 2_000_000, `${spent[0]} steps`);
     assert.strictEqual(((await Note.ref(note.uuid).get()) as any)._rev, 1);
     assert.deepStrictEqual(await status([{ ops: { title: ["a", "b"] } }]), ["ok"]);
+  }
+
+  @test
+  async aRefusedDeltaIsInvalid() {
+    const note = await Note.create({ title: "a", body: "a\nb\n" } as any);
+    const hunk = (oldStart: number, lines: string[]) => {
+      const count = (kind: string) => lines.filter(line => line[0] !== kind).length;
+      return { oldStart, oldLines: count("+"), newStart: oldStart, newLines: count("-"), lines };
+    };
+    const body = (...hunks: any[]) => ({ stringHunks: { "/body": { hunks } } });
+    const push = (...patches: any[]) =>
+      this.push(
+        patches.map((patch, i) => ({
+          mutationId: `refused${i}`,
+          ref: { model: "Test/Note", key: note.uuid },
+          baseRev: 1,
+          op: "patch",
+          patch: { __versioning: 1, ...patch }
+        }))
+      );
+    const log = vi.spyOn(this.sync as any, "log");
+    const errors = () => log.mock.calls.filter(([level]) => level === "ERROR").length;
+    try {
+      const results = await push(
+        { ops: "x" },
+        { __versioning: 2 },
+        // Past the end of the text
+        body(hunk(5_000_000, ["+x"])),
+        body(hunk(-1, ["+x"])),
+        // Made for another text
+        body(hunk(1, ["-z", "+x"])),
+        { ops: { title: ["a", "b"] } }
+      );
+      assert.deepStrictEqual(
+        results.map(r => r.error?.code ?? r.status),
+        [...Array(5).fill("INVALID"), "ok"]
+      );
+      assert.match(results[2].error.message, /line hunks do not apply/);
+      assert.strictEqual(errors(), 0);
+      // Anything else is a fault of the server
+      const measure = vi.spyOn(VersioningBudget.prototype, "measure").mockImplementationOnce(() => {
+        throw new Error("broken");
+      });
+      const [failed] = await this.push([
+        {
+          mutationId: "failed",
+          ref: { model: "Test/Note", key: note.uuid },
+          baseRev: 2,
+          op: "patch",
+          patch: { __versioning: 1 }
+        }
+      ]);
+      measure.mockRestore();
+      assert.deepStrictEqual(failed.error, { code: "INTERNAL", message: "Internal error" });
+      assert.strictEqual(errors(), 1);
+    } finally {
+      log.mockRestore();
+    }
+    const stored: any = await Note.ref(note.uuid).get();
+    assert.deepStrictEqual([stored.title, stored.body, stored._rev], ["b", "a\nb\n", 2]);
   }
 
   @test

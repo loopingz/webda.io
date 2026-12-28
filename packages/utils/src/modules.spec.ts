@@ -326,14 +326,15 @@ class ModulesTest {
     const same = mergeModuleSources([base, source("other", { type: "string" }, "Base/Service")]);
     assert.deepStrictEqual(same.owners.schemas, { Shared: "base" });
 
-    // The application depends on its modules: it keeps their schemas, decides the capabilities
+    // The application decides over its modules
     const app = source("app", { type: "boolean" }, "App/Service", true);
     for (const sources of [
       [app, base],
       [base, app]
     ]) {
       let merged = mergeModuleSources(sources);
-      assert.deepStrictEqual(merged.owners.schemas, { Shared: "base" });
+      assert.deepStrictEqual(merged.module.schemas, { Shared: { type: "boolean" } });
+      assert.deepStrictEqual(merged.ignored, [{ name: "Shared", from: "base", owner: "app", identical: false }]);
       assert.deepStrictEqual(merged.module.capabilities, { cap: "App/Service" });
       merged = mergeModuleSources(sources, { overrides: ["Shared"] });
       assert.deepStrictEqual(merged.module.schemas, { Shared: { type: "boolean" } });
@@ -372,7 +373,7 @@ class ModulesTest {
         assert.deepStrictEqual(merged.module.schemas["Core/File"].description, "core");
         assert.deepStrictEqual(
           merged.ignored,
-          names.map(from => ({ name: "Core/File", from, kept: "core" }))
+          names.map(from => ({ name: "Core/File", from, owner: "core", identical: false }))
         );
       }
     }
@@ -396,16 +397,14 @@ class ModulesTest {
         "Core/User.login.input": "owner"
       });
     }
-    // The type is declared by a package that does not write its schema: as if it had no owner
-    const silent: ModuleSource = { name: "silent", folder: "silent", module: { models: { "Core/File": {} } } };
     // Nobody decides: the same content in another key order is accepted, another content is refused
     const reordered = source("b", "a");
     reordered.module.schemas["Core/File"] = { description: "a", type: "object" };
-    for (const order of this.permutations([source("a", "a"), reordered, silent])) {
+    for (const order of this.permutations([source("a", "a"), reordered])) {
       assert.deepStrictEqual(mergeModuleSources(order).owners.schemas, { "Core/File": "a" });
       assert.deepStrictEqual(mergeModuleSources(order, { dependsOn: () => true }).owners.schemas, { "Core/File": "a" });
     }
-    for (const order of this.permutations([source("a", "a"), source("b", "b"), silent])) {
+    for (const order of this.permutations([source("a", "a"), source("b", "b")])) {
       assert.throws(() => mergeModuleSources(order), {
         message:
           "The schema 'Core/File' is declared by the packages 'a' and 'b': a package cannot redefine what another " +
@@ -427,6 +426,111 @@ class ModulesTest {
         /declared by the packages 'a' and 'b'.*Choose its service type in "webda.capabilities" in the package.json/
       );
     }
+  }
+
+  @test
+  oneOwnerPerType() {
+    const T = "Own/Type";
+    const sections = ["moddas", "deployers", "models", "behaviors", "flows"];
+    const make = (name: string, module: Record<string, any>): ModuleSource => ({
+      name,
+      folder: name,
+      application: name === "app",
+      module
+    });
+    const merge = (sources: ModuleSource[], overrides: string[] = []) => {
+      // With and without a dependency of the other package on the owner, or the contrary
+      const results = [() => false, (from: string) => from === "other", (from: string) => from === "owner"].flatMap(
+        dependsOn => this.permutations(sources).map(order => mergeModuleSources(order, { overrides, dependsOn }))
+      );
+      results.forEach(result => assert.deepStrictEqual(result, results[0]));
+      return results[0];
+    };
+    const refused = (sources: ModuleSource[], message: RegExp, overrides?: string[]) =>
+      this.permutations(sources).forEach(order =>
+        assert.throws(() => mergeModuleSources(order, { overrides, dependsOn: from => from === "other" }), message)
+      );
+    const schemas = (title: string) => ({ [T]: { title }, [`${T}.act.input`]: { title }, "Type.act.input": { title } });
+
+    for (const owner of ["owner", "app"]) {
+      for (const section of owner === "app" ? [...sections, "beans"] : sections) {
+        const bystander = make(owner === "app" ? "owner" : "app", { moddas: { "By/Stander": {} } });
+        const declaring = make(owner, { [section]: { [T]: { from: owner } }, schemas: schemas(owner) });
+        const silent = make(owner, { [section]: { [T]: { from: owner } } });
+
+        // A schema of another package never counts, whether the owner writes it or not
+        for (const other of ["other", ...(owner === "app" ? [] : ["app"])]) {
+          const rest = other === "app" ? [] : [bystander];
+          const copy = make(other, { schemas: schemas(other) });
+          let merged = merge([declaring, copy, ...rest]);
+          assert.deepStrictEqual(merged.module.schemas, schemas(owner), `${owner} ${section} ${other}`);
+          const ignored = Object.keys(schemas(other)).map(name => ({ name, from: other, owner, identical: false }));
+          assert.deepStrictEqual(merged.ignored, ignored);
+          merged = merge([silent, copy, ...rest]);
+          assert.deepStrictEqual(merged.module.schemas, {}, `${owner} ${section} ${other}`);
+          assert.deepStrictEqual(merged.ignored, ignored);
+          merged = merge([declaring, make(other, { schemas: schemas(owner) }), ...rest]);
+          assert.deepStrictEqual(
+            merged.ignored,
+            ignored.map(entry => ({ ...entry, identical: true }))
+          );
+        }
+
+        // The name, or a name under it, in any section of another package
+        for (const claimed of sections) {
+          const claim = make("other", { [claimed]: { [T]: { from: "other" } } });
+          refused([declaring, claim, bystander], new RegExp(`'${T}' is declared by the packages .*'${owner}'`));
+          refused([declaring, claim, bystander], /'other'/);
+          refused(
+            [declaring, make("other", { [claimed]: { [`${T}.act`]: {} } }), bystander],
+            new RegExp(`'${T}.act' of the package 'other' is under the [a-z]+ '${T}' of the package '${owner}'`)
+          );
+          if (owner === "app") {
+            const merged = merge([declaring, claim, bystander], [T]);
+            assert.deepStrictEqual(merged.module[section][T], { from: "app" });
+            assert.deepStrictEqual(merged.owners[section][T], "app");
+            // Nothing of the package is left, in no section
+            assert.ok(claimed === section || !(T in merged.module[claimed]));
+            assert.deepStrictEqual(merged.overrides, [{ section: claimed, name: T, from: "other" }]);
+          } else {
+            const inside = make("app", { [claimed]: { [`${T}.act`]: { from: "app" } }, schemas: schemas("app") });
+            refused([declaring, inside], /add 'Own\/Type.act' to "webda.overrides"/);
+            // The application owns what is under the name it replaces, and nothing else
+            const merged = merge([declaring, inside], [`${T}.act`]);
+            assert.deepStrictEqual(merged.module[claimed][`${T}.act`], { from: "app" });
+            assert.deepStrictEqual(merged.owners.schemas, {
+              [T]: "owner",
+              [`${T}.act.input`]: "app",
+              "Type.act.input": "app"
+            });
+          }
+        }
+      }
+    }
+    // One package can use a name in several sections
+    assert.deepStrictEqual(
+      merge([make("owner", { moddas: { [T]: {} }, behaviors: { [T]: {}, [`${T}.act`]: {} } })]).overrides,
+      []
+    );
+    // Identical to the schema of the definition of the owner
+    const title = { title: "owner" };
+    for (const definition of [
+      { models: { [T]: { Schemas: { Input: title } } } },
+      { moddas: { [T]: { Schema: title } } }
+    ]) {
+      const merged = merge([make("owner", definition), make("other", { schemas: { [T]: { title: "owner" } } })]);
+      assert.deepStrictEqual(merged.ignored, [{ name: T, from: "other", owner: "owner", identical: true }]);
+      assert.deepStrictEqual(merged.module.schemas, {});
+    }
+    // Two types of one short name: the application decides the operations of its own
+    const operation = (name: string) =>
+      make(name, { moddas: { [`${name}/Type`]: {} }, schemas: { "Type.act.input": { title: name } } });
+    assert.deepStrictEqual(merge([operation("app"), operation("owner")]).owners.schemas, { "Type.act.input": "app" });
+    // Nobody owns the type
+    const free = (name: string) => make(name, { schemas: { "Free/Type": { title: name } } });
+    assert.deepStrictEqual(merge([free("other"), make("owner", {})]).owners.schemas, { "Free/Type": "other" });
+    assert.deepStrictEqual(merge([free("app"), free("other"), free("owner")]).owners.schemas, { "Free/Type": "app" });
+    assert.throws(() => mergeModuleSources([free("other"), free("owner")]), ModuleConflictError);
   }
 
   @test

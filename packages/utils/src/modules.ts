@@ -320,7 +320,7 @@ export interface ModuleOverride {
 }
 
 /**
- * A schema written by a package that is not the one deciding its content, see {@link mergeModuleSources}
+ * A schema written by a package that does not own its type, see {@link mergeModuleSources}
  */
 export interface IgnoredSchema {
   /**
@@ -332,9 +332,13 @@ export interface IgnoredSchema {
    */
   from: string;
   /**
-   * Package whose schema is kept
+   * Package owning the type
    */
-  kept: string;
+  owner: string;
+  /**
+   * Whether the copy is the same as the schema of the owner
+   */
+  identical: boolean;
 }
 
 /**
@@ -354,7 +358,7 @@ export interface MergedModules {
    */
   overrides: ModuleOverride[];
   /**
-   * Copies of a schema that differ from the one kept
+   * Schemas of the packages that do not own the type
    */
   ignored: IgnoredSchema[];
 }
@@ -364,36 +368,19 @@ export interface MergedModules {
  */
 export class ModuleConflictError extends Error {
   /**
-   * Build the message naming both packages
+   * Build the error
    * @param section - section of the type
    * @param type - name of the type
    * @param packages - the two packages declaring it
-   * @param application - whether one of them is the application
-   * @param paths - how each one is reached, given when both have the same package name
+   * @param message - the message, naming both packages
    */
   constructor(
     readonly section: string,
     readonly type: string,
     readonly packages: [string, string],
-    application: boolean,
-    paths?: [string, string]
+    message: string
   ) {
-    const kind = section === "capabilities" ? "capability" : section.substring(0, section.length - 1);
-    let remedy = "Remove one of them from the dependencies";
-    if (application) {
-      remedy = `To replace it with the definition of the application, add '${type}' to "webda.overrides" in its package.json`;
-    } else if (section === "schemas") {
-      remedy = "Align their versions, so that both carry the same schema";
-    } else if (section === "capabilities") {
-      remedy = `Choose its service type in "webda.capabilities" in the package.json of the application`;
-    }
-    super(
-      paths
-        ? `The ${kind} '${type}' is declared by two packages named '${packages[0]}', reached through '${paths[0]}' and ` +
-            `'${paths[1]}': keep a single version of the package in the application and its modules`
-        : `The ${kind} '${type}' is declared by the packages '${packages[0]}' and '${packages[1]}': a package cannot ` +
-            `redefine what another package declares. ${remedy}`
-    );
+    super(message);
     this.name = "ModuleConflictError";
   }
 }
@@ -410,18 +397,82 @@ function compareSources(a: ModuleSource, b: ModuleSource): number {
 }
 
 /**
- * Merge the module of an application with the modules it declares, each name keeping a single owner
+ * Name of one entry of a section, for the messages
+ * @param section - the section
+ * @returns its singular
+ */
+function kindOf(section: string): string {
+  return section === "capabilities" ? "capability" : section.substring(0, section.length - 1);
+}
+
+/**
+ * Build the error of two packages declaring the same name
+ * @param name - the name
+ * @param first - a package with the section where it declares the name, the application if it is one of them
+ * @param second - the other package
+ * @param type - the type of the second package the name is under, when it is not the name itself
+ * @returns the error
+ */
+function conflictOf(
+  name: string,
+  first: [ModuleSource, string],
+  second: [ModuleSource, string],
+  type: string = name
+): ModuleConflictError {
+  const [[a, section], [b, otherSection]] = [first, second];
+  const path = (source: ModuleSource) => source.via?.join(" > ") ?? source.folder!;
+  const kind = kindOf(section);
+  let message: string;
+  if (a.name === b.name && !a.application && !b.application) {
+    message =
+      `The ${kind} '${name}' is declared by two packages named '${a.name}', reached through '${path(a)}' and ` +
+      `'${path(b)}': keep a single version of the package in the application and its modules`;
+  } else {
+    if (type !== name) {
+      message = `The ${kind} '${name}' of the package '${a.name}' is under the ${kindOf(otherSection)} '${type}' of the package '${b.name}'`;
+    } else if (section !== otherSection) {
+      message = `The name '${name}' is declared by the packages '${a.name}' (${kind}) and '${b.name}' (${kindOf(otherSection)})`;
+    } else {
+      message = `The ${kind} '${name}' is declared by the packages '${a.name}' and '${b.name}'`;
+    }
+    message += ": a package cannot redefine what another package declares. ";
+    if (a.application) {
+      message += `To replace it with the definition of the application, add '${name}' to "webda.overrides" in its package.json`;
+    } else if (section === "schemas") {
+      message += "Align their versions, so that both carry the same schema";
+    } else if (section === "capabilities") {
+      message += `Choose its service type in "webda.capabilities" in the package.json of the application`;
+    } else {
+      message += "Remove one of them from the dependencies";
+    }
+  }
+  return new ModuleConflictError(section, name, [a.name, b.name], message);
+}
+
+/**
+ * Names a dotted name is under, the longest first: itself, then without its last segments
+ * @param name - the name (`Webda/User.login.input`)
+ * @returns the names (`Webda/User.login.input`, `Webda/User.login`, `Webda/User`)
+ */
+function enclosingNames(name: string): string[] {
+  const segments = name.split(".");
+  return segments.map((_, i) => segments.slice(0, segments.length - i).join("."));
+}
+
+/**
+ * Merge the module of an application with the modules it declares, each type keeping a single owner
  *
  * The result does not depend on the order of the sources.
  *
- * - a modda, deployer, model, bean, behavior or flow is declared by one package: a second declaration is refused.
- *   Beans are only read from the application.
- * - a schema is written again by the packages using the type of another one. The package declaring the type decides
- *   (`Webda/User.login.input` belongs to `Webda/User`), or, for a type that is in no section, the package the others
- *   depend on. The other copies are ignored. Without such a package, the copies must be the same.
- * - a capability default follows the opposite order: the package depending on the other one decides, and the
- *   application decides over its dependencies.
- * - the application replaces a definition of a dependency only for the names in `overrides`.
+ * - the owner of a type is the package declaring it as a modda, deployer, model, bean, behavior or flow. A name has
+ *   one owner across all these sections, and what is under it (`Webda/User.login`) belongs to it: a second package
+ *   declaring it is refused. Beans are only read from the application.
+ * - the application replaces a definition of a dependency only for the names in `overrides`: it then owns the name.
+ * - a schema counts only when the owner of its type writes it, the other ones are ignored. The schema of an operation
+ *   (`Users.login.input`) belongs to the packages declaring a type of this short name (`Webda/Users`).
+ * - the schema of a type nobody owns is the one of the application, or of the package the others depend on. Without
+ *   such a package, different contents are refused.
+ * - a capability default is decided by the package depending on the others, and first by the application.
  * @param sources - the module of the application, if any, and its modules
  * @param options - names the application replaces, and whether a source depends on another one
  * @param options.overrides - names the application is allowed to replace
@@ -435,59 +486,15 @@ export function mergeModuleSources(
 ): MergedModules {
   const allowed = new Set(options.overrides ?? []);
   const result: MergedModules = { module: {}, owners: {}, overrides: [], ignored: [] };
-  const typeOwners = new Map<string, ModuleSource>();
-  // The application depends on each of its modules, none of them depends on it
-  const dependsOn = (from: ModuleSource, to: ModuleSource) =>
-    !to.application && (from.application || (options.dependsOn?.(from.folder!, to.folder!) ?? false));
-  const conflict = (section: string, name: string, [first, second]: ModuleSource[]) => {
-    const path = (source: ModuleSource) => source.via?.join(" > ") ?? source.folder!;
-    return new ModuleConflictError(
-      section,
-      name,
-      [first.name, second.name],
-      !!first.application,
-      !first.application && first.name === second.name ? [path(first), path(second)] : undefined
-    );
-  };
-  const ownerOfType = (schema: string): ModuleSource | undefined => {
-    for (let type = schema; type; type = type.substring(0, Math.max(type.lastIndexOf("."), 0))) {
-      if (typeOwners.has(type)) {
-        return typeOwners.get(type);
-      }
-    }
-    return undefined;
-  };
-  const choose = (section: string, name: string, candidates: ModuleSource[]): ModuleSource => {
-    if (candidates.length === 1) {
-      return candidates[0];
-    }
-    if (candidates[0].application && allowed.has(name)) {
-      candidates.slice(1).forEach(({ name: from }) => result.overrides.push({ section, name, from }));
-      return candidates[0];
-    }
-    if (section !== "schemas" && section !== "capabilities") {
-      throw conflict(section, name, candidates);
-    }
-    const owner = section === "schemas" ? ownerOfType(name) : undefined;
-    if (owner && candidates.includes(owner)) {
-      return owner;
-    }
-    // The packages no other candidate takes precedence over: two that depend on each other are equal
-    const precedes = (first: ModuleSource, second: ModuleSource) => {
-      const [base, dependent] = section === "schemas" ? [first, second] : [second, first];
-      return dependsOn(dependent, base) && !dependsOn(base, dependent);
-    };
-    const deciding = candidates.filter(candidate => !candidates.some(other => precedes(other, candidate)));
-    const other = deciding.find(
-      ({ module }) => !isDeepStrictEqual(module[section][name], deciding[0].module[section][name])
-    );
-    if (other) {
-      throw conflict(section, name, [deciding[0], other]);
-    }
-    return deciding[0];
-  };
   const ordered = [...sources].sort(compareSources);
-  for (const section of [...MODULE_OWNED_SECTIONS, "schemas", "capabilities"]) {
+  const keep = (section: string, name: string, source: ModuleSource) => {
+    result.module[section][name] = source.module[section][name];
+    result.owners[section][name] = source.name;
+  };
+  // Sources writing each name of a section, the application first
+  const definitionsOf = (section: string): Map<string, ModuleSource[]> => {
+    result.module[section] = {};
+    result.owners[section] = {};
     const definitions = new Map<string, ModuleSource[]>();
     for (const source of ordered) {
       const entries = source.module?.[section];
@@ -498,21 +505,106 @@ export function mergeModuleSources(
         definitions.set(name, [...(definitions.get(name) ?? []), source]);
       }
     }
-    result.module[section] = {};
-    result.owners[section] = {};
-    for (const [name, candidates] of definitions) {
-      const kept = choose(section, name, candidates);
-      const definition = kept.module[section][name];
-      result.module[section][name] = definition;
-      result.owners[section][name] = kept.name;
-      if (section !== "schemas" && section !== "capabilities") {
-        typeOwners.set(name, typeOwners.get(name) ?? kept);
-      } else if (section === "schemas" && !allowed.has(name)) {
-        candidates
-          .filter(({ module }) => !isDeepStrictEqual(module[section][name], definition))
-          .forEach(({ name: from }) => result.ignored.push({ name, from, kept: kept.name }));
+    return definitions;
+  };
+
+  // Every declaration of a type, with the first section where a package has it
+  const claims = new Map<string, Map<ModuleSource, string>>();
+  const owned = MODULE_OWNED_SECTIONS.map(section => [section, definitionsOf(section)] as const);
+  for (const [section, definitions] of owned) {
+    for (const [name, writers] of definitions) {
+      const claim = claims.get(name) ?? new Map<ModuleSource, string>();
+      writers.filter(source => !claim.has(source)).forEach(source => claim.set(source, section));
+      claims.set(name, claim);
+    }
+  }
+  const owners = new Map<string, ModuleSource>();
+  const shortOwners = new Map<string, Set<ModuleSource>>();
+  for (const [name, claim] of claims) {
+    const [first, second] = [...claim].sort(([a], [b]) => compareSources(a, b));
+    const replaced = first[0].application && allowed.has(name);
+    if (second && !replaced) {
+      throw conflictOf(name, first, second);
+    }
+    for (const type of replaced ? [] : enclosingNames(name).slice(1)) {
+      const enclosing = claims.get(type);
+      if (enclosing && !enclosing.has(first[0])) {
+        throw conflictOf(name, first, [...enclosing].sort(([a], [b]) => compareSources(a, b))[0], type);
       }
     }
+    owners.set(name, first[0]);
+    const short = name.substring(name.lastIndexOf("/") + 1);
+    shortOwners.set(short, (shortOwners.get(short) ?? new Set()).add(first[0]));
+  }
+  for (const [section, definitions] of owned) {
+    for (const [name, writers] of definitions) {
+      const owner = owners.get(name)!;
+      for (const source of writers) {
+        if (source === owner) {
+          keep(section, name, source);
+        } else {
+          result.overrides.push({ section, name, from: source.name });
+        }
+      }
+    }
+  }
+
+  // The application depends on each of its modules, none of them depends on it
+  const dependsOn = (from: ModuleSource, to: ModuleSource) =>
+    !to.application && (from.application || (options.dependsOn?.(from.folder!, to.folder!) ?? false));
+  // The writer no other one takes precedence over: two that depend on each other are equal
+  const decide = (
+    section: string,
+    name: string,
+    writers: ModuleSource[],
+    precedes: (a: ModuleSource, b: ModuleSource) => boolean
+  ): ModuleSource => {
+    const deciding = writers.filter(source => !writers.some(other => precedes(other, source)));
+    const content = (source: ModuleSource) => source.module[section][name];
+    const other = deciding.find(source => !isDeepStrictEqual(content(source), content(deciding[0])));
+    if (other) {
+      throw conflictOf(name, [deciding[0], section], [other, section]);
+    }
+    return deciding[0];
+  };
+
+  for (const [name, writers] of definitionsOf("schemas")) {
+    if (writers[0].application && allowed.has(name)) {
+      keep("schemas", name, writers[0]);
+      writers.slice(1).forEach(({ name: from }) => result.overrides.push({ section: "schemas", name, from }));
+      continue;
+    }
+    const names = enclosingNames(name);
+    const type = names.find(candidate => owners.has(candidate));
+    const typeOwners = type
+      ? [owners.get(type)!]
+      : [...(shortOwners.get(names.find(candidate => shortOwners.has(candidate)) ?? "") ?? [])];
+    const legitimate = typeOwners.length ? writers.filter(source => typeOwners.includes(source)) : writers;
+    // An application declaring the type, or writing the schema of a type nobody owns, decides
+    const kept = legitimate[0]?.application
+      ? legitimate[0]
+      : legitimate.length
+        ? decide("schemas", name, legitimate, (a, b) => dependsOn(b, a) && !dependsOn(a, b))
+        : undefined;
+    if (kept) {
+      keep("schemas", name, kept);
+    }
+    // Without a schema of its own, the owner has the one of the definition of the type
+    const { models, moddas, beans } = (kept ?? typeOwners[0]).module;
+    const reference =
+      kept?.module.schemas[name] ?? models?.[name]?.Schemas?.Input ?? (moddas?.[name] ?? beans?.[name])?.Schema;
+    for (const source of writers.filter(writer => writer !== kept)) {
+      result.ignored.push({
+        name,
+        from: source.name,
+        owner: (kept ?? typeOwners[0]).name,
+        identical: isDeepStrictEqual(source.module.schemas[name], reference)
+      });
+    }
+  }
+  for (const [name, writers] of definitionsOf("capabilities")) {
+    const kept = decide("capabilities", name, writers, (a, b) => dependsOn(a, b) && !dependsOn(b, a));
+    keep("capabilities", name, kept);
   }
   return result;
 }

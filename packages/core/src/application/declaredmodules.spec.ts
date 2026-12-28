@@ -432,7 +432,45 @@ class DeclaredModulesTest extends WebdaApplicationTest {
       await app.load();
       assert.strictEqual((app.getModules().schemas["Base/File"] as any).description, "base");
       const lines = logs.getMessages().map(m => m.log?.args.join(" "));
-      assert.ok(lines.includes("The schema 'Base/File' written by 'a' is ignored: the one of 'base' is used"));
+      assert.ok(
+        lines.includes("The schema 'Base/File' written by the package 'a' is ignored: it belongs to 'base'"),
+        lines.join("\n")
+      );
+    } finally {
+      logs.close();
+    }
+  }
+
+  @test
+  async schemaOfTheTypeOfAnotherPackageIsIgnored() {
+    const Input = { type: "object", required: ["name"] };
+    const root = this.createApplication({
+      "package.json": { name: "app", dependencies: { careless: "*" } },
+      "webda.module.json": moduleOf(
+        {},
+        { models: { "App/Company": { Import: "lib/index:Company", Schemas: { Input } } } }
+      ),
+      ...this.modulePackage(
+        "node_modules/careless",
+        "careless",
+        {},
+        {},
+        { schemas: { "App/Company": { type: "object" }, "Careless/Type": { type: "string" } } }
+      )
+    });
+    const app = new UnpackedApplication(root);
+    const logs = new MemoryLogger(app.getWorkerOutput(), "WARN");
+    try {
+      await app.prepare();
+      assert.deepStrictEqual(app.getSchema("App/Company"), Input);
+      assert.deepStrictEqual(app.getSchema("Careless/Type"), { type: "string" });
+      assert.deepStrictEqual(
+        logs
+          .getMessages()
+          .map(m => m.log?.args.join(" "))
+          .filter(line => line?.startsWith("The schema")),
+        ["The schema 'App/Company' written by the package 'careless' is ignored: it belongs to 'app'"]
+      );
     } finally {
       logs.close();
     }

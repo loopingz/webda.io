@@ -507,8 +507,11 @@ export class UnpackedApplication extends Application {
     for (const { section, name, from } of merged.overrides) {
       this.log("INFO", `The application replaces '${name}' (${section}) of the package '${from}'`);
     }
-    for (const { name, from, kept } of merged.ignored) {
-      this.log("DEBUG", `The schema '${name}' written by '${from}' is ignored: the one of '${kept}' is used`);
+    for (const { name, from, owner, identical } of merged.ignored) {
+      this.log(
+        identical ? "DEBUG" : "WARN",
+        `The schema '${name}' written by the package '${from}' is ignored: it belongs to '${owner}'`
+      );
     }
     // `behaviors` and `flows` live outside SectionEnum: the classes of the first are not loaded by the application,
     // the second are registered by @webda/workflow

@@ -43,8 +43,8 @@ package is installed, whatever installed it.
 
 ### One package per type
 
-A modda, model, deployer, bean, behavior or flow belongs to the package declaring it. When two packages declare the same
-name, the application does not start (`MODULE_CONFLICT`) and `webdac build` fails, with a message naming both packages.
+A modda, model, deployer, bean, behavior or flow belongs to the package declaring it. The name has one owner across all
+these sections, with what is under it (`Webda/User.login`). When another package declares it, the application does not start (`MODULE_CONFLICT`) and `webdac build` fails, with a message naming both packages.
 
 Only the application can replace a type of one of its modules, and has to say so in its `package.json`:
 
@@ -61,9 +61,10 @@ The definition of the application `webda.module.json` is then used, and the star
 
 Two sections are shared between packages:
 
-- `schemas`: a package writes again the schemas of the types it takes from another one. The package declaring the type
-  decides, or the package the others depend on when the type is in no other section. The other copies are ignored, with a
-  `DEBUG` line. Packages that do not depend on each other nor on such a package must have the same content.
+- `schemas`: the schema of a type counts only when the package owning the type writes it, and the schema of an operation
+  (`Users.login.input`) when the package declares a type of this short name (`Webda/Users`). The others are ignored, with
+  a warning naming the package, or a `DEBUG` line when they are identical. The schema of a type that no package declares
+  is the one of the application, or of the package the others depend on; without one, different contents are refused.
 - `capabilities`: the application decides over its modules (`webda.capabilities` of its `package.json`), and a module
   over the modules it depends on. Two modules that do not depend on each other must agree, or the application chooses.
 

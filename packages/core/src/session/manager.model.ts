@@ -10,7 +10,7 @@ import { ServiceParameters } from "../services/serviceparameters.js";
 import { Session } from "./session.js";
 import { useCertificateResolver, useService, useUserResolver } from "../core/hooks.js";
 import { runAsSystem } from "../contexts/execution.js";
-import { SessionNotEnded } from "../errors/errors.js";
+import { isNotFound, SessionNotEnded } from "../errors/errors.js";
 import { useCrypto } from "../services/cryptoservice.service.js";
 import { type ModelClass, type Repository, UuidModel } from "@webda/models";
 
@@ -271,9 +271,9 @@ export class SessionModel extends UuidModel {
    */
   session: any;
   /** Create a new SessionModel
-   * @param data - the session data
+   * @param data - the session data, none when a store reads the record
    */
-  constructor(data: any) {
+  constructor(data: any = {}) {
     super(data);
     this.ttl = data.ttl || 0;
     this.session = data.session || {};
@@ -416,7 +416,7 @@ export class CookieSessionManager<
     // Without `exp`: signed by an earlier version, or no cookie at all
     let renewAt = exp === undefined ? 0 : iat * 1000 + <number>this.parameters.renewAfter * 1000;
     if (this.sessionModel) {
-      const stored = sub ? await this.sessionModel.get(sub) : undefined;
+      const stored = sub ? await this.readRecord(sub) : undefined;
       if (stored?.ttl > Date.now()) {
         Object.assign(session, stored.session);
         session.uuid = sub;
@@ -530,6 +530,22 @@ export class CookieSessionManager<
       }
     }
     return result;
+  }
+
+  /**
+   * Read the record of a session
+   * @param uuid - the record, that may be gone: logout from another browser window, or cleaned up after its lifetime
+   * @returns the record, undefined when it is gone
+   */
+  protected async readRecord(uuid: string): Promise<Pick<SessionModel, "ttl" | "session"> | undefined> {
+    try {
+      return await this.sessionModel.get(uuid);
+    } catch (err) {
+      if (isNotFound(err)) {
+        return undefined;
+      }
+      throw err;
+    }
   }
 
   /**

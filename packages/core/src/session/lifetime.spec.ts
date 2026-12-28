@@ -1,8 +1,9 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
+import { MemoryRepository, ModelNotFoundError, registerRepository } from "@webda/models";
 import { Session } from "./session.js";
 import { CookieOptions } from "./cookie.js";
-import { CookieSessionParameters, SessionManager } from "./manager.model.js";
+import { CookieSessionParameters, SessionManager, SessionModel } from "./manager.model.js";
 import { WebdaApplicationTest } from "../test/application.js";
 import { useService } from "../core/hooks.js";
 import { useCrypto } from "../services/cryptoservice.service.js";
@@ -30,6 +31,9 @@ class MemorySessions {
    * @returns the record
    */
   async get(uuid: string) {
+    if (!this.records.has(uuid)) {
+      throw new ModelNotFoundError(uuid);
+    }
     return this.records.get(uuid);
   }
   /**
@@ -665,5 +669,28 @@ class SessionLifetimeTest extends WebdaApplicationTest {
     const expired = await this.load(idle.cookie);
     assert.ok(!expired.isLogged());
     assert.notStrictEqual(expired.uuid, idle.session.uuid);
+  }
+
+  @test
+  async sessionModelInAStore() {
+    SessionModel.registerSerializer?.();
+    const repo: any = new MemoryRepository(SessionModel as any, ["uuid"], ":", new Map());
+    registerRepository(SessionModel as any, repo);
+    this.manager().sessionModel = repo;
+    const login = await this.request(undefined, s => s.login("m2", "a@b.c:email"));
+    const loaded = await this.load(login.cookie);
+    assert.strictEqual(loaded.userId, "m2");
+    assert.strictEqual(loaded.authAt, login.session.authAt);
+
+    // Its record is gone: anonymous, and the browser can log in again
+    await repo.delete(login.session.uuid);
+    assert.ok(!(await this.load(login.cookie)).isLogged());
+    const again = await this.request(login.cookie, s => s.login("m2", "a@b.c:email"));
+    assert.notStrictEqual(again.session.uuid, login.session.uuid);
+    assert.ok((await this.load(again.cookie)).isLogged());
+
+    // A store that fails is not a session that ended
+    this.manager().sessionModel = { get: async () => assert.fail("store unavailable") };
+    await assert.rejects(this.load(again.cookie), /store unavailable/);
   }
 }

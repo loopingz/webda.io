@@ -1,7 +1,7 @@
 import { createContext, Script } from "node:vm";
 import { useParameters } from "../application/hooks.js";
 import { AsyncQueue } from "../core/asyncqueue.js";
-import { BadRequest, OperationCancelledError } from "../errors/errors.js";
+import { BadRequest, OperationCancelledError, ServiceUnavailable } from "../errors/errors.js";
 import { excerpt } from "../errors/excerpt.js";
 import type { Context } from "./icontext.js";
 import { measureMarkdown } from "./markdowncost.js";
@@ -62,10 +62,12 @@ export class MarkdownTooComplex extends BadRequest {
    * Create a new MarkdownTooComplex
    * @param reason - what is wrong with the text
    * @param attribute - the dotted path of the text in the input
+   * @param shared - it is refused on what is left of the budget of the request: it can pass in a request of its own
    */
   constructor(
     readonly reason: string,
-    readonly attribute?: string
+    readonly attribute?: string,
+    readonly shared: boolean = false
   ) {
     super(attribute ? `${excerpt(attribute)}: ${reason}` : reason);
   }
@@ -80,9 +82,40 @@ export class MarkdownTooComplex extends BadRequest {
     try {
       return await sanitize();
     } catch (err) {
-      throw err instanceof MarkdownTooComplex ? new MarkdownTooComplex(err.reason, attribute) : err;
+      throw atMarkdownAttribute(err, attribute);
     }
   }
+}
+
+/**
+ * The clock stopped the parse of a Markdown text that the estimate accepts: the server is slow, the text is not wrong.
+ * The same request can pass later
+ */
+export class MarkdownTimeout extends ServiceUnavailable {
+  /**
+   * Create a new MarkdownTimeout
+   * @param reason - what took too long
+   * @param attribute - the dotted path of the text in the input
+   */
+  constructor(
+    readonly reason: string,
+    readonly attribute?: string
+  ) {
+    super(attribute ? `${excerpt(attribute)}: ${reason}` : reason);
+    this.code = "BUSY";
+  }
+}
+
+/**
+ * Name the attribute of a Markdown text that was not parsed
+ * @param err - what the sanitization threw
+ * @param attribute - the dotted path of the text in the input
+ * @returns the same error with the attribute, any other error as it is
+ */
+export function atMarkdownAttribute(err: unknown, attribute: string | undefined): unknown {
+  if (err instanceof MarkdownTooComplex) return new MarkdownTooComplex(err.reason, attribute, err.shared);
+  if (err instanceof MarkdownTimeout) return new MarkdownTimeout(err.reason, attribute);
+  return err;
 }
 
 /**
@@ -137,6 +170,14 @@ export class MarkdownBudget {
   private time: number = this.maxTime;
 
   /**
+   * Whether the request already parsed a text: the next ones have less than the whole budget
+   * @returns true when it did
+   */
+  get spent(): boolean {
+    return this.work < MAX_MARKDOWN_WORK * this.scale;
+  }
+
+  /**
    * Parse a text, unless it takes too much
    *
    * It is refused before the parse on what it holds, so the answer is always the same. The clock only covers what the
@@ -145,6 +186,7 @@ export class MarkdownBudget {
    * @param parse - the synchronous parser
    * @returns what the parser returns
    * @throws MarkdownTooComplex when the text, or the request with it, takes too much
+   * @throws MarkdownTimeout when the clock expires first
    */
   parse<T>(value: string, parse: (value: string) => T): T {
     if (value.length > this.maxLength) {
@@ -159,7 +201,7 @@ export class MarkdownBudget {
     }
     // Nothing is spent by a text that is refused: the next ones of the request can still be parsed
     if (work > this.work) {
-      throw new MarkdownTooComplex("The Markdown texts of the request are too long to parse together");
+      throw new MarkdownTooComplex("The Markdown texts of the request are too long to parse together", undefined, true);
     }
     this.work -= work;
     // A timeout of `node:vm` is a positive integer
@@ -179,7 +221,7 @@ export class MarkdownBudget {
    * The part of the budget that is spent
    * @returns 0 when nothing was parsed, 1 or a little more when nothing is left
    */
-  get spent(): number {
+  get usage(): number {
     return Math.max(1 - this.work / (MAX_MARKDOWN_WORK * this.scale), 1 - this.time / this.maxTime);
   }
 
@@ -205,8 +247,8 @@ export class MarkdownBudget {
    * The error of a request without time left
    * @returns the error
    */
-  private outOfTime(): MarkdownTooComplex {
-    return new MarkdownTooComplex(`The Markdown texts of the request take more than ${this.maxTime} ms to parse`);
+  private outOfTime(): MarkdownTimeout {
+    return new MarkdownTimeout(`The Markdown texts of the request take more than ${this.maxTime} ms to parse`);
   }
 }
 
@@ -300,7 +342,7 @@ export class MarkdownPace {
   async run<T>(sanitize: () => Promise<T>): Promise<T> {
     const now = performance.now();
     const earned = this.available + (now - this.updated) / MARKDOWN_STREAM_PERIOD;
-    const spent = budgets.get(this.context)?.spent ?? 0;
+    const spent = budgets.get(this.context)?.usage ?? 0;
     this.available = Math.min(1, earned) - spent;
     this.updated = now;
     if (spent > 0) renewMarkdownBudget(this.context);

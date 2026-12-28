@@ -262,9 +262,11 @@ export class OfflineClient extends Emitter<{
     for (const model of new Set(previous.map(s => s.model))) {
       if (kept.has(model)) continue;
       for (const record of await this.storage.scan(model)) {
-        if (record.state !== "synced") continue;
-        await this.storage.deleteRecords([record.id]);
-        this.notify({ ref: record.ref, object: null, origin: "remote" });
+        await this.exclusive(async () => {
+          if ((await this.storage.getRecord(record.id))?.state !== "synced") return;
+          await this.storage.deleteRecords([record.id]);
+          this.notify({ ref: record.ref, object: null, origin: "remote" });
+        });
       }
     }
   }
@@ -528,21 +530,41 @@ export class OfflineClient extends Emitter<{
   }
 
   /**
+   * The last change of the storage started
+   */
+  private lastChange: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Read records then write them without another change in between: the application edits objects during a sync. The
+   * storage has no transaction over a read and a write
+   * @param change - the reads and the writes; it must not wait for the application, the server, nor another change
+   * @returns what it returns
+   */
+  exclusive<R>(change: () => Promise<R>): Promise<R> {
+    const run = this.lastChange.then(change);
+    this.lastChange = run.catch(() => {});
+    return run;
+  }
+
+  /**
    * Resolve an open conflict; the record is pushed by the next sync
    * @param ref - the object
    * @param resolutions - path → resolution for every conflict ("" for a delete-modify on the whole object)
+   * @returns resolves when the change is stored
    */
   async resolve(ref: SyncRef, resolutions: Map<string, Resolution>): Promise<void> {
-    const record = await this.storage.getRecord(refId(ref));
-    if (record?.state !== "conflict") throw new Error(`No open conflict on ${refId(ref)}`);
-    const settled = settleConflict(record, resolutions);
-    if (settled === null) {
-      await this.storage.deleteRecords([record.id]);
-      this.notify({ ref, object: null, origin: "local" });
-      return;
-    }
-    await this.storage.putRecords([settled]);
-    this.notify({ ref, object: clone(settled.current), origin: "local" });
+    return this.exclusive(async () => {
+      const record = await this.storage.getRecord(refId(ref));
+      if (record?.state !== "conflict") throw new Error(`No open conflict on ${refId(ref)}`);
+      const settled = settleConflict(record, resolutions);
+      if (settled === null) {
+        await this.storage.deleteRecords([record.id]);
+        this.notify({ ref, object: null, origin: "local" });
+        return;
+      }
+      await this.storage.putRecords([settled]);
+      this.notify({ ref, object: clone(settled.current), origin: "local" });
+    });
   }
 
   /**
@@ -550,25 +572,28 @@ export class OfflineClient extends Emitter<{
    * A never-confirmed create is forgotten; when it was already sent (its response may have been lost) a
    * tombstone is kept instead, so the next sync deletes the object the server may have created.
    * @param ref - the object
+   * @returns resolves when the change is stored
    */
   async discard(ref: SyncRef): Promise<void> {
-    const record = await this.storage.getRecord(refId(ref));
-    if (!record) return;
-    if (record.base === null && record.pendingMutationId !== undefined) {
+    return this.exclusive(async () => {
+      const record = await this.storage.getRecord(refId(ref));
+      if (!record) return;
+      if (record.base === null && record.pendingMutationId !== undefined) {
+        await this.storage.putRecords([
+          { ...record, current: null, state: "deleted", conflict: undefined, error: undefined }
+        ]);
+        this.notify({ ref, object: null, origin: "local" });
+        return;
+      }
+      if (record.base === null) {
+        await this.storage.deleteRecords([record.id]);
+        this.notify({ ref, object: null, origin: "local" });
+        return;
+      }
       await this.storage.putRecords([
-        { ...record, current: null, state: "deleted", conflict: undefined, error: undefined }
+        { id: record.id, ref, base: record.base, baseRev: record.baseRev, current: clone(record.base), state: "synced" }
       ]);
-      this.notify({ ref, object: null, origin: "local" });
-      return;
-    }
-    if (record.base === null) {
-      await this.storage.deleteRecords([record.id]);
-      this.notify({ ref, object: null, origin: "local" });
-      return;
-    }
-    await this.storage.putRecords([
-      { id: record.id, ref, base: record.base, baseRev: record.baseRev, current: clone(record.base), state: "synced" }
-    ]);
-    this.notify({ ref, object: clone(record.base), origin: "local" });
+      this.notify({ ref, object: clone(record.base), origin: "local" });
+    });
   }
 }

@@ -212,7 +212,19 @@ side. Editing an object that no longer exists on the server is such a conflict; 
 A rejected mutation carries one of these codes: `NOT_SYNCED` (model not handled by the service), `INVALID` (malformed
 mutation or unknown op), `INVALID_KEY`, `KEY_IN_USE` (create on an existing key the user cannot read), `NOT_FOUND`
 (an object the user cannot read: indistinguishable from a missing one), `FORBIDDEN`, `VALIDATION` (model validation
-failed) and `INTERNAL`.
+failed), `BUSY` and `INTERNAL`. The change stays in `error` until it is edited, deleted or discarded. When it was already
+edited or deleted while the refusal was on its way, what it holds now is sent instead.
+
+`BUSY` is temporary: the server had no time to parse a Markdown text. The client keeps the change, sends the others and
+pulls, then `sync()` fails with a `ServerBusyError`, and a started client tries again after its `retry` delay. The change is in
+`error` after 5 attempts, counted across restarts; an edit starts the count again.
+
+The server can also leave mutations without a result. The Markdown texts of a request share a
+[limit](https://webda.io/docs/Concepts/Operations#input-limits): the push stops at the first mutation that is refused
+only because the ones before it used this limit, and neither it nor the next ones are applied. The client keeps these
+changes and sends them again in the same sync, with the same `mutationId` and in the same order. A text that is over a
+limit by itself is a `VALIDATION` error. The first mutation of a push always has a result: when there is none, `sync()`
+fails with a `PushStalledError`, and a started client tries again after its `retry` delay.
 
 ### Storage and transport
 

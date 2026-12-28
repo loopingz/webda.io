@@ -235,7 +235,7 @@ schema already serves (`X`, `Xs`, `createX`, `updateX`, `deleteX`):
 - arguments are the input schema properties (`uuid` for an instance model action), the result a model type for a
   model output, `Boolean` for void, else the output schema;
 - errors are `NOT_FOUND`, `PERMISSION_DENIED` and `BAD_USER_INPUT` like the model fields; any other 4xx error keeps its
-  message (`OPERATION_REFUSED`), everything else is logged and reported as `Internal server error`
+  message (`OPERATION_REFUSED`), a Markdown text the server had no time to parse is `BUSY`, everything else is logged and reported as `Internal server error`
   (`INTERNAL_SERVER_ERROR`) without its internal message;
 - leaving a subscription cancels the operation, so the generator's `finally` blocks run;
 - the `exposeOperations` parameter filters them with the transports' patterns (`["*", "!User.Delete"]`); every
@@ -332,12 +332,13 @@ what the request holds:
   with 5,000 links, a list of 5,000 items. A single table with more than about 1,000 rows full of links and code is
   refused, and so is a text with thousands of nested lists or empty lines;
 - the texts of a request share the work, whatever the number of its operations (GraphQL mutations, `Sync.Push`). A text that is
-  refused takes nothing from the others. A text with raw HTML or an unsafe link counts twice or more, as it is parsed again
+  refused takes nothing from the others. `Sync.Push` puts off the mutations that only lack what the others used. A text with raw HTML or an unsafe link counts twice or more, as it is parsed again
   once it is corrected.
 
 The process answers nothing else while it parses. With these limits, the slowest requests we found take 0.75 second, the
 parser keeps up to 125 MB, and the process grows by up to 280 MB with what is not collected yet (measured on a recent
-laptop). As a last resort, it is stopped after 2 seconds: on a slower server, this can decide before the estimate.
+laptop). As a last resort, it is stopped after 2 seconds, which a slow or paused server can reach with a text the estimate
+accepts. The text is not wrong: the answer is a `503` with the code `BUSY` (over GraphQL too), and the client can send the request again.
 
 An application that stores long documents raises all these limits, but the 100 levels, with one parameter:
 

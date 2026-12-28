@@ -9,6 +9,7 @@ import {
   MARKDOWN_STREAM_PERIOD,
   MarkdownBudget,
   MarkdownPace,
+  MarkdownTimeout,
   MarkdownTooComplex,
   MAX_MARKDOWN_DEPTH,
   MAX_MARKDOWN_MEMORY,
@@ -20,6 +21,7 @@ import { measureMarkdown } from "./markdowncost.js";
 import { AsyncQueue } from "../core/asyncqueue.js";
 import { OperationCancelledError } from "../errors/errors.js";
 import { sanitizeInput, sanitizeMarkdown, sanitizeString } from "./sanitize.js";
+import { withoutMarkdownClock } from "../test/markdown.js";
 
 const SECTION =
   "## A section\n\nSome *text* with a [link](https://webda.io/docs) and `code`, long enough to look like a real " +
@@ -122,6 +124,8 @@ class MarkdownCostTest {
       const ratio = work(text.repeat(40000)) / work(text.repeat(20000));
       assert.ok(ratio < 2.1, `${JSON.stringify(text)}: ${ratio}`);
     }
+    // A `-` alone under a text is a heading, like `=`
+    assert.ok(work("a\n-\n".repeat(1000)) > work("a\n=\n".repeat(1000)));
     // The title of a link can only follow a destination that is not closed
     const closed = work("[a](b(c)) (".repeat(1000));
     for (const open of ["[a](b(c) (", "[a]( bcd (", "[a](bcd\n(", "[a](b\\) (", "[a](<b c> ("]) {
@@ -141,54 +145,68 @@ class MarkdownCostTest {
 @suite
 class MarkdownBudgetTest {
   /**
-   * Run in a request of its own
+   * Run in a request of its own, where only the estimate refuses a text
    * @param callback - what to run
    * @param parameters - the parameters of the application
    * @returns what the callback returns
    */
   request<T>(callback: () => Promise<T>, parameters: any = {}): Promise<T> {
+    return withoutMarkdownClock(() => this.requestWithClock(callback, parameters));
+  }
+
+  /**
+   * Run in a request of its own
+   * @param callback - what to run
+   * @param parameters - the parameters of the application
+   * @returns what the callback returns
+   */
+  requestWithClock<T>(callback: () => Promise<T>, parameters: any = {}): Promise<T> {
     const application = { getConfiguration: () => ({ parameters }) };
     return runWithInstanceStorage({ application } as any, () => runWithContext({} as any, callback)) as Promise<T>;
   }
 
   @test
   async aTextIsRefusedBeforeItIsParsed() {
-    const depth = new RegExp(`^Markdown nests more than ${MAX_MARKDOWN_DEPTH} block quotes and lists on a line$`);
-    for (const text of [">", "> ", "- ", "1. "]) {
-      await assert.rejects(() => sanitizeMarkdown(fill(text, 10000)), refused(depth));
-      await sanitizeMarkdown(text.repeat(MAX_MARKDOWN_DEPTH) + "a");
-      await assert.rejects(() => sanitizeMarkdown(text.repeat(MAX_MARKDOWN_DEPTH + 1) + "a"), refused(depth));
-    }
-    for (const text of ["a_b <b> ", "[a][b]", "!<!--", "a\n=\n", "- \n- ", "a\n\n".repeat(2)]) {
-      await assert.rejects(
-        () => sanitizeMarkdown(fill(text, 250000)),
-        refused(/^Markdown has too many lists, lines or delimiters$/)
-      );
-    }
+    await this.request(async () => {
+      const depth = new RegExp(`^Markdown nests more than ${MAX_MARKDOWN_DEPTH} block quotes and lists on a line$`);
+      for (const text of [">", "> ", "- ", "1. "]) {
+        await assert.rejects(() => sanitizeMarkdown(fill(text, 10000)), refused(depth));
+        await sanitizeMarkdown(text.repeat(MAX_MARKDOWN_DEPTH) + "a");
+        await assert.rejects(() => sanitizeMarkdown(text.repeat(MAX_MARKDOWN_DEPTH + 1) + "a"), refused(depth));
+      }
+      for (const text of ["a_b <b> ", "[a][b]", "!<!--", "a\n=\n", "- \n- ", "a\n\n".repeat(2)]) {
+        await assert.rejects(
+          () => sanitizeMarkdown(fill(text, 250000)),
+          refused(/^Markdown has too many lists, lines or delimiters$/)
+        );
+      }
+    });
   }
 
   @test
   async longDocumentsAreAccepted() {
-    const row = "| `max_size` | `number` | The *size* of a [page](https://webda.io/a_b), see **limits** |\n";
-    const documents = {
-      sections: SECTION.repeat(Math.floor(250000 / SECTION.length)),
-      table: "| Name | Type | Description |\n| --- | --- | --- |\n" + row.repeat(1000),
-      list: "- an item of the list with some words\n".repeat(5000),
-      nested: "- an item\n  - a nested one\n  - another one\n".repeat(1000),
-      numbers: Array.from({ length: 5000 }, (_, i) => `${i + 1}. an item of the list\n`).join(""),
-      changelog: "* a fix ([#123](https://github.com/a/b/issues/123))\n".repeat(5000),
-      chinese: "这是一个用中文写的段落，包含**重点**和[链接](https://webda.io)。它有几句话。\n\n".repeat(4000),
-      emphasis: "*a* **b** _c_ ".repeat(10000),
-      code: "```json\n" + '{ "a_b": ["c", 1], "d": "*" },\n'.repeat(1000) + "```\n"
-    };
-    for (const [name, text] of Object.entries(documents)) {
-      const { depth, work, memory } = measureMarkdown(text, MAX_MARKDOWN_DEPTH);
-      assert.ok(depth < 10, `${name}: ${depth}`);
-      assert.ok(work < MAX_MARKDOWN_WORK, `${name}: ${work}`);
-      assert.ok(memory < MAX_MARKDOWN_MEMORY, `${name}: ${memory}`);
-    }
-    const document = fill(SECTION, 100000);
-    assert.strictEqual(await sanitizeMarkdown(document), document);
+    await this.request(async () => {
+      const row = "| `max_size` | `number` | The *size* of a [page](https://webda.io/a_b), see **limits** |\n";
+      const documents = {
+        sections: SECTION.repeat(Math.floor(250000 / SECTION.length)),
+        table: "| Name | Type | Description |\n| --- | --- | --- |\n" + row.repeat(1000),
+        list: "- an item of the list with some words\n".repeat(5000),
+        nested: "- an item\n  - a nested one\n  - another one\n".repeat(1000),
+        numbers: Array.from({ length: 5000 }, (_, i) => `${i + 1}. an item of the list\n`).join(""),
+        changelog: "* a fix ([#123](https://github.com/a/b/issues/123))\n".repeat(5000),
+        chinese: "这是一个用中文写的段落，包含**重点**和[链接](https://webda.io)。它有几句话。\n\n".repeat(4000),
+        emphasis: "*a* **b** _c_ ".repeat(10000),
+        code: "```json\n" + '{ "a_b": ["c", 1], "d": "*" },\n'.repeat(1000) + "```\n"
+      };
+      for (const [name, text] of Object.entries(documents)) {
+        const { depth, work, memory } = measureMarkdown(text, MAX_MARKDOWN_DEPTH);
+        assert.ok(depth < 10, `${name}: ${depth}`);
+        assert.ok(work < MAX_MARKDOWN_WORK, `${name}: ${work}`);
+        assert.ok(memory < MAX_MARKDOWN_MEMORY, `${name}: ${memory}`);
+      }
+      const document = fill(SECTION, 100000);
+      assert.strictEqual(await sanitizeMarkdown(document), document);
+    });
   }
 
   @test
@@ -217,7 +235,7 @@ class MarkdownBudgetTest {
         assert.deepStrictEqual(await sanitizeInput(input, { modes }), input);
         await assert.rejects(
           () => sanitizeInput(texts(1001), { modes }),
-          refused(/^t0: Markdown is longer than 1000 characters$/)
+          (err: any) => refused(/^t0: Markdown is longer than 1000 characters$/)(err) && !err.shared
         );
       },
       { maxMarkdownLength: 1000 }
@@ -226,23 +244,29 @@ class MarkdownBudgetTest {
 
   @test
   async anAbsurdLengthDoesNotBreakTheClock() {
-    await this.request(async () => assert.strictEqual(await sanitizeMarkdown("a ".repeat(1000)), "a ".repeat(1000)), {
-      maxMarkdownLength: 1e15
-    });
+    await this.requestWithClock(
+      async () => assert.strictEqual(await sanitizeMarkdown("a ".repeat(1000)), "a ".repeat(1000)),
+      {
+        maxMarkdownLength: 1e15
+      }
+    );
   }
 
   @test
   async everyTextCosts() {
-    const modes = { "texts.*": "markdown" };
-    // Nothing to parse
-    for (const text of ["", "\ufeff"]) {
-      const empty = { texts: Array(100000).fill(text) };
-      assert.deepStrictEqual(await sanitizeInput(empty, { modes }), empty);
-    }
-    await assert.rejects(
-      () => sanitizeInput({ texts: Array(100000).fill("a") }, { modes }),
-      refused(/too long to parse together$/)
-    );
+    await this.request(async () => {
+      const modes = { "texts.*": "markdown" };
+      // Nothing to parse
+      for (const text of ["", "\ufeff"]) {
+        const empty = { texts: Array(100000).fill(text) };
+        assert.deepStrictEqual(await sanitizeInput(empty, { modes }), empty);
+      }
+      // Accepted if only their length and their lines counted
+      await assert.rejects(
+        () => sanitizeInput({ texts: Array(30000).fill("a") }, { modes }),
+        (err: any) => refused(/too long to parse together$/)(err) && err.shared
+      );
+    });
   }
 
   @test
@@ -284,22 +308,26 @@ class MarkdownBudgetTest {
 
   @test
   async theTextsOfARequestShareTheWork() {
-    // Not parsed: only the work is counted
-    const text = fill("a\n=\n", 4000);
-    const { work } = measureMarkdown(text, MAX_MARKDOWN_DEPTH);
-    assert.ok(work < MAX_MARKDOWN_WORK);
-    const budget = new MarkdownBudget();
-    let parsed = 0;
-    const parse = () => ++parsed;
-    assert.throws(
-      () => {
-        for (;;) budget.parse(text, parse);
-      },
-      refused(/^The Markdown texts of the request are too long to parse together$/)
-    );
-    assert.strictEqual(parsed, Math.floor(MAX_MARKDOWN_WORK / work));
-    // A refused text spends nothing: the others are still parsed
-    assert.strictEqual(budget.parse("a", parse), parsed);
+    await this.request(async () => {
+      // Not parsed: only the work is counted
+      const text = fill("a\n=\n", 4000);
+      const { work } = measureMarkdown(text, MAX_MARKDOWN_DEPTH);
+      assert.ok(work < MAX_MARKDOWN_WORK);
+      const budget = new MarkdownBudget();
+      assert.strictEqual(budget.spent, false);
+      let parsed = 0;
+      const parse = () => ++parsed;
+      assert.throws(
+        () => {
+          for (;;) budget.parse(text, parse);
+        },
+        refused(/^The Markdown texts of the request are too long to parse together$/)
+      );
+      assert.strictEqual(parsed, Math.floor(MAX_MARKDOWN_WORK / work));
+      assert.strictEqual(budget.spent, true);
+      // A refused text spends nothing: the others are still parsed
+      assert.strictEqual(budget.parse("a", parse), parsed);
+    });
   }
 
   @test
@@ -308,18 +336,25 @@ class MarkdownBudgetTest {
       for (;;);
     };
     const long = "a".repeat(2000);
-    const late = refused(/^The Markdown texts of the request take more than 2000 ms to parse$/);
-    await this.request(async () => {
+    const late = (attribute: string) => (err: any) => {
+      // The server is slow, the text is not wrong: the request can be sent again
+      assert.ok(err instanceof MarkdownTimeout, err);
+      assert.strictEqual(err.getResponseCode(), 503);
+      assert.strictEqual(err.getCode(), "BUSY");
+      assert.strictEqual(err.message, `${attribute}The Markdown texts of the request take more than 2000 ms to parse`);
+      return true;
+    };
+    await this.requestWithClock(async () => {
       const budget = new MarkdownBudget();
-      // Do not wait for the whole time
-      (budget as any).time = 50;
       assert.strictEqual(
         budget.parse(long, value => value.length),
         2000
       );
-      assert.throws(() => budget.parse(long, endless), late);
+      // Do not wait for the whole time
+      (budget as any).time = 50;
+      assert.throws(() => budget.parse(long, endless), late(""));
       // No time is left for the next one, however short
-      assert.throws(() => budget.parse("a", value => value), late);
+      assert.throws(() => budget.parse("a", value => value), late(""));
       // An error of the parser is not hidden
       const failure = new Error("parser");
       const fail = () => {
@@ -327,7 +362,16 @@ class MarkdownBudgetTest {
       };
       assert.throws(() => new MarkdownBudget().parse(long, fail), failure);
       assert.throws(() => new MarkdownBudget().parse("a", fail), failure);
-    }, {});
+    });
+    // The attribute is named
+    await this.requestWithClock(async () => {
+      const context = {};
+      (getMarkdownBudget(context) as any).time = 0;
+      const modes = { "items.*.body": "markdown" };
+      await assert.rejects(() => sanitizeInput({ items: [{ body: "a" }] }, { modes }, context), late("items.0.body: "));
+      await assert.rejects(() => sanitizeString("a", "markdown", "notes", context), late("notes: "));
+      await assert.rejects(() => sanitizeString("a", "markdown", undefined, context), late(""));
+    });
   }
 
   @test
@@ -387,7 +431,7 @@ class MarkdownBudgetTest {
       // Each message has the budget of a request: the first two spend what was earned, and more
       for (let i = 0; i < 2; i++) {
         await pace.run(async () => message());
-        assert.ok(getMarkdownBudget(context).spent > 0.5);
+        assert.ok(getMarkdownBudget(context).usage > 0.5);
         assert.throws(message, refused(/too long to parse together$/));
       }
       const third = ask();
@@ -395,7 +439,7 @@ class MarkdownBudgetTest {
       assert.strictEqual(third.came, false);
       await advance(MARKDOWN_STREAM_PERIOD);
       assert.strictEqual(third.came, true);
-      assert.strictEqual(getMarkdownBudget(context).spent, 0);
+      assert.strictEqual(getMarkdownBudget(context).usage, 0);
       // What is earned without a message is one budget at most
       await advance(100 * MARKDOWN_STREAM_PERIOD);
       for (let i = 0; i < 2; i++) {

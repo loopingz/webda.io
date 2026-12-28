@@ -23,6 +23,10 @@ import type { OperationRule } from "../core/operationrules.js";
  */
 export class AuditEntry extends CoreModel {
   /**
+   * Storage namespace: no application record takes a key of these ones
+   */
+  static StorageNamespace = "AuditEntry";
+  /**
    * Operation ID
    */
   operationId: string;

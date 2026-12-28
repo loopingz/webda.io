@@ -9,7 +9,8 @@ import {
   type PrimaryKey,
   type QueryExecutionInfo,
   type QueryMonitorOptions,
-  type Repository
+  type Repository,
+  storageNamespace
 } from "@webda/models";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { Service } from "../services/service.js";
@@ -522,10 +523,10 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
       logDiagnostic(d);
     }
 
-    // Unrelated models whose natural keys share a keyspace overwrite each other
+    // Unrelated models whose natural keys share a keyspace take the keys of each other
     for (const [store, storedModels] of storeModels) {
       for (const collision of store.checkKeys(storedModels)) {
-        const message = `Store ${store.getName()}: ${collision.models.join(", ")} share the keyspace "${collision.keyspace}" with natural primary keys: equal keys overwrite each other (create fails with "Already exists", get returns the other model). Route them to separate stores.`;
+        const message = `Store ${store.getName()}: ${collision.models.join(", ")} share the keyspace "${collision.keyspace}" with natural primary keys: an object cannot be created under a key another model uses ("Already exists"). Route them to separate stores.`;
         if (Store.loggedKeyCollisions.has(message)) continue;
         Store.loggedKeyCollisions.add(message);
         useLog("WARN", message);
@@ -1197,26 +1198,39 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
    *
    * A model and its subclasses share a keyspace on purpose. Two unrelated models with natural keys (anything but
    * a generated `uuid`) do not see each other: a `Tag` slug equal to a `Post` slug is the same storage key, so
-   * creating the second fails and reading it returns the first.
+   * creating the second fails.
    * @param models - the models routed to this store, fallback models included
    * @returns the colliding keyspaces
    */
   checkKeys(models: ModelClass[] = this.getModels()): KeyCollision[] {
     const entries: KeyspaceEntry[] = [];
+    const framework = new Set<string>();
     for (const model of models) {
       const meta = useModelMetadata(model);
       if (!meta || !Array.isArray(meta.PrimaryKey)) continue;
-      // The framework models key on values nobody picks (token hashes, prefixed denylist entries, provider uids,
-      // random OAuth codes): they fall back to the Registry together in most applications and do not collide
-      if (meta.Identifier.startsWith("Webda/")) continue;
+      // The framework models do not collide together; the ones with a namespace do with the ones of the application
+      // on a store without namespaces: a client choosing a key could take the one of a token or of an identity
+      const internal = meta.Identifier.startsWith("Webda/");
+      if (internal && (this.hasNamespaces() || !storageNamespace(model))) continue;
+      if (internal) framework.add(meta.Identifier);
       entries.push({
         Identifier: meta.Identifier,
-        PrimaryKey: meta.PrimaryKey,
+        // Even under a `uuid`, the framework names its keys itself (the entries of the registry): never random ones
+        PrimaryKey: internal ? ["StorageNamespace"] : meta.PrimaryKey,
         Ancestors: meta.Ancestors ?? [],
         keyspace: this.getKeyspace(model)
       });
     }
-    return findKeyCollisions(entries);
+    return findKeyCollisions(entries).filter(({ models }) => models.some(id => !framework.has(id)));
+  }
+
+  /**
+   * Whether the records of the framework models (tokens, identities, registry...) are stored under keys of their own,
+   * see `StorageNamespace`
+   * @returns true when no application model can take one of their keys
+   */
+  protected hasNamespaces(): boolean {
+    return false;
   }
 
   abstract getRepository<T extends ModelClass>(model: T): Repository<T>;

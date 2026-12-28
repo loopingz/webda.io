@@ -6,7 +6,7 @@ import { WebdaApplicationTest } from "@webda/core/lib/test/index.js";
 /**
  * Localstack endpoint used by the tests
  */
-export const LOCALSTACK = "http://localhost:4566";
+export const LOCALSTACK = process.env.LOCALSTACK_ENDPOINT || "http://localhost:4566";
 
 /**
  * Credentials accepted by localstack

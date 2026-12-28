@@ -11,6 +11,10 @@ import type { PolicyStatement } from "./compiler.js";
  */
 export class IAMPolicy extends Model {
   /**
+   * Storage namespace: no application record takes a key of these ones
+   */
+  static StorageNamespace = "IAMPolicy";
+  /**
    * Definition of the primary key
    */
   [WEBDA_PRIMARY_KEY] = ["name"] as const;

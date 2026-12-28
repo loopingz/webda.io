@@ -1,4 +1,5 @@
 import { toAggregationQuery } from "@webda/ql";
+import { UpdateConditionFailError } from "@webda/core";
 import { SQLRepository } from "@webda/sql";
 import type { SQLClient } from "@webda/sql";
 import { describe, expect, it } from "vitest";
@@ -116,12 +117,14 @@ describe("SQLiteDialect writes", () => {
 
   it("emptyPatchKeepsData", async () => {
     const { repo, last } = recorder();
-    await repo.patch("a", { __type: "X" } as any);
-    expect(last().q).toBe("UPDATE items SET data = json_set(data, '$.__type', json(?1)) WHERE uuid=?2");
-    await repo.patch("a", {});
-    expect(last().q).toBe(
-      "UPDATE items SET data = CASE WHEN json_type(data, '$.__type') IS NOT NULL THEN json_set((data), '$.__type', COALESCE(json(?2) ->> lower(data ->> '$.__type'), data ->> '$.__type')) ELSE data END WHERE uuid=?1"
-    );
+    // The stored type is never taken from the data
+    for (const data of [{}, { __type: "X" } as any]) {
+      await repo.patch("a", data);
+      expect(last().q).toBe(
+        "UPDATE items SET data = CASE WHEN json_type(data, '$.__type') IS NOT NULL THEN json_set((data), '$.__type', COALESCE(json(?2) ->> lower(data ->> '$.__type'), data ->> '$.__type')) ELSE data END WHERE uuid=?1"
+      );
+      expect(last().values).toEqual(["a", "{}"]);
+    }
   });
 
   it("rejectsInvalidKeys", async () => {
@@ -139,21 +142,23 @@ describe("SQLiteDialect writes", () => {
     expect(last().values).toEqual(["n", "a"]);
     await repo.incrementAttributes("a", { count: 2, other: -1 } as any);
     expect(last().q).toBe(
-      "UPDATE items SET data = json_set(data, '$.count', COALESCE(data ->> '$.count', 0) + ?2, '$.other', COALESCE(data ->> '$.other', 0) + ?3) WHERE uuid=?1"
+      "UPDATE items SET data = json_set(data, '$.count', COALESCE(data ->> '$.count', 0) + ?1, '$.other', COALESCE(data ->> '$.other', 0) + ?2) WHERE uuid=?3"
     );
-    expect(last().values).toEqual(["a", 2, -1]);
+    expect(last().values).toEqual([2, -1, "a"]);
     await repo.upsertItemToCollection("a", "files" as any, { name: "l'été" } as any);
     expect(last().q).toBe(
-      "UPDATE items SET data = json_set(data, '$.files', json(json_insert(COALESCE(data -> '$.files', '[]'), '$[#]', json(?2)))) WHERE uuid=?1"
+      "UPDATE items SET data = json_set(data, '$.files', json(json_insert(COALESCE(data -> '$.files', '[]'), '$[#]', json(?1)))) WHERE uuid=?2"
     );
     expect(last().q).not.toContain("l'été");
     await repo.upsertItemToCollection("a", "files" as any, { name: "x" } as any, 1, "hash", "h2");
     expect(last().q).toMatch(
-      /CASE WHEN json_array_length\(COALESCE\(data -> '\$\.files', '\[\]'\)\) > 1 THEN json_set\(COALESCE\(data -> '\$\.files', '\[\]'\), '\$\[1\]', json\(\?2\)\) ELSE json_insert.* AND data ->> '\$\.files\[1\]\.hash' = \?3$/
+      /CASE WHEN json_array_length\(COALESCE\(data -> '\$\.files', '\[\]'\)\) > 1 THEN json_set\(COALESCE\(data -> '\$\.files', '\[\]'\), '\$\[1\]', json\(\?1\)\) ELSE json_insert.* AND data ->> '\$\.files\[1\]\.hash' = \?3$/
     );
-    await repo.upsertItemToCollection("a", "files" as any, { name: "x" } as any, undefined, "hash", "h2");
-    expect(last().q).toMatch(/ AND 0 = \?3$/);
-    expect(last().values).toEqual(["a", JSON.stringify({ name: "x" }), "h2"]);
+    expect(last().values).toEqual([JSON.stringify({ name: "x" }), "a", "h2"]);
+    // An append has no item to check
+    await expect(
+      repo.upsertItemToCollection("a", "files" as any, { name: "x" } as any, undefined, "hash", "h2")
+    ).rejects.toThrow(UpdateConditionFailError);
     await repo.deleteItemFromCollection("a", "files" as any, 0);
     expect(last().q).toMatch(/json_remove\(COALESCE\(data -> '\$\.files', '\[\]'\), '\$\[0\]'\)/);
     await repo.deleteItemFromCollection("a", "files" as any, 0, "hash", "h2");
@@ -171,11 +176,11 @@ describe("SQLiteDialect writes", () => {
       );
       await repo.incrementAttributes("a", { count: 2 } as any);
       expect(last().q).toMatch(
-        new RegExp(`^UPDATE items SET data = json_set\\(json_set\\(data, '\\$\\.count', .* \\+ \\?2\\)${at}1$`)
+        new RegExp(`^UPDATE items SET data = json_set\\(json_set\\(data, '\\$\\.count', .* \\+ \\?1\\)${at}2$`)
       );
       await repo.upsertItemToCollection("a", "files" as any, { name: "x" } as any);
       expect(last().q).toMatch(
-        new RegExp(`^UPDATE items SET data = json_set\\(json_set\\(data, '\\$\\.files', .*\\)${at}1$`)
+        new RegExp(`^UPDATE items SET data = json_set\\(json_set\\(data, '\\$\\.files', .*\\)${at}2$`)
       );
       await repo.deleteItemFromCollection("a", "files" as any, 0);
       expect(last().q).toMatch(

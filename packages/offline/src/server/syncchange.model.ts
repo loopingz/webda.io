@@ -9,6 +9,10 @@ import { CoreModel } from "@webda/core";
  */
 export class SyncChange extends CoreModel {
   /**
+   * Storage namespace: no application record takes a key of these ones
+   */
+  static StorageNamespace = "SyncChange";
+  /**
    * Sortable sequence: zero-padded epoch ms, per-process counter, instance id
    */
   seq: string;

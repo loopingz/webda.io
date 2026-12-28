@@ -245,7 +245,7 @@ class MigrateTest extends EmailTest {
         ["c1", "github"]
       ]) {
         const key = `${uid}:${provider}`;
-        assert.strictEqual(JSON.parse(this.storage.get(key)).__type, "WebdaTest/MigrateIdent", key);
+        assert.strictEqual(JSON.parse(this.storage.get(`$webda$Ident$${key}`)).__type, "WebdaTest/MigrateIdent");
         assert.ok(!this.storage.has(`${uid}_${provider}`));
         const ident = await MigrateIdent.ref(Ident.key(uid, provider)).get();
         assert.ok(ident instanceof MigrateIdent);

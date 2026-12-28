@@ -268,11 +268,22 @@ export async function checkLegacyTypeVisibility(harness: LegacyTypesHarness): Pr
   const iterated: string[] = [];
   for await (const item of (V3Dog as any).iterate("")) iterated.push(item.uuid);
   assert.deepStrictEqual(iterated.sort(), ["d1", "p1", "p2"]);
-  // get by key is unfiltered: the resolved class, or the repository model keeping an unknown type
+  // Operations by key see the same rows as the queries: a row of another model or of an unknown type is not found
   assert.ok((await (V3Animal as any).ref("d1").get()) instanceof V3Dog);
-  const unknown: any = await (V3Animal as any).ref("u1").get();
-  assert.strictEqual(unknown.constructor, V3Animal);
-  assert.strictEqual(unknown.__type, "Gone/Model");
+  for (const [model, key] of [
+    [V3Animal, "u1"],
+    [V3Animal, "g1"],
+    [V3Plant, "p1"],
+    [V3Plant, "a4"],
+    [V3Dog, "a5"]
+  ] as [any, string][]) {
+    await assert.rejects(() => model.ref(key).get(), /Not found/, `${model.name} should not see ${key}`);
+    assert.strictEqual(await model.ref(key).exists(), false);
+    await assert.rejects(() => model.ref(key).patch({ name: "changed" }), `${model.name} should not write ${key}`);
+    await model.ref(key).delete();
+  }
+  assert.strictEqual((await (V3Animal as any).ref("p1").get()).name, "upper puppy");
+  assert.strictEqual((await (V3Plant as any).ref("g1").get()).name, "alias plant");
   // Bulk statements only touch the rows of the model
   assert.strictEqual(await (V3Dog as any).getRepository().updateMany("UPDATE SET name = 'dog' WHERE name != ''"), 3);
   assert.deepStrictEqual(await uuids(V3Animal, "name = 'dog'"), ["d1", "p1", "p2"]);

@@ -1,6 +1,11 @@
 import { suite, test } from "@webda/test";
 import { ModelNotFoundError, SecretString, useDynamicService, useModel, UpdateConditionFailError } from "@webda/core";
-import { checkCreateWithoutPrimaryKey, checkTimestamps } from "@webda/core/lib/test/index.js";
+import {
+  checkConditionalWrites,
+  checkCreateWithoutPrimaryKey,
+  checkModelIsolation,
+  checkTimestamps
+} from "@webda/core/lib/test/index.js";
 import * as QL from "@webda/ql";
 import { expect, vi } from "vitest";
 import { addAzureModda, AzureTest } from "../../test/fixture.js";
@@ -10,6 +15,7 @@ const sdk = vi.hoisted(() => ({
   documents: new Map<string, any>(),
   version: 0,
   failWrite: false,
+  filter: undefined as undefined | ((query: any) => (doc: any) => boolean),
   patches: vi.fn(),
   query: vi.fn(),
   create: vi.fn(async () => ({})),
@@ -75,7 +81,9 @@ vi.mock("@azure/cosmos", () => {
         return {
           async fetchNext() {
             return {
-              resources: [...sdk.documents.values()].slice(0, options.maxItemCount),
+              resources: [...sdk.documents.values()]
+                .filter(sdk.filter?.(query) ?? (() => true))
+                .slice(0, options.maxItemCount),
               continuationToken: undefined
             };
           }
@@ -114,6 +122,47 @@ class CosmosTest extends AzureTest {
     await checkTimestamps(useDynamicService<CosmosStore>("Cosmos").getRepository(model), model, {
       data: index => ({ name: `dates-${index}` })
     });
+  }
+
+  @test async conditionalWrites() {
+    const store = useDynamicService<CosmosStore>("Cosmos");
+    await checkConditionalWrites(store.getRepository(useModel("WebdaTest/Task")), {
+      data: index => ({ uuid: `cond${index}`, name: "conditions" })
+    });
+  }
+
+  @test async modelIsolation() {
+    const store = useDynamicService<CosmosStore>("Cosmos");
+    const getContainer = () =>
+      store["client"].database(store.parameters.database).container(store.parameters.container);
+    sdk.documents.clear();
+    // The equality and type conditions of the check, evaluated as Cosmos does
+    sdk.filter = ({ query, parameters }) => {
+      const code = query
+        .replace("SELECT * FROM c WHERE ", "")
+        .replace(/ AND /g, " && ")
+        .replace(/ (!?)= /g, (_: string, not: string) => ` ${not || "="}== `)
+        .replace(/ARRAY_CONTAINS\((@p\d+), ([^)]*)\)/g, "$1.includes($2)");
+      const evaluate = new Function(
+        "c",
+        ...parameters.map((p: any) => p.name.replace("@", "$")),
+        `return ${code.replace(/@/g, "$")}`
+      );
+      return doc => evaluate(doc, ...parameters.map((p: any) => p.value));
+    };
+    try {
+      const [owner, other] = ["WebdaTest/Task", "Webda/User"].map(
+        model => new CosmosRepository(useModel(model), ["uuid"], getContainer)
+      );
+      await checkModelIsolation(owner, other, {
+        data: index => ({ uuid: `iso${index}`, name: "isolated" }),
+        // The user has no such field to assign; see bulkStatementsGoThroughThePerKeyPrimitives
+        skip: ["updateMany"]
+      });
+    } finally {
+      sdk.filter = undefined;
+      sdk.documents.clear();
+    }
   }
 
   @test async generatedKeysAndCrud() {

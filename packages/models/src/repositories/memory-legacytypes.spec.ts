@@ -129,12 +129,9 @@ class MemoryRepositoryLegacyTypesTest {
     assert.ok(p1 instanceof Puppy);
     assert.strictEqual(p1.__type, "Zoo/Puppy");
     assert.ok(!Object.keys(p1).includes("__type"));
-    // An unknown type read by key loads as the repository model and keeps its stored type
-    const u1: any = await this.repos.animal.get("u1");
-    assert.strictEqual(u1.constructor, Animal);
-    assert.strictEqual(u1.__type, "Gone/Thing");
-    // A row of an unrelated model is still refused
-    await assert.rejects(() => this.repos.plant.get("d1"), /does not belong/);
+    // A row of an unknown type belongs to no model, a row of another model is not found
+    await assert.rejects(() => this.repos.animal.get("u1"), /Not found: u1/);
+    await assert.rejects(() => this.repos.plant.get("d1"), /Not found: d1/);
     // Saving writes the current identifier; a subclass row keeps its subclass identifier
     await this.repos.animal.patch("a2", { name: "patched" } as any);
     await this.repos.animal.patch("p1", { name: "patched" } as any);
@@ -246,13 +243,14 @@ class MemoryRepositoryLegacyTypesTest {
   }
 
   @test
-  async unresolvedStoredTypeIsKeptOnSave() {
+  async unresolvedStoredTypeIsLeftUntouched() {
     this.setup(true);
     this.seed({ u1: { __type: "Gone/Thing", name: "unknown" }, a1: { __type: "Zoo/Animal", name: "current" } });
-    await this.repos.animal.patch("u1", { name: "patched" } as any);
-    const stored = JSON.parse(this.shared.get("u1")!);
-    assert.strictEqual(stored.__type, "Gone/Thing");
-    assert.strictEqual(stored.value.name, "patched");
+    const stored = this.shared.get("u1");
+    await assert.rejects(() => this.repos.animal.patch("u1", { name: "patched" } as any), /Not found/);
+    await this.repos.animal.delete("u1");
+    await assert.rejects(() => (Animal as any).create({ uuid: "u1", name: "new" }), /Already exists/);
+    assert.strictEqual(this.shared.get("u1"), stored);
     await this.repos.animal.patch("a1", { name: "patched" } as any);
     assert.strictEqual(JSON.parse(this.shared.get("a1")!).__type, "Zoo/Animal");
   }
@@ -293,7 +291,7 @@ class MemoryRepositoryLegacyTypesTest {
     envelope.$serializer.type = "@webda/models/Gone";
     envelope.__type = "Zoo/Dog";
     this.shared.set("g", JSON.stringify(envelope));
-    await assert.rejects(() => this.repos.plant.get("g"), /Serializer for type '@webda\/models\/Gone' not found/);
+    await assert.rejects(() => this.repos.plant.get("g"), /Not found: g/);
   }
 
   @test
@@ -338,7 +336,7 @@ class MemoryRepositoryLegacyTypesTest {
     assert.strictEqual(((await plants.get("tiny-url")) as any).name, "tiny-url");
     assert.deepStrictEqual((await plants.query("")).results.map((item: any) => item.uuid).sort(), ["keys", "tiny-url"]);
     // A row of another Webda 4 model is still refused
-    await assert.rejects(() => plants.get("other"), /does not belong/);
+    await assert.rejects(() => plants.get("other"), /Not found: other/);
     // The document stores filter on these types, and a write stamps the root
     assert.ok(plants.tableRootAncestorTypes().includes("Webda/CoreModel"));
     assert.ok(plants.tableRootAncestorTypes().includes("CoreModel"));

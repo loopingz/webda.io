@@ -187,6 +187,16 @@ function storedType(item: any): string | undefined {
 }
 
 /**
+ * The `__type` of the item a refused write returns: the document client leaves it in the DynamoDB form
+ * @param item - the item, undefined when the key does not exist
+ * @returns the type, undefined when there is none
+ */
+function rawType(item: any): string | undefined {
+  const type = item?.[TYPE_ATTRIBUTE];
+  return typeof type === "string" ? type : type?.S;
+}
+
+/**
  * DynamoDB-backed repository for a single model class
  *
  * Every object is stored as one item, keyed by the string primary key in the
@@ -238,14 +248,17 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   /**
    * Convert a model or plain object to a DynamoDB item
    * @param data - the object to convert
+   * @param fallbackType - the type to stamp when the object declares none
    * @returns the item
    */
-  toItem(data: any): any {
+  toItem(data: any, fallbackType: string | undefined = (this.model as any).Metadata?.Identifier): any {
     const item = cleanObject(data);
     item[KEY_ATTRIBUTE] = this.getKey(data);
-    item[TYPE_ATTRIBUTE] = (data as any)?.constructor?.Metadata?.Identifier ?? (this.model as any).Metadata?.Identifier;
-    if (item[TYPE_ATTRIBUTE] === undefined) {
-      delete item[TYPE_ATTRIBUTE];
+    // A type found in the data is never trusted
+    delete item[TYPE_ATTRIBUTE];
+    const type = this.declaredType(data) ?? fallbackType;
+    if (type) {
+      item[TYPE_ATTRIBUTE] = type;
     }
     return item;
   }
@@ -294,14 +307,157 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   setWriteCondition(params: any, writeCondition: any, field: string): void {
     params.ExpressionAttributeNames ??= {};
     params.ExpressionAttributeValues ??= {};
-    params.ExpressionAttributeNames["#cf"] = field;
+    let path = "#cf";
+    if (field.includes(".")) {
+      path = this.attributePath(field, params.ExpressionAttributeNames, "cf");
+    } else {
+      params.ExpressionAttributeNames["#cf"] = field;
+    }
     if (writeCondition instanceof Date) {
       writeCondition = serializeDate(writeCondition);
     }
-    params.ExpressionAttributeValues[":cf"] = writeCondition;
+    params.ExpressionAttributeValues[":cf"] = writeCondition ?? null;
+    // No expected value: the attribute is absent, or null
+    const condition =
+      writeCondition === undefined || writeCondition === null
+        ? `(attribute_not_exists(${path}) OR ${path} = :cf)`
+        : `${path} = :cf`;
     params.ConditionExpression = params.ConditionExpression
-      ? `${params.ConditionExpression} AND #cf = :cf`
-      : "#cf = :cf";
+      ? `${params.ConditionExpression} AND ${condition}`
+      : condition;
+  }
+
+  /**
+   * Add the write condition of a collection item to the DynamoDB parameters: see `matchesItemCondition`
+   * @param params - the DynamoDB parameters, with the collection as `#col`
+   * @param key - the item key, for the error
+   * @param index - the index of the item, undefined to append
+   * @param field - the field of the item to check, undefined to compare the item itself
+   * @param expected - the expected value, `undefined` or `null` for an absent field
+   * @throws UpdateConditionFailError for the condition of an append: there is no item to check
+   */
+  protected setItemCondition(params: any, key: string, index: number | undefined, field: any, expected: any): void {
+    if (!this.hasItemCondition(field, expected)) {
+      return;
+    }
+    if (index === undefined) {
+      throw new UpdateConditionFailError(key as any, String(field), expected);
+    }
+    const item = `#col[${index}]`;
+    let path = item;
+    if (field !== undefined && field !== null) {
+      params.ExpressionAttributeNames["#field"] = String(field);
+      path += ".#field";
+    }
+    params.ExpressionAttributeValues = {
+      ...params.ExpressionAttributeValues,
+      ":condValue": expected instanceof Date ? serializeDate(expected) : (expected ?? null)
+    };
+    params.ConditionExpression +=
+      expected === undefined || expected === null
+        ? ` AND attribute_exists(${item}) AND (attribute_not_exists(${path}) OR ${path} = :condValue)`
+        : ` AND ${path} = :condValue`;
+  }
+
+  /**
+   * Stored types of the items of this model that a condition expression can name
+   * @returns the types, undefined for a model without metadata
+   */
+  protected conditionTypes(): string[] | undefined {
+    const ids = this.buildClassFilterIdentifiers();
+    if (!ids) {
+      return undefined;
+    }
+    return [
+      ...new Set([
+        ...ids,
+        ...this.acceptedTypes(),
+        ...(this.belongsToModel(undefined) ? ["", ...this.tableRootAncestorTypes()] : [])
+      ])
+    ];
+  }
+
+  /**
+   * Restrict a write to an item of this model: the item of another model sharing the table is not found
+   * @param params - the DynamoDB parameters
+   * @param stored - the stored type to accept, null for an untyped item, undefined for every type of the model
+   * @returns the parameters with the condition
+   */
+  protected withClassCondition(params: any, stored?: string | null): any {
+    const types = stored === undefined ? this.conditionTypes() : stored === null ? [] : [stored];
+    if (!types) {
+      return params;
+    }
+    const conditions: string[] = [];
+    const values: Record<string, string> = {};
+    types.forEach((type, i) => (values[`:type${i}`] = type));
+    // IN takes 100 operands
+    const names = Object.keys(values);
+    for (let i = 0; i < names.length; i += 100) {
+      conditions.push(`#type IN (${names.slice(i, i + 100).join(", ")})`);
+    }
+    if (stored === null || (stored === undefined && this.belongsToModel(undefined))) {
+      conditions.push("attribute_not_exists(#type)");
+    }
+    return {
+      ...params,
+      ConditionExpression: `${params.ConditionExpression} AND (${conditions.join(" OR ")})`,
+      ExpressionAttributeNames: { ...params.ExpressionAttributeNames, "#type": TYPE_ATTRIBUTE },
+      ExpressionAttributeValues: { ...params.ExpressionAttributeValues, ...values }
+    };
+  }
+
+  /**
+   * Run a write on an item of this model, in one conditional request
+   *
+   * A condition expression cannot compare types without their case, as `belongsToModel` does: a refused write tells
+   * the stored type, and is sent again for this very type when it is another form of a type of the model.
+   * @param operation - the client method
+   * @param build - the parameters, `ConditionExpression` included, for a stored type (undefined when not known)
+   * @param refused - the error of a refused write
+   * @param stored - the stored type when known, null for an untyped item
+   * @returns the DynamoDB response
+   */
+  protected async writeItem(
+    operation: "put" | "update" | "delete",
+    build: (stored?: string | null) => any,
+    refused: () => Error,
+    stored?: string | null
+  ): Promise<any> {
+    const params = {
+      ...this.withClassCondition(build(stored), stored),
+      ReturnValuesOnConditionCheckFailure: "ALL_OLD"
+    };
+    if (params.ExpressionAttributeValues && !Object.keys(params.ExpressionAttributeValues).length) {
+      delete params.ExpressionAttributeValues;
+    }
+    try {
+      return await (this.client as any)[operation](params);
+    } catch (err) {
+      if (!(err instanceof ConditionalCheckFailedException)) {
+        throw err;
+      }
+      const found = rawType((err as any).Item);
+      const tried = stored === undefined ? (this.conditionTypes() ?? [found]).includes(found!) : stored === found;
+      if (typeof found === "string" && !tried && this.belongsToModel(found)) {
+        return this.writeItem(operation, build, refused, found);
+      }
+      throw refused();
+    }
+  }
+
+  /**
+   * Error of a refused write: the condition did not hold, or the item does not exist for this model
+   * @param key - the item key
+   * @param conditional - whether a write condition was given
+   * @param field - the field checked
+   * @param expected - the expected value
+   * @returns the error
+   */
+  protected refusedWrite(key: string, conditional: boolean, field?: any, expected?: any): Error {
+    return conditional
+      ? new UpdateConditionFailError(key as any, field, expected)
+      : new StoreNotFoundError(key as any, this.storeName);
   }
 
   /**
@@ -330,7 +486,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
         Key: { [KEY_ATTRIBUTE]: key }
       })
     ).Item;
-    if (!item) {
+    if (!item || !this.belongsToModel(storedType(item))) {
       throw new ModelNotFoundError(String(key));
     }
     return this.fromItem(item);
@@ -338,15 +494,26 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
 
   /** @override */
   async exists(primaryKey: any): Promise<boolean> {
-    const item = (
+    const item = await this.readType(this.getKey(primaryKey), false);
+    return item !== undefined && this.belongsToModel(storedType(item));
+  }
+
+  /**
+   * Read the key and the type of an item
+   * @param key - the item key
+   * @param consistent - whether to read the last write
+   * @returns the two attributes, undefined when the item does not exist
+   */
+  protected async readType(key: string, consistent: boolean): Promise<any | undefined> {
+    return (
       await this.client.get({
         TableName: this.table,
-        Key: { [KEY_ATTRIBUTE]: this.getKey(primaryKey) },
-        ProjectionExpression: "#k",
-        ExpressionAttributeNames: { "#k": KEY_ATTRIBUTE }
+        Key: { [KEY_ATTRIBUTE]: key },
+        ProjectionExpression: "#k, #type",
+        ExpressionAttributeNames: { "#k": KEY_ATTRIBUTE, "#type": TYPE_ATTRIBUTE },
+        ConsistentRead: consistent
       })
     ).Item;
-    return item !== undefined;
   }
 
   /** @override */
@@ -376,26 +543,30 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   /** @override */
   async update(data: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getKey(data);
-    const params: any = {
-      TableName: this.table,
-      Item: this.toItem(data),
-      ConditionExpression: "attribute_exists(#k)",
-      ExpressionAttributeNames: { "#k": KEY_ATTRIBUTE }
-    };
-    if (conditionField) {
-      this.setWriteCondition(params, condition, conditionField);
-    }
-    try {
-      await this.client.put(params);
-    } catch (err) {
-      if (err instanceof ConditionalCheckFailedException) {
-        if (!conditionField) {
-          throw new StoreNotFoundError(key as any, this.storeName);
-        }
-        throw new UpdateConditionFailError(key as any, conditionField, condition);
+    const refused = () => this.refusedWrite(key, Boolean(conditionField), conditionField, condition);
+    const build = (stored?: string | null) => {
+      const params: any = {
+        TableName: this.table,
+        Item: this.toItem(data, stored ? (this.legacyTypeRewrites()[stored.toLowerCase()] ?? stored) : undefined),
+        ConditionExpression: "attribute_exists(#k)",
+        ExpressionAttributeNames: { "#k": KEY_ATTRIBUTE }
+      };
+      if (conditionField) {
+        this.setWriteCondition(params, condition, conditionField);
       }
-      throw err;
+      return params;
+    };
+    let stored: string | null | undefined;
+    if (!this.declaredType(data) && this.conditionTypes()) {
+      // Plain data (ModelRef.update) keeps the stored type: a write through a parent repository never re-types a
+      // subclass item. A put replaces the whole item, so the type is read first and the write conditioned on it.
+      const item = await this.readType(key, true);
+      if (!item || !this.belongsToModel(storedType(item))) {
+        throw refused();
+      }
+      stored = rawType(item) ?? null;
     }
+    await this.writeItem("put", build, refused, stored);
   }
 
   /** @override */
@@ -407,7 +578,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     const ExpressionAttributeNames = { "#k": KEY_ATTRIBUTE };
     let i = 1;
     for (const attr in object) {
-      if (attr === KEY_ATTRIBUTE || this.pks.includes(attr) || object[attr] === undefined) {
+      if (attr === KEY_ATTRIBUTE || attr === TYPE_ATTRIBUTE || this.pks.includes(attr) || object[attr] === undefined) {
         continue;
       }
       sets.push(`#a${i} = :v${i}`);
@@ -415,13 +586,11 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       ExpressionAttributeNames[`#a${i}`] = attr;
       i++;
     }
-    if (!sets.length) {
-      return;
-    }
     const params: any = {
       TableName: this.table,
       Key: { [KEY_ATTRIBUTE]: key },
-      UpdateExpression: "SET " + sets.join(", "),
+      // Nothing to write: the condition is still checked
+      ...(sets.length ? { UpdateExpression: "SET " + sets.join(", ") } : {}),
       ConditionExpression: "attribute_exists(#k)",
       ExpressionAttributeValues,
       ExpressionAttributeNames,
@@ -432,18 +601,12 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     if (conditionField) {
       this.setWriteCondition(params, condition, conditionField);
     }
-    try {
-      const res = await this.client.update(params);
-      await this.rewriteLegacyType(key, res.Attributes?.[TYPE_ATTRIBUTE]);
-    } catch (err) {
-      if (err instanceof ConditionalCheckFailedException) {
-        if (!conditionField) {
-          throw new StoreNotFoundError(key as any, this.storeName);
-        }
-        throw new UpdateConditionFailError(key as any, conditionField, condition);
-      }
-      throw err;
-    }
+    const res = await this.writeItem(
+      "update",
+      () => params,
+      () => this.refusedWrite(key, Boolean(conditionField), conditionField, condition)
+    );
+    await this.rewriteLegacyType(key, res.Attributes?.[TYPE_ATTRIBUTE]);
   }
 
   /**
@@ -484,18 +647,25 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     const key = this.getKey(primaryKey);
     const params: any = {
       TableName: this.table,
-      Key: { [KEY_ATTRIBUTE]: key }
+      Key: { [KEY_ATTRIBUTE]: key },
+      ConditionExpression: "attribute_exists(#k)",
+      ExpressionAttributeNames: { "#k": KEY_ATTRIBUTE }
     };
     if (conditionField) {
       this.setWriteCondition(params, condition, conditionField);
     }
+    let missing = false;
+    const refused = () => {
+      missing = true;
+      return this.refusedWrite(key, true, conditionField, condition);
+    };
     try {
-      await this.client.delete(params);
+      await this.writeItem("delete", () => params, refused);
     } catch (err) {
-      if (err instanceof ConditionalCheckFailedException) {
-        throw new UpdateConditionFailError(key as any, conditionField, condition);
+      // Deleting a missing item is not an error
+      if (!missing || conditionField) {
+        throw err;
       }
-      throw err;
     }
   }
 
@@ -533,17 +703,12 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     if (conditionField) {
       this.setWriteCondition(params, condition, conditionField);
     }
-    try {
-      await this.client.update(this.withUpdateDate(params));
-    } catch (err) {
-      if (err instanceof ConditionalCheckFailedException) {
-        if (!conditionField) {
-          throw new StoreNotFoundError(key as any, this.storeName);
-        }
-        throw new UpdateConditionFailError(key as any, conditionField, condition);
-      }
-      throw err;
-    }
+    this.withUpdateDate(params);
+    await this.writeItem(
+      "update",
+      () => params,
+      () => this.refusedWrite(key, Boolean(conditionField), conditionField, condition)
+    );
   }
 
   /** @override */
@@ -574,17 +739,12 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     if (conditionField) {
       this.setWriteCondition(params, condition, conditionField);
     }
-    try {
-      await this.client.update(this.withUpdateDate(params));
-    } catch (err) {
-      if (err instanceof ConditionalCheckFailedException) {
-        if (!conditionField) {
-          throw new StoreNotFoundError(key as any, this.storeName);
-        }
-        throw new UpdateConditionFailError(key as any, conditionField, condition);
-      }
-      throw err;
-    }
+    this.withUpdateDate(params);
+    await this.writeItem(
+      "update",
+      () => params,
+      () => this.refusedWrite(key, Boolean(conditionField), conditionField, condition)
+    );
   }
 
   /** @override */
@@ -617,24 +777,16 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       }
       params.UpdateExpression = `SET #col[${index}] = :item`;
       ExpressionAttributeValues[":item"] = cleanObject(item);
-      if (itemWriteCondition !== undefined) {
-        ExpressionAttributeValues[":condValue"] = itemWriteCondition;
-        ExpressionAttributeNames["#field"] = itemWriteConditionField;
-        params.ConditionExpression += ` AND #col[${index}].#field = :condValue`;
-      }
     }
+    this.setItemCondition(params, key, index, itemWriteConditionField, itemWriteCondition);
+    this.withUpdateDate(params);
+    const conditional = this.hasItemCondition(itemWriteConditionField, itemWriteCondition);
+    const refused = () => this.refusedWrite(key, conditional, itemWriteConditionField, itemWriteCondition);
     try {
-      await this.client.update(this.withUpdateDate(params));
+      await this.writeItem("update", () => params, refused);
     } catch (err) {
-      if (err instanceof ConditionalCheckFailedException) {
-        if (itemWriteCondition === undefined) {
-          throw new StoreNotFoundError(key as any, this.storeName);
-        }
-        throw new UpdateConditionFailError(key as any, itemWriteConditionField, itemWriteCondition);
-      } else if (err.name === "ValidationException") {
-        throw new StoreNotFoundError(key as any, this.storeName);
-      }
-      throw err;
+      // The collection does not exist
+      throw err.name === "ValidationException" ? refused() : err;
     }
   }
 
@@ -658,23 +810,15 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       ConditionExpression: "attribute_exists(#k)",
       ExpressionAttributeNames
     };
-    if (itemWriteCondition !== undefined) {
-      params.ExpressionAttributeValues = { ":condValue": itemWriteCondition };
-      ExpressionAttributeNames["#field"] = itemWriteConditionField;
-      params.ConditionExpression += ` AND #col[${index}].#field = :condValue`;
-    }
+    this.setItemCondition(params, key, index, itemWriteConditionField, itemWriteCondition);
+    this.withUpdateDate(params);
+    const conditional = this.hasItemCondition(itemWriteConditionField, itemWriteCondition);
+    const refused = () => this.refusedWrite(key, conditional, itemWriteConditionField, itemWriteCondition);
     try {
-      await this.client.update(this.withUpdateDate(params));
+      await this.writeItem("update", () => params, refused);
     } catch (err) {
-      if (err instanceof ConditionalCheckFailedException) {
-        if (itemWriteCondition === undefined) {
-          throw new StoreNotFoundError(key as any, this.storeName);
-        }
-        throw new UpdateConditionFailError(key as any, itemWriteConditionField, itemWriteCondition);
-      } else if (err.name === "ValidationException") {
-        throw new StoreNotFoundError(key as any, this.storeName);
-      }
-      throw err;
+      // The collection does not exist
+      throw err.name === "ValidationException" ? refused() : err;
     }
   }
 

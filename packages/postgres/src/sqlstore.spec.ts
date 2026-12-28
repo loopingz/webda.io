@@ -181,7 +181,7 @@ describe("PostgresRepository table readiness", () => {
       [
         "upsertItemToCollection",
         () => repo.upsertItemToCollection("a", "tags", { v: 1 } as any),
-        /jsonb_build_array\(\$2::jsonb\)/
+        /jsonb_build_array\(\$1::jsonb\)/
       ],
       ["deleteItemFromCollection", () => repo.deleteItemFromCollection("a", "tags", 0), /- 0/],
       ["__clean", () => repo.__clean(), /^DELETE FROM items$/]
@@ -255,8 +255,8 @@ describe("PostgresRepository collection items with quotes (#670)", () => {
     const { q, values } = statements.pop()!;
     expect(q).not.toContain("l'été");
     expect(q).not.toContain("OR 1=1");
-    expect(q).toContain("jsonb_build_array($2::jsonb)");
-    expect(values).toEqual(["a", JSON.stringify(item)]);
+    expect(q).toContain("jsonb_build_array($1::jsonb)");
+    expect(values).toEqual([JSON.stringify(item), "a"]);
   });
 
   it("binds a replaced item as a parameter, keeping the write condition last", async () => {
@@ -264,9 +264,9 @@ describe("PostgresRepository collection items with quotes (#670)", () => {
     await repo.upsertItemToCollection("a", "files", item, 1, "hash", "it's");
     const { q, values } = statements.pop()!;
     expect(q).not.toContain("l'été");
-    expect(q).toContain("'{1}', $2::jsonb");
+    expect(q).toContain("'{1}', $1::jsonb");
     expect(q).toMatch(/->>'hash'=\$3$/);
-    expect(values).toEqual(["a", JSON.stringify(item), "it's"]);
+    expect(values).toEqual([JSON.stringify(item), "a", "it's"]);
   });
 });
 

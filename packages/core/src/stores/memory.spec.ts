@@ -1,7 +1,9 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { MemoryStore, StoreParameters, useModel } from "../index.js";
+import { MemoryStore, StoreParameters, useApplication, useModel } from "../index.js";
+import { UuidModel } from "@webda/models";
 import { WebdaApplicationTest } from "../test/application.js";
+import { checkConditionalWrites, checkModelIsolation } from "../test/index.js";
 
 /**
  * MemoryStore model wiring and the Webda 3 → 4 types migration
@@ -49,6 +51,51 @@ class MemoryStoreModelsTest extends WebdaApplicationTest {
     assert.strictEqual(store.handleModel(project), 0);
     assert.strictEqual(store.handleModel(subProject), 0);
     assert.strictEqual(store.handleModel(useModel("WebdaDemo/AnotherSubProject")), -1);
+  }
+
+  /**
+   * Models of an application sharing one store with the framework ones
+   */
+  @test
+  async sharedStore() {
+    const models = useApplication().getModels() as any;
+    /** A model without schema */
+    class First extends UuidModel {
+      static Metadata: any = {
+        Identifier: "WebdaTest/SharedFirst",
+        PrimaryKey: ["uuid"],
+        Ancestors: [],
+        Subclasses: []
+      };
+    }
+    /** Another one, not related */
+    class Second extends UuidModel {
+      static Metadata: any = { ...First.Metadata, Identifier: "WebdaTest/SharedSecond" };
+    }
+    First.registerSerializer(true, "WebdaTest/SharedFirst");
+    Second.registerSerializer(true, "WebdaTest/SharedSecond");
+    this.registerModel(First, "WebdaTest/SharedFirst", First.Metadata);
+    this.registerModel(Second, "WebdaTest/SharedSecond", Second.Metadata);
+    try {
+      const store = new MemoryStore("shared", new StoreParameters().load({ models: Object.keys(models) })).resolve();
+      const [first, second] = [First, Second].map(model => store.getRepository(model as any));
+      await checkConditionalWrites(first);
+      await first.deleteMany("DELETE");
+      await checkModelIsolation(first, second);
+
+      const registry = store.getRepository(useModel("Webda/RegistryEntry"));
+      await first.create({ uuid: "keys", secret: "application" } as any);
+      await registry.create({ uuid: "keys", secret: "framework" } as any);
+      assert.strictEqual(((await registry.get("keys")) as any).secret, "framework");
+      assert.strictEqual(((await first.get("keys")) as any).secret, "application");
+      await assert.rejects(
+        () => first.create({ uuid: "$webda$RegistryEntry$other" } as any),
+        (err: any) => err.code === "RESERVED_KEY"
+      );
+    } finally {
+      delete models["WebdaTest/SharedFirst"];
+      delete models["WebdaTest/SharedSecond"];
+    }
   }
 
   @test

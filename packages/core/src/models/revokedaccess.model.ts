@@ -6,6 +6,10 @@ import { Model, WEBDA_PRIMARY_KEY } from "@webda/models";
  */
 export class RevokedAccess extends Model {
   /**
+   * Storage namespace: no application record takes a key of these ones
+   */
+  static StorageNamespace = "RevokedAccess";
+  /**
    * [webda primary key]
    */
   [WEBDA_PRIMARY_KEY] = ["key"] as const;

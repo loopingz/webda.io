@@ -5,8 +5,10 @@ import { AndExpression, escape, WebdaQLError, PrependCondition, parse, toAggrega
 import {
   checkAggregation,
   checkCount,
+  checkConditionalWrites,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
+  checkModelIsolation,
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
@@ -134,6 +136,37 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
   async timestamps() {
     const model = useModel("Webda/OwnerModel");
     await checkTimestamps(this.store!.getRepository(model), model);
+  }
+
+  @test
+  async conditionalWrites() {
+    const client = this.store!.getClient();
+    const repo = new PostgresRepository<any>(Row as any, ["uuid"], client, "smoke_idents");
+    await checkConditionalWrites(repo as any, { data: index => ({ uuid: `cond${index}` }) });
+    // The condition of an item is its value without a field, its absence with an undefined value
+    await repo.create({ uuid: "tags", tags: ["x", "y"], files: [{ name: "a" }] });
+    await assert.rejects(
+      () => repo.upsertItemToCollection("tags", "tags", "z", 0, undefined, "y"),
+      UpdateConditionFailError
+    );
+    await repo.upsertItemToCollection("tags", "tags", "z", 0, undefined, "x");
+    await repo.deleteItemFromCollection("tags", "files", 0, "hash", undefined);
+    await assert.rejects(
+      () => repo.deleteItemFromCollection("tags", "files", 0, "hash", undefined),
+      UpdateConditionFailError
+    );
+    const stored: any = await repo.get("tags");
+    assert.deepStrictEqual([stored.tags, stored.files], [["z", "y"], []]);
+  }
+
+  @test
+  async modelIsolation() {
+    const [a, b] = [AggA, AggB].map(
+      model => new PostgresRepository<any>(model as any, ["uuid"], this.store!.getClient(), "smoke_idents")
+    );
+    await checkModelIsolation(a as any, b as any, {
+      data: index => ({ uuid: `iso${index}` })
+    });
   }
 
   @test
@@ -920,7 +953,8 @@ export class PostgresStoreResolveTableTest extends WebdaApplicationTest {
       new PostgresRepository(useModel("Webda/OwnerModel"), ["uuid"], store.client as any, "idents")
     );
     await repo.exists("x");
-    assert.deepStrictEqual(statements, ["SELECT uuid FROM idents WHERE uuid=$1"]);
+    assert.strictEqual(statements.length, 1);
+    assert.match(statements[0], /^SELECT uuid FROM idents WHERE uuid=\$1 AND \(lower\(data->>'__type'\) IN/);
   }
 
   @test

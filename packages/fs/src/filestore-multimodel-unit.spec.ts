@@ -3,8 +3,8 @@ import * as assert from "assert";
 import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
-import { Ident, User } from "@webda/core";
-import { WebdaApplicationTest } from "@webda/core/lib/test";
+import { Ident, User, useService } from "@webda/core";
+import { checkConditionalWrites, WebdaApplicationTest } from "@webda/core/lib/test";
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), "fs-multimodel-"));
 
@@ -41,6 +41,38 @@ class FileStoreMultiModelTest extends WebdaApplicationTest {
       (await Ident.query("")).results.map(i => i.getUUID()),
       ["a@x.com:email"]
     );
+  }
+
+  @test
+  async conditionalWrites() {
+    await checkConditionalWrites(User.getRepository() as any, {
+      attribute: "displayName",
+      removable: "locale",
+      counter: "_mfaAttempts",
+      collection: "badges"
+    });
+  }
+
+  @test
+  async operationsByKeyOnlyReachOwnRecords() {
+    const store: any = useService("Files" as any);
+    // A record written before the framework models had their own keys
+    fs.writeFileSync(path.join(folder, "old.json"), JSON.stringify({ uuid: "old", __type: "Webda/Ident" }));
+    const users: any = User.getRepository();
+    await assert.rejects(() => users.get("old"), /Not found/);
+    assert.strictEqual(await users.exists("old"), false);
+    await assert.rejects(() => users.patch("old", { displayName: "x" }));
+    await users.delete("old");
+    assert.ok(fs.existsSync(path.join(folder, "old.json")));
+    // The new ones have their own file names, no user can be created there
+    await Ident.getRepository().create(new Ident({ ...Ident.key("a@x.com", "email") } as any));
+    const key = [...store.getStorage().keys()].find((k: string) => k.startsWith("$webda$Ident$"));
+    assert.ok(key);
+    await assert.rejects(
+      () => users.create({ uuid: key }),
+      (err: any) => err.code === "RESERVED_KEY"
+    );
+    assert.deepStrictEqual(store.checkKeys(), []);
   }
 
   @test
@@ -83,6 +115,6 @@ class FileStoreMultiModelTest extends WebdaApplicationTest {
     assert.ok(await Ident.ref("o_ld@x.com_email" as any).exists());
     await Ident.ref("o_ld@x.com_email" as any).delete();
     assert.ok(!fs.existsSync(path.join(folder, "o_ld@x.com_email.json")));
-    assert.ok(fs.existsSync(path.join(folder, "123:google.json")));
+    assert.ok(fs.existsSync(path.join(folder, "$webda$Ident$123:google.json")));
   }
 }

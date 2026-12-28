@@ -39,6 +39,10 @@ export interface GrantIdentity {
  */
 export class OAuthCode extends Model {
   /**
+   * Storage namespace: no application record takes a key of these ones
+   */
+  static StorageNamespace = "OAuthCode";
+  /**
    * [webda primary key]
    */
   [WEBDA_PRIMARY_KEY] = ["hash"] as const;
@@ -91,6 +95,10 @@ export class OAuthCode extends Model {
  * @WebdaModel
  */
 export class OAuthDeviceCode extends Model {
+  /**
+   * Storage namespace: no application record takes a key of these ones
+   */
+  static StorageNamespace = "OAuthDeviceCode";
   /**
    * [webda primary key]
    */
@@ -151,6 +159,10 @@ export class OAuthDeviceCode extends Model {
  */
 export class OAuthGrant extends Model {
   /**
+   * Storage namespace: no application record takes a key of these ones
+   */
+  static StorageNamespace = "OAuthGrant";
+  /**
    * [webda primary key]
    */
   [WEBDA_PRIMARY_KEY] = ["uuid"] as const;
@@ -187,6 +199,10 @@ export class OAuthGrant extends Model {
  * @WebdaModel
  */
 export class OAuthRegisteredClient extends Model {
+  /**
+   * Storage namespace: no application record takes a key of these ones
+   */
+  static StorageNamespace = "OAuthRegisteredClient";
   /**
    * [webda primary key]
    */

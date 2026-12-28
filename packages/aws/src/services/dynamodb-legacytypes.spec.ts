@@ -222,4 +222,35 @@ class DynamoStoreLegacyTypesTest extends WebdaAwsTest {
     assert.ok(odd instanceof Animal);
     assert.strictEqual(odd.__type, 5);
   }
+
+  @test
+  async writesByKeyOfEveryStoredForm() {
+    const store = (await this.harness.createStore("LegacyTypesWrites", ["Webda/V3Animal"])) as any;
+    const TableName = store.getRawTables()[0].name;
+    const animals: any = store.getRepository(useModel("Webda/V3Animal"));
+    const read = async (uuid: string) => (await store._client.get({ TableName, Key: { uuid } })).Item;
+    // A condition expression compares the exact type: any other case is found from the refused write
+    for (const [uuid, __type] of [
+      ["w1", "wEbDa/V3aNiMaL"],
+      ["w2", undefined]
+    ]) {
+      await store._client.put({ TableName, Item: { uuid, ...(__type ? { __type } : {}), name: "old", count: 1 } });
+      await animals.incrementAttributes(uuid, ["count"], "count", 1);
+      await assert.rejects(() => animals.incrementAttributes(uuid, ["count"], "count", 1));
+      await animals.update({ uuid, name: "new" });
+      const item = await read(uuid!);
+      assert.strictEqual(item.name, "new");
+      assert.strictEqual(item.__type, "Webda/V3Animal");
+      await store._client.put({ TableName, Item: { uuid, ...(__type ? { __type } : {}) } });
+      await animals.delete(uuid);
+      assert.strictEqual(await read(uuid!), undefined);
+    }
+    await assert.rejects(() => animals.update({ uuid: "missing", name: "new" }), /not found/i);
+    // A type without a current form is kept
+    const inner: any = new DynamoRepository(useModel("Webda/V3Animal"), ["uuid"], store._client, TableName);
+    inner.legacyTypeRewrites = () => ({});
+    await store._client.put({ TableName, Item: { uuid: "w3", __type: "Webda/V3Dog" } });
+    await inner.update({ uuid: "w3", name: "new" });
+    assert.strictEqual((await read("w3")).__type, "Webda/V3Dog");
+  }
 }

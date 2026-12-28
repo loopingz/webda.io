@@ -7,8 +7,10 @@ import * as k8s from "@kubernetes/client-node";
 import * as WebdaQL from "@webda/ql";
 import {
   checkAggregation,
+  checkConditionalWrites,
   checkCount,
   checkCreateWithoutPrimaryKey,
+  checkModelIsolation,
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
@@ -220,6 +222,28 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
   @test
   async aggregationConformance() {
     await checkAggregation(this.repository(Item) as any, { native: false });
+  }
+
+  @test
+  async conditionalWrites() {
+    // Status and spec are two resources of the API: a condition covers the one it is written with
+    for (const options of [{}, { statusFields: ["counter"], labelFields: ["note"] }]) {
+      await checkConditionalWrites(this.repository(Item, { ...options, maxRetries: 20 }) as any, {
+        data: index => ({ uuid: `cond${index}` })
+      });
+      this.api.resources.clear();
+    }
+  }
+
+  @test
+  async modelIsolation() {
+    /** A model sharing the resources without extending the other one */
+    class Other extends Item {
+      static Metadata = { Identifier: "Test/Other", Subclasses: [] as any[] };
+    }
+    await checkModelIsolation(this.repo as any, this.repository(Other) as any, {
+      data: index => ({ uuid: `iso${index}` })
+    });
   }
 
   @test
@@ -619,6 +643,9 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
       (err: any) => err instanceof StoreNotFoundError && /items/.test(err.message)
     );
 
+    // Deleting a missing object is a no-op, unless a condition was expected to hold
+    await repo.delete("missing");
+    await assert.rejects(() => repo.delete("missing", "count", 2), UpdateConditionFailError);
     // Deleted by someone else between the condition check and the delete
     this.api.failures = [{ method: "DELETE", code: 404 }];
     await assert.rejects(() => repo.delete("bare", "count", 2), UpdateConditionFailError);
@@ -930,7 +957,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
         () =>
           (rawRepo as any).write(
             { metadata: { name: "u1", labels: {}, annotations: {} }, spec: {}, status: { _mfaAttempts: 0 } },
-            { uuid: "u1", _mfaAttempts: 1 }
+            { uuid: "u1", email: "changed@webda.io", _mfaAttempts: 1 }
           ),
         /status 500/
       );

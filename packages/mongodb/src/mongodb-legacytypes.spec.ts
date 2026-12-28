@@ -13,7 +13,7 @@ import {
 import { useModel } from "@webda/core";
 import { MongoParameters, MongoStore } from "./mongodb.service.js";
 
-const MONGO_URL = "mongodb://root:webda.io@localhost:37017";
+const MONGO_URL = process.env.WEBDA_MONGO_URL || "mongodb://root:webda.io@localhost:37017";
 
 /**
  * The legacy types conformance suite of `@webda/core`, on MongoDB: Webda 3 documents of a collection shared by two

@@ -83,7 +83,13 @@ class FireStoreErrorsTest extends WebdaApplicationTest {
       "age/name": { name: new Set(["asc"]), age: new Set(["desc"]) }
     });
     const update = vi.fn();
-    const ref = vi.spyOn(repository, "getDocumentRef").mockReturnValue({ id: "unit", update });
+    const ref = vi.spyOn(repository, "getDocumentRef").mockReturnValue({ id: "unit" });
+    const transaction = (write: any) => async (callback: any) =>
+      callback({
+        get: async () => ({ data: () => ({ uuid: "unit" }) }),
+        update: (_ref: any, args: any) => write(args)
+      });
+    repository.firestore.runTransaction = transaction(update);
     try {
       // An object built without saving it
       const user = await repository.create({ uuid: "unsaved" }, false);
@@ -106,9 +112,14 @@ class FireStoreErrorsTest extends WebdaApplicationTest {
       class Dated extends User {
         static Metadata: any = { ...(User as any).Metadata, Timestamps: { updatedAt: "modified" } };
       }
-      const dated: any = new FireStoreRepository(Dated, ["uuid"], {} as any, "unit");
       const datedUpdate = vi.fn();
-      const datedRef = vi.spyOn(dated, "getDocumentRef").mockReturnValue({ id: "unit", update: datedUpdate });
+      const dated: any = new FireStoreRepository(
+        Dated,
+        ["uuid"],
+        { runTransaction: transaction(datedUpdate) } as any,
+        "unit"
+      );
+      const datedRef = vi.spyOn(dated, "getDocumentRef").mockReturnValue({ id: "unit" });
       try {
         await dated.incrementAttributes("unit", { d: 2 });
         assert.deepStrictEqual(Object.keys(datedUpdate.mock.calls[0][0]), ["modified", "d"]);

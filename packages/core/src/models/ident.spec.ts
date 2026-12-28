@@ -95,7 +95,7 @@ class IdentTest extends WebdaApplicationTest {
     assert.strictEqual((await Ident.ref("a_b@x.com_email" as any).get()).email, "a_b@x.com");
     await Ident.ref("a_b@x.com_email" as any).delete();
     assert.strictEqual(storage.has("a_b@x.com_email"), false);
-    assert.ok(storage.has("p3:google"));
+    assert.ok(storage.has("$webda$Ident$p3:google"));
   }
 
   @test

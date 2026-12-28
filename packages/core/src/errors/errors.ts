@@ -1,4 +1,4 @@
-import { ModelNotFoundError } from "@webda/models";
+import { ModelNotFoundError, ReservedKeyError } from "@webda/models";
 
 /**
  * Error with a code
@@ -239,10 +239,11 @@ export function isNotFound(err: unknown): err is NotFound | ModelNotFoundError {
 }
 
 /**
- * Whether an error carries an HTTP status meant for the client (a {@link HttpError} or a {@link ModelNotFoundError})
+ * Whether an error carries an HTTP status meant for the client (a {@link HttpError}, or a {@link ModelNotFoundError} or
+ * {@link ReservedKeyError} of a repository)
  * @param err - the error
  * @returns true for an HTTP error
  */
-export function isHttpError(err: unknown): err is HttpError | ModelNotFoundError {
-  return err instanceof HttpError || err instanceof ModelNotFoundError;
+export function isHttpError(err: unknown): err is HttpError | ModelNotFoundError | ReservedKeyError {
+  return err instanceof HttpError || err instanceof ModelNotFoundError || err instanceof ReservedKeyError;
 }

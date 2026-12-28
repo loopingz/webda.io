@@ -53,6 +53,16 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
   }
 
   /**
+   * The wrapped repository is the one filtering the rows
+   * @override
+   */
+  asTableRoot(): this {
+    const view = super.asTableRoot();
+    view.repository = this.repository.asTableRoot();
+    return view;
+  }
+
+  /**
    * Increment numeric attributes with event emission
    * @override
    */

@@ -1,4 +1,36 @@
 /**
+ * An object cannot be created under this key: it is in the part of the storage reserved to the framework
+ */
+export class ReservedKeyError extends Error {
+  /** Error code, as a Webda `CodeError` */
+  readonly code = "RESERVED_KEY";
+
+  /**
+   * Create the error of a reserved key
+   */
+  constructor() {
+    super("Reserved primary key");
+    this.name = "ReservedKeyError";
+  }
+
+  /**
+   * Return the error code, as a Webda `CodeError`
+   * @returns the error code
+   */
+  getCode(): string {
+    return this.code;
+  }
+
+  /**
+   * HTTP status of a request failing on it
+   * @returns 400
+   */
+  getResponseCode(): number {
+    return 400;
+  }
+}
+
+/**
  * The model a repository is asked for does not exist
  *
  * Thrown by `Repository.get()` (so by `ModelRef.get()` and `Model.ref(key).get()`) on a missing key. It answers a

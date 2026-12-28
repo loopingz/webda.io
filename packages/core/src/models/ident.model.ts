@@ -38,6 +38,10 @@ const SEPARATOR = ":";
  * @WebdaModel
  */
 export class Ident extends Model {
+  /**
+   * Storage namespace: no application record takes a key of these ones
+   */
+  static StorageNamespace = "Ident";
   /** Composite primary key */
   [WEBDA_PRIMARY_KEY] = ["providerUid", "provider"] as const;
   // Must stay a string literal: the content mapper reads it textually

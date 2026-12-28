@@ -113,6 +113,17 @@ function identIdentifiers(IdentModel: any): Set<string> {
 }
 
 /**
+ * Repository reading the v3 rows of an ident model: v3 typed them `Webda/Ident`, whatever subclass the application
+ * uses now. Its rows are only idents once checked with {@link isLegacyIdent}.
+ * @param IdentModel - ident model of the application
+ * @returns the repository
+ */
+export function legacyRepository(IdentModel: ModelClass<Ident>): any {
+  const repository: any = (IdentModel as any).getRepository();
+  return repository.asTableRoot();
+}
+
+/**
  * Upgrade a v3 ident: create the `"<providerUid>:<provider>"` record, then delete the v3 one
  *
  * Idempotent and crash-safe: when the new record already exists (an earlier upgrade stopped before the delete,
@@ -186,7 +197,7 @@ export async function upgradeIdent(
     }
   }
   if (!options.dryRun) {
-    await IdentModel.ref(uid as any).delete();
+    await legacyRepository(IdentModel).delete(uid);
   }
   return ident;
 }

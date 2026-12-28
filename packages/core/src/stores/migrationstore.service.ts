@@ -246,6 +246,17 @@ export class MigrationRepository<T extends ModelClass> extends AbstractRepositor
   }
 
   /**
+   * The repositories of the two stores are the ones filtering the rows
+   * @override
+   */
+  asTableRoot(): this {
+    return Object.defineProperties(super.asTableRoot(), {
+      sourceRepo: { get: () => this.sourceRepo.asTableRoot() },
+      targetRepo: { get: () => this.targetRepo.asTableRoot() }
+    });
+  }
+
+  /**
    * Active read/query repository based on migration completion state
    * @returns source repository until completed, target repository once completed
    */

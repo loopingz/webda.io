@@ -43,18 +43,6 @@ export function toLabelValue(value: unknown): string | undefined {
 }
 
 /**
- * Model identifier an object declares: the `__type` it was read with, else the identifier of its class
- * @param item - the object
- * @returns the identifier, undefined for plain data
- */
-function declaredType(item: any): string | undefined {
-  const own = Object.getOwnPropertyDescriptor(item, "__type");
-  if (own && !own.enumerable && typeof own.value === "string") return own.value;
-  const clazz = Object.getPrototypeOf(item)?.constructor;
-  return clazz && clazz !== Object ? clazz.Metadata?.Identifier : undefined;
-}
-
-/**
  * Memory repository storing plain JSON rows, as the custom resources hold them
  */
 class PlainMemoryRepository<T extends ModelClass> extends MemoryRepository<T> {
@@ -64,7 +52,8 @@ class PlainMemoryRepository<T extends ModelClass> extends MemoryRepository<T> {
    */
   serialize(item: InstanceType<T>): string {
     const row = JSON.parse(JSON.stringify(item));
-    const type = declaredType(item);
+    delete row.__type;
+    const type = this.declaredType(item);
     if (type) row.__type = type;
     return JSON.stringify(row);
   }
@@ -163,7 +152,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
     const name = this.toName(this.getPrimaryKey(item).toString());
     const spec = JSON.parse(JSON.stringify(item));
     delete spec.__type;
-    const type = declaredType(item) ?? current?.metadata.annotations?.[TYPE_ANNOTATION];
+    const type = this.declaredType(item) ?? current?.metadata.annotations?.[TYPE_ANNOTATION];
     for (const field of this.pks) delete spec[field];
     // The status keys the model does not own (e.g. the operator's conditions) are kept
     const status: Record<string, any> = { ...current?.status };
@@ -236,22 +225,26 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
    * Read the resource of a key
    * @param key - the primary key as a string
    * @returns the resource
-   * @throws Error `Not found` when it does not exist
+   * @throws Error `Not found` when it does not exist, or holds an object of another model
    */
   protected async read(key: string): Promise<CustomResource> {
+    let resource: CustomResource;
     try {
-      return await this.resources.get(this.toName(key));
+      resource = await this.resources.get(this.toName(key));
     } catch (err) {
       if (isApiStatus(err, 404)) throw new ModelNotFoundError(key);
       throw err;
     }
+    if (!this.belongsToModel(this.typeOf(resource))) throw new ModelNotFoundError(key);
+    return resource;
   }
 
   /**
    * Write an object over the resource it was read from: spec, labels and annotations with the read resourceVersion,
    * then the status
    *
-   * The status is written with the latest resourceVersion: a concurrent status change is overwritten.
+   * Once the spec is written, the status is written with the latest resourceVersion: a concurrent status change is
+   * overwritten. Without a spec change, the status alone is conditioned on the read resourceVersion.
    * @param current - the resource read
    * @param item - the new object
    * @throws ApiException 409 when the resource changed since it was read
@@ -272,7 +265,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
         await this.resources.replaceStatus({ ...written, status });
         return;
       } catch (err) {
-        if (!isApiStatus(err, 409) || attempt >= this.maxRetries) throw err;
+        if (!isApiStatus(err, 409) || attempt >= this.maxRetries || written === current) throw err;
         written = await this.resources.get(current.metadata.name);
       }
     }
@@ -284,18 +277,6 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
    */
   protected getCollectionName(): string {
     return (this.model as any).Metadata?.Identifier ?? this.resources.type.plural;
-  }
-
-  /**
-   * Whether a field of an object has the expected value (dates compare with their ISO string)
-   * @param item - the object
-   * @param field - the field, dotted for a nested one
-   * @param condition - the expected value
-   * @returns true when it has
-   */
-  protected conditionHolds(item: any, field: string, condition: any): boolean {
-    const value = WebdaQL.ComparisonExpression.getAttributeValue(item, String(field).split("."));
-    return JSON.stringify(value) === JSON.stringify(condition);
   }
 
   /**
@@ -337,7 +318,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
         throw new UpdateConditionFailError(key, conditionField ?? itemConditionField, condition ?? itemCondition);
       }
       const item = this.fromResource(current);
-      if (conditionField && !this.conditionHolds(item, conditionField, condition)) {
+      if (conditionField && !this.matchesCondition(item, conditionField, condition)) {
         throw new UpdateConditionFailError(key, conditionField, condition);
       }
       const storage = new Map<string, string>();
@@ -444,7 +425,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
       {
         itemConditionField: itemWriteConditionField,
         itemCondition: itemWriteCondition,
-        missing: itemWriteCondition !== undefined ? "condition" : "store"
+        missing: this.hasItemCondition(itemWriteConditionField, itemWriteCondition) ? "condition" : "store"
       }
     );
   }
@@ -464,7 +445,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
       {
         itemConditionField: itemWriteConditionField,
         itemCondition: itemWriteCondition,
-        missing: itemWriteCondition !== undefined ? "condition" : "store"
+        missing: this.hasItemCondition(itemWriteConditionField, itemWriteCondition) ? "condition" : "store"
       }
     );
   }
@@ -474,24 +455,19 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
     const key = this.getPrimaryKey(primaryKey).toString();
     const name = this.toName(key);
     for (let attempt = 1; ; attempt++) {
-      let resourceVersion: string | undefined;
-      if (conditionField) {
-        let current: CustomResource;
-        try {
-          current = await this.read(key);
-        } catch (err) {
-          if (err instanceof ModelNotFoundError) {
-            throw new UpdateConditionFailError(key, conditionField, condition);
-          }
-          throw err;
-        }
-        if (!this.conditionHolds(this.fromResource(current), conditionField, condition)) {
-          throw new UpdateConditionFailError(key, conditionField, condition);
-        }
-        resourceVersion = current.metadata.resourceVersion;
+      let current: CustomResource;
+      try {
+        current = await this.read(key);
+      } catch (err) {
+        if (!(err instanceof ModelNotFoundError)) throw err;
+        if (conditionField) throw new UpdateConditionFailError(key, conditionField, condition);
+        return;
+      }
+      if (conditionField && !this.matchesCondition(this.fromResource(current), conditionField, condition)) {
+        throw new UpdateConditionFailError(key, conditionField, condition);
       }
       try {
-        await this.resources.delete(name, resourceVersion);
+        await this.resources.delete(name, current.metadata.resourceVersion);
         return;
       } catch (err) {
         if (isApiStatus(err, 404)) {

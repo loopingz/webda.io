@@ -153,6 +153,31 @@ Where a missing object is an expected case (create on first use, optional parent
 `null` instead of throwing. Where the object must exist, drop the check: the `404` is already the answer. See
 [Missing keys](../Concepts/Stores/Repositories.md#missing-keys).
 
+## Records of another model
+
+Every operation of a repository is confined to the records of its model and of its subclasses. When several models
+share a table, a collection or a memory store, `Task.ref(key)` on the key of an `Invoice` answers as for a missing
+object: Webda 3 loaded it as a `Task`. `create` still fails with `Already exists`, since the key is taken. Use a common
+parent model to reach both.
+
+- The `__type` of a record comes from its class. A `__type` in the data given to `create`, `update` or `patch` is
+  dropped.
+- A record whose stored type no model resolves is not found by its key either. Declare a `@WebdaAlias` on the model
+  that replaces it, see [Stores](./Stores-v3-to-v4.md).
+- A subclass does not reach the records typed as its parent. Webda 3 idents keep working with a custom ident model:
+  the login and `webda auth migrate` read them on purpose. For your own models, list the subclass first in the `models`
+  of its store, or read these records with `repository.asTableRoot()` and check what you get.
+- `incrementAttributes` and `incrementAttribute` check their condition in every store, and fail with an
+  `UpdateConditionFailError` when it does not hold; the SQL and Firestore stores ignored it.
+- An `undefined` or `null` expected value means that the attribute is absent, in every write. A condition on a
+  collection item needs the index of an existing item: an append with a condition is refused.
+- `FireStore` keeps an item appended twice twice, as the other stores do.
+
+The memory and file stores keep the records of the framework models (registry, idents, sessions, tokens) under keys
+starting with `$webda$`, which no application model can create. The records written before keep their key and need no
+migration. The other stores have no such namespace: give the framework models a store or a table of their own, the
+startup check warns when they share one with application models whose keys come from the client.
+
 ## Thrown HTTP statuses
 
 Webda 3 answered with the status an operation threw (`throw 404`). Webda 4 answers with the status of a

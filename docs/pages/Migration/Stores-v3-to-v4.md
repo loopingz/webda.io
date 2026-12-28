@@ -1,6 +1,6 @@
 # Stores: v3 to v4
 
-With the Memory, File, PostgreSQL, SQLite, MongoDB and DynamoDB stores, Webda 4 reads the data Webda 3 wrote, on the
+With the Memory, File, PostgreSQL, SQLite, MongoDB, DynamoDB and Firestore stores, Webda 4 reads the data Webda 3 wrote, on the
 same database, without a manual step. You run `webda migrate` when you choose: it rewrites the Webda 3 types to the
 Webda 4 format, can be resumed, and is safe to run again.
 
@@ -10,17 +10,16 @@ Webda 4 format, can be resumed, and is safe to run again.
 | `PostgresStore`, `SQLiteStore` | yes                | yes             | exact (`GROUP BY`)    |
 | `MongoStore`                   | yes                | yes             | exact (`$group`)      |
 | `DynamoStore`                  | yes                | yes             | scan, up to `maxRows` |
-| `FireStore`                    | not filtered       | no              | no                    |
+| `FireStore`                    | yes                | yes             | scan, up to `maxRows` |
 
-`FireStore` neither stamps nor filters `__type`: its documents stay visible whatever type Webda 3 stored, and they
-load as the model of their collection. The authentication data (idents, users) has its own command,
+The authentication data (idents, users) has its own command,
 `webda auth migrate`.
 
 ## Before the first Webda 4 login
 
 Start Webda 4 on a copy of the database first, and read the startup check and `webda migrate --dry-run`: they list
 the legacy, untyped and unknown types of every store. A row whose type no model resolves (a deleted or renamed
-model without `@WebdaAlias`, a model moved to another store) is invisible to queries.
+model without `@WebdaAlias`, a model moved to another store) is invisible to queries, and is not found by its key.
 
 This matters most for the authentication models. When the `User` and `Ident` rows of an existing account are not
 found, the first login on Webda 4 creates a **new user** and new idents: the passkeys, tokens and objects of the
@@ -54,7 +53,13 @@ stamps the namespaced identifier (`MyApp/Transaction`). Webda 4 resolves a store
 A row loads as the class its type resolves to, so a subclass row loads as the subclass. Queries, counts,
 aggregations and bulk statements of a model see its rows and the rows of its subclasses, whatever form their type
 has. When such a row is saved, it gets the current identifier. A row without `__type` belongs to the first model of
-the store's `models`, the table root, and is seen by the queries of that model and of its ancestors.
+the store's `models`, the table root, and is seen by that model and its ancestors. When the store lists no model,
+as a default store does, there is no table root and every model sees it.
+
+The operations by key follow the same rule as the queries: `get`, `exists`, `update`, `patch`, `delete`, the
+increments and the collection writes of a model only reach the rows of this model and of its subclasses, and answer
+as for a missing key otherwise. A row typed as a strict ancestor of a model is one of its rows only as the root of its
+table: list the model in the `models` of its store, or run `webda migrate`.
 
 A row whose type resolves to an ancestor of the table root is handled like a row without `__type`: in a store whose
 first model is `MyApp/User extends Webda/User`, a row stored as `webda/user` or `CoreModel` loads as `MyApp/User`,
@@ -66,12 +71,21 @@ the crypto `keys`, application counters). A Webda 4 model can extend `Model` wit
 does: `CoreModel` (`Webda/CoreModel`) still counts as an ancestor of every table root, so these rows load as the root
 of their table and `webda migrate` rewrites them to it (`CoreModel → Webda/RegistryEntry`).
 
-## MongoDB and DynamoDB
+## MongoDB, DynamoDB and Firestore
 
 A `MongoStore` keeps every model of the store in its `collection`. A `DynamoStore` keeps them in its `table`, unless
 `tables` maps a model elsewhere. Untyped documents and items belong to the first model of `models` stored in the
 collection or table. MongoDB matches the stored types in the query itself, case-insensitively. DynamoDB cannot compare
 case-insensitively, so it filters the scanned items in memory, as it already did for the subclasses.
+
+A `FireStore` stamps `__type` on the documents it writes, and gives it to a document without type when a model updates
+or patches it. Every model has its own collection, except the first one of `models` (kept in `collection`) and the ones
+`collections` maps. The documents written before are untyped and need no change while one model uses the collection.
+When several models share it, the untyped documents belong to the first of them in `models`, and the other models do
+not see their old documents any more. Before upgrading such a store, set `__type` to the identifier of their model on
+the documents of the other models, then run `webda migrate`, which stamps the first model on the remaining ones. The
+queries of a shared collection read the documents of the other models to leave them out: give a large model its own
+collection.
 
 Saving a document of a legacy type writes its current identifier: MongoDB in the same update, DynamoDB with a second
 update conditioned on the type it replaces.

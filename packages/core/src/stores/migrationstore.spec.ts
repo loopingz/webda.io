@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { useRepository } from "@webda/models";
 import { WebdaApplicationTest } from "../test/application.js";
-import { useApplication } from "../application/hooks.js";
+import { useApplication, useModel } from "../application/hooks.js";
 import { useRegistry } from "../models/registry.model.js";
 import { User } from "../models/user.model.js";
 import { Ident } from "../models/ident.model.js";
@@ -114,6 +114,21 @@ class MigrationStoreTest extends WebdaApplicationTest {
     await migration.init();
 
     return { source, target, migration };
+  }
+
+  @test
+  async viewAsTableRoot() {
+    const { source, target, migration } = await this.createStores();
+    const row = JSON.stringify({ uuid: "old", __type: "Webda/User", displayName: "Old" });
+    source.storage.set("old", row);
+    target.storage.set("old", row);
+    // A row typed as the parent is not one of the subclass, unless asked as the owner of the storage
+    const repository: any = migration.getRepository(useModel("Webda/SimpleUser"));
+    assert.strictEqual(await repository.exists("old"), false);
+    const view = repository.asTableRoot();
+    assert.strictEqual((await view.get("old")).displayName, "Old");
+    await view.delete("old");
+    assert.deepStrictEqual([source.storage.has("old"), target.storage.has("old")], [false, false]);
   }
 
   @test

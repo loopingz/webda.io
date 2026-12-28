@@ -10,6 +10,10 @@ import { canActInIAMOperation } from "./active.js";
  */
 export class IAMPolicyAttachment extends CoreModel {
   /**
+   * Storage namespace: no application record takes a key of these ones
+   */
+  static StorageNamespace = "IAMPolicyAttachment";
+  /**
    * `user:<uuid>`, `group:<name>`, `authenticated`, `anonymous`, or for applications `app:<name>`,
    * `app-group:<name>`, `app-issuer:<issuer>` and `authenticated-app`
    */

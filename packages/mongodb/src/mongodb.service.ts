@@ -206,24 +206,6 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
   }
 
   /**
-   * The type an object written by the application declares: the `__type` its document was read with
-   * (non-enumerable, set by {@link fromDocument}), else the identifier of its class. Plain data declares none.
-   * @param item - the object
-   * @returns the model identifier, undefined for plain data
-   */
-  protected declaredType(item: any): string | undefined {
-    if (!item || typeof item !== "object") {
-      return undefined;
-    }
-    const own = Object.getOwnPropertyDescriptor(item, "__type");
-    if (own && !own.enumerable && typeof own.value === "string") {
-      return own.value;
-    }
-    const clazz = Object.getPrototypeOf(item)?.constructor;
-    return clazz && clazz !== Object ? clazz.Metadata?.Identifier : undefined;
-  }
-
-  /**
    * Convert a stored document into a model instance
    * @param doc - the MongoDB document
    * @returns the model instance
@@ -271,28 +253,67 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
   }
 
   /**
-   * Return a filter for Mongo command
+   * Return the filter of the document of a key when it belongs to this model (the one of another model sharing the
+   * collection is not found), with its write condition
    * @param key - the primary key
    * @param conditionField - field to check
    * @param condition - expected value
    * @returns the filter
    */
   protected getFilter(key: string, conditionField?: any, condition?: any): any {
-    const filter: any = { _id: key };
+    const classFilter = this.getClassFilter();
+    const filter: any = classFilter ? { _id: key, $and: [classFilter] } : { _id: key };
     if (conditionField) {
       const field = String(conditionField);
       if (/^(_id|\$)/.test(field)) {
         throw new Error("Invalid condition field");
       }
-      filter[field] = { $eq: condition instanceof Date ? condition.toISOString() : condition };
+      filter[field] = { $eq: condition instanceof Date ? condition.toISOString() : (condition ?? null) };
     }
+    return filter;
+  }
+
+  /**
+   * Return the filter of a collection write: the document of the key, with the condition on the item (see
+   * `matchesItemCondition`)
+   * @param key - the primary key
+   * @param prop - the validated collection
+   * @param index - the validated index of the item, undefined to append
+   * @param field - the field of the item to check, undefined to compare the item itself
+   * @param expected - the expected value, `undefined` or `null` for an absent field
+   * @returns the filter
+   * @throws UpdateConditionFailError for the condition of an append: there is no item to check
+   */
+  protected getItemFilter(key: string, prop: string, index: number | undefined, field: any, expected: any): any {
+    const filter = this.getFilter(key);
+    if (!this.hasItemCondition(field, expected)) {
+      return filter;
+    }
+    if (index === undefined) {
+      throw new UpdateConditionFailError(key as any, String(field), expected);
+    }
+    // An expression reads this very item: the path `items.0.name` also matches a field named "0" of every item
+    const items = { $cond: [{ $isArray: `$${prop}` }, `$${prop}`, []] };
+    const value = {
+      $let: {
+        vars: { item: { $arrayElemAt: [items, Number(index)] } },
+        in: field === undefined || field === null ? "$$item" : `$$item.${String(field)}`
+      }
+    };
+    filter[`${prop}.${index}`] = { $exists: true };
+    filter.$expr = {
+      $eq: [
+        { $ifNull: [value, null] },
+        { $literal: expected instanceof Date ? expected.toISOString() : (expected ?? null) }
+      ]
+    };
     return filter;
   }
 
   /** @override */
   async get(primaryKey: any): Promise<any> {
     const key = this.getPrimaryKey(primaryKey).toString();
-    const doc = await (await this.getCollection()).findOne({ _id: <any>key });
+    const doc = await (await this.getCollection()).findOne(this.getFilter(key));
     if (doc === null) {
       throw new ModelNotFoundError(key);
     }
@@ -374,7 +395,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
   /** @override */
   async exists(primaryKey: any): Promise<boolean> {
     const key = this.getPrimaryKey(primaryKey).toString();
-    return (await (await this.getCollection()).countDocuments({ _id: <any>key }, { limit: 1 })) === 1;
+    return (await (await this.getCollection()).countDocuments(this.getFilter(key), { limit: 1 })) === 1;
   }
 
   /**
@@ -450,7 +471,6 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     if (!/^[A-Za-z0-9_]+$/.test(prop)) {
       throw new Error("Invalid collection property name");
     }
-    const filter: any = { _id: key };
     const value = JSON.parse(JSON.stringify(item));
     let params: any;
     if (index === undefined) {
@@ -460,13 +480,11 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
         throw new Error("Invalid collection index");
       }
       params = this.withUpdateDate({ $set: { [`${prop}.${index}`]: value } });
-      if (itemWriteCondition !== undefined) {
-        filter[`${prop}.${index}.${String(itemWriteConditionField)}`] = { $eq: itemWriteCondition };
-      }
     }
+    const filter = this.getItemFilter(key, prop, index, itemWriteConditionField, itemWriteCondition);
     const res = await (await this.getCollection()).updateOne(filter, params);
     if (res.matchedCount === 0) {
-      if (itemWriteCondition !== undefined) {
+      if (this.hasItemCondition(itemWriteConditionField, itemWriteCondition)) {
         throw new UpdateConditionFailError(key as any, String(itemWriteConditionField), itemWriteCondition);
       }
       throw new StoreNotFoundError(key as any, this.getCollectionName());
@@ -486,20 +504,25 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     if (!/^[A-Za-z0-9_]+:\d+$/.test(`${prop}:${index}`)) {
       throw new Error("Invalid collection parameters");
     }
-    const filter: any = { _id: key };
-    if (itemWriteCondition !== undefined) {
-      filter[`${prop}.${index}.${String(itemWriteConditionField)}`] = { $eq: itemWriteCondition };
-    }
-    const col = await this.getCollection();
-    // MongoDB cannot remove an array element by index: unset it then pull the null
-    const res = await col.updateOne(filter, this.withUpdateDate({ $unset: { [`${prop}.${index}`]: 1 } }));
+    const filter = this.getItemFilter(key, prop, index, itemWriteConditionField, itemWriteCondition);
+    // MongoDB has no operator taking an array element out by index: the array is rebuilt without it in one atomic
+    // pipeline. Two updates would let a concurrent write move the items in between.
+    const items = { $cond: [{ $isArray: `$${prop}` }, `$${prop}`, []] };
+    const $set: Record<string, any> = {
+      [prop]: {
+        $map: {
+          input: { $filter: { input: { $range: [0, { $size: items }] }, cond: { $ne: ["$$this", Number(index)] } } },
+          in: { $arrayElemAt: [items, "$$this"] }
+        }
+      }
+    };
+    const res = await (await this.getCollection()).updateOne(filter, [this.withUpdateDate({ $set })]);
     if (res.matchedCount === 0) {
-      if (itemWriteCondition !== undefined) {
+      if (this.hasItemCondition(itemWriteConditionField, itemWriteCondition)) {
         throw new UpdateConditionFailError(key as any, String(itemWriteConditionField), itemWriteCondition);
       }
       throw new StoreNotFoundError(key as any, this.getCollectionName());
     }
-    await col.updateOne({ _id: <any>key }, { $pull: <any>{ [prop]: null } });
   }
 
   /**

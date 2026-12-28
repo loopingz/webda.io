@@ -7,7 +7,12 @@ import {
   ScanCommand
 } from "@aws-sdk/client-dynamodb";
 import { ModelNotFoundError, StoreNotFoundError, UpdateConditionFailError, User, useRepository } from "@webda/core";
-import { checkCreateWithoutPrimaryKey, checkTimestamps } from "@webda/core/lib/test/index.js";
+import {
+  checkConditionalWrites,
+  checkCreateWithoutPrimaryKey,
+  checkModelIsolation,
+  checkTimestamps
+} from "@webda/core/lib/test/index.js";
 import * as WebdaQL from "@webda/ql";
 import { suite, test } from "@webda/test";
 import { WorkerOutput } from "@webda/workout";
@@ -141,6 +146,73 @@ class DynamoDBTest extends WebdaAwsTest {
   @test
   async timestamps() {
     await checkTimestamps(this.store.getRepository(User), User, { data: i => ({ displayName: `dates${i}` }) });
+  }
+
+  /**
+   * @param identifier - the model identifier
+   * @returns a repository of a new model on the table of the store
+   */
+  sharedRepository(identifier: string): any {
+    /** Model without schema */
+    class Shared {
+      static Metadata = { Identifier: identifier, Subclasses: [] as any[] };
+      uuid: string;
+      /**
+       * @param data - initial data
+       */
+      constructor(data?: any) {
+        Object.assign(this, data);
+      }
+    }
+    return new DynamoRepository(Shared as any, ["uuid"], (<any>this.store)._client, "webda-test-users");
+  }
+
+  @test
+  async conditionalWrites() {
+    const repo = this.sharedRepository("Test/Conditions");
+    await checkConditionalWrites(repo, { data: index => ({ uuid: `cond${index}` }) });
+    // A nested field, the condition of an item is its value without a field, its absence with an undefined value
+    const at = new Date();
+    await repo.create({ uuid: "tags", team: { id: 1 }, tags: ["x", "y"], items: [{ id: "a" }, { id: "b", at }] });
+    await repo.patch("tags", { name: "named" }, "team.id", 1);
+    await assert.rejects(() => repo.patch("tags", {}, "team.id", 2), UpdateConditionFailError);
+    await repo.patch("tags", {}, "team.id", 1);
+    await assert.rejects(
+      () => repo.deleteItemFromCollection("tags", "tags", 0, undefined, "y"),
+      UpdateConditionFailError
+    );
+    await repo.deleteItemFromCollection("tags", "tags", 0, undefined, "x");
+    await assert.rejects(
+      () => repo.deleteItemFromCollection("tags", "items", 1, "at", undefined),
+      UpdateConditionFailError
+    );
+    await repo.deleteItemFromCollection("tags", "items", 1, "at", at);
+    await repo.deleteItemFromCollection("tags", "items", 0, "at", undefined);
+    const stored = await repo.get("tags");
+    assert.deepStrictEqual([stored.tags, stored.items, stored.name], [["y"], [], "named"]);
+  }
+
+  @test
+  async modelIsolation() {
+    await checkModelIsolation(this.sharedRepository("Test/Owner"), this.sharedRepository("Test/Other"), {
+      data: index => ({ uuid: `iso${index}` })
+    });
+    // Many subclasses: a condition takes 100 types at most
+    const wide = this.sharedRepository("Test/Wide");
+    const Wide = wide.getRootModel();
+    for (let i = 0; i < 120; i++) {
+      Wide.Metadata.Subclasses.push(this.sharedRepository(`Test/Wide${i}`).getRootModel());
+    }
+    const last = new DynamoRepository(
+      Wide.Metadata.Subclasses[119],
+      ["uuid"],
+      (<any>this.store)._client,
+      "webda-test-users"
+    );
+    await last.create({ uuid: "wide" } as any);
+    await wide.patch("wide", { name: "x" });
+    await wide.update({ uuid: "wide", name: "y" });
+    assert.strictEqual(((await last.get("wide")) as any).name, "y");
   }
 
   @test
@@ -528,7 +600,7 @@ class DynamoDBTest extends WebdaAwsTest {
       );
       await assert.rejects(() => this.repo.delete("plop"), /Unknown/);
       await assert.rejects(() => this.repo.patch("plop", { t: "l" } as any), /Unknown/);
-      await assert.rejects(() => this.repo.update({ uuid: "plop" } as any), /Unknown/);
+      await assert.rejects(() => this.repo.update(new User({ uuid: "plop" } as any) as any), /Unknown/);
       await assert.rejects(() => this.repo.create({ uuid: "plop" } as any), /Unknown/);
       await assert.rejects(() => this.repo.incrementAttributes("plop", ["t"] as any), /Unknown/);
     } finally {

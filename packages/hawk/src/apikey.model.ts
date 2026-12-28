@@ -15,6 +15,10 @@ const checkers = new WeakMap<ApiKey, (address: string) => boolean>();
  */
 export default class ApiKey extends OwnerModel {
   /**
+   * Storage namespace: no application record takes a key of these ones
+   */
+  static StorageNamespace = "ApiKey";
+  /**
    * Create a new ApiKey
    * @param data - initial data
    */

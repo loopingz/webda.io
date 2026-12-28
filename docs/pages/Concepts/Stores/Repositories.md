@@ -82,6 +82,33 @@ failure is thrown.
 `WebdaError.isNotFound(err)` is true for a `ModelNotFoundError` and for a `WebdaError.NotFound`. A write on a missing
 key (`patch`, `incrementAttributes`, ...) throws `StoreNotFoundError`, as before.
 
+### Records of the model
+
+A repository only reaches the records of its model and of its subclasses, by key as well as in queries. The record of
+another model in the same table or collection is a missing key. The stored type comes from the class of the object,
+never from its data.
+
+### Conditional writes
+
+`update`, `patch`, `setAttribute`, `delete`, `removeAttribute` and `incrementAttributes` take a field and its expected
+value. The write is applied only when the stored value is the expected one, else it fails with an error and changes
+nothing:
+
+```typescript
+await Task.ref(uuid).patch({ status: "running" }, "status", "queued");
+```
+
+- An `undefined` or `null` expected value means that the attribute is absent.
+- `upsertItemToCollection` and `deleteItemFromCollection` check a field of the item at the given index. A condition
+  never holds without the index of an existing item.
+- Among concurrent writes with the same condition, one is applied. The check and the write are a single request in the
+  SQL, MongoDB and DynamoDB stores, a transaction in Firestore, and a write conditioned on the version read in Cosmos DB
+  and Kubernetes. The memory store is atomic within its process. The file store is not atomic between processes.
+- On Kubernetes, a write changing both `spec` and `status` sends two requests: the condition covers the `spec`, then
+  the `status` follows.
+
+A new store checks this contract with `checkConditionalWrites` and `checkModelIsolation` of `@webda/core/lib/test`.
+
 ### Bulk statements
 
 `deleteMany` and `updateMany` run a WebdaQL `DELETE` / `UPDATE` statement and return the number of objects
@@ -196,11 +223,11 @@ Slow query detection is configured per-store in `webda.config`:
 }
 ```
 
-| Parameter            | Default  | Description                                                                              |
-| -------------------- | -------- | ---------------------------------------------------------------------------------------- |
+| Parameter            | Default  | Description                                                                             |
+| -------------------- | -------- | --------------------------------------------------------------------------------------- |
 | `slowQueryThreshold` | `30000`  | Duration in ms above which a query is considered slow. Set to `0` to disable detection. |
 | `slowQueryLogLevel`  | `"WARN"` | Log level used when logging slow queries (`"ERROR"`, `"WARN"`, `"INFO"`, `"DEBUG"`).    |
-| `slowQueryMaxLength` | `1024`   | Maximum length of the query string written to logs / events (longer queries truncated).   |
+| `slowQueryMaxLength` | `1024`   | Maximum length of the query string written to logs / events (longer queries truncated). |
 
 ### Log format
 
@@ -211,6 +238,7 @@ Slow query on store default (MyModel, query) took 5120ms [42 results]: name = 'A
 ```
 
 Brackets include execution details when available:
+
 - Result count: `[10 results]`
 - Pagination: `[paginated]`
 - Execution errors: `[error: Connection timeout]`

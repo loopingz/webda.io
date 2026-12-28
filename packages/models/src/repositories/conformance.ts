@@ -591,3 +591,354 @@ export async function checkTimestamps(
     model.Metadata = metadata;
   }
 }
+
+/**
+ * Writes covered by {@link checkConditionalWrites}
+ */
+export type ConditionalWrite =
+  | "update"
+  | "patch"
+  | "setAttribute"
+  | "delete"
+  | "incrementAttributes"
+  | "incrementAttribute"
+  | "removeAttribute"
+  | "upsertItemToCollection"
+  | "deleteItemFromCollection";
+
+/**
+ * Attributes and data written by {@link checkConditionalWrites} and {@link checkModelIsolation}
+ */
+export interface WriteCheckOptions {
+  /**
+   * Data of the n-th object to create, without the attributes below; its primary key may be left to the model
+   *
+   * @default no data
+   */
+  data?: (index: number) => any;
+  /**
+   * String attribute
+   * @default "note"
+   */
+  attribute?: string;
+  /**
+   * Second string attribute, removed by the checks
+   * @default "extra"
+   */
+  removable?: string;
+  /**
+   * Number attribute
+   * @default "counter"
+   */
+  counter?: string;
+  /**
+   * Array attribute, of objects with a string `name`
+   * @default "items"
+   */
+  collection?: string;
+  /**
+   * Writes or checks the store does not support: documented by the caller
+   */
+  skip?: string[];
+  /**
+   * Number of writes started together by the compare-and-set checks
+   * @default 8
+   */
+  concurrency?: number;
+}
+
+/**
+ * Check a store honors the condition of every conditional write, as an atomic compare-and-set
+ *
+ * For each write: a condition that does not hold is refused and leaves the object as it was, one that holds is
+ * applied, and among writes started together with the same condition exactly one is applied. An `undefined` expected
+ * value means the attribute is absent, a collection condition never holds without the index of an existing item, and
+ * a write to a missing object is refused.
+ *
+ * @param repo - the repository to check, e.g. the `EventRepository` of a store
+ * @param options - the attributes to write
+ */
+export async function checkConditionalWrites(repo: Repository<any>, options: WriteCheckOptions = {}): Promise<void> {
+  const attribute: any = options.attribute ?? "note";
+  const removable: any = options.removable ?? "extra";
+  const counter: any = options.counter ?? "counter";
+  const collection: any = options.collection ?? "items";
+  const concurrency = options.concurrency ?? 8;
+  let index = 0;
+  const seed = async () => {
+    const created: any = await repo.create({
+      ...options.data?.(index++),
+      [attribute]: "start",
+      [removable]: "here",
+      [counter]: 1,
+      [collection]: [{ name: "a" }, { name: "b" }]
+    });
+    return repo.getPrimaryKey(created);
+  };
+  const read = async (key: any) => {
+    const item: any = await repo.get(key);
+    return {
+      attribute: item[attribute],
+      removable: item[removable] ?? undefined,
+      counter: Number(item[counter]),
+      names: item[collection].map((entry: any) => entry.name)
+    };
+  };
+  const full = async (key: any, changes: any) => Object.assign((await repo.get(key)) as any, changes);
+  const start = { attribute: "start", removable: "here", counter: 1, names: ["a", "b"] };
+
+  // Every write takes the condition it must honor; `field` is the attribute (of the object or of the item) it checks
+  const writes: {
+    name: ConditionalWrite;
+    field: any;
+    holds: any;
+    write: (key: any, field: any, condition: any, n: number) => Promise<unknown>;
+    after?: Partial<typeof start>;
+  }[] = [
+    {
+      name: "update",
+      field: attribute,
+      holds: "start",
+      write: async (key, field, condition, n) =>
+        repo.update(await full(key, { [attribute]: `w${n}` }), field, condition as never),
+      after: { attribute: "w0" }
+    },
+    {
+      name: "patch",
+      field: attribute,
+      holds: "start",
+      write: (key, field, condition, n) => repo.patch(key, { [attribute]: `w${n}` }, field, condition),
+      after: { attribute: "w0" }
+    },
+    {
+      name: "setAttribute",
+      field: attribute,
+      holds: "start",
+      write: (key, field, condition, n) => repo.setAttribute(key, attribute, `w${n}` as never, field, condition),
+      after: { attribute: "w0" }
+    },
+    {
+      name: "incrementAttributes",
+      field: counter,
+      holds: 1,
+      write: (key, field, condition) => repo.incrementAttributes(key, [counter], field, condition),
+      after: { counter: 2 }
+    },
+    {
+      name: "incrementAttribute",
+      field: counter,
+      holds: 1,
+      write: (key, field, condition) => repo.incrementAttribute(key, counter, field, condition),
+      after: { counter: 2 }
+    },
+    {
+      name: "removeAttribute",
+      field: removable,
+      holds: "here",
+      write: (key, field, condition) => repo.removeAttribute(key, removable, field, condition as never),
+      after: { removable: undefined }
+    },
+    {
+      name: "delete",
+      field: attribute,
+      holds: "start",
+      write: (key, field, condition) => repo.delete(key, field, condition as never)
+    },
+    {
+      name: "upsertItemToCollection",
+      field: "name",
+      holds: "b",
+      write: (key, field, condition, n) =>
+        repo.upsertItemToCollection(key, collection, { name: `w${n}` } as never, 1, field as never, condition as never),
+      after: { names: ["a", "w0"] }
+    },
+    {
+      name: "deleteItemFromCollection",
+      field: "name",
+      holds: "b",
+      write: (key, field, condition) =>
+        repo.deleteItemFromCollection(key, collection, 1, field as never, condition as never),
+      after: { names: ["a"] }
+    }
+  ];
+
+  for (const { name, field, holds, write, after } of writes) {
+    if (options.skip?.includes(name)) continue;
+    const key = await seed();
+    const other = typeof holds === "number" ? holds + 1 : `${holds}-other`;
+    await assert.rejects(() => write(key, field, other, 0), `${name} should refuse a condition that does not hold`);
+    await assert.rejects(() => write(key, field, undefined, 0), `${name} should refuse when the field is not absent`);
+    assert.deepStrictEqual(await read(key), start, `a refused ${name} should leave the object as it was`);
+    await write(key, field, holds, 0);
+    if (after) {
+      assert.deepStrictEqual(await read(key), { ...start, ...after }, `${name} should apply when its condition holds`);
+      await assert.rejects(() => write(key, field, holds, 1), `${name} should refuse the former value`);
+    } else {
+      assert.strictEqual(await repo.exists(key), false, `${name} should apply when its condition holds`);
+    }
+
+    const contended = await seed();
+    const outcomes = await Promise.allSettled(
+      Array.from({ length: concurrency }, (_, n) => write(contended, field, holds, n))
+    );
+    assert.strictEqual(
+      outcomes.filter(({ status }) => status === "fulfilled").length,
+      1,
+      `one ${name} should be applied among the ones started together with the same condition`
+    );
+
+    const missing = await seed();
+    await repo.delete(missing);
+    // `update` reads the object to write in this check
+    if (name !== "update") {
+      await assert.rejects(() => write(missing, field, holds, 0), `${name} should refuse a missing object`);
+    }
+    assert.strictEqual(await repo.exists(missing), false, `${name} should not create a missing object`);
+  }
+
+  if (!options.skip?.includes("absent")) {
+    const key = await seed();
+    await repo.removeAttribute(key, removable);
+    await assert.rejects(
+      () => repo.patch(key, { [attribute]: "no" }, removable, "here" as never),
+      "an absent attribute should not match a value"
+    );
+    await repo.patch(key, { [attribute]: "absent" }, removable, undefined);
+    assert.strictEqual(
+      (await read(key)).attribute,
+      "absent",
+      "an undefined condition should match an absent attribute"
+    );
+  }
+  if (!options.skip?.includes("upsertItemToCollection")) {
+    const key = await seed();
+    const upsert = (at: number | undefined, condition: any) =>
+      repo.upsertItemToCollection(key, collection, { name: "c" } as never, at, "name" as never, condition as never);
+    await assert.rejects(() => upsert(undefined, "a"), "an append should refuse the condition of an item");
+    await assert.rejects(() => upsert(5, "a"), "the condition of a missing item should not hold");
+    assert.deepStrictEqual((await read(key)).names, ["a", "b"]);
+    await repo.upsertItemToCollection(key, collection, { name: "c" } as never);
+    assert.deepStrictEqual((await read(key)).names, ["a", "b", "c"], "an append without condition should be applied");
+  }
+}
+
+/**
+ * Check a store confines every operation of a model to the records of this model
+ *
+ * Both models must share the same storage and none extend the other. An operation of `other` on a record of `owner`
+ * behaves as if it did not exist, `create` excepted: it is refused and never overwrites. The stored type is written
+ * by the store only: a `__type` found in the data changes nothing.
+ *
+ * @param owner - the repository of the model owning the records
+ * @param other - the repository of the other model
+ * @param options - the attributes to write
+ */
+export async function checkModelIsolation(
+  owner: Repository<any>,
+  other: Repository<any>,
+  options: WriteCheckOptions = {}
+): Promise<void> {
+  const attribute: any = options.attribute ?? "note";
+  const removable: any = options.removable ?? "extra";
+  const counter: any = options.counter ?? "counter";
+  const collection: any = options.collection ?? "items";
+  const fields = (note: string) => ({
+    [attribute]: note,
+    [removable]: "here",
+    [counter]: 1,
+    [collection]: [{ name: "a" }]
+  });
+  let index = 0;
+  const seed = async (repo: Repository<any>, note: string, extra: any = {}) =>
+    repo.getPrimaryKey(await repo.create({ ...options.data?.(index++), ...fields(note), ...extra }));
+  const foreignType = (other.getRootModel() as any).Metadata.Identifier;
+  /**
+   * Primary key fields of a record
+   * @param target - the key of the record
+   * @returns the fields
+   */
+  const keyFields = (target: any): any => (other as any).getPrimaryKey(target, true);
+
+  const keys = [await seed(owner, "one"), await seed(owner, "two"), await seed(owner, "three")];
+  const key = keys[0];
+  const mine = await seed(other, "mine");
+  const snapshot = async () => JSON.stringify(await owner.get(key));
+  const before = await snapshot();
+
+  // Same answer as for a key nothing is stored under
+  const gone = await seed(other, "gone");
+  await other.delete(gone);
+  const operations: Record<string, (target: any) => Promise<unknown>> = {
+    get: target => other.get(target),
+    update: async target => other.update(Object.assign((await other.get(mine)) as any, keyFields(target)) as any),
+    patch: target => other.patch(target, { [attribute]: "changed" }),
+    "conditional patch": target => other.patch(target, { [attribute]: "changed" }, attribute, "one" as never),
+    setAttribute: target => other.setAttribute(target, attribute, "changed" as never),
+    "conditional delete": target => other.delete(target, attribute, "one" as never),
+    incrementAttributes: target => other.incrementAttributes(target, [counter]),
+    removeAttribute: target => other.removeAttribute(target, removable),
+    upsertItemToCollection: target => other.upsertItemToCollection(target, collection, { name: "b" } as never),
+    "conditional upsertItemToCollection": target =>
+      other.upsertItemToCollection(target, collection, { name: "b" } as never, 0, "name" as never, "a" as never),
+    deleteItemFromCollection: target => other.deleteItemFromCollection(target, collection, 0)
+  };
+  for (const [name, operation] of Object.entries(operations)) {
+    if (options.skip?.includes(name)) continue;
+    const answer = async (target: any) => {
+      const id = other.getPrimaryKey(target).toString();
+      const error: any = await operation(target).catch(err => err);
+      assert.ok(error instanceof Error, `${name} should be refused on a record of another model`);
+      return {
+        name: error.constructor.name,
+        code: (error as any).code,
+        message: String(error.message).split(id).join("<key>")
+      };
+    };
+    assert.deepStrictEqual(await answer(key), await answer(gone), `${name} should answer as for a missing record`);
+    assert.strictEqual(await snapshot(), before, `${name} should leave the record of another model as it was`);
+  }
+  assert.strictEqual(await other.exists(key), false, "exists should not see a record of another model");
+  const removal = async (target: any) => (await Promise.allSettled([other.delete(target)]))[0].status;
+  assert.strictEqual(await removal(key), await removal(gone), "delete should answer as for a missing record");
+  assert.strictEqual(await snapshot(), before, "delete should leave the record of another model");
+  await assert.rejects(
+    () => other.create({ ...options.data?.(index++), ...fields("taken"), ...keyFields(key) }),
+    "create should not overwrite a record of another model"
+  );
+  assert.strictEqual(await snapshot(), before, "create should leave the record of another model as it was");
+
+  // Queries: the filter applies before the limit
+  const notes = async (repo: Repository<any>, query: string) =>
+    (await repo.query(query)).results.map((item: any) => item[attribute]).sort();
+  assert.deepStrictEqual(await notes(other, ""), ["mine"]);
+  assert.deepStrictEqual(await notes(other, "LIMIT 1"), ["mine"]);
+  assert.deepStrictEqual(await notes(owner, ""), ["one", "three", "two"]);
+  assert.strictEqual((await other.count()).value, 1);
+  // Built as strings: the attribute is not a value to escape
+  if (!options.skip?.includes("updateMany")) {
+    const statement = "UPDATE SET " + attribute + " = 'mine' WHERE " + attribute + " != 'x'";
+    assert.strictEqual(await other.updateMany(statement), 1);
+  }
+  if (!options.skip?.includes("deleteMany")) {
+    const statement = "DELETE WHERE " + attribute + " = 'one'";
+    assert.strictEqual(await other.deleteMany(statement), 0);
+  }
+  assert.strictEqual(await snapshot(), before);
+
+  // The stored type never comes from the data
+  const typed = await seed(owner, "typed", { __type: foreignType });
+  await owner.patch(typed, { [attribute]: "patched", __type: foreignType });
+  await owner.update({
+    ...options.data?.(index++),
+    ...fields("updated"),
+    ...keyFields(typed),
+    __type: foreignType
+  });
+  const loaded: any = await owner.get(typed);
+  loaded.load?.({ __type: foreignType });
+  await owner.update(loaded);
+  await owner.incrementAttributes(typed, [counter]);
+  assert.strictEqual(((await owner.get(typed)) as any)[attribute], "updated");
+  assert.strictEqual(await other.exists(typed), false, "a record should not change its model from its data");
+  assert.deepStrictEqual(await notes(other, ""), ["mine"]);
+}

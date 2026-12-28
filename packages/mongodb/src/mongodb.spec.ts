@@ -5,9 +5,11 @@ import { parse } from "@webda/ql";
 import { MongoClient } from "mongodb";
 import {
   checkAggregation,
+  checkConditionalWrites,
   checkCount,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
+  checkModelIsolation,
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
@@ -57,7 +59,7 @@ const PARITY_QUERIES = [
   "n < 2 OR b = TRUE"
 ];
 
-const MONGO_URL = "mongodb://root:webda.io@localhost:37017";
+const MONGO_URL = process.env.WEBDA_MONGO_URL || "mongodb://root:webda.io@localhost:37017";
 
 /**
  * Simple model used to exercise the repository without the application metadata
@@ -193,9 +195,11 @@ export class MongoRepositoryOfflineTest {
     const date = new Date("2026-01-02T03:04:05.000Z");
     const { repo, calls } = this.fake(Item);
     await repo.delete("k", "updated", date);
-    assert.deepStrictEqual(calls.deleteOne[0][0], { _id: "k", updated: { $eq: "2026-01-02T03:04:05.000Z" } });
+    const { $and, ...filter } = calls.deleteOne[0][0];
+    assert.deepStrictEqual(filter, { _id: "k", updated: { $eq: "2026-01-02T03:04:05.000Z" } });
+    assert.ok(JSON.stringify($and).includes("Test/Item"), "the filter is restricted to the model");
     await repo.delete("k", "counter", 3);
-    assert.deepStrictEqual(calls.deleteOne[1][0], { _id: "k", counter: { $eq: 3 } });
+    assert.deepStrictEqual(calls.deleteOne[1][0], { _id: "k", counter: { $eq: 3 }, $and });
     const none = this.fake(Item, { deletedCount: 0 });
     await assert.rejects(() => none.repo.delete("k", "updated", date), UpdateConditionFailError);
   }
@@ -204,7 +208,7 @@ export class MongoRepositoryOfflineTest {
   async incrementDefaultsToOne() {
     const { repo, calls } = this.fake(Item);
     await repo.incrementAttributes("k", ["a", { property: "b" }, { property: "c", value: 5 }]);
-    assert.deepStrictEqual(calls.updateOne[0][0], { _id: "k" });
+    assert.strictEqual(calls.updateOne[0][0]._id, "k");
     assert.deepStrictEqual(calls.updateOne[0][1].$inc, { a: 1, b: 1, c: 5 });
   }
 
@@ -294,6 +298,51 @@ export class MongoStoreTest extends WebdaApplicationTest {
       native: true
     });
     await collection.deleteMany({});
+  }
+
+  @test
+  async conditionalWrites() {
+    await checkConditionalWrites(this.repo as any, { data: index => ({ uuid: `cond${index}` }) });
+    // The condition of an item is its value without a field, its absence with an undefined value
+    const repo: any = this.repo;
+    const at = new Date();
+    await repo.create({ uuid: "tags", tags: ["x", "y"], items: [{ id: "a" }, { id: "b", at }] });
+    await assert.rejects(
+      () => repo.deleteItemFromCollection("tags", "tags", 0, undefined, "y"),
+      UpdateConditionFailError
+    );
+    await repo.deleteItemFromCollection("tags", "tags", 0, undefined, "x");
+    await assert.rejects(
+      () => repo.deleteItemFromCollection("tags", "items", 1, "at", undefined),
+      UpdateConditionFailError
+    );
+    await repo.deleteItemFromCollection("tags", "items", 1, "at", at);
+    await repo.deleteItemFromCollection("tags", "items", 0, "at", undefined);
+    // The condition of the write does not replace the one on the model
+    await assert.rejects(() => this.sub.patch("tags", { name: "x" }, "__type", "Test/Item"), UpdateConditionFailError);
+    const stored = await repo.get("tags");
+    assert.deepStrictEqual([stored.tags, stored.items, stored.name], [["y"], [], undefined]);
+  }
+
+  @test
+  async modelIsolation() {
+    /** A model sharing the collection without extending the other one */
+    class Other extends Item {
+      static Metadata = { Identifier: "Test/Other", Subclasses: [] as any[] };
+    }
+    const other = new MongoRepository(Other as any, ["uuid"], () => this.store._connect());
+    await checkModelIsolation(this.repo as any, other as any, { data: index => ({ uuid: `iso${index}` }) });
+  }
+
+  @test
+  async viewAsTableRoot() {
+    // A record typed as the parent is not one of the subclass, unless asked as the owner of the collection
+    await this.repo.create({ uuid: "old" } as any);
+    assert.strictEqual(await this.sub.exists("old"), false);
+    const view = this.sub.asTableRoot();
+    assert.strictEqual(((await view.get("old")) as any).uuid, "old");
+    await view.delete("old");
+    assert.strictEqual(await this.repo.exists("old"), false);
   }
 
   @test

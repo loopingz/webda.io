@@ -234,14 +234,15 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     throw error;
   }
   /**
-   * Read a Cosmos document or raise the store not-found error.
+   * Read a Cosmos document or raise the store not-found error, also for a document of another model.
    * @param primaryKey - Model primary key
    * @returns The read result
    */
   protected async read(primaryKey: any): Promise<CosmosDocument> {
     try {
       const { resource } = await this.item(primaryKey).read<CosmosDocument>();
-      if (!resource) throw new StoreNotFoundError(primaryKey, this.container().id);
+      if (!resource || !this.belongsToModel(resource.__type))
+        throw new StoreNotFoundError(primaryKey, this.container().id);
       return resource;
     } catch (error) {
       this.translateError(primaryKey, error);
@@ -304,14 +305,7 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     expected?: any
   ): void {
     if (!field) return;
-    const actual =
-      field === "_etag"
-        ? document._etag
-        : field.split(".").reduce((value, key) => value?.[key], this.fromDocument(document) as any);
-    if (
-      (actual instanceof Date ? actual.toISOString() : actual) !==
-      (expected instanceof Date ? expected.toISOString() : expected)
-    ) {
+    if (!this.matchesCondition(field === "_etag" ? document : this.fromDocument(document), field, expected)) {
       throw new UpdateConditionFailError(primaryKey, field, expected);
     }
   }

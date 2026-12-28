@@ -114,11 +114,14 @@ describe("SQLRepository", () => {
     await repo.removeAttribute("a", "name" as any);
     expect(last().q).toBe("UPDATE items SET data = REMOVE(?1) WHERE uuid=?2");
     await repo.incrementAttributes("a", { count: 2 } as any);
-    expect(last().q).toBe("UPDATE items SET data = INC(count) WHERE uuid=?1");
-    expect(last().values).toEqual(["a", 2]);
+    expect(last().q).toBe("UPDATE items SET data = INC(count) WHERE uuid=?2");
+    expect(last().values).toEqual([2, "a"]);
+    await repo.incrementAttributes("a", { count: 2 } as any, "count" as any, 1);
+    expect(last().q).toBe("UPDATE items SET data = INC(count) WHERE uuid=?2 AND K(count)=?3");
+    expect(last().values).toEqual([2, "a", 1]);
     await repo.upsertItemToCollection("a", "files" as any, { v: 1 } as any, 1, "k", "v");
     expect(last().q).toMatch(
-      /^UPDATE items SET data = SETITEM\(files, \?2, 1\) WHERE uuid=\?1 AND ITEM\(files, 1, k\) = \?3$/
+      /^UPDATE items SET data = SETITEM\(files, \?1, 1\) WHERE uuid=\?2 AND ITEM\(files, 1, k\) = \?3$/
     );
     await repo.deleteItemFromCollection("a", "files" as any, 0);
     expect(last().q).toBe("UPDATE items SET data = DELITEM(files, 0) WHERE uuid=?1");
@@ -129,10 +132,10 @@ describe("SQLRepository", () => {
       await repo.removeAttribute("a", "name" as any);
       expect(last().q).toMatch(new RegExp(`^UPDATE items SET data = AT\\(REMOVE\\(\\?1\\), ${at} WHERE uuid=\\?2$`));
       await repo.incrementAttributes("a", { count: 2 } as any);
-      expect(last().q).toMatch(new RegExp(`^UPDATE items SET data = AT\\(INC\\(count\\), ${at} WHERE uuid=\\?1$`));
+      expect(last().q).toMatch(new RegExp(`^UPDATE items SET data = AT\\(INC\\(count\\), ${at} WHERE uuid=\\?2$`));
       await repo.upsertItemToCollection("a", "files" as any, { v: 1 } as any);
       expect(last().q).toMatch(
-        new RegExp(`^UPDATE items SET data = AT\\(SETITEM\\(files, \\?2, undefined\\), ${at} WHERE uuid=\\?1$`)
+        new RegExp(`^UPDATE items SET data = AT\\(SETITEM\\(files, \\?1, undefined\\), ${at} WHERE uuid=\\?2$`)
       );
       await repo.deleteItemFromCollection("a", "files" as any, 0);
       expect(last().q).toMatch(
@@ -198,6 +201,9 @@ describe("SQLRepository", () => {
     await expect(repo.delete("a", "name", "old")).rejects.toThrow(UpdateConditionFailError);
     await expect(repo.removeAttribute("a", "name", "name", "old")).rejects.toThrow(UpdateConditionFailError);
     await expect(repo.incrementAttributes("a", { count: 1 } as any)).rejects.toThrow(StoreNotFoundError);
+    await expect(repo.incrementAttributes("a", { count: 1 } as any, "count" as any, 1)).rejects.toThrow(
+      UpdateConditionFailError
+    );
     await expect(repo.upsertItemToCollection("a", "files" as any, { v: 1 } as any)).rejects.toThrow(StoreNotFoundError);
     await expect(repo.deleteItemFromCollection("a", "files" as any, 0)).rejects.toThrow(StoreNotFoundError);
   });

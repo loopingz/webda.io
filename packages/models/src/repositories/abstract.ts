@@ -125,6 +125,20 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
   }
 
   /**
+   * View of this repository where its model owns the storage: it also reaches the rows without type and the ones
+   * typed as an ancestor of the model, written before the application extended it
+   *
+   * For a caller reading such rows on purpose, which must check what it gets: the storage may hold untyped rows of
+   * other models. This repository is not changed.
+   * @returns the view
+   */
+  asTableRoot(): this {
+    const view = Object.create(this);
+    view.tableRoot = this.model;
+    return view;
+  }
+
+  /**
    * Resolver of the stored `__type`: the installed application one when it knows the model, else the model's own
    * hierarchy with exact identifiers only
    * @returns the resolver
@@ -162,6 +176,86 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
       return true;
     }
     return this.typeResolver().belongsToModel(this.model, stored, this.tableRoot);
+  }
+
+  /**
+   * The type to store for an object given to a write: the one of its class. Plain data has none, and neither has an
+   * object outside of this model family: the row then keeps its stored type. A `__type` found on the object is never
+   * read, as its fields may come from a client.
+   * @param item - the object to write
+   * @returns the model identifier, undefined when the object does not tell
+   */
+  protected declaredType(item: any): string | undefined {
+    const clazz = Object.getPrototypeOf(Object(item))?.constructor;
+    if (!clazz || clazz === Object) {
+      return undefined;
+    }
+    const identifier = this.typeResolver().getIdentifier(clazz) ?? clazz.Metadata?.Identifier;
+    return identifier && this.belongsToModel(identifier) ? identifier : undefined;
+  }
+
+  /**
+   * Fields to write from the data of a caller: `__type`, the stored class of a row, is written by the repository only
+   * @param data - the data of the caller, left as given
+   * @returns the data without `__type`
+   */
+  protected withoutType<O>(data: O): O {
+    if (!data || !Object.prototype.propertyIsEnumerable.call(data, "__type")) {
+      return data;
+    }
+    const { __type, ...fields } = data as any;
+    return fields;
+  }
+
+  /**
+   * Whether a write condition holds, for stores checking it in memory. An `undefined` or `null` expected value means
+   * the field is absent; a date matches its stored form.
+   * @param item - the stored object
+   * @param field - the field to check, dotted for a nested one
+   * @param expected - the expected value
+   * @returns true when the condition holds
+   */
+  protected matchesCondition(item: any, field: string, expected: any): boolean {
+    let value = item;
+    for (const segment of field.split(".")) {
+      value = value === undefined || value === null ? undefined : value[segment];
+    }
+    const plain = (v: any) => (v instanceof Date ? v.toISOString() : (v ?? undefined));
+    return plain(value) === plain(expected);
+  }
+
+  /**
+   * Whether the write condition of a collection item holds, for stores checking it in memory
+   *
+   * No condition is given when both the field and the value are undefined. Without a field, the value is compared to
+   * the item itself (a collection of strings). A condition never holds without the index of an existing item: there
+   * is nothing to compare when appending.
+   * @param items - the stored collection
+   * @param index - the index of the item
+   * @param field - the field of the item to check
+   * @param expected - the expected value
+   * @returns true when the condition holds or none is given
+   */
+  protected matchesItemCondition(items: any, index: number | undefined, field: any, expected: any): boolean {
+    if (!this.hasItemCondition(field, expected)) {
+      return true;
+    }
+    if (!Array.isArray(items) || index === undefined || !(index in items)) {
+      return false;
+    }
+    return field === undefined || field === null
+      ? this.matchesCondition({ item: items[index] }, "item", expected)
+      : this.matchesCondition(items[index], String(field), expected);
+  }
+
+  /**
+   * Whether a collection write carries a condition
+   * @param field - the field of the item to check
+   * @param expected - the expected value
+   * @returns false when neither is given
+   */
+  protected hasItemCondition(field: any, expected: any): boolean {
+    return (field !== undefined && field !== null) || (expected !== undefined && expected !== null);
   }
 
   /**
@@ -241,7 +335,7 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     if (data instanceof this.model) {
       return data as InstanceType<T>;
     }
-    let input: any = data;
+    let input: any = this.withoutType(data);
     if (input && this.pks.some(k => k in input && (input[k] === undefined || input[k] === null))) {
       input = { ...input };
       for (const k of this.pks) {
@@ -254,12 +348,10 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     // constructors ignore their arguments (only RegistryEntry and a few others
     // assign them), so `new this.model(data)` alone would drop the fields.
     const item = new this.model(input) as InstanceType<T>;
-    if (input && input !== item) {
-      if (typeof (item as any).load === "function") {
-        (item as any).load(input);
-      } else {
-        Object.assign(item as any, input);
-      }
+    if (typeof (item as any).load === "function") {
+      (item as any).load(input);
+    } else {
+      Object.assign(item as any, input);
     }
     return item;
   }
@@ -441,10 +533,10 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
   async incrementAttribute<K extends PropertyPaths<InstanceType<T>>, L extends NumericPropertyPaths<InstanceType<T>>>(
     primaryKey: PK<InstanceType<T>, InstanceType<T>[typeof WEBDA_PRIMARY_KEY][number]>,
     info: L | { property: L; value?: number },
-    _conditionField?: K | null,
-    _condition?: any
+    conditionField?: K | null,
+    condition?: any
   ): Promise<void> {
-    await this.incrementAttributes(primaryKey, [info as any]);
+    await this.incrementAttributes(primaryKey, [info as any], conditionField, condition);
   }
 
   abstract incrementAttributes<

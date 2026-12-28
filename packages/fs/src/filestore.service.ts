@@ -4,6 +4,7 @@ import {
   Store,
   StoreParameters,
   MemoryRepository,
+  namespacedStorage,
   EventRepository,
   ModelClass,
   Repository,
@@ -182,7 +183,12 @@ export class FileStore<K extends FileStoreParameters = FileStoreParameters>
   @InstanceCache()
   getRepository<T extends ModelClass>(model: T): Repository<T> {
     const meta = useModelMetadata(model);
-    const inner = new MemoryRepository<T>(model, meta.PrimaryKey, meta.PrimaryKeySeparator, this.getStorage() as any);
+    const inner = new MemoryRepository<T>(
+      model,
+      meta.PrimaryKey,
+      meta.PrimaryKeySeparator,
+      namespacedStorage(this.getStorage(), model, this.getTableRoot())
+    );
     // Wrap in EventRepository so typed CRUD events fire; consumers reach them
     // via useRepository(model).on(...). simulateFind() only calls repo.get(),
     // which EventRepository proxies, so find() is unaffected.
@@ -190,6 +196,14 @@ export class FileStore<K extends FileStoreParameters = FileStoreParameters>
     return new EventRepository<T>(model, meta.PrimaryKey, inner, meta.PrimaryKeySeparator).setTableRoot(
       this.getTableRoot()
     ) as unknown as Repository<T>;
+  }
+
+  /**
+   * The records of the framework models have their own file names
+   * @override
+   */
+  protected hasNamespaces(): boolean {
+    return true;
   }
 
   /**

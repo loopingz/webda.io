@@ -2,8 +2,10 @@ import { EventRepository, MemoryRepository, UpdateConditionFailError, useModel }
 import {
   checkAggregation,
   checkCount,
+  checkConditionalWrites,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
+  checkModelIsolation,
   checkTimestamps,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
@@ -135,6 +137,50 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
     await this.client().query(`INSERT INTO smoke_idents(uuid,data) VALUES(?1, ?2)`, ["a", JSON.stringify({ x: 1 })]);
     await this.store.__clean();
     assert.strictEqual((await this.client().query(`SELECT count(*) AS n FROM smoke_idents`)).rows[0].n, 0);
+  }
+
+  @test
+  async viewAsTableRoot() {
+    // The rows typed as the parent, which owns the table, are not the ones of the subclass
+    const animals = this.repo(Animal);
+    const dogs = this.repo(Dog, "smoke_idents", "Test/Animal");
+    await animals.create({ uuid: "old" });
+    await this.repo(Cat).create({ uuid: "cat" });
+    assert.strictEqual(await dogs.exists("old"), false);
+    const view = dogs.asTableRoot();
+    assert.strictEqual(((await view.get("old")) as any).uuid, "old");
+    assert.strictEqual(await view.exists("cat"), false, "a sibling stays out");
+    assert.strictEqual(await dogs.exists("old"), false, "the repository itself is not changed");
+    await view.delete("old");
+    assert.strictEqual(await animals.exists("old"), false);
+    assert.strictEqual(await animals.exists("cat"), true);
+  }
+
+  @test
+  async conditionalWrites() {
+    const repo = this.repo();
+    await checkConditionalWrites(repo as any, { data: index => ({ uuid: `cond${index}` }) });
+    // The condition of an item is its value without a field, its absence with an undefined value
+    await repo.create({ uuid: "tags", tags: ["x", "y"], files: [{ name: "a" }] });
+    await assert.rejects(
+      () => repo.upsertItemToCollection("tags", "tags", "z", 0, undefined, "y"),
+      UpdateConditionFailError
+    );
+    await repo.upsertItemToCollection("tags", "tags", "z", 0, undefined, "x");
+    await repo.deleteItemFromCollection("tags", "files", 0, "hash", undefined);
+    await assert.rejects(
+      () => repo.deleteItemFromCollection("tags", "files", 0, "hash", undefined),
+      UpdateConditionFailError
+    );
+    const stored: any = await repo.get("tags");
+    assert.deepStrictEqual([stored.tags, stored.files], [["z", "y"], []]);
+  }
+
+  @test
+  async modelIsolation() {
+    await checkModelIsolation(this.repo(AggA) as any, this.repo(AggB) as any, {
+      data: index => ({ uuid: `iso${index}` })
+    });
   }
 
   @test

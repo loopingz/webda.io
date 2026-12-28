@@ -227,6 +227,10 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
 /** Persistent session data stored in a model with a TTL */
 export class SessionModel extends UuidModel {
   /**
+   * Storage namespace: no application record takes a key of these ones
+   */
+  static StorageNamespace = "SessionModel";
+  /**
    * TTL
    */
   ttl: number;

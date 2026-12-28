@@ -69,6 +69,16 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   protected readonly tableModel?: string;
 
   /**
+   * The owner of the unstamped rows is the table model here
+   * @override
+   */
+  asTableRoot(): this {
+    return Object.defineProperty(super.asTableRoot(), "tableModel", {
+      value: (this.model as any).Metadata?.Identifier
+    });
+  }
+
+  /**
    * The client the statements run on
    *
    * Resolved on every access: a repository handed out before its store connected (Store.computeStores asks every
@@ -310,24 +320,6 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   }
 
   /**
-   * The type an object written by the application declares: the `__type` its row was read with (non-enumerable,
-   * set by {@link fromJSON}), else the identifier of its class. Plain data declares none, whatever its keys.
-   * @param item - the object
-   * @returns the model identifier, undefined for plain data
-   */
-  protected declaredType(item: any): string | undefined {
-    if (!item || typeof item !== "object") {
-      return undefined;
-    }
-    const own = Object.getOwnPropertyDescriptor(item, "__type");
-    if (own && !own.enumerable && typeof own.value === "string") {
-      return own.value;
-    }
-    const clazz = Object.getPrototypeOf(item)?.constructor;
-    return clazz && clazz !== Object ? clazz.Metadata?.Identifier : undefined;
-  }
-
-  /**
    * The JSON stored for an object: its fields, and its declared type in `__type` (see {@link declaredType})
    * @param item - the object
    * @param fallbackType - the type to stamp when the object declares none
@@ -361,6 +353,57 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     const condition = writeCondition instanceof Date ? writeCondition.toISOString() : writeCondition;
     params.push(condition);
     return ` AND ${this.fieldText(writeConditionField)}=${this.dialect.placeholder(params.length)}`;
+  }
+
+  /**
+   * SQL condition selecting the row of a key when it belongs to this model: the row of another model sharing the
+   * table is not found
+   * @param key - the storage key
+   * @param args - the statement parameters, extended with the key
+   * @returns the condition
+   */
+  protected rowCondition(key: string, args: any[]): string {
+    args.push(key);
+    const classCondition = this.getClassCondition();
+    return `uuid=${this.dialect.placeholder(args.length)}${classCondition ? ` AND ${classCondition}` : ""}`;
+  }
+
+  /**
+   * SQL AND clause of the write condition of a collection item: see `matchesItemCondition`
+   * @param key - the storage key, for the error
+   * @param index - the index of the item, undefined to append
+   * @param field - the field of the item to check, undefined to compare the item itself
+   * @param expected - the expected value, `undefined` or `null` for an absent field
+   * @param args - the statement parameters, extended with the expected value
+   * @param sql - the expressions of the collection
+   * @param sql.equals - the field of the item equals a parameter
+   * @param sql.text - text of a path from the item (empty for the item itself), NULL when missing
+   * @returns the clause, empty without condition
+   * @throws UpdateConditionFailError for the condition of an append: there is no item to check
+   */
+  protected getItemCondition(
+    key: string,
+    index: number | undefined,
+    field: any,
+    expected: any,
+    args: any[],
+    sql: { equals: (field: string, valueParam: number) => string; text: (path: string[]) => string }
+  ): string {
+    if (!this.hasItemCondition(field, expected)) {
+      return "";
+    }
+    if (index === undefined) {
+      throw new UpdateConditionFailError(key as any, String(field), expected);
+    }
+    if (field === undefined || field === null) {
+      args.push(String(expected));
+      return ` AND ${sql.text([])} = ${this.dialect.placeholder(args.length)}`;
+    }
+    if (expected === undefined || expected === null) {
+      return ` AND ${sql.text([])} IS NOT NULL AND ${sql.text([String(field)])} IS NULL`;
+    }
+    args.push(expected);
+    return ` AND ${sql.equals(String(field), args.length)}`;
   }
 
   /**
@@ -407,7 +450,8 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   /** @override */
   async get(primaryKey: any): Promise<any> {
     const key = this.getPrimaryKey(primaryKey).toString();
-    const res = await this.sqlQuery(`SELECT data FROM ${this.table} WHERE uuid=${this.dialect.placeholder(1)}`, [key]);
+    const args: any[] = [];
+    const res = await this.sqlQuery(`SELECT data FROM ${this.table} WHERE ${this.rowCondition(key, args)}`, args);
     if (res.rowCount === 0) {
       throw new ModelNotFoundError(key);
     }
@@ -439,14 +483,15 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   /** @override */
   async update(data: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getPrimaryKey(data).toString();
-    const args: any[] = [this.toStoredJSON(data), key];
+    const args: any[] = [this.toStoredJSON(data)];
     const d = this.dialect;
+    const row = this.rowCondition(key, args);
     // Plain data keeps the stored type: a write through a parent repository never re-types a subclass row; a legacy
     // form of it is written as the current identifier
-    let q = `UPDATE ${this.table} SET data=${d.placeholder(1)} WHERE uuid=${d.placeholder(2)}`;
+    let q = `UPDATE ${this.table} SET data=${d.placeholder(1)} WHERE ${row}`;
     if (!this.declaredType(data)) {
       args.push(JSON.stringify(this.legacyTypeMap()));
-      q = `UPDATE ${this.table} SET data = CASE WHEN ${d.hasStoredType()} THEN ${d.withStoredType(d.jsonParam(1), this.keptTypeExpression(3))} ELSE ${d.jsonParam(1)} END WHERE uuid=${d.placeholder(2)}`;
+      q = `UPDATE ${this.table} SET data = CASE WHEN ${d.hasStoredType()} THEN ${d.withStoredType(d.jsonParam(1), this.keptTypeExpression(3))} ELSE ${d.jsonParam(1)} END WHERE ${row}`;
     }
     if (conditionField) {
       q += this.getQueryCondition(condition, conditionField as string, args);
@@ -462,15 +507,11 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const d = this.dialect;
     const args: any[] = [];
-    const merged = d.shallowMerge("data", data ?? {}, args);
-    args.push(key);
-    const keyParam = args.length;
-    let q = `UPDATE ${this.table} SET data = ${merged} WHERE uuid=${d.placeholder(keyParam)}`;
-    if (!Object.prototype.hasOwnProperty.call(data ?? {}, "__type")) {
-      // A legacy form of the stored type is written as the current identifier
-      args.push(JSON.stringify(this.legacyTypeMap()));
-      q = `UPDATE ${this.table} SET data = CASE WHEN ${d.hasStoredType()} THEN ${d.withStoredType(`(${merged})`, this.keptTypeExpression(args.length))} ELSE ${merged} END WHERE uuid=${d.placeholder(keyParam)}`;
-    }
+    const merged = d.shallowMerge("data", this.withoutType(data ?? {}), args);
+    const row = this.rowCondition(key, args);
+    // A legacy form of the stored type is written as the current identifier
+    args.push(JSON.stringify(this.legacyTypeMap()));
+    let q = `UPDATE ${this.table} SET data = CASE WHEN ${d.hasStoredType()} THEN ${d.withStoredType(`(${merged})`, this.keptTypeExpression(args.length))} ELSE ${merged} END WHERE ${row}`;
     if (conditionField) {
       q += this.getQueryCondition(condition, conditionField as string, args);
     }
@@ -483,8 +524,8 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   /** @override */
   async delete(primaryKey: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getPrimaryKey(primaryKey).toString();
-    const args: any[] = [key];
-    let q = `DELETE FROM ${this.table} WHERE uuid=${this.dialect.placeholder(1)}`;
+    const args: any[] = [];
+    let q = `DELETE FROM ${this.table} WHERE ${this.rowCondition(key, args)}`;
     if (conditionField) {
       q += this.getQueryCondition(condition, conditionField as string, args);
       const res = await this.execute(q, args);
@@ -499,7 +540,8 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   /** @override */
   async exists(primaryKey: any): Promise<boolean> {
     const key = this.getPrimaryKey(primaryKey).toString();
-    const res = await this.execute(`SELECT uuid FROM ${this.table} WHERE uuid=${this.dialect.placeholder(1)}`, [key]);
+    const args: any[] = [];
+    const res = await this.execute(`SELECT uuid FROM ${this.table} WHERE ${this.rowCondition(key, args)}`, args);
     return res.rowCount === 1;
   }
 
@@ -517,8 +559,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const args: any[] = [];
     const removed = this.dialect.setUpdatedAt(this.dialect.removeKey(String(attribute), args), this.updatedAt());
-    args.push(key);
-    let q = `UPDATE ${this.table} SET data = ${removed} WHERE uuid=${this.dialect.placeholder(args.length)}`;
+    let q = `UPDATE ${this.table} SET data = ${removed} WHERE ${this.rowCondition(key, args)}`;
     if (conditionField) {
       q += this.getQueryCondition(condition, conditionField as string, args);
     }
@@ -533,18 +574,23 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   }
 
   /** @override */
-  async incrementAttributes(primaryKey: any, info: any, _conditionField?: any, _condition?: any): Promise<void> {
+  async incrementAttributes(primaryKey: any, info: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getPrimaryKey(primaryKey).toString();
-    const args: any[] = [key];
+    const args: any[] = [];
     const entries: Array<{ property: string; value: number }> = Array.isArray(info)
       ? info.map((e: any) =>
           typeof e === "string" ? { property: e, value: 1 } : { property: e.property, value: e.value ?? 1 }
         )
       : Object.entries(info).map(([property, value]) => ({ property: String(property), value: value as number }));
-    const q = `UPDATE ${this.table} SET data = ${this.dialect.increment(entries, this.updatedAt(), args)} WHERE uuid=${this.dialect.placeholder(1)}`;
+    let q = `UPDATE ${this.table} SET data = ${this.dialect.increment(entries, this.updatedAt(), args)} WHERE ${this.rowCondition(key, args)}`;
+    if (conditionField) {
+      q += this.getQueryCondition(condition, conditionField as string, args);
+    }
     const res = await this.execute(q, args);
     if (res.rowCount === 0) {
-      throw new StoreNotFoundError(key as any, this.table);
+      throw conditionField
+        ? new UpdateConditionFailError(key as any, conditionField as string, condition)
+        : new StoreNotFoundError(key as any, this.table);
     }
   }
 
@@ -560,16 +606,15 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const attr = String(collection);
     // The item is bound as a parameter: inlining it would break (and inject) on any quote, e.g. a file named l'été.png
-    const args: any[] = [key, JSON.stringify(item)];
-    const d = this.dialect;
-    let q = `UPDATE ${this.table} SET data = ${d.setCollectionItem(attr, 2, index, this.updatedAt())} WHERE uuid=${d.placeholder(1)}`;
-    if (itemWriteCondition !== undefined) {
-      args.push(itemWriteCondition);
-      q += ` AND ${d.collectionItemCondition(attr, index, String(itemWriteConditionField), args.length)}`;
-    }
+    const args: any[] = [JSON.stringify(item)];
+    let q = `UPDATE ${this.table} SET data = ${this.dialect.setCollectionItem(attr, 1, index, this.updatedAt())} WHERE ${this.rowCondition(key, args)}`;
+    q += this.getItemCondition(key, index, itemWriteConditionField, itemWriteCondition, args, {
+      equals: (field, param) => this.dialect.collectionItemCondition(attr, index, field, param),
+      text: path => this.dialect.jsonText([attr, String(index), ...path])
+    });
     const res = await this.execute(q, args);
     if (res.rowCount === 0) {
-      if (itemWriteCondition !== undefined) {
+      if (this.hasItemCondition(itemWriteConditionField, itemWriteCondition)) {
         throw new UpdateConditionFailError(key as any, String(itemWriteConditionField), itemWriteCondition);
       } else {
         throw new StoreNotFoundError(key as any, this.table);
@@ -587,16 +632,15 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   ): Promise<void> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const attr = String(collection);
-    const args: any[] = [key];
-    const d = this.dialect;
-    let q = `UPDATE ${this.table} SET data = ${d.removeCollectionItem(attr, index, this.updatedAt())} WHERE uuid=${d.placeholder(1)}`;
-    if (itemWriteCondition !== undefined) {
-      args.push(itemWriteCondition);
-      q += ` AND ${d.collectionItemCondition(attr, index, String(itemWriteConditionField), args.length)}`;
-    }
+    const args: any[] = [];
+    let q = `UPDATE ${this.table} SET data = ${this.dialect.removeCollectionItem(attr, index, this.updatedAt())} WHERE ${this.rowCondition(key, args)}`;
+    q += this.getItemCondition(key, index, itemWriteConditionField, itemWriteCondition, args, {
+      equals: (field, param) => this.dialect.collectionItemCondition(attr, index, field, param),
+      text: path => this.dialect.jsonText([attr, String(index), ...path])
+    });
     const res = await this.execute(q, args);
     if (res.rowCount === 0) {
-      if (itemWriteCondition !== undefined) {
+      if (this.hasItemCondition(itemWriteConditionField, itemWriteCondition)) {
         throw new UpdateConditionFailError(key as any, String(itemWriteConditionField), itemWriteCondition);
       } else {
         throw new StoreNotFoundError(key as any, this.table);

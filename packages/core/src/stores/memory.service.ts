@@ -6,7 +6,14 @@ import { Readable, Writable } from "node:stream";
 import { createGzip } from "node:zlib";
 import { GunzipConditional } from "@webda/utils";
 import { Store, StoreParameters } from "./store.js";
-import { EventRepository, MemoryRepository, TypeIndexedMap, type ModelClass, type Repository } from "@webda/models";
+import {
+  EventRepository,
+  MemoryRepository,
+  namespacedStorage,
+  TypeIndexedMap,
+  type ModelClass,
+  type Repository
+} from "@webda/models";
 import { InstanceCache } from "../cache/cache.js";
 import { useModelMetadata } from "../core/hooks.js";
 import * as WebdaError from "../errors/errors.js";
@@ -407,13 +414,26 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
     // Use our own storage to allow persistence
     const meta = useModelMetadata(model);
     const pks = meta.PrimaryKey;
-    const inner = new MemoryRepository<T>(model, pks, meta.PrimaryKeySeparator, this.storage);
+    const inner = new MemoryRepository<T>(
+      model,
+      pks,
+      meta.PrimaryKeySeparator,
+      namespacedStorage(this.storage, model, this.getTableRoot())
+    );
     // Wrap in EventRepository so typed CRUD events (Created/Updated/...) fire;
     // consumers reach them via useRepository(model).on(...).
     // Untyped rows of the shared storage belong to the first model of the store
     return new EventRepository<T>(model, pks, inner, meta.PrimaryKeySeparator).setTableRoot(
       this.getTableRoot()
     ) as unknown as Repository<T>;
+  }
+
+  /**
+   * The records of the framework models have their own keys in the storage
+   * @override
+   */
+  protected hasNamespaces(): boolean {
+    return true;
   }
 
   /**

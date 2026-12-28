@@ -1,19 +1,65 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import * as crypto from "node:crypto";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gzipSync } from "node:zlib";
+import { gunzipSync, gzipSync } from "node:zlib";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { WebdaApplicationTest } from "../test/application.js";
-import {
-  decodePersistedEntry,
-  encodePersistedEntry,
-  MemoryStore,
-  MemoryStoreParameters,
-  readLegacyPersistence
-} from "./memory.service.js";
+import { decodePersistedEntry, encodePersistedEntry, MemoryStore, MemoryStoreParameters } from "./memory.service.js";
+
+/**
+ * Encrypt as every version does
+ * @param content - the content
+ * @param key - the configured key
+ * @returns the vector and the encrypted content
+ */
+function encrypt(content: Buffer, key: string): Buffer {
+  const iv = crypto.randomBytes(16);
+  const cipher = crypto.createCipheriv("aes-256-ctr", crypto.createHash("sha256").update(key).digest(), iv);
+  return Buffer.concat([iv, cipher.update(content), cipher.final()]);
+}
+
+/**
+ * Text of a persistence file
+ * @param file - the content of the file
+ * @param key - the configured key
+ * @returns the text
+ */
+function open(file: Buffer, key?: string): string {
+  if (key) {
+    const hash = crypto.createHash("sha256").update(key).digest();
+    file = crypto.createDecipheriv("aes-256-ctr", hash, file.subarray(0, 16)).update(file.subarray(16));
+  }
+  return (file[0] === 0x1f && file[1] === 0x8b ? gunzipSync(file) : file).toString();
+}
+
+/**
+ * Read a file as the versions without escaping nor end line do
+ * @param file - the content of the file
+ * @param key - the configured key
+ * @returns the entries
+ */
+function readAsBefore(file: Buffer, key?: string): Map<string, string> {
+  const text = open(file, key);
+  if (text.startsWith("{")) {
+    return new Map(Object.entries(JSON.parse(text)));
+  }
+  const lines = text.split("\n").slice(0, -1);
+  return new Map(lines.map(line => [line.substring(0, line.indexOf("\t")), line.substring(line.indexOf("\t") + 1)]));
+}
+
+/**
+ * Write a file as the versions without escaping nor end line do
+ * @param entries - the entries
+ * @param key - the configured key
+ * @returns the content of the file
+ */
+function writeAsBefore(entries: Map<string, string>, key?: string): Buffer {
+  const content = gzipSync([...entries].map(([k, v]) => `${k}\t${v}\n`).join(""));
+  return key ? encrypt(content, key) : content;
+}
 
 /** Keys a persistence file must hold as one entry each */
 const HOSTILE_KEYS = [
@@ -24,7 +70,11 @@ const HOSTILE_KEYS = [
   'quote"and\\backslash',
   "é€😀",
   "",
-  "=3"
+  "=3",
+  "\0=3",
+  '\0"escaped"',
+  '\0\0"twice"',
+  "{brace"
 ];
 
 @suite
@@ -85,20 +135,60 @@ class MemoryPersistenceTest extends WebdaApplicationTest {
   entryEncoding() {
     for (const key of HOSTILE_KEYS) {
       for (const value of ['{"uuid":"a"}', "", "not json", "two\nlines", "\tleading tab", '"\\']) {
-        const line = encodePersistedEntry(key, value);
-        // One line, whatever the key and the value hold
-        assert.strictEqual(line.indexOf("\n"), line.length - 1, JSON.stringify([key, value]));
-        assert.deepStrictEqual(decodePersistedEntry(line.slice(0, -1)), [key, value]);
+        for (const first of [true, false]) {
+          const line = encodePersistedEntry(key, value, first);
+          // One line, whatever the key and the value hold
+          assert.strictEqual(line.indexOf("\n"), line.length - 1, JSON.stringify([key, value]));
+          assert.deepStrictEqual(decodePersistedEntry(line.slice(0, -1)), [key, value]);
+          assert.ok(!first || !line.startsWith("{"), "the first line never announces a JSON object");
+        }
       }
     }
-    // The JSON text of an object is written as is
-    assert.strictEqual(encodePersistedEntry("k", '{"uuid":"k"}'), '"k"\t{"uuid":"k"}\n');
+    // An entry is written as it always was
+    assert.strictEqual(encodePersistedEntry("k", '{"uuid":"k"}'), 'k\t{"uuid":"k"}\n');
+    assert.strictEqual(encodePersistedEntry("{k", "{}"), "{k\t{}\n");
     // A value that is not text is stored as its JSON text
     assert.deepStrictEqual(decodePersistedEntry(encodePersistedEntry("k", { a: 1 }).slice(0, -1)), ["k", '{"a":1}']);
     assert.deepStrictEqual(decodePersistedEntry(encodePersistedEntry("k", undefined).slice(0, -1)), ["k", "null"]);
-    for (const line of ["", "no tab", 'k\t{"uuid":"k"}', '"k', '12\t{"a":1}', '"k"\t\t{"a":1}', '"k"\t\tnot json']) {
-      assert.throws(() => decodePersistedEntry(line), /malformed entry/, line);
+    for (const line of ["", "no tab", '\t{"uuid":"k"}']) {
+      assert.strictEqual(decodePersistedEntry(line), undefined, line);
     }
+    // The raw key of an earlier version that only looks escaped
+    for (const key of ["\0k", "\0", '\0"k', "\x001", '\0\0"k"']) {
+      assert.deepStrictEqual(decodePersistedEntry(`${key}\t{}`), [key, "{}"], JSON.stringify(key));
+    }
+  }
+
+  @test
+  async earlierVersionsReadTheFile() {
+    const entries: [string, string][] = [
+      ["{first", '{"uuid":"{first"}'],
+      ["user@example.com:email", '{"uuid":"é€😀"}'],
+      ["a b/c", '{"uuid":"a b/c"}'],
+      ['a\nforged\t{"uuid":"forged"}', '{"uuid":"n"}'],
+      ["multi", "two\nlines"]
+    ];
+    for (const key of [undefined, "secret"]) {
+      const file = join(this.dir, "data");
+      const persistence = key ? { key } : {};
+      assert.deepStrictEqual(await this.roundTrip(entries, persistence), entries);
+      const before = readAsBefore(readFileSync(file), key);
+      assert.strictEqual(before.size, entries.length);
+      // Every entry whose key and value they can store is there, under its key
+      assert.deepStrictEqual([...before].slice(1, 3), entries.slice(1, 3));
+      assert.strictEqual(before.has("forged"), false);
+      // What they write back is read again, with their own changes
+      before.set("new", '{"uuid":"new"}');
+      writeFileSync(file, writeAsBefore(before, key));
+      const again = this.store(persistence);
+      await again.init();
+      assert.deepStrictEqual([...again.storage.entries()], [...entries, ["new", '{"uuid":"new"}']]);
+      rmSync(file);
+    }
+    // An empty store stays an empty store
+    const empty = this.store();
+    await empty.persist();
+    assert.strictEqual(readAsBefore(readFileSync(join(this.dir, "data"))).size, 0);
   }
 
   @test
@@ -144,38 +234,23 @@ class MemoryPersistenceTest extends WebdaApplicationTest {
   }
 
   @test
-  async fileIsPrivateAndTagged() {
-    const store = this.store({ key: "secret" });
-    await store.init();
-    store.storage.set("k", '{"uuid":"k","secret":"plain text marker"}');
-    await store.stop();
+  async fileIsPrivate() {
     const file = join(this.dir, "data");
-    if (process.platform !== "win32") {
-      assert.strictEqual(statSync(file).mode & 0o777, 0o600);
+    for (const persistence of [{ key: "secret" }, {}]) {
+      const store = this.store(persistence);
+      store.storage.set("k", '{"uuid":"k","secret":"plain text marker"}');
+      await store.init();
+      await store.persist();
+      if (process.platform !== "win32") {
+        assert.strictEqual(statSync(file).mode & 0o777, 0o600);
+      }
+      const content = readFileSync(file);
+      assert.ok(!content.includes("plain text marker"));
+      // A second save draws a new initialization vector
+      await store.persist();
+      assert.strictEqual(readFileSync(file).subarray(0, 16).equals(content.subarray(0, 16)), !persistence.key);
+      rmSync(file);
     }
-    const content = readFileSync(file);
-    const header = content.subarray(0, content.indexOf("\n")).toString();
-    assert.match(
-      header,
-      /^WEBDA-MEMORY-STORE\/2 \{"gzip":true,"cipher":"aes-256-ctr","iv":"[0-9a-f]{32}","salt":"[0-9a-f]{32}"\}$/
-    );
-    assert.ok(!content.includes("plain text marker"));
-    // A second save keeps the salt and draws a new initialization vector
-    store.storage.set("k2", "{}");
-    await store.persist();
-    const second = readFileSync(file);
-    const secondHeader = JSON.parse(second.subarray(21, second.indexOf("\n")).toString());
-    const firstHeader = JSON.parse(header.substring(21));
-    assert.strictEqual(secondHeader.salt, firstHeader.salt);
-    assert.notStrictEqual(secondHeader.iv, firstHeader.iv);
-    // A plain file is private too
-    const plain = this.store({}, "plain");
-    plain.storage.set("k", "{}");
-    await plain.persist();
-    if (process.platform !== "win32") {
-      assert.strictEqual(statSync(join(this.dir, "plain")).mode & 0o777, 0o600);
-    }
-    assert.match(readFileSync(join(this.dir, "plain")).toString("latin1"), /^WEBDA-MEMORY-STORE\/2 \{"gzip":true\}\n/);
   }
 
   /**
@@ -198,38 +273,26 @@ class MemoryPersistenceTest extends WebdaApplicationTest {
 
   @test
   async changedEncryptedFileIsRefused() {
-    const persistence = { key: "secret" };
-    await this.roundTrip([["k", '{"uuid":"k","role":"user"}']], persistence);
     const file = join(this.dir, "data");
+    const persistence = { key: "secret", compressionLevel: 0 };
+    await this.roundTrip([["k", '{"uuid":"k","role":"user"}']], persistence);
     const original = readFileSync(file);
-    const headerEnd = original.indexOf("\n") + 1;
-    // One bit of the content, of the authentication code, of the header
-    for (const offset of [headerEnd + 12, original.length - 1, 30]) {
+    // One bit of an entry, of the count, of the authentication code
+    for (const offset of [16 + 20, original.length - 66, original.length - 1]) {
       const changed = Buffer.from(original);
       changed[offset] ^= 1;
       writeFileSync(file, changed);
-      await this.assertUnreadable(persistence, /authentication code does not match|malformed header|truncated/);
+      await this.assertUnreadable(persistence, /authentication code does not match|truncated/);
     }
-    // Cut anywhere after the header
-    for (const length of [original.length - 1, original.length - 32, headerEnd + 5, headerEnd]) {
+    // Cut anywhere, the code left out
+    for (const length of [original.length - 1, original.length - 65, 30, 10]) {
       writeFileSync(file, original.subarray(0, length));
       await this.assertUnreadable(persistence, /authentication code does not match|truncated/);
     }
-    // Another key
     writeFileSync(file, original);
-    await this.assertUnreadable({ key: "other" }, /authentication code does not match/);
-    // No key
-    await this.assertUnreadable({}, /the file is encrypted: no key is set/);
-    // A header without its vector
-    const header = JSON.parse(original.subarray(21, headerEnd - 1).toString());
-    delete header.iv;
-    writeFileSync(
-      file,
-      Buffer.concat([Buffer.from(`WEBDA-MEMORY-STORE/2 ${JSON.stringify(header)}\n`), original.subarray(headerEnd)])
-    );
-    await this.assertUnreadable(persistence, /malformed header/);
+    await this.assertUnreadable({ key: "other" }, /not encrypted with the configured key/);
+    await this.assertUnreadable({}, /encrypted and no key is set/);
     // The file as written still loads
-    writeFileSync(file, original);
     const store = this.store(persistence);
     await store.init();
     assert.strictEqual(store.storage.get("k"), '{"uuid":"k","role":"user"}');
@@ -243,22 +306,16 @@ class MemoryPersistenceTest extends WebdaApplicationTest {
     ];
     await this.roundTrip(entries, { compressionLevel: 0 });
     const file = join(this.dir, "data");
-    const original = readFileSync(file);
-    const text = original.toString();
-    const headerEnd = text.indexOf("\n") + 1;
-    const cases: [string, RegExp][] = [
-      // The count is missing, an entry is cut, an entry is missing
-      [text.substring(0, text.lastIndexOf("=")), /truncated/],
-      [text.substring(0, text.length - 1), /truncated/],
-      [text.substring(0, headerEnd), /truncated/],
-      [text.replace('"k2"\t{"uuid":"k2"}\n', ""), /truncated/],
-      // Something that is not an entry
-      [text.replace('"k2"', "k2"), /malformed entry/],
-      [`${text}"k3"\t{}\n`, /data after the end/]
-    ];
-    for (const [content, reason] of cases) {
+    const text = readFileSync(file).toString();
+    for (const content of [
+      // The end line, an entry is cut, an entry is missing
+      text.substring(0, text.length - 1),
+      text.substring(0, 5),
+      text.replace('k2\t{"uuid":"k2"}\n', ""),
+      text.replace("=2", "=3")
+    ]) {
       writeFileSync(file, content);
-      await this.assertUnreadable({ compressionLevel: 0 }, reason);
+      await this.assertUnreadable({ compressionLevel: 0 }, /truncated/);
     }
     // A compressed file cut short
     rmSync(file);
@@ -267,88 +324,108 @@ class MemoryPersistenceTest extends WebdaApplicationTest {
     writeFileSync(file, compressed.subarray(0, compressed.length - 4));
     await this.assertUnreadable({}, /./);
     // A plain file while a key is configured
-    writeFileSync(file, original);
-    await this.assertUnreadable({ key: "secret" }, /not encrypted while a key is configured/);
+    writeFileSync(file, text);
+    await this.assertUnreadable({ key: "secret" }, /not encrypted with the configured key/);
   }
 
   @test
-  async previousFormatsAreReadThenRewritten() {
+  async filesOfEarlierVersionsAreReadAndLeftAsTheyAre() {
     const file = join(this.dir, "data");
     const lines = 'k1\t{"uuid":"k1"}\nk2\t{"uuid":"k2"}\n';
     const expected = [
       ["k1", '{"uuid":"k1"}'],
       ["k2", '{"uuid":"k2"}']
     ];
-    const encrypt = (content: Buffer, key: string) => {
-      const iv = crypto.randomBytes(16);
-      const cipher = crypto.createCipheriv("aes-256-ctr", crypto.createHash("sha256").update(key).digest(), iv);
-      return Buffer.concat([iv, cipher.update(content), cipher.final()]);
-    };
+    const json = JSON.stringify(Object.fromEntries(expected));
     const cases: [Buffer, any][] = [
       [Buffer.from(lines), {}],
       [gzipSync(lines), {}],
-      [Buffer.from(JSON.stringify(Object.fromEntries(expected))), {}],
+      [Buffer.from(json), {}],
       [encrypt(Buffer.from(lines), "secret"), { key: "secret" }],
-      [encrypt(gzipSync(lines), "secret"), { key: "secret" }]
+      [encrypt(gzipSync(lines), "secret"), { key: "secret" }],
+      [encrypt(gzipSync(json), "secret"), { key: "secret" }]
     ];
-    for (const [content, persistence] of cases) {
-      writeFileSync(file, content);
-      const store = this.store(persistence);
-      await store.init();
-      assert.deepStrictEqual([...store.storage.entries()], expected);
-      // Rewritten in the current format as soon as it is read
-      assert.ok(readFileSync(file).toString("latin1").startsWith("WEBDA-MEMORY-STORE/2 "));
-      const again = this.store(persistence);
-      await again.init();
-      assert.deepStrictEqual([...again.storage.entries()], expected);
+    const logger = new MemoryLogger(useWorkerOutput(), "WARN");
+    try {
+      for (const [content, persistence] of cases) {
+        writeFileSync(file, content);
+        logger.clear();
+        const store = this.store(persistence);
+        await store.init();
+        assert.deepStrictEqual([...store.storage.entries()], expected);
+        assert.ok(readFileSync(file).equals(content), "reading does not write");
+        // The content of an encrypted file is not authenticated yet
+        assert.strictEqual(/no authentication code/.test(JSON.stringify(logger.getLogs())), !!persistence.key);
+        logger.clear();
+        await store.persist();
+        const again = this.store(persistence);
+        await again.init();
+        assert.deepStrictEqual([...again.storage.entries()], expected);
+        assert.ok(!/no authentication code/.test(JSON.stringify(logger.getLogs())));
+      }
+    } finally {
+      logger.close();
     }
-    // The mark of the current format is never read as a previous one
-    for (const content of [
-      'WEBDA-MEMORY-STORE/2 {"gzip":fal\t{"uuid":"x"}\n',
-      'WEBDA-MEMORY-STORE/2 null\t{"uuid":"x"}\n',
-      'WEBDA-MEMORY-STORE/2 {"gzip":1}\n',
-      'WEBDA-MEMORY-STORE/2 {"gzip":true}'
-    ]) {
-      writeFileSync(file, content);
-      await this.assertUnreadable({}, /malformed header/);
-    }
+    assert.deepStrictEqual(readdirSync(this.dir), ["data"]);
   }
 
   @test
-  async previousFormatLeavesOutBrokenLines() {
-    const data = new Map<string, string>();
-    assert.strictEqual(readLegacyPersistence('a\nb\t{"x":1}\n\tno key\n\nc\t{"y":2}', data), 2);
-    assert.deepStrictEqual(
-      [...data.entries()],
-      [
-        ["b", '{"x":1}'],
-        ["c", '{"y":2}']
-      ]
-    );
+  async linesLeftOutAreKeptInACopy() {
+    const file = join(this.dir, "data");
+    const content = 'a\nb\t{"x":1}\n\tno key\n\nc\t{"y":2}\n';
+    writeFileSync(file, content);
     const logger = new MemoryLogger(useWorkerOutput(), "WARN");
     try {
-      writeFileSync(join(this.dir, "data"), 'a\nb\t{"x":1}\n');
-      const store = this.store();
-      await store.init();
-      assert.deepStrictEqual([...store.storage.keys()], ["b"]);
-      assert.ok(
-        logger.getLogs().some(log => /1 lines are not entries and were left out/.test(JSON.stringify(log))),
-        "the lines left out are reported"
-      );
+      // Started twice before a save: one copy
+      for (let i = 0; i < 2; i++) {
+        const store = this.store();
+        await store.init();
+        assert.deepStrictEqual(
+          [...store.storage.entries()],
+          [
+            ["b", '{"x":1}'],
+            ["c", '{"y":2}']
+          ]
+        );
+        if (i) await store.stop();
+      }
+      const copies = readdirSync(this.dir).filter(name => name !== "data");
+      assert.strictEqual(copies.length, 1);
+      assert.match(copies[0], /^data\.[0-9a-f]{12}\.bak$/);
+      assert.strictEqual(readFileSync(join(this.dir, copies[0])).toString(), content);
+      if (process.platform !== "win32") {
+        assert.strictEqual(statSync(join(this.dir, copies[0])).mode & 0o777, 0o600);
+      }
+      const logs = JSON.stringify(logger.getLogs());
+      assert.ok(/2 lines of .* are not entries and were left out/.test(logs) && logs.includes(copies[0]), logs);
     } finally {
       logger.close();
     }
   }
 
   @test
-  async unreadablePreviousFormatIsRefused() {
-    // Not the key it was written with: the content is no file of any format
-    const iv = crypto.randomBytes(16);
-    const cipher = crypto.createCipheriv("aes-256-ctr", crypto.createHash("sha256").update("secret").digest(), iv);
-    writeFileSync(join(this.dir, "data"), Buffer.concat([iv, cipher.update(gzipSync("k\t{}\n")), cipher.final()]));
+  async unreadableFileOfAnEarlierVersionIsRefused() {
+    const file = join(this.dir, "data");
+    // Not the key it was written with: the content is no file of any version
+    writeFileSync(file, encrypt(gzipSync("k\t{}\n"), "secret"));
     await this.assertUnreadable({}, /./);
-    writeFileSync(join(this.dir, "data"), "{ not json");
-    await this.assertUnreadable({}, /./);
+    for (const content of ["{ not json", 'k1\t{"uuid":"k1"}\nk2\t{"uu']) {
+      writeFileSync(file, content);
+      await this.assertUnreadable({}, /./);
+    }
+  }
+
+  @test
+  async emptyFileIsAnEmptyStore() {
+    for (const persistence of [{}, { key: "secret" }] as { key?: string }[]) {
+      // Never written, or written by an earlier version
+      for (const content of [Buffer.alloc(0), writeAsBefore(new Map(), persistence.key)]) {
+        writeFileSync(join(this.dir, "data"), content);
+        const store = this.store(persistence);
+        await store.init();
+        assert.strictEqual(store.storage.size, 0);
+      }
+    }
   }
 
   @test

@@ -31,9 +31,7 @@ const posts = useRepository(Post);
 const { results } = await posts.query(`status = 'published' LIMIT 10`);
 
 // Filter + order + pagination
-const page1 = await posts.query(
-  `status = 'published' ORDER BY createdAt DESC LIMIT 20`
-);
+const page1 = await posts.query(`status = 'published' ORDER BY createdAt DESC LIMIT 20`);
 const page2 = await posts.query(
   `status = 'published' ORDER BY createdAt DESC LIMIT 20 OFFSET "${page1.continuationToken}"`
 );
@@ -43,13 +41,13 @@ const page2 = await posts.query(
 
 Repositories emit events before and after each mutation (`ModelEvents` in `@webda/models`):
 
-| Event | When |
-|-------|------|
+| Event     | When                        |
+| --------- | --------------------------- |
 | `Created` | After a new record is saved |
-| `Updated` | After a full replace |
-| `Deleted` | After a record is deleted |
-| `Patched` | After a partial update |
-| `Queried` | After a query completes |
+| `Updated` | After a full replace        |
+| `Deleted` | After a record is deleted   |
+| `Patched` | After a partial update      |
+| `Queried` | After a query completes     |
 
 Subscribe to events:
 
@@ -100,20 +98,22 @@ Optional file persistence:
 }
 ```
 
-The file starts with a header line, then holds one line per object: the key as a JSON string, a tab, the stored
-JSON. A key therefore never ends a line or a field, whatever characters it holds. The lines are compressed
-(`compressionLevel`, 9 by default, 0 to disable) and the file is readable by its owner only (mode `0600`).
+The file holds one line per object: the key, a tab, the stored JSON. A key that would end the line or the field is
+written as a JSON string after a NUL character. The last line, without line feed, holds the number of lines. The
+content is compressed (`compressionLevel`, 9 by default, 0 to disable) and the file is readable by its owner only (mode
+`0600`). Earlier versions of Webda read this file.
 
 With a `key` (or `keyEnv`, the name of an environment variable holding it), the content is encrypted with `cipher`
-(`aes-256-ctr` by default) and the file ends with an authentication code (HMAC-SHA256) of everything before it,
-checked before anything is decrypted. Both keys are derived from the configured one with scrypt and a salt kept in
-the header.
+(`aes-256-ctr` by default) and the last line also holds an authentication code (HMAC-SHA256) of the entries. Use a long
+random key: the encryption key is its SHA-256 hash.
 
 A store does not start on a file it cannot read to its end: one that was cut, changed outside the store, written
 with another key, or encrypted while no key is configured (and the reverse). It fails with
-`PERSISTENCE_UNREADABLE` and leaves the file as it is; restore the file, or remove it to start empty. Files written
-by earlier versions (tab-separated lines without header, or one JSON object) are still read, and rewritten in the
-current format as soon as they are. They carry no authentication code: start the store once on a file you trust.
+`PERSISTENCE_UNREADABLE` and leaves the file as it is; restore the file, or remove it to start empty.
+
+A file written by an earlier version has no last line of this kind. It is read, with a `WARN` when it is encrypted
+since nothing authenticates it: start the store on a file you trust. Lines that are not entries are left out, and a copy
+of the file is then kept beside it, named in a `WARN`.
 
 ## Using a model in a service
 
@@ -156,14 +156,14 @@ await post.save();
 
 ## Available store backends
 
-| Package | Store class | Backend |
-|---------|-------------|---------|
-| `@webda/core` | `MemoryStore` | In-memory (dev/test) |
-| `@webda/mongodb` | `MongoStore` | MongoDB |
-| `@webda/postgres` | `PostgresStore` | PostgreSQL (JSONB, on `@webda/sql`) |
-| `@webda/sqlite` | `SQLiteStore` | SQLite on `node:sqlite`, in memory or a file (on `@webda/sql`) |
-| `@webda/aws` | `DynamoStore` | Amazon DynamoDB |
-| `@webda/fs` | `FileStore` | Local filesystem |
+| Package           | Store class     | Backend                                                        |
+| ----------------- | --------------- | -------------------------------------------------------------- |
+| `@webda/core`     | `MemoryStore`   | In-memory (dev/test)                                           |
+| `@webda/mongodb`  | `MongoStore`    | MongoDB                                                        |
+| `@webda/postgres` | `PostgresStore` | PostgreSQL (JSONB, on `@webda/sql`)                            |
+| `@webda/sqlite`   | `SQLiteStore`   | SQLite on `node:sqlite`, in memory or a file (on `@webda/sql`) |
+| `@webda/aws`      | `DynamoStore`   | Amazon DynamoDB                                                |
+| `@webda/fs`       | `FileStore`     | Local filesystem                                               |
 
 ## Verify
 

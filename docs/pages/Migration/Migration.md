@@ -155,23 +155,23 @@ Where a missing object is an expected case (create on first use, optional parent
 
 ## Primary keys the stores refuse
 
-A repository now refuses a primary key that is empty, not a string or a finite number, longer than 512 bytes, or
-holding a control character (a line feed, a tab, a NUL...) or malformed Unicode, with an `InvalidKeyError` answered
-as a `400`. Webda 3 passed any value to the store. Objects stored under such a key can no longer be read, changed
-or deleted through their model: rename them in the storage before upgrading (they are still listed by
-`Store.rawPages()`). See [Accepted keys](../Concepts/Stores/Repositories.md#accepted-keys).
+A repository now refuses to create an object under a primary key that is empty, a number that is not finite, longer
+than 512 bytes, or holding a control character (a line feed, a tab, a NUL...) or malformed Unicode, with an
+`InvalidKeyError` answered as a `400`. The objects already stored under such a key stay readable, updatable and
+deletable. An array or an object given as a key is refused by every operation. See
+[Accepted keys](../Concepts/Stores/Repositories.md#accepted-keys).
 
 ## Persistence file of the `MemoryStore`
 
-The file a `MemoryStore` persists to (the default `Registry` writes `.registry`) has a new format: a header, keys
-written as JSON strings, an authentication code when it is encrypted, and mode `0600`. Files of the previous
-formats are read and rewritten at the first start; a line of such a file that is not an entry (the fragment of a
-key holding a line feed) is left out and counted in a `WARN`. An older version of Webda does not read the new
-format.
+The file a `MemoryStore` persists to (the default `Registry` writes `.registry`) keeps its format, with an end line
+that tells a complete file from a cut one, an authentication code when it is encrypted, and mode `0600`. Going back to
+an earlier version loses nothing: it reads the file. Only a key holding a tab or a line feed, which that version could
+not store, is not found under its name; it is still there when you upgrade again.
 
 A store no longer starts empty when its file cannot be read (cut, changed outside the store, wrong key): it fails
-with `PERSISTENCE_UNREADABLE`. Remove the file to start empty. See
-[Stores](../Modules/core/Stores.md).
+with `PERSISTENCE_UNREADABLE` and leaves the file as it is. Remove the file to start empty. When lines of the file are
+not entries (the fragments of a key holding a line feed), the store starts without them, keeps a copy of the file beside
+it (`<path>.<hash>.bak`) and says so in a `WARN`. See [Stores](../Modules/core/Stores.md).
 
 ## Thrown HTTP statuses
 

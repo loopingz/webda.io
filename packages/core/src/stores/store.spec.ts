@@ -610,7 +610,7 @@ class StoreAggregationTest extends WebdaApplicationTest {
         persistence: { path: pFile, delay: 500, key: "secret-key" }
       } as any);
       pStoreMixed.resolve();
-      await assert.rejects(() => pStoreMixed.init(), /not encrypted while a key is configured/);
+      await assert.rejects(() => pStoreMixed.init(), /not encrypted with the configured key/);
       rmSync(pFile);
 
       // Encrypt and stop with active persistenceTimeout

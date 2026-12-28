@@ -40,6 +40,28 @@ export interface OAuthClient {
   registered?: boolean;
 }
 
+/**
+ * Schemes without a dot a client may redirect to by default: the ones the code editors and terminals registered on
+ * the machine of the user before RFC 8252, which their MCP clients use as callback
+ */
+export const CLIENT_REDIRECT_SCHEMES = [
+  "cursor",
+  "kiro",
+  "trae",
+  "vscode",
+  "vscode-insiders",
+  "vscodium",
+  "warp",
+  "windsurf",
+  "windsurf-next",
+  "zed"
+];
+/** Schemes a browser or the system handles itself: never the callback of a client */
+const SYSTEM_SCHEMES = [
+  ...["about", "blob", "chrome", "data", "edge", "file", "filesystem", "ftp", "http", "https", "intent"],
+  ...["javascript", "mailto", "ms-settings", "sms", "tel", "vbscript", "view-source", "ws", "wss"]
+];
+
 /** Id of the built-in Webda CLI client */
 export const WEBDA_CLI_CLIENT_ID = "webda-cli";
 
@@ -100,6 +122,21 @@ export function validateClient(id: string, client: any): void {
   }
   if (client.maxSessionAge !== undefined && !(typeof client.maxSessionAge === "number" && client.maxSessionAge > 0)) {
     fail("maxSessionAge must be a positive number of seconds");
+  }
+}
+
+/**
+ * Validate the schemes the clients may redirect to
+ * @param schemes - `clientRedirectSchemes` parameter
+ * @throws FatalInitError when one is not a scheme, or is one a browser or the system handles itself
+ */
+function validateSchemes(schemes: unknown): void {
+  const invalid = (scheme: unknown) =>
+    typeof scheme !== "string" || !/^[a-z][a-z0-9+.-]*$/.test(scheme) || SYSTEM_SCHEMES.includes(scheme);
+  if (!Array.isArray(schemes) || schemes.some(invalid)) {
+    throw new WebdaError.FatalInitError(
+      `Invalid OAuth clientRedirectSchemes ${JSON.stringify(schemes)}: private-use schemes in lower case, without colon`
+    );
   }
 }
 
@@ -210,6 +247,13 @@ export class OAuthServerParameters extends ServiceParameters {
   registrationIdleTtl: number;
   /** Dynamic client registration (RFC 7591); defaults to `open` when a protected resource is registered, else `off` */
   registration?: "open" | "off";
+  /**
+   * Schemes without a dot accepted in the redirect URIs of the registered and metadata document clients, besides
+   * https, loopback http and the schemes named after a domain (`com.example.app`). Replaces the default list, the
+   * schemes of the editors and terminals that existing MCP clients use: `cursor`, `kiro`, `trae`, `vscode`,
+   * `vscode-insiders`, `vscodium`, `warp`, `windsurf`, `windsurf-next`, `zed`
+   */
+  clientRedirectSchemes: string[];
   /** Globs every redirect URI of a registration must match one of */
   registrationRedirectPatterns?: string[];
   /** Registrations allowed per client IP in the window
@@ -239,6 +283,8 @@ export class OAuthServerParameters extends ServiceParameters {
     for (const [id, client] of Object.entries(this.clients)) {
       if (client !== null) validateClient(id, client);
     }
+    this.clientRedirectSchemes ??= [...CLIENT_REDIRECT_SCHEMES];
+    validateSchemes(this.clientRedirectSchemes);
     this.resources ??= [];
     this.clientMetadataDocuments ??= true;
     this.clientMetadataHosts ??= [];

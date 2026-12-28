@@ -111,6 +111,27 @@ class RegistrationTest extends OAuthTest {
   }
 
   @test
+  async redirectSchemeAndNameAreChecked() {
+    const status = async (uri: string) => (await this.register({ redirect_uris: [uri] })).status;
+    for (const uri of ["view-source:https://a/", "intent:x", "ms-settings:privacy", "mailto:a@b.c", "x:y"]) {
+      assert.strictEqual(await status(uri), 400, uri);
+    }
+    for (const uri of ["com.example.app:/cb", "cursor://anysphere.cursor-mcp/oauth/callback", "windsurf://x/cb"]) {
+      assert.strictEqual(await status(uri), 201, uri);
+    }
+    const res = await this.register({ client_name: "App\u202Eevil\u200b\n", redirect_uris: [LOOPBACK] });
+    assert.strictEqual(res.body.client_name, "Appevil");
+    const unnamed = await this.register({ client_name: "\u200b", redirect_uris: [LOOPBACK] });
+    assert.strictEqual(unnamed.body.client_name, "Unnamed client");
+    // A client registered by an earlier version is shown with a clean name too
+    await OAuthRegisteredClient.ref(res.body.client_id).patch({ name: "App\u202Eevil" } as any);
+    const server = useService<any>("OAuthServer");
+    assert.strictEqual((await server.clients.get(res.body.client_id)).name, "Appevil");
+    await OAuthRegisteredClient.ref(res.body.client_id).patch({ name: "\u200b" } as any);
+    assert.strictEqual((await server.clients.get(res.body.client_id)).name, "Unnamed client");
+  }
+
+  @test
   async registerEchoesClientAndLogoUri() {
     const res = await this.register({
       client_name: "Site",

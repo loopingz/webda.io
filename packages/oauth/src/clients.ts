@@ -1,15 +1,19 @@
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import { outboundRequest } from "@webda/utils";
-import type { OAuthClient, OAuthServerParameters } from "./parameters.js";
+import { CLIENT_REDIRECT_SCHEMES, type OAuthClient, type OAuthServerParameters } from "./parameters.js";
 import { OAuthRegisteredClient } from "./models.model.js";
 
 /** Prefix of the client ids of dynamically registered clients */
 export const REGISTERED_PREFIX = "dcr_";
+/** Name of a registered client that gives none */
+export const UNNAMED_CLIENT = "Unnamed client";
 /** Maximum size of a Client ID Metadata Document */
 const MAX_DOCUMENT = 64 * 1024;
 /** Maximum length of a redirect_uri */
 const MAX_REDIRECT_URI = 2048;
+/** Maximum length of the name of a client */
+export const MAX_CLIENT_NAME = 100;
 /** Maximum number of redirect URIs accepted from a metadata document */
 const MAX_REDIRECT_URIS = 20;
 /** Maximum number of cached metadata documents */
@@ -18,8 +22,8 @@ const MAX_CACHE = 1000;
 const NEGATIVE_CACHE_TTL = 60;
 /** Hosts matching any port for http redirect URIs (RFC 8252 §7.3) */
 const LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "[::1]"];
-/** Schemes that must never be used as redirect URIs */
-const FORBIDDEN_SCHEMES = ["javascript:", "data:", "file:", "vbscript:", "blob:", "about:", "ftp:", "ws:", "wss:"];
+/** Private-use scheme an application owns: named after a domain (RFC 8252 §7.1) */
+const OWNED_SCHEME = /^[a-z][a-z0-9+-]*(\.[a-z0-9+-]+)+$/;
 
 /**
  * Check whether private i pv4
@@ -133,11 +137,27 @@ export function isPrivateAddress(ip: string): boolean {
 }
 
 /**
- * Check whether acceptable redirect
- * @param uri - redirect URI from an untrusted metadata document
- * @returns true when it is acceptable: https, loopback http, or a private-use scheme
+ * Clean a name chosen by a client before it is shown to a user
+ * @param label - untrusted name
+ * @param max - maximum length
+ * @returns the name without control or format (bidi, zero-width) characters, capped; undefined when empty
  */
-export function isAcceptableRedirect(uri: unknown): boolean {
+export function cleanLabel(label: string | undefined, max: number): string | undefined {
+  const clean = label
+    ?.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "")
+    .trim()
+    .slice(0, max);
+  return clean || undefined;
+}
+
+/**
+ * Check whether a redirect URI chosen by a client, not by the configuration, is acceptable
+ * @param uri - redirect URI of a metadata document or of a registration
+ * @param schemes - schemes without a dot accepted too, see `clientRedirectSchemes`
+ * @returns true when it is acceptable: https, loopback http, a private-use scheme named after a domain
+ * (`com.example.app`) or one of `schemes`
+ */
+export function isAcceptableRedirect(uri: unknown, schemes: string[] = CLIENT_REDIRECT_SCHEMES): boolean {
   if (typeof uri !== "string" || uri.length > MAX_REDIRECT_URI) return false;
   let url: URL;
   try {
@@ -145,9 +165,20 @@ export function isAcceptableRedirect(uri: unknown): boolean {
   } catch {
     return false;
   }
-  if (url.hash || url.username || url.password || FORBIDDEN_SCHEMES.includes(url.protocol)) return false;
-  if (url.protocol === "http:") return LOOPBACK_HOSTS.includes(url.hostname);
-  return true;
+  if (url.hash || url.username || url.password) return false;
+  if (url.protocol === "http:") return isLoopbackRedirect(uri);
+  const scheme = url.protocol.slice(0, -1);
+  return scheme === "https" || OWNED_SCHEME.test(scheme) || schemes.includes(scheme);
+}
+
+/**
+ * Check whether a redirect URI stays on the machine of the user
+ * @param uri - redirect URI
+ * @returns true for http on a loopback host
+ */
+export function isLoopbackRedirect(uri: string): boolean {
+  const url = URL.parse(uri);
+  return url?.protocol === "http:" && LOOPBACK_HOSTS.includes(url.hostname);
 }
 
 /**
@@ -250,7 +281,7 @@ export class ClientRegistry {
     if (!(stored.expiresAt > Date.now())) return undefined;
     return {
       id: stored.uuid,
-      name: stored.name,
+      name: cleanLabel(stored.name, MAX_CLIENT_NAME) ?? UNNAMED_CLIENT,
       redirect_uris: [...stored.redirect_uris],
       logo: stored.logoUri,
       client_uri: stored.clientUri,
@@ -332,13 +363,14 @@ export class ClientRegistry {
       !Array.isArray(doc.redirect_uris) ||
       doc.redirect_uris.length === 0 ||
       doc.redirect_uris.length > MAX_REDIRECT_URIS ||
-      !doc.redirect_uris.every(isAcceptableRedirect)
+      !doc.redirect_uris.every((uri: unknown) => isAcceptableRedirect(uri, this.params.clientRedirectSchemes))
     ) {
       return undefined;
     }
     return {
       id: url,
-      name: typeof doc.client_name === "string" && doc.client_name ? doc.client_name.slice(0, 100) : target.hostname,
+      name:
+        (typeof doc.client_name === "string" && cleanLabel(doc.client_name, MAX_CLIENT_NAME)) || target.hostname,
       redirect_uris: [...doc.redirect_uris],
       logo: httpsUrl(doc.logo_uri),
       client_uri: httpsUrl(doc.client_uri),

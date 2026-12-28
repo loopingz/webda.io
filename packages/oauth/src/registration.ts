@@ -1,11 +1,9 @@
 import { iamGlobMatch } from "@webda/utils";
-import { isAcceptableRedirect } from "./clients.js";
+import { cleanLabel, isAcceptableRedirect, MAX_CLIENT_NAME } from "./clients.js";
 import { OAuthError } from "./errors.js";
 
 /** Maximum number of redirect URIs of a registration, as for a metadata document */
 const MAX_REDIRECT_URIS = 20;
-/** Longest accepted `client_name` */
-const MAX_CLIENT_NAME = 100;
 /** Hosts of the loopback redirects */
 const LOOPBACK_HOSTS = ["127.0.0.1", "localhost", "[::1]"];
 /** Grant types a registered client may use */
@@ -82,10 +80,11 @@ function checkList(value: unknown, allowed: string[], name: string): void {
  * Validate a registration request
  * @param body - parsed JSON body
  * @param patterns - globs every redirect URI must match one of
+ * @param schemes - schemes without a dot accepted in the redirect URIs
  * @returns the accepted metadata
  * @throws OAuthError invalid_redirect_uri or invalid_client_metadata
  */
-export function parseRegistration(body: unknown, patterns?: string[]): RegistrationRequest {
+export function parseRegistration(body: unknown, patterns?: string[], schemes?: string[]): RegistrationRequest {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     throw invalid("invalid_client_metadata", "Body must be a JSON object");
   }
@@ -94,7 +93,7 @@ export function parseRegistration(body: unknown, patterns?: string[]): Registrat
   if (!Array.isArray(uris) || !uris.length) throw invalid("invalid_redirect_uri", "redirect_uris is required");
   if (uris.length > MAX_REDIRECT_URIS) throw invalid("invalid_redirect_uri", "Too many redirect_uris");
   for (const uri of uris) {
-    if (!isAcceptableRedirect(uri)) throw invalid("invalid_redirect_uri", "Unacceptable redirect URI");
+    if (!isAcceptableRedirect(uri, schemes)) throw invalid("invalid_redirect_uri", "Unacceptable redirect URI");
     // The browser follows the parsed URL: only a canonical string is stored, and patterns match its parsed form
     const url = new URL(uri);
     if (url.href !== uri) throw invalid("invalid_redirect_uri", "Redirect URI must be in canonical form");
@@ -119,7 +118,7 @@ export function parseRegistration(body: unknown, patterns?: string[]): Registrat
     if (typeof b.client_name !== "string" || b.client_name.length > MAX_CLIENT_NAME) {
       throw invalid("invalid_client_metadata", "Invalid client_name");
     }
-    request.client_name = b.client_name;
+    request.client_name = cleanLabel(b.client_name, MAX_CLIENT_NAME);
   }
   request.client_uri = httpsUrl(b.client_uri, "client_uri");
   request.logo_uri = httpsUrl(b.logo_uri, "logo_uri");

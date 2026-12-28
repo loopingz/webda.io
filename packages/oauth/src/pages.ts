@@ -167,10 +167,11 @@ const CONSENT_SCRIPT = `"use strict";
     head.append(el("h1", unverified ? "\u201c" + (req.client.name || req.client.id) + "\u201d" : req.client.name || req.client.id));
     app.append(head);
     if (unverified) {
-      app.append(el("p", "Unverified application: its name was chosen by whoever registered it.", "warning"));
-      if (req.client.host) app.append(el("p", "Redirects to " + req.client.host, "muted"));
-    } else if (req.client.host) {
-      app.append(el("p", "Application published by " + req.client.host, "muted"));
+      const author = req.client.published ? "published" : "registered";
+      app.append(el("p", "Unverified application: its name was chosen by whoever " + author + " it.", "warning"));
+      if (req.client.host) {
+        app.append(el("p", (req.client.published ? "Published by " : "Redirects to ") + req.client.host, "muted"));
+      }
     }
     if (https(req.client.uri)) {
       const link = el("a", req.client.uri);

@@ -40,7 +40,7 @@ import {
 } from "@webda/core";
 import { OAuthError } from "./errors.js";
 import { parseRegistration } from "./registration.js";
-import { ClientRegistry, rateLimitKey, REGISTERED_PREFIX } from "./clients.js";
+import { cleanLabel, ClientRegistry, rateLimitKey, REGISTERED_PREFIX, UNNAMED_CLIENT } from "./clients.js";
 import {
   formatUserCode,
   generateUserCode,
@@ -155,7 +155,25 @@ export interface ConsentRequest {
   /** Authorization code or device flow */
   flow: "code" | "device";
   /** Requesting client */
-  client: { id: string; name: string; logo?: string; uri?: string; host?: string; verified: boolean };
+  client: {
+    /** client_id */
+    id: string;
+    /** Name, chosen by the client unless it is `verified` */
+    name: string;
+    /** Logo URL, chosen by the client unless it is `verified` */
+    logo?: string;
+    /** Home page, chosen by the client unless it is `verified` */
+    uri?: string;
+    /**
+     * Metadata document client: the host that publishes it, and the one it redirects to when it differs. Registered
+     * client: the host it redirects to, "local application" for the machine of the user
+     */
+    host?: string;
+    /** Listed in the configuration of the server: nobody checked the others */
+    verified: boolean;
+    /** Described by a document at the address of its id */
+    published: boolean;
+  };
   /** Signed-in user */
   user: { id: string; name?: string };
   /**
@@ -672,11 +690,15 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
       } catch {
         throw new OAuthError("invalid_client_metadata", "A JSON body is required");
       }
-      const request = parseRegistration(body, this.parameters.registrationRedirectPatterns);
+      const request = parseRegistration(
+        body,
+        this.parameters.registrationRedirectPatterns,
+        this.parameters.clientRedirectSchemes
+      );
       const scope = request.scope === undefined ? undefined : this.supportedScope(request.scope);
       const client = await OAuthRegisteredClient.create({
         uuid: `${REGISTERED_PREFIX}${randomToken(24)}`,
-        name: request.client_name ?? "Unnamed client",
+        name: request.client_name ?? UNNAMED_CLIENT,
         clientUri: request.client_uri,
         logoUri: request.logo_uri,
         redirect_uris: request.redirect_uris,
@@ -992,11 +1014,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
    * @returns the hostname without control or format (bidi, zero-width) characters, capped; undefined when empty
    */
   protected cleanHostname(hostname: string | undefined): string | undefined {
-    const clean = hostname
-      ?.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, "")
-      .trim()
-      .slice(0, MAX_HOSTNAME);
-    return clean || undefined;
+    return cleanLabel(hostname, MAX_HOSTNAME);
   }
 
   /**
@@ -1051,7 +1069,8 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
         host: client.registered
           ? this.redirectHost(pending.redirectUri)
           : this.metadataHost(client, pending.redirectUri),
-        verified: !client.registered
+        verified: !client.registered && !client.metadataDocument,
+        published: client.metadataDocument === true
       },
       user: { id: userId },
       hostname: pending.hostname,

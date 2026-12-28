@@ -33,8 +33,10 @@ class PagesTest extends OAuthTest {
   @test
   async pageShowsUnverifiedNotice() {
     const html = consentHtml("/oauth", "n");
-    assert.ok(html.includes("Unverified application: its name was chosen by whoever registered it."));
+    assert.ok(html.includes("Unverified application: its name was chosen by whoever "));
     assert.ok(html.includes("Redirects to "));
+    // A metadata document client is shown the same way: its host is not a proof of what it is
+    assert.ok(html.includes('req.client.published ? "Published by " : "Redirects to "'));
   }
 
   @test

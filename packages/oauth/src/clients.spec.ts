@@ -227,7 +227,7 @@ describe("ClientRegistry", () => {
     ).toBeUndefined();
     const ok = (await mk({
       client_id: url,
-      redirect_uris: ["https://a.example.com/cb", "loopcenter://auth/callback", "http://[::1]/cb"],
+      redirect_uris: ["https://a.example.com/cb", "com.example.app:/callback", "http://[::1]/cb"],
       logo_uri: "javascript:alert(1)",
       client_uri: "javascript:alert(1)"
     }).get(url))!;
@@ -246,6 +246,44 @@ describe("ClientRegistry", () => {
     // A response without any body is not a document
     const empty = new ClientRegistry(params(), (async () => new Response(null)) as any, async () => ["93.184.216.34"]);
     expect(await empty.get(url)).toBeUndefined();
+  });
+
+  it("accepts the redirect schemes an application owns, and the listed ones", async () => {
+    const url = "https://mcp.example.com/client.json";
+    const get = (redirect: string, p: any = {}) =>
+      new ClientRegistry(
+        params(p),
+        (async () => new Response(JSON.stringify({ client_id: url, redirect_uris: [redirect] }))) as any,
+        async () => ["93.184.216.34"]
+      ).get(url);
+    for (const accepted of ["com.example.app:/cb", "cursor://anysphere.cursor-mcp/oauth/callback", "vscode://x/y"]) {
+      expect(await get(accepted), accepted).toBeDefined();
+    }
+    const refused = ["view-source:https://a/", "filesystem:https://a/", "intent:x", "ms-settings:privacy"];
+    for (const uri of [...refused, "mailto:a@b.c", "tel:1", "chrome://settings/", "x:y", "myapp://cb", "ftp://a/b"]) {
+      expect(await get(uri), uri).toBeUndefined();
+    }
+    // The configured list replaces the default one
+    expect(await get("myapp://cb", { clientRedirectSchemes: ["myapp"] })).toBeDefined();
+    expect(await get("cursor://cb", { clientRedirectSchemes: ["myapp"] })).toBeUndefined();
+    for (const clientRedirectSchemes of ["myapp", [1], ["my app"], ["myapp:"], ["javascript"], ["http"], ["https"]]) {
+      expect(() => params({ clientRedirectSchemes }), `${clientRedirectSchemes}`).toThrow(/clientRedirectSchemes/);
+    }
+  });
+
+  it("cleans the name of a metadata document client", async () => {
+    const url = "https://mcp.example.com/client.json";
+    const name = async (client_name: string) =>
+      (await new ClientRegistry(
+        params(),
+        (async () =>
+          new Response(JSON.stringify({ client_id: url, client_name, redirect_uris: ["https://a/b"] }))) as any,
+        async () => ["93.184.216.34"]
+      ).get(url))!.name;
+    expect(await name("App\u202Eevil\u200b\n")).toBe("Appevil");
+    expect(await name("x".repeat(200))).toBe("x".repeat(100));
+    // Nothing left: the host
+    expect(await name("\u200b\u2028 ")).toBe("mcp.example.com");
   });
 
   it("rejects metadata URLs with credentials, fragments or private literal addresses without fetching", async () => {

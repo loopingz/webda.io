@@ -76,7 +76,7 @@ class OIDCStartTest extends OIDCTest {
 
   @test
   async refusedConfigurationsStopTheApplication() {
-    const internal = { issuer: ISSUER, namespace: "internal" };
+    const internal = { issuer: ISSUER, namespace: "internal", claims: {} };
     const other = "https://other.example.com";
     const users = (...spaces: (string | undefined)[]) =>
       spaces.map((userSpace, i) => ({ issuer: i ? other : ISSUER, session: "user", userSpace }));
@@ -84,6 +84,7 @@ class OIDCStartTest extends OIDCTest {
       [[internal], { "app:orders": ["Blocked"] }, /app:orders to Blocked denies/],
       [[internal], { "app:gha:acme/web": ["Blocked"] }, /app:gha:acme\/web to Blocked denies/],
       [[{ issuer: ISSUER }], {}, /requires a namespace/],
+      [[{ issuer: ISSUER, namespace: "internal" }], {}, /requires claims/],
       [[internal, { ...internal, issuer: other }], {}, /used by another issuer/],
       [users("company", undefined), {}, /userSpace/]
     ]) {

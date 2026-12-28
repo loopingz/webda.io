@@ -451,11 +451,15 @@ new name of the application does not have it:
 
 See [OIDC](../Security/OIDC.md#oidcverifier).
 
+A trusted issuer with `session: "application"` also declares its `claims`, the conditions on its tokens: without them the
+application does not start, where it used to accept every subject that the issuer signs, with its `groups`. Set them
+(`"claims": { "repository": "acme/*" }`), or write `"claims": {}` for a private issuer that you trust as a whole.
+
 Two trusted issuers with `session: "user"` give the same local user for the same subject. The service does not start with
 several of them unless each has the same `userSpace`: set it only when these issuers share their users.
 
 The verifier also reads at most `maxResponseSize` (1 MiB) of a discovery or JWKS document, and stops contacting an
-issuer that fails for 5 seconds, doubled at each failure up to 5 minutes.
+issuer that fails for 5 seconds, doubled at each failure up to 30 seconds.
 
 ## Subjects accepted by the `CertificateProvider`
 

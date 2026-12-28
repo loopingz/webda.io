@@ -1,9 +1,10 @@
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import { createServer, type Server } from "node:http";
-import { getDefaultAutoSelectFamily, setDefaultAutoSelectFamily } from "node:net";
+import { globalAgent } from "node:https";
+import { connect, getDefaultAutoSelectFamily, setDefaultAutoSelectFamily } from "node:net";
 import { Readable } from "node:stream";
-import { pinnedFetch } from "./pinned.js";
+import { getProxy, pinnedFetch } from "./pinned.js";
 import { RegistryClient, RegistryError } from "./registry.js";
 
 const PORT = 22023;
@@ -101,6 +102,108 @@ class PinnedFetchTest {
         pinnedFetch(new URL(`http://blobs.invalid:${PORT}/silent`), { method: "GET", headers: {} }, ["127.0.0.1"], 200),
       /No answer from blobs\.invalid:22023 within 200 ms/
     );
+  }
+
+  @test
+  proxyOfTheProcess() {
+    const env = {
+      HTTPS_PROXY: "http://proxy:3128",
+      http_proxy: "http://plain:3128",
+      NO_PROXY: "exact.example, .suffix.example *.star.example,port.example:8443,"
+    };
+    const proxy = (url: string, variables: any = env) => getProxy(new URL(url), variables);
+    // Node was not told to use the variables of the environment
+    assert.strictEqual(getProxy(new URL("https://a.example")), undefined);
+    assert.strictEqual(proxy("https://a.example"), "http://proxy:3128");
+    assert.strictEqual(proxy("http://a.example"), "http://plain:3128");
+    assert.strictEqual(proxy("http://a.example", { HTTPS_PROXY: "http://proxy:3128" }), undefined);
+    for (const direct of [
+      "https://exact.example",
+      "http://EXACT.example",
+      "https://a.suffix.example",
+      "https://a.star.example",
+      "https://port.example:8443"
+    ]) {
+      assert.strictEqual(proxy(direct), undefined, direct);
+    }
+    for (const proxied of ["https://not-exact.example", "https://suffix.example", "https://port.example"]) {
+      assert.strictEqual(proxy(proxied), "http://proxy:3128", proxied);
+    }
+    assert.strictEqual(proxy("https://a.example", { ...env, no_proxy: "*" }), undefined);
+    assert.strictEqual(proxy("http://port.example", { ...env, NO_PROXY: "port.example:80" }), undefined);
+    assert.strictEqual(proxy("https://port.example", { ...env, NO_PROXY: "port.example:443" }), undefined);
+  }
+
+  /**
+   * Behind a proxy the names a registry gives are resolved by the proxy: they are only checked by name here
+   */
+  @test
+  async registryClientGoesThroughTheProxy() {
+    const seen: string[] = [];
+    const agents: (string | undefined)[] = [];
+    const proxy = createServer((req, res) => {
+      // A plain http request comes with an absolute URL
+      seen.push(`${req.method} ${req.url}`);
+      agents.push(req.headers["user-agent"]);
+      res.end(JSON.stringify({ token: "t" }));
+    });
+    proxy.on("connect", (req, socket) => {
+      seen.push(`CONNECT ${req.url}`);
+      const upstream = connect(PORT, "127.0.0.1", () => {
+        socket.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        upstream.pipe(socket).pipe(upstream);
+      });
+      upstream.on("error", () => socket.destroy());
+      socket.on("error", () => upstream.destroy());
+    });
+    const registry = createServer((req, res) => {
+      if (req.headers.authorization === "Bearer t") {
+        res.writeHead(307, { location: `${req.url}`.includes("direct") ? LOCAL : "http://cdn.invalid/blob?sig=1" });
+      } else {
+        res.writeHead(401, { "www-authenticate": 'Bearer realm="http://auth.invalid/token"' });
+      }
+      res.end();
+    });
+    const LOCAL = `http://localhost:${PORT}/blob`;
+    await new Promise<void>(ok => proxy.listen(22025, "127.0.0.1", ok));
+    await new Promise<void>(ok => registry.listen(22026, "127.0.0.1", ok));
+    const { proxyEnv } = globalAgent.options as any;
+    (globalAgent.options as any).proxyEnv = {
+      http_proxy: "http://127.0.0.1:22025",
+      https_proxy: "http://127.0.0.1:22025"
+    };
+    try {
+      const lookup = async () => assert.fail("a proxied name is not resolved here");
+      const client = new RegistryClient("127.0.0.1:22026", { lookup });
+      const blob: any = await (await client.getBlob("a", "sha256:1")).json();
+      assert.deepStrictEqual(blob, { token: "t" });
+      assert.deepStrictEqual(seen, [
+        "GET http://auth.invalid/token?scope=repository%3Aa%3Apull",
+        "GET http://cdn.invalid/blob?sig=1"
+      ]);
+      assert.deepStrictEqual(agents, ["webda", "webda"]);
+      // `localhost` is never sent to the proxy, the name is checked before
+      const strict = new RegistryClient("127.0.0.1:22026", { lookup: async () => ["127.0.0.1"] });
+      await assert.rejects(() => strict.getBlob("direct", "sha256:1"), /'localhost' resolves to an address/);
+      const other = new RegistryClient("127.0.0.1:22026", { lookup, allowedHosts: ["*.example.com"] });
+      await assert.rejects(() => other.getBlob("a", "sha256:1"), /Host 'auth\.invalid' is not allowed/);
+      assert.strictEqual(seen.length, 3);
+      // https goes through a tunnel, to the name
+      await assert.rejects(() =>
+        pinnedFetch(
+          new URL("https://cdn.invalid/blob"),
+          { method: "GET", headers: {} },
+          { proxy: "http://127.0.0.1:22025" }
+        )
+      );
+      assert.strictEqual(seen[3], "CONNECT cdn.invalid:443");
+    } finally {
+      (globalAgent.options as any).proxyEnv = proxyEnv;
+      for (const server of [proxy, registry]) {
+        server.closeAllConnections();
+        await new Promise(ok => server.close(ok));
+      }
+    }
   }
 
   /**

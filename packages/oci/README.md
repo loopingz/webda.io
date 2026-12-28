@@ -85,8 +85,12 @@ and resolve only to public addresses. A registry that hands its blobs to a stora
 `allowedRegistryNetworks`; `allowedRegistryHosts` narrows the accepted hosts to a list. At most 5 redirections are
 followed, only for `GET` and `HEAD`, and the credentials of the registry are never sent to another origin.
 
-The connection is made to the addresses that were checked, directly: the proxy settings of the process are not used for
-the hosts a registry names. An entry of `allowedRegistryNetworks` that is not an address or a CIDR network stops the
+The connection is made to the addresses that were checked. When Node uses the proxy of the environment
+(`NODE_USE_ENV_PROXY=1` or `--use-env-proxy`, with `HTTPS_PROXY` and `NO_PROXY`), a host named by a registry is reached
+through it, like the registry. The proxy resolves the name, so only the scheme, `allowedRegistryHosts` and a host written
+as an address are checked here: refusing the names that resolve to a private address is left to the proxy. Set
+`allowedRegistryHosts` if it does not. `localhost` and the hosts of `NO_PROXY` are never sent to the proxy, their
+addresses are checked. An entry of `allowedRegistryNetworks` that is not an address or a CIDR network stops the
 command before anything is built.
 
 ## Registry credentials

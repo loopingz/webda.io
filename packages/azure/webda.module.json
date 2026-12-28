@@ -70,6 +70,11 @@
             "description": "Endpoint",
             "type": "string"
           },
+          "maxBinaries": {
+            "default": 100,
+            "description": "Maximum number of binaries a collection attribute (`Binaries`) holds, when the attribute of the model does not\ndeclare its own with `@maxItems`",
+            "type": "number"
+          },
           "maxFileSize": {
             "default": "10 MB",
             "description": "Define the maximum filesize to accept as direct upload (in bytes, or a size string like `\"10M\"` / `\"10 MB\"`)\nGet the max file size in bytes",
@@ -420,6 +425,20 @@
         },
         "description": "Azure Container Apps unit parameters. Image tags and Azure resource tags are separate.",
         "properties": {
+          "allowedRegistryHosts": {
+            "description": "Hosts, other than a registry, that it may redirect to or name as its token service: an exact name, or\n`*.example.com` for the sub-domains of a name\n\nAny host with a public address is accepted when it is not set",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "allowedRegistryNetworks": {
+            "description": "Networks those hosts may be in on top of the public addresses, in CIDR notation: `10.0.0.0/8`\n\nA registry is reached wherever it is; a host it names is refused on a loopback, link-local or private address\nunless a network listed here contains it",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "baseImage": {
             "default": "node:26-slim",
             "description": "Base image, `scratch` for none",
@@ -904,6 +923,20 @@
         },
         "description": "Azure Functions Flex Consumption unit settings.",
         "properties": {
+          "allowedRegistryHosts": {
+            "description": "Hosts, other than a registry, that it may redirect to or name as its token service: an exact name, or\n`*.example.com` for the sub-domains of a name\n\nAny host with a public address is accepted when it is not set",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "allowedRegistryNetworks": {
+            "description": "Networks those hosts may be in on top of the public addresses, in CIDR notation: `10.0.0.0/8`\n\nA registry is reached wherever it is; a host it names is refused on a loopback, link-local or private address\nunless a network listed here contains it",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "appSettings": {
             "$ref": "#/definitions/Record%3Cstring%2C%20string%20%7C%20SecretString%3E",
             "description": "App settings"

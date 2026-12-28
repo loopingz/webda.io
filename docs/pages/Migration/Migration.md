@@ -431,6 +431,14 @@ to call `POST /<plural>/{uuid}/<attribute>/complete/{hash}` afterwards, see
 but refuses a redirection, a token service or an upload location on a loopback, link-local or private address, unless
 it is the registry itself. A registry whose blobs or token service live on a private network needs
 `allowedRegistryNetworks`, see [Addresses named by a registry](../Modules/oci/README.md#addresses-named-by-a-registry).
+The proxy of the process is still used when Node is told to (`NODE_USE_ENV_PROXY=1`): it resolves these hosts itself, and
+is then what keeps them off your private network.
+
+## OAuth client metadata behind a proxy
+
+The OAuth server fetches the metadata document of a client by connecting to an address it checked, without the proxy of
+the process. Where the server has no direct access to the Internet, list the hosts of the clients you accept in
+`clientMetadataHosts`: they are fetched with `fetch`, which uses the proxy.
 
 ## Node.js
 

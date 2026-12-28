@@ -477,7 +477,7 @@ class ImageTest {
         () => client.getBlob("library/byname", "sha256:0000"),
         (err: any) =>
           err instanceof RegistryError &&
-          /Host 'localhost' resolves to an address that is not allowed/.test(err.message)
+          /Host 'localhost' resolves to an address that is not allowed \(see allowedRegistryNetworks/.test(err.message)
       );
       assert.strictEqual(hits.length, 2);
       // The operator can allow the network of a service of its own
@@ -552,8 +552,8 @@ class ImageTest {
 
     // Refused targets are never contacted
     const targets: [string, RegExp, any?][] = [
-      ["https://internal.example.net/blob", /resolves to an address that is not allowed$/],
-      ["https://nowhere.example.net/blob", /resolves to an address that is not allowed$/],
+      ["https://internal.example.net/blob", /resolves to an address that is not allowed \(/],
+      ["https://nowhere.example.net/blob", /resolves to an address that is not allowed \(/],
       ["https://169.254.169.254/latest/meta-data", /Address '169\.254\.169\.254' is not allowed/],
       ["https://[::1]/blob", /Address '::1' is not allowed/],
       ["http://cdn.example.net/blob", /Scheme 'http:' is not allowed/],

@@ -5,7 +5,7 @@ import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import { type AuthChallenge, parseAuthChallenge, type PlainRegistryCredentials } from "./auth.js";
 import { MANIFEST_ACCEPT, sha256 } from "./oci.js";
-import { pinnedFetch } from "./pinned.js";
+import { getProxy, pinnedFetch, type PinnedRoute } from "./pinned.js";
 import { getRegistryApiHost } from "./reference.js";
 
 /**
@@ -147,10 +147,11 @@ export class RegistryClient {
    * to `allowedNetworks`.
    * @param url - the address
    * @param what - what names it, for the error
-   * @returns the addresses that were checked, the only ones to connect to; undefined when nothing was resolved
+   * @returns the addresses that were checked, the only ones to connect to, or the proxy of the process, which
+   * resolves the name itself; undefined for the registry and for an address
    * @throws RegistryError when the address is refused
    */
-  protected async checkTarget(url: URL, what: string): Promise<string[] | undefined> {
+  protected async checkTarget(url: URL, what: string): Promise<PinnedRoute | undefined> {
     const base = new URL(this.baseUrl);
     if (url.origin === base.origin) {
       return undefined;
@@ -166,11 +167,18 @@ export class RegistryClient {
       if (isIP(host)) {
         return undefined;
       }
+      // `localhost` is this machine, not the one of the proxy
+      const proxy = /(^|\.)localhost$/.test(host) ? undefined : getProxy(url);
+      if (proxy) {
+        return { proxy };
+      }
       const addresses = await (this.options.lookup ?? resolveHost)(host);
       const refused = addresses.find(address => !isOutboundAddressAllowed(address, allowedNetworks));
       if (refused !== undefined || !addresses.length) {
         useLog("DEBUG", `Registry ${this.registry}: host '${host}' resolves to ${refused ?? "no address"}`);
-        throw new Error(`Host '${host}' resolves to an address that is not allowed`);
+        throw new Error(
+          `Host '${host}' resolves to an address that is not allowed (see allowedRegistryNetworks and allowedRegistryHosts)`
+        );
       }
       return addresses;
     } catch (err: any) {
@@ -198,12 +206,12 @@ export class RegistryClient {
     headers: (origin: string) => Record<string, string>,
     body?: string | Buffer | Readable
   ): Promise<{ response: Response; origin: string }> {
-    let addresses = await this.checkTarget(url, what);
+    let route = await this.checkTarget(url, what);
     for (let redirections = 0; ;) {
       const init = { method, headers: headers(url.origin), body };
       const response =
-        addresses && !this.options.fetch
-          ? await pinnedFetch(url, init, addresses)
+        route && !this.options.fetch
+          ? await pinnedFetch(url, init, route)
           : await this.fetch(url, {
               ...init,
               redirect: "manual",
@@ -223,7 +231,7 @@ export class RegistryClient {
       } catch {
         throw new RegistryError(`Registry ${this.registry} sent an invalid redirection`, 502);
       }
-      addresses = await this.checkTarget(url, "redirection");
+      route = await this.checkTarget(url, "redirection");
     }
   }
 

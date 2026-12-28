@@ -6,6 +6,8 @@ export default defineConfig({
   clearScreen: false,
   test: {
     allowOnly: true,
+    // Many tests type-check a whole program: 5 seconds are not enough on a slow machine
+    testTimeout: 30000,
     coverage: {
       enabled: true,
       provider: "v8",

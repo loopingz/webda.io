@@ -803,6 +803,34 @@ class GraphQLServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async anOversizedMessageOnlyClosesItsSocket() {
+    const url = await this.wsUrl();
+    const open = async () => {
+      const socket = new WebSocket(url, "graphql-transport-ws");
+      await new Promise((resolve, reject) => socket.once("open", resolve).once("error", reject));
+      return socket;
+    };
+    const other = await open();
+    const socket = await open();
+    const closed = new Promise<number>(resolve => socket.once("close", resolve));
+    socket.on("error", () => {});
+    // Before the connection is even initialized
+    socket.send(JSON.stringify({ type: "connection_init", payload: { padding: "a".repeat(1024 * 1024) } }));
+    assert.strictEqual(await closed, 1009);
+    // The server still answers, on the other sockets too
+    const answer = new Promise<any>(resolve => other.once("message", data => resolve(JSON.parse(String(data)))));
+    other.send(JSON.stringify({ type: "connection_init" }));
+    assert.strictEqual((await answer).type, "connection_ack");
+    other.close();
+    const res = await fetch(url.replace(/^ws/, "http"), {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query: "{ __typename }" })
+    });
+    assert.strictEqual(res.status, 200);
+  }
+
+  @test
   async socketOperationsAreLimited() {
     await Teacher.ref("t1").create({ name: "teacher" } as any);
     await Course.ref("c1").create({ name: "one", teacher: "t1" } as any);

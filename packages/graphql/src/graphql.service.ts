@@ -365,6 +365,9 @@ export class GraphQLParameters extends DomainServiceParameters {
   }
 }
 
+/** Messages of a WebSocket waiting for their turn above which it is not read */
+const MAX_WAITING_MESSAGES = 100;
+
 /**
  * Implement a GraphQL service
  *
@@ -2157,6 +2160,34 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   }
 
   /**
+   * Start the messages of a socket one per turn of the event loop, so that many heavy ones leave room for the other
+   * clients between them
+   * @param socket - the WebSocket, not read while too many messages wait
+   * @param handle - starts a message, without waiting for its end: a subscription lasts
+   * @returns the function to call with each message
+   */
+  protected messageQueue(
+    socket: Pick<WebSocket, "readyState" | "OPEN" | "isPaused" | "pause" | "resume">,
+    handle: (data: string) => unknown
+  ): (data: string) => void {
+    const waiting: string[] = [];
+    const next = () => {
+      if (socket.readyState !== socket.OPEN) {
+        waiting.length = 0;
+        return;
+      }
+      handle(waiting[0]);
+      waiting.shift();
+      if (waiting.length) setImmediate(next);
+      else if (socket.isPaused) socket.resume();
+    };
+    return data => {
+      if (waiting.push(data) === 1) setImmediate(next);
+      if (waiting.length === MAX_WAITING_MESSAGES) socket.pause();
+    };
+  }
+
+  /**
    * Hand a WebSocket message to graphql-ws; a failure is logged and closes the socket without leaking details
    * @param socket - the WebSocket
    * @param cb - the graphql-ws message handler
@@ -2319,15 +2350,12 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
               socket.send(data, err => (err ? reject(err) : resolve()));
             }), // control your data flow by timing the promise resolve
           close: (code, reason) => socket.close(code, reason), // there are protocol standard closures
-          onMessage: cb =>
-            socket.on("message", event =>
-              this.handleSocketMessage(
-                socket,
-                data => this.runAsCaller(caller, () => cb(data)),
-                event.toString(),
-                storage
-              )
-            )
+          onMessage: cb => {
+            const receive = this.messageQueue(socket, data =>
+              this.handleSocketMessage(socket, text => this.runAsCaller(caller, () => cb(text)), data, storage)
+            );
+            socket.on("message", event => receive(event.toString()));
+          }
         },
         // pass values to the `extra` field in the context
         <any>{ socket, request, context: caller }

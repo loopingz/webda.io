@@ -425,6 +425,12 @@ conditions of the feature flags.
 An operation `permission` is also evaluated on an empty session while a login waits for its second factor: it refuses what
 it refuses to an anonymous caller. The conditions of IAM and of the feature flags do the same.
 
+## Attributes of the `User`
+
+`User` declares two more attributes, `_mfaVerifiedAttempts` and `_lastMfaVerifiedAttemptAt`: a relational store needs
+their columns. They count the second-factor attempts of the sessions that already verified one, so that wrong codes sent
+with the password alone no longer lock them out.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

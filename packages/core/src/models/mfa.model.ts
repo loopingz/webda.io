@@ -254,7 +254,8 @@ export class MfaParameters extends Parameters {
  * Verification records the operation in the session and returns a proof bound to the owner and attribute.
  *
  * Attempts are counted atomically on the owner: a model holding the behavior declares them, as User does,
- * `_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`.
+ * `_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`. A user model also declares
+ * `_mfaVerifiedAttempts: number = 0` and `_lastMfaVerifiedAttemptAt?: number`: see {@link MFA.counter}.
  * @WebdaBehavior Webda/MFA
  */
 export class MFA {
@@ -507,9 +508,26 @@ export class MFA {
   }
 
   /**
+   * Return the owner attributes counting the attempts of the caller
+   *
+   * The owner on a session that verified its second factor is counted apart: the attempts of whoever only has the
+   * password do not delay him
+   * @param owner - the object holding the behavior
+   * @returns the attributes of the count and of its timestamp
+   */
+  private static counter(owner: any): { count: string; at: string } {
+    const session: Session | undefined = useContext().getSession();
+    return session?.mfa === "verified" &&
+      session.userId === owner.getUUID() &&
+      typeof owner._mfaVerifiedAttempts === "number"
+      ? { count: "_mfaVerifiedAttempts", at: "_lastMfaVerifiedAttemptAt" }
+      : { count: "_mfaAttempts", at: "_lastMfaAttemptAt" };
+  }
+
+  /**
    * Count an attempt on the owner then run its check: a throttled attempt is refused, a failed check throws
-   * InvalidMfaCode. Every method shares the owner `_mfaAttempts` counter, with the strictest throttle of the enabled
-   * methods whatever the method checked
+   * InvalidMfaCode. Every method shares the counter of the caller ({@link counter}), with the strictest throttle of the
+   * enabled methods whatever the method checked
    * @param check - the code check
    * @param pending - method being confirmed, not enabled yet
    */
@@ -520,7 +538,8 @@ export class MFA {
     if (typeof owner._mfaAttempts !== "number") {
       throw new Error(`${objectKey(owner)} holds an MFA behavior without declaring _mfaAttempts and _lastMfaAttemptAt`);
     }
-    if (await countAttempt(owner.ref(), "_mfaAttempts", "_lastMfaAttemptAt", MFA.throttle(methods), owner)) {
+    const { count, at } = MFA.counter(owner);
+    if (await countAttempt(owner.ref(), count, at, MFA.throttle(methods), owner)) {
       throw new Throttled();
     }
     if (!(await check())) {
@@ -529,12 +548,14 @@ export class MFA {
   }
 
   /**
-   * Save the owner after a successful attempt, then clear its attempts
+   * Save the owner after a successful attempt, then clear the attempts of the caller
    */
   private async saveOwner(): Promise<void> {
     const owner = this.requireOwner();
+    // Read before running as system, which has no session
+    const { count } = MFA.counter(owner);
     await runAsSystem(() => owner.save());
-    await runAsSystem(() => owner.ref().setAttribute("_mfaAttempts", 0));
+    await runAsSystem(() => owner.ref().setAttribute(count, 0));
   }
 
   /**

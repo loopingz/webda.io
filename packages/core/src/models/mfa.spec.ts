@@ -554,6 +554,35 @@ class MfaBehaviorTest extends WebdaApplicationTest {
   }
 
   @test
+  async verifiedSessionHasItsOwnCounter() {
+    this.registerFactors();
+    const { vault, mfa } = await this.vault("vault-counter");
+    const ctx = await this.userContext("vault-counter");
+    const counters = async () => {
+      const { _mfaAttempts, _mfaVerifiedAttempts } = await User.ref("vault-counter").get();
+      return [_mfaAttempts, _mfaVerifiedAttempts];
+    };
+    await runWithContext(ctx, async () => {
+      await mfa.enroll("good");
+      await mfa.confirm("good", "good-code");
+      await assert.rejects(() => mfa.verify("bad", "good"), InvalidMfaCode);
+      assert.deepStrictEqual(await counters(), [1, 0]);
+      ctx.getSession().markMfaVerified(["good"]);
+      await assert.rejects(() => mfa.verify("bad", "good"), InvalidMfaCode);
+      assert.deepStrictEqual(await counters(), [1, 1]);
+      await mfa.verify("good-code", "good");
+      assert.strictEqual((await counters())[1], 0);
+      // A model that does not declare the second counter keeps a single one
+      const { count } = (MFA as any).counter({ getUUID: () => vault.getUUID() });
+      assert.strictEqual(count, "_mfaAttempts");
+    });
+    // The verified session of another user is not the owner
+    const other = await this.userContext("someone");
+    other.getSession().markMfaVerified(["good"]);
+    await runWithContext(other, async () => assert.strictEqual((MFA as any).counter(vault).count, "_mfaAttempts"));
+  }
+
+  @test
   async detachedUnknownMethodOrUndeclaredCounters() {
     this.registerFactors();
     await assert.rejects(() => new MFA().startEnrollment("good"), WebdaError.BadRequest);

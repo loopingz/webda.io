@@ -423,6 +423,9 @@ Configure each attribute under `models.<Model>.behaviors.<attribute>`, independe
   model holding the behavior (`countAttempt`). Every operation that checks a code shares this counter: verify, recover,
   confirm, disable and recovery-codes, whatever the method. When failures reach the strictest `failedBeforeDelay` of the
   enabled methods, all of them are locked out (`THROTTLED`, 429) for `lockout` ms. A successful check clears the counter.
+- **A verified session has its own counter**: the attempts of a session that already verified a second factor are counted
+  in `_mfaVerifiedAttempts` and `_lastMfaVerifiedAttemptAt`. Someone who only has the password cannot lock the owner out
+  of the sessions he already verified; a new login of the owner still shares the first counter.
 
 ### Authentication Flow
 

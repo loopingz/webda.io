@@ -1236,38 +1236,122 @@ class LiveSessionTest extends WebdaApplicationTest {
     await assert.rejects(checkLiveSession(second.context), SessionEnded);
   }
 
-  @test
-  async aGroupThatCannotBeReadIsAFailedCheck() {
-    const parameters: any = useService("SessionManager").getParameters();
+  /**
+   * Replace the checks of the session manager, with a clock that only moves when the test wants
+   * @param run - the test, given the number of checks made alone
+   */
+  async withChecks(run: (manager: any, asked: () => number) => Promise<void>) {
     const manager: any = useService("SessionManager");
-    parameters.connectionCheckInterval = 1;
-    parameters.connectionGrace = 2;
-    let groups = 0;
-    manager.prepareChecks = async () => {
-      groups++;
-      // Whatever a store throws
-      throw undefined;
-    };
+    Object.assign(manager.getParameters(), { connectionCheckInterval: 1, connectionGrace: 2 });
     let asked = 0;
     manager.isActive = async () => {
       asked++;
       return true;
     };
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "Date"], now: Date.now() });
     try {
-      const { errors } = await this.connect((await this.bearer()).headers);
-      await until(() => errors.length === 1);
-      assert.ok(errors[0] instanceof SessionUnverified);
-      assert.ok(groups >= 3);
-      assert.strictEqual(asked, 0, "the store is not asked for each connection");
-      // Or only the reads of a connection
-      const second = await this.connect((await this.bearer()).headers);
-      manager.prepareChecks = () => [Promise.reject(undefined)];
-      await until(() => second.errors.length === 1);
-      assert.ok(second.errors[0] instanceof SessionUnverified);
-      assert.strictEqual(asked, 0);
+      await run(manager, () => asked);
     } finally {
+      vi.useRealTimers();
       delete manager.prepareChecks;
       delete manager.isActive;
+    }
+  }
+
+  @test
+  async aGroupThatCannotBeReadIsAFailedCheck() {
+    const headers = [(await this.bearer()).headers, (await this.bearer()).headers];
+    await this.withChecks(async (manager, asked) => {
+      let groups = 0;
+      const everything = async () => {
+        groups++;
+        // Whatever a store throws
+        throw undefined;
+      };
+      // Or only the reads of a connection
+      const each = (credentials: any[]) => {
+        groups++;
+        return credentials.map(() => Promise.reject(undefined));
+      };
+      for (const [i, prepareChecks] of [everything, each].entries()) {
+        groups = 0;
+        manager.prepareChecks = prepareChecks;
+        const { errors } = await this.connect(headers[i]);
+        await vi.advanceTimersByTimeAsync(9000);
+        assert.strictEqual(errors.length, 1);
+        assert.ok(errors[0] instanceof SessionUnverified);
+        assert.strictEqual(groups, 2, "once, then after 5 seconds");
+        assert.strictEqual(asked(), 0, "the store is not asked for each connection");
+      }
+    });
+  }
+
+  @test
+  async aConnectionLeftOutOfARoundIsNotCheckedAlone() {
+    const headers = [(await this.bearer()).headers, (await this.bearer()).headers];
+    await this.withChecks(async (manager, asked) => {
+      manager.getParameters().connectionGrace = 300;
+      manager.prepareChecks = (credentials: any[]) => credentials.map(() => Promise.reject(new Error("store is down")));
+      await this.connect(headers[0]);
+      await vi.advanceTimersByTimeAsync(1500);
+      let rounds = 0;
+      // The other one is read for so long that the failure of the first one is old in the meantime
+      manager.prepareChecks = (credentials: any[]) => {
+        rounds++;
+        assert.strictEqual(credentials.length, 1);
+        vi.setSystemTime(Date.now() + 5000);
+        return [Promise.reject(new Error("store is down"))];
+      };
+      await this.connect(headers[1]);
+      await vi.advanceTimersByTimeAsync(1000);
+      assert.strictEqual(rounds, 1);
+      assert.strictEqual(asked(), 0);
+    });
+  }
+
+  @test
+  async noRejectionIsLeftWithoutHandler() {
+    const headers = [(await this.bearer()).headers, (await this.bearer()).headers];
+    const unhandled: any[] = [];
+    const listener = (reason: any) => unhandled.push(reason);
+    process.on("unhandledRejection", listener);
+    // Node.js reports them once the microtasks are done
+    const turns = async () => {
+      for (let i = 0; i < 5; i++) await new Promise(resolve => setImmediate(resolve));
+    };
+    try {
+      await this.withChecks(async manager => {
+        const late: ((reason: any) => void)[] = [];
+        let rounds = 0;
+        manager.prepareChecks = () => {
+          rounds++;
+          return [
+            Promise.reject(new Error("at once")),
+            new Promise((_, reject) => late.push(reject)),
+            // One that belongs to no connection
+            Promise.reject(new Error("too many"))
+          ];
+        };
+        for (const header of headers) await this.connect(header);
+        await vi.advanceTimersByTimeAsync(1000);
+        await turns();
+        assert.strictEqual(rounds, 1);
+        // The connections close, then the answer comes
+        this.stops.splice(0).forEach(stop => stop());
+        await turns();
+        late.forEach(reject => reject(new Error("late")));
+        await turns();
+        // Later than anything waits for it
+        for (const header of headers) await this.connect(header);
+        await vi.advanceTimersByTimeAsync(1000);
+        await vi.advanceTimersByTimeAsync(40000);
+        late.forEach(reject => reject(new Error("too late")));
+        await turns();
+        assert.ok(rounds >= 2);
+      });
+      assert.deepStrictEqual(unhandled, []);
+    } finally {
+      process.off("unhandledRejection", listener);
     }
   }
 

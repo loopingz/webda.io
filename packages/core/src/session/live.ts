@@ -149,14 +149,31 @@ class CheckPlan {
    */
   private async run(second: number, sessions: Set<LiveSession>): Promise<void> {
     this.slots.delete(second);
-    const due = [...sessions];
+    const due: LiveSession[] = [];
+    for (const live of sessions) {
+      if (live.hasJustFailed) {
+        // Decided here: checked later in this round, it would read the stores alone
+        live.schedule();
+      } else {
+        due.push(live);
+      }
+    }
     sessions.clear();
-    const known = due.filter(live => live.credential !== undefined && !live.hasJustFailed);
+    if (due.length === 0) {
+      return;
+    }
+    const known = due.filter(live => live.credential !== undefined);
     const ready = new Map<LiveSession, Promise<void>>();
     let failure: any;
     try {
-      const reads = await runAsSystem(async () => this.manager.prepareChecks?.(known.map(live => live.credential)));
-      reads?.forEach((read, i) => ready.set(known[i], read));
+      await runAsSystem(async () => {
+        const reads = await this.manager.prepareChecks?.(known.map(live => live.credential));
+        reads?.forEach((read, i) => {
+          // Nothing may wait for it: one more than asked, or later than the longest wait
+          Promise.resolve(read).catch(() => {});
+          ready.set(known[i], read);
+        });
+      });
     } catch (err) {
       failure = err ?? new Error("Cannot read the sessions");
     }
@@ -282,7 +299,7 @@ class LiveSession {
   /**
    * Plan the next check, at the second of the interval given by the user
    */
-  private schedule(): void {
+  schedule(): void {
     let interval = Math.max(1000, this.duration("connectionCheckInterval", CHECK_INTERVAL));
     if (this.failedAt !== undefined) {
       interval = Math.min(interval, RETRY_INTERVAL);

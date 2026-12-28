@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 import { useService } from "@webda/core";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
+import { withExpiredMarkdownClock } from "@webda/core/lib/test/markdown.js";
 import type { TestApplication } from "@webda/core/lib/test/objects.js";
 import { GRPC_FIXTURE_SERVICES, GrpcFixtureService, fixtureState, registerGrpcFixture } from "../test/fixture.js";
 import { GrpcService } from "./grpcservice.service.js";
@@ -22,10 +23,12 @@ const [file, address, method, count, source, leave] = process.argv.slice(1);
 const definition = protoLoader.loadSync(file, { keepCase: true });
 const { FixtureService } = grpc.loadPackageDefinition(definition).webda;
 const client = new FixtureService(address, grpc.credentials.createInsecure());
-const call = client[method]((err, res) => {
-  process.stdout.write(err ? String(err.code) : String(res.total));
+const done = (err, res) => {
+  process.stdout.write(err ? err.code + " " + err.details : String(res.total));
   client.close();
-});
+};
+if (method === "Save") client.Save({ note: { title: "row", body: "", source, raw: "", tags: ["a"] } }, done);
+const call = method === "Save" ? { write() {}, end() {} } : client[method](done);
 for (let i = 0; i < count; i++) {
   call.write(method === "Sum" ? { value: 1 } : { title: "row " + i, body: "", source, raw: "", tags: ["a"] });
 }
@@ -84,11 +87,11 @@ class GrpcStreamBurstsTest extends WebdaApplicationTest {
 
   /**
    * Send messages at once, from another process
-   * @param method - `Sum` for numbers, `SaveAll` for notes
+   * @param method - `Sum` for numbers, `SaveAll` for notes, `Save` for a unary call with one
    * @param count - their number
    * @param source - the Markdown text of each note
    * @param leave - how the client leaves without ending its stream: `cancel` or `exit`
-   * @returns the total or the code of the error it received
+   * @returns the total or the error it received
    */
   async send(method: string, count: number, source: string = "", leave: string = ""): Promise<string> {
     fixtureState.notes = [];
@@ -125,6 +128,15 @@ class GrpcStreamBurstsTest extends WebdaApplicationTest {
         assert.strictEqual(await this.send("SaveAll", count, source), String(count), `${count} ${source}`);
         assert.ok(fixtureState.notes.every((note, index) => note.title === `row ${index}`));
       }
+    }
+  }
+
+  @test({ timeout: 90000 })
+  async aServerTooBusyAsksToTryAgain() {
+    for (const method of ["Save", "SaveAll"]) {
+      const output = await withExpiredMarkdownClock(() => this.send(method, 1, "a"));
+      // UNAVAILABLE
+      assert.match(output, /^14 (note\.)?source: The Markdown texts of the request take more than/, method);
     }
   }
 

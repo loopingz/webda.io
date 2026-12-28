@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { ModelNotFoundError, registerOperation, Session, useService, WebdaError } from "@webda/core";
+import { MarkdownTimeout, ModelNotFoundError, registerOperation, Session, useService, WebdaError } from "@webda/core";
 import { McpFixtureTest, registerFixture } from "../test/fixture.js";
 import { CancelledError, errorToToolResult, runOperation, toToolResult, truncateUtf8 } from "./invoke.js";
 import { operationToTool } from "./tools.js";
@@ -194,6 +194,11 @@ class InvokeTest extends McpFixtureTest {
     assert.deepStrictEqual(errorToToolResult(new Error("secret db password")), {
       isError: true,
       content: [{ type: "text", text: "Internal error" }]
+    });
+    // The client can try again
+    assert.deepStrictEqual(errorToToolResult(new MarkdownTimeout("too slow", "body")), {
+      isError: true,
+      content: [{ type: "text", text: "BUSY: body: too slow" }]
     });
     // Server errors are masked, even when they carry a code
     assert.deepStrictEqual(errorToToolResult(new WebdaError.ServiceUnavailable("db-1 is down")), {

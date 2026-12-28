@@ -10,6 +10,7 @@ import { HttpServer } from "../services/httpserver.service.js";
 import { Service } from "../services/service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { WebdaApplicationTest } from "../test/index.js";
+import { withExpiredMarkdownClock } from "../test/markdown.js";
 import { TestApplication } from "../test/objects.js";
 
 /** What the last import received */
@@ -191,6 +192,12 @@ class StreamBurstsTest extends WebdaApplicationTest {
     await this.send(3000, MARKDOWN, "close");
     await this.over();
     assert.deepStrictEqual(state, { rows: 3000, ordered: true, end: "complete" });
+  }
+
+  @test({ timeout: 90000 })
+  async aServerTooBusyAsksToTryAgain() {
+    const output = await withExpiredMarkdownClock(() => this.send(1, "a"));
+    assert.match(output, /^ 4503 source: The Markdown texts of the request take more than/);
   }
 
   @test({ timeout: 90000 })

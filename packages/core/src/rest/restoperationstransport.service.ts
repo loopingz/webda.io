@@ -14,6 +14,7 @@ import { useApplication, useParameters } from "../application/hooks.js";
 import { useCore, useModelMetadata } from "../core/hooks.js";
 import { runWithInstanceStorage, useInstanceStorage } from "../core/instancestorage.js";
 import { callOperation, canCallOperation, getOperationStreaming, readOperationBody } from "../core/operations.js";
+import { MarkdownTimeout } from "../contexts/markdownbudget.js";
 import { DEFAULT_SANITIZE_OPTIONS } from "../contexts/sanitize.js";
 import { isOperationEnabled } from "../services/featureflags.js";
 import { runOperation } from "./streaming.js";
@@ -420,7 +421,7 @@ export class RESTOperationsTransport<
       // Only a client that went away is a silent cancel: an operation raising it while connected is an error
       if (ctx.isCancelled) return;
       const status = typeof err?.getResponseCode === "function" ? err.getResponseCode() : undefined;
-      if (status >= 400 && status < 500) {
+      if ((status >= 400 && status < 500) || err instanceof MarkdownTimeout) {
         ws.close(4000 + status, truncateUtf8(String(err.message ?? "Error"), 123));
         return;
       }

@@ -83,6 +83,8 @@ vi.mock("@webda/core", () => {
     },
     OperationContext: class {},
     AsyncQueue: class {},
+    queueFlow: () => undefined,
+    MarkdownTimeout: class extends Error {},
     HttpContext: class {},
     WebdaError: { OperationCancelledError: class extends Error {} },
     getOperationStreaming: (op: any) => op?.streaming ?? op?.grpc?.streaming ?? "none",

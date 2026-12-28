@@ -338,7 +338,9 @@ what the request holds:
 The process answers nothing else while it parses. With these limits, the slowest requests we found take 0.75 second, the
 parser keeps up to 125 MB, and the process grows by up to 280 MB with what is not collected yet (measured on a recent
 laptop). As a last resort, it is stopped after 2 seconds, which a slow or paused server can reach with a text the estimate
-accepts. The text is not wrong: the answer is a `503` with the code `BUSY` (over GraphQL too), and the client can send the request again.
+accepts. The text is not wrong, and the client can send the request again: the answer is a `503` with the code `BUSY`. It is
+`BUSY` over GraphQL and in the result of an MCP tool, `UNAVAILABLE` over gRPC, and a WebSocket closes with `4503`. A stream
+ends there: the operation has received the messages before this one.
 
 An application that stores long documents raises all these limits, but the 100 levels, with one parameter:
 

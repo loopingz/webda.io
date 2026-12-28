@@ -6,11 +6,30 @@ import { MarkdownBudget } from "../contexts/markdownbudget.js";
  * @param callback - what to run
  * @returns what the callback returns
  */
-export async function withoutMarkdownClock<T>(callback: () => T | Promise<T>): Promise<T> {
+export function withoutMarkdownClock<T>(callback: () => T | Promise<T>): Promise<T> {
+  // The longest timeout of `node:vm`
+  return withMarkdownClock(2 ** 31 - 1, callback);
+}
+
+/**
+ * Run with a clock of the Markdown budgets that already expired, as on a server too busy to parse anything
+ * @param callback - what to run
+ * @returns what the callback returns
+ */
+export function withExpiredMarkdownClock<T>(callback: () => T | Promise<T>): Promise<T> {
+  return withMarkdownClock(0, callback);
+}
+
+/**
+ * Run with another time left in the Markdown budgets
+ * @param time - the milliseconds left for each text
+ * @param callback - what to run
+ * @returns what the callback returns
+ */
+async function withMarkdownClock<T>(time: number, callback: () => T | Promise<T>): Promise<T> {
   const { parse } = MarkdownBudget.prototype;
-  MarkdownBudget.prototype.parse = function parseWithoutClock(this: MarkdownBudget, ...args: any[]) {
-    // The longest timeout of `node:vm`
-    this["time"] = 2 ** 31 - 1;
+  MarkdownBudget.prototype.parse = function parseWithClock(this: MarkdownBudget, ...args: any[]) {
+    this["time"] = time;
     return parse.apply(this, args);
   } as typeof parse;
   try {

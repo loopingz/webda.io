@@ -4,6 +4,7 @@ import {
   type ClientCertificate,
   createHttpContext,
   normalizeIp,
+  MarkdownTimeout,
   queueFlow,
   type HttpContext,
   OperationDefinition,
@@ -769,10 +770,11 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
         stream.sendError(GrpcStatus.CANCELLED, err.message || "Operation cancelled");
         return;
       }
-      if (!(err?.getResponseCode?.() < 500)) useLog("ERROR", `[gRPC ${opId}] handler threw:`, err);
-      // Only client errors (4xx) carry their message: anything else may leak internals
+      const busy = err instanceof MarkdownTimeout;
+      if (!busy && !(err?.getResponseCode?.() < 500)) useLog("ERROR", `[gRPC ${opId}] handler threw:`, err);
+      // Only client errors (4xx) and a server too busy carry their message: anything else may leak internals
       const code = err?.getResponseCode?.();
-      const visible = typeof code === "number" && code >= 400 && code < 500;
+      const visible = busy || (typeof code === "number" && code >= 400 && code < 500);
       stream.sendError(this.errorToGrpcStatus(err), visible ? err.message || "Bad request" : "Internal server error");
     } finally {
       deadlines.clear();
@@ -816,6 +818,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
    * @returns the corresponding gRPC status code integer
    */
   private errorToGrpcStatus(err: any): number {
+    if (err instanceof MarkdownTimeout) return GrpcStatus.UNAVAILABLE;
     const code = err?.getResponseCode?.();
     switch (code) {
       case 400:

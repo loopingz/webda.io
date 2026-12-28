@@ -1169,6 +1169,20 @@ describe("compileFlows: the rest of the accepted subset", () => {
     }
   });
 
+  it("reads @Public()", () => {
+    const run = `async run() {\n    return 1;\n  }`;
+    expect(compile(`  @Public()\n  ${run}`).flows["ScratchFlows.Run"].public).toBe(true);
+    expect(compile(`  ${run}`).flows["ScratchFlows.Run"]).not.toHaveProperty("public");
+    for (const decorator of ["@Public", "@Public(false)"]) {
+      const { errors, flows } = compile(`  ${decorator}\n  ${run}`);
+      expect(
+        errors.map(e => e.message),
+        decorator
+      ).toEqual(["@Public() is called without argument"]);
+      expect(flows["ScratchFlows.Run"], decorator).toBeUndefined();
+    }
+  });
+
   it("does not swallow an internal error", () => {
     const boom = (ctx: any) => {
       ctx.textOf = () => {

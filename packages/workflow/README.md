@@ -62,6 +62,118 @@ operations, the task options and the engine parameters.
 Operations run by a workflow should observe `useAbortSignal()` (aborted on timeout, lost lease and stop) to stop
 early. An attempt that keeps running is ignored and the task may run again: operations are assumed to be idempotent.
 
+## Rights
+
+**Launch.** A flow needs a signed-in user or application (`Session.loginApplication`), or the system (the cron of a flow written in code). The steps
+of a flow launched by an application run without identity. `public: true` in its definition, or `@Public()` on
+its method, lets anybody launch it. A public flow does not open the flows it starts: each one has its own `public`.
+
+**Identity of the steps.** The steps run as the launcher, with the scopes and the client of its session, except those
+with `useSystem`. The crons of a stored `Workflow` run as the user who saved it last, with the scopes and the client of
+the session that saved it. A workflow saved before they were recorded, or by an older
+version of the application, runs with all the rights of that user, and a warning is logged at each launch: save it again.
+Their waits are those of a user: a signal names this user, or the instance.
+
+**Signals.** `Workflow.Signal(event, key, payload, instance?, launcher?)` resolves the waits on `(event, key)`:
+
+- without `allow`, the launcher and the system may send it. With `allow`, only the users in it and the system: the
+  launcher does not approve its own request. An `allow` that is empty or is not a list leaves the wait to the system;
+- a user chooses the input of the flow it launches, so the key of its waits: **the wait of an instance launched by a user or
+  an application only takes a signal that names it**, by its `launcher` (a user id) or its `instance` (a uuid), whoever
+  sends it. The launcher does not need to name itself;
+- a signal that names nobody resolves the waits of the instances launched by the system, and those of its sender. It
+  passes over the others: they neither take it nor refuse it. A user who sends it while both wait gets a `409`;
+- the answer is `{ delivered }`. It has `needsName: true` when the only waits left are those that need a
+  name, for the system and for a user in their `allow`, and the log has a warning. Fail on it: the signal is not delivered.
+  Another user only gets `delivered: 0`. An empty name is refused;
+- a signal that no wait takes is kept for `signalTtl`, under the same rules: a wait that comes later and needs a name does
+  not take a signal without one, and logs a warning.
+
+```ts
+await workflowService.signal("payment.done", order.uuid, receipt, undefined, order.owner);
+```
+
+Check in the flow that the key belongs to the launcher as well (a step that reads the order as the launcher): a sender who
+names the instance trusts its key.
+
+**What the launcher reads.** The client form of a `WorkflowInstance` has its state, its `output`, its `error` and its
+`steps` (key, operation, status, time of the finished ones); the one of a `WorkflowTask` has its state. The graph, the
+journal, the inputs and the results of the steps are only read by the server code, on the objects: they can hold what
+the system passed from one step to another. `errorMessage` is missing when a step run as the system raised the error.
+For an error
+stored by an older version, it is also missing when nothing tells who raised it (a step awaiting a child flow). `steps` and
+`errorMessage` are not in the GraphQL types: read them with the other transports. What a flow returns is shown to its
+launcher. Only the users with the `storedWorkflowRole` read the stored `Workflow`s.
+
+**Versions.** `migrate` moves a running instance to the current version of its flow. Only the system may choose another
+one with `migrate(version)`. The versions of a deleted stored workflow are forgotten; the instances running on them
+finish.
+
+## Limits
+
+- `maxSteps` (100,000): the steps of an instance since its start, those before a task included. A statement, a turn of
+  a loop and a branch take one step, a large expression takes more, and so does each
+  KiB of a string built, compared or converted, and of a task input. Over it, the instance ends with
+  `StepLimit`.
+- `maxContextSize` (262,144 bytes): the input, the journal and the output (or error) of an instance together, as they are
+  stored, and each value the flow computes. Over it, the instance ends with `ContextTooLarge`; a launch with a larger input
+  is refused.
+
+A `try` of the flow does not catch these two errors.
+
+Both are for one instance. Two limits are for the child flows of a launch, and only count what is not finished:
+
+- `maxDepth` (16): the instances that wait for each other, a flow, the child it awaits, the child of that one;
+- `maxDescendants` (1,000): the child flows, awaited or started, those of the child flows included, that run or wait at
+  the same time. Steps that run at the same time can go over it by as many.
+
+A flow that starts its successor with `Workflow.Start` and ends goes on without limit, and so does a loop whose children
+end. The step that would go over one of them fails with `TreeLimit`.
+
+## Indexes and clean-up
+
+The engine finds the tasks of an instance and, once a launch has started `maxDescendants` child flows, counts those not
+finished. Without an index, each one scans the table. Create them once, with the name of your table or collection
+(`workflows` here):
+
+```sql
+-- SQLite
+CREATE INDEX IF NOT EXISTS workflows_root ON workflows ((CASE json_type(data, '$.root') WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE CAST(data ->> '$.root' AS TEXT) END));
+CREATE INDEX IF NOT EXISTS workflows_instance ON workflows ((CASE json_type(data, '$.instance') WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE CAST(data ->> '$.instance' AS TEXT) END));
+```
+
+```sql
+-- PostgreSQL, outside of a transaction
+CREATE INDEX CONCURRENTLY IF NOT EXISTS workflows_root ON workflows ((data#>>'{root}'));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS workflows_instance ON workflows ((data#>>'{instance}'));
+```
+
+```js
+// MongoDB
+db.workflows.createIndex({ root: 1, status: 1 });
+db.workflows.createIndex({ instance: 1, key: 1 });
+```
+
+The finished instances and their tasks are kept: remove the old ones, from a cron for example. An instance removed cannot
+be retried.
+
+```ts
+await runAsSystem(async () => {
+  const before = Date.now() - 90 * 86_400_000;
+  const finished = "(status = 'SUCCESS' OR status = 'ERROR' OR status = 'CANCELLED') AND updatedAt < ? LIMIT 100";
+  for (;;) {
+    const { results } = await WorkflowInstance.query(finished, [before]);
+    if (!results.length) break;
+    for (const { uuid } of results) {
+      for (const row of (await WorkflowTask.query("instance = ?", [uuid])).results) {
+        await WorkflowTask.ref(row.uuid).delete();
+      }
+      await WorkflowInstance.ref(uuid).delete();
+    }
+  }
+});
+```
+
 <!-- README_FOOTER -->
 
 ## Sponsors

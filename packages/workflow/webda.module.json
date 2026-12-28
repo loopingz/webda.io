@@ -41,6 +41,11 @@
                 },
                 "type": "array"
               },
+              "public": {
+                "default": false,
+                "description": "Whether a caller who is not signed in may launch the flow",
+                "type": "boolean"
+              },
               "source": {
                 "default": "code",
                 "description": "Where the flow comes from",
@@ -129,12 +134,27 @@
           },
           "maxContextSize": {
             "default": 262144,
-            "description": "Maximum size of the journal and input of an instance (bytes of JSON)",
+            "description": "Maximum size of what an instance stores: its input, its journal and its output or error together (bytes of JSON).\nIt also limits each value the flow computes and the input of each task",
+            "type": "number"
+          },
+          "maxDepth": {
+            "default": 16,
+            "description": "Maximum number of instances that wait for each other: a flow, the child it awaits, the child of that one...\n\nA flow started by `Workflow.Start` is not awaited: it starts from zero.",
+            "type": "number"
+          },
+          "maxDescendants": {
+            "default": 1000,
+            "description": "Maximum number of child flows of a launch that run or wait at the same time, awaited or started, those of its child\nflows included\n\nThe finished ones do not count.",
             "type": "number"
           },
           "maxSignalPayload": {
             "default": 65536,
             "description": "Maximum size of a signal payload (bytes of JSON)",
+            "type": "number"
+          },
+          "maxSteps": {
+            "default": 100000,
+            "description": "Maximum number of steps of an instance since its start: a statement, a turn of a loop, a branch",
             "type": "number"
           },
           "pollInterval": {
@@ -241,6 +261,12 @@
         "updatedBy": {
           "type": "string"
         },
+        "updatedAs": {
+          "type": "StoredWorkflowSession"
+        },
+        "public": {
+          "type": "boolean"
+        },
         "uuid": {
           "type": "string"
         }
@@ -276,6 +302,31 @@
               },
               "required": [
                 "cron"
+              ],
+              "type": "object"
+            },
+            "StoredWorkflowSession": {
+              "additionalProperties": false,
+              "description": "Limits of the session that saved a stored workflow",
+              "properties": {
+                "clientId": {
+                  "description": "OAuth client id, when applicable",
+                  "type": "string"
+                },
+                "scopes": {
+                  "description": "Granted scopes, when restricted",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "userId": {
+                  "description": "User the limits are for: they are ignored when it is not the last saver",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "userId"
               ],
               "type": "object"
             },
@@ -315,7 +366,7 @@
               "type": "object"
             }
           },
-          "description": "A workflow defined at runtime: the same graph as a `.flow.ts` flow, stored as data\n\nSaving validates the graph (expressions, statement kinds, operations, `useSystem`); the WorkflowService registers\nit as the operation `name` and its crons, which run as the user who saved it last.",
+          "description": "A workflow defined at runtime: the same graph as a `.flow.ts` flow, stored as data\n\nSaving validates the graph (expressions, statement kinds, operations, `useSystem`); the WorkflowService registers\nit as the operation `name` and its crons, which run as the user who saved it last, within the scopes of the session that saved it.",
           "properties": {
             "body": {
               "description": "The statements ({@link Stmt }[])",
@@ -347,6 +398,15 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "public": {
+              "default": false,
+              "description": "Whether a caller who is not signed in may launch the flow",
+              "type": "boolean"
+            },
+            "updatedAs": {
+              "$ref": "#/definitions/StoredWorkflowSession",
+              "description": "Limits of the session of the last save: its crons keep them. Missing when it was saved before they were recorded"
             },
             "updatedBy": {
               "description": "User id of the last save: the identity of its crons",
@@ -406,6 +466,31 @@
               ],
               "type": "object"
             },
+            "StoredWorkflowSession": {
+              "additionalProperties": false,
+              "description": "Limits of the session that saved a stored workflow",
+              "properties": {
+                "clientId": {
+                  "description": "OAuth client id, when applicable",
+                  "type": "string"
+                },
+                "scopes": {
+                  "description": "Granted scopes, when restricted",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "userId": {
+                  "description": "User the limits are for: they are ignored when it is not the last saver",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "userId"
+              ],
+              "type": "object"
+            },
             "TaskOptions": {
               "additionalProperties": false,
               "description": "Options of a task, and defaults of a flow",
@@ -442,7 +527,7 @@
               "type": "object"
             }
           },
-          "description": "A workflow defined at runtime: the same graph as a `.flow.ts` flow, stored as data\n\nSaving validates the graph (expressions, statement kinds, operations, `useSystem`); the WorkflowService registers\nit as the operation `name` and its crons, which run as the user who saved it last.",
+          "description": "A workflow defined at runtime: the same graph as a `.flow.ts` flow, stored as data\n\nSaving validates the graph (expressions, statement kinds, operations, `useSystem`); the WorkflowService registers\nit as the operation `name` and its crons, which run as the user who saved it last, within the scopes of the session that saved it.",
           "properties": {
             "body": {
               "description": "The statements ({@link Stmt }[])",
@@ -474,6 +559,15 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "public": {
+              "default": false,
+              "description": "Whether a caller who is not signed in may launch the flow",
+              "type": "boolean"
+            },
+            "updatedAs": {
+              "$ref": "#/definitions/StoredWorkflowSession",
+              "description": "Limits of the session of the last save: its crons keep them. Missing when it was saved before they were recorded"
             },
             "updatedBy": {
               "description": "User id of the last save: the identity of its crons",
@@ -533,6 +627,31 @@
               ],
               "type": "object"
             },
+            "StoredWorkflowSession": {
+              "additionalProperties": false,
+              "description": "Limits of the session that saved a stored workflow",
+              "properties": {
+                "clientId": {
+                  "description": "OAuth client id, when applicable",
+                  "type": "string"
+                },
+                "scopes": {
+                  "description": "Granted scopes, when restricted",
+                  "items": {
+                    "type": "string"
+                  },
+                  "type": "array"
+                },
+                "userId": {
+                  "description": "User the limits are for: they are ignored when it is not the last saver",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "userId"
+              ],
+              "type": "object"
+            },
             "TaskOptions": {
               "additionalProperties": false,
               "description": "Options of a task, and defaults of a flow",
@@ -569,7 +688,7 @@
               "type": "object"
             }
           },
-          "description": "A workflow defined at runtime: the same graph as a `.flow.ts` flow, stored as data\n\nSaving validates the graph (expressions, statement kinds, operations, `useSystem`); the WorkflowService registers\nit as the operation `name` and its crons, which run as the user who saved it last.",
+          "description": "A workflow defined at runtime: the same graph as a `.flow.ts` flow, stored as data\n\nSaving validates the graph (expressions, statement kinds, operations, `useSystem`); the WorkflowService registers\nit as the operation `name` and its crons, which run as the user who saved it last, within the scopes of the session that saved it.",
           "properties": {
             "body": {
               "description": "The statements ({@link Stmt }[])",
@@ -601,6 +720,15 @@
                 "type": "string"
               },
               "type": "array"
+            },
+            "public": {
+              "default": false,
+              "description": "Whether a caller who is not signed in may launch the flow",
+              "type": "boolean"
+            },
+            "updatedAs": {
+              "$ref": "#/definitions/StoredWorkflowSession",
+              "description": "Limits of the session of the last save: its crons keep them. Missing when it was saved before they were recorded"
             },
             "updatedBy": {
               "description": "User id of the last save: the identity of its crons",
@@ -694,6 +822,15 @@
         "parent": {
           "type": "{ instance: string; key: string }"
         },
+        "root": {
+          "type": "string"
+        },
+        "depth": {
+          "type": "number"
+        },
+        "descendants": {
+          "type": "number"
+        },
         "createdAt": {
           "type": "number"
         },
@@ -707,179 +844,16 @@
       "Schemas": {
         "Output": {
           "$schema": "http://json-schema.org/draft-07/schema#",
-          "WebdaModel": true,
-          "WebdaPlural": "WorkflowInstances",
           "additionalProperties": false,
           "definitions": {
-            "FlowDefinitionData": {
-              "additionalProperties": false,
-              "description": "A {@link FlowDefinition} as models and configuration hold it\n\nThe statements are recursive: describing them in a JSON schema makes the schema generator explode, so they are\nplain JSON there. {@link validateExpr } checks untrusted expressions.",
-              "properties": {
-                "body": {
-                  "description": "The statements ({@link Stmt}[])",
-                  "items": {},
-                  "type": "array"
-                },
-                "id": {
-                  "description": "Operation id `<Class>.<Method>`",
-                  "type": "string"
-                },
-                "input": {
-                  "description": "JSON schema of the input",
-                  "type": "object"
-                },
-                "options": {
-                  "$ref": "#/definitions/TaskOptions",
-                  "description": "Default options of every task"
-                },
-                "output": {
-                  "description": "JSON schema of the output",
-                  "type": "object"
-                },
-                "params": {
-                  "description": "Names of the flow parameters, in order",
-                  "items": {
-                    "type": "string"
-                  },
-                  "type": "array"
-                },
-                "source": {
-                  "default": "code",
-                  "description": "Where the flow comes from",
-                  "enum": [
-                    "code",
-                    "stored"
-                  ],
-                  "type": "string"
-                },
-                "version": {
-                  "description": "{@link flowVersion} of the definition, computed when missing",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "body",
-                "id",
-                "input",
-                "params"
-              ],
-              "type": "object"
-            },
-            "FlowError": {
-              "additionalProperties": false,
-              "description": "An error, as seen by the flow: plain data",
-              "properties": {
-                "code": {
-                  "description": "Code",
-                  "type": "string"
-                },
-                "message": {
-                  "description": "Message",
-                  "type": "string"
-                },
-                "operation": {
-                  "description": "Operation",
-                  "type": "string"
-                }
-              },
-              "required": [
-                "code",
-                "message",
-                "operation"
-              ],
-              "type": "object"
-            },
-            "Journal": {
-              "additionalProperties": {
-                "anyOf": [
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "at": {
-                        "description": "When the outcome was journaled (ms)",
-                        "type": "number"
-                      },
-                      "result": {},
-                      "seq": {
-                        "description": "Instance revision that journaled it: the order of the outcomes",
-                        "type": "number"
-                      }
-                    },
-                    "required": [
-                      "result"
-                    ],
-                    "type": "object"
-                  },
-                  {
-                    "additionalProperties": false,
-                    "properties": {
-                      "at": {
-                        "description": "When the outcome was journaled (ms)",
-                        "type": "number"
-                      },
-                      "error": {
-                        "$ref": "#/definitions/FlowError"
-                      },
-                      "seq": {
-                        "description": "Instance revision that journaled it: the order of the outcomes",
-                        "type": "number"
-                      }
-                    },
-                    "required": [
-                      "error"
-                    ],
-                    "type": "object"
-                  }
-                ],
-                "description": "Outcome of a task"
-              },
-              "description": "Outcome of each finished task, keyed by task key (`<statement id>@<iteration path>`)",
-              "type": "object"
-            },
-            "Record<string, any>": {
-              "additionalProperties": {},
-              "description": "Construct a type with a set of properties K of type T",
-              "type": "object"
-            },
-            "TaskOptions": {
-              "additionalProperties": false,
-              "description": "Options of a task, and defaults of a flow",
-              "properties": {
-                "backoff": {
-                  "default": "exponential",
-                  "description": "Delay growth between attempts",
-                  "enum": [
-                    "fixed",
-                    "exponential"
-                  ],
-                  "type": "string"
-                },
-                "delay": {
-                  "default": "1s",
-                  "description": "Delay before the first retry (Duration syntax)",
-                  "type": "string"
-                },
-                "retries": {
-                  "default": 0,
-                  "description": "Retries after the first attempt",
-                  "type": "number"
-                },
-                "timeout": {
-                  "description": "Maximum duration of one attempt (Duration syntax)",
-                  "type": "string"
-                },
-                "useSystem": {
-                  "default": false,
-                  "description": "Run the task as the system instead of the launcher",
-                  "type": "boolean"
-                }
-              },
-              "type": "object"
-            },
             "WorkflowLauncher": {
               "additionalProperties": false,
               "description": "Who launched a workflow: the steps run as this identity",
               "properties": {
+                "application": {
+                  "description": "Principal of the application that launched it, when no user did: the steps run without identity",
+                  "type": "string"
+                },
                 "clientId": {
                   "description": "OAuth client id of the launcher session, when applicable",
                   "type": "string"
@@ -920,9 +894,58 @@
               },
               "type": "object"
             },
+            "WorkflowPublicError": {
+              "additionalProperties": false,
+              "description": "An error, as the launcher sees it. Its message is in `errorMessage`",
+              "properties": {
+                "code": {
+                  "description": "Code",
+                  "type": "string"
+                },
+                "operation": {
+                  "description": "Operation",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "code",
+                "operation"
+              ],
+              "type": "object"
+            },
+            "WorkflowStep": {
+              "additionalProperties": false,
+              "description": "A finished step of an instance, without its input nor its result",
+              "properties": {
+                "at": {
+                  "description": "When it ended (ms)",
+                  "type": "number"
+                },
+                "key": {
+                  "description": "Task key",
+                  "type": "string"
+                },
+                "operation": {
+                  "description": "Operation, missing when the step is not in the graph any more",
+                  "type": "string"
+                },
+                "status": {
+                  "description": "How it ended",
+                  "enum": [
+                    "SUCCESS",
+                    "ERROR"
+                  ],
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key",
+                "status"
+              ],
+              "type": "object"
+            },
             "parent#2": {
               "additionalProperties": false,
-              "description": "Parent instance and task key of a child flow",
               "properties": {
                 "instance": {
                   "type": "string"
@@ -938,31 +961,27 @@
               "type": "object"
             }
           },
-          "description": "A running (or finished) flow: its pinned definition, input and journal of task outcomes",
+          "description": "A running (or finished) flow: its pinned definition, input and journal of task outcomes\n\nThe clients read a {@link WorkflowInstanceDTO}.",
           "properties": {
             "createdAt": {
               "description": "Creation time (ms)",
               "type": "number"
             },
-            "definition": {
-              "$ref": "#/definitions/FlowDefinitionData",
-              "description": "The definition the instance runs, pinned at launch"
+            "depth": {
+              "description": "Number of instances that wait for this one, one through the other",
+              "type": "number"
             },
             "error": {
-              "$ref": "#/definitions/FlowError",
+              "$ref": "#/definitions/WorkflowPublicError",
               "description": "Uncaught error, once ERROR"
             },
-            "flowId": {
-              "description": "Flow id: the operation id launching the flow",
+            "errorMessage": {
+              "description": "Message of the uncaught error, unless a step run as the system raised it",
               "type": "string"
             },
-            "input": {
-              "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
-              "description": "Flow input, by parameter name"
-            },
-            "journal": {
-              "$ref": "#/definitions/Journal",
-              "description": "Outcomes of the finished tasks, by task key"
+            "flowId": {
+              "description": "Flow id",
+              "type": "string"
             },
             "launcher": {
               "$ref": "#/definitions/WorkflowLauncher",
@@ -976,8 +995,12 @@
               "description": "Parent instance and task key of a child flow"
             },
             "revision": {
-              "description": "Revision of the instance, incremented by every write (compare-and-set)",
+              "description": "Revision of the instance",
               "type": "number"
+            },
+            "root": {
+              "description": "First instance of the tree of a child flow",
+              "type": "string"
             },
             "status": {
               "description": "Current status",
@@ -990,35 +1013,39 @@
               ],
               "type": "string"
             },
+            "steps": {
+              "description": "Finished steps, in order",
+              "items": {
+                "$ref": "#/definitions/WorkflowStep"
+              },
+              "type": "array"
+            },
             "updatedAt": {
               "description": "Last update time (ms)",
               "type": "number"
             },
             "uuid": {
-              "description": "UUID of the model",
-              "format": "uuid",
+              "description": "Uuid",
               "type": "string"
             },
             "version": {
-              "description": "Version of the pinned definition",
+              "description": "Version of the flow",
               "type": "string"
             }
           },
           "required": [
             "createdAt",
-            "definition",
             "flowId",
-            "input",
-            "journal",
             "launcher",
             "revision",
             "status",
+            "steps",
             "updatedAt",
             "uuid",
             "version"
           ],
           "type": "object",
-          "$webda": "toDTO$auto"
+          "$webda": "toDTO$return"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -1058,6 +1085,11 @@
                   },
                   "type": "array"
                 },
+                "public": {
+                  "default": false,
+                  "description": "Whether a caller who is not signed in may launch the flow",
+                  "type": "boolean"
+                },
                 "source": {
                   "default": "code",
                   "description": "Where the flow comes from",
@@ -1095,6 +1127,11 @@
                 "operation": {
                   "description": "Operation",
                   "type": "string"
+                },
+                "system": {
+                  "default": false,
+                  "description": "The error comes from a step run as the system: its message is not shown to the launcher",
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -1195,6 +1232,10 @@
               "additionalProperties": false,
               "description": "Who launched a workflow: the steps run as this identity",
               "properties": {
+                "application": {
+                  "description": "Principal of the application that launched it, when no user did: the steps run without identity",
+                  "type": "string"
+                },
                 "clientId": {
                   "description": "OAuth client id of the launcher session, when applicable",
                   "type": "string"
@@ -1253,7 +1294,7 @@
               "type": "object"
             }
           },
-          "description": "A running (or finished) flow: its pinned definition, input and journal of task outcomes",
+          "description": "A running (or finished) flow: its pinned definition, input and journal of task outcomes\n\nThe clients read a {@link WorkflowInstanceDTO}.",
           "properties": {
             "createdAt": {
               "description": "Creation time (ms)",
@@ -1262,6 +1303,14 @@
             "definition": {
               "$ref": "#/definitions/FlowDefinitionData",
               "description": "The definition the instance runs, pinned at launch"
+            },
+            "depth": {
+              "description": "Number of instances that wait for this one, one through the other",
+              "type": "number"
+            },
+            "descendants": {
+              "description": "Number of child flows its tree has tried to launch, on the first instance: at least those not finished",
+              "type": "number"
             },
             "error": {
               "$ref": "#/definitions/FlowError",
@@ -1293,6 +1342,10 @@
             "revision": {
               "description": "Revision of the instance, incremented by every write (compare-and-set)",
               "type": "number"
+            },
+            "root": {
+              "description": "First instance of the tree of a child flow, awaited or started",
+              "type": "string"
             },
             "status": {
               "description": "Current status",
@@ -1373,6 +1426,11 @@
                   },
                   "type": "array"
                 },
+                "public": {
+                  "default": false,
+                  "description": "Whether a caller who is not signed in may launch the flow",
+                  "type": "boolean"
+                },
                 "source": {
                   "default": "code",
                   "description": "Where the flow comes from",
@@ -1410,6 +1468,11 @@
                 "operation": {
                   "description": "Operation",
                   "type": "string"
+                },
+                "system": {
+                  "default": false,
+                  "description": "The error comes from a step run as the system: its message is not shown to the launcher",
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -1510,6 +1573,10 @@
               "additionalProperties": false,
               "description": "Who launched a workflow: the steps run as this identity",
               "properties": {
+                "application": {
+                  "description": "Principal of the application that launched it, when no user did: the steps run without identity",
+                  "type": "string"
+                },
                 "clientId": {
                   "description": "OAuth client id of the launcher session, when applicable",
                   "type": "string"
@@ -1568,7 +1635,7 @@
               "type": "object"
             }
           },
-          "description": "A running (or finished) flow: its pinned definition, input and journal of task outcomes",
+          "description": "A running (or finished) flow: its pinned definition, input and journal of task outcomes\n\nThe clients read a {@link WorkflowInstanceDTO}.",
           "properties": {
             "createdAt": {
               "description": "Creation time (ms)",
@@ -1577,6 +1644,14 @@
             "definition": {
               "$ref": "#/definitions/FlowDefinitionData",
               "description": "The definition the instance runs, pinned at launch"
+            },
+            "depth": {
+              "description": "Number of instances that wait for this one, one through the other",
+              "type": "number"
+            },
+            "descendants": {
+              "description": "Number of child flows its tree has tried to launch, on the first instance: at least those not finished",
+              "type": "number"
             },
             "error": {
               "$ref": "#/definitions/FlowError",
@@ -1608,6 +1683,10 @@
             "revision": {
               "description": "Revision of the instance, incremented by every write (compare-and-set)",
               "type": "number"
+            },
+            "root": {
+              "description": "First instance of the tree of a child flow, awaited or started",
+              "type": "string"
             },
             "status": {
               "description": "Current status",
@@ -1715,6 +1794,12 @@
         "system": {
           "type": "boolean"
         },
+        "targetInstance": {
+          "type": "string"
+        },
+        "targetLauncher": {
+          "type": "string"
+        },
         "createdAt": {
           "type": "number"
         },
@@ -1731,7 +1816,7 @@
           "WebdaModel": true,
           "WebdaPlural": "WorkflowSignals",
           "additionalProperties": false,
-          "description": "A signal sent before any instance waited for it, kept until `expiresAt`\n\nThe first wait on the same `(event, key)` whose instance accepts the sender consumes it.",
+          "description": "A signal sent before any instance waited for it, kept until `expiresAt`\n\nThe first wait on the same `(event, key)` whose instance accepts the sender consumes it, among the instances the\nsender named if any.",
           "properties": {
             "createdAt": {
               "description": "When it was sent (ms)",
@@ -1764,6 +1849,14 @@
               "default": false,
               "description": "Sent by the system",
               "type": "boolean"
+            },
+            "targetInstance": {
+              "description": "The only instance it is for, when the sender named one",
+              "type": "string"
+            },
+            "targetLauncher": {
+              "description": "User id of the only launcher it is for, when the sender named one",
+              "type": "string"
             },
             "uuid": {
               "description": "UUID of the model",
@@ -1786,7 +1879,7 @@
           "WebdaModel": true,
           "WebdaPlural": "WorkflowSignals",
           "additionalProperties": false,
-          "description": "A signal sent before any instance waited for it, kept until `expiresAt`\n\nThe first wait on the same `(event, key)` whose instance accepts the sender consumes it.",
+          "description": "A signal sent before any instance waited for it, kept until `expiresAt`\n\nThe first wait on the same `(event, key)` whose instance accepts the sender consumes it, among the instances the\nsender named if any.",
           "properties": {
             "createdAt": {
               "description": "When it was sent (ms)",
@@ -1819,6 +1912,14 @@
               "default": false,
               "description": "Sent by the system",
               "type": "boolean"
+            },
+            "targetInstance": {
+              "description": "The only instance it is for, when the sender named one",
+              "type": "string"
+            },
+            "targetLauncher": {
+              "description": "User id of the only launcher it is for, when the sender named one",
+              "type": "string"
             },
             "uuid": {
               "description": "UUID of the model",
@@ -1841,7 +1942,7 @@
           "WebdaModel": true,
           "WebdaPlural": "WorkflowSignals",
           "additionalProperties": false,
-          "description": "A signal sent before any instance waited for it, kept until `expiresAt`\n\nThe first wait on the same `(event, key)` whose instance accepts the sender consumes it.",
+          "description": "A signal sent before any instance waited for it, kept until `expiresAt`\n\nThe first wait on the same `(event, key)` whose instance accepts the sender consumes it, among the instances the\nsender named if any.",
           "properties": {
             "createdAt": {
               "description": "When it was sent (ms)",
@@ -1874,6 +1975,14 @@
               "default": false,
               "description": "Sent by the system",
               "type": "boolean"
+            },
+            "targetInstance": {
+              "description": "The only instance it is for, when the sender named one",
+              "type": "string"
+            },
+            "targetLauncher": {
+              "description": "User id of the only launcher it is for, when the sender named one",
+              "type": "string"
             },
             "uuid": {
               "description": "UUID of the model",
@@ -1991,20 +2100,14 @@
       "Schemas": {
         "Output": {
           "$schema": "http://json-schema.org/draft-07/schema#",
-          "WebdaModel": true,
-          "WebdaPlural": "WorkflowTasks",
           "additionalProperties": false,
           "definitions": {
-            "FlowError": {
+            "WorkflowPublicError": {
               "additionalProperties": false,
-              "description": "An error, as seen by the flow: plain data",
+              "description": "An error, as the launcher sees it. Its message is in `errorMessage`",
               "properties": {
                 "code": {
                   "description": "Code",
-                  "type": "string"
-                },
-                "message": {
-                  "description": "Message",
                   "type": "string"
                 },
                 "operation": {
@@ -2014,51 +2117,15 @@
               },
               "required": [
                 "code",
-                "message",
                 "operation"
               ],
               "type": "object"
-            },
-            "TaskOptions": {
-              "additionalProperties": false,
-              "description": "Options of a task, and defaults of a flow",
-              "properties": {
-                "backoff": {
-                  "default": "exponential",
-                  "description": "Delay growth between attempts",
-                  "enum": [
-                    "fixed",
-                    "exponential"
-                  ],
-                  "type": "string"
-                },
-                "delay": {
-                  "default": "1s",
-                  "description": "Delay before the first retry (Duration syntax)",
-                  "type": "string"
-                },
-                "retries": {
-                  "default": 0,
-                  "description": "Retries after the first attempt",
-                  "type": "number"
-                },
-                "timeout": {
-                  "description": "Maximum duration of one attempt (Duration syntax)",
-                  "type": "string"
-                },
-                "useSystem": {
-                  "default": false,
-                  "description": "Run the task as the system instead of the launcher",
-                  "type": "boolean"
-                }
-              },
-              "type": "object"
             }
           },
-          "description": "One attempt of a task of a workflow instance",
+          "description": "One attempt of a task of a workflow instance\n\nThe clients read a {@link WorkflowTaskDTO}.",
           "properties": {
             "allow": {
-              "description": "Users allowed to signal the wait, besides the launcher and the system",
+              "description": "The only users allowed to signal the wait",
               "items": {
                 "type": "string"
               },
@@ -2069,7 +2136,7 @@
               "type": "number"
             },
             "child": {
-              "description": "Child instance of a `WAITING_CHILD` task",
+              "description": "Child instance",
               "type": "string"
             },
             "endedAt": {
@@ -2077,8 +2144,12 @@
               "type": "number"
             },
             "error": {
-              "$ref": "#/definitions/FlowError",
+              "$ref": "#/definitions/WorkflowPublicError",
               "description": "Error of the attempt"
+            },
+            "errorMessage": {
+              "description": "Message of the error, unless the attempt ran as the system",
+              "type": "string"
             },
             "event": {
               "description": "Event a `Wait.ForEvent` waits for",
@@ -2088,48 +2159,25 @@
               "description": "Business key a `Wait.ForEvent` waits for",
               "type": "string"
             },
-            "input": {
-              "description": "Operation input"
-            },
             "instance": {
               "description": "Uuid of the workflow instance",
               "type": "string"
             },
             "key": {
-              "description": "Task key in the instance journal",
+              "description": "Task key",
               "type": "string"
             },
             "launcherId": {
-              "description": "User id of the instance launcher, for canAct",
+              "description": "User id of the instance launcher",
               "type": "string"
-            },
-            "leaseUntil": {
-              "description": "End of the lease (ms), 0 when free",
-              "type": "number"
             },
             "operation": {
               "description": "Operation id or built-in",
               "type": "string"
             },
-            "options": {
-              "$ref": "#/definitions/TaskOptions",
-              "description": "Task options, flow defaults included"
-            },
-            "output": {
-              "description": "Result of the attempt"
-            },
-            "owner": {
-              "description": "Worker holding the lease",
-              "type": "string"
-            },
             "runAt": {
               "description": "When the task becomes runnable (ms)",
               "type": "number"
-            },
-            "signaled": {
-              "default": false,
-              "description": "The wait was resolved by a signal: `output` holds its payload",
-              "type": "boolean"
             },
             "startedAt": {
               "description": "Start of the attempt (ms)",
@@ -2149,25 +2197,21 @@
               "type": "string"
             },
             "uuid": {
-              "description": "UUID of the model",
-              "format": "uuid",
+              "description": "Uuid",
               "type": "string"
             }
           },
           "required": [
             "attempt",
-            "input",
             "instance",
             "key",
-            "leaseUntil",
             "operation",
-            "options",
             "runAt",
             "status",
             "uuid"
           ],
           "type": "object",
-          "$webda": "toDTO$auto"
+          "$webda": "toDTO$return"
         },
         "Input": {
           "$schema": "http://json-schema.org/draft-07/schema#",
@@ -2190,6 +2234,11 @@
                 "operation": {
                   "description": "Operation",
                   "type": "string"
+                },
+                "system": {
+                  "default": false,
+                  "description": "The error comes from a step run as the system: its message is not shown to the launcher",
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -2235,10 +2284,10 @@
               "type": "object"
             }
           },
-          "description": "One attempt of a task of a workflow instance",
+          "description": "One attempt of a task of a workflow instance\n\nThe clients read a {@link WorkflowTaskDTO}.",
           "properties": {
             "allow": {
-              "description": "Users allowed to signal the wait, besides the launcher and the system",
+              "description": "The only users allowed to signal the wait, besides the system. Without it, the launcher is",
               "items": {
                 "type": "string"
               },
@@ -2370,6 +2419,11 @@
                 "operation": {
                   "description": "Operation",
                   "type": "string"
+                },
+                "system": {
+                  "default": false,
+                  "description": "The error comes from a step run as the system: its message is not shown to the launcher",
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -2415,10 +2469,10 @@
               "type": "object"
             }
           },
-          "description": "One attempt of a task of a workflow instance",
+          "description": "One attempt of a task of a workflow instance\n\nThe clients read a {@link WorkflowTaskDTO}.",
           "properties": {
             "allow": {
-              "description": "Users allowed to signal the wait, besides the launcher and the system",
+              "description": "The only users allowed to signal the wait, besides the system. Without it, the launcher is",
               "items": {
                 "type": "string"
               },
@@ -2658,7 +2712,13 @@
         "key": {
           "type": "string"
         },
-        "payload": {}
+        "payload": {},
+        "instance": {
+          "type": "string"
+        },
+        "launcher": {
+          "type": "string"
+        }
       },
       "required": [
         "event",
@@ -2672,7 +2732,9 @@
         "body": [
           "event",
           "key",
-          "payload"
+          "payload",
+          "instance",
+          "launcher"
         ]
       }
     },
@@ -2682,6 +2744,10 @@
       "properties": {
         "delivered": {
           "type": "number"
+        },
+        "needsName": {
+          "default": false,
+          "type": "boolean"
         }
       },
       "required": [

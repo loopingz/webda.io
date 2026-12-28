@@ -26,6 +26,7 @@ describe("ClusterService events", () => {
     };
     const service: any = Object.create(ClusterService.prototype);
     service.initMetrics = () => {};
+    service.parameters = {};
     const sent: any[] = [];
     service.sendMessage = async (message: any) => sent.push(`${message.emitter}.${message.event}`);
     await service.init();

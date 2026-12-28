@@ -3,7 +3,8 @@ import { CoreModel, type IOperationContext } from "@webda/core";
 /**
  * A signal sent before any instance waited for it, kept until `expiresAt`
  *
- * The first wait on the same `(event, key)` whose instance accepts the sender consumes it.
+ * The first wait on the same `(event, key)` whose instance accepts the sender consumes it, among the instances the
+ * sender named if any.
  *
  * @WebdaModel
  * @WebdaPlural WorkflowSignals
@@ -33,6 +34,14 @@ export default class WorkflowSignal extends CoreModel {
    * Sent by the system
    */
   system?: boolean;
+  /**
+   * The only instance it is for, when the sender named one
+   */
+  targetInstance?: string;
+  /**
+   * User id of the only launcher it is for, when the sender named one
+   */
+  targetLauncher?: string;
   /**
    * When it was sent (ms)
    */

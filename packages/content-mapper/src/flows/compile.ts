@@ -1091,6 +1091,30 @@ function cronsOf(
 }
 
 /**
+ * Read the `@Public()` decorator of a flow method
+ * @param sf - the flow file
+ * @param method - the method
+ * @param errors - accumulator
+ * @returns true when the method has it
+ */
+function isPublic(sf: SourceFile, method: MethodDeclaration, errors: FlowCompileError[]): boolean {
+  const decorator = decoratorsOf(method).find(d => decoratorName(d) === "Public");
+  if (!decorator) return false;
+  const call: any = decorator.expression;
+  if (!is.isCallExpression(call) || (call as any).arguments.length) {
+    const start = (decorator as any).getStart();
+    errors.push({
+      file: sf.fileName,
+      start,
+      length: decorator.end - start,
+      code: FLOW_ERROR,
+      message: "@Public() is called without argument"
+    });
+  }
+  return true;
+}
+
+/**
  * Compile every flow of the `.flow.ts` files of the context
  * @param ctx - analysis context
  * @returns the flows without errors, by id, and the errors
@@ -1158,6 +1182,7 @@ export function compileFlows(ctx: AnalysisContext): FlowCompileResult {
         const before = result.errors.length;
         const compiled = new MethodCompiler(ctx, sf, member, services, result.errors).compile();
         const crons = cronsOf(ctx, sf, member, result.errors);
+        const open = isPublic(sf, member, result.errors);
         if (!compiled || result.errors.length !== before) continue;
         const flow: CompiledFlow = {
           id,
@@ -1167,6 +1192,7 @@ export function compileFlows(ctx: AnalysisContext): FlowCompileResult {
           body: compiled.body,
           source: "code"
         };
+        if (open) flow.public = true;
         if (crons) flow.crons = crons;
         result.flows[id] = flow;
       }

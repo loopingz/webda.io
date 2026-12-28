@@ -193,6 +193,93 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "definitions": {
+          "Partial<PasswordHashing>": {
+            "additionalProperties": false,
+            "description": "Make all properties in T optional",
+            "properties": {
+              "algorithm": {
+                "default": "scrypt",
+                "description": "Algorithm of the new hashes. The hashes of both are always verified. Keep `bcrypt` while instances of a version\nthat only knows bcrypt still run on the same data, or may be deployed again: a scrypt hash is then replaced by a\nbcrypt one at the next login",
+                "enum": [
+                  "scrypt",
+                  "bcrypt"
+                ],
+                "type": "string"
+              },
+              "concurrency": {
+                "default": 2,
+                "description": "Hashes computed at the same time. They run in the libuv thread pool (4 threads unless `UV_THREADPOOL_SIZE` says\notherwise) that file and DNS operations also use: keep it below the size of the pool",
+                "minimum": 1,
+                "type": "number"
+              },
+              "cost": {
+                "default": 15,
+                "description": "log2 of the scrypt work factor: 15 is 32 MiB of memory per hash",
+                "maximum": 20,
+                "minimum": 10,
+                "type": "number"
+              },
+              "parallelization": {
+                "default": 3,
+                "description": "scrypt parallelization: multiplies the time of a hash, not its memory. OWASP recommends 3 with a cost of 15\n(2 with 16, 1 with 17)",
+                "maximum": 16,
+                "minimum": 1,
+                "type": "number"
+              },
+              "perSource": {
+                "default": "a quarter of `queue`, at least 1",
+                "description": "Places of the queue the same source may take",
+                "minimum": 1,
+                "type": "number"
+              },
+              "queue": {
+                "default": 32,
+                "description": "Hashes allowed to wait for their turn; one more is refused with {@link PasswordBusy}",
+                "minimum": 0,
+                "type": "number"
+              },
+              "reserved": {
+                "default": "a quarter of `queue`",
+                "description": "Places of the queue only given to the callers that already logged in to the account",
+                "minimum": 0,
+                "type": "number"
+              }
+            },
+            "type": "object"
+          },
+          "deviceCookie#2": {
+            "additionalProperties": false,
+            "default": {
+              "maxAge": 7776000,
+              "name": "webda-device",
+              "sameSite": "lax"
+            },
+            "description": "Cookie that recognizes a browser that already logged in to an account: its failed logins have their own count.\nSet `sameSite` to \"none\" when the pages are on another site than the API, as for the session cookie",
+            "properties": {
+              "domain": {
+                "description": "Domain of the cookie, the host of the request only when not set",
+                "type": "string"
+              },
+              "maxAge": {
+                "description": "Lifetime in seconds",
+                "type": "number"
+              },
+              "name": {
+                "description": "Name of the cookie",
+                "type": "string"
+              },
+              "sameSite": {
+                "description": "Same site",
+                "enum": [
+                  "none",
+                  "strict",
+                  "lax"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
           "password": {
             "additionalProperties": false,
             "default": {
@@ -236,25 +323,51 @@
           "throttle": {
             "additionalProperties": false,
             "default": {
+              "delay": 1000,
               "failedBeforeDelay": 3,
               "lockout": 900000,
               "resendDelay": 14400000
             },
             "description": "Throttling",
             "properties": {
+              "accountFailedBeforeDelay": {
+                "default": "10 times `failedBeforeDelay`",
+                "description": "Failed logins on one account, from all the sources that never logged in to it, before they are delayed",
+                "type": "number"
+              },
+              "delay": {
+                "default": 1000,
+                "description": "First delay between two attempts, in milliseconds: each further failure doubles it, up to `lockout`",
+                "type": "number"
+              },
               "failedBeforeDelay": {
                 "default": 3,
-                "description": "Failed before delay",
+                "description": "Failed logins of one source (client address) on one account, and failed checks of the current password of an\naccount, before a delay is asked between two attempts",
                 "type": "number"
               },
               "lockout": {
                 "default": 900000,
-                "description": "Lockout",
+                "description": "Longest delay between two attempts, in milliseconds",
+                "type": "number"
+              },
+              "networkFailedBeforeDelay": {
+                "default": "10 times `sourceFailedBeforeDelay`",
+                "description": "Failed logins of one IPv6 /48 network, on all the accounts its addresses never logged in to, before they are\ndelayed",
+                "type": "number"
+              },
+              "registrationsBeforeDelay": {
+                "default": "10 times `failedBeforeDelay`",
+                "description": "Registrations of one source before they are delayed (10 times more for an IPv6 /48 network)",
                 "type": "number"
               },
               "resendDelay": {
                 "default": 14400000,
                 "description": "Resend delay",
+                "type": "number"
+              },
+              "sourceFailedBeforeDelay": {
+                "default": "10 times `failedBeforeDelay`",
+                "description": "Failed logins of one source, on all the accounts it never logged in to, before they are delayed",
                 "type": "number"
               }
             },
@@ -273,6 +386,26 @@
           "baseUrl": {
             "description": "Optional canonical origin (e.g. \"https://api.example.com\") used to build emailed verification and recovery links\ninstead of trusting the request Host header",
             "type": "string"
+          },
+          "deviceCookie": {
+            "$ref": "#/definitions/deviceCookie%232",
+            "default": {
+              "maxAge": 7776000,
+              "name": "webda-device",
+              "sameSite": "lax"
+            },
+            "description": "Cookie that recognizes a browser that already logged in to an account: its failed logins have their own count.\nSet `sameSite` to \"none\" when the pages are on another site than the API, as for the session cookie"
+          },
+          "hashing": {
+            "$ref": "#/definitions/Partial%3CPasswordHashing%3E",
+            "default": {
+              "algorithm": "scrypt",
+              "concurrency": 2,
+              "cost": 15,
+              "parallelization": 3,
+              "queue": 32
+            },
+            "description": "Algorithm and cost of the password hashes and how many are computed or wait at once (process-wide, like the\npassword policy)"
           },
           "mailer": {
             "default": "Mailer",
@@ -293,6 +426,7 @@
           "throttle": {
             "$ref": "#/definitions/throttle",
             "default": {
+              "delay": 1000,
               "failedBeforeDelay": 3,
               "lockout": 900000,
               "resendDelay": 14400000
@@ -366,12 +500,17 @@
             "additionalProperties": false,
             "description": "Throttle configuration options",
             "properties": {
+              "delay": {
+                "default": 1000,
+                "description": "First delay, in milliseconds: every further attempt doubles it, up to `lockout`. Set it to `lockout` for a\nfixed delay",
+                "type": "number"
+              },
               "failedBeforeDelay": {
-                "description": "Failures allowed before lockout engages",
+                "description": "Attempts allowed before a delay is asked between two attempts",
                 "type": "number"
               },
               "lockout": {
-                "description": "Lockout duration in milliseconds",
+                "description": "Longest delay between two attempts, in milliseconds",
                 "type": "number"
               }
             },
@@ -452,12 +591,17 @@
             "additionalProperties": false,
             "description": "Throttle configuration options",
             "properties": {
+              "delay": {
+                "default": 1000,
+                "description": "First delay, in milliseconds: every further attempt doubles it, up to `lockout`. Set it to `lockout` for a\nfixed delay",
+                "type": "number"
+              },
               "failedBeforeDelay": {
-                "description": "Failures allowed before lockout engages",
+                "description": "Attempts allowed before a delay is asked between two attempts",
                 "type": "number"
               },
               "lockout": {
-                "description": "Lockout duration in milliseconds",
+                "description": "Longest delay between two attempts, in milliseconds",
                 "type": "number"
               }
             },

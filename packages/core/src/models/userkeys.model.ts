@@ -91,9 +91,9 @@ export type Escrows = Partial<Record<EscrowKind, EscrowBlob>>;
 
 /** Policy of a UserKeys attribute */
 export class UserKeysParameters extends Parameters {
-  /** Escrow fetches allowed before the lockout. @minimum 1 */
+  /** Escrow fetches allowed before one fetch per `escrowLockout`. @minimum 1 */
   escrowAttempts: number = 5;
-  /** Escrow lockout duration, ms: the counter decays once it is over. @minimum 0 */
+  /** Delay between two escrow fetches once `escrowAttempts` were served, ms. @minimum 0 */
   escrowLockout: number = 900000;
   /** Maximum authentication age (session `authAt`) for every key action, seconds; 0 disables it. @minimum 0 */
   reauthMaxAge: number = 300;
@@ -279,8 +279,8 @@ function checkEscrows(escrows: Escrows, kid: string): Escrows {
  * only, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the
  * owner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events
  * (`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be
- * known to have succeeded: every fetch counts and nothing resets the counter, the lockout decays after
- * `escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring
+ * known to have succeeded: every fetch counts and nothing resets the counter, past `escrowAttempts` one fetch is
+ * served per `escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring
  * key.
  *
  * Every action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has
@@ -490,7 +490,8 @@ export class UserKeys {
       );
     }
     const { escrowAttempts, escrowLockout } = this.getParameters();
-    const throttle = { failedBeforeDelay: escrowAttempts, lockout: escrowLockout };
+    // A fixed delay: a fetch cannot be known to have failed, so nothing ever clears the count
+    const throttle = { failedBeforeDelay: escrowAttempts, lockout: escrowLockout, delay: escrowLockout };
     if (await countAttempt(owner.ref(), "_escrowAttempts", "_lastEscrowAttemptAt", throttle, owner)) {
       throw new Throttled();
     }

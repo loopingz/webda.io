@@ -721,6 +721,9 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     }
     user._mfaAttempts = 0;
     user._escrowAttempts = 0;
+    user._passwordAttempts = 0;
+    // The addresses the previous holder logged in from are strangers again
+    user.__knownSources = undefined;
     return archived;
   }
 

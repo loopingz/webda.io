@@ -318,9 +318,9 @@ class UserKeysTest extends WebdaApplicationTest {
     await assert.rejects(() => this.op(alice, alice, "GetEscrow", { kind: "password" }), Throttled);
     // Nothing resets the counter, not even a device registration (a key save keeps it)
     await this.op(alice, alice, "RegisterDevice", { name: "laptop" });
-    assert.strictEqual((await User.ref(alice).get())._escrowAttempts, 6);
+    assert.strictEqual((await User.ref(alice).get())._escrowAttempts, 5);
     await assert.rejects(() => this.op(alice, alice, "GetEscrow", { kind: "password" }), Throttled);
-    // The lockout decays: one fetch once it is over, then locked again
+    // One fetch once the delay is over, then refused again
     await User.ref(alice).setAttribute("_lastEscrowAttemptAt", Date.now() - 900001);
     assert.ok(await this.op(alice, alice, "GetEscrow", { kind: "password" }));
     await assert.rejects(() => this.op(alice, alice, "GetEscrow", { kind: "password" }), Throttled);

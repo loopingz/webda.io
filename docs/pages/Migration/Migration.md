@@ -465,6 +465,36 @@ transport. Review these lists before the upgrade.
 The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
 posts, its subscriptions and the relations to them.
 
+## Password checks
+
+Passwords are hashed with scrypt instead of bcrypt. The stored bcrypt hashes are still verified and are replaced at the next
+login of each user. An earlier version of the application cannot verify a scrypt hash: it would refuse the users who
+logged in, registered or changed their password on the new version. For a rolling deployment, or to be able to roll back:
+
+1. deploy with `hashing: { "algorithm": "bcrypt" }` on the email provider: the new version then writes bcrypt hashes only;
+2. once no earlier instance runs and you no longer plan to go back, remove the option: the hashes are replaced at the next
+   login of each user.
+
+If scrypt hashes were already written, set the option and let the users log in once on the new version before you go
+back: their hash is replaced by a bcrypt one. The others need a password recovery on the earlier version.
+
+Code that reads `password.__hash` with `bcrypt` must call
+`user.password.verify()`.
+
+`throttle` keeps its options with another meaning: after `failedBeforeDelay` failures an account is not locked for
+`lockout`, a delay starting at `delay` (1 s) doubles up to `lockout`. The failures are counted per client address, so set the
+`trustedProxies` of the `HttpServer` behind a reverse proxy. For a fixed delay, set `delay` to the value of `lockout`. The `throttle`
+of the second factors works the same way. See [Login throttling](../Security/Authentication.md#login-throttling).
+
+- A login or registration sets a `webda-device` cookie, which only recognizes the browser for the throttle. List it with
+  your strictly necessary cookies, and set `deviceCookie.sameSite` to `"none"` if your session cookie needs it.
+- `Auth.Email.Register` can answer 429: the registrations of one address are counted.
+- `Authentication.LoginFailed` is also emitted, with `throttled: true`, for some attempts refused without checking the
+  password.
+- A login may answer 503 (`PASSWORD_BUSY`) when too many password checks are waiting.
+- `User.Password.Change` is throttled: it can answer 429. A model of yours that holds a `Password` without extending `User`
+  must declare `_passwordAttempts: number = 0` and `_lastPasswordAttemptAt?: number`.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

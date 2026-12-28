@@ -176,7 +176,13 @@ export interface EventAuthenticationLogin<T extends User = User> extends EventWi
 /**
  * Emitted when a user failed to authenticate
  */
-export interface EventAuthenticationLoginFailed<T extends User = User> extends EventAuthenticationGetMe<T> {}
+export interface EventAuthenticationLoginFailed<T extends User = User> extends EventAuthenticationGetMe<T> {
+  /**
+   * The attempt was refused without checking the password, because of the earlier failures of the same address. An
+   * attempt refused because of the failures of others emits nothing
+   */
+  throttled?: boolean;
+}
 
 /**
  * Emitted when an ident is linked to a user

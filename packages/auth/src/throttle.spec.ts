@@ -5,6 +5,7 @@ import {
   countAttempt,
   isLocked,
   markSent,
+  PhantomAttempts,
   recordFailure,
   resetFailures,
   type LoginAttempts
@@ -53,5 +54,29 @@ class ThrottleTest {
   async countAttemptReExported() {
     // Implemented and tested in @webda/core
     assert.strictEqual(typeof countAttempt, "function");
+  }
+
+  @test
+  async phantomRecords() {
+    const phantoms = new PhantomAttempts(2);
+    const a = phantoms.ref("a@x.com");
+    assert.deepStrictEqual(await a.get(), {});
+    assert.deepStrictEqual(await a.incrementAttribute("_loginAttempts"), { _loginAttempts: 1 });
+    assert.deepStrictEqual(await a.incrementAttribute("_loginAttempts", -1), { _loginAttempts: 0 });
+    await a.setAttribute("_lastLoginAttemptAt", 5);
+    await a.patch({ _loginAttempts: 4, _lastLoginAttemptAt: 6 }, "_loginAttempts", 0);
+    await assert.rejects(() => a.patch({ _loginAttempts: 9 }, "_loginAttempts", 0), /Condition failed/);
+    await assert.rejects(() => phantoms.ref("b@x.com").patch({ _loginAttempts: 9 }, "_loginAttempts", 1), /Condition/);
+    assert.deepStrictEqual(await a.get(), { _loginAttempts: 4, _lastLoginAttemptAt: 6 });
+    // The emails themselves are not kept, whatever their length
+    await phantoms.ref("x".repeat(100000)).get();
+    assert.ok([...(phantoms as any).records.keys()].every(key => key.length === 43));
+    // Bounded: the oldest records are dropped, and counted from scratch like one never seen
+    await phantoms.ref("c@x.com").get();
+    assert.deepStrictEqual(await a.get(), {});
+    // The same rule as a stored ident applies
+    const params = { failedBeforeDelay: 1, lockout: 900000 };
+    assert.strictEqual(await countAttempt(a, "_loginAttempts", "_lastLoginAttemptAt", params), false);
+    assert.strictEqual(await countAttempt(a, "_loginAttempts", "_lastLoginAttemptAt", params), true);
   }
 }

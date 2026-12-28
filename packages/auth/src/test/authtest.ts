@@ -22,6 +22,12 @@ export abstract class AuthTest extends WebdaApplicationTest {
     await super.afterEach();
   }
 
+  /** Client address of the requests made by {@link op}, none by default */
+  clientIp?: string;
+
+  /** Response cookies of the last request made by {@link op}, by name */
+  responseCookies: Record<string, { value: string; options?: any }> = {};
+
   /** Restore `Date.now` once {@link elapse} moved it */
   private restoreClock?: () => void;
 
@@ -84,12 +90,16 @@ export abstract class AuthTest extends WebdaApplicationTest {
     ctx ??= await this.ctx();
     const http = new HttpContext("test.webda.io", "POST", "/", "http", 80, headers);
     http.setBody(input);
+    if (this.clientIp) {
+      http.setClientIp(this.clientIp);
+    }
     const call = await this.newWebContext<WebContext>(http);
     call.setSession(ctx.getSession());
     try {
       await runWithContext(call, () => callOperation(call, operationId));
     } finally {
       ctx.setSession(call.getSession());
+      this.responseCookies = (call.getResponseCookies() as any) ?? {};
     }
     const body = call.getResponseBody();
     return body ? JSON.parse(body.toString()) : undefined;

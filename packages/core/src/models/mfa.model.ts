@@ -511,7 +511,8 @@ export class MFA {
     const params = methods.map(method => MFA.provider(method).throttle ?? {});
     return {
       failedBeforeDelay: Math.min(...params.map(p => p.failedBeforeDelay ?? 5)),
-      lockout: Math.max(...params.map(p => p.lockout ?? 900000))
+      lockout: Math.max(...params.map(p => p.lockout ?? 900000)),
+      delay: Math.max(...params.map(p => p.delay ?? 1000))
     };
   }
 

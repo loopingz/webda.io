@@ -133,7 +133,7 @@ new user, and the v3 account is orphaned. See
 
 Field map: `_failedLogin` -> `_loginAttempts`, `_lastFailedLogin` -> `_lastLoginAttemptAt`, `_lastValidationEmail` ->
 `_throttle.lastSentAt`, `_validation` -> `verifiedAt`, `__password` -> `password.__hash`. A v3 failure count without
-`_lastFailedLogin` is treated as an expired lock: the next login is verified normally and counting resumes.
+`_lastFailedLogin` is treated as a delay that has passed: the next login is verified normally and counting resumes.
 
 ### Collisions and malformed keys
 

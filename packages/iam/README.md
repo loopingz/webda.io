@@ -171,12 +171,16 @@ The call is refused when:
 - the caller is logged in but the user record cannot be loaded;
 - `input` or `session` cannot be JSON-serialized;
 - the `IAMService` is stopped (the authorizer stays registered and refuses during and after a graceful shutdown), not
-  yet initialized, or its first policy load failed (it keeps retrying on changes and every `reloadInterval`);
+  yet initialized, or its first policy load failed: the health check answers `503` and the load is attempted again until
+  it succeeds, for instance once the store is back;
 - no `allow` matches, or any `deny` matches.
 
 The client only sees `Forbidden`; reasons are logged at DEBUG. An authorizer that throws an `HttpError` is not turned
 into a refusal: the error propagates (for example `400 Bad Request` for an invalid `IAMPolicy` write, validated as a
 whole document on `IAMPolicy.Create`).
+
+The application does not start when no store holds `IAMPolicy` or `IAMPolicyAttachment`, or when the type of the service
+is unknown.
 
 Without an `IAMService` (or while it is stopped / not loaded), every operation on the IAM models is refused by their
 `canAct`.

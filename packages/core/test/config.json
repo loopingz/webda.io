@@ -13,22 +13,10 @@
     "ignoreBeans": true
   },
   "services": {
-    "AsyncEvents": {
-      "type": "AsyncEvents",
-      "queues": {
-        "default": "EventQueue",
-        "priority": "PriorityEventQueue"
-      }
-    },
     "MemoryQueue": {
       "type": "MemoryQueue",
       "expire": 1,
       "maxConsumers": 1
-    },
-    "FileQueue": {
-      "type": "FileQueue",
-      "expire": 1,
-      "folder": "./test/data/queue"
     },
     "PriorityEventQueue": {
       "type": "MemoryQueue",
@@ -64,18 +52,6 @@
     "Users": {
       "type": "MemoryStore",
       "model": "Webda/User"
-    },
-    "binary": {
-      "type": "FileBinary",
-      "folder": "./test/data/binaries",
-      "map": {
-        "Users": ["images"]
-      },
-      "models": {
-        "*": ["*"],
-        "WebdaDemo/User": ["images"]
-      },
-      "url": "/binary/"
     },
     "brokenService": {
       "type": "WebdaTest/VoidStore",

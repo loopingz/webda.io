@@ -412,6 +412,29 @@ transport. Review these lists before the upgrade.
 The exclusions of `exposeOperations` in GraphQL now remove the fields of the models too: `!Posts.Query` the list of the
 posts, its subscriptions and the relations to them.
 
+## Services that do not start
+
+Webda 3 logged a service that could not start and served without it, protections included. Webda 4 refuses to start, or
+answers `503` on its health check, see
+[When a service does not start](../Modules/core/Lifecycle.md#when-a-service-does-not-start). Check before the upgrade:
+
+- **Every entry of `services`**: one with an unknown `type`, a module that does not load or a constructor that throws stops the
+  start. The error lists them all: install the package, correct the type, or remove an entry that is not used.
+- **`FileConfiguration`**: a missing source stops the start, it was created empty. Create the file, or give a `default` with
+  `services` or `parameters` to create it from.
+- **Email and OAuth providers**: a missing `mailer`, `redirects`, `client_id` or `client_secret` stops the start, as do two
+  providers with the same name. With `verification: "none"`, the email provider still needs `redirects.failure` and
+  `redirects.recover`.
+- **`OIDCIssuer`** without a `CryptoService` `url`, or with another algorithm than its `jwt.algorithm`; **`Hawk`** with an
+  unknown `keyModel`, or without `keyModel` nor `dynamicSessionKey`; **`SyncService`** listing a model that cannot be synced;
+  **`CryptoService`** with a `keysFile` that cannot be read; a `MemoryStore` without the key of its `persistence.keyEnv`:
+  the start stops.
+- **`IAMService`**: a store must hold `IAMPolicy` and `IAMPolicyAttachment`.
+- **Probes**: `healthPath` answers `503 {"status":"unavailable"}` while a store or a protection has failed. Use it for the
+  readiness; as a liveness probe it restarts the application while its database is down.
+- **Your own protections**: override `isCritical()` in a service that protects without filtering the requests, and throw a
+  `WebdaError.FatalInitError` from `init()` for a configuration mistake.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

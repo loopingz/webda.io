@@ -41,7 +41,9 @@ Sources are read and merged in their configured order, starting from the default
 
 ## Existing Configuration Provider
 
-- `FileConfiguration` loads configuration from a file.
+- `FileConfiguration` loads configuration from a file. The application does not start while the file is missing, since
+  it can hold rules that protect it. With a `default` that has `services` or `parameters`, the file is created from it,
+  with a warning.
 - [KubernetesConfiguration](../../Modules/kubernetes/KubernetesConfiguration.md) loads Kubernetes Secrets or ConfigMaps.
 - AWS Secrets Manager (`@webda/aws`) and Azure Key Vault (`@webda/azure`)
 

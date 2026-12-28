@@ -339,10 +339,10 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
       const { keyEnv } = this.parameters.persistence;
       const key = keyEnv ? process.env[keyEnv] : this.parameters.persistence.key;
       if (keyEnv && !key) {
-        throw new WebdaError.CodeError(
-          "PERSISTENCE_KEY_MISSING",
-          `${this.getName()} persistence is encrypted with the key of the ${keyEnv} environment variable: set it`
-        );
+        const message = `${this.getName()} persistence is encrypted with the key of the ${keyEnv} environment variable: set it`;
+        throw new WebdaError.FatalInitError(message, {
+          cause: new WebdaError.CodeError("PERSISTENCE_KEY_MISSING", message)
+        });
       }
       if (key) {
         this.key = crypto.createHash("sha256").update(key).digest();

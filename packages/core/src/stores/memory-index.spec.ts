@@ -75,7 +75,7 @@ class MemoryStoreTypeIndexTest extends WebdaApplicationTest {
       // A packaged Registry reads its key from the environment: no key, no start
       await assert.rejects(
         () => this.store("keyEnvMissing", path, { keyEnv: env }),
-        (err: any) => err.code === "PERSISTENCE_KEY_MISSING" && err.message.includes(env)
+        (err: any) => err.cause.code === "PERSISTENCE_KEY_MISSING" && err.message.includes(env)
       );
       process.env[env] = "environment-secret";
       // keyEnv wins over a configured key

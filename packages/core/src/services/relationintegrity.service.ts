@@ -193,6 +193,13 @@ export class RelationIntegrity<T extends RelationIntegrityParameters = RelationI
   protected cascade: AsyncLocalStorage<CascadeContext> = new AsyncLocalStorage();
 
   /**
+   * @override
+   */
+  isCritical(): boolean {
+    return true;
+  }
+
+  /**
    * Listen to the repositories: the stores are initialized first, their repositories are registered
    * @returns this
    */

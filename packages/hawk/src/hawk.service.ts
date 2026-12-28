@@ -250,9 +250,15 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
    */
   async init(): Promise<this> {
     await super.init();
-    this.model = this.parameters.keyModel ? <any>useModel(this.parameters.keyModel) : undefined;
+    try {
+      this.model = this.parameters.keyModel ? <any>useModel(this.parameters.keyModel) : undefined;
+    } catch (err) {
+      throw new WebdaError.FatalInitError(`${this.getName()}: ${(err as Error).message}`, { cause: err });
+    }
     if (!this.model && !this.parameters.dynamicSessionKey) {
-      throw new Error("Model must exists or dynamic session key must be defined");
+      throw new WebdaError.FatalInitError(
+        `${this.getName()}: Model must exists or dynamic session key must be defined`
+      );
     }
     if (this.model) {
       // Make sure origins exist

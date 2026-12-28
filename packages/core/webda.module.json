@@ -1296,8 +1296,13 @@
             "description": "Run this instance as an HTTP/2 cleartext (h2c) server rather than\nHTTP/1.1. The resulting port accepts only prior-knowledge HTTP/2\nclients (e.g. `grpcurl -plaintext`). To serve both REST (HTTP/1.1)\nand gRPC without TLS, configure a second HttpServer service with\n`h2c: true` on a separate port.",
             "type": "boolean"
           },
+          "healthDetails": {
+            "default": false,
+            "description": "Name the services that failed to start in the answer of `healthPath` (`failed`)\n\nThe probe needs no authentication: enable it only when `healthPath` cannot be reached from outside. The names are\nalways in the log, and in the answer in debug mode.",
+            "type": "boolean"
+          },
           "healthPath": {
-            "description": "Path of the readiness and liveness probe, disabled when unset\n\nAnswered before the routing, without a context: `200 {\"status\":\"ok\"}` once Core is ready, `503` while\nit is starting (`{\"status\":\"starting\"}`) or the server is draining (`{\"status\":\"stopping\"}`).\nThe `WEBDA_HEALTH_PATH` environment variable enables it when not configured: the Knative deployer sets\nit for the readiness probe of its revisions.",
+            "description": "Path of the readiness and liveness probe, disabled when unset\n\nAnswered before the routing, without a context: `200 {\"status\":\"ok\"}` once Core is ready, `503` while\nit is starting (`{\"status\":\"starting\"}`), while a store or a service that protects the application has failed\nto start (`{\"status\":\"unavailable\"}`) or while the server is draining (`{\"status\":\"stopping\"}`).\nThe `WEBDA_HEALTH_PATH` environment variable enables it when not configured: the Knative deployer sets\nit for the readiness probe of its revisions.",
             "type": "string"
           },
           "http2": {

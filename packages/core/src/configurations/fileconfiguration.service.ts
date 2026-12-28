@@ -21,7 +21,7 @@ export class FileConfigurationService<
   protected watched: { path: string; callback: () => void }[] = [];
 
   /**
-   * Resolve the file path for a given configuration source id, creating from defaults if missing
+   * Resolve the file path for a given configuration source id, creating it from the configured `default` if missing
    * @param id - the identifier
    * @returns the result string
    */
@@ -40,13 +40,14 @@ export class FileConfigurationService<
       }
     }
     if (!existsSync(this.sourcePaths[id])) {
-      if (!this.parameters.default) {
+      const { services, parameters } = this.parameters.default ?? {};
+      if (!Object.keys(services ?? {}).length && !Object.keys(parameters ?? {}).length) {
         throw new WebdaError.CodeError(
           "FILE_CONFIGURATION_SOURCE_MISSING",
-          "Configuration file not found: " + this.sourcePaths[id]
+          `Configuration file not found: ${this.sourcePaths[id]}. Create it, or set the 'default' it is created from`
         );
       } else {
-        this.log("DEBUG", `Setting default value for file ${this.sourcePaths[id]}`);
+        this.log("WARN", `Configuration file not found: ${this.sourcePaths[id]} is created from the 'default'`);
         FileUtils.save(this.parameters.default, this.sourcePaths[id]);
       }
     }

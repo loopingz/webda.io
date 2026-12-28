@@ -958,6 +958,8 @@ export class Application {
               "ERROR",
               `Cannot load configuration for ${section.substring(0, section.length - 1)} ${key} from ${configurationPath}`
             );
+            // Without its parameters, the service would run with none of their defaults nor their checks
+            delete this[section][key];
             continue;
           }
           installConfigurationFactories(this[section][key], configurationClass, info[section][key].Schema);

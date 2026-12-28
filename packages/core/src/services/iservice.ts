@@ -95,6 +95,29 @@ export abstract class AbstractService<
    * Initialize the service
    */
   abstract init(): Promise<this>;
+
+  /**
+   * Whether the application must not receive requests while the `init()` of this service has failed: a store, or a
+   * service that protects the application
+   *
+   * The health check answers 503 until it is initialized, and the initialization is attempted again, see
+   * {@link retryInit}. A service filtering the requests is critical, override it for another service that protects.
+   * @returns true for a critical service
+   */
+  isCritical(): boolean {
+    return "request-filter" in this.getCapabilities();
+  }
+
+  /**
+   * Initialize the service again after its `init()` failed, only called for a critical service
+   *
+   * Override it when `init()` leaves something to release before it is called again.
+   * @returns this
+   */
+  async retryInit(): Promise<this> {
+    return this.init();
+  }
+
   /**
    * All services should be able to resolve themselves
    */

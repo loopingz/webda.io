@@ -395,8 +395,16 @@ class IAMServiceTest extends IAMTest {
     );
     noRepoSvc.resolve();
     try {
-      await noRepoSvc.init();
-      await this.sleep(15);
+      // An empty list of policies would forget the stored `deny`
+      await assert.rejects(() => noRepoSvc.init(), WebdaError.FatalInitError);
+      repoHas.restore();
+      await noRepoSvc.reload();
+      const engine = (noRepoSvc as any).engine;
+      assert.ok(engine);
+      sinon.stub(Repositories, "has").returns(false);
+      await noRepoSvc.reload();
+      assert.strictEqual((noRepoSvc as any).engine, engine);
+      (Repositories.has as any).restore();
     } finally {
       repoHas.restore();
       await noRepoSvc.stop();

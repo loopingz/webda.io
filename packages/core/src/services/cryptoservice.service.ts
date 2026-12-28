@@ -23,6 +23,7 @@ import type { ConfigurationEncryption } from "../application/iconfiguration.js";
 import { CodeError } from "../errors/errors.js";
 import { getMachineId, useCore, useService } from "../core/hooks.js";
 import { useLog, useOutput } from "../loggers/hooks.js";
+import * as WebdaError from "../errors/errors.js";
 import { Service } from "./service.js";
 import { Command } from "./command.js";
 import { OperationContext } from "../contexts/operationcontext.js";
@@ -530,11 +531,22 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     // Load keys
     if (this.parameters.keysFile) {
       // Fail now rather than with "No keys" at first use
-      await this.refreshKeysFile();
+      try {
+        await this.refreshKeysFile();
+      } catch (err) {
+        throw new WebdaError.FatalInitError(`${this.getName()}: ${err.message}`, { cause: err });
+      }
     } else if (this.parameters.autoCreate && !(await this.load())) {
       await this.rotate();
     }
     return this;
+  }
+
+  /**
+   * @override
+   */
+  isCritical(): boolean {
+    return true;
   }
 
   /**
@@ -621,7 +633,10 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     let load;
     try {
       load = await useRegistry().get<KeysRegistry>("keys");
-    } catch (err) {}
+    } catch (err) {
+      // New keys would replace the ones that a registry that is down still has
+      if (!WebdaError.isNotFound(err)) throw err;
+    }
     if (!load || !load.current) {
       return false;
     }

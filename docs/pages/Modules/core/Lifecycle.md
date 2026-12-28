@@ -96,6 +96,58 @@ async stop(): Promise<void> {
 }
 ```
 
+## When a service does not start
+
+A protection that is configured never disappears in silence: the application refuses to start, or refuses the requests.
+
+| Failure                                                            | Result                                                  |
+| ------------------------------------------------------------------ | ------------------------------------------------------- |
+| Unknown `type`, module that does not load, constructor that throws | the start stops, one error names every faulty service   |
+| `resolve()` throws                                                 | the start stops                                         |
+| `init()` throws a `WebdaError.FatalInitError`                      | the start stops                                         |
+| `init()` of a **critical** service throws another error            | logged, health `503`, `init()` is attempted again       |
+| `init()` of any other service throws another error                 | logged, the application serves without it, health `200` |
+
+- **The start stops**: the error is printed and the process exits with the code `1`, before anything listens. An
+  orchestrator restarts it (`CrashLoopBackOff` on Kubernetes): correct the configuration, or remove the entry of a
+  service that is not used.
+- A service that no configuration names, such as the `Mailer` an `Authentication` can do without, stays optional.
+- `webda build` and the packaging commands create the services without initializing them. A missing service, a store
+  that is down or a configuration source that is absent does not prevent them.
+- `webda iam repair-policies` logs the missing services and runs.
+
+### Critical services
+
+A service is critical when `isCritical()` returns `true`: the stores, `CryptoService`, `RelationIntegrity`, `IAMService`
+and the services that filter the requests (`checkRequest()`). Override it in a service that protects the application in another
+way:
+
+```typescript
+export class Quota extends Service {
+  /** @override */
+  isCritical(): boolean {
+    return true;
+  }
+}
+```
+
+A store or a dependency can come up after the application. The failed critical services are initialized again after 1
+second, then 2, 4... up to every 30 seconds, stores first. Until then the application runs, its
+[health](../../Deployments/Knative.md#runtime-what-the-application-does-for-knative) is `503` so no request is routed to it,
+and the protection refuses what it cannot check. Once they are initialized the health is `200`: no restart is needed.
+
+`init()` is called again through `retryInit()`. Override it when a failed `init()` leaves something to release:
+
+```typescript
+  /** @override */
+  async retryInit(): Promise<this> {
+    await this.stop();
+    return this.init();
+  }
+```
+
+Throw a `WebdaError.FatalInitError` for a mistake that waiting cannot correct, such as a missing parameter.
+
 ## Complete example
 
 ```typescript

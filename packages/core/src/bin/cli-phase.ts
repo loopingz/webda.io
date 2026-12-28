@@ -71,7 +71,8 @@ export async function bootCoreForCommand(core: Core, cmdName: string, cmdInfo: S
     throw new Error(`Command '${cmdName}' runs without Core, use executeApplicationCommand`);
   }
   if (phase === "resolved") {
-    await core.resolve();
+    // A source can be absent where the application is built (a file ignored by git), the other commands need it
+    await core.resolve(cmdName === "build" ? { configurationSources: "optional" } : {});
   } else if (phase === "packaging") {
     // The configuration sources are the runtime ones (e.g. a secret mounted in the pod): not read to build
     await core.resolve({ configurationSources: false });

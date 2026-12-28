@@ -205,7 +205,7 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
       writeFileSync(existingJson, JSON.stringify({ services: {}, parameters: { k: 1 } }));
       const fileSvc = new FileConfigurationService(
         "FileCfg",
-        new ConfigurationServiceParameters().load({ default: { services: {}, parameters: {} } })
+        new ConfigurationServiceParameters().load({ default: { services: {}, parameters: { k: 0 } } })
       );
       assert.strictEqual(fileSvc.getFilePath(join(root, "existing")), existingJson);
       assert.strictEqual(fileSvc.getFilePath(join(root, "created")), join(root, "created.yaml"));

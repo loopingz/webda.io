@@ -202,7 +202,9 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   async init(): Promise<this> {
     await super.init();
     if (this.parameters.verification !== "none" && !useDynamicService(this.parameters.mailer)) {
-      throw new Error(`EmailPasswordProvider requires a Mailer service '${this.parameters.mailer}'`);
+      throw new WebdaError.FatalInitError(
+        `EmailPasswordProvider requires a Mailer service '${this.parameters.mailer}'`
+      );
     }
     const required: (keyof EmailPasswordParameters["redirects"])[] = [
       "failure",
@@ -211,7 +213,9 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     ];
     for (const key of required) {
       if (!this.parameters.redirects?.[key]) {
-        throw new Error(`EmailPasswordProvider '${this.getName()}' requires the 'redirects.${key}' parameter`);
+        throw new WebdaError.FatalInitError(
+          `EmailPasswordProvider '${this.getName()}' requires the 'redirects.${key}' parameter`
+        );
       }
     }
     return this;

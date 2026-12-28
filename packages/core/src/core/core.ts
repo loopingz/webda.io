@@ -69,6 +69,21 @@ const CoreState = (options: StateOptions<CoreStates>) => State(options);
 const depsDetector = new AsyncLocalStorage<Set<string>>();
 
 /**
+ * Longest delay between two attempts to initialize the failed services, in milliseconds
+ */
+const MAX_RETRY_DELAY = 30000;
+
+/**
+ * Names of the services whose `init()` failed
+ */
+export interface FailedServices {
+  /** Stores and services that protect the application, see `isCritical()` of the service */
+  critical: string[];
+  /** The others: the application serves without them */
+  accessory: string[];
+}
+
+/**
  * Options of a {@link Core}
  */
 export interface CoreOptions {
@@ -79,8 +94,8 @@ export interface CoreOptions {
    */
   debug?: boolean;
   /**
-   * Log the rules that name no operation instead of refusing to start. Set by the CLI for the commands of the `repair`
-   * phase, which correct them
+   * Log the rules that name no operation and the services that cannot be created instead of refusing to start. Set by
+   * the CLI for the commands of the `repair` phase, which correct the rules
    */
   repair?: boolean;
 }
@@ -152,6 +167,27 @@ export class Core implements ICore {
    * Last error of the services that could not be created, by service name
    */
   protected serviceErrors: Record<string, any> = {};
+  /**
+   * Last error of the services whose `init()` failed, by service name
+   */
+  protected initErrors: Record<string, any> = {};
+  /**
+   * Delay before the failed services are initialized again, in milliseconds: doubled after each attempt, up to
+   * {@link MAX_RETRY_DELAY}
+   */
+  protected retryDelay = 1000;
+  /**
+   * Next attempt to initialize the failed services
+   */
+  protected retryTimer?: NodeJS.Timeout;
+  /**
+   * True once the application is asked to stop: no service is initialized afterwards
+   */
+  protected stopRequested = false;
+  /**
+   * True once the configuration is final and its services are being created
+   */
+  protected servicesDeclared = false;
   /**
    * Debug mode, set at creation only: a private field without setter, so nothing can turn it on once the Core runs
    */
@@ -385,6 +421,10 @@ export class Core implements ICore {
    * @param service - the service instance
    */
   protected async initService(service: string) {
+    if (!this.services[service] && !this.configuration[service]) {
+      this.log("DEBUG", `Optional service ${service} is not configured`);
+      return;
+    }
     try {
       this.log("TRACE", "Initializing service", service);
       const start = Date.now();
@@ -395,12 +435,77 @@ export class Core implements ICore {
       } else {
         this.log("DEBUG", `Service ${service} initialized in ${duration}ms`);
       }
+      delete this.initErrors[service];
     } catch (err) {
+      this.initErrors[service] = err;
       this.log("ERROR", "Init service " + service + " failed: " + err.message);
       this.log("TRACE", err.stack);
       // The application must not start without it
       if (err instanceof WebdaError.FatalInitError) throw err;
+      if (this.services[service] instanceof Store) {
+        // The services using its models must see a store that fails, not models without a store
+        try {
+          Store.computeStores();
+        } catch (storesError) {
+          this.log("ERROR", "Cannot register the repositories of the models", storesError);
+        }
+      }
     }
+  }
+
+  /**
+   * Services whose `init()` failed and that are still not initialized
+   * @returns their names, the critical ones apart
+   */
+  getFailedServices(): FailedServices {
+    const names = Object.keys(this.initErrors);
+    const critical = names.filter(name => this.services[name]?.isCritical?.());
+    return { critical, accessory: names.filter(name => !critical.includes(name)) };
+  }
+
+  /**
+   * Initialize again the critical services whose `init()` failed, in their initialization order
+   */
+  async retryFailedServices(): Promise<void> {
+    let recovered = false;
+    for (const name of this.getFailedServices().critical) {
+      if (this.stopRequested) return;
+      const service = this.services[name];
+      try {
+        await service.retryInit();
+        delete this.initErrors[name];
+        recovered = true;
+        this.log("INFO", `Service ${name} is initialized`);
+      } catch (err) {
+        this.initErrors[name] = err;
+        this.log("WARN", `Service ${name} still fails: ${err.message}`);
+      }
+      if (this.stopRequested) {
+        // The application stopped while the service was starting
+        await service.stop();
+        return;
+      }
+    }
+    if (recovered) {
+      logOperationRules(this.getOperationRules(), this.services);
+    }
+  }
+
+  /**
+   * Schedule the next attempt to initialize the failed critical services, if any
+   */
+  protected scheduleRetry(): void {
+    if (this.stopRequested || this.getFailedServices().critical.length === 0) return;
+    this.retryTimer = setTimeout(async () => {
+      try {
+        await this.retryFailedServices();
+      } catch (err) {
+        this.log("ERROR", "Cannot initialize the failed services", err);
+      }
+      this.retryDelay = Math.min(this.retryDelay * 2, MAX_RETRY_DELAY);
+      this.scheduleRetry();
+    }, this.retryDelay);
+    this.retryTimer.unref();
   }
 
   /**
@@ -418,13 +523,14 @@ export class Core implements ICore {
    *
    * With `configurationSources: false` the configuration service is created like any service but not bootstrapped
    * nor initialized: the configuration stays the one of the application and its deployment. The packaging commands
-   * use it, their configuration sources only exist where the application runs.
+   * use it, their configuration sources only exist where the application runs. With `"optional"`, used by
+   * `webda build`, sources that cannot be read are logged and the configuration stays the same one.
    * @param options - resolution options
    * @param options.configurationSources - bootstrap the configuration service (default true)
    */
   @CoreState({ start: "resolving", end: "resolved" })
   @InstanceCache()
-  async resolve(options: { configurationSources?: boolean } = {}) {
+  async resolve(options: { configurationSources?: boolean | "optional" } = {}) {
     // Before any service: an unknown name in a `@Restrict` stops the application, exposed by a DomainService or not
     const models = Object.values(useApplication<Application>().getModels());
     checkModelRestrictions(models);
@@ -448,7 +554,14 @@ export class Core implements ICore {
         );
       }
       // Will update the configuration
-      await service.bootstrap(this);
+      let bootstrapped = true;
+      try {
+        await service.bootstrap(this);
+      } catch (err) {
+        if (options.configurationSources !== "optional") throw err;
+        bootstrapped = false;
+        this.log("WARN", `The configuration sources are not used: ${err.message}`);
+      }
       this.getService(this.configurationService);
       initOrders.push(...this.initOrders);
       if (!initOrders.includes(this.configurationService)) {
@@ -457,11 +570,12 @@ export class Core implements ICore {
       this.initOrders = [];
       // The configuration service's init() must run now — downstream service
       // construction reads updated config values from it.
-      for (const service of initOrders) {
+      for (const service of bootstrapped ? initOrders : []) {
         await this.initService(service);
       }
     }
     // Create all services defined in configuration, beans included
+    this.servicesDeclared = true;
     for (const service in this.configuration) {
       this.getService(service);
     }
@@ -489,12 +603,66 @@ export class Core implements ICore {
   @CoreState({ start: "initializing", end: "ready" })
   @InstanceCache()
   async init() {
-    await this.resolve();
+    try {
+      await this.resolve();
+    } catch (err) {
+      // A missing service often breaks the ones using it: name the missing ones first
+      if (this.servicesDeclared) this.checkServices(err);
+      throw err;
+    }
+    this.checkServices();
     for (const service of this.initOrders) {
       await this.initService(service);
     }
     this.checkOperationRules();
     await emitCoreEvent("Webda.Init.Services", this.services);
+    this.scheduleRetry();
+  }
+
+  /**
+   * Describe the configured services that cannot be created
+   *
+   * A service that no configuration names is optional for the one asking for it: it is not reported.
+   * @returns one line per service: its name, its type and the reason
+   */
+  protected getMissingServices(): string[] {
+    return Object.keys(this.configuration)
+      .filter(name => {
+        // The resolution can have stopped before this one
+        if (!this.services[name] && !this.serviceErrors[name]) this.createService(name);
+        return this.serviceErrors[name];
+      })
+      .map(name => {
+        const type = this.configuration[name].type ?? name;
+        let reason: string;
+        if (this.moddas[name]) {
+          reason = `cannot be created, correct its configuration: ${this.serviceErrors[name].message || this.serviceErrors[name]}`;
+        } else if (this.application.getModdaMetadata(type)) {
+          reason = "its module cannot be loaded: build it, and install its dependencies (the cause is logged above)";
+        } else {
+          reason = "unknown type: install the package that provides it, or correct the type";
+        }
+        return `${name} (${type}): ${reason}`;
+      });
+  }
+
+  /**
+   * Refuse to start without a configured service: what it protects would be open
+   * @param cause - the error that stopped the resolution, if any
+   * @throws FatalInitError with every missing service, unless a command corrects the application
+   */
+  protected checkServices(cause?: Error): void {
+    const missing = this.getMissingServices();
+    if (missing.length === 0) return;
+    if (this.#repair) {
+      missing.forEach(message => this.log("ERROR", message));
+      return;
+    }
+    const consequence = cause ? `\nThe start then stopped on: ${cause.message}` : "";
+    throw new WebdaError.FatalInitError(
+      `Configured services are missing:\n - ${missing.join("\n - ")}\nRemove the entry of a service that is not used${consequence}`,
+      { cause }
+    );
   }
 
   /**
@@ -746,6 +914,8 @@ export class Core implements ICore {
    */
   @CoreState({ start: "stopping", end: "stopped" })
   async stop() {
+    this.stopRequested = true;
+    clearTimeout(this.retryTimer);
     const services = this.getServices();
     await Promise.all([
       // Stop all interuptables

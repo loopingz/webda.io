@@ -675,6 +675,22 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
   }
 
   /**
+   * @override
+   */
+  isCritical(): boolean {
+    return true;
+  }
+
+  /**
+   * Release what the failed `init()` opened, then initialize the store again
+   * @override
+   */
+  async retryInit(): Promise<this> {
+    await this.stop();
+    return this.init();
+  }
+
+  /**
    * Initialize the store
    * @returns this for chaining
    */

@@ -1,0 +1,537 @@
+import { suite, test } from "@webda/test";
+import * as assert from "assert";
+import { existsSync, rmSync } from "fs";
+import { request } from "http";
+import { MemoryLogger, useWorkerOutput } from "@webda/workout";
+import { WebdaApplicationTest } from "../test/application.js";
+import type { TestApplication } from "../test/objects.js";
+import { Core, type CoreOptions } from "./core.js";
+import { useApplication } from "../application/hooks.js";
+import { runWithInstanceStorage, useInstanceStorage } from "./instancestorage.js";
+import { bootCoreForCommand } from "../bin/cli-phase.js";
+import { MemoryStore } from "../stores/memory.service.js";
+import { useDynamicService } from "./hooks.js";
+import { Service } from "../services/service.js";
+import { FatalInitError } from "../errors/errors.js";
+import { registerOperation, callOperation } from "./operations.js";
+import { OperationContext } from "../contexts/operationcontext.js";
+import { runWithContext } from "../contexts/execution.js";
+import { useRepository } from "@webda/models";
+import { AuditEntry } from "../services/audit.model.js";
+import type { HttpServer } from "../services/httpserver.service.js";
+
+/** A store whose database can be down */
+class RemoteStore extends MemoryStore {
+  static down = false;
+  static inits = 0;
+  static error: () => Error = () => new Error("connection refused");
+
+  /** Refuse while the database is down */
+  static check() {
+    if (RemoteStore.down) throw RemoteStore.error();
+  }
+
+  /** @override */
+  async init(): Promise<this> {
+    RemoteStore.inits++;
+    RemoteStore.check();
+    return super.init();
+  }
+
+  /** @override */
+  getRepository(model: any): any {
+    const repository: any = super.getRepository(model);
+    for (const method of ["get", "create", "iterate", "query", "exists", "put", "upsert"]) {
+      const original = repository[method];
+      if (typeof original !== "function") continue;
+      repository[method] = (...args: any[]) => {
+        RemoteStore.check();
+        return original.apply(repository, args);
+      };
+    }
+    return repository;
+  }
+}
+
+/** A service whose constructor refuses its configuration */
+class Refusing extends Service {
+  constructor(name: string, params: any) {
+    super(name, params);
+    throw new Error("the 'region' parameter is required");
+  }
+}
+
+/** A service that cannot resolve without another one */
+class Dependent extends Service {
+  /** @override */
+  resolve(): this {
+    super.resolve();
+    if (!useDynamicService("Guard")) throw new Error("no Guard");
+    return this;
+  }
+}
+
+/** A service the application can run without, asking for another optional one */
+class Accessory extends Service {
+  static error: Error | undefined;
+
+  /** @override */
+  async init(): Promise<this> {
+    useDynamicService("OptionalMailer");
+    if (Accessory.error) throw Accessory.error;
+    return super.init();
+  }
+}
+
+/** A service that protects the application */
+class Protection extends Service {
+  static attempts = 0;
+  static stops = 0;
+  static onInit: (() => Promise<void>) | undefined;
+
+  /** @override */
+  isCritical(): boolean {
+    return true;
+  }
+
+  /** @override */
+  async init(): Promise<this> {
+    Protection.attempts++;
+    await Protection.onInit?.();
+    return super.init();
+  }
+
+  /** @override */
+  async stop(): Promise<void> {
+    Protection.stops++;
+    await super.stop();
+  }
+}
+
+/** What an application does with a service that cannot start */
+@suite
+class StartupTest extends WebdaApplicationTest {
+  services: any = {};
+  application: any = {};
+
+  /** @returns the configuration of the test */
+  getTestConfiguration(): any {
+    return { version: 4, application: this.application, parameters: { ignoreBeans: true }, services: this.services };
+  }
+
+  /** @param app - the test application */
+  async tweakApp(app: TestApplication): Promise<void> {
+    const registry = app.getCurrentConfiguration().services.Registry;
+    await super.tweakApp(app);
+    if (this.services.Registry) app.getCurrentConfiguration().services.Registry = registry;
+    app.addModda("WebdaTest/RemoteStore", RemoteStore as any);
+    app.addModda("WebdaTest/Refusing", Refusing as any);
+    app.addModda("WebdaTest/Dependent", Dependent as any);
+    app.addModda("WebdaTest/Accessory", Accessory as any);
+    app.addModda("WebdaTest/Protection", Protection as any);
+    // Declared by its module, whose code did not load
+    (app.getModules().moddas as any)["WebdaTest/NotLoaded"] = { Import: "lib/notloaded:NotLoaded" };
+  }
+
+  /** Each test starts its own application */
+  async beforeAll(): Promise<void> {}
+
+  /** Reset the states of the services */
+  async beforeEach(): Promise<void> {
+    RemoteStore.down = false;
+    RemoteStore.inits = 0;
+    RemoteStore.error = () => new Error("connection refused");
+    Accessory.error = undefined;
+    Protection.attempts = 0;
+    Protection.stops = 0;
+    Protection.onInit = undefined;
+  }
+
+  /**
+   * Start an application
+   * @param services - its services
+   * @param run - called with the Core before its start
+   * @param options - the options of the Core
+   */
+  async startWith(services: any, run: (core: any) => Promise<void>, options?: CoreOptions): Promise<void> {
+    this.services = services;
+    await runWithInstanceStorage({}, async () => {
+      let core: Core = await this.buildWebda();
+      if (options) core = new Core(useInstanceStorage().application as any, options);
+      try {
+        await run(core);
+      } finally {
+        await core.stop();
+      }
+    });
+  }
+
+  /**
+   * Ask the health of an application
+   * @param core - the started Core
+   * @returns the status code and the answer
+   */
+  async health(core: any): Promise<{ code: number; body: any }> {
+    const server = core.getService("HttpServer") as HttpServer;
+    await server.start("127.0.0.1", 0);
+    const port = (server.server.address() as any).port;
+    return new Promise((resolve, reject) => {
+      request({ hostname: "127.0.0.1", port, path: "/healthz", agent: false }, res => {
+        let body = "";
+        res.on("data", chunk => (body += chunk));
+        res.on("end", () => resolve({ code: res.statusCode, body: JSON.parse(body) }));
+      })
+        .on("error", reject)
+        .end();
+    });
+  }
+
+  /**
+   * Wait for a condition
+   * @param condition - the condition
+   */
+  async until(condition: () => boolean): Promise<void> {
+    for (let i = 0; i < 1000 && !condition(); i++) await new Promise(resolve => setTimeout(resolve, 10));
+    assert.ok(condition());
+  }
+
+  @test
+  async everyMissingServiceIsReportedAtOnce() {
+    await this.startWith(
+      {
+        Consumer: { type: "WebdaTest/Dependent" },
+        Guard: { type: "Webda/ClientCertificateFilterz" },
+        Flags: { type: "WebdaTest/NotLoaded" },
+        Region: { type: "WebdaTest/Refusing" }
+      },
+      async core => {
+        await assert.rejects(
+          () => core.init(),
+          (err: Error) => {
+            assert.ok(err instanceof FatalInitError);
+            assert.match(err.message, /Guard \(Webda\/ClientCertificateFilterz\): unknown type: install the package/);
+            assert.match(err.message, /Flags \(WebdaTest\/NotLoaded\): its module cannot be loaded/);
+            assert.match(err.message, /Region \(WebdaTest\/Refusing\): cannot be created.*'region' parameter/);
+            assert.match(err.message, /Remove the entry/);
+            // Consumer is right: it only misses the others
+            assert.doesNotMatch(err.message, /Consumer \(/);
+            assert.match(err.message, /then stopped on: no Guard/);
+            return true;
+          }
+        );
+      }
+    );
+  }
+
+  @test
+  async protectionsOfUnknownTypeStopTheStart() {
+    for (const type of ["FeatureFlagsServicez", "ClientCertificateFilterz", "RelationIntegrityz", "AuditServicez"]) {
+      await this.startWith({ Protection: { type: `Webda/${type}` } }, core =>
+        assert.rejects(() => core.init(), new RegExp(`Protection \\(Webda/${type}\\): unknown type`))
+      );
+    }
+  }
+
+  @test
+  async errorsBeforeTheServicesAreKept() {
+    await this.startWith({ Region: { type: "WebdaTest/Refusing" } }, async core => {
+      core.decryptConfiguration = async () => {
+        throw new Error("cannot decrypt");
+      };
+      await assert.rejects(() => core.init(), /^Error: cannot decrypt$/);
+    });
+    await this.startWith({ Consumer: { type: "WebdaTest/Dependent" } }, core =>
+      assert.rejects(() => core.init(), /^Error: no Guard$/)
+    );
+  }
+
+  @test
+  async buildRunsWithAMissingServiceAndAStoreDown() {
+    RemoteStore.down = true;
+    for (const phase of ["resolved", "packaging"] as const) {
+      await this.startWith(
+        { Dead: { type: "Webda/Removed" }, Store: { type: "WebdaTest/RemoteStore" } },
+        async core => {
+          await bootCoreForCommand(core, "build", { phases: [phase], services: [] } as any);
+          assert.strictEqual(RemoteStore.inits, 0);
+          assert.ok(core.getService("Store"));
+        }
+      );
+    }
+    // The other commands, `migrate` for instance, name it as the server does
+    await this.startWith({ Dead: { type: "Webda/Removed" } }, core =>
+      assert.rejects(
+        () => bootCoreForCommand(core, "migrate", { phases: ["initialized"], services: [] } as any),
+        /Dead \(Webda\/Removed\)/
+      )
+    );
+  }
+
+  @test
+  async repairRunsWithAMissingService() {
+    const logs = new MemoryLogger(useWorkerOutput(), "ERROR");
+    try {
+      await this.startWith({ Dead: { type: "Webda/Removed" } }, core => core.init(), { repair: true });
+      assert.ok(logs.getLogs().some(entry => /Dead \(Webda\/Removed\)/.test(entry.log?.args.join(" ") ?? "")));
+    } finally {
+      logs.close();
+    }
+  }
+
+  @test
+  async optionalServicesStayOptional() {
+    const logs = new MemoryLogger(useWorkerOutput(), "ERROR");
+    try {
+      await this.startWith(
+        {
+          Accessory: { type: "WebdaTest/Accessory" },
+          HttpServer: { type: "Webda/HttpServer", healthPath: "/healthz" }
+        },
+        async core => {
+          await core.init();
+          assert.deepStrictEqual(core.getFailedServices(), { critical: [], accessory: [] });
+          // An optional service asked for during the initialization has nothing to initialize
+          await core.initService("OptionalMailer");
+          assert.deepStrictEqual(core.getFailedServices(), { critical: [], accessory: [] });
+          assert.deepStrictEqual(await this.health(core), { code: 200, body: { status: "ok" } });
+        }
+      );
+      assert.ok(!logs.getLogs().some(entry => /Init service OptionalMailer/.test(entry.log?.args.join(" ") ?? "")));
+    } finally {
+      logs.close();
+    }
+  }
+
+  @test
+  async anAccessoryKeepsTheHealth() {
+    Accessory.error = new Error("no smtp");
+    for (const healthDetails of [false, true]) {
+      await this.startWith(
+        {
+          Accessory: { type: "WebdaTest/Accessory" },
+          HttpServer: { type: "Webda/HttpServer", healthPath: "/healthz", healthDetails }
+        },
+        async core => {
+          await core.init();
+          assert.deepStrictEqual(core.getFailedServices(), { critical: [], accessory: ["Accessory"] });
+          // Not attempted again: the application serves without it
+          assert.strictEqual(core.retryTimer, undefined);
+          assert.deepStrictEqual(await this.health(core), {
+            code: 200,
+            body: healthDetails ? { status: "ok", failed: ["Accessory"] } : { status: "ok" }
+          });
+        }
+      );
+    }
+  }
+
+  @test
+  async aStoreDownIsUnavailableThenRecovers() {
+    RemoteStore.down = true;
+    const http = { type: "Webda/HttpServer", healthPath: "/healthz" };
+    await this.startWith({ Registry: { type: "WebdaTest/RemoteStore" }, HttpServer: http }, async core => {
+      core.retryDelay = 60000;
+      await core.init();
+      assert.ok(core.getFailedServices().critical.includes("Registry"));
+      assert.ok(core.getService("RelationIntegrity").isCritical());
+      // Nothing for a stranger to learn
+      assert.deepStrictEqual(await this.health(core), { code: 503, body: { status: "unavailable" } });
+      await core.retryFailedServices();
+      assert.ok(core.getFailedServices().critical.includes("Registry"));
+      RemoteStore.down = false;
+      await core.retryFailedServices();
+      assert.deepStrictEqual(core.getFailedServices(), { critical: [], accessory: [] });
+      assert.strictEqual((core.getService("HttpServer") as HttpServer).getHealthStatus(), "ok");
+    });
+    RemoteStore.down = true;
+    // `webda debug` names them
+    await this.startWith(
+      { Registry: { type: "WebdaTest/RemoteStore" }, HttpServer: http },
+      async core => {
+        await core.init();
+        const { code, body } = await this.health(core);
+        assert.strictEqual(code, 503);
+        assert.ok(body.failed.includes("Registry"));
+      },
+      { debug: true }
+    );
+  }
+
+  @test
+  async failedServicesAreInitializedAgainOnTheirOwn() {
+    let failures = 3;
+    Protection.onInit = async () => {
+      if (failures-- > 0) throw new Error("not yet");
+    };
+    await this.startWith({ Protection: { type: "WebdaTest/Protection" } }, async core => {
+      core.retryDelay = 5;
+      await core.init();
+      await this.until(() => core.getFailedServices().critical.length === 0);
+      assert.strictEqual(Protection.attempts, 4);
+      assert.strictEqual(core.retryDelay, 40);
+    });
+    // An attempt that breaks does not end the attempts
+    failures = 1;
+    await this.startWith({ Protection: { type: "WebdaTest/Protection" } }, async core => {
+      core.retryDelay = 5;
+      const retry = core.retryFailedServices.bind(core);
+      let broken = false;
+      core.retryFailedServices = async () => {
+        if (!broken) {
+          broken = true;
+          throw new Error("unexpected");
+        }
+        await retry();
+      };
+      await core.init();
+      await this.until(() => core.getFailedServices().critical.length === 0);
+      assert.ok(broken);
+    });
+  }
+
+  @test
+  async nothingStartsOnceStopped() {
+    let release: () => void = () => {};
+    let blocked = false;
+    Protection.onInit = async () => {
+      if (Protection.attempts === 1) throw new Error("not yet");
+      blocked = true;
+      await new Promise<void>(resolve => (release = resolve));
+    };
+    await this.startWith({ Protection: { type: "WebdaTest/Protection" } }, async core => {
+      core.retryDelay = 60000;
+      await core.init();
+      const retry = core.retryFailedServices();
+      await this.until(() => blocked);
+      await core.stop();
+      const stops = Protection.stops;
+      release();
+      await retry;
+      assert.strictEqual(Protection.stops, stops + 1);
+      core.initErrors.Protection = new Error("again");
+      await core.retryFailedServices();
+      assert.strictEqual(Protection.attempts, 2);
+      core.retryTimer = undefined;
+      core.scheduleRetry();
+      assert.strictEqual(core.retryTimer, undefined);
+    });
+  }
+
+  @test
+  async aStoreThatCannotRegisterItsModelsIsLogged() {
+    RemoteStore.down = true;
+    const compute = MemoryStore.computeStores;
+    const logs = new MemoryLogger(useWorkerOutput(), "ERROR");
+    try {
+      (MemoryStore as any).__proto__.computeStores = () => {
+        throw new Error("no registry");
+      };
+      await this.startWith({ Registry: { type: "WebdaTest/RemoteStore" } }, async core => {
+        core.retryDelay = 60000;
+        await core.init();
+      });
+      assert.ok(logs.getLogs().some(e => /Cannot register the repositories/.test(e.log?.args.join(" ") ?? "")));
+    } finally {
+      (MemoryStore as any).__proto__.computeStores = compute;
+      logs.close();
+    }
+  }
+
+  @test
+  async keysAreNotReplacedWhileTheRegistryIsDown() {
+    RemoteStore.down = true;
+    await this.startWith(
+      { Registry: { type: "WebdaTest/RemoteStore" }, CryptoService: { type: "Webda/CryptoService", autoCreate: true } },
+      async core => {
+        core.retryDelay = 60000;
+        await core.init();
+        assert.deepStrictEqual(core.getFailedServices().critical, ["Registry", "CryptoService"]);
+        await assert.rejects(() => core.getService("CryptoService").getCurrentKeys(), /not initialized/);
+        RemoteStore.down = false;
+        await core.retryFailedServices();
+        assert.ok((await core.getService("CryptoService").getCurrentKeys()).id);
+      }
+    );
+  }
+
+  @test
+  async aMissingKeysFileStopsTheStart() {
+    await this.startWith(
+      { CryptoService: { type: "Webda/CryptoService", keysFile: "./does-not-exist/keys.json" } },
+      core =>
+        assert.rejects(() => core.init(), { name: "FatalInitError", message: /CryptoService: Cannot read keysFile/ })
+    );
+  }
+
+  @test
+  async auditRecordsOnceItsStoreIsBack() {
+    RemoteStore.down = true;
+    await this.startWith(
+      {
+        AuditStore: { type: "WebdaTest/RemoteStore", models: ["Webda/AuditEntry"] },
+        Audit: { type: "Webda/AuditService" }
+      },
+      async core => {
+        core.retryDelay = 60000;
+        await core.init();
+        registerOperation("Accessories.Ping", { service: "Audit", method: "getEntries" } as any);
+        const call = () => {
+          const context = new OperationContext();
+          return runWithContext(context, () => callOperation(context, "Accessories.Ping"));
+        };
+        assert.deepStrictEqual(core.getFailedServices().critical, ["AuditStore"]);
+        await call();
+        RemoteStore.down = false;
+        assert.strictEqual((await useRepository(AuditEntry).query("")).results.length, 0);
+        await core.retryFailedServices();
+        assert.deepStrictEqual(core.getFailedServices().critical, []);
+        await call();
+        assert.strictEqual((await useRepository(AuditEntry).query("")).results.length, 1);
+      }
+    );
+  }
+
+  @test
+  async aMissingConfigurationSourceStopsTheStart() {
+    // Relative to the application: the drive of an absolute Windows path reads as the name of a service
+    const source = "./test/startup-policies.json";
+    let file = "";
+    this.application = { configurationService: "Dynamic" };
+    try {
+      // Built where the source does not exist, unlike the other commands
+      for (const command of ["build", "sdk manifest"]) {
+        await this.startWith({ Dynamic: { type: "Webda/FileConfiguration", sources: [source] } }, async core => {
+          const boot = bootCoreForCommand(core, command, { phases: ["resolved"], services: [] } as any);
+          await (command === "build" ? boot : assert.rejects(boot, /Configuration file not found/));
+        });
+      }
+      for (const defaults of [undefined, {}, { services: {}, parameters: {} }]) {
+        await this.startWith(
+          { Dynamic: { type: "Webda/FileConfiguration", sources: [source], default: defaults } },
+          async core => {
+            file = useApplication().getPath(source);
+            await assert.rejects(() => core.init(), /Configuration file not found: .*policies\.json/);
+          }
+        );
+        assert.ok(!existsSync(file));
+      }
+      // Created when a default is configured, and said so
+      const logs = new MemoryLogger(useWorkerOutput(), "WARN");
+      try {
+        await this.startWith(
+          {
+            Dynamic: { type: "Webda/FileConfiguration", sources: [source], default: { parameters: { sample: true } } }
+          },
+          core => core.init()
+        );
+        assert.ok(existsSync(file));
+        assert.ok(logs.getLogs().some(e => /is created from the 'default'/.test(e.log?.args.join(" ") ?? "")));
+      } finally {
+        logs.close();
+      }
+    } finally {
+      this.application = {};
+      rmSync(file, { force: true });
+    }
+  }
+}

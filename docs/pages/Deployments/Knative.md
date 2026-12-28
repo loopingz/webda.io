@@ -70,9 +70,13 @@ Nothing specific is needed in the application:
 - **Port**: Knative and Cloud Run inject the `PORT` environment variable; the `HttpServer` listens on it when
   its `port` parameter is not set (the configuration always wins over the environment).
 - **Readiness**: the deployer sets `WEBDA_HEALTH_PATH` in the container to `healthPath` (`/healthz`), which
-  enables the probe route of the `HttpServer`. It answers `200 {"status":"ok"}` once `Core` finished `init()`,
-  `503 {"status":"starting"}` before, and `503 {"status":"stopping"}` while the server drains. The route is
-  answered before the routing and needs no authentication. Set `healthPath` to `""` for a TCP probe instead.
+  enables the probe route of the `HttpServer`. It answers `200 {"status":"ok"}` once the application is ready,
+  `503 {"status":"starting"}` before, `503 {"status":"unavailable"}` while a store or a service that protects the
+  application [has failed to start](../Modules/core/Lifecycle.md#when-a-service-does-not-start), and
+  `503 {"status":"stopping"}` while the server drains. Another service that failed keeps `200`. The route is
+  answered before the routing and needs no authentication: the names of the failed services are only in the log, and in
+  `failed` with `webda debug` or `healthDetails: true` (for a path that cannot be reached from outside). Set `healthPath`
+  to `""` for a TCP probe instead: it does not see a service that failed.
 - **Graceful shutdown**: on `SIGTERM`, the CLI stops the `HttpServer`: it refuses new connections, answers
   `503` on the health path and waits for the requests in the web pipeline up to `shutdownGracePeriod` (10s),
   then closes every connection (idle keep-alive, streams kept open after their handler, gRPC streams) and

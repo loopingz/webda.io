@@ -219,7 +219,10 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     return this;
   }
 
-  /** @override */
+  /**
+   * @override
+   * @throws FatalInitError when two providers share the same name
+   */
   async init(): Promise<this> {
     await super.init();
     // Providers may be created after this service was resolved
@@ -229,7 +232,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
 
   /**
    * Collect every service implementing {@link AuthProvider}
-   * @throws Error when two providers share the same name
+   * @throws FatalInitError when two providers share the same name
    */
   protected discoverProviders(): void {
     // The resolve() pass is best-effort (later services may not exist yet), the init() pass is authoritative
@@ -237,7 +240,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     for (const service of Object.values(useCore().getServices())) {
       if (!isAuthProvider(service)) continue;
       if (providers.has(service.providerName)) {
-        throw new Error(`Duplicate auth provider '${service.providerName}'`);
+        throw new WebdaError.FatalInitError(`Duplicate auth provider '${service.providerName}'`);
       }
       providers.set(service.providerName, service);
     }

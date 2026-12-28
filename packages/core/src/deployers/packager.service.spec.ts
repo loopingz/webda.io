@@ -48,13 +48,18 @@ class ApplicationPackagerTest extends WebdaApplicationTest {
   getApp(): any {
     return {
       applicationPath: this.appPath,
+      completeNamespace: (type: string) => type,
+      getSchema: (type: string) =>
+        type === "Webda/MemoryStore"
+          ? { type: "object", properties: { key: { type: "string", "x-webda-secret": true } } }
+          : undefined,
       getCurrentDeployment: () => "Prod",
       getDeployment: () => ({ units: [{ name: "Stack", type: "Webda/CloudFormationDeployer" }] }),
       getConfiguration: () => ({
         version: 4,
         parameters: { apiUrl: "https://api.prod" },
         services: {
-          store: { type: "Webda/MemoryStore" },
+          store: { type: "Webda/MemoryStore", key: "plain-store-key" },
           Stack: { type: "Webda/CloudFormationDeployer" },
           packager: { type: "Webda/ApplicationPackager" }
         },
@@ -102,18 +107,36 @@ class ApplicationPackagerTest extends WebdaApplicationTest {
   }
 
   @test
+  async configOnlyMasksTheSecretsOfTheOutput() {
+    const packager = this.getPackager();
+    const log = vi.spyOn(packager, "log").mockImplementation(() => {});
+    const shown = await packager.package(undefined, true);
+    assert.ok(!String(shown).includes("plain-store-key"));
+    assert.strictEqual(JSON.parse(String(shown)).services.store.type, "Webda/MemoryStore");
+    assert.ok(log.mock.calls.some(([level, message]) => level === "WARN" && /--output/.test(message)));
+    // A file is made to run the application, a package too
+    await packager.package("deployed.json", true);
+    assert.ok(readFileSync(join(this.appPath, "deployed.json"), "utf-8").includes("plain-store-key"));
+    await packager.package("dist/webda");
+    assert.ok(
+      readFileSync(join(this.appPath, "dist/webda", PACKAGED_CONFIGURATION), "utf-8").includes("plain-store-key")
+    );
+  }
+
+  @test
   async configOnly() {
     const packager = this.getPackager();
     const json = await packager.package(undefined, true);
     const configuration = JSON.parse(json);
     assert.deepStrictEqual(Object.keys(configuration.services), ["store"]);
-    // The output is runnable: it carries the packaged marker
+    // The packaged marker of a configuration that runs
     assert.strictEqual(configuration.$packaged.deployment, "Prod");
     assert.strictEqual(configuration.$packaged.package.name, "app");
     assert.strictEqual(configuration.cachedModules.moddas["App/Local"].Import, "lib/app:Local");
     assert.ok(!existsSync(join(this.appPath, "dist")), "nothing written without output");
 
     await packager.package("prod.json", true);
+    configuration.services.store.key = "plain-store-key";
     assert.deepStrictEqual(JSON.parse(readFileSync(join(this.appPath, "prod.json"), "utf-8")), configuration);
   }
 

@@ -41,6 +41,12 @@ needs to publish its port, and never the one of the debug server:
 webda debug --bind 0.0.0.0   # every machine that reaches this one can call the application
 ```
 
+## Secrets
+
+The dashboard, the terminal UI and the debug API show the configuration without its secrets: the fields typed
+`SecretString` or tagged `@secret` in the parameters of a service are replaced by `********`. An encrypted value
+(`crypt:…`) is shown as it is. A service without a compiled schema has no known secret: its configuration is shown whole.
+
 ## Hosted or local
 
 ```bash

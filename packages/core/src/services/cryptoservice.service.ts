@@ -29,7 +29,13 @@ import { OperationContext } from "../contexts/operationcontext.js";
 import { Route } from "../rest/irest.js";
 import { useRegistry } from "../models/registry.model.js";
 import { useApplication } from "../application/hooks.js";
-import { findConfigurationSecrets, OPT_OUT_ENCRYPTER, secretPathExcluder, type SecretFinding } from "./secretscheck.js";
+import {
+  findConfigurationSecrets,
+  getSecretSchemas,
+  OPT_OUT_ENCRYPTER,
+  secretPathExcluder,
+  type SecretFinding
+} from "./secretscheck.js";
 
 /**
  * Masked representation of a secret
@@ -1322,12 +1328,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     const { findings, unknownTypes } = findConfigurationSecrets(
       { services: data?.services, parameters: data?.parameters, resources: data?.resources, units: data?.units },
       {
-        getSchema: type => app.getSchema(type),
-        // Same resolution as the services: the application namespace, then Webda
-        completeNamespace: type => {
-          const namespaced = app.completeNamespace(type);
-          return app.getSchema(namespaced) || type.includes("/") ? namespaced : `Webda/${type}`;
-        },
+        ...getSecretSchemas(app),
         getType: name => services[name]?.type,
         inheritingServices: services
       }

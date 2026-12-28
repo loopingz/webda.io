@@ -38,7 +38,7 @@
             },
             "configOnly": {
               "type": "boolean",
-              "description": "Only output the deployed configuration"
+              "description": "Only output the deployed configuration, its secrets are masked without --output"
             },
             "force": {
               "type": "boolean",

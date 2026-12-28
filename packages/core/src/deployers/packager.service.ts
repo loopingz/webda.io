@@ -6,6 +6,7 @@ import { useApplication } from "../application/hooks.js";
 import { useOutput } from "../loggers/hooks.js";
 import { Command } from "../services/command.js";
 import { Service } from "../services/service.js";
+import { getSecretSchemas, maskConfigurationSecrets } from "../services/secretscheck.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import * as WebdaError from "../errors/errors.js";
 import { getDeployedConfiguration, packageApplication, writeApplicationPackage } from "./packager.js";
@@ -50,6 +51,8 @@ export class ApplicationPackager<T extends ServiceParameters = ServiceParameters
    * The deployed configuration carries the `$packaged` marker: it runs with `webda serve` as the
    * `webda.config.json` of an application keeping the `node_modules` layout it was generated in.
    *
+   * Without output, the values of the secret fields are masked.
+   *
    * @param output - target folder, or JSON file with configOnly; relative to the application folder
    * @param configOnly - only output the deployed configuration, with the imports of the source tree
    * @param force - allow configOnly to overwrite the configuration file of the application
@@ -63,7 +66,7 @@ export class ApplicationPackager<T extends ServiceParameters = ServiceParameters
      * @alias o @description Package folder, or JSON file with --config-only (stdout if omitted)
      */
     output?: string,
-    /** @description Only output the deployed configuration */
+    /** @description Only output the deployed configuration, its secrets are masked without --output */
     configOnly?: boolean,
     /** @description Allow --config-only to overwrite the configuration file of the application */
     force?: boolean
@@ -88,7 +91,14 @@ export class ApplicationPackager<T extends ServiceParameters = ServiceParameters
         writeFileSync(target, json);
         this.log("INFO", `Deployed configuration written to ${target}`);
       } else {
-        useOutput(json);
+        // The output can be a log: the secrets are only written in a file
+        const { configuration, masked } = maskConfigurationSecrets(JSON.parse(json), getSecretSchemas(app));
+        if (masked) {
+          this.log("WARN", `${masked} secret(s) masked in the output: use --output to write a configuration that runs`);
+        }
+        const shown = JSON.stringify(configuration, undefined, 2);
+        useOutput(shown);
+        return shown;
       }
       return json;
     }

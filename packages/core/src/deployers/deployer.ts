@@ -220,7 +220,7 @@ export interface RunCommandOptions {
  */
 export function runCommand(command: string, options: RunCommandOptions = {}): Promise<CommandResult> {
   const { stdin, cwd, env, resolveOnError = false, logLevel = "TRACE" } = options;
-  useLog("DEBUG", "Command", command, stdin ? `with stdin <<EOF\n${stdin}\nEOF\n` : "");
+  useLog("DEBUG", "Command", command, stdin ? `with ${stdin.length} characters of stdin` : "");
   return new Promise((resolve, reject) => {
     const result: CommandResult = { status: 0, output: "", error: "" };
     const child = spawn(command, { shell: true, cwd, env: env ? { ...process.env, ...env } : process.env });

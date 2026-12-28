@@ -1,4 +1,5 @@
 import type { JSONSchema7 } from "json-schema";
+import type { Application } from "../application/application.js";
 import { getDeploymentUnitServices, type DeploymentUnit } from "../application/deployment.js";
 
 /**
@@ -430,4 +431,52 @@ export function findConfigurationSecrets(
     });
   }
   return { findings, unknownTypes: [...unknownTypes] };
+}
+
+/**
+ * Text shown in place of a secret
+ */
+export const MASKED_SECRET = "********";
+
+/**
+ * Get the options of {@link findConfigurationSecrets} to find the schemas of an application
+ *
+ * @param app - the application
+ * @returns the schema of a type, and its name with the same resolution as the services: the application namespace, then
+ *   `Webda`
+ */
+export function getSecretSchemas(app: Pick<Application, "getSchema" | "completeNamespace">): {
+  getSchema: (type: string) => JSONSchema7 | undefined;
+  completeNamespace: (type: string) => string;
+} {
+  return {
+    getSchema: type => app.getSchema(type),
+    completeNamespace: type => {
+      const namespaced = app.completeNamespace(type);
+      return app.getSchema(namespaced) || type.includes("/") ? namespaced : `Webda/${type}`;
+    }
+  };
+}
+
+/**
+ * Copy a configuration to show it, without the values of its secret fields
+ *
+ * The fields are the ones typed `SecretString` or tagged `@secret`. An encrypted value is kept. A service whose type has
+ * no schema is copied as is.
+ *
+ * @param configuration - the configuration, left untouched
+ * @param options - how to find the schemas, see {@link findConfigurationSecrets}
+ * @returns the plain copy and the number of masked values
+ */
+export function maskConfigurationSecrets<T extends SecretsCheckConfiguration>(
+  configuration: T,
+  options: Parameters<typeof findConfigurationSecrets>[1]
+): { configuration: T; masked: number } {
+  const copy: T = JSON.parse(JSON.stringify(configuration));
+  const { findings } = findConfigurationSecrets(copy, options);
+  for (const { location } of findings) {
+    const parent = location.slice(0, -1).reduce<any>((target, segment) => target[segment], copy);
+    parent[location[location.length - 1]] = MASKED_SECRET;
+  }
+  return { configuration: copy, masked: findings.length };
 }

@@ -381,6 +381,13 @@ GraphQL too.
 The application server of `webda debug` listened on every network interface. It now listens on `127.0.0.1`. In a
 container, or to call it from another device, run `webda debug --bind 0.0.0.0`. `webda serve` does not change.
 
+## Secrets masked in the outputs
+
+`webda package --config-only` without `--output` prints `********` in place of the values of the `@secret` and
+`SecretString` fields. A script that redirects the output to a file and runs it must use `--output <file>`, which keeps
+the values. The debug dashboard and API mask the same fields, and the deployers log the size of the input of a command
+instead of its content.
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below

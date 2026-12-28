@@ -105,6 +105,8 @@ class PackagerTest {
     const appPath = this.appPath;
     return {
       applicationPath: appPath,
+      completeNamespace: (type: string) => type,
+      getSchema: () => undefined,
       getCurrentDeployment: () => "Prod",
       getDeployment: () => ({ units: [{ name: "Stack", type: "Webda/CloudFormationDeployer" }] }),
       getConfiguration: () => ({

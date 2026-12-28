@@ -95,9 +95,11 @@ const mockRoutes = {
 };
 
 const mockConfig = {
-  services: { Router: { type: "Webda/Router" } },
+  services: { Router: { type: "Webda/Router", token: "plain-token", port: 1 } },
   parameters: { apiUrl: "http://localhost:18080" }
 };
+
+let mockRunningConfig: Record<string, any> | undefined = mockConfig.services;
 
 const mockPackageDescription = { name: "@webda/test", version: "1.0.0" };
 
@@ -116,17 +118,20 @@ let mockGetModelStore: (model: any) => any = () => ({
 // Mocks
 // ---------------------------------------------------------------------------
 
-vi.mock("@webda/core", () => ({
+vi.mock("@webda/core", async importOriginal => ({
+  ...(await importOriginal<typeof import("@webda/core")>()),
   useApplication: () => ({
     getModels: () => mockModels,
     getModel: (name: string) => (mockModels as any)[name],
     getConfiguration: () => mockConfig,
     getProjectInfo: () => mockProjectInfo,
     getPackageDescription: () => mockPackageDescription,
-    getSchema: () => undefined,
+    getSchema: (type: string) =>
+      type === "Webda/Router" ? { properties: { token: { type: "string", "x-webda-secret": true } } } : undefined,
     completeNamespace: (name: string) => (name.includes("/") ? name : `Webda/${name}`)
   }),
   useCore: () => ({
+    getConfiguration: () => mockRunningConfig,
     getServices: () => mockServices,
     getModelStore: (model: any) => mockGetModelStore(model),
     getService: (name: string) => {
@@ -285,6 +290,28 @@ class GetServicesTest {
 
     const store = getServices().find(s => s.name === "Store");
     assert.deepStrictEqual(store!.capabilities, {});
+  }
+}
+
+@suite
+class SecretsTest {
+  @test
+  areMasked() {
+    const expected = { type: "Webda/Router", token: "********", port: 1 };
+    assert.deepStrictEqual(getConfig().services.Router, expected);
+    assert.deepStrictEqual(getServices().find(s => s.name === "Router")!.configuration, expected);
+    // The running configuration keeps its values
+    assert.strictEqual(mockConfig.services.Router.token, "plain-token");
+  }
+
+  @test
+  toleratesACoreWithoutConfiguration() {
+    mockRunningConfig = undefined;
+    try {
+      assert.deepStrictEqual(getServices()[0].configuration, {});
+    } finally {
+      mockRunningConfig = mockConfig.services;
+    }
   }
 }
 
@@ -449,7 +476,8 @@ class GetConfigTest {
   @test
   returnsTheApplicationConfiguration() {
     const config = getConfig();
-    assert.strictEqual(config, mockConfig);
+    assert.deepStrictEqual(config.parameters, mockConfig.parameters);
+    assert.deepStrictEqual(Object.keys(config.services), ["Router"]);
   }
 
   @test

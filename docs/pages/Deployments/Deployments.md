@@ -48,9 +48,12 @@ package. The command never overwrites a non-empty folder.
 To only get the deployed configuration, for example to review or diff it in CI:
 
 ```bash
-webda -d production package --config-only > production.json
-webda -d production package --config-only -o production.json
+webda -d production package --config-only                    # to read: the secrets are masked
+webda -d production package --config-only -o production.json # to run: the secrets are kept
 ```
+
+Without `-o`, the values of the fields typed `SecretString` or tagged `@secret` are replaced by `********`, as the output
+often ends in a CI log: the result does not run. The file and the packages keep the values the application needs to start.
 
 The file is the deployed configuration with its modules cached and the `$packaged` marker, the content of
 `.webda/packaged.json` (deployment, package name and version, git information):

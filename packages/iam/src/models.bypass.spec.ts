@@ -129,8 +129,8 @@ class IAMModelsBypassTest extends IAMTest {
     assert.strictEqual((await IAMPolicy.ref("Readers").get()).description, "patched");
     await this.call("IAMPolicyAttachment.Create", { principal: "group:x", policy: "Readers" });
     // Listing rows are checked with the operation context: they pass
-    assert.strictEqual((await this.call("IAMPolicies.Query", { q: "" })).results.length, 1);
-    const attachments = (await this.call("IAMPolicyAttachments.Query", { q: "" })).results;
+    assert.strictEqual((await this.call("IAMPolicies.Query", { query: "" })).results.length, 1);
+    const attachments = (await this.call("IAMPolicyAttachments.Query", { query: "" })).results;
     assert.strictEqual(attachments.length, 1);
     await this.call("IAMPolicyAttachment.Delete", {}, { uuid: attachments[0].uuid });
     assert.strictEqual((await IAMPolicyAttachment.query("")).results.length, 0);

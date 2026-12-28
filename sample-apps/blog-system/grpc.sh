@@ -122,7 +122,7 @@ check "Query users" webda.UsersService Query \
 section "Posts"
 
 check "Create post" webda.PostService Create \
-  -d '{"title":"gRPC Test Post","slug":"grpc-test","content":"Testing gRPC with the blog system sample app.","status":"draft","viewCount":0}'
+  -d '{"title":"gRPC Test Post","slug":"grpc-test","content":"Testing gRPC with the blog system sample app.","status":"draft"}'
 
 check "Get post" webda.PostService Get \
   -d '{"slug":"grpc-test"}'
@@ -131,7 +131,7 @@ check "Query posts" webda.PostsService Query \
   -d '{"query":""}'
 
 check "Update post" webda.PostService Update \
-  -d '{"slug":"grpc-test","title":"gRPC Updated","content":"Updated via gRPC with enough content here.","status":"published","viewCount":1}'
+  -d '{"slug":"grpc-test","title":"gRPC Updated","content":"Updated via gRPC with enough content here.","status":"published"}'
 
 # ── Post Actions ───────────────────────────────────────────────────────
 section "Post Actions"
@@ -145,7 +145,7 @@ section "Comments"
 GRPC_COMMENT="770e8400-e29b-41d4-a716-446655440001"
 
 check "Create comment" webda.CommentService Create \
-  -d "{\"uuid\":\"$GRPC_COMMENT\",\"content\":\"gRPC comment\",\"post\":\"grpc-test\",\"author\":\"$GRPC_USER\",\"isEdited\":false}"
+  -d "{\"uuid\":\"$GRPC_COMMENT\",\"content\":\"gRPC comment\",\"post\":\"grpc-test\"}"
 
 check "Get comment" webda.CommentService Get \
   -d "{\"uuid\":\"$GRPC_COMMENT\"}"

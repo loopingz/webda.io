@@ -119,7 +119,7 @@ class IAMModelsOperationsTest extends IAMTest {
     // Listings return no rows (or refuse)
     for (const id of ["IAMPolicies.Query", "IAMPolicyAttachments.Query"]) {
       try {
-        const output: any = await this.call(id, { q: "" });
+        const output: any = await this.call(id, { query: "" });
         const result = typeof output === "string" ? JSON.parse(output) : output;
         assert.strictEqual(result?.results?.length ?? 0, 0, id);
       } catch (err) {

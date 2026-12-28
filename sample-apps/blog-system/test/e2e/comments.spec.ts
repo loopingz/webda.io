@@ -34,9 +34,9 @@ test.describe("Comments panel", () => {
 
     const editedRow = page.locator("tbody tr").filter({ hasText: edited });
     await expect(editedRow).toBeVisible();
-    // Note: Comment.isEdited isn't stamped by any model hook today, so the
-    // "edited" badge stays absent after a patch. Once the model adds an
-    // `@OnUpdate` hook that flips it, re-enable the assertion below.
+    // Note: Comment.isEdited isn't stamped by any model hook today, and a client
+    // cannot write it, so the "edited" badge stays absent after a patch. Once the
+    // model adds a hook that flips it, re-enable the assertion below.
     // await expect(editedRow.locator(".badge", { hasText: "edited" })).toBeVisible();
 
     // ---- delete ----

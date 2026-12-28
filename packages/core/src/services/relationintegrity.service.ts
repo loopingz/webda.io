@@ -465,7 +465,12 @@ export class RelationIntegrity<T extends RelationIntegrityParameters = RelationI
         for (const key of keys) {
           // Already gone: not listed
           const object = await repo.get(key).catch(() => undefined);
-          if (object) objects.push(object);
+          if (!object) continue;
+          if (this.belongsToAnother(object, identifiers, uid)) {
+            this.log("WARN", `${[...identifiers][0]} ${uid} lists ${relation.model} ${key} of another owner: kept`);
+            continue;
+          }
+          objects.push(object);
         }
         await this.deleteAll(objects, context, errors);
       }
@@ -480,6 +485,24 @@ export class RelationIntegrity<T extends RelationIntegrityParameters = RelationI
         : new AggregateError(errors, `Cascade delete of ${[...identifiers][0]} ${uid} failed ${errors.length} times`);
     this.cascadeErrors.add(error);
     throw error;
+  }
+
+  /**
+   * Whether an object listed by a `Contains` names another owner in its own relation: its parent, or its only link to
+   * the model of the owner. An object without such a relation belongs to the owner listing it.
+   * @param object - the listed object
+   * @param identifiers - models of the repository of the owner
+   * @param uid - the uid of the owner
+   * @returns true when it must outlive the owner
+   */
+  protected belongsToAnother(object: any, identifiers: Set<string>, uid: string): boolean {
+    const relations = object.constructor.Metadata?.Relations ?? {};
+    const lineage = new Set([...identifiers].flatMap(identifier => this.lineage.get(identifier) ?? [identifier]));
+    const links = (relations.links ?? []).filter((link: any) => link.type === "LINK" && lineage.has(link.model));
+    const back = lineage.has(relations.parent?.model) ? relations.parent : links.length === 1 ? links[0] : undefined;
+    const value = back && object[back.attribute];
+    if (value === undefined || value === null || value === "") return false;
+    return this.keyOf(back.model, value) !== uid;
   }
 
   /**

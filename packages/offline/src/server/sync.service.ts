@@ -8,6 +8,7 @@ import {
   MarkdownTooComplex,
   assertFilterOnly,
   checkModelParent,
+  checkModelLinks,
   checkModelPermission,
   getMarkdownBudget,
   checkModelReparent,
@@ -1177,6 +1178,7 @@ export class SyncService extends Service<SyncServiceParameters> {
         await checkModelParent(model, input[getParentRelation(model)?.attribute ?? ""], context);
         await candidate.prepareCreate?.(context);
         await checkModelPermission(candidate, context, "create", model);
+        await checkModelLinks(model, input, context);
         const error = this.invalid(modelId, { ...input, _rev: 1 });
         if (error) return this.rejected(mutationId, "VALIDATION", error);
         try {
@@ -1223,6 +1225,7 @@ export class SyncService extends Service<SyncServiceParameters> {
         // Server-managed attributes keep their stored value; client-writable ones come from `after`
         const writable = sanitizeModelInput(model, after, context);
         const writableBefore = sanitizeModelInput(model, before, context);
+        await checkModelLinks(model, writable, context, current);
         const managed = Object.fromEntries(Object.entries(before).filter(([key]) => !(key in writableBefore)));
         const data: any = { ...managed, ...writable, ...keyFields, _rev: m.baseRev + 1 };
         const error = this.invalid(modelId, data);

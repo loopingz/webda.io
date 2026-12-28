@@ -19,6 +19,7 @@ import { ARGUMENTS_KEYWORD, registerOperation, splitKeyArguments } from "../core
 import { hasSchema, registerSchema } from "../schemas/hooks.js";
 import { bindRestInput } from "../rest/binding.js";
 import {
+  checkModelLinks,
   checkModelParent,
   checkModelPermission,
   checkStaticModelPermission,
@@ -52,6 +53,8 @@ import { getReadOnlyAttributes, getServerOnlyAttributes, removeRedeclaredServerO
  *   attribute the model declares again;
  * - Behavior-typed attributes (Metadata.Relations.behaviors) are removed: behavior state can only be changed through
  *   the behavior's own actions;
+ * - `Contains` relations are removed: deleting the owner deletes what they list, so only server code writes them;
+ * - the attributes a former version stored under another name (static `getLegacyAttributes()`) are removed;
  * - the attributes of the model's static `getProtectedAttributes(context)` are removed: the caller context is
  *   passed, so a model can protect an attribute from some callers only (per-caller field write rules, see the
  *   Permissions documentation).
@@ -68,10 +71,14 @@ export function sanitizeModelInput<T = any>(model: ModelClass<any>, input: T, co
     return out;
   }
   removeRedeclaredServerOnly(model, out);
+  const relations = useModelMetadata(model)?.Relations;
   const removed = new Set<string>([
     ...getReadOnlyAttributes(model),
     ...getServerOnlyAttributes(model),
-    ...(useModelMetadata(model)?.Relations?.behaviors ?? []).map(rel => rel.attribute),
+    ...(relations?.behaviors ?? []).map(rel => rel.attribute),
+    ...(relations?.links ?? []).filter(link => link.ownership === "CONTAINS").map(link => link.attribute),
+    // Mapped to their new name when a stored record is loaded, whatever the subclass protects
+    ...((model as any).getLegacyAttributes?.() ?? []),
     // Server-managed attributes (e.g. the owner of an OwnerModel) are never taken from client input
     ...getProtectedAttributes(model, context)
   ]);
@@ -477,6 +484,17 @@ export class DomainService<
    */
   async modelCreate(): Promise<Model> {
     const context = useContext<OperationContext>();
+    const object = await this.authorizeCreate(context);
+    // Create, never upsert: an existing key is a 409, not an overwrite
+    return runWithContext(context, () => createModel(object));
+  }
+
+  /**
+   * Build the object of a create from the client input and check that the caller may create it
+   * @param context - the caller context
+   * @returns the object, not saved
+   */
+  protected async authorizeCreate(context: OperationContext): Promise<Model> {
     const { model } = context.getExtension<{ model: ModelClass<Model> }>("operationContext");
     const input = prepareCreateInput(model, await this.getModelInput(context), context);
     return runWithContext(context, async () => {
@@ -488,8 +506,7 @@ export class DomainService<
       // Let the model set its server-managed fields (e.g. the owner) from the caller
       await (object as any).prepareCreate?.(context);
       await this.checkPermission(object, context, "create", model);
-      // Create, never upsert: an existing key is a 409, not an overwrite
-      await createModel(object);
+      await checkModelLinks(model, input, context);
       return object;
     });
   }
@@ -564,7 +581,22 @@ export class DomainService<
    * @returns the updated model instance
    */
   async modelUpdate(): Promise<Model> {
-    const context = useContext<OperationContext>();
+    const { object, input } = await this.authorizeUpdate(useContext<OperationContext>(), "update");
+    object["load"](input);
+    await object.save();
+    return object;
+  }
+
+  /**
+   * Load the object of an update or patch and check that the caller may write the input on it
+   * @param context - the caller context
+   * @param operation - the operation: both ask the model for `update`, `@Restrict` tells them apart
+   * @returns the stored object, unchanged, and the sanitized input
+   */
+  protected async authorizeUpdate(
+    context: OperationContext,
+    operation: "update" | "patch"
+  ): Promise<{ object: Model; input: any }> {
     const { model, pkFields } = context.getExtension<{
       model: ModelClass<Model>;
       pkFields?: string[];
@@ -575,11 +607,10 @@ export class DomainService<
     const pk = this.resolveUpdateKey(input, pkFields, context.getParameters() ?? {});
     const object = await this.loadModel(model, pk);
     // Check on the stored object, before any client input is applied
-    await this.checkPermission(object, context, "update", model);
+    await this.checkPermission(object, context, "update", model, operation);
     await this.checkReparent(model, object, input, context);
-    object["load"](input);
-    await object.save();
-    return object;
+    await checkModelLinks(model, input, context, object);
+    return { object, input };
   }
 
   /**
@@ -602,14 +633,53 @@ export class DomainService<
    * @param key - the primary key, one argument per key field
    */
   async modelDelete(...key: string[]): Promise<void> {
-    const context = useContext<OperationContext>();
+    const object = await this.authorizeDelete(useContext<OperationContext>(), key);
+    // Object can decide to not delete but mark as deleted
+    await object.delete();
+  }
+
+  /**
+   * Load the object of a delete and check that the caller may delete it
+   * @param context - the caller context
+   * @param key - the primary key, one argument per key field
+   * @returns the object
+   */
+  protected async authorizeDelete(context: OperationContext, key: any[]): Promise<Model> {
     const { model, pkFields = ["uuid"] } = context.getExtension<{ model: ModelClass<Model>; pkFields?: string[] }>(
       "operationContext"
     );
     const object = await this.loadModel(model, splitKeyArguments(pkFields, key).key);
     await this.checkPermission(object, context, "delete", model);
-    // Object can decide to not delete but mark as deleted
-    await object.delete();
+    return object;
+  }
+
+  /**
+   * Check a call the dry mode does not execute like the real one: the object is loaded, the model and its relations
+   * are asked, nothing is written
+   * @param method - the method of the operation
+   * @param args - its arguments
+   * @throws what the real call answers to a caller it refuses
+   */
+  async authorizeDryRun(method: string, args: any[]): Promise<void> {
+    const context = useContext<OperationContext>();
+    switch (method) {
+      case "modelCreate":
+        await this.authorizeCreate(context);
+        break;
+      case "modelUpdate":
+      case "modelPatch":
+        await this.authorizeUpdate(context, method === "modelPatch" ? "patch" : "update");
+        break;
+      case "modelDelete":
+        await this.authorizeDelete(context, args);
+        break;
+      case "modelAction":
+        await this.authorizeAction(context, args);
+        break;
+      case "modelBehaviorAction":
+        await this.authorizeBehaviorAction(context, args);
+        break;
+    }
   }
 
   /**
@@ -651,18 +721,7 @@ export class DomainService<
    * @returns the patched model instance
    */
   async modelPatch(): Promise<Model> {
-    const context = useContext<OperationContext>();
-    const { model, pkFields } = context.getExtension<{
-      model: ModelClass<Model>;
-      pkFields?: string[];
-    }>("operationContext");
-    const input = sanitizeModelInput(model, await this.getModelInput(context), context);
-    // Build the PK from the model's real primary-key fields (same logic as modelUpdate).
-    const pk = this.resolveUpdateKey(input, pkFields, context.getParameters() ?? {});
-    const object = await this.loadModel(model, pk);
-    // Check on the stored object, before any client input is applied
-    await this.checkPermission(object, context, "update", model, "patch");
-    await this.checkReparent(model, object, input, context);
+    const { object, input } = await this.authorizeUpdate(useContext<OperationContext>(), "patch");
     await object.patch(input);
     return object;
   }
@@ -713,6 +772,40 @@ export class DomainService<
    */
   async modelAction(...args: any[]): Promise<any> {
     const context = useContext<OperationContext>();
+    const { model, action, pkFields, object } = await this.authorizeAction(context, args);
+    // The action can be exposed under another name than its method
+    const handler = action.handler || action.name;
+    if (object) {
+      // With an input schema the arguments follow the uuid (the context included where a parameter asks for it)
+      return this.hasActionInput(model, action)
+        ? object[handler](...args.slice(pkFields.length))
+        : object[handler](context);
+    }
+    // With an input schema the arguments are resolved from it (`callOperation`), the context included where a
+    // parameter asks for it; without one the body is passed, sanitized like model input (`__`, `_`, protected
+    // and read-only attributes removed); no body: the context
+    if (this.hasActionInput(model, action)) {
+      return model[handler](...args);
+    }
+    const resolved = args.length > 0 && !(args[0] instanceof OperationContext);
+    return model[handler](...(resolved ? [sanitizeModelInput(model, args[0], context), ...args.slice(1)] : [context]));
+  }
+
+  /**
+   * Check that the caller may call an action, on the object it names for an instance action
+   * @param context - the caller context
+   * @param args - the arguments of the operation, the key fields first for an instance action
+   * @returns the action, and the object of an instance action
+   */
+  protected async authorizeAction(
+    context: OperationContext,
+    args: any[]
+  ): Promise<{
+    model: ModelClass<Model>;
+    action: ModelAction & { name: string };
+    pkFields: string[];
+    object?: Model;
+  }> {
     const {
       model,
       action,
@@ -722,32 +815,17 @@ export class DomainService<
       action: ModelAction & { name: string };
       pkFields?: string[];
     }>("operationContext");
-    // The action can be exposed under another name than its method
-    const handler = action.handler || action.name;
-    if (!action.global) {
-      // The key fields precede the declared action arguments
-      const uuid = splitKeyArguments(pkFields, args).key;
-      // A missing object and an object the caller cannot read answer the same NotFound
-      const object = await this.loadModel(model, uuid);
-      await this.checkPermission(object, context, action.name, model);
-      // With an input schema the arguments follow the uuid (the context included where a parameter asks for it)
-      return this.hasActionInput(model, action)
-        ? object[handler](...args.slice(pkFields.length))
-        : object[handler](context);
-    } else {
+    if (action.global) {
       // Static action: the model's static canAct is asked without object
       await checkStaticModelPermission(model, context, action.name);
-      // With an input schema the arguments are resolved from it (`callOperation`), the context included where a
-      // parameter asks for it; without one the body is passed, sanitized like model input (`__`, `_`, protected
-      // and read-only attributes removed); no body: the context
-      if (this.hasActionInput(model, action)) {
-        return model[handler](...args);
-      }
-      const resolved = args.length > 0 && !(args[0] instanceof OperationContext);
-      return model[handler](
-        ...(resolved ? [sanitizeModelInput(model, args[0], context), ...args.slice(1)] : [context])
-      );
+      return { model, action, pkFields };
     }
+    // The key fields precede the declared action arguments
+    const uuid = splitKeyArguments(pkFields, args).key;
+    // A missing object and an object the caller cannot read answer the same NotFound
+    const object = await this.loadModel(model, uuid);
+    await this.checkPermission(object, context, action.name, model);
+    return { model, action, pkFields, object };
   }
 
   /**
@@ -1202,17 +1280,28 @@ export class DomainService<
    * @returns the behavior method's return value
    */
   async modelBehaviorAction(...args: any[]): Promise<any> {
-    const context = useContext<OperationContext>();
+    const { behavior, action, parameters } = await this.authorizeBehaviorAction(useContext<OperationContext>(), args);
+    return behavior[action](...parameters);
+  }
+
+  /**
+   * Load the parent of a behavior action and check that the caller may call the action on it
+   * @param context - the caller context
+   * @param args - parent key fields followed by method parameters in declaration order
+   * @returns the behavior, the method to call and its parameters
+   */
+  protected async authorizeBehaviorAction(
+    context: OperationContext,
+    args: any[]
+  ): Promise<{ behavior: any; action: string; parameters: any[] }> {
     const {
       model,
       attribute,
       action,
-      behavior,
       pkFields = ["uuid"]
     } = context.getExtension<{
       model: ModelClass<Model>;
       attribute: string;
-      behavior: string;
       action: string;
       pkFields?: string[];
     }>("operationContext");
@@ -1258,7 +1347,6 @@ export class DomainService<
       throw new WebdaError.NotFound(`Behavior method ${attribute}.${action} not found`);
     }
 
-    void behavior; // tagged in operationContext for future use
-    return behaviorInstance[action](...passArgs);
+    return { behavior: behaviorInstance, action, parameters: passArgs };
   }
 }

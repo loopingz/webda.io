@@ -1,6 +1,7 @@
 import { Action, CoreModel, type IOperationContext, type MfaState } from "@webda/core";
 import { useWorkflowControls } from "../hooks.js";
 import type { FlowDefinitionData, FlowError, Journal } from "../graph.js";
+import { operationsOf, statementIdOf } from "../interpreter.js";
 
 /**
  * Status of a workflow instance
@@ -68,7 +69,117 @@ export function canReadWorkflow(context: IOperationContext, action: string, laun
 }
 
 /**
+ * An error, as the launcher sees it. Its message is in `errorMessage`
+ */
+export interface WorkflowPublicError {
+  /**
+   * Code
+   */
+  code: string;
+  /**
+   * Operation
+   */
+  operation: string;
+}
+
+/**
+ * Public form of an error
+ * @param error - the error
+ * @returns its code and operation, and its message unless a step run as the system raised it
+ */
+export function publicError(error?: FlowError): { error?: WorkflowPublicError; errorMessage?: string } {
+  if (!error) return {};
+  return {
+    error: { code: error.code, operation: error.operation },
+    ...(error.system ? {} : { errorMessage: error.message })
+  };
+}
+
+/**
+ * A finished step of an instance, without its input nor its result
+ */
+export interface WorkflowStep {
+  /**
+   * Task key
+   */
+  key: string;
+  /**
+   * Operation, missing when the step is not in the graph any more
+   */
+  operation?: string;
+  /**
+   * How it ended
+   */
+  status: "SUCCESS" | "ERROR";
+  /**
+   * When it ended (ms)
+   */
+  at?: number;
+}
+
+/**
+ * What a client reads of an instance: its state, its output and its steps, without the graph, the input nor the
+ * results of the steps
+ */
+export interface WorkflowInstanceDTO {
+  /**
+   * Uuid
+   */
+  uuid: string;
+  /**
+   * Flow id
+   */
+  flowId: string;
+  /**
+   * Version of the flow
+   */
+  version: string;
+  /**
+   * Current status
+   */
+  status: WorkflowInstanceStatus;
+  /**
+   * Identity the steps run as
+   */
+  launcher: WorkflowLauncher;
+  /**
+   * Flow output, once SUCCESS
+   */
+  output?: any;
+  /**
+   * Uncaught error, once ERROR
+   */
+  error?: WorkflowPublicError;
+  /**
+   * Message of the uncaught error, unless a step run as the system raised it
+   */
+  errorMessage?: string;
+  /**
+   * Finished steps, in order
+   */
+  steps: WorkflowStep[];
+  /**
+   * Revision of the instance
+   */
+  revision: number;
+  /**
+   * Parent instance and task key of a child flow
+   */
+  parent?: { instance: string; key: string };
+  /**
+   * Creation time (ms)
+   */
+  createdAt: number;
+  /**
+   * Last update time (ms)
+   */
+  updatedAt: number;
+}
+
+/**
  * A running (or finished) flow: its pinned definition, input and journal of task outcomes
+ *
+ * The clients read a {@link WorkflowInstanceDTO}.
  *
  * @WebdaModel
  * @WebdaPlural WorkflowInstances
@@ -138,6 +249,30 @@ export default class WorkflowInstance extends CoreModel {
   }
 
   /**
+   * Public form: the graph, the input and the results of the steps can hold what the system passed from a step to
+   * another, the server code reads them on the object
+   * @returns the state, the output and the steps
+   */
+  toDTO(): WorkflowInstanceDTO;
+  toDTO(): any;
+  toDTO(): any {
+    const { definition, input, journal, error, ...dto } = super.toDTO() as any;
+    const operations = operationsOf(this.definition ?? { body: [] });
+    return {
+      ...dto,
+      ...publicError(error),
+      steps: Object.entries(this.journal ?? {})
+        .sort(([, a], [, b]) => (a.seq ?? a.at ?? 0) - (b.seq ?? b.at ?? 0))
+        .map(([key, entry]) => ({
+          key,
+          operation: operations.get(statementIdOf(key)),
+          status: "error" in entry ? "ERROR" : "SUCCESS",
+          at: entry.at
+        }))
+    };
+  }
+
+  /**
    * Cancel the instance, its live tasks and the children it waits on
    */
   @Action({ rest: { method: "POST" } })
@@ -154,8 +289,8 @@ export default class WorkflowInstance extends CoreModel {
   }
 
   /**
-   * Move a running instance to another version of its flow
-   * @param version - the target version, the latest registered when omitted
+   * Move a running instance to the current version of its flow
+   * @param version - another version, for the system only
    */
   @Action({ rest: { method: "POST" } })
   async migrate(version?: string): Promise<void> {

@@ -21,10 +21,24 @@ export interface StoredWorkflowCron {
 }
 
 /**
+ * Limits of the session that saved a stored workflow
+ */
+export interface StoredWorkflowSession {
+  /**
+   * Granted scopes, when restricted
+   */
+  scopes?: string[];
+  /**
+   * OAuth client id, when applicable
+   */
+  clientId?: string;
+}
+
+/**
  * A workflow defined at runtime: the same graph as a `.flow.ts` flow, stored as data
  *
  * Saving validates the graph (expressions, statement kinds, operations, `useSystem`); the WorkflowService registers
- * it as the operation `name` and its crons, which run as the user who saved it last.
+ * it as the operation `name` and its crons, which run as the user who saved it last, within the scopes of the session that saved it.
  *
  * @WebdaModel
  * @WebdaPlural Workflows
@@ -62,17 +76,25 @@ export default class Workflow extends CoreModel {
    * User id of the last save: the identity of its crons
    */
   updatedBy?: string;
+  /**
+   * Limits of the session of the last save: its crons keep them. Missing when it was saved before they were recorded
+   */
+  updatedAs?: StoredWorkflowSession;
+  /**
+   * Whether a caller who is not signed in may launch the flow
+   * @default false
+   */
+  public?: boolean;
 
   /**
-   * The system always; any authenticated user reads; writes need the stored workflow role
+   * The system, and the users with the stored workflow role: the graph is not shown to the users who launch it
    * @param context - the caller
-   * @param action - the action
+   * @param _action - the action
    * @returns true when allowed, the reason otherwise
    */
-  async canAct(context: IOperationContext, action: string): Promise<string | boolean> {
+  async canAct(context: IOperationContext, _action: string): Promise<string | boolean> {
     if (context.isGlobalContext()) return true;
     if (!context.getCurrentUserId()) return "Authentication required";
-    if (action === "get" || action === "query") return true;
     let role = "workflow-admin";
     try {
       role = useWorkflowControls().getStoredWorkflowRole();

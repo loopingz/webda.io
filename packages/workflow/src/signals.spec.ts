@@ -131,12 +131,15 @@ class SignalsTest extends WorkflowTestBase {
   async signalForbidden() {
     const def = this.flow(approvalFlow(), ["order"]);
     const uuid = await this.launch(def, { order: "o1" }, "alice");
-    // Answered like "nothing waits", and not buffered: a caller cannot probe the pending waits
+    // Answered and buffered like "nothing waits": a caller cannot probe the pending waits
     assert.deepStrictEqual(await this.signal("bob", "approval", "o1", { n: 1 }), { delivered: 0 });
     assert.strictEqual((await this.instance(uuid)).status, "WAITING");
-    assert.strictEqual((await this.buffered()).length, 0);
-    // The system may signal
-    assert.deepStrictEqual(await this.signal(undefined, "approval", "o1", { n: 1 }), { delivered: 1 });
+    assert.strictEqual((await this.buffered()).length, 1);
+    // The system may signal, and is told who it answered
+    assert.deepStrictEqual(await this.signal(undefined, "approval", "o1", { n: 1 }), {
+      delivered: 1,
+      launchers: ["alice"]
+    });
   }
 
   @test
@@ -145,7 +148,10 @@ class SignalsTest extends WorkflowTestBase {
     const uuid = await this.launch(def, { order: "o1" }, "alice");
     assert.deepStrictEqual((await this.tasks(uuid))[0].allow, ["carol"]);
     assert.deepStrictEqual(await this.signal("bob", "approval", "o1", { n: 1 }), { delivered: 0 });
-    assert.deepStrictEqual(await this.signal("carol", "approval", "o1", { n: 1 }), { delivered: 1 });
+    assert.deepStrictEqual(await this.signal("carol", "approval", "o1", { n: 1 }), {
+      delivered: 1,
+      launchers: ["alice"]
+    });
     await this.drain();
     assert.strictEqual((await this.instance(uuid)).output, 2);
   }

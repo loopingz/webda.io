@@ -191,9 +191,9 @@ class ControlsTest extends WorkflowTestBase {
     // Back to an explicit version, unknown version refused
     const other = await this.launch(v2, {}, "alice");
     await this.drain();
-    await this.act("alice", other, "migrate", v1.version);
+    await this.act(undefined, other, "migrate", v1.version);
     assert.strictEqual((await this.instance(other)).version, v1.version);
-    await assert.rejects(() => this.act("alice", other, "migrate", "nope"), /migrate/);
+    await assert.rejects(() => this.act(undefined, other, "migrate", "nope"), /migrate/);
   }
 
   @test

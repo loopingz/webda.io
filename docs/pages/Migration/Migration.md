@@ -292,6 +292,27 @@ Jobs, in the namespace of the Jobs: without the first one the launch fails.
 `consume(callback, MyEvent)` and `receiveMessage(MyEvent)` only fill the data of the event: a key of the message named as
 a method of the class, `constructor` or `__proto__` is ignored.
 
+## Workflows
+
+The rights of `@webda/workflow` are narrower than in the first release candidates of Webda 4. See
+[Rights](../Modules/workflow/README.md#rights) and [Limits](../Modules/workflow/README.md#limits).
+
+- **A flow needs a signed-in user.** Add `@Public()` to its method, or `public: true` to its definition, to let anybody
+  launch it.
+- **The launcher is no longer accepted by a wait that has `allow`.** Add it to the list if it may send the signal.
+- **`Workflow.Signal` answers `409`** when several launchers wait for the same key: name the `launcher` or the `instance`.
+  A signal that the current waits refuse is now kept until `signalTtl`.
+- **`migrate(version)` with another version than the current one is for the system**: call it within `runAsSystem`. The
+  versions of a deleted stored workflow are forgotten.
+- **The clients no longer receive** the `definition`, `input` and `journal` of a `WorkflowInstance`, nor the `input`,
+  `output`, `options`, `owner` and `leaseUntil` of a `WorkflowTask`, and cannot filter on them. Read `steps` instead of
+  the journal, and `errorMessage` instead of `error.message`. The server code reads the objects as before.
+- **Reading a stored `Workflow` needs the `storedWorkflowRole`**, as writing it does.
+- **Save again the stored workflows with crons**: those saved before keep all the rights of their last saver, and log a
+  warning at each launch. `WorkflowService.storedRunAs()` returns the identity, not the user id.
+- **The output counts in `maxContextSize`**, with the input and the journal, and an instance has at most `maxSteps`
+  steps. Raise the parameters for the flows that need more.
+
 ## Input is validated against the model schema
 
 A request is checked against the input schema `webdac build` generates from the model: a payload Webda 3 let

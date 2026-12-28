@@ -760,10 +760,11 @@ class WorkflowServiceTest extends WorkflowTestBase {
 
   @test
   async anonymousLaunchRunsWithoutUser() {
-    const def = this.flow([
-      task("f/who", "FlowTest.WhoAmI", { lit: {} }, "me"),
-      { kind: "return", id: "f/ret", value: { var: "me" } }
-    ]);
+    const def = this.flow(
+      [task("f/who", "FlowTest.WhoAmI", { lit: {} }, "me"), { kind: "return", id: "f/ret", value: { var: "me" } }],
+      [],
+      { public: true }
+    );
     const ctx = new SimpleOperationContext();
     ctx.setSession(new Session());
     ctx.setInput(Buffer.from("{}"));

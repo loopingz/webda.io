@@ -13,9 +13,9 @@ export interface WorkflowControls {
    */
   retryInstance(uuid: string): Promise<void>;
   /**
-   * Move an instance to another version of its flow
+   * Move an instance to another version of its flow: the current one, or any known one for the system
    * @param uuid - the instance uuid
-   * @param version - the target version, the latest registered when undefined
+   * @param version - the target version, the current one when undefined
    */
   migrateInstance(uuid: string, version?: string): Promise<void>;
   /**

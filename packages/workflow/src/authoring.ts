@@ -101,7 +101,8 @@ export const Wait = {
    * @param _options - options
    * @param _options.key - key to match
    * @param _options.timeout - Duration after which the wait throws
-   * @param _options.allow - user ids that may send it besides the launcher
+   * @param _options.allow - the only user ids that may send it, besides the system: the launcher needs to be in it.
+   * Without it, the launcher and the system may send it
    * @returns the signal payload
    */
   ForEvent<T = any>(_name: string, _options: { key: string; timeout?: string; allow?: string[] }): Promise<T> {
@@ -128,6 +129,14 @@ export const Random = {
     return notExecutable();
   }
 };
+
+/**
+ * Let a caller who is not signed in launch the flow, read by the build: without it, a flow needs a signed-in user
+ * @returns a decorator that changes nothing
+ */
+export function Public() {
+  return <T>(value: T, _context: ClassMethodDecoratorContext<Workflow>): T => value;
+}
 
 /**
  * Launch a flow on a schedule, read by the build: every argument must be a literal

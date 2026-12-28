@@ -1,10 +1,47 @@
-import { evaluate } from "./expression.js";
+import { evaluate, ValueSizes } from "./expression.js";
 import type { Expr, FlowDefinition, FlowError, Journal, Stmt, TaskOptions } from "./graph.js";
 
 /**
  * Maximum number of iterations of a `while`
  */
 export const MAX_LOOP_ITERATIONS = 10000;
+
+/**
+ * Default number of steps of an instance, see {@link RunLimits.maxSteps}
+ */
+export const MAX_FLOW_STEPS = 100000;
+
+/**
+ * Default size of a value of a flow, see {@link RunLimits.maxSize}
+ */
+export const MAX_FLOW_VALUE_SIZE = 262144;
+
+/**
+ * Nodes of an expression evaluated in one step
+ */
+const NODES_PER_STEP = 100;
+
+/**
+ * Characters of a task input scheduled in one step
+ */
+const INPUT_PER_STEP = 1024;
+
+/**
+ * What a flow may use
+ */
+export interface RunLimits {
+  /**
+   * Steps of the flow since its start: a statement, a turn of a loop, a branch, and one more for each 100 nodes of an
+   * expression and each KiB of the input of a task to run
+   * @default 100000
+   */
+  maxSteps?: number;
+  /**
+   * Size of each value the flow computes, in characters of JSON
+   * @default 262144
+   */
+  maxSize?: number;
+}
 
 /**
  * A task the engine has to run: the next missing outcome of the journal
@@ -48,6 +85,28 @@ class FlowThrow {
 }
 
 /**
+ * The flow is over one of its {@link RunLimits}: it ends, no `try` of the flow catches it
+ */
+class FlowLimit {
+  /**
+   * Create a new FlowLimit instance
+   * @param error - the flow error
+   */
+  constructor(public error: FlowError) {}
+}
+
+/**
+ * Number of nodes of an expression, a literal being one
+ * @param expr - the expression, or a list of them
+ * @returns the number of nodes
+ */
+function countNodes(expr: any): number {
+  if (!expr || typeof expr !== "object" || (!Array.isArray(expr) && "lit" in expr)) return 1;
+  const children: any[] = Object.values("obj" in expr ? (expr.obj ?? {}) : expr);
+  return children.reduce((count, child) => count + countNodes(child), 1);
+}
+
+/**
  * How a block ended
  */
 type Completion = { type: "normal" } | { type: "return"; value: any } | { type: "pending"; schedule: ScheduledTask[] };
@@ -78,14 +137,62 @@ export function statementIdOf(key: string): string {
  */
 class Replay {
   /**
+   * Steps done
+   */
+  protected steps = 0;
+  /**
+   * Sizes of the values
+   */
+  protected sizes = new ValueSizes();
+  /**
+   * Number of nodes of the expressions evaluated
+   */
+  protected nodes = new WeakMap<object, number>();
+
+  /**
    * Create a new Replay instance
    * @param def - the flow
    * @param journal - finished task outcomes
+   * @param limits - what the flow may use
    */
   constructor(
     protected def: FlowDefinition,
-    protected journal: Journal
+    protected journal: Journal,
+    protected limits: Required<RunLimits>
   ) {}
+
+  /**
+   * Take steps from the budget of the instance
+   *
+   * A replay starts from the first statement: the steps of one replay are all the steps of the instance.
+   * @param count - number of steps
+   */
+  step(count: number = 1): void {
+    this.steps += count;
+    if (this.steps > this.limits.maxSteps) {
+      throw new FlowLimit({
+        code: "StepLimit",
+        message: `The workflow is over its ${this.limits.maxSteps} steps`,
+        operation: this.def.id
+      });
+    }
+  }
+
+  /**
+   * Check the size of a value the flow computed
+   * @param value - the value
+   * @returns the value
+   */
+  sized<T>(value: T): T {
+    if (this.sizes.of(value) > this.limits.maxSize) {
+      throw new FlowLimit({
+        code: "ContextTooLarge",
+        message: `A value of the workflow is over ${this.limits.maxSize} bytes, or too deep`,
+        operation: this.def.id
+      });
+    }
+    return value;
+  }
 
   /**
    * Throw a flow error
@@ -104,11 +211,17 @@ class Replay {
    * @returns the value
    */
   value(expr: Expr, scope: Record<string, any>): any {
+    if (expr && typeof expr === "object") {
+      if (!this.nodes.has(expr)) this.nodes.set(expr, countNodes(expr));
+      this.step(Math.floor(this.nodes.get(expr)! / NODES_PER_STEP));
+    }
+    let value: any;
     try {
-      return evaluate(expr, scope);
+      value = evaluate(expr, scope, this.sizes);
     } catch (err) {
       return this.fail("ExpressionError", (err as Error).message);
     }
+    return this.sized(value);
   }
 
   /**
@@ -136,6 +249,7 @@ class Replay {
    * @returns the completion
    */
   stmt(stmt: Stmt, scope: Record<string, any>, path: number[]): Completion {
+    this.step();
     switch (stmt.kind) {
       case "task":
         return this.task(stmt, scope, path);
@@ -150,6 +264,7 @@ class Replay {
           this.fail("TypeError", `${stmt.id}: items is not an array`);
         }
         for (let i = 0; i < items.length; i++) {
+          this.step();
           scope[stmt.item] = items[i];
           const res = this.block(stmt.body, scope, [...path, i]);
           if (res.type !== "normal") {
@@ -163,6 +278,7 @@ class Replay {
           if (i >= MAX_LOOP_ITERATIONS) {
             this.fail("LoopLimit", `${stmt.id}: more than ${MAX_LOOP_ITERATIONS} iterations`);
           }
+          this.step();
           const res = this.block(stmt.body, scope, [...path, i]);
           if (res.type !== "normal") {
             return res;
@@ -173,7 +289,7 @@ class Replay {
         return this.try(stmt, scope, path);
       case "parallel":
         return this.concurrent(
-          stmt.branches.map((branch, i) => ({ body: branch, scope: structuredClone(scope), path: [...path, i] })),
+          stmt.branches.map((branch, i) => ({ body: branch, path: [...path, i] })),
           Infinity,
           scope,
           stmt.assign
@@ -186,7 +302,7 @@ class Replay {
         return this.concurrent(
           items.map((item, i) => ({
             body: stmt.body,
-            scope: { ...structuredClone(scope), [stmt.item]: structuredClone(item) },
+            variables: { [stmt.item]: item },
             path: [...path, i]
           })),
           stmt.concurrency && stmt.concurrency > 0 ? stmt.concurrency : Infinity,
@@ -200,7 +316,12 @@ class Replay {
         const value = this.value(stmt.value, scope);
         if (value && typeof value.code === "string" && typeof value.message === "string") {
           // A caught FlowError rethrown
-          throw new FlowThrow({ code: value.code, message: value.message, operation: String(value.operation ?? "") });
+          throw new FlowThrow({
+            code: value.code,
+            message: value.message,
+            operation: String(value.operation ?? ""),
+            ...(value.system === true ? { system: true } : {})
+          });
         }
         return this.fail("FlowError", typeof value === "string" ? value : JSON.stringify(value));
       }
@@ -219,13 +340,15 @@ class Replay {
     const key = taskKey(stmt.id, path);
     const outcome = this.journal[key];
     if (outcome === undefined) {
+      const input = this.value(stmt.input, scope);
+      this.step(Math.floor(this.sizes.of(input) / INPUT_PER_STEP));
       return {
         type: "pending",
         schedule: [
           {
             key,
             operation: stmt.operation,
-            input: this.value(stmt.input, scope),
+            input,
             options: { ...this.def.options, ...stmt.options }
           }
         ]
@@ -282,15 +405,17 @@ class Replay {
   }
 
   /**
-   * Run branches concurrently: each one on its own copy of the variables, at most `concurrency` unfinished
-   * @param branches - the bodies with their scope and path
+   * Run branches concurrently: each one with its own variables, at most `concurrency` unfinished
+   *
+   * The values are shared: a statement replaces the value of a variable, it never changes it.
+   * @param branches - the bodies with their own variables and path
    * @param concurrency - maximum number of unfinished branches
    * @param scope - the parent variables
    * @param assign - variable receiving the return values
    * @returns the completion
    */
   concurrent(
-    branches: { body: Stmt[]; scope: Record<string, any>; path: number[] }[],
+    branches: { body: Stmt[]; variables?: Record<string, any>; path: number[] }[],
     concurrency: number,
     scope: Record<string, any>,
     assign?: string
@@ -304,8 +429,9 @@ class Replay {
         // A later branch cannot start before one of the running ones finishes
         break;
       }
+      this.step();
       try {
-        const res = this.block(branch.body, branch.scope, branch.path);
+        const res = this.block(branch.body, { ...scope, ...branch.variables }, branch.path);
         if (res.type === "pending") {
           running++;
           schedule.push(...res.schedule);
@@ -325,7 +451,7 @@ class Replay {
       return { type: "pending", schedule };
     }
     if (assign) {
-      scope[assign] = values;
+      scope[assign] = this.sized(values);
     }
     return NORMAL;
   }
@@ -338,10 +464,19 @@ class Replay {
  * @param def - the flow definition
  * @param input - the flow input, by parameter name
  * @param journal - outcomes of the finished tasks
+ * @param limits - what the flow may use
  * @returns done with the output, error with the uncaught error, or pending with the tasks to run
  */
-export function run(def: FlowDefinition, input: Record<string, any>, journal: Journal): RunResult {
-  const replay = new Replay(def, journal);
+export function run(
+  def: FlowDefinition,
+  input: Record<string, any>,
+  journal: Journal,
+  limits: RunLimits = {}
+): RunResult {
+  const replay = new Replay(def, journal, {
+    maxSteps: limits.maxSteps ?? MAX_FLOW_STEPS,
+    maxSize: limits.maxSize ?? MAX_FLOW_VALUE_SIZE
+  });
   try {
     const res = replay.block(def.body, structuredClone(input ?? {}), []);
     if (res.type === "pending") {
@@ -349,7 +484,7 @@ export function run(def: FlowDefinition, input: Record<string, any>, journal: Jo
     }
     return { status: "done", output: res.type === "return" ? res.value : undefined };
   } catch (err) {
-    if (err instanceof FlowThrow) {
+    if (err instanceof FlowThrow || err instanceof FlowLimit) {
       return { status: "error", error: err.error };
     }
     throw err;
@@ -362,11 +497,21 @@ export function run(def: FlowDefinition, input: Record<string, any>, journal: Jo
  * @returns the ids
  */
 export function keysOf(def: Pick<FlowDefinition, "body">): Set<string> {
-  const ids = new Set<string>();
+  return new Set(operationsOf(def).keys());
+}
+
+/**
+ * Operations of the statements of a definition, nested ones included
+ * @param def - the flow definition
+ * @param def.body - its statements
+ * @returns the operation by statement id, undefined for a statement that is not a task
+ */
+export function operationsOf(def: { body: any[] }): Map<string, string | undefined> {
+  const ids = new Map<string, string | undefined>();
   const walk = (stmts: any[] | undefined) => {
     for (const stmt of stmts ?? []) {
       if (!stmt || typeof stmt !== "object") continue;
-      ids.add(stmt.id);
+      ids.set(stmt.id, stmt.operation);
       walk(stmt.then);
       walk(stmt.else);
       walk(stmt.body);

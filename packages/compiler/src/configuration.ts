@@ -2,6 +2,7 @@ import { FileUtils, JSONUtils, YAMLUtils } from "@webda/utils";
 import { JSONSchema7 } from "json-schema";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, relative, sep, resolve, isAbsolute } from "node:path";
+import { isInside, requireInside } from "./inside.js";
 
 /**
  * File extensions of configuration and deployment files
@@ -270,6 +271,10 @@ export function generateConfigurationSchemas(
   const absDeploymentFilename = isAbsolute(deploymentFilename)
     ? deploymentFilename
     : resolve(projectDir, deploymentFilename);
+  // A file asked for out of the project is a choice, a link is not
+  for (const file of [absFilename, absDeploymentFilename].filter(name => name.startsWith(projectDir + sep))) {
+    requireInside(projectDir, file);
+  }
   // Build the base configuration schema structure
   let res: JSONSchema7 & {
     properties: NonNullable<JSONSchema7["properties"]>;
@@ -456,7 +461,7 @@ export function generateConfigurationSchemas(
   }
   FileUtils.save(res, absDeploymentFilename);
 
-  if (configFile) {
+  if (configFile && isInside(projectDir, configFile)) {
     ensureSchemaReference(configFile, absFilename);
   }
   const targetDeploymentsDir = deploymentsDir
@@ -467,6 +472,7 @@ export function generateConfigurationSchemas(
   if (targetDeploymentsDir && existsSync(targetDeploymentsDir)) {
     // Deployments are the `deployments/<name>` files: sub-folders are not read
     for (const filePath of listDeploymentFiles(targetDeploymentsDir)) {
+      if (!deploymentsDir && !isInside(projectDir, filePath)) continue;
       ensureSchemaReference(filePath, absDeploymentFilename, isDeployment);
     }
   }

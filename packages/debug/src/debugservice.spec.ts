@@ -964,7 +964,8 @@ class DebugServiceDebugCommandTest {
 
       // httpServer.start should have been called
       assert.strictEqual(startCalledWith.length, 2);
-      assert.strictEqual(startCalledWith[0], undefined);
+      // Only this machine, unless the command asks for another address
+      assert.strictEqual(startCalledWith[0], "127.0.0.1");
       assert.strictEqual(startCalledWith[1], 0);
 
       // The command runs until the service stops
@@ -973,6 +974,30 @@ class DebugServiceDebugCommandTest {
       await service.stop();
       await debugging;
       assert.strictEqual(settled, true);
+    } finally {
+      await service.stop();
+      mockHttpServer = undefined;
+    }
+  }
+
+  @test
+  async debugBindsTheRequestedAddress() {
+    let address: string | undefined;
+    mockHttpServer = {
+      start: async (bind: string) => {
+        address = bind;
+      }
+    };
+    const service = new DebugService();
+    service.resolve();
+    try {
+      const debugging = service.debug(0, 0, true, false, false, false, "0.0.0.0");
+      while (!(service as any).server?.listening) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.strictEqual(address, "0.0.0.0");
+      await service.stop();
+      await debugging;
     } finally {
       await service.stop();
       mockHttpServer = undefined;

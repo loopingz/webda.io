@@ -25,6 +25,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import * as jsondiffpatch from "jsondiffpatch";
 import { ConfigurationService } from "../configurations/configuration.service.js";
 import { CryptoService, SecretString } from "../services/cryptoservice.service.js";
+import { isConfigurationObject } from "../application/configurationobject.js";
+import { findMaskedSecrets, getSecretSchemas, MASKED_SECRET } from "../services/secretscheck.js";
 import { RelationIntegrity, RelationIntegrityParameters } from "../services/relationintegrity.service.js";
 import { installConfigurationFactories } from "../application/application.js";
 import { createHmac, randomBytes } from "node:crypto";
@@ -46,7 +48,7 @@ function fingerprintSecrets(value: any): any {
   if (Array.isArray(value)) {
     return value.map(fingerprintSecrets);
   }
-  if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+  if (isConfigurationObject(value)) {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fingerprintSecrets(v)]));
   }
   return value;
@@ -269,6 +271,23 @@ export class Core implements ICore {
     }
     this.applicationConfiguration = { ...this.applicationConfiguration, ...decrypted };
     this.computeServicesConfiguration();
+  }
+
+  /**
+   * Refuse a configuration copied from an output that masks the secrets: anybody knows the mask
+   * @throws CodeError MASKED_SECRET if a secret field has the mask as value
+   */
+  protected refuseMaskedSecrets() {
+    const { services, parameters } = this.applicationConfiguration;
+    // The mask can also be encrypted, or kept in clear with `crypt:none:`
+    const paths = findMaskedSecrets(SecretString.unwrap({ services, parameters }), getSecretSchemas(this.application));
+    if (paths.length) {
+      throw new WebdaError.CodeError(
+        "MASKED_SECRET",
+        `The value of ${paths.join(", ")} is ${MASKED_SECRET}, the text shown in place of a secret: ` +
+          `set the secret, or write the configuration with 'webda package --config-only -o <file>'`
+      );
+    }
   }
 
   /**
@@ -541,6 +560,7 @@ export class Core implements ICore {
     warnUnbuiltReplacements(models);
     // Decrypt the configuration secrets before any service reads them
     await this.decryptConfiguration();
+    this.refuseMaskedSecrets();
     // Declare application beans before the configuration service bootstraps,
     // so dynamic configuration applies to them like any configured service
     this.registerBeans();

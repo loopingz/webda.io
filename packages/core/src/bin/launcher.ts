@@ -12,11 +12,15 @@ import { existsSync } from "node:fs";
 import { spawn } from "node:child_process";
 import { constants } from "node:os";
 import { enableCompileCache } from "./compilecache.js";
+import { isFolderUsed, markFolderUsed } from "./usedfolders.js";
 
 const cwd = process.cwd();
 
-// Cache the compiled modules in <app>/.webda/compile-cache, the CLI child inherits it (opt out: WEBDA_COMPILE_CACHE=false)
-enableCompileCache(cwd);
+// The shell asks for completions on Tab: the user did not ask to run the code of the folder
+const completion = process.argv.includes("--get-yargs-completions");
+if (completion && !isFolderUsed(cwd)) {
+  process.exit(0);
+}
 
 // Try to find a local @webda/core bin
 let localBin: string | undefined;
@@ -40,6 +44,13 @@ if (!localBin) {
   console.error("Make sure you are in a directory with @webda/core installed in node_modules.");
   process.exit(1);
 }
+
+if (!completion) {
+  markFolderUsed(cwd);
+}
+
+// Cache the compiled modules in <app>/.webda/compile-cache, the CLI child inherits it (opt out: WEBDA_COMPILE_CACHE=false)
+enableCompileCache(cwd);
 
 // Delegate to the local CLI with the same arguments
 const child = spawn(process.execPath, [localBin, ...process.argv.slice(2)], {

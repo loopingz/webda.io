@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Application } from "../application/application.js";
+import { copyConfiguration } from "../application/configurationobject.js";
 import type { Configuration, PackagedInformation } from "../application/iconfiguration.js";
 import * as WebdaError from "../errors/errors.js";
 import { getMachineId } from "../core/hooks.js";
@@ -456,7 +457,7 @@ function rewriteImport(value: string, appPath: string, realAppPath: string, plac
  * @throws CodeError MODULE_NOT_PACKAGED when a service comes from a development dependency
  */
 export function getDeployedConfiguration(app: Application, options: DeployedConfigurationOptions = {}): Configuration {
-  const configuration: Configuration = JSON.parse(JSON.stringify(app.getConfiguration()));
+  const configuration: Configuration = JSON.parse(JSON.stringify(copyConfiguration(app.getConfiguration())));
   for (const name of [
     ...(app.getDeployment()?.units ?? []).map(unit => unit.name),
     ...(options.excludeServices ?? [])

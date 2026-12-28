@@ -1,5 +1,5 @@
 import * as crypto from "node:crypto";
-import { createWriteStream, existsSync, mkdirSync, rmSync } from "node:fs";
+import { createWriteStream, mkdirSync, rmSync, statSync } from "node:fs";
 import { open, readFile, rename, writeFile, type FileHandle } from "node:fs/promises";
 import { dirname } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -11,6 +11,7 @@ import { InstanceCache } from "../cache/cache.js";
 import { useModelMetadata } from "../core/hooks.js";
 import * as WebdaError from "../errors/errors.js";
 import { Command } from "../services/command.js";
+import { SecretString } from "../services/cryptoservice.service.js";
 import type { MigratableStore } from "./capability.js";
 import { mapRawPage, mapRawPatch, type RawPage, type RawPatch, type RawTable } from "./migration.js";
 
@@ -31,12 +32,14 @@ export class MemoryStoreParameters extends StoreParameters {
   persistence?: {
     /**
      * File path to save to
+     *
+     * The application does not start when this file exists and cannot be read, with another key for example.
      */
     path: string;
     /**
      * Encryption key for AES encryption
      */
-    key?: string;
+    key?: string | SecretString;
     /**
      * Environment variable holding the encryption key, read when the store starts
      *
@@ -293,8 +296,8 @@ class PersistenceReader extends Writable {
     try {
       this.read(this.decoder.decode());
       if (this.json) {
-        for (const [key, value] of Object.entries(JSON.parse(this.current))) {
-          this.data.set(key, value as string);
+        for (const [key, value] of Object.entries(this.parseObject())) {
+          this.data.set(key, typeof value === "string" ? value : JSON.stringify(value));
         }
       } else if (this.current !== "") {
         this.checkEnd();
@@ -302,6 +305,19 @@ class PersistenceReader extends Writable {
       callback();
     } catch (err) {
       callback(err);
+    }
+  }
+
+  /**
+   * Parse a file made of one JSON object
+   * @returns the object
+   */
+  private parseObject(): Record<string, unknown> {
+    try {
+      return JSON.parse(this.current);
+    } catch {
+      // The message of JSON.parse quotes the records
+      throw new Error("not a JSON object");
     }
   }
 
@@ -383,10 +399,11 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
 
   /**
    * Encryption key of the persistence file, the same in every version
+   * @param secret - the configured key
    * @returns the key
    */
-  private encryptionKey(): Uint8Array {
-    return new Uint8Array(crypto.createHash("sha256").update(this.secret).digest());
+  private encryptionKey(secret: string): Uint8Array {
+    return new Uint8Array(crypto.createHash("sha256").update(secret).digest());
   }
 
   /**
@@ -399,6 +416,8 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    *
    * We use stream to avoid consuming high memory
    * The objects are already in memory the JSON.parse/stringify would duplicate memory
+   *
+   * @throws CodeError PERSISTENCE_NOT_LOADED when the store did not start: it would replace the file by less
    */
   async persist() {
     if (this.persistenceTimeout) {
@@ -406,8 +425,10 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
       this.persistenceTimeout = null;
     }
     if (!this.loaded) {
-      this.log("WARN", `${this.getName()} did not load its persistence file: nothing is written`);
-      return;
+      throw new WebdaError.CodeError(
+        "PERSISTENCE_NOT_LOADED",
+        `${this.getName()} did not load its persistence file ${this.parameters.persistence.path}: nothing is written`
+      );
     }
     const { cipher, compressionLevel, path: targetPath } = this.parameters.persistence;
     const stages: any[] = [new PersistenceWriter(this.storage, this.secret ? persistenceHmac(this.secret) : undefined)];
@@ -421,7 +442,7 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
       if (this.secret) {
         const iv = new Uint8Array(crypto.randomBytes(16));
         dest.write(iv);
-        stages.push(crypto.createCipheriv(cipher, this.encryptionKey(), iv));
+        stages.push(crypto.createCipheriv(cipher, this.encryptionKey(this.secret), iv));
       }
       await pipeline([...stages, dest] as any);
       await rename(tmpPath, targetPath);
@@ -438,32 +459,23 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    *
    * Nothing is kept of a file that cannot be read to its end, or whose authentication code does not match. The file
    * is not changed. When it holds lines that are not entries, a copy stays beside it: the next save would lose them.
+   *
+   * With a key, a file in clear without any entry is an empty store: earlier versions left one when they packaged the
+   * application.
    */
   async load(): Promise<void> {
-    const { path, cipher } = this.parameters.persistence;
+    const { path } = this.parameters.persistence;
     const data = new Map<string, string>();
-    const reader = new PersistenceReader(data, this.secret ? persistenceHmac(this.secret) : undefined);
-    const fh = await open(path, "r");
+    let reader: PersistenceReader;
     try {
-      const { size } = await fh.stat();
-      // Nothing was ever written: an empty store has an end line, or a vector when it is encrypted
-      if (size > 0) {
-        const stages: any[] = [];
-        if (this.secret) {
-          const iv = new Uint8Array(16);
-          if ((await fh.read(iv, 0, 16, 0)).bytesRead < 16) {
-            throw new Error("truncated");
-          }
-          stages.push(crypto.createDecipheriv(cipher, this.encryptionKey(), iv));
-        }
-        const start = this.secret ? 16 : 0;
-        if (await this.isCompressed(fh, start)) {
-          stages.push(createGunzip());
-        }
-        await pipeline([fh.createReadStream({ start, autoClose: false }), ...stages, reader] as any);
+      reader = await this.readPersistence(data, this.secret);
+    } catch (err) {
+      const clear = new Map<string, string>();
+      reader = this.secret && (await this.readPersistence(clear).catch(() => undefined));
+      if (!reader || clear.size || reader.skipped) {
+        throw err;
       }
-    } finally {
-      await fh.close();
+      data.clear();
     }
     if (reader.skipped) {
       const copy = await this.keepCopy();
@@ -486,25 +498,76 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
   }
 
   /**
+   * Read the persistence file to its end
+   * @param data - the map to fill
+   * @param secret - the configured key, undefined for a file in clear
+   * @returns the reader, with what it found
+   */
+  private async readPersistence(data: Map<string, string>, secret?: string): Promise<PersistenceReader> {
+    const { path, cipher } = this.parameters.persistence;
+    const reader = new PersistenceReader(data, secret ? persistenceHmac(secret) : undefined);
+    const fh = await open(path, "r");
+    try {
+      const { size } = await fh.stat();
+      // Nothing was ever written: an empty store has an end line, or a vector when it is encrypted
+      if (size > 0) {
+        const stages: any[] = [];
+        if (secret) {
+          const iv = new Uint8Array(16);
+          if ((await fh.read(iv, 0, 16, 0)).bytesRead < 16) {
+            throw new Error("truncated");
+          }
+          stages.push(crypto.createDecipheriv(cipher, this.encryptionKey(secret), iv));
+        }
+        const start = secret ? 16 : 0;
+        if (await this.isCompressed(fh, secret)) {
+          stages.push(createGunzip());
+        }
+        await pipeline([fh.createReadStream({ start, autoClose: false }), ...stages, reader] as any);
+      }
+    } finally {
+      await fh.close();
+    }
+    return reader;
+  }
+
+  /**
    * Whether the content of the persistence file is compressed
    * @param fh - the file
-   * @param start - where its content starts
+   * @param secret - the configured key, undefined for a file in clear
    * @returns true for gzip content
    */
-  private async isCompressed(fh: FileHandle, start: number): Promise<boolean> {
+  private async isCompressed(fh: FileHandle, secret?: string): Promise<boolean> {
+    const start = secret ? 16 : 0;
     // A block of the cipher at least: some decrypt nothing less
     const head = new Uint8Array(start + 32);
     const { bytesRead } = await fh.read(head, 0, head.length, 0);
     let content = head.subarray(start, bytesRead);
-    if (this.secret) {
+    if (secret) {
       const decipher = crypto.createDecipheriv(
         this.parameters.persistence.cipher,
-        this.encryptionKey(),
+        this.encryptionKey(secret),
         head.subarray(0, 16)
       );
       content = new Uint8Array(decipher.update(content));
     }
     return content[0] === 0x1f && content[1] === 0x8b;
+  }
+
+  /**
+   * Check if the persistence file exists
+   * @returns false when there is no file, a file that cannot be reached is an error
+   */
+  private hasPersistenceFile(): boolean {
+    try {
+      statSync(this.parameters.persistence.path);
+      return true;
+    } catch (err) {
+      if (err.code === "ENOENT") {
+        return false;
+      }
+      throw err;
+    }
   }
 
   /**
@@ -526,7 +589,7 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
   async init(): Promise<this> {
     if (this.parameters.persistence) {
       const { keyEnv, path } = this.parameters.persistence;
-      const key = keyEnv ? process.env[keyEnv] : this.parameters.persistence.key;
+      const key = keyEnv ? process.env[keyEnv] : <string>SecretString.unwrap(this.parameters.persistence.key);
       if (keyEnv && !key) {
         throw new WebdaError.FatalInitError(
           `${this.getName()} persistence is encrypted with the key of the ${keyEnv} environment variable: set it`,
@@ -534,18 +597,25 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
         );
       }
       this.secret = key || undefined;
-      if (existsSync(path)) {
-        try {
+      try {
+        if (this.hasPersistenceFile()) {
           await this.load();
-        } catch (err) {
-          // Starting empty would overwrite the file at the first write
+        }
+      } catch (err) {
+        // Starting empty would overwrite the file at the first write
+        if (err.syscall) {
           throw new WebdaError.FatalInitError(
-            `${this.getName()} cannot read its persistence file ${path} (${err.message}). It was cut or changed, or ` +
-              `it is ${this.secret ? "not encrypted with the configured key" : "encrypted and no key is set"}: ` +
-              "restore it, or remove it to start empty",
+            `${this.getName()} cannot read its persistence file ${path} (${err.message}). Check the rights of the file ` +
+              "and of its folder",
             { cause: err, code: "PERSISTENCE_UNREADABLE" }
           );
         }
+        throw new WebdaError.FatalInitError(
+          `${this.getName()} cannot read its persistence file ${path} (${err.message}). It was cut or changed, or ` +
+            `it is ${this.secret ? "not encrypted with the configured key" : "encrypted and no key is set"}: ` +
+            "restore it, or remove it to start empty",
+          { cause: err, code: "PERSISTENCE_UNREADABLE" }
+        );
       }
       this.loaded = true;
       this.setPersistence();
@@ -583,10 +653,10 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
   }
 
   /**
-   * Ensure the store is saved if persistence is on
+   * Ensure the store is saved if persistence is on, unless it did not start
    */
   async stop(): Promise<void> {
-    if (this.parameters.persistence) {
+    if (this.loaded) {
       await this.persist();
     }
   }

@@ -301,19 +301,18 @@ export class TemplateRenderer {
   /**
    * Load and compile a located template
    * @param located - the matched file
-   * @param options - compile options
-   * @returns the compiled template
+   * @returns the compiled template, for any caller: the options of a call are only given when it is rendered
    */
-  private async compile(located: Located, options: TemplateRenderOptions): Promise<CompiledTemplate> {
+  private async compile(located: Located): Promise<CompiledTemplate> {
     const engine = getTemplateEngine(located.engine)!;
     if (engine.parts) {
-      return engine.load!(located.path, { ...options, part: located.part });
+      return engine.load!(located.path, { part: located.part });
     }
     const partials = await this.partials(located);
     if (engine.load) {
-      return engine.load(located.path, { partials, ...options });
+      return engine.load(located.path, { partials });
     }
-    return engine.compile(await readFile(located.path, "utf8"), { partials, ...options });
+    return engine.compile(await readFile(located.path, "utf8"), { partials });
   }
 
   /**
@@ -377,25 +376,20 @@ export class TemplateRenderer {
    * @param name - the template name
    * @param part - the part for multi-part templates
    * @param locale - requested locale
-   * @param options - compile options
    * @returns the compiled template
    */
-  private async compiled(
-    name: string,
-    part: string | undefined,
-    locale: string | undefined,
-    options: TemplateRenderOptions
-  ) {
-    const key = `${name}|${part}|${locale}`;
-    const useCache = this.options.cache !== false;
-    if (useCache && this.cache.has(key)) {
-      return this.cache.get(key)!;
-    }
+  private async compiled(name: string, part: string | undefined, locale: string | undefined) {
     const located = await this.locate(name, part, locale);
     if (!located) {
       throw new TemplateNotFoundError(part ? `${name}/${part}` : name);
     }
-    const promise = this.compile(located, options);
+    // One entry per file: the locale comes from the request and has any value
+    const key = JSON.stringify([located.path, located.engine, located.folder, located.templateDir, located.part]);
+    const useCache = this.options.cache !== false;
+    if (useCache && this.cache.has(key)) {
+      return this.cache.get(key)!;
+    }
+    const promise = this.compile(located);
     if (useCache) {
       this.cache.set(key, promise);
       promise.catch(() => this.cache.delete(key));
@@ -412,7 +406,7 @@ export class TemplateRenderer {
    */
   async render(name: string, data: any = {}, options: TemplateRenderOptions = {}): Promise<string> {
     const parsed = this.parse(name);
-    const compiled = await this.compiled(parsed.name, parsed.part, options.locale, options);
+    const compiled = await this.compiled(parsed.name, parsed.part, options.locale);
     return compiled(data, options);
   }
 

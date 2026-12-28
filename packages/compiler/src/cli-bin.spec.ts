@@ -1,6 +1,16 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { mkdtempSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync, mkdirSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
@@ -86,6 +96,32 @@ await runCli({ appPath: fileURLToPath(new URL("../", import.meta.url)) });
       writeFileSync(file, "// edited");
       assert.strictEqual(writeCliBin(dir, pkg).written, true);
       assert.strictEqual(readFileSync(file, "utf-8"), generateCliBin("bin/acp-loopingz-runner.mjs"));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  @test
+  refusesALinkOutOfTheApplication() {
+    const dir = mkdtempSync(join(tmpdir(), "webda-cli-bin-"));
+    try {
+      const app = join(dir, "app");
+      const other = join(dir, "other");
+      mkdirSync(app);
+      mkdirSync(other);
+      symlinkSync(other, join(app, "bin"), "junction");
+      const cli = (bin: string) => ({ name: "app", webda: { cli: { name: "x", bin } } }) as any;
+      assert.throws(() => writeCliBin(app, cli("bin/x.mjs")), /leads out of/);
+      assert.ok(!existsSync(join(other, "x.mjs")));
+      // The executable itself is never a link
+      assert.throws(() => writeCliBin(app, cli("bin")), /leads out of/);
+      writeFileSync(join(app, "index.js"), "content");
+      symlinkSync(join(app, "index.js"), join(app, "link.mjs"), "file");
+      assert.throws(() => writeCliBin(app, cli("link.mjs")), /symbolic link/);
+      assert.strictEqual(readFileSync(join(app, "index.js"), "utf-8"), "content");
+      // Nor a folder
+      mkdirSync(join(app, "folder"));
+      assert.throws(() => writeCliBin(app, cli("folder")));
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

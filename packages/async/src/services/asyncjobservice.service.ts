@@ -250,6 +250,8 @@ export class AsyncJobServiceParameters extends ServiceParameters {
 /**
  * AsyncService allows you to launch jobs and report status
  *
+ * Whoever can write in its queue is trusted: a message runs a stored action again, with the rights of this action
+ *
  * @WebdaModda
  */
 export default class AsyncJobService<T extends AsyncJobServiceParameters = AsyncJobServiceParameters>

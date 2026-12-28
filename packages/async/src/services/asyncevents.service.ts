@@ -141,6 +141,9 @@ export class EventServiceParameters extends ServiceParameters {
 
 /**
  * Event service implementation
+ *
+ * Whoever can write in its queues is trusted: the listeners of the worker run as the application, with the payload of
+ * the message
  * @category CoreServices
  * @WebdaModda AsyncEvents
  */

@@ -26,9 +26,12 @@ import { WebSocket, WebSocketServer } from "ws";
 import { hasSchema } from "../schemas/hooks.js";
 import {
   CONDITIONED_QUERY,
+  isParentPath,
   QUERY_DESCRIPTION,
   QUERY_RESULTS_DESCRIPTION,
-  QUERY_TOTAL_SCHEMA
+  QUERY_TOTAL_SCHEMA,
+  ROUTE_PARENTS,
+  type RouteParents
 } from "../models/permissions.js";
 import type { ModelClass } from "@webda/models";
 import type { ModelAction } from "../models/types.js";
@@ -848,7 +851,13 @@ export class RESTOperationsTransport<
           // The parent of the route, apart from the client query: it may be an attribute a client does not see
           if (injectAttribute) {
             // The parent id comes from the URL: bind it as an escaped value
-            const condition = bind(`${injectAttribute} = ?`, [context.parameter(parentId)]);
+            const parentKey = context.parameter(parentId);
+            const model = operations[operationId].context?.model;
+            // Under parents that do not follow each other there is no child: the answer of an empty parent
+            const condition =
+              depth < 2 || (await isParentPath(model, this.parentIds(context, depth)))
+                ? bind(`${injectAttribute} = ?`, [parentKey])
+                : bind(`${injectAttribute} = ? AND ${injectAttribute} != ?`, [parentKey, parentKey]);
             const client = query.toString();
             query.merge(condition);
             context.setExtension(CONDITIONED_QUERY, { query: query.toString(), client, condition });
@@ -931,13 +940,22 @@ export class RESTOperationsTransport<
       ["POST"],
       async (context: WebContext) => {
         const parentId = context.parameter(`pid.${depth - 1}`);
-        this.clearParentParameters(context);
+        this.bindRouteParents(context, operationId, prefix);
         await callOperation(context, operationId, {
           prepareInput: async () => {
-            // Inject the parent attribute
-            if (injectAttribute) {
-              // Read as the operation will, so the injected value is on the body it validates and stores
-              (await readOperationBody(context, operationId))[injectAttribute] = parentId;
+            if (!injectAttribute) {
+              return;
+            }
+            const schema: any = useApplication().getSchema(operations[operationId].input);
+            // A parent link the client cannot write (`@readOnly`) is not in the schema: the operation takes it from the
+            // parents of the route
+            if (schema?.additionalProperties === false && !schema.properties?.[injectAttribute]) {
+              return;
+            }
+            // Read as the operation will, so the injected value is on the body it validates and stores
+            const body = await readOperationBody(context, operationId);
+            if (body && typeof body === "object") {
+              body[injectAttribute] = parentId;
             }
           }
         });
@@ -1010,7 +1028,7 @@ export class RESTOperationsTransport<
       `${prefix}/${pathSuffix}`,
       ["DELETE"],
       async (context: WebContext) => {
-        this.clearParentParameters(context);
+        this.bindRouteParents(context, operationId, prefix);
         await callOperation(context, operationId);
         // Convention: 204 No Content
         if (context.statusCode < 300 || context.statusCode === 204) {
@@ -1098,14 +1116,12 @@ export class RESTOperationsTransport<
       `${prefix}/${pathSuffix}`,
       [...(servesPut ? ["PUT" as const] : []), ...(servesPatch ? ["PATCH" as const] : [])],
       (context: WebContext) => {
-        this.clearParentParameters(context);
-        const method = context.getHttpContext().getMethod();
         // Fall back to whichever operation is registered so users can override
         // just one of Update/Patch without breaking the other HTTP verb.
-        if (method === "PATCH") {
-          return callOperation(context, hasPatch ? patchOpId : updateOpId);
-        }
-        return callOperation(context, hasUpdate ? updateOpId : patchOpId);
+        const patches = context.getHttpContext().getMethod() === "PATCH" ? hasPatch : !hasUpdate;
+        const operationId = patches ? patchOpId : updateOpId;
+        this.bindRouteParents(context, operationId, prefix);
+        return callOperation(context, operationId);
       },
       openapi
     );
@@ -1164,7 +1180,7 @@ export class RESTOperationsTransport<
       `${prefix}/${pathSuffix}`,
       ["GET"],
       (context: WebContext) => {
-        this.clearParentParameters(context);
+        this.bindRouteParents(context, operationId, prefix);
         return callOperation(context, operationId);
       },
       openapi
@@ -1172,14 +1188,32 @@ export class RESTOperationsTransport<
   }
 
   /**
-   * Drop the `{pid.N}` parameters of a nested route once they are consumed: `callOperation` merges the path
-   * parameters into the validated input, and a model schema with `additionalProperties: false` rejects them
+   * The parents in the URL of a nested route
    * @param context - the web context
+   * @param depth - how many parents the route has
+   * @returns their keys, the outermost first
    */
-  protected clearParentParameters(context: WebContext): void {
+  protected parentIds(context: WebContext, depth: number): string[] {
+    return Array.from({ length: depth }, (_, level) => String(context.parameter(`pid.${level}`)));
+  }
+
+  /**
+   * Hand the parents of a nested route to the operation, which answers a missing object unless the object is under
+   * them, and drop their `{pid.N}` parameters: `callOperation` merges the path parameters into the validated input,
+   * and a model schema with `additionalProperties: false` rejects them
+   * @param context - the web context
+   * @param operationId - the operation the route calls
+   * @param prefix - the URL prefix of the model, with a `{pid.N}` for each parent
+   */
+  protected bindRouteParents(context: WebContext, operationId: string, prefix: string): void {
+    const ids = this.parentIds(context, prefix.match(/\{pid\.\d+\}/g)?.length ?? 0);
     const parameters = context.getParameters();
     for (const key of Object.keys(parameters)) {
       if (/^pid\.\d+$/.test(key)) delete parameters[key];
+    }
+    if (ids.length) {
+      const operationContext = useInstanceStorage().operations[operationId]?.context;
+      context.setExtension(ROUTE_PARENTS, { operationContext, ids } satisfies RouteParents);
     }
   }
 
@@ -1232,7 +1266,7 @@ export class RESTOperationsTransport<
         async (context: WebContext) => {
           if (injectAttribute) {
             context.getParameters()[injectAttribute] = context.parameter(`pid.${depth - 1}`);
-            this.clearParentParameters(context);
+            this.bindRouteParents(context, operationId, prefix);
           }
           await this.runOperation(context, operationId);
         },
@@ -1319,7 +1353,10 @@ export class RESTOperationsTransport<
         this.addRoute(
           fullPath,
           [httpMethod],
-          async (context: WebContext) => this.runOperation(context, operationId),
+          async (context: WebContext) => {
+            this.bindRouteParents(context, operationId, prefix);
+            await this.runOperation(context, operationId);
+          },
           openapi
         );
       });

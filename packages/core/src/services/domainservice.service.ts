@@ -21,6 +21,8 @@ import { bindRestInput } from "../rest/binding.js";
 import {
   checkModelParent,
   checkModelPermission,
+  checkModelReparent,
+  checkParentPresence,
   checkStaticModelPermission,
   CONDITIONED_QUERY,
   type ConditionedQuery,
@@ -28,11 +30,15 @@ import {
   getParentRelation,
   hasModelPermissionCheck,
   hasStaticPermissionCheck,
+  isParentPath,
+  isUnderParents,
   NOT_FOUND_MESSAGE,
   QUERY_DESCRIPTION,
   QUERY_RESULTS_DESCRIPTION,
   QUERY_TOTAL_SCHEMA,
-  queryModelWithPermissions
+  queryModelWithPermissions,
+  ROUTE_PARENTS,
+  type RouteParents
 } from "../models/permissions.js";
 import {
   checkModelRestrictions,
@@ -380,20 +386,36 @@ export class DomainService<
   }
 
   /**
-   * Retrieve a model instance by uuid, throwing NotFound if missing or deleted
+   * The parents in the URL of the nested route that called the operation, for its first use only: the object the
+   * operation is about is loaded first, the others it loads have nothing to do with the URL
+   * @param context - the operation context
+   * @returns the keys of the parents, the outermost first; empty on a route or a transport without parents
+   */
+  protected takeRouteParents(context: OperationContext): string[] {
+    const route = context.getExtension<RouteParents>(ROUTE_PARENTS);
+    if (!route || route.operationContext !== context.getExtension("operationContext")) {
+      return [];
+    }
+    context.setExtension(ROUTE_PARENTS, undefined);
+    return route.ids;
+  }
+
+  /**
+   * Retrieve a model instance by uuid, throwing NotFound if missing, deleted, or not under the parents of the URL
    * @param model - the model class to query
    * @param uuid - the primary key
    * @returns the model instance
    */
   private async loadModel(model: ModelClass<Model>, uuid: string | Record<string, any>): Promise<Model> {
+    const context = useContext<OperationContext>();
+    const parents = this.takeRouteParents(context);
     let object: Model | undefined;
     try {
       object = await model.ref(uuid as any).get();
     } catch {
       // Repository may throw when the object does not exist
     }
-    if (object === undefined || object.isDeleted()) {
-      const context = useContext<OperationContext>();
+    if (object === undefined || object.isDeleted() || !(await isUnderParents(model, object, parents))) {
       await this.emit("Store.WebNotFound", {
         context,
         uuid: typeof uuid === "string" ? uuid : JSON.stringify(uuid)
@@ -467,16 +489,23 @@ export class DomainService<
   async modelCreate(): Promise<Model> {
     const context = useContext<OperationContext>();
     const { model } = context.getExtension<{ model: ModelClass<Model> }>("operationContext");
-    const input = prepareCreateInput(model, await this.getModelInput(context), context);
+    const parents = this.takeRouteParents(context);
+    const parentAttribute = getParentRelation(model)?.attribute ?? "";
+    let body = await this.getModelInput(context);
+    if (parents.length) {
+      body = { ...body, [parentAttribute]: parents.at(-1) };
+    }
+    const input = prepareCreateInput(model, body, context);
     return runWithContext(context, async () => {
       // Instantiate the model from raw input, load data, then save
       const object = new (model as any)() as Model;
       (object as any).load(input);
       // The parent link (nested URL or input) must point to a parent the caller may read
-      await this.checkParent(model, input?.[getParentRelation(model)?.attribute ?? ""], context);
+      await this.checkParent(model, input?.[parentAttribute], context, parents);
       // Let the model set its server-managed fields (e.g. the owner) from the caller
       await (object as any).prepareCreate?.(context);
       await this.checkPermission(object, context, "create", model);
+      checkParentPresence(model, object);
       // Create, never upsert: an existing key is a 409, not an overwrite
       await createModel(object);
       return object;
@@ -484,15 +513,40 @@ export class DomainService<
   }
 
   /**
-   * {@link checkModelParent}, emitting `Store.WebNotFound` when the parent is missing or unreadable, like any missing
-   * object
+   * {@link checkModelParent}, emitting `Store.WebNotFound` when the parent is missing, unreadable or not under the
+   * other parents of the URL, like any missing object
    * @param model - the child model class
    * @param parentId - the parent primary key
    * @param context - the caller context
+   * @param parents - the parents in the URL of a nested route, the outermost first
    */
-  protected async checkParent(model: ModelClass<Model>, parentId: any, context: OperationContext): Promise<void> {
-    try {
+  protected async checkParent(
+    model: ModelClass<Model>,
+    parentId: any,
+    context: OperationContext,
+    parents: string[] = []
+  ): Promise<void> {
+    await this.reportMissingParent(parentId, context, async () => {
+      if (!(await isParentPath(model, parents))) {
+        throw new WebdaError.NotFound(NOT_FOUND_MESSAGE);
+      }
       await checkModelParent(model, parentId, context);
+    });
+  }
+
+  /**
+   * Run a check on a parent, emitting `Store.WebNotFound` when it answers that the parent does not exist
+   * @param parentId - the parent primary key
+   * @param context - the caller context
+   * @param check - the check
+   */
+  private async reportMissingParent(
+    parentId: any,
+    context: OperationContext,
+    check: () => Promise<void>
+  ): Promise<void> {
+    try {
+      await check();
     } catch (err) {
       if (WebdaError.isNotFound(err)) {
         await this.emit("Store.WebNotFound", {
@@ -531,19 +585,16 @@ export class DomainService<
   }
 
   /**
-   * When an update moves an object to another parent, the caller must be able to read the new parent
+   * {@link checkModelReparent}, emitting `Store.WebNotFound` when the new parent is missing or unreadable
    * @param model - the model class
    * @param object - the stored object
    * @param input - the sanitized input
    * @param context - the caller context
    */
   protected async checkReparent(model: ModelClass<Model>, object: Model, input: any, context: OperationContext) {
-    const parent = getParentRelation(model);
-    const value = parent ? input?.[parent.attribute] : undefined;
-    if (value === undefined || value === null || String(value) === String(object[parent.attribute] ?? "")) {
-      return;
-    }
-    await this.checkParent(model, value, context);
+    await this.reportMissingParent(input?.[getParentRelation(model)?.attribute ?? ""], context, () =>
+      checkModelReparent(model, object, input, context)
+    );
   }
 
   /**
@@ -1201,7 +1252,10 @@ export class DomainService<
         throw new WebdaError.Unauthorized("Own login MFA required");
       }
       instance = await runAsSystem(() => model.ref(session.userId).get());
-      if (isInstanceRestricted(instance, `${attribute}.${action}`, model)) {
+      if (
+        isInstanceRestricted(instance, `${attribute}.${action}`, model) ||
+        !(await isUnderParents(model, instance, this.takeRouteParents(context)))
+      ) {
         throw new WebdaError.NotFound(NOT_FOUND_MESSAGE);
       }
     } else {

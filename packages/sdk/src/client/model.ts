@@ -326,6 +326,9 @@ export class Related<T extends SdkModel = SdkModel> {
 /** The client of a model instance is kept out of its attributes */
 const CLIENT = Symbol("webda:client");
 
+/** The parent the server knows: its URL stays under it until a change of parent is saved */
+const PARENT = Symbol("webda:parent");
+
 /**
  * Base class of the generated model classes: the frontend counterpart of `Model`
  *
@@ -337,6 +340,10 @@ export class SdkModel<Data extends object = Record<string, unknown>> {
    * [client]
    */
   declare [CLIENT]: ModelClient<any>;
+  /**
+   * [parent]
+   */
+  declare [PARENT]: string | undefined;
 
   /**
    * Create a new SdkModel instance
@@ -369,7 +376,10 @@ export class SdkModel<Data extends object = Record<string, unknown>> {
     for (const [key, value] of Object.entries(data)) {
       if (value === undefined) continue;
       if (descriptor.parent?.attribute === key) {
-        (this as any)[key] = value === null ? null : projectedLink(webda, descriptor.parent.model, value);
+        const link = value === null ? null : projectedLink(webda, descriptor.parent.model, value);
+        (this as any)[key] = link;
+        const parent = link ? String(link) : undefined;
+        Object.defineProperty(this, PARENT, { value: parent, enumerable: false, writable: true, configurable: true });
         continue;
       }
       const link = links.get(key);
@@ -435,13 +445,14 @@ export class SdkModel<Data extends object = Record<string, unknown>> {
   }
 
   /**
-   * Get the parents' uids for a nested model, root first (only the direct parent is known from the object)
+   * Get the parents' uids for a nested model, root first (only the direct parent is known from the object): the parent
+   * the object was loaded with, until a change is saved
    * @returns the parents' uids for a nested model, root first (only the direct parent is known from the object)
    */
   getParents(): string[] | undefined {
     const { parent } = this[CLIENT].descriptor;
     if (!parent) return undefined;
-    const value = (this as any)[parent.attribute];
+    const value = this[PARENT] ?? (this as any)[parent.attribute];
     return value ? [String(value)] : undefined;
   }
 

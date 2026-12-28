@@ -114,6 +114,15 @@ export const OPERATIONS: OperationsManifest = {
     kind: "create",
     rest: { method: "post", path: "/tasks/{pid.0}/comments", pathParams: ["pid.0"] }
   },
+  "Comment.Patch": {
+    id: "Comment.Patch",
+    input: "App/Comment?",
+    output: "App/Comment",
+    streaming: "none",
+    model: "App/Comment",
+    kind: "patch",
+    rest: { method: "patch", path: "/tasks/{pid.0}/comments/{uuid}", pathParams: ["pid.0", "uuid"] }
+  },
   "Tag.Get": {
     id: "Tag.Get",
     input: "App/Tag.primaryKey",
@@ -222,7 +231,7 @@ export const MODELS: ModelsManifest = {
     links: [],
     queries: [],
     dates: [],
-    operations: { get: "Comment.Get", create: "Comment.Create", actions: {}, behaviors: {} }
+    operations: { get: "Comment.Get", create: "Comment.Create", patch: "Comment.Patch", actions: {}, behaviors: {} }
   },
   "App/Tag": {
     id: "App/Tag",

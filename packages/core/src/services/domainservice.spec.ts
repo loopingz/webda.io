@@ -15,6 +15,7 @@ import { Restrict } from "../models/restrict.js";
 import { callOperation, canCallOperation, listOperations } from "../core/operations.js";
 import { OperationContext } from "../contexts/operationcontext.js";
 import * as WebdaError from "../errors/errors.js";
+import { ROUTE_PARENTS } from "../models/permissions.js";
 import { useApplication, useModel } from "../application/hooks.js";
 import { MemoryRepository, registerRepository } from "@webda/models";
 import type { UuidModel } from "@webda/models";
@@ -483,9 +484,13 @@ class DomainServiceTest extends WebdaApplicationTest {
 
   @test
   async behaviorAttributesNotClientWritableCreate() {
+    const Company = useModel<any>("WebdaDemo/Company");
+    registerRepository(Company, new MemoryRepository(Company, ["uuid"]));
+    await Company.create({ uuid: "company-1", name: "Company" });
     await this.withPasswordBehavior(async (run, User) => {
-      const created = await run({ uuid: "created-1", displayName: "New", password: { __hash: "x" } }, s =>
-        s.modelCreate()
+      const created = await run(
+        { uuid: "created-1", displayName: "New", company: "company-1", password: { __hash: "x" } },
+        s => s.modelCreate()
       );
       assert.strictEqual(created.displayName, "New");
       assert.strictEqual(created.password?.__hash, undefined);
@@ -1206,12 +1211,14 @@ class DomainServiceTest extends WebdaApplicationTest {
       });
       const ref = User.ref;
       try {
-        const call = async (stored: any, action: string) => {
+        const call = async (stored: any, action: string, parents: string[] = []) => {
           User.ref = () => ({ get: async () => stored });
           const ctx = new FakeOpContext();
           await ctx.init();
           await ctx.newSession();
-          ctx.setExtension("operationContext", { model: User, attribute, action, pkFields: ["uuid"] });
+          const operationContext = { model: User, attribute, action, pkFields: ["uuid"] };
+          ctx.setExtension("operationContext", operationContext);
+          ctx.setExtension(ROUTE_PARENTS, { operationContext, ids: parents });
           ctx.setParameters({ uuid });
           ctx.getSession().login(uuid, "ident-1");
           return runWithContext(ctx, () => service.modelBehaviorAction());
@@ -1226,6 +1233,10 @@ class DomainServiceTest extends WebdaApplicationTest {
           (err: any) => err instanceof WebdaError.NotFound && err.message === "Object not found"
         );
         assert.strictEqual(await call(locked, "set"), "set");
+        // Through a nested route: the user must be under the parent of the URL
+        user.company = "company-1";
+        assert.strictEqual(await call(user, "verify", ["company-1"]), "verified");
+        await assert.rejects(() => call(user, "verify", ["company-2"]), WebdaError.NotFound);
       } finally {
         User.ref = ref;
         registerLoginMfa(undefined);

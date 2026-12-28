@@ -267,7 +267,91 @@ export async function checkModelParent(model: any, parentId: any, context: IOper
 }
 
 /**
- * When an update moves an object to another parent, the caller must be able to read the new parent
+ * The key of the parent an object belongs to
+ * @param model - the model class
+ * @param object - the object
+ * @returns the serialized key, undefined when the object has no parent
+ */
+export function getParentKey(model: any, object: any): string | undefined {
+  const parent = getParentRelation(model);
+  let key = parent && object?.[parent.attribute];
+  if (key === undefined || key === null || key === "") {
+    return undefined;
+  }
+  if (typeof key === "object") {
+    try {
+      const parentModel: any = useModel(parent.model);
+      key = parentModel.getRepository().getUID(key.getPrimaryKey?.() ?? key);
+    } catch {
+      // A link that points to nothing
+      return undefined;
+    }
+  }
+  return String(key);
+}
+
+/**
+ * Whether the objects of a model always have a parent: its parent relation is not declared optional (`?`)
+ * @param model - the model class
+ * @returns false without parent relation, or when the schemas of the model do not say
+ */
+export function isParentRequired(model: any): boolean {
+  const parent = getParentRelation(model);
+  return Boolean(parent) && useModelMetadata(model)?.Schemas?.Stored?.required?.includes(parent.attribute) === true;
+}
+
+/**
+ * Refuse to create an object without the parent its model requires
+ * @param model - the model class
+ * @param object - the object to save, once its server-managed attributes are set
+ * @throws WebdaError.BadRequest naming the parent attribute
+ */
+export function checkParentPresence(model: any, object: any): void {
+  if (isParentRequired(model) && getParentKey(model, object) === undefined) {
+    throw new WebdaError.BadRequest(`"${getParentRelation(model).attribute}" is required`);
+  }
+}
+
+/**
+ * Whether an object is under a chain of parents, as in the URL of a nested route
+ * @param model - the model class of the object
+ * @param object - the object
+ * @param ids - the serialized keys of the parents, the outermost first
+ * @returns true when the last one is the parent of the object, the one before the parent of that parent, and so on
+ */
+export async function isUnderParents(model: any, object: any, ids: string[]): Promise<boolean> {
+  const id = ids.at(-1);
+  if (id === undefined) {
+    return true;
+  }
+  return getParentKey(model, object) === id && (await isParentPath(model, ids));
+}
+
+/**
+ * Whether a chain of parents exists, as in the URL of a nested route: each one belongs to the one before
+ *
+ * The last one alone is not looked up: without a parent before it, there is nothing to compare.
+ * @param model - the model class of the children
+ * @param ids - the serialized keys of the parents, the outermost first
+ * @returns true when the chain holds
+ */
+export async function isParentPath(model: any, ids: string[]): Promise<boolean> {
+  if (ids.length < 2) {
+    return true;
+  }
+  const parentModel = useModel<any>(getParentRelation(model).model);
+  let parent: any;
+  try {
+    parent = await parentModel.ref(ids.at(-1)).get();
+  } catch {
+    // Repositories throw when the object does not exist
+  }
+  return Boolean(parent) && !parent.isDeleted?.() && (await isUnderParents(parentModel, parent, ids.slice(0, -1)));
+}
+
+/**
+ * When an update moves an object to another parent, the caller must be able to read the new parent; an update cannot
+ * remove a parent the model requires
  * @param model - the model class
  * @param object - the stored object
  * @param input - the sanitized update input
@@ -276,7 +360,10 @@ export async function checkModelParent(model: any, parentId: any, context: IOper
 export async function checkModelReparent(model: any, object: any, input: any, context: IOperationContext) {
   const parent = getParentRelation(model);
   const value = parent ? input?.[parent.attribute] : undefined;
-  if (value === undefined || value === null || String(value) === String(object?.[parent.attribute] ?? "")) {
+  if (value === null || value === "") {
+    checkParentPresence(model, input);
+  }
+  if (value === undefined || value === null || String(value) === (getParentKey(model, object) ?? "")) {
     return;
   }
   await checkModelParent(model, value, context);
@@ -436,6 +523,24 @@ export type ConditionedQuery = {
    * What the server added
    */
   condition: string;
+};
+/**
+ * Context extension of an operation called through a nested route: the parents its URL names. Holds a
+ * {@link RouteParents}
+ */
+export const ROUTE_PARENTS = "routeParents";
+/**
+ * The parents in the URL of a nested route, and the operation they are about
+ */
+export type RouteParents = {
+  /**
+   * The `context` of the definition of the operation: another operation called along the way is not concerned
+   */
+  operationContext: any;
+  /**
+   * The serialized keys of the parents, the outermost first
+   */
+  ids: string[];
 };
 /**
  * Lifetime of a continuation token (one hour): paging has to resume within it

@@ -97,6 +97,22 @@ describe("GraphQL mutations", () => {
     assert.deepStrictEqual(created.nested, { __hash: "y", ok: 1 });
   });
 
+  it("create refuses an object without its required parent", async () => {
+    FakeModel.allow = true;
+    class Child extends FakeModel {
+      static Metadata: any = {
+        ...FakeModel.Metadata,
+        Relations: { behaviors: [], parent: { attribute: "folder", model: "Test/Folder" } },
+        Schemas: { Stored: { type: "object", properties: { folder: { type: "string" } }, required: ["folder"] } }
+      };
+    }
+    await assert.rejects(
+      () => createFromInput(Child as any, { uuid: "orphan", name: "N" }, {} as any),
+      (err: any) => operationError(err).extensions.code === "BAD_USER_INPUT" && /"folder" is required/.test(err.message)
+    );
+    assert.strictEqual(FakeModel.stored.has("orphan"), false);
+  });
+
   it("update keeps the stored behavior state", async () => {
     FakeModel.allow = true;
     const stored = new FakeModel().load({ uuid: "u1", name: "Old", password: { __hash: "orig", changedAt: 1 } });

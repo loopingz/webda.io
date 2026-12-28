@@ -43,7 +43,7 @@ What `ClusterService` shares between the instances:
 - Only the store events and the events listed in `getClientEvents()` are accepted; the others are ignored and reported as unsynchronized code.
 - At most `maxMembers` other members (1000 by default) are listed; the events of the next ones are still handled.
 - A model event carries the whole stored object, `@serverOnly` attributes included.
-- A member is identified by the id of its machine: two processes on the same machine ignore each other.
+- A member is a process: its id is new at each start, also for two processes of one host or two containers of one image. An instance that stopped is listed until `ttl`. `GoogleCloudPubSub` names its subscription after the id of the machine: give a different `WEBDA_MACHINE_ID` to the processes that share one, or each message reaches only one of them.
 - When the pub/sub fails, the error is logged and the instance goes on; the messages that could not be sent are lost.
 
 ### Utility models and services

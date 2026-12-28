@@ -470,6 +470,8 @@ The [`InvitationService`](../Modules/runtime/InvitationService.md) changes:
   `"acceptUnsigned": true` on the service: the instances then sign, but accept both forms and send messages that both
   can read. Whoever can publish on the pub/sub is trusted meanwhile, and the service warns at the start. Remove the
   parameter with the next deployment, once every instance signs: it will not be in the next major version.
+- The `emitterId` of the `ClusterService` is the one of the process, new at each start, and no longer the id of the
+  machine: two processes of one host now receive the events of each other.
 
 ## Node.js
 

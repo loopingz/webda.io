@@ -1,6 +1,5 @@
 import {
   Gauge,
-  getMachineId,
   Inject,
   JSONUtils,
   PubSubService,
@@ -15,6 +14,7 @@ import {
   WebContext
 } from "@webda/core";
 import { randomUUID } from "node:crypto";
+import { hostname } from "node:os";
 
 /**
  * Message going through our pub/sub
@@ -73,6 +73,11 @@ const SIGNATURE_PURPOSE = "webda:ClusterService:message:1\n";
  * Messages remembered to refuse them a second time
  */
 const MAX_SEEN_MESSAGES = 50000;
+
+/**
+ * Id of this process: the processes of one host, or of containers that share a machine id, are different members
+ */
+const PROCESS_ID = `${process.env.HOSTNAME || hostname()}-${process.pid}-${randomUUID()}`;
 
 /**
  * Milliseconds between two warnings of the same kind about the messages received
@@ -196,7 +201,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
     };
   } = Object.create(null);
   /**
-   * Emitter id
+   * Emitter id, unique per process
    */
   emitterId: string;
 
@@ -489,7 +494,7 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
    */
   resolve(): this {
     super.resolve();
-    this.emitterId = getMachineId();
+    this.emitterId = PROCESS_ID;
     this.log("DEBUG", `Cluster emitterId ${this.emitterId}`);
     const packageInfo = useApplication().getPackageDescription();
     // By default we will send the package name and version and any CLUSTER_* variables

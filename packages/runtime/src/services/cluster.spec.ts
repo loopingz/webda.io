@@ -3,6 +3,7 @@ import * as assert from "node:assert";
 import { randomUUID } from "node:crypto";
 import {
   CoreModel,
+  getMachineId,
   installConfigurationFactories,
   PubSubService,
   Service,
@@ -262,6 +263,13 @@ class ClusterServiceTest extends ClusterTest {
     assert.ok(lastSeen > 0);
     this.cluster.setMemberInfo();
     assert.deepStrictEqual(this.cluster.nodeData, { only: true });
+  }
+
+  @test
+  async theIdIsTheOneOfTheProcess() {
+    // Several processes of one host, or containers of one image, share the id of the machine
+    assert.notStrictEqual(this.cluster.emitterId, getMachineId());
+    assert.match(this.cluster.emitterId, new RegExp(`-${process.pid}-[0-9a-f-]{36}$`));
   }
 
   @test

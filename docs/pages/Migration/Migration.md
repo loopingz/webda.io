@@ -694,6 +694,29 @@ now live as long as a session can (`maxLifetime`). A logout that cannot be recor
 client that kept a session cookie after a logout to use it again gets an anonymous session. `jwt.expiresIn` of the
 session manager is no longer read: the lifetime is `cookie.maxAge`.
 
+## GraphQL limits, introspection and errors
+
+The GraphQL service now refuses a request before it runs when it is over one of its
+[limits](../Modules/graphql/README.md#limits-of-a-request) (`QUERY_TOO_COMPLEX`): 100 000 characters, a depth of 20,
+1000 fields, 100 aliases, 10 operations in a document, 10 000 characters in a `query` argument and 100 000 in all of
+them, an estimated 100 000 values in the response. A body over 1 MiB is answered 413, a WebSocket message over 1 MiB
+closes the socket (100 MiB before), and a response over 10 MiB is replaced by a `RESPONSE_TOO_LARGE` error. What to check:
+
+- a mutation that sends more than 1 MiB: raise `limits.requestSize` (and `limits.messageSize`), or upload a file;
+- a client that batches more than 100 aliased fields in one request: raise `limits.aliases` (and
+  `maxOperationsPerRequest` as before);
+- a query selecting many fields of a list without `LIMIT`: a list counts for 1000 objects, so add a `LIMIT` to the
+  query or raise `limits.cost`.
+
+Introspection is off unless the application runs in debug mode or sets `exposeGraphiQL`: `__schema` and `__type` are
+refused, and the error of an unknown field does not suggest names anymore. Set `introspection: true` on the service
+if code generators or API explorers read the schema of a deployed application.
+
+A resolver, a query or a subscription that throws anything but a `WebdaError` (4xx) or a `GraphQLError` now answers
+`Internal server error` with `extensions.id`, the id the error is logged with: the message of the error does not
+reach the client anymore. Queries, their `total` and the relations used to return it. Throw a `WebdaError` for a
+message a client must read.
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below

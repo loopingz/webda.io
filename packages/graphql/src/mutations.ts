@@ -29,6 +29,7 @@ import type { AuthorizationStep, OperationContext, OperationDefinition } from "@
 import type { ModelGraph } from "@webda/compiler";
 import { useLog } from "@webda/workout";
 import { GraphQLError } from "graphql";
+import { randomUUID } from "node:crypto";
 
 /**
  * Return the GraphQL error of a refused mutation
@@ -75,9 +76,10 @@ export async function asGraphQL<T>(check: () => Promise<T>): Promise<T> {
 
 /**
  * The GraphQL error of a failed operation: NotFound → NOT_FOUND, Forbidden/Unauthorized → PERMISSION_DENIED,
- * BadRequest → BAD_USER_INPUT (with the `details` REST answers, e.g. the validation errors), any other 4xx
- * WebdaError keeps its message (OPERATION_REFUSED), MarkdownTimeout → BUSY (can pass later); everything else is
- * logged and reported as a generic INTERNAL_SERVER_ERROR so internal details never reach the client
+ * BadRequest → BAD_USER_INPUT (with the `details` REST answers, e.g. the validation errors), like any other error
+ * that is a 400 over REST; any other 4xx WebdaError keeps its message (OPERATION_REFUSED), MarkdownTimeout → BUSY
+ * (can pass later); everything else is logged and reported as a generic INTERNAL_SERVER_ERROR so internal details
+ * never reach the client. The error carries the id it was logged with (`extensions.id`)
  * @param err - what the operation threw
  * @returns the error to report
  */
@@ -102,8 +104,29 @@ export function operationError(err: unknown): GraphQLError {
   if (err instanceof MarkdownTimeout) {
     return new GraphQLError(err.message, { extensions: { code: err.getCode() } });
   }
-  useLog("ERROR", "GraphQL operation failed:", err);
-  return new GraphQLError("Internal server error", { extensions: { code: "INTERNAL_SERVER_ERROR" } });
+  // The errors of the stores and of the queries (cost, scan, page token) are no WebdaError
+  if (err instanceof Error && (err as { getResponseCode?(): number }).getResponseCode?.() === 400) {
+    return new GraphQLError(err.message, { extensions: { code: "BAD_USER_INPUT" } });
+  }
+  const id = randomUUID();
+  useLog("ERROR", `GraphQL operation failed (error ${id}):`, err);
+  return new GraphQLError("Internal server error", { extensions: { code: "INTERNAL_SERVER_ERROR", id } });
+}
+
+/**
+ * The error a client may read for an error of a result. What a resolver or a subscription threw that is not a
+ * GraphQLError goes through {@link operationError}, as an HTTP error would over REST; the errors GraphQL itself
+ * reports (syntax, validation, input coercion) are about the request, wrap no other error, and are kept
+ * @param err - an error of an execution result
+ * @returns the error to send
+ */
+export function clientError(err: GraphQLError): GraphQLError {
+  const cause = err.originalError;
+  if (!cause || cause instanceof GraphQLError) {
+    return err;
+  }
+  const safe = operationError(cause);
+  return new GraphQLError(safe.message, { nodes: err.nodes, path: err.path, extensions: safe.extensions });
 }
 
 /**

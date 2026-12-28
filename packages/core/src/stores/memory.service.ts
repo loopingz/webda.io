@@ -512,11 +512,8 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
     const { path } = this.parameters.persistence;
     const content = new Uint8Array(await readFile(path));
     const copy = `${path}.${crypto.createHash("sha256").update(content).digest("hex").substring(0, 12)}.bak`;
-    try {
-      await writeFile(copy, content, { mode: 0o600, flag: "wx" });
-    } catch (err) {
-      if (err.code !== "EEXIST") throw err;
-    }
+    // Named after its content: writing it again changes nothing
+    await writeFile(copy, content, { mode: 0o600 });
     return copy;
   }
 

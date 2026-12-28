@@ -13,6 +13,8 @@ import { MemoryLogger } from "./loggers/memory.js";
 /** What a child process logs: every value to hide holds CANARY, or is a number to hide */
 const CHILD = `
 import { Fork, useLog, useLogWithContext } from ${JSON.stringify(new URL("../lib/index.js", import.meta.url).href)};
+// These digits are in a time as often as in a number to hide
+Date.now = () => 1798041116789;
 class Account { name = "bob"; password = "CANARY"; }
 class Masked { raw = "CANARY"; [Symbol.for("nodejs.util.inspect.custom")]() { return "***"; } }
 class PrivateError extends Error { #detail = "CANARY"; password = "CANARY"; toJSON() { return { password: this.#detail }; } }
@@ -44,7 +46,10 @@ describe("Sinks", () => {
       const code = await new Promise(resolve => child.on("close", resolve));
       assert.strictEqual(code, 0, stderr);
       assert.strictEqual(raw.length, 5, raw.join("\n"));
-      assert.doesNotMatch(raw.join("\n"), /CANARY|4111|6789/);
+      // Not the whole messages: their time can hold the same digits
+      const sent = raw.map(text => JSON.parse(text.substring("ForkParentLogger:".length)));
+      const said = JSON.stringify(sent.map(({ timestamp: _timestamp, pid: _pid, ...message }) => message));
+      assert.doesNotMatch(said, /CANARY|4111|6789/);
       const logs = memory.getLogs();
       assert.strictEqual(logs.length, 5);
       assert.deepStrictEqual(logs[0].log!.args[2], { list: [{ token: "[REDACTED:secret]" }] });
@@ -104,7 +109,9 @@ describe("Sinks", () => {
       await Promise.all(loggers.map(l => new Promise<void>(resolve => l.outputStream!.end(resolve))));
       loggers.forEach(l => l.close());
       for (const file of ["app.log", "debug.log"]) {
-        const text = readFileSync(join(dir, file), "utf8");
+        const text = readFileSync(join(dir, file), "utf8")
+          .replace(/^.*?(?=\{)/, "")
+          .replace(/"(?:timestamp|pid)":\d+/g, "");
         assert.match(text, /REDACTED:secret.*REDACTED:card/);
         assert.doesNotMatch(text, /CANARY|4111/);
       }

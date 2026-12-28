@@ -136,6 +136,42 @@ cause is in the logs of the worker. With `localLaunch` there is no queue, and on
 A message delivered twice does not launch the job twice, and a message without the secret of the job is ignored. If a worker
 stops while it launches a job, another one launches it when the queue delivers the message, after 5 minutes at least.
 
+#### Jobs that run in the worker
+
+A job of the `ServiceRunner` stops with its worker. While it runs, the worker saves a heartbeat in `_lastJobUpdate`. When
+the queue delivers the message of the job again, because the job is longer than the timeout of the queue or the worker
+stopped:
+
+- with a recent heartbeat, the message stays in the queue;
+- without one for `heartbeatTimeout`, a job that is `RUNNING` ends in `ERROR` with the message
+  `The worker stopped before the end of the job`. It is **not launched again**, as it may have done a part of its work. A
+  job that did not start yet is launched.
+
+| Parameter           | Default  | Description                                                                         |
+| ------------------- | -------- | ----------------------------------------------------------------------------------- |
+| `heartbeatInterval` | `60000`  | Milliseconds between two heartbeats                                                 |
+| `heartbeatTimeout`  | `300000` | Milliseconds without a heartbeat before the job is lost, at least 3 times the first |
+
+Use the same values in all the workers. The clocks of two workers can differ by `heartbeatTimeout` less `heartbeatInterval`,
+4 minutes by default. A method that blocks the event loop for longer than that blocks the heartbeat too: run it with another
+runner.
+
+A queue that gives up on a message after some deliveries (a dead letter queue) can do so during a long job. Its worker still
+ends it, but nothing ends the job if this worker stops: set the timeout of the queue above the duration of your jobs, or
+allow enough deliveries. With `localLaunch`, there is no message either.
+
+To run a lost job again, launch it yourself when it is safe to repeat it:
+
+```typescript
+const action = await AsyncWebdaAction.ref(uuid).get();
+if (action.status === "ERROR" && action.errorMessage === "The worker stopped before the end of the job") {
+  await this.asyncJobService.launchAction(action);
+}
+```
+
+A runner of your own whose jobs run in the worker returns `true` in `runsInWorker()`, and answers `launchAction` with the
+`promise` of the end of the job.
+
 ## Usage
 
 ```typescript

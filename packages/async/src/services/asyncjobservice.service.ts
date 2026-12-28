@@ -150,6 +150,16 @@ const MAX_LAUNCH_ATTEMPTS = 5;
 const HANDOVER_TIMEOUT = 300_000;
 
 /**
+ * Heartbeats that can be missed, or lost in the difference between the clocks of two machines
+ */
+const MIN_HEARTBEATS = 3;
+
+/**
+ * Error of a job that stopped with its worker
+ */
+const WORKER_LOST_ERROR = "The worker stopped before the end of the job";
+
+/**
  * Error of a job no runner could launch, the cause is in the logs of the worker
  */
 const LAUNCH_ERROR = "The job could not be launched";
@@ -251,6 +261,23 @@ export class AsyncJobServiceParameters extends ServiceParameters {
   schedulerResolution!: number;
 
   /**
+   * Milliseconds between two heartbeats of a job that runs in the worker, as with the `ServiceRunner`
+   *
+   * @default 60000
+   */
+  heartbeatInterval!: number;
+
+  /**
+   * Milliseconds without a heartbeat after which the worker of a job is considered lost
+   *
+   * At least 3 times the `heartbeatInterval`. What is above the interval is the difference accepted between the clocks of
+   * the workers.
+   *
+   * @default 300000
+   */
+  heartbeatTimeout!: number;
+
+  /**
    * Limit the number of lines of logs available for an async action
    *
    * If you need to store large amount of logs then you should use the CloudWatchLogger or similar logger
@@ -293,6 +320,8 @@ export class AsyncJobServiceParameters extends ServiceParameters {
     this.onlyHttpHook ??= false;
     this.includeCron ??= true;
     this.logsLimit ??= 500;
+    this.heartbeatInterval ??= 60000;
+    this.heartbeatTimeout ??= 300000;
     this.asyncActionModel ??= "Webda/AsyncWebdaAction";
     this.asyncOperationModel ??= "Webda/AsyncOperationAction";
     return this;
@@ -355,6 +384,10 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    */
   resolve(): this {
     super.resolve();
+    const { heartbeatInterval, heartbeatTimeout } = this.parameters;
+    if (!(heartbeatInterval > 0 && heartbeatTimeout >= MIN_HEARTBEATS * heartbeatInterval)) {
+      throw new Error(`"heartbeatTimeout" must be at least ${MIN_HEARTBEATS} times "heartbeatInterval"`);
+    }
     this.model = <any>useModel(this.parameters.asyncActionModel)!;
     this.queue = this.parameters.queue
       ? useDynamicService<Queue<AsyncActionQueueItem>>(this.parameters.queue)
@@ -535,14 +568,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       this.log("ERROR", `The message of the action ${event.uuid} does not have its secret, skipping event`);
       return;
     }
-    if (action.status !== "QUEUED" && (action.status !== "STARTING" || action.job)) {
-      this.log("INFO", `Action ${event.uuid} was already launched, skipping event`);
-      return;
-    }
-    if (action.status === "STARTING" && Date.now() - (action._lastJobUpdate || 0) < HANDOVER_TIMEOUT) {
-      throw new WebdaError.Conflict(`Action ${event.uuid} is being launched by another worker`);
-    }
-    let selectedRunner;
+    let selectedRunner: Runner | undefined;
     // Take first to acknowledge the job
     for (const runner of this.runners) {
       if (runner.handleType(event.type)) {
@@ -553,6 +579,9 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     // Fallback if needed
     if (selectedRunner === undefined && this.parameters.fallbackOnFirst) {
       selectedRunner = this.runners[0];
+    }
+    if (action.status !== "QUEUED" && !(await this.canLaunchAgain(action, selectedRunner))) {
+      return;
     }
     if (selectedRunner === undefined) {
       this.log("ERROR", `Cannot find a runner for action ${event.uuid}`);
@@ -568,41 +597,143 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       return;
     }
     this.log("INFO", `Starting action ${event.uuid}`);
-    // Only one of the workers that received the message passes: each launch changes both fields
-    const field = action.status === "STARTING" && action.__attempts !== undefined ? "__attempts" : "status";
+    // Only one of the workers that received the message passes: the launch changes the field
+    const field = action.status === "STARTING" ? "__attempts" : "status";
     const repository = action.getRepository();
     const expected = action[field];
-    action.load({ status: "STARTING", _lastJobUpdate: Date.now(), __attempts: attempts } as any);
-    await repository.patch(
-      action.uuid,
-      { status: action.status, _lastJobUpdate: action._lastJobUpdate, __attempts: attempts } as any,
-      field as any,
-      expected as any
-    );
+    const claim = {
+      status: "STARTING",
+      _lastJobUpdate: Date.now(),
+      __attempts: attempts,
+      __inWorker: selectedRunner.runsInWorker()
+    };
+    action.load(claim as any);
+    await repository.patch(action.uuid, claim as any, field as any, expected as any);
     let job: any;
     try {
       job = await selectedRunner.launchAction(action, this.getJobInfo(action));
     } catch (err) {
-      this.log("ERROR", `Cannot launch the action ${event.uuid}, attempt ${attempts} of ${MAX_LAUNCH_ATTEMPTS}`, err);
-      const retry = attempts < MAX_LAUNCH_ATTEMPTS && !this.parameters.localLaunch;
-      const update = retry ? { status: "QUEUED" } : { status: "ERROR", errorMessage: LAUNCH_ERROR };
-      try {
-        await repository.patch(action.uuid, update as any, "status" as any, "STARTING" as any);
-      } catch (patchError) {
-        // The answer of the runner was lost, but the job has started
-        if ((await this.model.ref(event.uuid).get()).status !== "STARTING") return;
-        throw patchError;
-      }
-      if (retry) throw err;
-      return;
+      return this.failLaunch(action, err);
     }
+    const stopHeartbeat = job?.promise ? this.startHeartbeat(action) : undefined;
+    // It can fail before it is awaited
+    job?.promise?.catch(() => {});
     try {
       // Some runners have nothing to say of the job, a LambdaCaller for example
       await action.patch({ job: job ?? {} });
     } catch (err) {
       this.log("WARN", `Cannot save the job of the action ${event.uuid}`, err);
     }
-    await job?.promise;
+    try {
+      await job?.promise;
+    } catch (err) {
+      return await this.failLaunch(action, err);
+    } finally {
+      await stopHeartbeat?.();
+    }
+    if (job?.promise) {
+      await this.clearLostError(action.uuid);
+    }
+  }
+
+  /**
+   * Remove the error another worker set on a job that was only late, and has succeeded since
+   * @param uuid - the job
+   */
+  protected async clearLostError(uuid: string): Promise<void> {
+    try {
+      const ended = await this.model.ref(uuid).get();
+      if (ended.status === "SUCCESS") await ended.clearError();
+    } catch (err) {
+      this.log("WARN", `Cannot remove the error of the action ${uuid}`, err);
+    }
+  }
+
+  /**
+   * Decide what to do with the message of a job that was already launched
+   *
+   * A job that runs in its worker stops with it, and its message is all that is left to end it. The other jobs outlive the
+   * worker: they are left alone.
+   * @param action - the job
+   * @param runner - the runner of this type of job
+   * @returns true to launch the job, false to acknowledge the message
+   * @throws when the queue has to deliver the message again
+   */
+  protected async canLaunchAgain(action: AsyncAction, runner?: Runner): Promise<boolean> {
+    // A former version did not store it
+    const inWorker = action.__inWorker ?? runner?.runsInWorker() ?? false;
+    const starting = action.status === "STARTING" && (inWorker || !action.job);
+    if (!starting && !(action.status === "RUNNING" && inWorker)) {
+      this.log("INFO", `Action ${action.uuid} was already launched, skipping event`);
+      return false;
+    }
+    const timeout = inWorker ? this.parameters.heartbeatTimeout : HANDOVER_TIMEOUT;
+    if (Date.now() - (action._lastJobUpdate || 0) < timeout) {
+      throw new WebdaError.Conflict(`Action ${action.uuid} is in progress in another worker`);
+    }
+    const repository = action.getRepository();
+    if (!starting) {
+      // A heartbeat, or the end of the job, in the meantime makes it fail
+      const field = action._lastJobUpdate ? "_lastJobUpdate" : "status";
+      await repository.patch(
+        action.uuid,
+        { status: "ERROR", errorMessage: WORKER_LOST_ERROR, _lastJobUpdate: Date.now() } as any,
+        field as any,
+        action[field] as any
+      );
+      this.log("ERROR", `Action ${action.uuid} has no heartbeat anymore, its worker stopped`);
+      return false;
+    }
+    if (action.__attempts === undefined) {
+      // Launched by a former version: without a field that each launch changes, several workers could launch it now
+      await repository.patch(action.uuid, { status: "QUEUED" } as any, "status" as any, "STARTING" as any);
+      throw new WebdaError.Conflict(`Action ${action.uuid} is queued again`);
+    }
+    return true;
+  }
+
+  /**
+   * Queue again a job that did not start, or end it in error after the last attempt
+   * @param action - the job, as it was launched
+   * @param err - why it did not start
+   * @throws when the queue has to deliver the message again
+   */
+  protected async failLaunch(action: AsyncAction, err: unknown): Promise<void> {
+    const attempts = action.__attempts!;
+    this.log("ERROR", `Cannot launch the action ${action.uuid}, attempt ${attempts} of ${MAX_LAUNCH_ATTEMPTS}`, err);
+    const current = await this.model.ref(action.uuid).get();
+    if (current.status !== "STARTING" || current.__attempts !== attempts) {
+      // The answer of the runner was lost, but the job has started
+      if (!action.__inWorker && current.__attempts === attempts) return;
+      throw err;
+    }
+    const retry = attempts < MAX_LAUNCH_ATTEMPTS && !this.parameters.localLaunch;
+    const update = retry ? { status: "QUEUED" } : { status: "ERROR", errorMessage: LAUNCH_ERROR };
+    await action.getRepository().patch(action.uuid, update as any, "status" as any, "STARTING" as any);
+    if (retry) throw err;
+  }
+
+  /**
+   * Tell the other workers that a job still runs in this one
+   * @param action - the job
+   * @returns a function to call at the end of the job
+   */
+  protected startHeartbeat(action: AsyncAction): () => Promise<void> {
+    const repository = action.getRepository();
+    let beat: Promise<void> | undefined;
+    const timer = setInterval(() => {
+      // The store is slower than the interval
+      if (beat) return;
+      // The secret changes when the job is launched again
+      beat = repository
+        .patch(action.uuid, { _lastJobUpdate: Date.now() } as any, "__secretKey" as any, action.__secretKey as any)
+        .catch(err => this.log("WARN", `Cannot save the heartbeat of the action ${action.uuid}`, err))
+        .finally(() => (beat = undefined));
+    }, this.parameters.heartbeatInterval);
+    return async () => {
+      clearInterval(timer);
+      await beat;
+    };
   }
 
   /**

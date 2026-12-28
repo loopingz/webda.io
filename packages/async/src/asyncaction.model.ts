@@ -143,6 +143,12 @@ export default class AsyncAction extends CoreModel {
   public __attempts?: number;
 
   /**
+   * The job runs in the worker that launched it, and stops with it
+   * @serverOnly
+   */
+  public __inWorker?: boolean;
+
+  /**
    * Expected action for the job
    *
    * It should be a verb

@@ -75,6 +75,16 @@ export abstract class Runner<T extends RunnerParameters = RunnerParameters> exte
   }
 
   /**
+   * Tells whether the jobs run in the worker itself: they stop with it
+   *
+   * `launchAction` then answers with the `promise` of the end of the job.
+   * @returns false by default, the job outlives the worker
+   */
+  runsInWorker(): boolean {
+    return false;
+  }
+
+  /**
    * Return agent information
    * @returns the agent information
    */

@@ -42,6 +42,7 @@ import { AsyncTest } from "../../test/fixture.js";
 import { AsyncAction, AsyncOperationAction, AsyncWebdaAction } from "../asyncaction.model.js";
 import { AsyncJobService, AsyncJobServiceParameters } from "./asyncjobservice.service.js";
 import { Runner } from "./runner.service.js";
+import { ServiceRunner, ServiceRunnerParameters } from "./servicerunner.service.js";
 
 /**
  * Service with crons
@@ -443,6 +444,7 @@ class AsyncJobServiceTest extends AsyncTest {
       // @ts-ignore
       {
         handleType: type => type !== "Unknown",
+        runsInWorker: () => false,
         launchAction: async action => {
           launches.push(action.uuid);
           return launch(launches.length);
@@ -591,20 +593,245 @@ class AsyncJobServiceTest extends AsyncTest {
   async workerLostDuringTheLaunch() {
     const { launches, handle } = this.getServiceWithRunner();
     const recent = await this.newQueuedJob({ status: "STARTING", _lastJobUpdate: Date.now(), __attempts: 1 });
-    await assert.rejects(() => handle(recent), /being launched by another worker/);
+    await assert.rejects(() => handle(recent), /in progress in another worker/);
     const lost = await this.newQueuedJob({ status: "STARTING", _lastJobUpdate: Date.now() - 3600000, __attempts: 1 });
     const results = await Promise.allSettled([handle(lost), handle(lost)]);
     assert.deepStrictEqual(results.map(r => r.status).sort(), ["fulfilled", "rejected"]);
     assert.deepStrictEqual(launches, [lost.uuid]);
-    // Stored before the attempts were counted
+    // Stored by a version that did not count the attempts: nothing tells two launches apart, it is queued again first
     const old = await this.newQueuedJob({ status: "STARTING" });
-    await handle(old);
+    const olds = await Promise.allSettled(Array.from({ length: 10 }, () => handle(old)));
+    assert.ok(olds.every(r => r.status === "rejected"));
+    assert.strictEqual((await AsyncAction.ref(old.uuid).get()).status, "QUEUED");
+    await Promise.allSettled(Array.from({ length: 10 }, () => handle(old)));
     assert.deepStrictEqual(launches, [lost.uuid, old.uuid]);
     // Each launch lost its worker
     const last = await this.newQueuedJob({ status: "STARTING", __attempts: 5 });
     await handle(last);
     assert.strictEqual(launches.length, 2);
     assert.strictEqual((await AsyncAction.ref(last.uuid).get()).status, "ERROR");
+  }
+
+  /**
+   * Get a service whose jobs run in the worker, with a clock under control
+   * @param callback - the test, `run` is the method the jobs call
+   */
+  async withInWorkerJobs(
+    callback: (args: {
+      service: AsyncJobService;
+      handle: (event: any) => Promise<void>;
+      run: sinon.SinonStub;
+      clock: sinon.SinonFakeTimers;
+      newJob: (fields?: any) => Promise<any>;
+      get: (event: any) => Promise<AsyncAction>;
+    }) => Promise<void>
+  ) {
+    const target = new FakeService("inWorker", new ServiceParameters().load({}));
+    this.registerService(target);
+    const run = sinon.stub(target, "scheduled");
+    const { service, handle } = this.getServiceWithRunner();
+    // @ts-ignore
+    service.runners = [new ServiceRunner("runner", new ServiceRunnerParameters().load({ actions: ["AsyncAction"] }))];
+    const clock = sinon.useFakeTimers({ now: Date.now(), toFake: ["Date", "setInterval", "clearInterval"] });
+    try {
+      await callback({
+        service,
+        handle,
+        run,
+        clock,
+        newJob: async (fields = {}) => {
+          const action = await AsyncWebdaAction.create(<any>{
+            status: "QUEUED",
+            __secretKey: "secret",
+            serviceName: "inWorker",
+            method: "scheduled",
+            logs: [],
+            ...fields
+          });
+          return { uuid: action.uuid, type: "AsyncAction", __secretKey: "secret" };
+        },
+        get: event => <any>AsyncWebdaAction.ref(event.uuid).get()
+      });
+    } finally {
+      clock.restore();
+    }
+  }
+
+  /**
+   * Let a job reach a state, whatever the number of turns of the event loop it takes
+   * @param condition - the state
+   */
+  async until(condition: () => any) {
+    for (let i = 0; i < 1000 && !(await condition()); i++) await new Promise(resolve => setImmediate(resolve));
+    assert.ok(await condition());
+  }
+
+  @test
+  async heartbeatOfALongJob() {
+    await this.withInWorkerJobs(async ({ service, handle, run, clock, newJob, get }) => {
+      let end;
+      run.returns(new Promise<void>(resolve => (end = resolve)));
+      const event = await newJob();
+      const running = handle(event);
+      await this.until(() => run.callCount === 1);
+      for (let i = 0; i < 20; i++) {
+        await clock.tickAsync(60000);
+        await this.until(async () => (await get(event))._lastJobUpdate === Date.now());
+        await assert.rejects(() => handle(event), /in progress in another worker/);
+      }
+      // A heartbeat that is slow, then fails, does not stop the job nor pile up
+      const repository = (await get(event)).getRepository();
+      const log = sinon.stub(service, "log");
+      let fail;
+      const patch = sinon.stub(repository, "patch").returns(new Promise((_, reject) => (fail = reject)));
+      await clock.tickAsync(180000);
+      assert.strictEqual(patch.callCount, 1);
+      patch.restore();
+      fail(new Error("store unavailable"));
+      await this.until(() => log.getCalls().some(c => /Cannot save the heartbeat/.test(c.args[1])));
+      await clock.tickAsync(60000);
+      await this.until(async () => (await get(event))._lastJobUpdate === Date.now());
+      end();
+      await running;
+      const { status, _lastJobUpdate } = await get(event);
+      assert.strictEqual(status, "SUCCESS");
+      await clock.tickAsync(600000);
+      assert.strictEqual((await get(event))._lastJobUpdate, _lastJobUpdate);
+      await handle(event);
+      assert.strictEqual(run.callCount, 1);
+    });
+  }
+
+  @test
+  async jobOfALostWorkerEndsInError() {
+    await this.withInWorkerJobs(async ({ handle, run, clock, newJob, get }) => {
+      const event = await newJob({ status: "RUNNING", __inWorker: true, __attempts: 1, _lastJobUpdate: Date.now() });
+      await clock.tickAsync(299999);
+      await assert.rejects(() => handle(event), /in progress in another worker/);
+      assert.strictEqual((await get(event)).status, "RUNNING");
+      await clock.tickAsync(1);
+      // The heartbeat comes back while the message is handled
+      const repository = (await get(event)).getRepository();
+      const patch = repository.patch.bind(repository);
+      const stub = sinon.stub(repository, "patch").callsFake(async (...args: any[]) => {
+        stub.restore();
+        await patch(event.uuid, <any>{ _lastJobUpdate: Date.now() });
+        return (<any>patch)(...args);
+      });
+      await assert.rejects(() => handle(event));
+      assert.strictEqual((await get(event)).status, "RUNNING");
+      await clock.tickAsync(300000);
+      await handle(event);
+      const lost = await get(event);
+      assert.strictEqual(lost.status, "ERROR");
+      assert.strictEqual(lost.errorMessage, "The worker stopped before the end of the job");
+      // Its next message is acknowledged
+      await handle(event);
+      // From a version without heartbeat
+      const former = await newJob({ status: "RUNNING" });
+      await handle(former);
+      assert.strictEqual((await get(former)).status, "ERROR");
+      // The other runners do not stop with the worker
+      const remote = await newJob({ status: "RUNNING", __inWorker: false });
+      await handle(remote);
+      assert.strictEqual((await get(remote)).status, "RUNNING");
+      const unknown = { ...(await newJob({ status: "RUNNING" })), type: "Unknown" };
+      await handle(unknown);
+      assert.strictEqual((await get(unknown)).status, "RUNNING");
+      assert.strictEqual(run.callCount, 0);
+    });
+  }
+
+  @test
+  async jobThatCouldNotStartComesBack() {
+    await this.withInWorkerJobs(async ({ handle, run, clock, newJob, get }) => {
+      const event = await newJob();
+      const repository = (await get(event)).getRepository();
+      const patch = repository.patch.bind(repository);
+      let refused = ["RUNNING"];
+      const stub = sinon.stub(repository, "patch").callsFake(async (...args: any[]) => {
+        if (refused.includes(args[1].status)) throw new Error("store unavailable");
+        return (<any>patch)(...args);
+      });
+      try {
+        await assert.rejects(() => handle(event), /store unavailable/);
+        assert.strictEqual((await get(event)).status, "QUEUED");
+        refused = ["RUNNING", "QUEUED", "ERROR"];
+        await assert.rejects(() => handle(event), /store unavailable/);
+        assert.strictEqual((await get(event)).status, "STARTING");
+        refused = [];
+        await assert.rejects(() => handle(event), /in progress in another worker/);
+        assert.strictEqual(run.callCount, 0);
+        await clock.tickAsync(300000);
+        await handle(event);
+        assert.strictEqual((await get(event)).status, "SUCCESS");
+        assert.strictEqual(run.callCount, 1);
+        // The end of the job cannot be saved: the message stays until the job is seen as lost
+        const unsaved = await newJob();
+        refused = ["SUCCESS", "ERROR"];
+        await assert.rejects(() => handle(unsaved), /store unavailable/);
+        assert.strictEqual((await get(unsaved)).status, "RUNNING");
+        refused = [];
+        await clock.tickAsync(300000);
+        await handle(unsaved);
+        assert.strictEqual((await get(unsaved)).status, "ERROR");
+        assert.strictEqual(run.callCount, 2);
+      } finally {
+        stub.restore();
+      }
+    });
+  }
+
+  @test
+  async lateWorker() {
+    await this.withInWorkerJobs(async ({ service, handle, run, clock, newJob, get }) => {
+      let end;
+      run.callsFake(() => new Promise<void>(resolve => (end = resolve)));
+      // Seen as lost, then it succeeds
+      const late = await newJob();
+      let running = handle(late);
+      await this.until(() => run.callCount === 1);
+      clock.setSystemTime(Date.now() + 300000);
+      await handle(late);
+      assert.strictEqual((await get(late)).status, "ERROR");
+      end();
+      await running;
+      assert.strictEqual((await get(late)).status, "SUCCESS");
+      assert.strictEqual((await get(late)).errorMessage, undefined);
+      // Seen as lost, then launched again by the application: the first launch does not report anymore
+      const again = await newJob();
+      running = handle(again);
+      await this.until(() => run.callCount === 2);
+      await service.launchAction(await get(again));
+      end();
+      await assert.rejects(() => running);
+      assert.strictEqual((await get(again)).status, "QUEUED");
+      // A job in error keeps its message
+      run.callsFake(async () => {
+        throw new Error("failed");
+      });
+      const failed = await newJob();
+      await handle(failed);
+      assert.strictEqual((await get(failed)).status, "ERROR");
+      assert.strictEqual((await get(failed)).errorMessage, "failed");
+      // What remains of the error is not worth a new delivery
+      const log = sinon.stub(service, "log");
+      // @ts-ignore
+      await service.clearLostError("missing");
+      assert.ok(log.calledWith("WARN", "Cannot remove the error of the action missing"));
+    });
+  }
+
+  @test
+  async heartbeatParameters() {
+    for (const params of [
+      { heartbeatInterval: 60000, heartbeatTimeout: 179999 },
+      { heartbeatInterval: 0 },
+      { heartbeatInterval: "often" }
+    ]) {
+      assert.throws(() => this.newService({ queue: "AsyncQueue", ...params }).resolve(), /at least 3 times/);
+    }
+    this.newService({ queue: "AsyncQueue", heartbeatInterval: 1000, heartbeatTimeout: 3000 }).resolve();
   }
 
   @test

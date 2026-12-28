@@ -385,8 +385,12 @@ The worker of an `AsyncJobService` launches a job once, even if the queue delive
 
 - a message must have the `__secretKey` of its job, as `launchAction` sends it. Use `launchAction` if your code writes to
   the queue itself: other messages are acknowledged without a launch;
-- a job that is already `STARTING`, `RUNNING` or finished is not launched again. A job interrupted with its worker while
-  it was `RUNNING` stays so: launch it again with `launchAction`;
+- a job that is already `STARTING`, `RUNNING` or finished is not launched again. A job of the `ServiceRunner` whose worker
+  stopped ends in `ERROR`: it used to be launched again. See
+  [Jobs that run in the worker](../Modules/async/README.md#jobs-that-run-in-the-worker) to launch it yourself;
+- the workers of the previous version have no heartbeat. Stop them before you start the new ones, or their jobs that are
+  still `RUNNING` can be set to `ERROR` until they end;
+- a runner of your own whose jobs run in the worker must return `true` in `runsInWorker()`;
 - a runner must throw when it cannot launch a job. The queue then delivers the message again, and the job ends in `ERROR`
   after 5 attempts. The `LocalRunner` throws when its command cannot run, it used to return `-1` as `pid`.
 

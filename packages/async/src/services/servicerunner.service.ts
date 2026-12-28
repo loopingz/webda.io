@@ -142,6 +142,35 @@ export default class ServiceRunner<T extends ServiceRunnerParameters = ServiceRu
   }
 
   /**
+   * @override
+   */
+  runsInWorker(): boolean {
+    return true;
+  }
+
+  /**
+   * Save the progress of a job, unless it was launched again since
+   * @param action - the action
+   * @param data - what to save
+   * @param field - the field that changes when the job is launched again
+   */
+  protected async report(
+    action: AsyncAction,
+    data: Partial<AsyncAction>,
+    field: "__secretKey" | "__attempts" = "__secretKey"
+  ): Promise<void> {
+    action.load({ ...data, _lastJobUpdate: Date.now() } as any);
+    await action
+      .getRepository()
+      .patch(
+        action.uuid,
+        { ...data, _lastJobUpdate: action._lastJobUpdate } as any,
+        action[field] ? (field as any) : undefined,
+        action[field] as any
+      );
+  }
+
+  /**
    * Return the service action
    * @inheritdoc
    * @param action - the action to launch
@@ -157,8 +186,9 @@ export default class ServiceRunner<T extends ServiceRunnerParameters = ServiceRu
     // Launch within current process
     const promise = (async (action: AsyncWebdaAction | AsyncOperationAction) => {
       let logger;
+      // The job does not run when this fails: it is not its error, the worker launches it again
+      await this.report(<any>action, { status: "RUNNING" }, "__attempts");
       try {
-        await action.patch({ status: "RUNNING" });
         this.log("INFO", "Job", action.uuid, "started");
         // Inject a MemoryLogger to capture and report any logs
         logger = new ActionMemoryLogger(
@@ -183,11 +213,11 @@ export default class ServiceRunner<T extends ServiceRunnerParameters = ServiceRu
         }
         await logger.saveAndClose();
 
-        await action.patch({ status: "SUCCESS", ...(results !== undefined ? { results } : {}) });
+        await this.report(<any>action, { status: "SUCCESS", ...(results !== undefined ? { results } : {}) });
         this.log("INFO", "Job", action.uuid, "finished");
       } catch (err: unknown) {
         await logger?.saveAndClose();
-        await action.patch({
+        await this.report(<any>action, {
           status: "ERROR",
           errorMessage: (err as Error).message,
           errorName: (err as Error).name

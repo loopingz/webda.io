@@ -33,8 +33,9 @@ export function toRequest(ctx: WebContext, body?: string, origin?: URL): Request
  * The returned promise settles when the body is fully written.
  * @param ctx - the request context
  * @param response - the SDK transport response
+ * @param signal - ends the response
  */
-export async function writeResponse(ctx: WebContext, response: Response): Promise<void> {
+export async function writeResponse(ctx: WebContext, response: Response, signal?: AbortSignal): Promise<void> {
   const headers: Record<string, string> = {};
   response.headers.forEach((value, name) => (headers[name] = value));
   ctx.writeHead(response.status, headers);
@@ -47,6 +48,7 @@ export async function writeResponse(ctx: WebContext, response: Response): Promis
     reader.cancel().catch(() => {});
   };
   out.once?.("close", onClose);
+  signal?.addEventListener("abort", onClose);
   try {
     for (;;) {
       const { done, value } = await reader.read();
@@ -57,6 +59,7 @@ export async function writeResponse(ctx: WebContext, response: Response): Promis
     // client went away; nothing left to write
   } finally {
     out.off?.("close", onClose);
+    signal?.removeEventListener("abort", onClose);
   }
 }
 

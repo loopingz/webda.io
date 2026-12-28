@@ -544,6 +544,21 @@ describe("HttpTransport", () => {
       const silent = transport.connect(OPERATIONS["Audit.Chat"], {});
       FakeSocket.last.end(false, 1006, "");
       await expect(silent.closed).rejects.toThrow("WebSocket closed (1006)");
+
+      // The server closed it cleanly, with an error
+      for (const [code, status] of [
+        [4401, 401],
+        [1013, 503],
+        [1011, 0]
+      ]) {
+        const refused = transport.connect(OPERATIONS["Audit.Chat"], {});
+        FakeSocket.last.end(true, code, "Session ended");
+        await expect(refused.closed).rejects.toMatchObject({ status, message: "Session ended" });
+      }
+      // Or without code, which is not one
+      const empty = transport.connect(OPERATIONS["Audit.Chat"], {});
+      FakeSocket.last.end(true, 1005, "");
+      await empty.closed;
     });
   });
 

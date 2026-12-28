@@ -83,8 +83,9 @@ subscription opens. An event that `authorizeClientEvent` refuses is skipped.
 The [roles](../models/Permissions.md) of the subscriber are read again from its user before an event is handled: a role removed
 from the user stops the next event, within the 10 seconds the roles are reused.
 
-The session is the one of the request that opened the WebSocket: anything else in a session changed or revoked elsewhere is only seen by a
-permission or an authorizer that looks it up.
+The session is the one of the request that opened the WebSocket. It is checked again by each operation and each event, and
+periodically: once it is revoked or expired, the socket closes with `4401` and `Session ended`. Refresh the token or log in
+before connecting again. See [Open connections](../../Security/CookieConfiguration.md#open-connections).
 
 A subscription on a streamed `@Operation()` is one call of the operation, authorized when it starts, as on the other
 transports.

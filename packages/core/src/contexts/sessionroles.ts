@@ -1,5 +1,6 @@
 import { useLog } from "../loggers/hooks.js";
 import type { Session } from "../session/session.js";
+import { checkLiveSession } from "../session/live.js";
 import type { IOperationContext } from "./icontext.js";
 
 /**
@@ -245,14 +246,18 @@ export function restoreSessionRoles(session: Session): void {
  * that does not exist anymore, or cannot be read, has no role. The roles asserted by a credential of another issuer
  * (client certificate, external access token) are kept: the credential is verified on every request and bounds them.
  * The ones the application wrote in the session are kept when the user model defines none.
+ *
+ * On a connection that stays open, the session itself is checked first.
  * @param context - the execution context
  * @returns the roles of the session
+ * @throws SessionEnded or SessionUnverified when the session of an open connection is over
  */
 export async function refreshSessionRoles(context: IOperationContext): Promise<string[] | undefined> {
   const session = context.getSession?.();
   if (!session) {
     return undefined;
   }
+  await checkLiveSession(context);
   const userId = context.isGlobalContext?.() ? undefined : context.getCurrentUserId?.();
   if (!userId || hasAssertedRoles(session) || typeof context.getCurrentUser !== "function") {
     return session.roles;

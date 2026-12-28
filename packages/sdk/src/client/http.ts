@@ -407,8 +407,10 @@ export class HttpTransport implements Transport {
     };
     socket.onclose = event => {
       done = true;
-      if (!event.wasClean && !failure) {
-        failure = new SdkError(0, event.reason || `WebSocket closed (${event.code})`, { transport: this.name });
+      // 1005: closed without code. The server closes with 4000 + HTTP status, and 1013 when it is unavailable
+      if (!failure && (!event.wasClean || ![1000, 1005].includes(event.code))) {
+        const status = event.code === 1013 ? 503 : event.code >= 4400 && event.code < 4600 ? event.code - 4000 : 0;
+        failure = new SdkError(status, event.reason || `WebSocket closed (${event.code})`, { transport: this.name });
       }
       if (failure) rejectClosed(failure);
       else resolveClosed();

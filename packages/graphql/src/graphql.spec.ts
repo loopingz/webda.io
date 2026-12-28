@@ -5,9 +5,10 @@ import {
   HttpContext,
   MemoryRepository,
   MemoryStore,
+  RevokedAccess,
   SecureCookie,
-  Service,
   Session,
+  Service,
   ServiceParameters,
   WebContext,
   WebdaError,
@@ -600,10 +601,10 @@ class GraphQLServiceTest extends WebdaApplicationTest {
   /**
    * A graphql-ws client
    * @param user - the user the connection is authenticated as, through a session cookie
+   * @param headers - headers of the upgrade request
    * @returns the client
    */
-  async client(user?: string) {
-    const headers: Record<string, string> = {};
+  async client(user?: string, headers: Record<string, string> = {}) {
     if (user) {
       const ctx = await this.newWebContext(new HttpContext("test.webda.io", "GET", "/graphql"));
       await SecureCookie.save("webda", ctx, { userId: user } as any);
@@ -748,6 +749,73 @@ class GraphQLServiceTest extends WebdaApplicationTest {
       );
     } finally {
       await client.dispose();
+    }
+  }
+
+  @test({ timeout: 90000 })
+  async anOpenSocketEndsWithItsSession() {
+    const parameters: any = useService("SessionManager").getParameters();
+    const tokens = useService("TokenService").getParameters();
+    const { connectionCheckInterval } = parameters;
+    const { revocationCacheTtl } = tokens;
+    tokens.revocationCacheTtl = 1;
+    await Course.ref("live").create({ name: "live" } as any);
+    try {
+      for (const credential of ["cookie", "bearer"]) {
+        for (const trigger of ["nothing", "event", "operation"]) {
+          const idle = trigger === "nothing";
+          const user = `gql-${credential}-${trigger}-${Date.now()}`;
+          const headers: Record<string, string> = {};
+          if (credential === "bearer") {
+            const session = new Session();
+            session.login(user, `${user}:email`);
+            headers.Authorization = `Bearer ${(await useService("TokenService").issue(session)).accessToken}`;
+          }
+          // Only the operations check when the periodic check is far away
+          parameters.connectionCheckInterval = idle ? 1 : 3600;
+          const client = await this.client(credential === "cookie" ? user : undefined, headers);
+          let connections = 0;
+          client.on("connecting", () => connections++);
+          const closed = new Promise<any>(resolve => client.on("closed", resolve));
+          let timer: NodeJS.Timeout;
+          try {
+            const iterator = client.iterate<any>({ query: `subscription { Course(uuid:"live") { name } }` });
+            assert.strictEqual((await iterator.next()).value.data.Course.name, "live");
+            const next = iterator.next().then(
+              result => ({ received: result.value }),
+              error => ({ error })
+            );
+            await RevokedAccess.create({
+              key: `user:${user}`,
+              notBefore: Date.now() + 1,
+              expiresAt: Date.now() + 3600000
+            } as any);
+            if (!idle) {
+              // Past the time another instance's revocation can be missed
+              await new Promise(resolve => setTimeout(resolve, 1100));
+              if (trigger === "event") {
+                await Course.ref("live").patch({ name: "live" } as any);
+              } else {
+                const query = client.iterate({ query: `{ Course(uuid:"live") { name } }` });
+                await assert.rejects(query.next(), (error: any) => error.code === 4401);
+              }
+            }
+            const late = new Promise<any>(resolve => (timer = setTimeout(() => resolve("still open"), 12000)));
+            const event = await Promise.race([closed, late]);
+            assert.strictEqual(event.code, 4401, `${credential} ${trigger} ${event}`);
+            assert.strictEqual(event.reason, "Session ended");
+            assert.strictEqual(((await next) as any).error?.code, 4401, "nothing is delivered after the revocation");
+            await new Promise(resolve => setTimeout(resolve, 1500));
+            assert.strictEqual(connections, 1, "the client does not try again by itself");
+          } finally {
+            clearTimeout(timer!);
+            await client.dispose();
+          }
+        }
+      }
+    } finally {
+      parameters.connectionCheckInterval = connectionCheckInterval;
+      tokens.revocationCacheTtl = revocationCacheTtl;
     }
   }
 

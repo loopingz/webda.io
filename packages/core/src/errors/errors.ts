@@ -165,6 +165,32 @@ export class SessionNotEnded extends ServiceUnavailable {
   }
 }
 
+/**
+ * The session of an open connection is over: logout, revocation, expiry (401 SESSION_ENDED)
+ */
+export class SessionEnded extends Unauthorized {
+  /**
+   * Create a new SessionEnded instance
+   * @param message - error message
+   */
+  constructor(message: string = "Session ended") {
+    super(message);
+  }
+}
+
+/**
+ * The session of an open connection could not be checked for too long (503 SESSION_UNVERIFIED)
+ */
+export class SessionUnverified extends ServiceUnavailable {
+  /**
+   * Create a new SessionUnverified instance
+   * @param message - error message
+   */
+  constructor(message: string = "Session cannot be verified") {
+    super(message);
+  }
+}
+
 /** HTTP 429 Too Many Requests error */
 export class TooManyRequests extends HttpError {
   /** Create a new TooManyRequests

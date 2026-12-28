@@ -133,6 +133,9 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
 - When the client goes away, the input ends and the generator is closed (`finally` blocks run) at its next write or
   `drained()` call, on every transport: a generator suspended on an external `await` stays suspended until it yields
   again. Output waits while the client cannot keep up.
+- When the session of the caller is revoked or expires, the call ends the same way, with an error for the client
+  (`UNAUTHENTICATED`, WebSocket close `4401`, last event of the response with the code `401`). See
+  [Open connections](../Security/CookieConfiguration.md#open-connections).
 - `grpc: { streaming }` in `@Operation` still overrides the mode.
 
 ### gRPC
@@ -183,7 +186,7 @@ listener is only attached when at least one such route exists.
   then the operation permission; a refused upgrade answers HTTP `403` (`400` when the request cannot be read).
 - A plain HTTP request to the URL answers `426 Upgrade Required`.
 - Close codes: `1000` when the generator returns; `4000 + status` for any `WebdaError` with a response code (e.g.
-  `4404`); only a 4xx keeps its message as the reason (truncated to 123 bytes of UTF-8), a 5xx closes with the generic
+  `4404`); `4401` when the session is over and `1013` when it cannot be checked; only a 4xx keeps its message as the reason (truncated to 123 bytes of UTF-8), a 5xx closes with the generic
   reason `Internal server error`; `1011` with that same generic reason for any other error, so internals do not leak;
   `4400` for a message that is not valid JSON or does not match `T`; `4413` when the client sends faster than the
   operation reads (see `webSocketMaxQueuedMessages` and `webSocketMaxQueuedBytes`).

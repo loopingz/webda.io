@@ -1,4 +1,12 @@
-import { callOperation, HttpContext, Session, SimpleOperationContext, toPublicChunk, WebdaError } from "@webda/core";
+import {
+  callOperation,
+  HttpContext,
+  Session,
+  SimpleOperationContext,
+  toPublicChunk,
+  WebdaError,
+  whileSessionLives
+} from "@webda/core";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { useLog } from "@webda/workout";
 import type { ToolEntry } from "./tools.js";
@@ -37,6 +45,18 @@ export class McpOperationContext extends SimpleOperationContext {
    * The MCP HTTP request, reduced to its forwarded headers (see McpService `forwardHeaders`)
    */
   protected httpContext?: HttpContext;
+  /**
+   * Why the session is over
+   */
+  private sessionError?: Error;
+
+  /**
+   * The session of the caller is over: the next chunk throws
+   * @param error - why
+   */
+  endSession(error: Error): void {
+    this.sessionError = error;
+  }
 
   /**
    * Set the HTTP context
@@ -66,6 +86,9 @@ export class McpOperationContext extends SimpleOperationContext {
   write(output: any, encoding?: any, cb?: any): boolean {
     if (!this.getExtension("operationStreaming")) {
       return super.write(output, encoding, cb);
+    }
+    if (this.sessionError) {
+      throw this.sessionError;
     }
     if (this.signal?.aborted) {
       // Throwing ends callOperation's for-await loop, which calls the generator's return()
@@ -172,7 +195,7 @@ export async function runOperation(
     // a copy: HttpContext.getUniqueHeader pops multi-valued headers
     ctx.setHttpContext(new HttpContext(hostname, "POST", uri, protocol, port, { ...headers }));
   }
-  await callOperation(ctx, operationId);
+  await whileSessionLives(ctx, () => callOperation(ctx, operationId));
   if (ctx.getExtension("operationStreaming")) {
     return { value: ctx.chunks, streamed: true };
   }
@@ -267,7 +290,7 @@ export function errorToToolResult(err: unknown): CallToolResult {
   }
   if (err instanceof WebdaError.CodeError) {
     const code = err.getResponseCode();
-    if (code >= 400 && code < 500) {
+    if ((code >= 400 && code < 500) || err instanceof WebdaError.SessionUnverified) {
       return { isError: true, content: [{ type: "text", text: `${err.getCode()}: ${err.message}` }] };
     }
   }

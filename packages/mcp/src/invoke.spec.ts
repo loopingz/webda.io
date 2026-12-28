@@ -200,6 +200,10 @@ class InvokeTest extends McpFixtureTest {
       isError: true,
       content: [{ type: "text", text: "Internal error" }]
     });
+    assert.deepStrictEqual(errorToToolResult(new WebdaError.SessionUnverified()), {
+      isError: true,
+      content: [{ type: "text", text: "SESSION_UNVERIFIED: Session cannot be verified" }]
+    });
     assert.deepStrictEqual(errorToToolResult(new CancelledError()), {
       isError: true,
       content: [{ type: "text", text: "Cancelled" }]

@@ -10,6 +10,8 @@ import * as protoLoader from "@grpc/proto-loader";
 import {
   FeatureFlagProvider,
   HttpContext,
+  RevokedAccess,
+  Session,
   type OperationAuthorizer,
   type WebContext,
   WebdaError,
@@ -573,6 +575,105 @@ class GrpcLiveTest extends WebdaApplicationTest {
     } finally {
       delete fixture.echo;
       session.close();
+    }
+  }
+
+  /**
+   * Log a new user in
+   * @param credential - what its calls carry
+   * @returns the user and the metadata of its calls
+   */
+  async login(credential: "cookie" | "bearer"): Promise<{ user: string; metadata: grpc.Metadata }> {
+    const user = `grpc-${credential}-${Date.now()}-${Math.random()}`;
+    const metadata = new grpc.Metadata();
+    if (credential === "bearer") {
+      const session = new Session();
+      session.login(user, `${user}:email`);
+      metadata.set("authorization", `Bearer ${(await useService("TokenService").issue(session)).accessToken}`);
+    } else {
+      const context = await this.newContext<WebContext>();
+      const manager = useService("SessionManager");
+      const session = await manager.load(context);
+      session.login(user, `${user}:email`);
+      await manager.save(context, session);
+      metadata.set("cookie", `webda=${context.getResponseCookies()["webda"].value}`);
+    }
+    return { user, metadata };
+  }
+
+  /**
+   * The end of a call whose session is ended by another instance once it runs
+   * @param call - the running call
+   * @param user - its user
+   * @returns the error the client gets
+   */
+  async endOf(call: any, user: string): Promise<any> {
+    const received: any[] = [];
+    call.on("data", (message: any) => received.push(message));
+    const ended = new Promise<any>(resolve => call.on("error", resolve));
+    await until(() => received.length === 1);
+    await RevokedAccess.create({
+      key: `user:${user}`,
+      notBefore: Date.now() + 1,
+      expiresAt: Date.now() + 3600000
+    } as any);
+    let timer: NodeJS.Timeout;
+    const late = new Promise<any>(resolve => (timer = setTimeout(() => resolve({ code: "still open" }), 12000)));
+    try {
+      return await Promise.race([ended, late]);
+    } finally {
+      clearTimeout(timer!);
+      call.cancel();
+    }
+  }
+
+  @test
+  async aStreamThatCannotBeCheckedIsUnavailable() {
+    const client = await this.connect();
+    const manager = useService("SessionManager");
+    const parameters: any = manager.getParameters();
+    const { connectionCheckInterval, connectionGrace } = parameters;
+    Object.assign(parameters, { connectionCheckInterval: 1, connectionGrace: 0 });
+    manager.isActive = async () => {
+      throw new Error("store is down");
+    };
+    try {
+      const call = client.Ticks({ n: 3 });
+      call.on("data", () => {});
+      const error = await new Promise<any>(resolve => call.on("error", resolve));
+      assert.strictEqual(error.code, grpc.status.UNAVAILABLE);
+      assert.strictEqual(error.details, "Session cannot be verified");
+    } finally {
+      delete (manager as any).isActive;
+      Object.assign(parameters, { connectionCheckInterval, connectionGrace });
+    }
+  }
+
+  @test({ timeout: 90000 })
+  async runningStreamsEndWithTheirSession() {
+    const client = await this.connect();
+    const parameters: any = useService("SessionManager").getParameters();
+    const tokens = useService("TokenService").getParameters();
+    const { connectionCheckInterval } = parameters;
+    const { revocationCacheTtl } = tokens;
+    parameters.connectionCheckInterval = 1;
+    tokens.revocationCacheTtl = 1;
+    try {
+      for (const credential of ["cookie", "bearer"] as const) {
+        const server = await this.login(credential);
+        const ticks = await this.endOf(client.Ticks({ n: 3 }, server.metadata), server.user);
+        assert.strictEqual(ticks.code, grpc.status.UNAUTHENTICATED, `server stream, ${credential}`);
+        assert.strictEqual(ticks.details, "Session ended");
+
+        const bidi = await this.login(credential);
+        fixtureState.connectClosed = false;
+        const connected = await this.endOf(client.Connect(bidi.metadata), bidi.user);
+        assert.strictEqual(connected.code, grpc.status.UNAUTHENTICATED, `bidirectional stream, ${credential}`);
+        await until(() => fixtureState.connectClosed);
+      }
+    } finally {
+      parameters.connectionCheckInterval = connectionCheckInterval;
+      tokens.revocationCacheTtl = revocationCacheTtl;
     }
   }
 }

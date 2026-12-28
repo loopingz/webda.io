@@ -83,6 +83,61 @@ refused: the user logs in again. The replaced session never comes back to life. 
 cookie, which happens once per `renewAfter` or when a request changes the session: do not write to the session from
 requests a page sends in the background.
 
+## Open connections
+
+A WebSocket, a streamed response, a gRPC stream or an MCP stream loads its session once, when it opens. The session is
+then checked as long as the connection is open, whatever opened it: cookie, bearer token or client certificate.
+
+- **An operation started on the connection** (GraphQL operation, event of a subscription, operation called by a stream)
+  checks it first, like a new request. A revocation made by the same instance is seen at once, one made by another
+  instance within `revocationCacheTtl`, a password change or a change of the session record within 10 seconds. The
+  messages of a bidirectional stream are not operations: they are covered by the next point.
+- **A connection that starts nothing** is checked every `connectionCheckInterval`: it ends at most that long, plus
+  `revocationCacheTtl`, after its session was revoked.
+- **At the expiry** of the access token, of the certificate or of the cookie, and at `maxLifetime`, it ends. A cookie
+  renewed since by another request does not extend it: the connection only knows the one it was opened with. The same
+  goes for a session replaced by a second factor.
+
+An anonymous connection never ends for this reason. To disable an account, call `TokenService.revokeUser`: it ends the
+sessions, the tokens and the open connections of the user.
+
+| Parameter                 | Default | Meaning                                                                          |
+| ------------------------- | ------- | -------------------------------------------------------------------------------- |
+| `connectionCheckInterval` | `60`    | Longest time between two checks of an open connection (at least 1 second).       |
+| `connectionGrace`         | `300`   | How long a connection is kept while its session cannot be checked. `0`: not kept |
+
+They are parameters of the `SessionManager`, in seconds or as a duration (`"5m"`).
+
+What the client gets:
+
+| Connection                         | Session over                                     | Session that cannot be checked |
+| ---------------------------------- | ------------------------------------------------ | ------------------------------ |
+| WebSocket, GraphQL subscriptions   | close `4401`, `Session ended`                    | close `1013`                   |
+| Server-sent events, NDJSON         | last event or line: error with the code `401`    | same, code `503`               |
+| gRPC stream                        | `UNAUTHENTICATED`                                | `UNAVAILABLE`                  |
+| MCP                                | tool error `SESSION_ENDED`, notifications closed | tool error, stream closed      |
+| Upgrade proxied by `ProxyService`¹ | connection closed                                | connection closed              |
+
+¹ With `requireAuthentication`.
+
+After `4401`, refresh the token or log in, then connect once: `graphql-ws` does not try again by itself. A client that
+connects again without a new session is anonymous or refused by its first request, never accepted then closed in a loop.
+After `1013`, try again later with an increasing delay, which `graphql-ws` does.
+
+**Cost.** Nothing is read for each message. A check is three reads (two of the denylist, one of the user), one more with
+a session model, shared by the connections of the same user and spread over the interval. 10,000 connections of 10,000
+users make about 500 reads a second with the default interval, and one connection that starts 1,000 operations a second
+about one read every three seconds.
+
+**Store unavailable.** A new request is refused, but the open connections are kept with the last answer for
+`connectionGrace`: a short outage does not close them all. After it, each one ends when its own grace does, spread over
+the check interval. During the outage an operation does not wait for the store more than 5 seconds, nor ask it again
+for the next 5 seconds. The expiry applies all the same, and the roles that cannot be read are removed.
+
+A service that opens its own long connections uses `watchSession(context, onEnd)`, exported by `@webda/core`. A custom
+`SessionManager` or `BearerTokenResolver` declares what a session was loaded from with `setSessionCredential`; without
+it, the token is resolved again at each check.
+
 ## Session model
 
 No parameter selects a session model: a class that extends `CookieSessionManager` sets its `sessionModel` attribute to

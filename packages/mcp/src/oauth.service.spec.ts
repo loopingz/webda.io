@@ -6,6 +6,7 @@ import {
   listProtectedResources,
   registerOperation,
   registerOperationAuthorizer,
+  RevokedAccess,
   Session,
   unregisterOperationAuthorizer,
   useInstanceStorage,
@@ -14,7 +15,7 @@ import {
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
-import { FIXTURE_SERVICES, McpFixtureTest, registerFixture } from "../test/fixture.js";
+import { FIXTURE_SERVICES, fixtureGate, McpFixtureTest, registerFixture } from "../test/fixture.js";
 import { McpService } from "./mcpservice.service.js";
 import { McpOAuthAuthenticator } from "./oauth.service.js";
 
@@ -213,6 +214,61 @@ class McpOAuthTest extends McpOAuthBase {
   async boundTokenAccepted() {
     const res = await this.rawInit(await this.bearer(["Fixture.*"]));
     assert.strictEqual(res.status, 200);
+  }
+
+  @test({ timeout: 90000 })
+  async runningResponsesEndWithTheirSession() {
+    const parameters: any = useService("SessionManager").getParameters();
+    const tokens = useService("TokenService").getParameters();
+    const { connectionCheckInterval } = parameters;
+    const { revocationCacheTtl } = tokens;
+    parameters.connectionCheckInterval = 1;
+    tokens.revocationCacheTtl = 1;
+    const revoke = (user: string) =>
+      RevokedAccess.create({ key: `user:${user}`, notBefore: Date.now() + 1, expiresAt: Date.now() + 3600000 } as any);
+    const within = async <T>(promise: Promise<T>): Promise<T | "still open"> => {
+      let timer: NodeJS.Timeout;
+      const late = new Promise<"still open">(resolve => (timer = setTimeout(() => resolve("still open"), 12000)));
+      return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+    };
+    try {
+      // A tool call that streams
+      const caller = `mcp-call-${Date.now()}`;
+      fixtureGate.release = undefined;
+      const answer = this.rawCall(
+        await this.bearer(["Fixture.*"], undefined, caller),
+        this.callRequest("Fixture.Gate")
+      ).then(res => res.text());
+      for (let i = 0; i < 500 && !fixtureGate.release; i++) await new Promise(r => setTimeout(r, 10));
+      assert.ok(fixtureGate.release, "the tool runs");
+      await revoke(caller);
+      const text = await within(answer);
+      assert.ok(text.includes('"isError":true'), text);
+      assert.ok(text.includes("Session ended"), text);
+
+      // The notifications of an MCP session
+      const listener = `mcp-listen-${Date.now()}`;
+      const token = await this.bearer(["Fixture.*"], undefined, listener);
+      const init = await this.rawInit(token);
+      await init.text();
+      const stream = await fetch(`${await this.base()}/mcp`, {
+        headers: {
+          accept: "text/event-stream",
+          authorization: `Bearer ${token}`,
+          "mcp-session-id": init.headers.get("mcp-session-id")!,
+          "mcp-protocol-version": "2025-11-25"
+        }
+      });
+      assert.strictEqual(stream.status, 200);
+      const over = stream.text();
+      await revoke(listener);
+      const events = await within(over);
+      assert.ok(events !== "still open" && !events.includes("data:"), events);
+    } finally {
+      fixtureGate.open();
+      parameters.connectionCheckInterval = connectionCheckInterval;
+      tokens.revocationCacheTtl = revocationCacheTtl;
+    }
   }
 
   @test

@@ -72,6 +72,51 @@ export interface ApplicationIdentity {
 }
 
 /**
+ * What a session was loaded from, to check it again on a connection that stays open
+ */
+export interface SessionCredential {
+  /**
+   * User it authenticates
+   */
+  userId?: string;
+  /**
+   * When it expires (ms)
+   */
+  expiresAt?: number;
+  /**
+   * Whether a new request carrying it would still get the session, its expiry apart
+   *
+   * The answer may be a few seconds old: it is asked for each operation of an open connection.
+   * @returns false when it is not accepted anymore
+   * @throws any error when it cannot tell
+   */
+  isActive(): Promise<boolean>;
+}
+
+/**
+ * Credential of the sessions: never part of what a session holds, stores or sends
+ */
+const credentials = new WeakMap<Session, SessionCredential>();
+
+/**
+ * Declare what a session was loaded from
+ * @param session - the session
+ * @param credential - its credential
+ */
+export function setSessionCredential(session: Session, credential: SessionCredential): void {
+  credentials.set(session, credential);
+}
+
+/**
+ * Get what a session was loaded from
+ * @param session - the session
+ * @returns its credential, undefined when nothing declared it
+ */
+export function getSessionCredential(session: Session): SessionCredential | undefined {
+  return credentials.get(session);
+}
+
+/**
  * Session
  */
 export class Session {
@@ -321,7 +366,12 @@ export class Session {
         return obj[property];
       }
     };
-    return new Proxy(this, proxyHandler);
+    const proxy = new Proxy(this, proxyHandler);
+    const credential = credentials.get(this);
+    if (credential) {
+      credentials.set(proxy, credential);
+    }
+    return proxy;
   }
 }
 

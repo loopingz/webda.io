@@ -410,6 +410,19 @@ now live as long as a session can (`maxLifetime`). A logout that cannot be recor
 client that kept a session cookie after a logout to use it again gets an anonymous session. `jwt.expiresIn` of the
 session manager is no longer read: the lifetime is `cookie.maxAge`.
 
+## Open connections end with their session
+
+A WebSocket, a GraphQL subscription, a streamed response, a gRPC stream or an MCP stream used to keep the session it was
+opened with until the client left. It now ends when the session is revoked or expires: at once at the expiry of its access
+token (15 minutes by default) or of its cookie, within `connectionCheckInterval` (60 seconds by default, new parameter of
+the session manager) after a logout or a revocation, and sooner when it starts an operation.
+
+What to check: a client that keeps a connection open longer than its access token must refresh it and connect again. It
+gets the close code `4401`, the gRPC status `UNAUTHENTICATED` or an error event with the code `401`: `graphql-ws` treats
+`4401` as fatal and does not retry by itself. The HTTP client of `@webda/sdk` now reports a WebSocket closed with an error
+code as an `SdkError` with its status, where it ended the stream normally. gRPC calls failing with a 503 answer
+`UNAVAILABLE` instead of `INTERNAL`. See [Open connections](../Security/CookieConfiguration.md#open-connections).
+
 ## Command line
 
 `webda` runs the application and `webdac` (from `@webda/compiler`) compiles it. The commands and options of Webda 3 below

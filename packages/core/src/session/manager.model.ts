@@ -3,11 +3,12 @@ import { JWTOptions } from "../services/icryptoservice.js";
 import { Inject, Service } from "../services/service.js";
 
 import { createHash } from "node:crypto";
+import jwt from "jsonwebtoken";
 import { CookieOptions, SecureCookie } from "./cookie.js";
 import { Context, isWebContext } from "../contexts/icontext.js";
 import { Duration, getUuid } from "@webda/utils";
 import { ServiceParameters } from "../services/serviceparameters.js";
-import { Session } from "./session.js";
+import { getSessionCredential, Session, type SessionCredential, setSessionCredential } from "./session.js";
 import { useCertificateResolver, useService, useUserResolver } from "../core/hooks.js";
 import { runAsSystem } from "../contexts/execution.js";
 import { isNotFound, SessionNotEnded } from "../errors/errors.js";
@@ -66,6 +67,32 @@ export function useBearerResolvers(): readonly BearerTokenResolver[] {
 }
 
 /**
+ * For how long (ms) an open connection reuses what a store answered about its session
+ */
+const CHECK_AGE = 10000;
+
+/**
+ * Whether a password was changed after a login
+ * @param changedAt - last change (ms)
+ * @param authAt - login (ms)
+ * @returns true when it was
+ */
+function isNewer(changedAt: number | undefined, authAt: number): boolean {
+  return typeof changedAt === "number" && changedAt > authAt;
+}
+
+/**
+ * Read the expiry of a token that was verified
+ * @param token - the token
+ * @returns milliseconds, undefined when it is not a JWT or has none
+ */
+function getTokenExpiry(token: string): number | undefined {
+  const claims = jwt.decode(token);
+  const exp = claims !== null && typeof claims === "object" ? claims.exp : undefined;
+  return typeof exp === "number" ? exp * 1000 : undefined;
+}
+
+/**
  * Manage load and save of sessions
  */
 export abstract class SessionManager<T extends ServiceParameters = ServiceParameters> extends Service<T> {
@@ -113,6 +140,16 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
         }
         if (resolved) {
           resolved.stateless = true;
+          if (!getSessionCredential(resolved)) {
+            setSessionCredential(resolved, {
+              userId: resolved.userId,
+              expiresAt: getTokenExpiry(token),
+              isActive: this.reuse(async () => {
+                const again = await resolver.resolveBearer(token, context);
+                return again !== undefined && again.userId === resolved.userId;
+              })
+            });
+          }
           return resolved;
         }
       }
@@ -157,7 +194,15 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
     }
     if (await this.isOutdated(session)) {
       session.logout();
+      return session;
     }
+    const { userId, authAt } = session;
+    setSessionCredential(session, {
+      userId,
+      expiresAt: (<any>claims).exp * 1000,
+      isActive: async () =>
+        !(await useService("TokenService").isRevoked(claims)) && !(await this.hasNewPassword(userId, authAt))
+    });
     return session;
   }
 
@@ -189,6 +234,11 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
     session.stateless = true;
     session.login(resolution.userId, resolution.identId, { provider: "certificate", amr: ["mtls"] });
     session.roles = resolution.roles;
+    setSessionCredential(session, {
+      userId: resolution.userId,
+      expiresAt: cert.validTo?.getTime(),
+      isActive: this.reuse(async () => (await resolver.resolveCertificate(cert, context))?.userId === resolution.userId)
+    });
     return session;
   }
 
@@ -226,13 +276,97 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
       return false;
     }
     try {
-      const user: any = await runAsSystem(() => useUserResolver().resolve(session.userId));
-      const changedAt = user?.password?.changedAt;
-      return typeof changedAt === "number" && changedAt > session.authAt;
+      return isNewer(await this.readPasswordChange(session.userId), session.authAt);
     } catch (err) {
       this.log("WARN", "Cannot check the session against the user password, session ignored", err?.message);
       return true;
     }
+  }
+
+  /**
+   * Last password change of the users of the open connections
+   */
+  private readonly passwordChanges = new Map<string, { at: number; read: Promise<number | undefined> }>();
+
+  /**
+   * Read when a user last changed its password
+   * @param userId - the user
+   * @returns the time (ms), undefined when it never did
+   */
+  private async readPasswordChange(userId: string): Promise<number | undefined> {
+    const user: any = await runAsSystem(() => useUserResolver().resolve(userId));
+    return user?.password?.changedAt;
+  }
+
+  /**
+   * Whether a user changed its password since it logged in, like {@link isOutdated} for the open connections: the
+   * read is shared by the ones of the user and reused for {@link CHECK_AGE}
+   * @param userId - the user
+   * @param authAt - when it logged in (ms)
+   * @returns true when the session is over
+   * @throws any error when the user cannot be read
+   */
+  protected async hasNewPassword(userId: string | undefined, authAt: number | undefined): Promise<boolean> {
+    if (userId === undefined || typeof authAt !== "number") {
+      return false;
+    }
+    let known = this.passwordChanges.get(userId);
+    if (!known || Date.now() - known.at >= CHECK_AGE) {
+      const entry = { at: Date.now(), read: this.readPasswordChange(userId) };
+      known = entry;
+      this.passwordChanges.delete(userId);
+      this.passwordChanges.set(userId, entry);
+      entry.read.catch(() => this.passwordChanges.get(userId) === entry && this.passwordChanges.delete(userId));
+      // Oldest first
+      for (const [id, { at }] of this.passwordChanges) {
+        if (Date.now() - at < CHECK_AGE) break;
+        this.passwordChanges.delete(id);
+      }
+    }
+    return isNewer(await known.read, authAt);
+  }
+
+  /**
+   * Reuse the positive answer of a check for {@link CHECK_AGE}
+   * @param check - the check
+   * @returns the check, that runs at most once in that time
+   */
+  protected reuse(check: () => Promise<boolean>): () => Promise<boolean> {
+    let checkedAt = Date.now();
+    return async () => {
+      if (Date.now() - checkedAt < CHECK_AGE) {
+        return true;
+      }
+      const startedAt = Date.now();
+      const active = await check();
+      if (active) {
+        checkedAt = startedAt;
+      }
+      return active;
+    };
+  }
+
+  /**
+   * Whether the session of a connection that stays open would still be given to a new request
+   *
+   * It is asked for each operation of the connection: what it reads from the stores is shared and reused for a few
+   * seconds. The revocations this instance did are seen at once.
+   * @param session - the session as it is now: the connection may have logged another user in
+   * @param credential - what it was loaded from
+   * @returns false when it is over
+   * @throws any error when it cannot tell
+   */
+  async isActive(session: Session | undefined, credential?: SessionCredential): Promise<boolean> {
+    if (credential && !(await credential.isActive())) {
+      return false;
+    }
+    if (session?.userId === undefined || session.userId === credential?.userId) {
+      return true;
+    }
+    return (
+      !(await useService("TokenService").isSessionRevoked(session)) &&
+      !(await this.hasNewPassword(session.userId, session.authAt))
+    );
   }
 }
 
@@ -258,6 +392,26 @@ interface LoadedSession {
   content: string;
   /** When the cookie must be renewed even if the session did not change (ms) */
   renewAt: number;
+}
+
+/**
+ * Bring what another request changed in the record of a session to an open connection, which may have changed its own
+ * session too
+ * @param session - the session of the connection
+ * @param before - what the record held
+ * @param after - what it holds
+ */
+function applyChanges(session: Session, before: any, after: any): void {
+  for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
+    if (JSON.stringify(before[key]) === JSON.stringify(after[key])) {
+      continue;
+    }
+    if (after[key] === undefined) {
+      delete session[key];
+    } else {
+      session[key] = after[key];
+    }
+  }
 }
 
 /** Persistent session data stored in a model with a TTL */
@@ -307,6 +461,18 @@ export class CookieSessionParameters extends ServiceParameters {
    * @default 30d
    */
   maxLifetime?: number | string;
+  /**
+   * Longest time between two checks of the session of a connection that stays open (WebSocket, streamed response,
+   * gRPC stream): seconds, at least 1, or a duration such as "5m". The operations it starts check it too
+   * @default 60
+   */
+  connectionCheckInterval?: number | string;
+  /**
+   * For how long an open connection is kept while its session cannot be checked (a store does not answer): seconds,
+   * or a duration such as "5m"
+   * @default 300
+   */
+  connectionGrace?: number | string;
 
   /**
    * Load parameters and initialize cookie options
@@ -318,6 +484,8 @@ export class CookieSessionParameters extends ServiceParameters {
     this.cookie = new CookieOptions(this.cookie || {});
     this.maxLifetime = new Duration(this.maxLifetime ?? "30d").toSeconds();
     this.renewAfter = new Duration(this.renewAfter ?? Math.floor(this.cookie.maxAge / 10)).toSeconds();
+    this.connectionCheckInterval = new Duration(this.connectionCheckInterval ?? 60).toSeconds();
+    this.connectionGrace = new Duration(this.connectionGrace ?? 300).toSeconds();
     return this;
   }
 }
@@ -415,11 +583,14 @@ export class CookieSessionManager<
     }
     // Without `exp`: signed by an earlier version, or no cookie at all
     let renewAt = exp === undefined ? 0 : iat * 1000 + <number>this.parameters.renewAfter * 1000;
+    let record: string | undefined;
     if (this.sessionModel) {
       const stored = sub ? await this.readRecord(sub) : undefined;
       if (stored?.ttl > Date.now()) {
         Object.assign(session, stored.session);
         session.uuid = sub;
+        // As it is now: the request may change what the session shares with it
+        record = JSON.stringify(stored.session);
       } else {
         renewAt = Infinity;
       }
@@ -433,11 +604,50 @@ export class CookieSessionManager<
       delete session.uuid;
       renewAt = Infinity;
     }
+    if (session.userId !== undefined) {
+      const expiresAt = (exp ?? iat + this.parameters.cookie.maxAge) * 1000;
+      this.trackCredential(session, expiresAt, record === undefined ? undefined : { uuid: sub, content: record });
+    }
     if (this.sessionModel) {
       session.uuid ??= getUuid("base64");
     }
     this.track(context, session, renewAt);
     return useCertificateResolver()?.mode === "factor" ? this.addCertificateFactor(context, session) : session;
+  }
+
+  /**
+   * Declare the cookie of an authenticated session as its credential
+   * @param session - the session
+   * @param expiresAt - when the cookie expires (ms)
+   * @param record - what its record held, with a session model
+   * @param record.uuid - its key
+   * @param record.content - the session it holds, serialized
+   */
+  protected trackCredential(session: Session, expiresAt: number, record?: { uuid: string; content: string }): void {
+    // The connection may log out or log another user in: the cookie is the one it was opened with
+    const { sid, refreshFamily, userId, authAt, mfaAt } = session;
+    const loaded = Object.assign(new Session(), { sid, refreshFamily, userId, authAt, mfaAt });
+    let content = record?.content;
+    const checkRecord = this.reuse(async () => {
+      const stored = await this.readRecord(record.uuid);
+      if (!(stored?.ttl > Date.now()) || stored.session.userId !== userId) {
+        return false;
+      }
+      const current = JSON.stringify(stored.session);
+      if (session.userId === userId && current !== content) {
+        applyChanges(session, JSON.parse(content), JSON.parse(current));
+      }
+      content = current;
+      return true;
+    });
+    setSessionCredential(session, {
+      userId,
+      expiresAt: typeof authAt === "number" ? Math.min(expiresAt, authAt + this.maxLifetimeMs()) : expiresAt,
+      isActive: async () =>
+        !(await useService("TokenService").isSessionRevoked(loaded)) &&
+        (!record || (await checkRecord())) &&
+        !(await this.hasNewPassword(userId, authAt))
+    });
   }
 
   /**

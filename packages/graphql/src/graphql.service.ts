@@ -11,6 +11,9 @@ import {
   useCore,
   useCoreEvents,
   refreshSessionRoles,
+  checkLiveSession,
+  toSocketClose,
+  watchSession,
   useModelMetadata,
   useRepository,
   isModelActionAllowed,
@@ -171,8 +174,13 @@ function listenAs(
     Object.entries(listeners).map(([event, listener]) => [
       event,
       evt => {
-        turn = turn.then(() => runWithContext(context, () => refreshSessionRoles(context)));
-        return turn.then(() => runWithContext(context, () => listener(evt)));
+        const authorized = turn.then(() => runWithContext(context, () => refreshSessionRoles(context)));
+        turn = authorized.catch(() => undefined);
+        return authorized.then(
+          () => runWithContext(context, () => listener(evt)),
+          // The session is over: the socket is being closed
+          () => undefined
+        );
       }
     ])
   );
@@ -2172,6 +2180,11 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       // The socket events fire outside the instance storage: re-enter it for the resolvers
       await runWithInstanceStorage(storage, () => cb(data));
     } catch (err) {
+      if (err instanceof WebdaError.SessionEnded || err instanceof WebdaError.SessionUnverified) {
+        const { code, reason } = toSocketClose(err);
+        socket.close(code, reason);
+        return;
+      }
       // all errors that could be thrown during the execution of operations will be caught here
       this.log("ERROR", "GraphQL websocket message failed", err);
       // A close reason is limited to 123 bytes and must not leak internal details
@@ -2326,9 +2339,18 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         <any>{ socket, request, context: caller }
       );
       this.log("INFO", "Socket once closed");
+      const stop = caller
+        ? watchSession(caller, error => {
+            const { code, reason } = toSocketClose(error);
+            socket.close(code, reason);
+            // The subscriptions end now, whenever the client answers
+            void Promise.allSettled([closed(code, reason)]);
+          })
+        : undefined;
       // notify server that the socket closed
       socket.once("close", (code, reason) => {
         this.log("INFO", "Socket closed - clean up Iterators");
+        stop?.();
         closed(code, reason.toString());
       });
     });
@@ -2372,6 +2394,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       // Called once per operation
       context: async req => {
         const context = (req.extra as { context?: WebContext } | undefined)?.context;
+        if (context) await checkLiveSession(context);
         return context ? this.socketOperationContext(context) : {};
       },
       onOperation: resetCounter,

@@ -9,6 +9,7 @@ import {
   ServiceParameters,
   useCore,
   useCoreEvents,
+  watchSession,
   WebContext,
   WebdaError
 } from "@webda/core";
@@ -354,6 +355,10 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
       socket.write("HTTP/1.1 401 Unauthorized\r\n\r\n");
       socket.destroy();
       return;
+    }
+    if (this.parameters.requireAuthentication) {
+      const stop = watchSession(webdaContext, () => socket.destroy());
+      socket.once("close", stop);
     }
     return this.rawProxyWS(webdaContext, `${this.getBackend(webdaContext)}${rest}`, socket);
   }

@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/mcp"
 ---
+
 # mcp
 
 <!-- webda-video:webda-mcp -->
+
 [![Webda MCP](https://i.ytimg.com/vi/axSTtgNuApQ/hqdefault.jpg)](https://www.youtube.com/watch?v=axSTtgNuApQ)
 <!-- /webda-video -->
 
@@ -219,6 +221,7 @@ export class PostService extends Service {
 ## Security
 
 - Permissions apply per caller: an operation is run with the caller's session and `tools/list` is filtered to what that caller may call.
+- A tool call that streams and the notifications of an MCP session end when the session or the token of the caller does, see [Open connections](../../Security/CookieConfiguration.md#open-connections).
 - HTTP sessions are random ids bound to the user who created them; another user presenting the id is rejected with `403`.
 - Every HTTP request is checked against `allowedHosts` and `Origin` (request host plus `allowedOrigins`) to prevent DNS rebinding.
 - Open sessions are capped by `maxSessions`; at the cap the least recently used session is closed rather than refusing new ones, so nobody can lock the endpoint by opening sessions.

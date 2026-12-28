@@ -20,6 +20,7 @@ import { runOperation } from "./streaming.js";
 import { AsyncQueue } from "../core/asyncqueue.js";
 import { WebContext } from "../contexts/webcontext.js";
 import { WebSocketOperationContext } from "../contexts/websocketcontext.js";
+import { toSocketClose, whileSessionLives } from "../session/live.js";
 import type { IncomingMessage, Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
@@ -384,7 +385,7 @@ export class RESTOperationsTransport<
       input.end();
     });
     try {
-      await callOperation(ctx, opId, { prepareInput: async () => ws.resume?.() });
+      await whileSessionLives(ctx, () => callOperation(ctx, opId, { prepareInput: async () => ws.resume?.() }));
       if (ctx.isCancelled) return;
       const output = ctx.getExtension("operationStreaming") ? undefined : ctx.getOutput();
       if (output) ws.send(output);
@@ -392,6 +393,13 @@ export class RESTOperationsTransport<
     } catch (err: any) {
       // Only a client that went away is a silent cancel: an operation raising it while connected is an error
       if (ctx.isCancelled) return;
+      if (err instanceof WebdaError.SessionEnded || err instanceof WebdaError.SessionUnverified) {
+        // The operation may be waiting for a message: what is queued was not handled in time
+        input.end(true);
+        const { code, reason } = toSocketClose(err);
+        ws.close(code, reason);
+        return;
+      }
       const status = typeof err?.getResponseCode === "function" ? err.getResponseCode() : undefined;
       if (status >= 400 && status < 500) {
         ws.close(4000 + status, truncateUtf8(String(err.message ?? "Error"), 123));

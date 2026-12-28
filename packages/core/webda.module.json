@@ -477,6 +477,22 @@
         },
         "description": "Parameters for the cookie-based session manager",
         "properties": {
+          "connectionCheckInterval": {
+            "default": 60,
+            "description": "Longest time between two checks of the session of a connection that stays open (WebSocket, streamed response,\ngRPC stream): seconds, at least 1, or a duration such as \"5m\". The operations it starts check it too",
+            "type": [
+              "string",
+              "number"
+            ]
+          },
+          "connectionGrace": {
+            "default": 300,
+            "description": "For how long an open connection is kept while its session cannot be checked (a store does not answer): seconds,\nor a duration such as \"5m\"",
+            "type": [
+              "string",
+              "number"
+            ]
+          },
           "cookie": {
             "$ref": "#/definitions/CookieOptions",
             "description": "Cookie configuration for session\n\n`maxAge` is the idle lifetime of a session: the cookie and the session it carries expire that long after they\nwere last written, see `renewAfter`"

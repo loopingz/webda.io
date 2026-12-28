@@ -34,6 +34,10 @@ export abstract class StreamingOperationContext extends WebContext {
    * Cancelled
    */
   private cancelled = false;
+  /**
+   * Why the session is over
+   */
+  private sessionError?: Error;
 
   /**
    * Get whether the client went away
@@ -54,6 +58,14 @@ export abstract class StreamingOperationContext extends WebContext {
   /** The client went away: the next write or drain throws. */
   cancel(): void {
     this.cancelled = true;
+  }
+
+  /**
+   * The session of the caller is over: the next write or drain throws
+   * @param error - why
+   */
+  endSession(error: Error): void {
+    this.sessionError = error;
   }
 
   /**
@@ -90,8 +102,12 @@ export abstract class StreamingOperationContext extends WebContext {
   /**
    * Assert alive
    * @throws OperationCancelledError when the client went away or the connection is over
+   * @throws the error of `endSession` when the session is over
    */
   protected assertAlive(): void {
+    if (this.sessionError) {
+      throw this.sessionError;
+    }
     if (this.cancelled || this.connectionEnded) {
       throw new WebdaError.OperationCancelledError();
     }

@@ -108,6 +108,10 @@ export interface McpRequestInfo {
    * Forwarded headers, lowercase names
    */
   headers: Record<string, string>;
+  /**
+   * Client address resolved by the HTTP server
+   */
+  clientIp?: string;
 }
 
 /**
@@ -168,9 +172,11 @@ export async function runOperation(
   ctx.signal = options.signal;
   ctx.onChunk = options.onChunk;
   if (options.request) {
-    const { hostname, protocol, port, uri, headers } = options.request;
+    const { hostname, protocol, port, uri, headers, clientIp } = options.request;
     // a copy: HttpContext.getUniqueHeader pops multi-valued headers
-    ctx.setHttpContext(new HttpContext(hostname, "POST", uri, protocol, port, { ...headers }));
+    const http = new HttpContext(hostname, "POST", uri, protocol, port, { ...headers });
+    // setClientIp keeps an unknown address unknown
+    ctx.setHttpContext(http.setClientIp(clientIp as string));
   }
   await callOperation(ctx, operationId);
   if (ctx.getExtension("operationStreaming")) {

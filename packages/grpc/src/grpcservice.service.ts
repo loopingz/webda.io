@@ -306,7 +306,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
    * @param res - HTTP/2 response used to write gRPC frames and trailers
    * @param server - the HttpServer that received the request, it extracts the client certificate
    * @param server.extractClientCertificate - client certificate of the request
-   * @param server.resolveClientIp - client address of the request, for the trace
+   * @param server.resolveClientIp - client address of the request, for the trace and the context
    * @returns a promise that resolves when the response has been fully sent
    */
   async handleGrpcRequest(
@@ -323,7 +323,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
     try {
       clientIp = server?.resolveClientIp?.(req);
     } catch {
-      // the client address is only informative
+      // a call whose address cannot be resolved is served without one
     }
     const headers = Object.fromEntries(
       Object.entries(req.headers ?? {}).filter(([key]) => !key.startsWith(":"))
@@ -339,7 +339,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
         headers,
         clientIp
       },
-      handle => this.serveGrpcRequest(req, res, server, handle)
+      handle => this.serveGrpcRequest(req, res, server, handle, clientIp)
     );
   }
 
@@ -350,13 +350,15 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
    * @param server - the HttpServer that received the request
    * @param server.extractClientCertificate - client certificate of the request
    * @param handle - the trace of the call
+   * @param clientIp - client address the HttpServer resolved, set on the context of the operation
    * @returns a promise that resolves when the response has been fully sent
    */
   private async serveGrpcRequest(
     req: IncomingMessage,
     res: ServerResponse,
     server: { extractClientCertificate?(req: IncomingMessage): ClientCertificate | undefined } | undefined,
-    handle: RequestTraceHandle
+    handle: RequestTraceHandle,
+    clientIp?: string
   ): Promise<void> {
     const setStatus = (code: number) => {
       try {
@@ -381,6 +383,9 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
     }
 
     const httpContext = this.httpContextOf(req);
+    if (clientIp) {
+      httpContext.setClientIp(clientIp);
+    }
     try {
       httpContext.setClientCertificate(server?.extractClientCertificate?.(req));
     } catch {

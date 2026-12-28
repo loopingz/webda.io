@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { HttpContext, registerOperation, useApplication, useService } from "@webda/core";
+import { HttpContext, registerOperation, useApplication, useCoreEvents, useService, WebContext } from "@webda/core";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -372,8 +372,23 @@ class McpHttpTest extends McpFixtureTest {
       cookie: "a=b",
       authorization: "Bearer t"
     };
-    // default: nothing is forwarded, the operation sees no HTTP request
-    assert.deepStrictEqual((await this.seenHeaders(sent)).http, false);
+    const addresses: (string | undefined)[] = [];
+    const off = useCoreEvents("Webda.OperationSuccess", ({ context }) => {
+      addresses.push((context as WebContext).getHttpContext().getClientIp());
+    });
+    // default: the operation sees where the request was sent, and none of its headers
+    assert.deepStrictEqual(await this.seenHeaders(sent), {
+      http: true,
+      key: null,
+      other: null,
+      authorization: null,
+      cookie: null,
+      user: null,
+      path: "/mcp"
+    });
+    off();
+    assert.strictEqual(addresses.length, 1);
+    assert.ok(["127.0.0.1", "::1"].includes(addresses[0]!), addresses[0]);
     mcp.getParameters().forwardHeaders = ["X-Example-Key", "authorization", "cookie"];
     try {
       assert.deepStrictEqual(await this.seenHeaders(sent), {
@@ -518,7 +533,18 @@ class McpHttpTest extends McpFixtureTest {
         protocol: "https",
         port: http.getPort(),
         uri: "/mcp",
-        headers: { "x-example-key": "last" }
+        headers: { "x-example-key": "last" },
+        clientIp: undefined
+      });
+      http.setClientIp("2001:DB8::1");
+      mcp.getParameters().forwardHeaders = [];
+      assert.deepStrictEqual((mcp as any).forwardedRequest({ getHttpContext: () => http }), {
+        hostname: "mcp.example.com",
+        protocol: "https",
+        port: http.getPort(),
+        uri: "/mcp",
+        headers: {},
+        clientIp: "2001:db8::1"
       });
     } finally {
       mcp.getParameters().forwardHeaders = [];

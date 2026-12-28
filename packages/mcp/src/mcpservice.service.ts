@@ -430,18 +430,15 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
   }
 
   /**
-   * The request as operations may see it: its host and path, and only the allowlisted
-   * headers (`forwardHeaders`); undefined when none is configured
+   * The request as operations may see it: its host and path, the client address the HTTP server
+   * resolved, and only the allowlisted headers (`forwardHeaders`)
    * @param ctx - the MCP HTTP request
    * @returns the reduced request
    */
-  protected forwardedRequest(ctx: WebContext): McpRequestInfo | undefined {
+  protected forwardedRequest(ctx: WebContext): McpRequestInfo {
     const names = this.parameters.forwardHeaders
       .map(h => h.toLowerCase())
       .filter(h => h !== "authorization" && h !== "cookie");
-    if (!names.length) {
-      return undefined;
-    }
     const http = ctx.getHttpContext();
     const headers: Record<string, string> = {};
     for (const name of names) {
@@ -457,7 +454,8 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
       protocol: http.getProtocol() === "https:" ? "https" : "http",
       port: http.getPort(),
       uri: http.getRelativeUri(),
-      headers
+      headers,
+      clientIp: http.getClientIp()
     };
   }
 

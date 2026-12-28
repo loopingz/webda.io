@@ -70,7 +70,7 @@ export class Post extends Model {
   status!: "draft" | "published" | "archived";
 
   /**
-   * View count
+   * View count: maintained by the server
    * @minimum 0
    */
   viewCount!: number;
@@ -94,10 +94,10 @@ export class Post extends Model {
   author!: ManyToOne<User>;
 
   /**
-   * The author is server-managed: never taken from client input (create, update, patch, GraphQL)
+   * The author and the view count are server-managed: never taken from client input (create, update, patch, GraphQL)
    */
   static getProtectedAttributes(): string[] {
-    return ["author"];
+    return ["author", "viewCount"];
   }
 
   /**
@@ -107,6 +107,7 @@ export class Post extends Model {
     (this as any).author = context.getCurrentUserId();
     this.createdAt ??= new Date();
     this.updatedAt ??= this.createdAt;
+    this.viewCount = 0;
   }
 
   /**
@@ -204,7 +205,7 @@ Use the cookie jar of page 02 (run the login command again if your session is go
 
 ```bash
 curl -s -X POST http://localhost:18080/posts -H "Content-Type: application/json" \
-  -d '{"title":"Hello World","slug":"hello-world","content":"This is my first blog post with enough content.","status":"draft","viewCount":0}'
+  -d '{"title":"Hello World","slug":"hello-world","content":"This is my first blog post with enough content.","status":"draft"}'
 ```
 
 ```json
@@ -215,7 +216,7 @@ curl -s -X POST http://localhost:18080/posts -H "Content-Type: application/json"
 
 ```bash
 curl -s -b cookies.txt -X POST http://localhost:18080/posts -H "Content-Type: application/json" \
-  -d '{"title":"Hello World","slug":"hello-world","content":"This is my first blog post with enough content.","status":"draft","viewCount":0}' | jq
+  -d '{"title":"Hello World","slug":"hello-world","content":"This is my first blog post with enough content.","status":"draft"}' | jq
 ```
 
 The response contains the post with `"author"` set to Alice's uuid, whatever the body said.

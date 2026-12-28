@@ -47,6 +47,10 @@ export class Note extends CoreModel implements Syncable {
    */
   due?: Date;
   /**
+   * Related note
+   */
+  related?: string;
+  /**
    * Rev
    */
   _rev?: number;
@@ -160,6 +164,7 @@ export const NOTE_SCHEMA = {
     count: { type: "number" },
     tags: { type: "array", items: { type: "string" } },
     due: { type: "string", format: "date-time" },
+    related: { type: "string" },
     _rev: { type: "number" }
   },
   required: ["title"]
@@ -220,7 +225,7 @@ export class SyncTest extends WebdaApplicationTest {
       Identifier: "Test/Note",
       Ancestors: [],
       Subclasses: [],
-      Relations: {},
+      Relations: { links: [{ attribute: "related", model: "Test/Note", type: "LINK" }] },
       PrimaryKey: ["uuid"],
       Events: [],
       Schemas: {

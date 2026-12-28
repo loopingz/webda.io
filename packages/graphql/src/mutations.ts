@@ -1,4 +1,5 @@
 import {
+  checkModelLinks,
   checkModelParent,
   checkModelPermission,
   checkModelReparent,
@@ -380,6 +381,22 @@ async function sanitizeMutationInput(model: any, input: any, context: any): Prom
 }
 
 /**
+ * {@link checkModelLinks}, with the GraphQL error of the model operations
+ * @param model - model class
+ * @param input - the sanitized input
+ * @param context - request context
+ * @param stored - the stored object, on an update
+ * @throws GraphQLError BAD_USER_INPUT when a link has no target the caller may read
+ */
+async function checkLinks(model: any, input: any, context: any, stored?: any): Promise<void> {
+  try {
+    await checkModelLinks(model, input, context, stored);
+  } catch (err) {
+    throw operationError(err);
+  }
+}
+
+/**
  * Create mutation: the client input is sanitized like the REST create (its texts with the modes of the model,
  * `@sanitize`; behavior, `@readOnly` and `@serverOnly` attributes removed)
  * @param model - model class
@@ -406,6 +423,7 @@ export async function createFromInput(model: any, input: any, context: any): Pro
   await object.prepareCreate?.(context);
   // The same check as the REST create: the model's static canAct, a throwing canAct refuses
   await asGraphQL(() => checkModelPermission(object, context, "create", model));
+  await checkLinks(model, data, context);
   try {
     // Create, never upsert: an existing key must not be overwritten
     await createModel(object);
@@ -478,5 +496,6 @@ export async function updateFromInput(model: any, uuid: string, input: any, cont
   validateModelInput(model, "Update", text);
   // Moving the object to another parent requires reading the new parent
   await asGraphQL(() => checkModelReparent(model, object, input, context));
+  await checkLinks(model, input, context, object);
   return object.load(input).save();
 }

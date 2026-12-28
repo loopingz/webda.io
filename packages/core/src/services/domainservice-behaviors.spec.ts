@@ -895,6 +895,18 @@ class DomainServiceBehaviorOperationsTest extends WebdaApplicationTest {
 
       await assert.rejects(() => callOperation(ctx, "User.Mfa.Set"), WebdaError.Forbidden);
       assert.deepStrictEqual(calls, [], "behavior method must not run when canAct denies");
+
+      // A dry call answers the same, and never runs the method
+      const dry = async (operation: string) => {
+        const context = new OperationContext();
+        await context.init();
+        context.setParameters({ uuid: "user-mfa-2" });
+        context.setExtension("dryRun", true);
+        await callOperation(context, operation);
+      };
+      await assert.rejects(() => dry("User.Mfa.Set"), WebdaError.Forbidden);
+      await dry("User.Mfa.Verify");
+      assert.deepStrictEqual(calls, []);
     } finally {
       refStub?.restore();
       restore();

@@ -55,6 +55,14 @@ the context and the operation input. A matching `deny` always wins; with no matc
 }
 ```
 
+With the default naming, `Task.*` covers the operations on one task (`Task.Get`, `Task.Patch`...) and `Tasks.*` the
+query (`Tasks.Query`): name both.
+
+> `r.ctx.input` is what the caller sends, not the stored object. A condition such as
+> `r.ctx.input.status != 'archived'` does not protect archived tasks: a `Get`, a `Delete` or a `Patch` that does not send
+> `status` satisfies it. A rule on the state of an object belongs in the
+> [`canAct`](../models/Permissions.md) of its model. Use `r.ctx.input` for a value the input schema requires.
+
 > With `scope: ["*"]`, **every** operation needs an allow, including login operations for anonymous callers:
 > attach a policy to `anonymous` for them, or narrow `scope`.
 
@@ -215,7 +223,8 @@ IAM is an operation authorizer: it governs **only** calls that go through `callO
   as `anonymous`. The submission is checked with the caller's identity; for the execution, either keep the job
   operations out of `scope`, or attach a policy allowing them to `anonymous` (which also opens them to anonymous
   callers on other transports).
-- A **system context** (`runAsSystem`, user id `system`) has no loadable user: in-scope operations are refused.
+- A **system context** (`runAsSystem`, user id `system`) is not a caller: its operations are allowed without asking the
+  policies.
 - Framework models stay internal unless the application namespace resolves to them, so `IAMPolicy` /
   `IAMPolicyAttachment` are only exposed as operations when your application exposes them (namespace `Webda` or a
   subclass in your namespace). Their operation ids (`IAMPolicy.*`, `IAMPolicies.*`, ...) are always in scope. A

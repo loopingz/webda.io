@@ -264,7 +264,8 @@ class OperationInputCostTest extends WebdaApplicationTest {
     assert.strictEqual(
       JSON.stringify({ message, details }),
       JSON.stringify({
-        message: "Map.Send InvalidInput: /map/a/names/1 must be string; /closed must NOT have additional properties",
+        message:
+          "Map.Send InvalidInput: /map/a/names/1 must be string; /closed must NOT have additional properties (other)",
         details: {
           errors: [
             {

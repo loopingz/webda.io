@@ -45,7 +45,7 @@ function UserForm({ initial, onSave, onCancel }) {
         <h2>${initial ? "Edit User" : "New User"}</h2>
         <div class="form-group">
           <label>Username</label>
-          <input value=${form.username} onInput=${(e) => set("username", e.target.value)} placeholder="3-30 chars, alphanumeric + _" />
+          <input disabled=${!!initial} value=${form.username} onInput=${(e) => set("username", e.target.value)} placeholder="3-30 chars, alphanumeric + _" />
         </div>
         <div class="form-group">
           <label>Email</label>

@@ -280,6 +280,47 @@ describe("GraphQL mutations", () => {
     });
   });
 
+  it("create and update check the links: an unreadable target answers like a missing one", async () => {
+    const targets = new Map<string, any>(
+      ["alice", "bob"].map(owner => [
+        `t-${owner}`,
+        { uuid: `t-${owner}`, canAct: async (ctx: any) => ctx.getCurrentUserId() === owner }
+      ])
+    );
+    /**
+     * Target readable by its owner
+     */
+    class FakeTarget {
+      static Metadata = { PrimaryKey: ["uuid"] };
+
+      static ref(uuid: string) {
+        return { get: async () => targets.get(uuid) };
+      }
+    }
+    /**
+     * Model linked to FakeTarget through `target`
+     */
+    class FakeLinked extends FakeModel {
+      static Metadata: any = {
+        PrimaryKey: ["uuid"],
+        Relations: { links: [{ attribute: "target", model: "Fake/Target", type: "LINK" }] }
+      };
+    }
+    const application: any = { getModel: (name: string) => (name === "Fake/Target" ? FakeTarget : undefined) };
+    const bob: any = { getCurrentUserId: () => "bob" };
+    const refused = { message: 'Unknown target in "target"', extensions: { code: "BAD_USER_INPUT" } };
+    await runWithInstanceStorage({ application }, async () => {
+      FakeModel.allow = true;
+      for (const target of ["t-alice", "t-none"]) {
+        await assert.rejects(() => createFromInput(FakeLinked, { uuid: "l1", target }, bob), refused);
+      }
+      assert.ok(!FakeModel.stored.has("l1"), "nothing created");
+      await createFromInput(FakeLinked, { uuid: "l2", target: "t-bob" }, bob);
+      await assert.rejects(() => updateFromInput(FakeLinked, "l2", { target: "t-alice" }, bob), refused);
+      assert.strictEqual(FakeModel.stored.get("l2").target, "t-bob");
+    });
+  });
+
   it("propagates unexpected errors and maps 4xx CodeErrors and broken metadata", async () => {
     await assert.rejects(
       () =>

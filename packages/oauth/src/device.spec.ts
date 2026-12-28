@@ -5,6 +5,8 @@ import {
   HttpContext,
   RefreshToken,
   registerProtectedResource,
+  registerUserResolver,
+  RevokedAccess,
   unregisterProtectedResource,
   useService
 } from "@webda/core";
@@ -21,6 +23,8 @@ class DeviceFlowTest extends OAuthTest {
     await super.beforeEach();
     registerTestOperations();
     for await (const d of OAuthDeviceCode.iterate("userCode != ''", [])) await d.ref().delete();
+    for await (const t of RefreshToken.iterate("userId = 'u1'", [])) await t.ref().delete();
+    for await (const r of RevokedAccess.iterate("key = 'user:u1'", [])) await r.ref().delete();
     for await (const g of OAuthGrant.iterate("uuid != ''", [])) await g.ref().delete();
     useService<any>("OAuthServer").lookupFailures.clear();
   }
@@ -66,10 +70,8 @@ class DeviceFlowTest extends OAuthTest {
     });
     assert.match(start.body.user_code, /^[BCDFGHJKLMNPQRSTVWXZ]{4}-[BCDFGHJKLMNPQRSTVWXZ]{4}$/);
     assert.strictEqual(start.body.verification_uri, "http://test.webda.io/oauth/device");
-    assert.strictEqual(
-      start.body.verification_uri_complete,
-      `http://test.webda.io/oauth/device?user_code=${start.body.user_code}`
-    );
+    // The user types the code he reads on the device: no link carries it
+    assert.strictEqual(start.body.verification_uri_complete, undefined);
     assert.strictEqual(start.body.interval, 5);
     const poll = () => this.poll(start.body.device_code);
     assert.strictEqual((await poll()).body.error, "authorization_pending");
@@ -81,6 +83,10 @@ class DeviceFlowTest extends OAuthTest {
     const req = await this.op(b, "OAuth.Consent.Get");
     assert.strictEqual(req.flow, "device");
     assert.strictEqual(req.hostname, "box");
+    // What the server saw of the request: its code, where and when it came from
+    assert.strictEqual(req.device.userCode, start.body.user_code);
+    assert.strictEqual(req.device.requestedFrom, "127.0.0.1");
+    assert.ok(Math.abs(req.device.requestedAt - Date.now()) < 60000);
     assert.strictEqual(req.rememberable, false);
     await this.op(b, "OAuth.Consent.Decide", { allow: true, operations: ["Task.Get"], csrf: req.csrf });
     await this.advancePoll(start.body.device_code); // sets lastPolledAt in the past
@@ -478,5 +484,140 @@ class DeviceFlowTest extends OAuthTest {
       delete clients["webda-cli"].resources;
       unregisterProtectedResource("/mcp");
     }
+  }
+
+  @test
+  async builtInClientIsOffUnlessListed() {
+    const clients = useService<any>("OAuthServer").getParameters().clients;
+    const saved = clients["webda-cli"];
+    delete clients["webda-cli"];
+    try {
+      const res = await this.form("/oauth/device_authorization", { client_id: "webda-cli", scope: "Task.*" });
+      assert.strictEqual(res.status, 400);
+      assert.strictEqual(res.body.error, "unauthorized_client");
+    } finally {
+      clients["webda-cli"] = saved;
+    }
+  }
+
+  @test
+  async deviceRequestNamesItsScope() {
+    // The built-in client has no default scope: nothing is asked for the device
+    const res = await this.form("/oauth/device_authorization", { client_id: "webda-cli" });
+    assert.strictEqual(res.status, 400);
+    assert.strictEqual(res.body.error, "invalid_scope");
+    // A request for everything is shown operation by operation, none ticked for the user
+    const start = await this.form("/oauth/device_authorization", { client_id: "webda-cli", scope: "* offline_access" });
+    const b = await this.browser();
+    await this.login(b, "u1");
+    await this.op(b, "OAuth.Device.Lookup", { userCode: start.body.user_code });
+    const req = await this.op(b, "OAuth.Consent.Get");
+    const ids = req.operations.flatMap(g => g.ids);
+    assert.ok(ids.length > 0);
+    assert.deepStrictEqual(
+      ids.filter(i => i.preselected),
+      []
+    );
+    assert.strictEqual(req.offlineAccess, true);
+    // The name given by the device is absent when it gave none, and the facts stay
+    assert.strictEqual(req.hostname, undefined);
+    assert.strictEqual(req.device.userCode, start.body.user_code);
+    // A consent page opened after the device code is gone still shows the code it is about
+    await OAuthDeviceCode.ref(start.body.user_code.replace("-", "")).delete();
+    const gone = await this.op(b, "OAuth.Consent.Get");
+    assert.deepStrictEqual(gone.device, { userCode: start.body.user_code });
+  }
+
+  /**
+   * Poll an approved device code and check that it gives nothing any more
+   * @param code - device_code
+   */
+  async assertRevoked(code: string): Promise<void> {
+    await this.advancePoll(code);
+    const res = await this.poll(code);
+    assert.strictEqual(res.status, 400, JSON.stringify(res.body));
+    assert.strictEqual(res.body.error, "invalid_grant");
+    assert.strictEqual(res.body.access_token, undefined);
+    // Nothing usable is left behind
+    assert.strictEqual((await RefreshToken.query("userId = 'u1' AND revokedAt IS NULL")).results.length, 0);
+  }
+
+  @test
+  async approvedDeviceEndsWithTheRevocationOfTheUser() {
+    const tokens = useService("TokenService");
+    await tokens.revokeUser("u1");
+    const code = await this.approved("Task.* offline_access", ["Task.Get"]);
+    const consentedAt = (await OAuthDeviceCode.query("status = 'approved'")).results[0].identity!.consentedAt!;
+    // The tokens of the user are revoked a moment after the consent
+    const spy = vi.spyOn(Date, "now").mockReturnValue(consentedAt + 1000);
+    try {
+      await tokens.revokeUser("u1");
+    } finally {
+      spy.mockRestore();
+    }
+    // The entry outlives the approved codes
+    const entry = await RevokedAccess.ref({ key: "user:u1" } as any).get();
+    assert.ok(entry.expiresAt >= consentedAt + 600 * 1000);
+    await this.assertRevoked(code);
+    // A consent given after the revocation holds
+    await RevokedAccess.ref({ key: "user:u1" } as any).delete();
+    (tokens as any).revocationHits.clear();
+    const later = await this.approved("Task.*", ["Task.Get"]);
+    await this.advancePoll(later);
+    assert.strictEqual((await this.poll(later)).status, 200);
+  }
+
+  @test
+  async approvedDeviceEndsWithThePasswordChange() {
+    const code = await this.approved("Task.* offline_access", ["Task.Get"]);
+    registerUserResolver({ resolve: async () => ({ password: { changedAt: Date.now() + 1000 } }) } as any);
+    try {
+      await this.assertRevoked(code);
+    } finally {
+      registerUserResolver(undefined);
+    }
+  }
+
+  @test
+  async approvedDeviceIsRefusedWhenTheUserCannotBeRead() {
+    const code = await this.approved("Task.* offline_access", ["Task.Get"]);
+    await this.advancePoll(code);
+    registerUserResolver({
+      resolve: async () => {
+        throw new Error("store down");
+      }
+    } as any);
+    try {
+      const res = await this.poll(code);
+      assert.strictEqual(res.status, 500, JSON.stringify(res.body));
+      assert.strictEqual(res.body.access_token, undefined);
+    } finally {
+      registerUserResolver(undefined);
+    }
+    assert.strictEqual((await RefreshToken.query("userId = 'u1' AND revokedAt IS NULL")).results.length, 0);
+  }
+
+  @test
+  async deviceGrantStopsBeingRefreshed() {
+    const tokens = await this.poll(
+      await this.approved("Task.* offline_access", ["Task.Get"]).then(async code => {
+        await this.advancePoll(code);
+        return code;
+      })
+    );
+    assert.strictEqual(tokens.status, 200, JSON.stringify(tokens.body));
+    const refresh = (refresh_token: string) =>
+      this.tokenRequest({ grant_type: "refresh_token", refresh_token, client_id: "webda-cli" });
+    const rotated = await refresh(tokens.body.refresh_token);
+    assert.strictEqual(rotated.status, 200, JSON.stringify(rotated.body));
+    // 30 days after the consent the grant ends, however often it was refreshed
+    const claims = await useService("TokenService").verifyAccess(rotated.body.access_token);
+    for (const token of (await RefreshToken.query(`family = '${claims!.fam}'`)).results) {
+      await token.ref().patch({ createdAt: Date.now() - 31 * 24 * 3600 * 1000 } as any);
+    }
+    const late = await refresh(rotated.body.refresh_token);
+    assert.strictEqual(late.status, 400);
+    assert.strictEqual(late.body.error, "invalid_grant");
+    assert.strictEqual(await useService("TokenService").verifyAccess(rotated.body.access_token), undefined);
   }
 }

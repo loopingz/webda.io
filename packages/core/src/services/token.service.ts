@@ -9,7 +9,9 @@ import { RefreshToken } from "../models/refreshtoken.model.js";
 import { RevokedAccess } from "../models/revokedaccess.model.js";
 import { readInGroups } from "../session/groupedreads.js";
 import { covers, formatScope, InvalidScope, parseScope, type Scope } from "../session/scope.js";
+import { useUserResolver } from "../core/hooks.js";
 import { registerOperationAuthorizer } from "../core/operations.js";
+import { runAsSystem } from "../contexts/execution.js";
 import { scopeAuthorizer } from "./scopeauthorizer.js";
 import { MfaState, type MfaVerification, Session } from "../session/session.js";
 
@@ -226,6 +228,8 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
   protected revocationHits = new Map<string, { entry: RevokedAccess; until: number }>();
   /** Keys known not revoked, cached for revocationCacheTtl */
   protected revocationMisses = new Map<string, number>();
+  /** Shortest life of a `user:` denylist entry (s), see {@link TokenService.keepUserRevocations} */
+  protected userRevocationTtl = 0;
   /** Periodic sweep of the expired denylist entries */
   protected sweepTimer?: ReturnType<typeof setInterval>;
 
@@ -523,6 +527,32 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
   }
 
   /**
+   * Keep the revocations of the users at least this long, for a service that stores the consent of a user and issues
+   * the tokens later: {@link TokenService.isGrantRevoked} must still see a revocation when it does
+   * @param ttl - longest time (s) between a consent and the issue of its tokens
+   */
+  keepUserRevocations(ttl: number): void {
+    this.userRevocationTtl = Math.max(this.userRevocationTtl, ttl);
+  }
+
+  /**
+   * Whether a consent stored by the server was withdrawn since: the tokens of the user were revoked after it, or the
+   * password was changed after the login it was given with. Reads the denylist without its cache, whatever
+   * `revocationCheck` is: it is asked once per consent, not per request
+   * @param userId - user who consented
+   * @param consentedAt - time of the consent (ms), refused when in doubt if unknown
+   * @param authAt - time of the login of the session that consented (ms), the consent when unknown
+   * @returns true when no token may be issued from the consent
+   */
+  async isGrantRevoked(userId: string, consentedAt: number = 0, authAt: number = consentedAt): Promise<boolean> {
+    const entry = await RevokedAccess.ref({ key: `user:${userId}` } as any).getOrNull();
+    if (entry && consentedAt < (entry.notBefore ?? Infinity)) return true;
+    const user: any = await runAsSystem(() => useUserResolver().resolve(userId));
+    const changedAt = user?.password?.changedAt;
+    return typeof changedAt === "number" && changedAt > authAt;
+  }
+
+  /**
    * Perform denylist
    * @param key - denylist key
    * @param notBefore - for user entries, tokens issued before are rejected (ms)
@@ -586,11 +616,12 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
    * @param options.resource - resource of the new access token: the one the family is bound to, or one of the other
    * resources it may mint tokens for; the family keeps its bound one
    * @param options.issuer - issuer of the new access tokens, see {@link IssueOptions.issuer}
+   * @param options.maxAge - longest life of the family since its first token (s): an older family is revoked
    * @returns new tokens, the rebuilt session and the granted scope
    */
   async refresh(
     refreshToken: string,
-    options: { scope?: Scope; clientId?: string; resource?: string; issuer?: string } = {}
+    options: { scope?: Scope; clientId?: string; resource?: string; issuer?: string; maxAge?: number } = {}
   ): Promise<IssuedTokens & { session: Session; scope?: Scope }> {
     if (typeof refreshToken !== "string" || !refreshToken) {
       throw new TokenInvalid();
@@ -615,6 +646,10 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
     // A token issued to an OAuth client is only refreshed by that client: never by a first-party (client-less) caller
     if ((stored.clientId ?? undefined) !== (options.clientId ?? undefined)) {
       throw new TokenInvalid("Refresh token issued to another client");
+    }
+    if (options.maxAge !== undefined && !((stored.createdAt ?? 0) + options.maxAge * 1000 > now)) {
+      await this.revokeFamily(stored.family);
+      throw new TokenInvalid("Refresh token family expired");
     }
     // Checked before the compare-and-set so an invalid resource does not burn the refresh token
     this.audienceOf(stored.resource, stored.resources, options.resource);
@@ -748,7 +783,9 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
    * @param userId - user whose tokens are revoked
    */
   async revokeUser(userId: string): Promise<void> {
-    let accessTtl = 0;
+    let accessTtl = this.userRevocationTtl;
+    // Written before the tokens are read too: one stored meanwhile is refused by the check that follows its issue
+    await this.denylist(`user:${userId}`, Date.now(), accessTtl);
     for await (const token of RefreshToken.iterate("userId = ? AND revokedAt IS NULL", [userId])) {
       accessTtl = Math.max(accessTtl, token.accessTtl ?? 0);
       await token.ref().patch({ revokedAt: Date.now() } as any);

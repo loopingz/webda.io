@@ -46,6 +46,8 @@ class McpOAuthEndToEndTest extends OAuthTest {
   /** @override */
   getTestConfiguration(): any {
     const config = super.getTestConfiguration();
+    // Served on a loopback host: the origin of the requests stands for the issuer
+    delete config.services.OAuthServer.issuer;
     config.services.HttpServer = { type: "Webda/HttpServer", port: 0 };
     config.services.McpAuth = { type: "Webda/McpOAuthAuthenticator" };
     config.services.Mcp = { type: "Webda/McpService", authenticator: "McpAuth" };

@@ -183,13 +183,43 @@ const CONSENT_SCRIPT = `"use strict";
     }
     app.append(el("p", "Signed in as " + (req.user.name || req.user.id), "muted"));
     if (req.flow === "device") {
+      const device = req.device || {};
+      const code = el("p", "Code of this request: ");
+      code.append(el("code", device.userCode || "unknown"));
+      app.append(code);
+      const facts = [];
+      if (device.requestedFrom) facts.push("from the address " + device.requestedFrom);
+      if (device.requestedAt) facts.push("at " + new Date(device.requestedAt).toLocaleString());
+      app.append(el("p", "Requested " + (facts.join(", ") || "by an unknown device") + ".", "muted"));
+      if (req.hostname) {
+        app.append(el("p", "The device calls itself \u201c" + req.hostname + "\u201d: this name is not verified.", "muted"));
+      }
       app.append(
-        el("p", "Only continue if you started this sign-in yourself on " + (req.hostname || "another device") + ".", "warning")
+        el(
+          "p",
+          "Nothing proves which device or program sent this request. " +
+            "Only continue if you started this sign-in yourself and this code is the one your device displays. " +
+            "If someone gave you this code, deny.",
+          "warning"
+        )
       );
+    } else if (req.hostname) {
+      app.append(el("p", "The application says it runs on \u201c" + req.hostname + "\u201d: this name is not verified.", "muted"));
     }
     const boxes = [];
     if (req.operations.length) {
       app.append(el("p", "This application requests access to:"));
+      const wildcards = new Set(req.operations.flatMap(group => group.ids.map(op => op.wildcard)).filter(Boolean));
+      if (wildcards.size) {
+        app.append(
+          el(
+            "p",
+            "Requested with a wildcard: " + [...wildcards].join(", ") +
+              ". Nothing it covers is selected for you: only select what this application needs.",
+            "warning"
+          )
+        );
+      }
       for (const group of req.operations) {
         const details = el("details");
         const summary = el("summary");
@@ -211,6 +241,7 @@ const CONSENT_SCRIPT = `"use strict";
           row.append(box, " ", el("code", op.id));
           if (op.summary) row.append(" — " + op.summary);
           if (op.alreadyAllowed) row.append(" (already allowed)");
+          else if (op.wildcard) row.append(" (requested with " + op.wildcard + ")");
           details.append(row);
           children.push(box);
           boxes.push(box);
@@ -310,10 +341,8 @@ const DEVICE_SCRIPT = `"use strict";
     } catch (err) {
       button.disabled = false;
       if (err.status === 401) {
-        // Signed out meanwhile: the page sends to the login, then back here with the code
-        const back = new URL(location.href);
-        back.searchParams.set("user_code", input.value);
-        return location.assign(back.href);
+        // Signed out meanwhile: the page sends to the login, then back here
+        return location.assign(location.pathname);
       }
       if (err.status === 404) return fail("Unknown or expired code: check the code shown on your device.");
       if (err.status === 429) return fail("Too many attempts: try again later.");
@@ -326,17 +355,17 @@ const DEVICE_SCRIPT = `"use strict";
 /**
  * Device code entry page
  * @param apiBase - path of the OAuthServer routes of the browser operations (`<apiBase>/device/lookup`)
- * @param userCode - untrusted code to prefill
  * @param nonce - nonce of the page script
  * @returns the HTML document
  */
-export function deviceHtml(apiBase: string, userCode: string | undefined, nonce: string): string {
+export function deviceHtml(apiBase: string, nonce: string): string {
   return renderPage(
     "Connect a device",
     `<main id="app" data-api="${escapeHtml(apiBase)}"><h1>Connect a device</h1>` +
-      `<p class="muted">Enter the code shown on your device.</p>` +
+      `<p class="muted">Type the code shown on the device or terminal where you started the sign-in.</p>` +
+      `<p class="warning">Never type a code that someone sent you.</p>` +
       `<form id="device"><p><input id="code" type="text" name="user_code" autocomplete="off" autocapitalize="characters"` +
-      ` spellcheck="false" required maxlength="32" value="${escapeHtml(userCode ?? "")}"></p>` +
+      ` spellcheck="false" required maxlength="32"></p>` +
       `<div class="actions"><button id="submit" class="primary" type="submit">Continue</button></div></form>` +
       `<p id="status" class="muted"></p></main>`,
     DEVICE_SCRIPT,

@@ -9,24 +9,9 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "definitions": {
-          "Record<string, Omit<OAuthClient, \"id\"> | null>": {
-            "additionalProperties": {
-              "anyOf": [
-                {
-                  "const": null,
-                  "type": "null"
-                },
-                {
-                  "$ref": "#/definitions/clients%24%5Bkey%3A%20string%5D%232"
-                }
-              ]
-            },
-            "description": "Construct a type with a set of properties K of type T",
-            "type": "object"
-          },
-          "clients$[key: string]#2": {
+          "Partial<Omit<OAuthClient, \"id\">>": {
             "additionalProperties": false,
-            "description": "Construct a type with the properties of T except for those in type K.",
+            "description": "Make all properties in T optional",
             "properties": {
               "allowedScopes": {
                 "description": "Maximum scope ever granted",
@@ -51,6 +36,10 @@
               "logo": {
                 "description": "Logo URL",
                 "type": "string"
+              },
+              "maxSessionAge": {
+                "description": "Longest life (s) of a grant of the client: its refresh tokens stop being exchanged that long after the consent,\nand the user consents again. Unset, a grant lives as long as it is refreshed",
+                "type": "number"
               },
               "metadataDocument": {
                 "description": "Loaded from a Client ID Metadata Document",
@@ -79,10 +68,21 @@
                 "type": "array"
               }
             },
-            "required": [
-              "name",
-              "redirect_uris"
-            ],
+            "type": "object"
+          },
+          "Record<string, Partial<Omit<OAuthClient, \"id\">> | null>": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "const": null,
+                  "type": "null"
+                },
+                {
+                  "$ref": "#/definitions/Partial%3COmit%3COAuthClient%2C%20%22id%22%3E%3E"
+                }
+              ]
+            },
+            "description": "Construct a type with a set of properties K of type T",
             "type": "object"
           }
         },
@@ -115,8 +115,8 @@
             "type": "number"
           },
           "clients": {
-            "$ref": "#/definitions/Record%3Cstring%2C%20Omit%3COAuthClient%2C%20%22id%22%3E%20%7C%20null%3E",
-            "description": "Static clients by id; `null` removes a built-in client"
+            "$ref": "#/definitions/Record%3Cstring%2C%20Partial%3COmit%3COAuthClient%2C%20%22id%22%3E%3E%20%7C%20null%3E",
+            "description": "Static clients by id. The built-in `webda-cli` client (device flow) is only enabled when listed, `{}` for its\nbuilt-in definition; a `null` entry is ignored"
           },
           "codeTtl": {
             "default": 60,
@@ -142,7 +142,7 @@
             "type": "string"
           },
           "issuer": {
-            "description": "Issuer; defaults to the request origin. When set, the access tokens carry it as `iss` with the RFC 9068\n`at+jwt` type, so another application can verify them (see `resources`)",
+            "description": "Public URL of the application, the issuer of the server: its metadata, its pages and the audience of its tokens\nare built from it, never from the `Host` header of a request. Required as soon as the server is reached on\nanother host than a loopback one (`localhost`, `127.0.0.1`, `[::1]`), where the request origin is used when it\nis not set. When set, the access tokens carry it as `iss` with the RFC 9068 `at+jwt` type, so another\napplication can verify them (see `resources`)",
             "type": "string"
           },
           "loginUrl": {
@@ -330,6 +330,10 @@
                   "description": "When the user logged in, before the consent (ms)",
                   "type": "number"
                 },
+                "consentedAt": {
+                  "description": "Time of the consent (ms)",
+                  "type": "number"
+                },
                 "identId": {
                   "description": "Ident ID",
                   "type": "string"
@@ -490,6 +494,10 @@
                   "description": "When the user logged in, before the consent (ms)",
                   "type": "number"
                 },
+                "consentedAt": {
+                  "description": "Time of the consent (ms)",
+                  "type": "number"
+                },
                 "identId": {
                   "description": "Ident ID",
                   "type": "string"
@@ -648,6 +656,10 @@
                 },
                 "authAt": {
                   "description": "When the user logged in, before the consent (ms)",
+                  "type": "number"
+                },
+                "consentedAt": {
+                  "description": "Time of the consent (ms)",
                   "type": "number"
                 },
                 "identId": {
@@ -847,6 +859,12 @@
         "hostname": {
           "type": "string"
         },
+        "requestIp": {
+          "type": "string"
+        },
+        "createdAt": {
+          "type": "number"
+        },
         "resources": {
           "type": "Array",
           "typeParameters": [
@@ -882,6 +900,10 @@
                 },
                 "authAt": {
                   "description": "When the user logged in, before the consent (ms)",
+                  "type": "number"
+                },
+                "consentedAt": {
+                  "description": "Time of the consent (ms)",
                   "type": "number"
                 },
                 "identId": {
@@ -960,6 +982,10 @@
               "description": "Client ID",
               "type": "string"
             },
+            "createdAt": {
+              "description": "Time of the device authorization request (ms since epoch)",
+              "type": "number"
+            },
             "expiresAt": {
               "description": "Expires at",
               "type": "number"
@@ -969,7 +995,7 @@
               "type": "string"
             },
             "hostname": {
-              "description": "Hostname",
+              "description": "Name the device gave itself: chosen by the caller, never verified",
               "type": "string"
             },
             "identity": {
@@ -986,6 +1012,10 @@
             },
             "name": {
               "description": "Name",
+              "type": "string"
+            },
+            "requestIp": {
+              "description": "Address the device authorization request came from, as seen by the server",
               "type": "string"
             },
             "requestedScope": {
@@ -1050,6 +1080,10 @@
                   "description": "When the user logged in, before the consent (ms)",
                   "type": "number"
                 },
+                "consentedAt": {
+                  "description": "Time of the consent (ms)",
+                  "type": "number"
+                },
                 "identId": {
                   "description": "Ident ID",
                   "type": "string"
@@ -1126,6 +1160,10 @@
               "description": "Client ID",
               "type": "string"
             },
+            "createdAt": {
+              "description": "Time of the device authorization request (ms since epoch)",
+              "type": "number"
+            },
             "expiresAt": {
               "description": "Expires at",
               "type": "number"
@@ -1135,7 +1173,7 @@
               "type": "string"
             },
             "hostname": {
-              "description": "Hostname",
+              "description": "Name the device gave itself: chosen by the caller, never verified",
               "type": "string"
             },
             "identity": {
@@ -1152,6 +1190,10 @@
             },
             "name": {
               "description": "Name",
+              "type": "string"
+            },
+            "requestIp": {
+              "description": "Address the device authorization request came from, as seen by the server",
               "type": "string"
             },
             "requestedScope": {
@@ -1216,6 +1258,10 @@
                   "description": "When the user logged in, before the consent (ms)",
                   "type": "number"
                 },
+                "consentedAt": {
+                  "description": "Time of the consent (ms)",
+                  "type": "number"
+                },
                 "identId": {
                   "description": "Ident ID",
                   "type": "string"
@@ -1292,6 +1338,10 @@
               "description": "Client ID",
               "type": "string"
             },
+            "createdAt": {
+              "description": "Time of the device authorization request (ms since epoch)",
+              "type": "number"
+            },
             "expiresAt": {
               "description": "Expires at",
               "type": "number"
@@ -1301,7 +1351,7 @@
               "type": "string"
             },
             "hostname": {
-              "description": "Hostname",
+              "description": "Name the device gave itself: chosen by the caller, never verified",
               "type": "string"
             },
             "identity": {
@@ -1318,6 +1368,10 @@
             },
             "name": {
               "description": "Name",
+              "type": "string"
+            },
+            "requestIp": {
+              "description": "Address the device authorization request came from, as seen by the server",
               "type": "string"
             },
             "requestedScope": {
@@ -1884,6 +1938,10 @@
           "description": "CSRF token to send back with the decision",
           "type": "string"
         },
+        "device": {
+          "$ref": "#/definitions/device%232",
+          "description": "Device flow: what the server knows of the device authorization request. The client cannot be authenticated in\nthis flow, so the code is the only link between the request and the device in front of the user"
+        },
         "flow": {
           "description": "Authorization code or device flow",
           "enum": [
@@ -1893,7 +1951,7 @@
           "type": "string"
         },
         "hostname": {
-          "description": "Hostname of the device requesting access",
+          "description": "Name the requesting device gave itself: chosen by the caller and never verified, to show as a claim only",
           "type": "string"
         },
         "offlineAccess": {
@@ -1964,6 +2022,27 @@
           ],
           "type": "object"
         },
+        "device#2": {
+          "additionalProperties": false,
+          "properties": {
+            "requestedAt": {
+              "description": "Time of the request (ms since epoch)",
+              "type": "number"
+            },
+            "requestedFrom": {
+              "description": "Address the request came from, as seen by the server",
+              "type": "string"
+            },
+            "userCode": {
+              "description": "Code the device displays, `XXXX-XXXX`",
+              "type": "string"
+            }
+          },
+          "required": [
+            "userCode"
+          ],
+          "type": "object"
+        },
         "operations[]": {
           "additionalProperties": false,
           "properties": {
@@ -1995,9 +2074,14 @@
             },
             "preselected": {
               "default": false,
+              "description": "Named exactly by the request, or granted by a remembered consent: never an operation of a wildcard",
               "type": "boolean"
             },
             "summary": {
+              "type": "string"
+            },
+            "wildcard": {
+              "description": "Wildcard of the request (`Task.*`) the operation comes from, absent when the request names it exactly",
               "type": "string"
             }
           },

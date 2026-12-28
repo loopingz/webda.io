@@ -3,6 +3,7 @@ import * as assert from "assert";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { FileUtils } from "@webda/utils";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { vi } from "vitest";
 import { WebdaApplicationTest } from "../test/index.js";
@@ -192,6 +193,41 @@ class ApplicationPackagerTest extends WebdaApplicationTest {
     await packager.package("prod.json", true);
     configuration.services.store.key = "plain-store-key";
     assert.deepStrictEqual(JSON.parse(readFileSync(join(this.appPath, "prod.json"), "utf-8")), configuration);
+  }
+
+  @test
+  async configOnlyOfAYAMLFile() {
+    const app = this.getApp();
+    write(
+      join(this.appPath, "webda.config.yaml"),
+      `services:
+  store:
+    type: Webda/MemoryStore
+    server:
+      user: me
+      password: plain-password
+    keys:
+      - id: 1
+        secret: plain-list-secret
+`
+    );
+    const { services } = FileUtils.load(join(this.appPath, "webda.config.yaml"));
+    app.getConfiguration = () => ({ ...this.getApp().getConfiguration(), services });
+    app.getSchema = () => ({ type: "object", "x-webda-secret": ["server.password", "keys.secret"] });
+    const packager = this.getPackager();
+    // @ts-ignore protected
+    vi.spyOn(packager, "getApplication").mockReturnValue(app);
+    const store = (password: string, secret: string) => ({
+      store: { type: "Webda/MemoryStore", server: { user: "me", password }, keys: [{ id: 1, secret }] }
+    });
+    const terminal = await this.show(packager, true);
+    assert.deepStrictEqual(JSON.parse(String(terminal.result)).services, store("********", "********"));
+    assert.strictEqual((await this.show(packager, false)).error?.getCode(), "PACKAGE_MASKED_OUTPUT");
+    await packager.package("prod.json", true);
+    assert.deepStrictEqual(
+      JSON.parse(readFileSync(join(this.appPath, "prod.json"), "utf-8")).services,
+      store("plain-password", "plain-list-secret")
+    );
   }
 
   @test

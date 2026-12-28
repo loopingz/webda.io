@@ -1,5 +1,9 @@
 import { suite, test } from "@webda/test";
+import { FileUtils } from "@webda/utils";
 import * as assert from "assert";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { vi } from "vitest";
 import {
   getModels,
@@ -127,7 +131,12 @@ vi.mock("@webda/core", async importOriginal => ({
     getProjectInfo: () => mockProjectInfo,
     getPackageDescription: () => mockPackageDescription,
     getSchema: (type: string) =>
-      type === "Webda/Router" ? { properties: { token: { type: "string", "x-webda-secret": true } } } : undefined,
+      type === "Webda/Router"
+        ? {
+            properties: { token: { type: "string", "x-webda-secret": true } },
+            "x-webda-secret": ["jwt.key", "clients.secret"]
+          }
+        : undefined,
     completeNamespace: (name: string) => (name.includes("/") ? name : `Webda/${name}`)
   }),
   useCore: () => ({
@@ -302,6 +311,36 @@ class SecretsTest {
     assert.deepStrictEqual(getServices().find(s => s.name === "Router")!.configuration, expected);
     // The running configuration keeps its values
     assert.strictEqual(mockConfig.services.Router.token, "plain-token");
+  }
+
+  @test
+  areMaskedInAYAMLConfiguration() {
+    const folder = mkdtempSync(join(tmpdir(), "webda-introspection-"));
+    try {
+      const file = join(folder, "webda.config.yaml");
+      writeFileSync(
+        file,
+        `Router:
+  type: Webda/Router
+  jwt:
+    key: plain-key
+    alg: HS256
+  clients:
+    - id: a
+      secret: plain-secret
+`
+      );
+      // As Core does: the configuration of a service is copied, its nested maps are the ones of the document
+      mockRunningConfig = { Router: { ...FileUtils.load(file).Router } };
+      assert.deepStrictEqual(getServices().find(s => s.name === "Router")!.configuration, {
+        type: "Webda/Router",
+        jwt: { key: "********", alg: "HS256" },
+        clients: [{ id: "a", secret: "********" }]
+      });
+    } finally {
+      mockRunningConfig = mockConfig.services;
+      rmSync(folder, { recursive: true, force: true });
+    }
   }
 
   @test

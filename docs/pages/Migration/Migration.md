@@ -381,6 +381,12 @@ GraphQL too.
 The application server of `webda debug` listened on every network interface. It now listens on `127.0.0.1`. In a
 container, or to call it from another device, run `webda debug --bind 0.0.0.0`. `webda serve` does not change.
 
+## Encrypted values of a YAML configuration
+
+The `crypt:` and `scrypt:` values below a service of a `webda.config.yaml` were not decrypted: the service used the
+encrypted text as its secret. They are now decrypted as in a JSON file. If a service ran with such a text, a session key
+for example, what it signed or encrypted with it is no longer valid: the users sign in again.
+
 ## Secrets masked in the outputs
 
 `webda package --config-only > file` fails, without writing anything, when the configuration has a value in a `@secret` or

@@ -1,5 +1,9 @@
 import { suite, test } from "@webda/test";
+import { FileUtils } from "@webda/utils";
 import * as assert from "assert";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { WebdaApplicationTest } from "../test/application.js";
 import { TestApplication } from "../test/objects.js";
 import { UnpackedConfiguration } from "../application/iconfiguration.js";
@@ -60,16 +64,59 @@ class MaskedConfigurationTest extends WebdaApplicationTest {
     await super.beforeAll(false);
   }
 
+  get expected(): string {
+    return "services.Probe.token, parameters.shared";
+  }
+
   @test
   async refusesToStart(): Promise<void> {
     await assert.rejects(
       () => useCore().resolve(),
       (err: any) =>
-        err.getCode() === "MASKED_SECRET" &&
-        err.message.includes("services.Probe.token, parameters.shared") &&
-        !err.message.includes("label")
+        err.getCode() === "MASKED_SECRET" && err.message.includes(this.expected) && !err.message.includes("label")
     );
     assert.strictEqual(useCore().getServices().Probe, undefined, "no service is created");
+  }
+}
+
+/**
+ * The same with a YAML file, whose maps are not plain objects
+ */
+@suite
+class MaskedYAMLConfigurationTest extends MaskedConfigurationTest {
+  async tweakApp(app: TestApplication): Promise<void> {
+    await super.tweakApp(app);
+    app["baseConfiguration"].cachedModules.schemas["WebdaTest/ProbeService"]["x-webda-secret"] = [
+      "jwt.key",
+      "clients.secret",
+      "opted.out"
+    ];
+    const folder = mkdtempSync(join(tmpdir(), "webda-masked-"));
+    try {
+      const file = join(folder, "webda.config.yaml");
+      writeFileSync(
+        file,
+        `services:
+  Probe:
+    type: WebdaTest/ProbeService
+    label: "********"
+    jwt:
+      key: "********"
+    clients:
+      - secret: mine
+      - secret: "********"
+    opted:
+      out: crypt:none:********
+`
+      );
+      app["baseConfiguration"].services = FileUtils.load(file).services;
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
+  }
+
+  get expected(): string {
+    return "The value of services.Probe.jwt.key, services.Probe.clients[1].secret, services.Probe.opted.out is";
   }
 }
 

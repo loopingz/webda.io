@@ -16,6 +16,7 @@ import type { Application } from "../application/application.js";
 import type { Configuration, PackagedInformation } from "../application/iconfiguration.js";
 import * as WebdaError from "../errors/errors.js";
 import { getMachineId } from "../core/hooks.js";
+import { copyConfiguration } from "../services/secretscheck.js";
 import { getGitInformation } from "./git.js";
 
 /**
@@ -291,7 +292,7 @@ function rewriteImport(value: string, appPath: string, realAppPath: string, plac
  * @returns the deployed configuration
  */
 export function getDeployedConfiguration(app: Application, options: DeployedConfigurationOptions = {}): Configuration {
-  const configuration: Configuration = JSON.parse(JSON.stringify(app.getConfiguration()));
+  const configuration: Configuration = copyConfiguration(app.getConfiguration());
   for (const name of [
     ...(app.getDeployment()?.units ?? []).map(unit => unit.name),
     ...(options.excludeServices ?? [])

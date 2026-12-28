@@ -1,7 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { getCommonJS } from "@webda/utils";
+import { FileUtils, getCommonJS } from "@webda/utils";
 import { WebdaApplicationTest } from "../test/application.js";
 import { useCore, useDynamicService } from "../core/hooks.js";
 import { CryptoService, SecretString, useCrypto } from "./cryptoservice.service.js";
@@ -163,5 +163,40 @@ class ConfigEncryptCommandTest extends WebdaApplicationTest {
     assert.ok(content.includes("# My comment"));
     assert.ok(content.includes(`crypt:b64:${b64("mypassword")}`));
     assert.ok(!content.includes("mypassword"));
+  }
+
+  @test
+  async yamlIsDecrypted() {
+    writeFileSync(
+      YAML_FILE,
+      `services:
+  db:
+    server:
+      password: crypt:b64:${b64("nested")}
+    keys:
+      - crypt:b64:${b64("first")}
+      - value: scrypt:b64:${b64("second")}
+`
+    );
+    const { services } = FileUtils.load(YAML_FILE);
+    const { db } = (await CryptoService.decryptConfiguration({ services })).services;
+    assert.strictEqual(db.server.password.getValue(), "nested");
+    assert.strictEqual(db.keys[0].getValue(), "first");
+    assert.strictEqual(db.keys[1].value, "second");
+    // The raw values, when a service gets them
+    assert.deepStrictEqual(SecretString.unwrap(services.db), {
+      server: { password: `crypt:b64:${b64("nested")}` },
+      keys: [`crypt:b64:${b64("first")}`, { value: `scrypt:b64:${b64("second")}` }]
+    });
+  }
+
+  @test
+  async refusesToEncryptTheMask() {
+    for (const value of ["encrypt:b64:********", "encrypt:none:********"]) {
+      const source = `services:\n  db:\n    password: ${value}\n`;
+      writeFileSync(YAML_FILE, source);
+      await assert.rejects(() => useCrypto().encryptConfigurationFile(YAML_FILE), /services\.db\.password.*mask/);
+      assert.strictEqual(readFileSync(YAML_FILE, "utf-8"), source);
+    }
   }
 }

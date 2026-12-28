@@ -67,16 +67,37 @@ interface RawFinding {
 const MAX_REF_DEPTH = 32;
 
 /**
- * Check if a value is a plain object, class instances are not
+ * Check if a value is an object of a configuration: its children are parameters
+ *
+ * The maps of a YAML file are not plain objects, they keep a link to the document. The other class instances
+ * (SecretString, Duration...) are values.
+ *
  * @param value - the value to test
- * @returns true for a plain object
+ * @returns true for a plain object, an object without prototype, or a map of a document
  */
-function isPlainObject(value: any): value is Record<string, any> {
-  if (value === null || typeof value !== "object") {
+export function isConfigurationObject(value: any): value is Record<string, any> {
+  if (value === null || typeof value !== "object" || Array.isArray(value)) {
     return false;
   }
   const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
+  return proto === Object.prototype || proto === null || value["$$target"] !== undefined;
+}
+
+/**
+ * Copy a configuration to JSON data, without its link to the YAML document it comes from
+ * @param configuration - the configuration
+ * @returns the copy
+ */
+export function copyConfiguration<T>(configuration: T): T {
+  const copy = (value: any): any => {
+    if (Array.isArray(value)) {
+      return Array.from(value, copy);
+    }
+    return isConfigurationObject(value)
+      ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, copy(item)]))
+      : value;
+  };
+  return JSON.parse(JSON.stringify(copy(configuration)));
 }
 
 /**
@@ -126,7 +147,7 @@ function checkLeaves(value: any, path: (string | number)[], findings: RawFinding
     value.forEach((item, index) => checkLeaves(item, [...path, index], findings));
     return;
   }
-  if (isPlainObject(value)) {
+  if (isConfigurationObject(value)) {
     for (const [key, item] of Object.entries(value)) {
       checkLeaves(item, [...path, key], findings);
     }
@@ -155,7 +176,7 @@ function checkScoped(value: any, segments: string[], path: (string | number)[], 
     return;
   }
   // A string where an object is expected (a file path for example) holds no listed child
-  if (isPlainObject(value) && value[segments[0]] !== undefined) {
+  if (isConfigurationObject(value) && value[segments[0]] !== undefined) {
     checkScoped(value[segments[0]], segments.slice(1), [...path, segments[0]], findings);
   }
 }
@@ -220,7 +241,7 @@ function walk(
     });
     return;
   }
-  if (isPlainObject(value)) {
+  if (isConfigurationObject(value)) {
     for (const [key, item] of Object.entries(value)) {
       const child = schema.properties?.[key] ?? schema.additionalProperties;
       walk(item, child, root, [...path, key], findings);
@@ -409,13 +430,13 @@ export function findConfigurationSecrets(
   const parameters = configuration.parameters ?? {};
   const services = configuration.services ?? {};
   for (const [name, service] of Object.entries(services)) {
-    if (!isPlainObject(service)) continue;
+    if (!isConfigurationObject(service)) continue;
     const type = completeNamespace(service.type ?? options.getType?.(name) ?? name);
     check(name, type, service, { ...parameters, ...service }, ["services", name], ["services", name], "parameters");
   }
   // The parameters also reach the services of the other files, unless they set the same key
   for (const [name, service] of Object.entries(options.inheritingServices ?? {})) {
-    if (!isPlainObject(service) || services[name] !== undefined) continue;
+    if (!isConfigurationObject(service) || services[name] !== undefined) continue;
     const type = completeNamespace(service.type ?? name);
     const inherited = Object.fromEntries(Object.entries(parameters).filter(([key]) => service[key] === undefined));
     check(name, type, {}, inherited, ["services", name], ["services", name], "parameters");
@@ -472,7 +493,7 @@ export function maskConfigurationSecrets<T extends SecretsCheckConfiguration>(
   configuration: T,
   options: Parameters<typeof findConfigurationSecrets>[1]
 ): { configuration: T; masked: number; unknownTypes: string[] } {
-  const copy: T = JSON.parse(JSON.stringify(configuration));
+  const copy = copyConfiguration(configuration);
   // A password made of digits can be written as a number
   const texts = JSON.parse(JSON.stringify(copy), (_, value) => (typeof value === "number" ? String(value) : value));
   const { findings, unknownTypes } = findConfigurationSecrets(texts, options);

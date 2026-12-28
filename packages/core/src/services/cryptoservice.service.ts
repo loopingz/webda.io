@@ -32,6 +32,7 @@ import { useApplication } from "../application/hooks.js";
 import {
   findConfigurationSecrets,
   getSecretSchemas,
+  isConfigurationObject,
   MASKED_SECRET,
   OPT_OUT_ENCRYPTER,
   secretPathExcluder,
@@ -108,7 +109,7 @@ export class SecretString {
     if (Array.isArray(value)) {
       return value.map(v => SecretString.unwrap(v)) as T;
     }
-    if (isPlainObject(value)) {
+    if (isConfigurationObject(value)) {
       const res: any = {};
       for (const [key, v] of Object.entries(value)) {
         res[key] = SecretString.unwrap(v);
@@ -149,22 +150,6 @@ export class SecretString {
   [util.inspect.custom](depth, options, inspect) {
     return MASKED_SECRET;
   }
-}
-
-/**
- * Check if a value is a plain object or an object without prototype
- *
- * Class instances (SecretString, Duration...) are not plain objects.
- *
- * @param value - the value to test
- * @returns true for a plain object
- */
-function isPlainObject(value: any): value is Record<string, any> {
-  if (value === null || typeof value !== "object") {
-    return false;
-  }
-  const proto = Object.getPrototypeOf(value);
-  return proto === Object.prototype || proto === null;
 }
 
 /**
@@ -1057,6 +1042,9 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
           `or set ${SETTINGS_PATH}.default to encrypt the whole value with the default encrypter`
       );
     }
+    if (plain === MASKED_SECRET) {
+      throw new Error(`The value at ${formatPath(path)} is ${MASKED_SECRET}, the mask of a secret: set the secret`);
+    }
     const encrypted = await (await CryptoService.useEncrypter(encrypter, pass, path)).encrypt(plain);
     return `${parsed.plain ? "s" : ""}crypt:${encrypter}:${encrypted}`;
   }
@@ -1091,8 +1079,8 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * - `crypt:<encrypter>:<data>` becomes a {@link SecretString}
    * - `scrypt:<encrypter>:<data>` becomes a plain string, for a module that cannot handle SecretString
    *
-   * The input is not modified: a decrypted copy is returned. Only plain objects and
-   * arrays are traversed.
+   * The input is not modified: a decrypted copy is returned. Only the objects and
+   * arrays of a configuration are traversed, not the class instances.
    *
    * A value still marked `encrypt:` is kept as is, with a warning.
    *
@@ -1124,7 +1112,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       }
       return res;
     }
-    if (isPlainObject(data)) {
+    if (isConfigurationObject(data)) {
       const res: any = {};
       for (const i of Object.keys(data)) {
         res[i] = await CryptoService.decryptValues(data[i], pass, [...path, i]);

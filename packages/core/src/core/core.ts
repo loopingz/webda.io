@@ -23,7 +23,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import * as jsondiffpatch from "jsondiffpatch";
 import { ConfigurationService } from "../configurations/configuration.service.js";
 import { CryptoService, SecretString } from "../services/cryptoservice.service.js";
-import { findMaskedSecrets, getSecretSchemas, MASKED_SECRET } from "../services/secretscheck.js";
+import { findMaskedSecrets, getSecretSchemas, isConfigurationObject, MASKED_SECRET } from "../services/secretscheck.js";
 import { RelationIntegrity, RelationIntegrityParameters } from "../services/relationintegrity.service.js";
 import { installConfigurationFactories } from "../application/application.js";
 import { createHmac, randomBytes } from "node:crypto";
@@ -45,7 +45,7 @@ function fingerprintSecrets(value: any): any {
   if (Array.isArray(value)) {
     return value.map(fingerprintSecrets);
   }
-  if (value !== null && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+  if (isConfigurationObject(value)) {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fingerprintSecrets(v)]));
   }
   return value;
@@ -239,7 +239,9 @@ export class Core implements ICore {
    * @throws CodeError MASKED_SECRET if a secret field has the mask as value
    */
   protected refuseMaskedSecrets() {
-    const paths = findMaskedSecrets(this.applicationConfiguration, getSecretSchemas(this.application));
+    const { services, parameters } = this.applicationConfiguration;
+    // The mask can also be encrypted, or kept in clear with `crypt:none:`
+    const paths = findMaskedSecrets(SecretString.unwrap({ services, parameters }), getSecretSchemas(this.application));
     if (paths.length) {
       throw new WebdaError.CodeError(
         "MASKED_SECRET",

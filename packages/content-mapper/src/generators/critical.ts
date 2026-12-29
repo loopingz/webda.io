@@ -71,7 +71,7 @@ function isCriticalSymbol(ctx: AnalysisContext, symbol: any): boolean {
  */
 export function criticalMembers(ctx: AnalysisContext, sf: SourceFile, cls: any): any[] {
   const base = baseTypeOf(ctx, cls);
-  return (cls.members ?? []).filter((member: any) => {
+  return cls.members.filter((member: any) => {
     const name = memberName(member);
     if (!name || !is.isPropertyDeclaration(member) || isStatic(member)) return false;
     if (CRITICAL_TAG.test(ctx.triviaOf(sf, member))) return true;
@@ -143,7 +143,7 @@ export function criticalGenerator(options: CriticalOptions = {}): Generator {
           const text = ctx.textOf(sf, cls);
           const members = criticalMembers(ctx, sf, cls);
           const ownJson =
-            (cls.members ?? []).some((member: any) => memberName(member) === "toJSON") ||
+            cls.members.some((member: any) => memberName(member) === "toJSON") ||
             /@WebdaBehavior\b/.test(ctx.triviaOf(sf, cls));
           if (!members.length && !(ownJson && cls.heritageClauses?.length && inheritsCritical(ctx, cls))) continue;
           const anchor = cls.name.getStart();
@@ -165,7 +165,7 @@ export function criticalGenerator(options: CriticalOptions = {}): Generator {
             // `declare` goes after the accessibility and before `readonly`; it never has an `override`
             const override = modifiers.find(modifier => modifier.kind === SyntaxKind.OverrideKeyword);
             if (override) {
-              const end = override.end + (/^\s+/.exec(sf.text.slice(override.end))?.[0].length ?? 0);
+              const end = override.end + /^\s*/.exec(sf.text.slice(override.end))![0].length;
               edits.push({ start: override.getStart(), end, text: "", source: "critical", anchor: nameStart });
             }
             const readonly = modifiers.find(modifier => modifier.kind === SyntaxKind.ReadonlyKeyword);
@@ -194,7 +194,7 @@ export function criticalGenerator(options: CriticalOptions = {}): Generator {
           });
         }
 
-        if (importAnchor !== undefined && !new RegExp(`\\b${DEFINE.replace(/\$/g, "\\$")}\\b`).test(sf.text)) {
+        if (importAnchor !== undefined && !sf.text.includes(DEFINE)) {
           edits.push({
             start: 0,
             end: 0,

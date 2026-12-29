@@ -61,9 +61,11 @@ function collect(folder: string, attributes: CriticalAttributes, seen: Set<strin
   seen.add(folder);
   const critical: unknown = readJson(join(folder, "webda.module.json"))?.critical;
   for (const [name, classes] of Object.entries(critical && typeof critical === "object" ? critical : {})) {
-    const known = (attributes[name] ??= []);
+    // An attribute without a class declaring it is not one
     for (const className of Array.isArray(classes) ? classes : []) {
-      if (typeof className === "string" && !known.includes(className)) known.push(className);
+      if (typeof className === "string" && !attributes[name]?.includes(className)) {
+        (attributes[name] ??= []).push(className);
+      }
     }
   }
   const manifest = readJson(join(folder, "package.json")) ?? {};

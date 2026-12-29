@@ -444,6 +444,12 @@ describe("@webda/eslint-plugin rules", () => {
       },
       // Another attribute, a test, and a project without critical attribute
       { filename: "src/services/app.service.ts", options: [{ attributes }], code: `user.password.changedAt;` },
+      // A name that is only known when the code runs
+      {
+        filename: "src/services/app.service.ts",
+        options: [{ attributes }],
+        code: `user.password[name]; const { [name]: value } = action;`
+      },
       { filename: "src/services/app.service.spec.ts", options: [{ attributes }], code: `user.password.__hash;` },
       { filename: "src/services/app.service.ts", code: `user.password.__hash;` }
     ],
@@ -486,13 +492,24 @@ describe("@webda/eslint-plugin rules", () => {
       mkdirSync(dirname(join(root, file)), { recursive: true });
       writeFileSync(join(root, file), JSON.stringify(content));
     };
-    write("package.json", { name: "app", dependencies: { "@test/auth": "1.0.0", plain: "1.0.0" } });
+    // One of its dependencies is not installed, and another one has a package.json that cannot be read
+    write("package.json", {
+      name: "app",
+      dependencies: { "@test/auth": "1.0.0", plain: "1.0.0", missing: "1.0.0", broken: "1.0.0" }
+    });
+    write("node_modules/broken/webda.module.json", {
+      critical: { __broken: ["Broken"], __list: "Broken", __names: [1] }
+    });
+    mkdirSync(join(root, "node_modules/broken"), { recursive: true });
+    writeFileSync(join(root, "node_modules/broken/package.json"), "{");
     write("webda.module.json", { critical: { __apiKey: ["Account"] } });
     // A Webda module, which depends on another one
     write("node_modules/@test/auth/package.json", { name: "@test/auth", dependencies: { "@test/core": "1.0.0" } });
     write("node_modules/@test/auth/webda.module.json", { models: {} });
     write("node_modules/@test/core/package.json", { name: "@test/core", dependencies: { "@test/auth": "1.0.0" } });
-    write("node_modules/@test/core/webda.module.json", { critical: { __hash: ["Password"], __apiKey: ["Client"] } });
+    write("node_modules/@test/core/webda.module.json", {
+      critical: { __hash: ["Password"], __apiKey: ["Client", "Account"] }
+    });
     // Not a Webda module: not read
     write("node_modules/plain/package.json", { name: "plain", dependencies: { hidden: "1.0.0" } });
     write("node_modules/hidden/package.json", { name: "hidden" });
@@ -522,6 +539,27 @@ describe("@webda/eslint-plugin rules", () => {
           "src/services/app.service.ts"
         )
       ).toEqual([]);
+      // What a module records wrongly is left out
+      expect(lint(`a.__broken; b.__list; c.__names;`, "src/services/app.service.ts")).toEqual([
+        "__broken is a critical attribute of Broken: use a method of Broken, or disable this rule with a reason"
+      ]);
+      // A file that belongs to no package
+      const nowhere = realpathSync(mkdtempSync(join(tmpdir(), "webda-nowhere-")));
+      try {
+        const messages = new Linter({ cwd: nowhere }).verify(
+          `a.__apiKey;`,
+          {
+            files: ["**/*.ts"],
+            languageOptions: { parser: tseslint.parser as any },
+            plugins: { webda: plugin },
+            rules: { "webda/no-critical-read": "error" }
+          },
+          join(nowhere, "a.ts")
+        );
+        expect(messages).toEqual([]);
+      } finally {
+        rmSync(nowhere, { recursive: true, force: true });
+      }
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

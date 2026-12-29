@@ -53,6 +53,41 @@ describe("critical attributes", () => {
     expect(dated).not.toContain("declare");
   });
 
+  it("handles an override, an attribute without type, a class on one line and an unknown parent", () => {
+    const { text } = transform(
+      `${readFileSync(file, "utf8")}
+export class Overriding extends Credential {
+  override __hash?: string;
+}
+/** @WebdaModel */
+export class Untyped extends Model {
+  /** @critical */
+  __raw;
+}
+/** @WebdaModel */
+export class OneLine extends Model { /** @critical */ __one?: string; }
+export class Orphan extends Missing {
+  toJSON() {
+    return {};
+  }
+}
+export class Implementing implements Options {
+  secret: string;
+  toJSON() {
+    return {};
+  }
+}
+`
+    );
+    const part = (name: string) => text.slice(text.indexOf(`class ${name} `));
+    // \`override\` is not allowed on a declaration
+    expect(part("Overriding")).toMatch(/^class Overriding extends Credential \{\n {2}declare __hash\?: string;/);
+    expect(part("Untyped")).toContain("  declare __raw;");
+    expect(part("OneLine")).toContain(`declare __one?: string;   static {\n    __webdaCritical(this, ["__one"]);`);
+    // Nothing is known of its parent: left as it is
+    expect(part("Orphan")).not.toContain("__webdaCritical");
+  });
+
   it("is idempotent and type-checks", () => {
     const { text } = transform();
     expect(transform(text).text).toBe(text);

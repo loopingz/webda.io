@@ -1,3 +1,4 @@
+import { fingerprint, unreadable } from "./fingerprint.js";
 import { WEBDA_STORAGE } from "./storable.js";
 import { rawOf, recordChanges } from "./tracking.js";
 
@@ -18,33 +19,12 @@ const states = new WeakMap<object, Map<string, string>>();
 /** What was given to the store for a patch, by the patch of the caller, when it was copied */
 export const copiedPatches = new WeakMap<object, object>();
 const conditions = new WeakMap<object, WriteCondition>();
-let unreadable = 0;
 
 /** Where the key of the object is kept, next to its attributes */
 const KEY = "";
 
 /** Also known to another copy of this module */
 const LEFT_OUT = Symbol.for("webda.leftOut");
-
-/**
- * Text that changes when a value does
- * @param value - the value
- * @returns the text; a new one each time for a value that cannot be compared, which is then written
- */
-export function fingerprint(value: unknown): string {
-  try {
-    return `${JSON.stringify(value, function rawFields(this: any, key: string, json: any): unknown {
-      const raw = this[key];
-      if (typeof raw === "bigint") return `${raw}n`;
-      if (raw instanceof Map || raw instanceof Set) return [...raw];
-      // The fields that the `toJSON()` of a nested object may leave out
-      const fields = json !== raw && raw && !ArrayBuffer.isView(raw) ? Object.keys(raw) : [];
-      return fields.length ? { json, fields: { ...raw } } : json;
-    })}`;
-  } catch {
-    return `unreadable:${unreadable++}`;
-  }
-}
 
 /**
  * Get the key of an object
@@ -55,7 +35,7 @@ function keyOf(object: any): string {
   try {
     return String(object.getPrimaryKey());
   } catch {
-    return `unreadable:${unreadable++}`;
+    return unreadable();
   }
 }
 
@@ -293,3 +273,5 @@ export async function saveWhen(
     conditions.delete(target);
   }
 }
+
+export { fingerprint };

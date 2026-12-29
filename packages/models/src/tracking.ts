@@ -1,4 +1,5 @@
-import { fingerprint } from "./protectedwrites.js";
+import { isUnsafeKey } from "./paths.js";
+import { fingerprint } from "./fingerprint.js";
 import { WEBDA_STORAGE } from "./storable.js";
 
 /** Objects read from a repository */
@@ -23,6 +24,53 @@ interface Mark {
   whole?: true;
   /** The changed paths below this one */
   children?: Map<string, Mark>;
+}
+
+/**
+ * The changes of an editable model that a write in progress is sending
+ */
+export interface SentChanges extends ModelChanges {
+  /**
+   * The write succeeded: what was sent is no longer a change. What changed since it was sent still is.
+   */
+  written(): void;
+  /**
+   * The write failed: what was sent is a change again
+   */
+  failed(): void;
+}
+
+/**
+ * What a value holds, to find later whether it was changed in place
+ * @param value - the value
+ * @returns a text that changes with the content of the value
+ */
+function printOf(value: unknown): string {
+  // Their bytes are not properties: JSON sees an empty object
+  if (value instanceof ArrayBuffer) return `bytes:${new Uint8Array(value).join(",")}`;
+  if (value instanceof DataView) {
+    return `bytes:${new Uint8Array(value.buffer, value.byteOffset, value.byteLength).join(",")}`;
+  }
+  return fingerprint(value);
+}
+
+/**
+ * Tell the error of a method that used a `#private` member of its class through an editable form
+ * @param error - what the method threw
+ * @param target - the object behind the editable form
+ * @returns the error to throw: the same one when it is about something else
+ */
+function explainPrivate(error: unknown, target: object): unknown {
+  if (
+    !(error instanceof TypeError) ||
+    !/private (member|field|method|name|accessor)|must be an instance of class/i.test(error.message)
+  ) {
+    return error;
+  }
+  return new Error(
+    `${target.constructor?.name} has #private members: its editable form (getForUpdate(), forUpdate(), an action) cannot run the methods that use them. Declare them with the TypeScript 'private' keyword instead`,
+    { cause: error }
+  );
 }
 
 /**
@@ -106,6 +154,10 @@ class Tracker {
   private snapshots = new Map<string, { path: string[]; print: string }>();
   /** The views handed out, by path */
   private views = new Map<string, { raw: object; proxy: object }>();
+  /** The methods of the object as its view gives them, see {@link explainPrivate} */
+  private methods = new WeakMap<object, object>();
+  /** Counts the times the content of the object was replaced: a view of a former content is refused */
+  private generation = 0;
 
   /**
    * Follow an object
@@ -174,7 +226,7 @@ class Tracker {
   private snapshot(path: string[]): void {
     const id = path.join(SEPARATOR);
     if (!this.snapshots.has(id)) {
-      this.snapshots.set(id, { path, print: fingerprint(this.valueAt(path)) });
+      this.snapshots.set(id, { path, print: printOf(this.valueAt(path)) });
     }
   }
 
@@ -204,18 +256,48 @@ class Tracker {
     const known = this.views.get(id);
     if (known?.raw === raw) return known.proxy;
     const root = path.length === 0;
+    const generation = this.generation;
+    // The object a view was read from is no longer in the model once the model is read again
+    const current = () => {
+      if (!root && generation !== this.generation) {
+        throw new TypeError(
+          `'${path.join(".")}' was read before its model was refreshed: read it again from the model to change it`
+        );
+      }
+    };
+    // An accessor of the class runs with the view as `this`
+    const guarded = <R>(run: () => R): R => {
+      try {
+        return run();
+      } catch (error) {
+        throw root ? explainPrivate(error, raw) : error;
+      }
+    };
     const proxy = new Proxy(raw, {
       get: (target, key, receiver) => {
-        const value = Reflect.get(target, key, receiver);
+        const value = guarded(() => Reflect.get(target, key, receiver));
+        if (root && typeof value === "function" && typeof key === "string" && key !== "constructor") {
+          return this.method(value);
+        }
         if (typeof key === "symbol" || value === null || typeof value !== "object") return value;
         const descriptor = Reflect.getOwnPropertyDescriptor(target, key);
         if (descriptor && !descriptor.configurable && !descriptor.writable && "value" in descriptor) {
           // A proxy must answer the value of a constant
           return value;
         }
+        // What an object inherits is not a part of it
+        if (!root && !descriptor) return value;
+        if (root && isAccessor(target, key)) {
+          // Another accessor records its own changes
+          const storage = (target as any)[WEBDA_STORAGE] ?? {};
+          if (!(key in storage)) return value;
+          // What a getter gives may not be what is stored: a change below it is then a change of the attribute
+          return this.child(value, [key], storage[key] === value ? list : [key]);
+        }
         return this.child(value, [...path, key], list);
       },
       set: (target, key, value, receiver) => {
+        current();
         value = rawOf(value);
         if (typeof key === "symbol") {
           // The symbols of a model hold what the framework keeps about it
@@ -225,7 +307,7 @@ class Tracker {
         const existed = key in target;
         const accessor = isAccessor(target, key);
         const before = accessor ? undefined : Reflect.get(target, key, receiver);
-        if (!Reflect.set(target, key, value, receiver)) return false;
+        if (!guarded(() => Reflect.set(target, key, value, receiver))) return false;
         if (accessor) {
           // An accessor of the class of a model is stored only when it keeps its value in the storage of the model:
           // what another one writes is recorded by its own assignments
@@ -237,6 +319,7 @@ class Tracker {
         return true;
       },
       deleteProperty: (target, key) => {
+        current();
         const existed = Object.hasOwn(target, key);
         if (!Reflect.deleteProperty(target, key)) return false;
         if (existed && (typeof key !== "symbol" || !root)) {
@@ -251,11 +334,43 @@ class Tracker {
   }
 
   /**
+   * Give a method of the object as its view calls it: with the view as `this`, and an error that says why when the
+   * method uses a `#private` member, which only the object itself has
+   * @param method - the method
+   * @returns the method to call, the same one each time
+   */
+  private method(method: (...args: unknown[]) => unknown): object {
+    let wrapped = this.methods.get(method);
+    if (!wrapped) {
+      const target = this.target;
+      /**
+       * Call the method on what it was called on
+       * @param args - its arguments
+       * @returns what it returns
+       */
+      wrapped = function viaEditable(this: unknown, ...args: unknown[]): unknown {
+        try {
+          const result = method.apply(this, args);
+          return result instanceof Promise
+            ? result.catch(error => {
+                throw explainPrivate(error, target);
+              })
+            : result;
+        } catch (error) {
+          throw explainPrivate(error, target);
+        }
+      };
+      this.methods.set(method, wrapped);
+    }
+    return wrapped;
+  }
+
+  /**
    * Record the values that were changed in place since they were read
    */
   private compare(): void {
     for (const { path, print } of this.snapshots.values()) {
-      if (fingerprint(this.valueAt(path)) !== print) this.mark(path);
+      if (printOf(this.valueAt(path)) !== print) this.mark(path);
     }
   }
 
@@ -275,13 +390,23 @@ class Tracker {
     const written: Mark = {};
     let whole = false;
     for (const path of paths) {
-      const dotted = path.findIndex(segment => segment === "" || segment.includes("."));
+      // So is a key that names a prototype: no store walks one
+      const dotted = path.findIndex(segment => segment === "" || segment.includes(".") || isUnsafeKey(segment));
       if (dotted === 0) whole = true;
       else markPath(written, dotted === -1 ? path : path.slice(0, dotted));
     }
     const patch: Record<string, unknown> = {};
+    // An attribute is written as the model stores it: an accessor may keep another value than the one it gives
+    let form: any;
+    const stored = (name: string) => {
+      form ??= typeof (this.target as any).toJSON === "function" ? (this.target as any).toJSON() : this.target;
+      return form !== null && typeof form === "object" && Object.hasOwn(form, name) ? form[name] : undefined;
+    };
     const fill = (node: Mark, path: string[]) => {
-      if (node.whole) patch[path.join(".")] = this.valueAt(path);
+      if (node.whole) {
+        const value = this.valueAt(path);
+        patch[path.join(".")] = path.length === 1 && value !== undefined ? (stored(path[0]) ?? value) : value;
+      }
       node.children?.forEach((child, segment) => fill(child, [...path, segment]));
     };
     fill(written, []);
@@ -289,13 +414,47 @@ class Tracker {
   }
 
   /**
-   * Forget the changes: they are written, or replaced by what the store holds
+   * Take the changes for a write: a change made while the write is in progress is one of the next write
+   * @returns the changes, and what to call when the write ends
    */
-  clear(): void {
+  send(): SentChanges {
+    const changes = this.changes();
+    const sent = this.marks;
     this.marks = {};
+    const prints = [...this.snapshots.values()].map(
+      snapshot => [snapshot, printOf(this.valueAt(snapshot.path))] as const
+    );
+    return {
+      ...changes,
+      written: () => {
+        // A value changed in place since it was sent differs from what was sent
+        prints.forEach(([snapshot, print]) => (snapshot.print = print));
+      },
+      failed: () => {
+        const restore = (node: Mark, path: string[]) => {
+          if (node.whole) this.mark(path);
+          node.children?.forEach((child, segment) => restore(child, [...path, segment]));
+        };
+        restore(sent, []);
+      }
+    };
+  }
+
+  /**
+   * Forget the changes: they are replaced by what the store holds
+   * @param replaced - the content of the object was read again: the views of its former content are refused
+   */
+  clear(replaced: boolean = false): void {
+    this.marks = {};
+    if (replaced) {
+      this.generation++;
+      const root = this.views.get("")!;
+      this.views.clear();
+      this.views.set("", root);
+    }
     // The code may still hold a value it read before, and change it later
     for (const snapshot of this.snapshots.values()) {
-      snapshot.print = fingerprint(this.valueAt(snapshot.path));
+      snapshot.print = printOf(this.valueAt(snapshot.path));
     }
   }
 }
@@ -378,11 +537,21 @@ export function recordChanges(object: object, paths: string[][]): () => void {
 }
 
 /**
- * Forget the changes of an object: they were written, or replaced by what the store holds
+ * Take the changes of an object for a write: what changes while the write is in progress stays to write
  * @param object - the object, or its editable form
+ * @returns the changes with what to call when the write ends, undefined for an object that was never asked for update
  */
-export function clearChanges(object: object): void {
-  trackers.get(rawOf(object))?.clear();
+export function sendChanges(object: object): SentChanges | undefined {
+  return trackers.get(rawOf(object))?.send();
+}
+
+/**
+ * Forget the changes of an object: they are replaced by what the store holds
+ * @param object - the object, or its editable form
+ * @param replaced - the content of the object was read again, see {@link Model.refresh}
+ */
+export function clearChanges(object: object, replaced: boolean = false): void {
+  trackers.get(rawOf(object))?.clear(replaced);
 }
 
 /**
@@ -405,11 +574,15 @@ export function isSavedWhole(object: object): boolean {
  */
 export async function saveWhole(object: { save(): Promise<unknown> }): Promise<void> {
   const target = rawOf(object);
+  const sent = sendChanges(target);
   wholes.add(target);
   try {
     await object.save();
+  } catch (error) {
+    sent?.failed();
+    throw error;
   } finally {
     wholes.delete(target);
   }
-  clearChanges(target);
+  sent?.written();
 }

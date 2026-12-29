@@ -4,7 +4,7 @@ import { UuidModel } from "./model.model.js";
 import { MemoryRepository } from "./repositories/memory.js";
 import { EventRepository } from "./repositories/event.js";
 import { registerRepository } from "./repositories/hooks.js";
-import { WEBDA_STORAGE } from "./storable.js";
+import { WEBDA_GENERATED, WEBDA_STORAGE } from "./storable.js";
 import { ModelLink } from "./relations.js";
 import {
   changesOf,
@@ -64,6 +64,38 @@ class Account extends UuidModel {
   }
 
   /**
+   * An attribute of the storage that is given as it is kept
+   * @returns the object kept
+   */
+  get box(): { size: number; lid?: { open: boolean } } {
+    return (this as any)[WEBDA_STORAGE].box;
+  }
+
+  set box(value: { size: number; lid?: { open: boolean } }) {
+    (this as any)[WEBDA_STORAGE].box = value;
+  }
+
+  /**
+   * An attribute of the storage that is given in another form than the one kept
+   * @returns the lines of the text kept
+   */
+  get lines(): string[] {
+    return ((this as any)[WEBDA_STORAGE].lines ?? "").split("\n");
+  }
+
+  set lines(value: string[] | string) {
+    (this as any)[WEBDA_STORAGE].lines = Array.isArray(value) ? value.join("\n") : value;
+  }
+
+  /**
+   * As the compiler writes it: the attributes with what the storage keeps
+   * @returns what is stored
+   */
+  toJSON(): any {
+    return { ...this, ...(this as any)[WEBDA_STORAGE] };
+  }
+
+  /**
    * An accessor that is not stored: it writes another attribute
    */
   set title(value: string) {
@@ -81,7 +113,90 @@ class Account extends UuidModel {
     return this.save();
   }
 }
+Object.defineProperty(Account.prototype.toJSON, WEBDA_GENERATED, { value: true });
 Account.registerSerializer();
+
+/**
+ * Keeps a counter that only an object of the class can reach
+ */
+class Vault extends UuidModel {
+  name!: string;
+  #opened = 0;
+
+  constructor(data: any = {}) {
+    super(data);
+    Object.assign(this, data);
+  }
+
+  /**
+   * Count an opening
+   * @returns the number of openings
+   */
+  open(): number {
+    return ++this.#opened;
+  }
+
+  /**
+   * Count an opening, later
+   * @returns the number of openings
+   */
+  async openLater(): Promise<number> {
+    await Promise.resolve();
+    return ++this.#opened;
+  }
+
+  /**
+   * A getter that reads the counter
+   * @returns the number of openings
+   */
+  get openings(): number {
+    return this.#opened;
+  }
+
+  set openings(value: number) {
+    this.#opened = value;
+  }
+
+  /**
+   * Fail for another reason
+   */
+  fail(): void {
+    throw new TypeError("not about the class");
+  }
+
+  /**
+   * Fail for another reason, later
+   */
+  async failLater(): Promise<void> {
+    throw new RangeError("out of range");
+  }
+}
+Vault.registerSerializer();
+
+/**
+ * Stores its secret sealed: its `toJSON()` is its stored form
+ */
+class Sealing extends UuidModel {
+  name!: string;
+  secret!: string;
+
+  constructor(data: any = {}) {
+    super(data);
+    const { sealed, ...attributes } = data;
+    Object.assign(this, attributes);
+    if (sealed) this.secret = sealed.replace(/^sealed:/, "");
+  }
+
+  /**
+   * Seal the secret
+   * @returns what is stored
+   */
+  toJSON(): any {
+    const { secret, ...attributes } = this as any;
+    return { ...attributes, sealed: `sealed:${secret}` };
+  }
+}
+Sealing.registerSerializer();
 
 /**
  * Repository that keeps the patches it is given
@@ -493,17 +608,199 @@ class TrackingTest {
       return patch(key, data, ...condition);
     };
     const loud = await Loud.ref("l").getForUpdate();
+    // Nothing changed: nothing is written
+    await loud.save();
+    assert.deepStrictEqual(patches, []);
     loud.locale = "fr";
     await loud.save();
-    assert.deepStrictEqual(patches, [{ locale: "fr" }]);
     loud.locale = "it";
     await saveWhole(loud);
     assert.ok(
-      patches.slice(1).every(data => data instanceof Loud),
-      "a whole save should write the object, not a patch of the changes"
+      patches.every(data => data instanceof Loud),
+      "a model with its own toJSON() should be written whole, not as a patch of the changes"
     );
     assert.strictEqual(((await repo.get("l")) as any).locale, "it");
     assert.deepStrictEqual(changesOf(loud)!.patch, {});
+  }
+
+  @test
+  async sealedByItsToJSON() {
+    const repo = new MemoryRepository<typeof Sealing>(Sealing, ["uuid"]);
+    registerRepository(Sealing, repo);
+    await repo.create(new Sealing({ uuid: "s", name: "one", secret: "first" }) as any);
+    const written: any[] = [];
+    const patch = repo.patch.bind(repo);
+    repo.patch = async (key: any, data: any, field?: any, expected?: any) => {
+      written.push(JSON.parse(JSON.stringify({ data, field, expected })));
+      return patch(key, data, field, expected);
+    };
+    repo.update = async () => assert.fail("it should be written as a created object is");
+    const sealing = await Sealing.ref("s").getForUpdate();
+    sealing.secret = "second";
+    sealing.name = "two";
+    await sealing.save();
+    // The object is written, not its attributes
+    assert.deepStrictEqual(written, [{ data: { uuid: "s", name: "two", sealed: "sealed:second" } }]);
+    // A toJSON() set on the object itself is one too
+    const own = await Sealing.ref("s").getForUpdate();
+    Object.defineProperty(rawOf(own), "toJSON", { value: () => ({ uuid: "s", name: "own", sealed: "sealed:third" }) });
+    own.name = "two again";
+    await saveWhen(own, "name", "two");
+    assert.deepStrictEqual(written[1], {
+      data: { uuid: "s", name: "own", sealed: "sealed:third" },
+      field: "name",
+      expected: "two"
+    });
+  }
+
+  @test
+  async changedWhileItIsSaved() {
+    const account = await Account.ref("a").getForUpdate();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => (release = resolve));
+    const patch = this.repo.patch.bind(this.repo);
+    this.repo.patch = async (key: any, data: any, field?: any, condition?: any) => {
+      await patch(key, data, field, condition);
+      await held;
+    };
+    account.name = "one";
+    account.when.setUTCFullYear(2030);
+    const saving = account.save();
+    await Promise.resolve();
+    account.locale = "fr";
+    account.settings.theme = "dark";
+    account.when.setUTCFullYear(2031);
+    release();
+    await saving;
+    // What was written is no longer a change, what changed since still is
+    assert.deepStrictEqual(Object.keys(changesOf(account)!.patch).sort(), ["locale", "settings.theme", "when"]);
+    this.repo.patch = patch;
+    await account.save();
+    const stored: any = await this.repo.get("a");
+    assert.strictEqual(stored.name, "one");
+    assert.strictEqual(stored.locale, "fr");
+    assert.strictEqual(stored.settings.theme, "dark");
+    assert.strictEqual(stored.when.getUTCFullYear(), 2031);
+    assert.deepStrictEqual(changesOf(account)!.patch, {});
+  }
+
+  @test
+  async failedSaveKeepsItsChanges() {
+    const account = await Account.ref("a").getForUpdate();
+    const { patch, update } = this.repo;
+    this.repo.patch = async () => {
+      account.locale = "fr";
+      throw new Error("store is down");
+    };
+    this.repo.update = this.repo.patch as any;
+    account.name = "kept";
+    account.settings.nested.level = 2;
+    await assert.rejects(() => account.save(), /store is down/);
+    assert.deepStrictEqual(changesOf(account)!.patch, { name: "kept", "settings.nested.level": 2, locale: "fr" });
+    await assert.rejects(() => saveWhole(account), /store is down/);
+    assert.deepStrictEqual(Object.keys(changesOf(account)!.patch).sort(), ["locale", "name", "settings.nested.level"]);
+    this.repo.patch = patch;
+    this.repo.update = update;
+    await account.save();
+    assert.strictEqual(((await this.repo.get("a")) as any).settings.nested.level, 2);
+  }
+
+  @test
+  async attributesBehindAccessors() {
+    await this.repo.patch("a", { box: { size: 1, lid: { open: false } }, lines: "a\nb" } as any);
+    this.repo.patches = [];
+    const account = await Account.ref("a").getForUpdate();
+    // Given as it is kept: its paths are written
+    account.box.lid!.open = true;
+    assert.deepStrictEqual(changesOf(account)!.patch, { "box.lid.open": true });
+    await account.save();
+    // Given in another form: the attribute is written, as the model keeps it
+    account.lines.push("c");
+    assert.deepStrictEqual(changesOf(account)!.patch, { lines: "a\nb" });
+    account.lines = [...account.lines, "c"];
+    assert.deepStrictEqual(changesOf(account)!.patch, { lines: "a\nb\nc" });
+    await account.save();
+    assert.deepStrictEqual(this.repo.patches, [{ "box.lid.open": true }, { lines: "a\nb\nc" }]);
+    const stored: any = await this.repo.get("a");
+    assert.deepStrictEqual(stored.lines, ["a", "b", "c"]);
+    assert.deepStrictEqual(stored.box, { size: 1, lid: { open: true } });
+  }
+
+  @test
+  async privateMembers() {
+    const repo = new MemoryRepository<typeof Vault>(Vault, ["uuid"]);
+    registerRepository(Vault, repo);
+    await repo.create(new Vault({ uuid: "v", name: "vault" }) as any);
+    const read = await Vault.ref("v").get();
+    assert.strictEqual(read.open(), 1);
+    const vault = read.forUpdate();
+    const explained = /Vault has #private members.*TypeScript 'private'/;
+    assert.throws(() => vault.open(), explained);
+    await assert.rejects(() => vault.openLater(), explained);
+    assert.throws(() => vault.openings, explained);
+    assert.throws(() => (vault.openings = 2), explained);
+    // Another error is the one of the method
+    assert.throws(() => vault.fail(), /not about the class/);
+    await assert.rejects(() => vault.failLater(), RangeError);
+    assert.strictEqual(vault.open, vault.open);
+    vault.name = "renamed";
+    await vault.save();
+    assert.strictEqual((await Vault.ref("v").get()).name, "renamed");
+  }
+
+  @test
+  async keysThatNameAPrototype() {
+    const account = await Account.ref("a").getForUpdate();
+    account.settings.constructor = "built";
+    account.settings.nested.prototype = { a: 1 };
+    assert.deepStrictEqual(Object.keys(changesOf(account)!.patch), ["settings"]);
+    await account.save();
+    let stored: any = await this.repo.get("a");
+    assert.strictEqual(stored.settings.constructor, "built");
+    assert.deepStrictEqual(stored.settings.nested.prototype, { a: 1 });
+    assert.strictEqual(stored.settings.theme, "light");
+    // Below such a key, its parent is written
+    account.settings.nested.prototype.a = 2;
+    assert.deepStrictEqual(Object.keys(changesOf(account)!.patch), ["settings.nested"]);
+    await account.save();
+    stored = await this.repo.get("a");
+    assert.strictEqual(stored.settings.nested.prototype.a, 2);
+    // What an object inherits is read as it is
+    assert.strictEqual(typeof account.settings.nested.hasOwnProperty, "function");
+    assert.strictEqual(({} as any).a, undefined);
+  }
+
+  @test
+  async bytesChangedInPlace() {
+    const bytes = new Uint8Array([1, 2, 3]);
+    await this.repo.patch("a", { settings: { theme: "light", nested: { level: 1 } } } as any);
+    const account = await Account.ref("a").getForUpdate();
+    rawOf(account).settings.buffer = bytes.buffer;
+    rawOf(account).settings.view = new DataView(new ArrayBuffer(2));
+    assert.ok(account.settings.buffer instanceof ArrayBuffer);
+    assert.ok(account.settings.view instanceof DataView);
+    assert.deepStrictEqual(changesOf(account)!.patch, {});
+    bytes[0] = 9;
+    assert.deepStrictEqual(Object.keys(changesOf(account)!.patch), ["settings.buffer"]);
+    account.settings.view.setUint8(1, 7);
+    assert.deepStrictEqual(Object.keys(changesOf(account)!.patch), ["settings.buffer", "settings.view"]);
+  }
+
+  @test
+  async valuesReadBeforeARefresh() {
+    const account = await Account.ref("a").getForUpdate();
+    const settings = account.settings;
+    const tags = account.tags;
+    await account.refresh();
+    // They are no longer in the model: a change through them would be lost
+    assert.throws(() => (settings.theme = "dark"), /'settings' was read before its model was refreshed/);
+    assert.throws(() => delete settings.theme, /refreshed/);
+    assert.throws(() => tags.push("two"), /refreshed/);
+    assert.strictEqual(settings.theme, "light");
+    account.settings.theme = "dark";
+    account.name = "after";
+    await account.save();
+    assert.deepStrictEqual(this.repo.patches, [{ name: "after", "settings.theme": "dark" }]);
   }
 
   @test

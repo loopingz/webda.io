@@ -57,6 +57,12 @@ const BUILTINS: Record<string, BuiltinRule> = Object.fromEntries(
 /** An attribute whose type is coerced, that cannot get its accessor. */
 const WQL_NO_ACCESSOR = 9007;
 
+/** A `#private` member of a model: only the object itself has it, not the editable form its actions run on. */
+const WQL_PRIVATE_MEMBER = 9008;
+
+/** Set on the generated `toJSON`, so that it is not taken for a stored form the model wrote for itself. */
+const GENERATED_MARK = `Symbol.for("webda.generated")`;
+
 /** Class names treated as model bases. */
 const MODEL_BASES = new Set(["Model", "UuidModel", "CoreModel"]);
 
@@ -911,6 +917,7 @@ function renderToJson(i: string): string {
     `${i}  Object.assign(result, (this as any)[WEBDA_STORAGE]);`,
     `${i}  return result;`,
     `${i}}`,
+    `${i}static { Object.defineProperty(this.prototype.toJSON, ${GENERATED_MARK}, { value: true }); }`,
     ""
   ].join("\n");
 }
@@ -954,6 +961,19 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
           if (!eligible) continue;
           const storageExpr = isParameters ? "this.__storage" : "this[WEBDA_STORAGE]";
           let transformed = false;
+
+          for (const m of isModel ? cls.members : []) {
+            const name = (m as any).name;
+            if (name?.kind !== SyntaxKind.PrivateIdentifier) continue;
+            const start = name.getStart();
+            diagnostics.push({
+              start,
+              length: name.end - start,
+              code: WQL_PRIVATE_MEMBER,
+              severity: "warning",
+              messageText: `'${ctx.textOf(sf, name)}' is a #private member: the methods that use it cannot run on the editable form of the model (getForUpdate(), forUpdate(), an action). Declare it with the 'private' keyword instead`
+            });
+          }
 
           // Never clobber an explicitly written accessor.
           const existing = new Set<string>();

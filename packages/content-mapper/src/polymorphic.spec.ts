@@ -116,8 +116,9 @@ describe("polymorphic accessor generation", () => {
       const reloaded = await Report.ref("report").get();
       expect(reloaded.links.toJSON()).toEqual(report.links.toJSON());
       expect(reloaded.links[2].key).toEqual({ tenant: "acme", id: 42 });
-      reloaded.links[0].rel = "updated";
-      await reloaded.save();
+      const editable = reloaded.forUpdate();
+      editable.links[0].rel = "updated";
+      await editable.save();
       expect((await Report.ref("report").get()).links[0].rel).toBe("updated");
       expect(reloaded.toDTO().links[0]).toEqual({ model: "App/Task", key: "one", rel: "updated" });
     } finally {

@@ -7,7 +7,16 @@ const UNSAFE = ["__proto__", "constructor", "prototype"];
  * @returns true when one of its keys names a prototype
  */
 export function isUnsafePath(path: string): boolean {
-  return path.split(".").some(segment => UNSAFE.includes(segment));
+  return path.split(".").some(isUnsafeKey);
+}
+
+/**
+ * Whether a key names a prototype
+ * @param key - the key
+ * @returns true for `__proto__`, `constructor` and `prototype`
+ */
+export function isUnsafeKey(key: string): boolean {
+  return UNSAFE.includes(key);
 }
 
 /**
@@ -22,22 +31,22 @@ export function hasPaths(patch: object): boolean {
 /**
  * Write the value named by a path in an object, as every store does for a patch
  *
- * The objects missing on the way are created, a value that is not an object is replaced by one. `undefined` removes
- * the last key.
+ * The objects missing on the way are created, a value that is not an object (`null`, a text, a list) is replaced by
+ * one. `undefined` removes the last key.
  * @param object - the object
  * @param path - the path, its keys joined with dots
  * @param value - the value
  * @throws Error for a path that names a prototype
  */
 export function applyPath(object: any, path: string, value: unknown): void {
-  if (isUnsafePath(path)) throw new Error(`Invalid path '${path}'`);
+  if (isUnsafePath(path)) throw new TypeError(`Invalid path '${path}'`);
   const segments = path.split(".");
   const last = segments.pop()!;
   let holder = object;
   for (const [depth, segment] of segments.entries()) {
     // The attributes of a model may be accessors of its class
     const next = depth === 0 || Object.hasOwn(holder, segment) ? holder[segment] : undefined;
-    if (next === null || typeof next !== "object") {
+    if (next === null || typeof next !== "object" || Array.isArray(next)) {
       if (depth === 0) holder[segment] = {};
       else Object.defineProperty(holder, segment, { value: {}, writable: true, enumerable: true, configurable: true });
     }
@@ -95,7 +104,7 @@ export function readPatch(patch: object): PatchWrites {
   for (const [key, value] of Object.entries(patch)) {
     if (key.includes(".")) {
       const path = key.split(".");
-      if (isUnsafePath(key) || path.includes("")) throw new Error(`Invalid path '${key}'`);
+      if (isUnsafePath(key) || path.includes("")) throw new TypeError(`Invalid path '${key}'`);
       writes.paths.push({ path, value });
     } else if (value === undefined) {
       writes.removed.push(key);

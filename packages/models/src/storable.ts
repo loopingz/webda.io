@@ -27,6 +27,11 @@ export const WEBDA_EVENTS: unique symbol = Symbol("Events definition");
 /**
  * Symbol for internal storage of model properties that require custom getters/setters (e.g. for handling multiple input types like Date).
  */
+/**
+ * Set on the `toJSON()` that the compiler adds to a model: it is not a stored form the model wrote for itself
+ */
+export const WEBDA_GENERATED: unique symbol = Symbol.for("webda.generated");
+
 export const WEBDA_STORAGE: unique symbol = Symbol("Storage definition");
 /**
  * Raw storage key carried (non-enumerable) by a primary key parsed from a legacy UID

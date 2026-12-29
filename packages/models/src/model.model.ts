@@ -4,6 +4,7 @@ import {
   type PK,
   type PrimaryKeyType,
   type Storable,
+  WEBDA_GENERATED,
   WEBDA_PRIMARY_KEY_SEPARATOR,
   WEBDA_STORAGE,
   ModelClass
@@ -18,7 +19,7 @@ import { LoadParameters } from "./types.js";
 import { RepositoryStorageClassMixIn } from "./repositories/hooks.js";
 import { isStored, protectedPatch, rememberProtected, writeConditionOf } from "./protectedwrites.js";
 import { convertToPublicForm, setDefaultDTO, toJSONData } from "./dto.js";
-import { changesOf, clearChanges, forUpdate, isForUpdate, isLoaded, isSavedWhole, rawOf } from "./tracking.js";
+import { clearChanges, forUpdate, isForUpdate, isLoaded, isSavedWhole, rawOf, sendChanges } from "./tracking.js";
 import { applyPath, isUnsafePath } from "./paths.js";
 
 /**
@@ -123,6 +124,21 @@ export interface CanActContext {
    */
   getCurrentUserId(): string | undefined;
   [key: string]: any;
+}
+
+/**
+ * Whether a model defines what is stored for it: a `toJSON()` written in its class, in a parent class or on the object
+ *
+ * Its attributes cannot be written one by one: what is stored is what its `toJSON()` gives for the whole object.
+ * @param object - the model
+ * @returns true when a `toJSON()` other than the one of {@link Model} and the ones the compiler adds applies
+ */
+function hasStoredForm(object: object): boolean {
+  for (let holder = object; holder && holder !== Model.prototype; holder = Object.getPrototypeOf(holder)) {
+    const toJSON = Object.getOwnPropertyDescriptor(holder, "toJSON")?.value;
+    if (toJSON && !toJSON[WEBDA_GENERATED]) return true;
+  }
+  return false;
 }
 
 /**
@@ -341,7 +357,7 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
     const data = await repo.get(target.getPrimaryKey());
     Object.assign(target, data);
     // What was changed and not saved is replaced by what the store holds
-    clearChanges(target);
+    clearChanges(target, true);
     // An object the application created stays one: its save still writes it whole
     rememberProtected(target);
     return this;
@@ -375,19 +391,30 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
     const { field, expected } = writeConditionOf(target) ?? {};
     if (isLoaded(target) && !isSavedWhole(target)) {
       if (!isForUpdate(target)) {
-        throw new Error(
+        throw new TypeError(
           `${target.constructor.name} was read with get(): it is read-only. Read it with getForUpdate(), or call forUpdate() on it, to save it`
         );
       }
-      const { patch, whole } = changesOf(target)!;
-      if (whole) {
-        await repo.update(target as Helpers<this>, field as never, expected as never);
-      } else if (Object.keys(patch).length) {
-        const written = protectedPatch(target);
-        await repo.patch(target.getPrimaryKey(), patch as Partial<this>, field as never, expected as never);
-        written(patch);
+      // What changes while the store is written is left for the next save
+      const sent = sendChanges(target)!;
+      const { patch } = sent;
+      try {
+        if (sent.whole) {
+          await repo.update(target as Helpers<this>, field as never, expected as never);
+        } else if (Object.keys(patch).length && hasStoredForm(target)) {
+          // Its attributes are not what is stored: the object is written, as the save of a created object that the
+          // store already holds does
+          await repo.patch(target.getPrimaryKey(), target, field as never, expected as never);
+        } else if (Object.keys(patch).length) {
+          const written = protectedPatch(target);
+          await repo.patch(target.getPrimaryKey(), patch as Partial<this>, field as never, expected as never);
+          written(patch);
+        }
+      } catch (error) {
+        sent.failed();
+        throw error;
       }
-      clearChanges(target);
+      sent.written();
     } else if (field && (isStored(target) || (await repo.exists(target.getPrimaryKey())))) {
       await repo.patch(target.getPrimaryKey(), target, field as never, expected as never);
     } else {
@@ -519,7 +546,7 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
     const patch: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(data)) {
       if (key.includes(".")) {
-        if (isUnsafePath(key)) throw new Error(`Invalid path '${key}'`);
+        if (isUnsafePath(key)) throw new TypeError(`Invalid path '${key}'`);
         patch[key] = value;
       } else {
         attributes[key] = value;

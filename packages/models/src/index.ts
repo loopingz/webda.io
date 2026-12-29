@@ -16,6 +16,7 @@ export { SECOND_KEY_PREFIX, secondKeyPrefix } from "./repositories/secondkey.js"
 export * from "./storable.js";
 export {
   forUpdate,
+  saveWhole,
   isForUpdate,
   isLoaded,
   markLoaded,

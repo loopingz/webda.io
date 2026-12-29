@@ -3,6 +3,7 @@ import { Service } from "../services/service.js";
 import { ServiceParameters } from "./serviceparameters.js";
 import { CoreModel } from "../models/coremodel.model.js";
 import type { JSONSchema7 } from "json-schema";
+import type { ReadOnly } from "@webda/models";
 import { escape, QueryValidator } from "@webda/ql";
 import * as WebdaError from "../errors/errors.js";
 import { assertFilterOnly, assertVisibleFields, checkModelPermission } from "../models/permissions.js";
@@ -380,7 +381,7 @@ export class AuditService extends Service<AuditServiceParameters> {
     filter: string,
     limit?: number,
     continuationToken?: string
-  ): Promise<{ results: AuditEntry[]; continuationToken?: string }> {
+  ): Promise<{ results: ReadOnly<AuditEntry>[]; continuationToken?: string }> {
     const pageSize = Math.min(Math.max(Math.floor(Number(limit)) || DEFAULT_PAGE_SIZE, 1), MAX_PAGE_SIZE);
     let query = `${filter} ORDER BY timestamp DESC LIMIT ${pageSize}`;
     if (continuationToken) {

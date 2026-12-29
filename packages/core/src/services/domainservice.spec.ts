@@ -17,7 +17,7 @@ import { OperationContext } from "../contexts/operationcontext.js";
 import * as WebdaError from "../errors/errors.js";
 import { ROUTE_PARENTS } from "../models/permissions.js";
 import { useApplication, useModel } from "../application/hooks.js";
-import { MemoryRepository, registerRepository, UnknownStoredTypeError } from "@webda/models";
+import { isForUpdate, MemoryRepository, registerRepository, UnknownStoredTypeError } from "@webda/models";
 import type { UuidModel } from "@webda/models";
 import { runWithContext } from "../contexts/execution.js";
 import { useDynamicService, useModelMetadata } from "../core/hooks.js";
@@ -549,6 +549,84 @@ class DomainServiceTest extends WebdaApplicationTest {
     // Verify the patch was applied in the repo
     const patched = await repo.get(uuid);
     assert.strictEqual((patched as any).name, "Patched");
+  }
+
+  @test
+  async modelPatchWritesOnlyTheAttributesOfTheInput() {
+    const { Brand, repo } = this.setupBrandRepo();
+    const uuid = "550e8400-e29b-41d4-a716-446655440011";
+    await Brand.create({ uuid, name: "Original", country: "FR" } as any);
+    const patches: any[] = [];
+    const patch = repo.patch.bind(repo);
+    repo.patch = async (key: any, data: any, ...condition: any[]) => {
+      patches.push({ ...data });
+      return patch(key, data, ...condition);
+    };
+    const call = async (input: any) => {
+      const ctx = new FakeOpContext();
+      await ctx.init();
+      ctx.setParameters({ uuid });
+      ctx.setInput(JSON.stringify(input));
+      await callOperation(ctx, "Brand.Patch");
+    };
+    await call({ name: "Patched" });
+    assert.deepStrictEqual(patches, [{ name: "Patched" }]);
+    // A path would write inside an attribute without being checked against the schema of the model
+    await assert.rejects(() => call({ "name.first": "x" }), WebdaError.BadRequest);
+    assert.strictEqual(patches.length, 1);
+  }
+
+  @test
+  async modelUpdateWritesTheWholeObject() {
+    const { Brand, repo } = this.setupBrandRepo();
+    const uuid = "550e8400-e29b-41d4-a716-446655440012";
+    await Brand.create({ uuid, name: "Before" } as any);
+    const written: any[] = [];
+    const patch = repo.patch.bind(repo);
+    repo.patch = async (key: any, data: any, ...condition: any[]) => {
+      written.push(data);
+      return patch(key, data, ...condition);
+    };
+    const ctx = new FakeOpContext();
+    await ctx.init();
+    ctx.setParameters({ uuid });
+    ctx.setInput(JSON.stringify({ uuid, name: "After" }));
+    await callOperation(ctx, "Brand.Update");
+    assert.strictEqual(written.length, 1);
+    assert.ok(written[0] instanceof Brand, "an update should write the object itself");
+    assert.strictEqual(((await repo.get(uuid)) as any).name, "After");
+  }
+
+  @test
+  async modelActionRunsOnTheEditableObject() {
+    const { Classroom } = this.setupClassroomRepos();
+    const uuid = "550e8400-e29b-41d4-a716-446655440013";
+    await Classroom.create({ uuid, name: "Before" } as any);
+    const repo: any = Classroom.getRepository();
+    const patches: any[] = [];
+    const patch = repo.patch.bind(repo);
+    repo.patch = async (key: any, data: any, ...condition: any[]) => {
+      patches.push({ ...data });
+      return patch(key, data, ...condition);
+    };
+    const prototype: any = Classroom.prototype;
+    const test = prototype.test;
+    prototype.test = async function rename(this: any) {
+      this.name = "Renamed";
+      await this.save();
+      return isForUpdate(this);
+    };
+    try {
+      const ctx = new FakeOpContext();
+      await ctx.init();
+      ctx.newSession().login("test", "test");
+      ctx.setParameters({ uuid });
+      await callOperation(ctx, "Classroom.Test");
+      assert.strictEqual(ctx.getOutput(), "true");
+      assert.deepStrictEqual(patches, [{ name: "Renamed" }]);
+    } finally {
+      prototype.test = test;
+    }
   }
 
   @test

@@ -100,7 +100,7 @@ export async function* findModelBacklinks(
           ...(token ? { offset: token } : {})
         })
       );
-      for (const source of page.results) {
+      for (const source of page.results as any[]) {
         if (++scanned > scanLimit)
           throw new BadRequest("Backlink scan limit exceeded; narrow the source models or raise scanLimit");
         if (source.isDeleted?.() || !(await isModelActionAllowed(source, context, "get", model))) continue;

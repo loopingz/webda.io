@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Model } from "@webda/models";
+import { rawOf, type Model } from "@webda/models";
 import { runAsSystem } from "../contexts/execution.js";
 import { isConditionFailure } from "../utils/throttle.js";
 
@@ -35,6 +35,6 @@ export async function writeRevised(
     throw err;
   }
   // A repository that keeps objects in memory gave the behavior another parent
-  (owner as any).__hydrateBehaviors?.();
+  (rawOf(owner) as any).__hydrateBehaviors?.();
   return true;
 }

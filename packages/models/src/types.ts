@@ -253,14 +253,16 @@ type WriteMethods = "save" | "load" | "setPrimaryKey" | "forUpdate";
  * `forUpdate()` gives the editable form of the same object. Only the attributes of the model itself are read-only:
  * an object or a list it holds can still be changed, but nothing records it before `forUpdate()` is called.
  */
-export type ReadOnly<T> = {
-  readonly [K in keyof T as K extends WriteMethods ? never : K]: T[K];
-} & {
-  /**
-   * Get the editable form of this object: the same object, with a `save()` that writes what was changed through it
-   */
-  forUpdate(): T;
-};
+export type ReadOnly<T> = 0 extends 1 & T
+  ? any
+  : {
+      readonly [K in keyof T as K extends WriteMethods ? never : K]: T[K];
+    } & {
+      /**
+       * Get the editable form of this object: the same object, with a `save()` that writes what was changed through it
+       */
+      forUpdate(): T;
+    };
 
 /**
  * Detect whether `T` is `any`.

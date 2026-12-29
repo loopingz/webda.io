@@ -18,7 +18,16 @@ import { LoadParameters } from "./types.js";
 import { RepositoryStorageClassMixIn } from "./repositories/hooks.js";
 import { isStored, protectedPatch, rememberProtected, writeConditionOf } from "./protectedwrites.js";
 import { convertToPublicForm, setDefaultDTO, toJSONData } from "./dto.js";
-import { changesOf, clearChanges, forUpdate, isForUpdate, isLoaded, markLoaded, rawOf } from "./tracking.js";
+import {
+  changesOf,
+  clearChanges,
+  forUpdate,
+  isForUpdate,
+  isLoaded,
+  isSavedWhole,
+  markLoaded,
+  rawOf
+} from "./tracking.js";
 import { applyPath, isUnsafePath } from "./paths.js";
 
 /**
@@ -363,7 +372,8 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
    *
    * A new object is written whole. An object read from its repository is saved through its editable form
    * ({@link forUpdate}, `Model.ref(key).getForUpdate()`): only the paths that changed are written, and nothing when
-   * nothing changed. The object is not read back. See {@link saveWhen} for a condition.
+   * nothing changed. The object is not read back. See {@link saveWhen} for a condition and {@link saveWhole} to
+   * replace the stored object.
    * @returns the saved model instance
    * @throws Error for an object read from its repository that was not asked for update
    */
@@ -371,7 +381,7 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
     const target = rawOf(this);
     const repo = target.getRepository();
     const { field, expected } = writeConditionOf(target) ?? {};
-    if (isLoaded(target)) {
+    if (isLoaded(target) && !isSavedWhole(target)) {
       if (!isForUpdate(target)) {
         throw new Error(
           `${target.constructor.name} was read with get(): it is read-only. Read it with getForUpdate(), or call forUpdate() on it, to save it`
@@ -455,7 +465,8 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
     // Models without such properties simply lack the method, so the optional
     // chain makes this a no-op for them. The same call sits inside the base
     // ObjectSerializer.deserializer so both load paths share the contract.
-    (instance as any).__hydrateBehaviors?.(data);
+    // On the object itself: its editable form would record every behavior as changed
+    (rawOf(instance) as any).__hydrateBehaviors?.(data);
     return instance;
   }
 

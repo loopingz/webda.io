@@ -56,15 +56,13 @@ export class RegistryEntry extends UuidModel {
   }
 
   /**
-   * Helper for upsert
+   * Read an entry, or write it first when data is given
    * @param uuid - the unique identifier
-   * @param data - the data to process
-   * @returns the result
+   * @param data - the data to write before the entry is read
+   * @returns the entry: as it was read without data (`forUpdate()` gives its editable form), editable with data
    */
   static async get<K = any>(uuid: string, data?: K): Promise<RegistryEntry & K> {
-    return data
-      ? <any>await RegistryEntry.ref(uuid).upsert(<any>data)
-      : <K & RegistryEntry>await RegistryEntry.ref(uuid).get();
+    return data ? <any>await RegistryEntry.ref(uuid).upsert(<any>data) : <any>await RegistryEntry.ref(uuid).get();
   }
 
   /**

@@ -7,7 +7,7 @@ import { MFA, useLoginMfa } from "../models/mfa.model.js";
 import { useBehaviorParameters } from "../application/modelconfiguration.js";
 import { OperationContext } from "../contexts/operationcontext.js";
 import { getModelSanitizeModes, isUnsafeKey, sanitizeInput } from "../contexts/sanitize.js";
-import { UnknownStoredTypeError, UuidModel, type Model, type ModelClass } from "@webda/models";
+import { forUpdate, saveWhole, UnknownStoredTypeError, UuidModel, type Model, type ModelClass } from "@webda/models";
 import { runAsSystem, runWithContext, useContext } from "../contexts/execution.js";
 
 import * as WebdaError from "../errors/errors.js";
@@ -475,14 +475,14 @@ export class DomainService<
    * Retrieve a model instance by uuid, throwing NotFound if missing, deleted, or not under the parents of the URL
    * @param model - the model class to query
    * @param uuid - the primary key
-   * @returns the model instance
+   * @returns the model instance as it was read: an operation that changes it asks its editable form
    */
   private async loadModel(model: ModelClass<Model>, uuid: string | Record<string, any>): Promise<Model> {
     const context = useContext<OperationContext>();
     const parents = this.takeRouteParents(context);
     let object: Model | undefined;
     try {
-      object = await model.ref(uuid as any).get();
+      object = (await model.ref(uuid as any).get()) as unknown as Model;
     } catch (err) {
       // A key no repository accepts is refused as such
       if (WebdaError.isInvalidKey(err)) {
@@ -688,13 +688,13 @@ export class DomainService<
   /**
    * Update a model operation implementation
    *
-   * The update data is the request body ({@link getModelInput})
+   * The update data is the request body ({@link getModelInput}). The object is written whole.
    * @returns the updated model instance
    */
   async modelUpdate(): Promise<Model> {
     const { object, input } = await this.authorizeUpdate(useContext<OperationContext>(), "update");
     object["load"](input);
-    await object.save();
+    await saveWhole(object);
     return object;
   }
 
@@ -828,11 +828,17 @@ export class DomainService<
   /**
    * Patch a model
    *
-   * The partial update data is the request body ({@link getModelInput})
+   * The partial update data is the request body ({@link getModelInput}): each attribute it holds is written, and
+   * nothing else of the object. An attribute is replaced by its value: a client does not name a nested path.
    * @returns the patched model instance
+   * @throws BadRequest when a key of the body is a path
    */
   async modelPatch(): Promise<Model> {
     const { object, input } = await this.authorizeUpdate(useContext<OperationContext>(), "patch");
+    // The input schema describes attributes: a path would write inside one without being checked against it
+    if (Object.keys(input ?? {}).some(key => key.includes("."))) {
+      throw new WebdaError.BadRequest("A patch names attributes, not paths");
+    }
     await object.patch(input);
     return object;
   }
@@ -887,10 +893,12 @@ export class DomainService<
     // The action can be exposed under another name than its method
     const handler = action.handler || action.name;
     if (object) {
+      // An action may change the object and save it: it runs on its editable form
+      const editable = forUpdate(object);
       // With an input schema the arguments follow the uuid (the context included where a parameter asks for it)
       return this.hasActionInput(model, action)
-        ? object[handler](...args.slice(pkFields.length))
-        : object[handler](context);
+        ? editable[handler](...args.slice(pkFields.length))
+        : editable[handler](context);
     }
     // With an input schema the arguments are resolved from it (`callOperation`), the context included where a
     // parameter asks for it; without one the body is passed, sanitized like model input (`__`, `_`, protected

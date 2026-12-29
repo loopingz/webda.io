@@ -6,7 +6,16 @@ import { EventRepository } from "./repositories/event.js";
 import { registerRepository } from "./repositories/hooks.js";
 import { WEBDA_STORAGE } from "./storable.js";
 import { ModelLink } from "./relations.js";
-import { changesOf, forUpdate, isForUpdate, isLoaded, markLoaded, rawOf, recordChanges } from "./tracking.js";
+import {
+  changesOf,
+  forUpdate,
+  isForUpdate,
+  isLoaded,
+  markLoaded,
+  rawOf,
+  recordChanges,
+  saveWhole
+} from "./tracking.js";
 import { markChanged, saveWhen } from "./protectedwrites.js";
 import type { ReadOnly } from "./types.js";
 import { ObjectSerializer, registerSerializer } from "@webda/serialize";
@@ -372,6 +381,23 @@ class TrackingTest {
     assert.strictEqual(((await this.repo.get("c")) as any).name, "other");
     assert.strictEqual(changesOf(new Account()), undefined);
     assert.strictEqual(markLoaded(undefined), undefined);
+  }
+
+  @test
+  async wholeSaveOfAReadObject() {
+    const account = await Account.ref("a").get();
+    (account as any).name = "replaced";
+    await this.repo.patch("a", { locale: "fr" });
+    this.repo.patches = [];
+    await saveWhole(account as any);
+    assert.deepStrictEqual(this.repo.patches, ["whole"]);
+    // Still read-only
+    await assert.rejects(() => (account as any).save(), /read-only/);
+    const editable = account.forUpdate();
+    editable.name = "pending";
+    await saveWhole(editable);
+    assert.deepStrictEqual(changesOf(editable)!.patch, {});
+    assert.strictEqual(((await this.repo.get("a")) as any).name, "pending");
   }
 
   @test

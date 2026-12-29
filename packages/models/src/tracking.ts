@@ -8,6 +8,9 @@ const trackers = new WeakMap<object, Tracker>();
 /** The object behind each view handed out by a tracker */
 const raws = new WeakMap<object, object>();
 
+/** Objects whose save in progress writes them whole, see {@link saveWhole} */
+const wholes = new WeakSet<object>();
+
 /** Joins the segments of a path into the key of a map: no attribute name holds it */
 const SEPARATOR = "\u0000";
 
@@ -370,4 +373,33 @@ export function recordChanges(object: object, paths: string[][]): () => void {
  */
 export function clearChanges(object: object): void {
   trackers.get(rawOf(object))?.clear();
+}
+
+/**
+ * Whether the save in progress of an object writes it whole
+ * @param object - the object, or its editable form
+ * @returns true during {@link saveWhole}
+ */
+export function isSavedWhole(object: object): boolean {
+  return wholes.has(rawOf(object));
+}
+
+/**
+ * Save an object that was read from its repository whole, as a new one is: every attribute it holds is written
+ *
+ * For a replacement of the stored object, like a `PUT`. What another request wrote since the object was read is
+ * overwritten: `save()` on the editable form writes only what changed. It calls the `save()` of the object, so what
+ * its model adds there still runs.
+ * @param object - the object, or its editable form
+ * @param object.save - its save method
+ */
+export async function saveWhole(object: { save(): Promise<unknown> }): Promise<void> {
+  const target = rawOf(object);
+  wholes.add(target);
+  try {
+    await object.save();
+  } finally {
+    wholes.delete(target);
+  }
+  clearChanges(target);
 }

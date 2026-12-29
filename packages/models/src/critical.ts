@@ -116,6 +116,65 @@ export function spreadAll<T>(source: T): T {
   return source !== null && typeof source === "object" ? (assignAll({}, source) as T) : source;
 }
 
+/** The copies made by {@link hideCritical}, whose attributes that are not enumerable are critical values */
+const hiddenCopies = new WeakSet<object>();
+
+/**
+ * Whether a value is plain data: not a model or a behavior, which hide their critical attributes themselves
+ * @param value - the value
+ * @returns true for an object without class
+ */
+function isPlain(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value));
+}
+
+/**
+ * A copy of a patch whose critical values are still read by name and no longer travel with it: what an event shows
+ *
+ * A key of a patch is an attribute or a path. Its value is critical when the path names or goes through a critical
+ * attribute, and data given for a behavior holds the critical attributes of that behavior.
+ * @param patch - the patch: anything but plain data has nothing to hide
+ * @param holder - an object of the class that is patched, with its behaviors: it tells what is critical
+ * @returns the copy, to give to {@link revealCritical} before it is written, or undefined when nothing is critical
+ */
+export function hideCritical<T>(patch: T, holder: any): T | undefined {
+  if (!isPlain(patch)) return undefined;
+  const copy: any = {};
+  let found = false;
+  for (const [key, value] of Object.entries(patch)) {
+    let at = holder;
+    let critical = false;
+    for (const name of key.split(".")) {
+      critical ||= criticalAttributes(at).includes(name);
+      // Only what the holder holds itself: an accessor of the class would run without the values it reads
+      at = at && Object.getOwnPropertyDescriptor(at, name)?.value;
+    }
+    const inside = critical ? undefined : hideCritical(value, at);
+    Object.defineProperty(copy, key, {
+      value: inside ?? value,
+      enumerable: !critical,
+      writable: true,
+      configurable: true
+    });
+    found ||= critical || inside !== undefined;
+  }
+  if (!found) return undefined;
+  hiddenCopies.add(copy);
+  return copy;
+}
+
+/**
+ * The patch to write for a copy made by {@link hideCritical}, with what the listeners of the event changed in it
+ * @param shown - the copy, or any other value
+ * @returns plain data with every value, or the value itself when it is not such a copy
+ */
+export function revealCritical<T>(shown: T): T {
+  if (shown === null || typeof shown !== "object" || !hiddenCopies.has(shown)) return shown;
+  return Object.fromEntries(
+    Object.getOwnPropertyNames(shown).map(name => [name, revealCritical((shown as any)[name])])
+  ) as T;
+}
+
 /**
  * Give back its critical attributes to an object rebuilt from the JSON form of another one, at any depth: what a
  * round trip through JSON, which never holds them, has to do before the result replaces the original

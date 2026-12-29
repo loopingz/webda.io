@@ -16,6 +16,7 @@ import type {
 import type { QueryMonitorOptions } from "./monitoring.js";
 import { WEBDA_TEST } from "./repository.js";
 import { getTimestamps } from "../timestamps.js";
+import { hideCritical, revealCritical } from "../critical.js";
 import { copiedPatches, protectedWrite, rememberProtected } from "../protectedwrites.js";
 import { markLoaded } from "../tracking.js";
 
@@ -44,6 +45,21 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
   ) {
     super(model, pks, separator);
     this.secondRepository = repository.secondKeyView?.();
+  }
+
+  /** An object of the model with its behaviors and no value, see {@link criticalHolder} */
+  private holder?: object;
+
+  /**
+   * An object that tells which attributes of the model and of its behaviors are critical
+   * @returns an object of the model, with its behaviors and no value
+   */
+  protected criticalHolder(): object {
+    if (!this.holder) {
+      this.holder = Object.create(this.model.prototype);
+      (this.holder as any).__hydrateBehaviors?.({});
+    }
+    return this.holder!;
   }
 
   /**
@@ -668,6 +684,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     _condition?: any
   ): Promise<void> {
     await this.checkExistingKey(primaryKey);
+    const given = data;
     if (this.updatedAtAttribute()) {
       // A plain patch is copied, to leave the one of the caller as given. A model (`upsert` patches with the
       // object itself) is set in place: a copy would lose what its accessors hold
@@ -676,7 +693,13 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
       if (plain) copiedPatches.set(data, copy);
       data = this.stampUpdate(copy);
     }
-    await this.emit("Patch", { object_id: primaryKey, object: data } as any);
+    // What a listener is given shows no critical value, and what it changes in it is written
+    const shown = hideCritical(data, this.criticalHolder());
+    await this.emit("Patch", { object_id: primaryKey, object: shown ?? data } as any);
+    if (shown) {
+      data = revealCritical(shown);
+      copiedPatches.set(given, data);
+    }
     // The object itself, saved: a patch with other data writes all of them
     const whole =
       (data?.constructor as any)?.WriteProtectedAttributes?.length &&
@@ -690,7 +713,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     const object = rememberProtected(
       markLoaded(await this.onRecord(primaryKey, repository => repository.get(primaryKey)))
     );
-    await this.emit("Patched", { object_id: primaryKey, object, patch: data } as any);
+    await this.emit("Patched", { object_id: primaryKey, object, patch: shown ?? data } as any);
   }
   /**
    * Update with event emission (emits Update before and Updated after)

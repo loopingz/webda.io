@@ -208,7 +208,7 @@ export class SQLiteDialect implements SQLDialect {
    * @override
    */
   patchDocument(json: string, patch: Record<string, any>, args: any[]): string {
-    const { attributes, removed, paths } = readPatch(patch ?? {});
+    const { attributes, removed, paths } = readPatch(patch);
     const bind = (path: string[]) => {
       args.push(`$.${path.map(key => JSON.stringify(key)).join(".")}`);
       return `?${args.length}`;

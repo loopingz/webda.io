@@ -144,6 +144,8 @@ describe("SQLRepository", () => {
     await repo.patch("a", { usedAt: 1 } as any, "usedAt" as any, undefined);
     expect(last().q).toMatch(/ WHERE uuid=\?2 AND K\(usedAt\) IS NULL$/);
     expect(last().values).toEqual([JSON.stringify({ usedAt: 1 }), "a", "{}"]);
+    await repo.patch("a", undefined as any);
+    expect(last().values).toEqual(["{}", "a", "{}"]);
     await repo.delete("a", "name", null);
     expect(last().q).toMatch(/ AND K\(name\) IS NULL$/);
     await repo.removeAttribute("a", "name" as any);

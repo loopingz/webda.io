@@ -157,7 +157,7 @@ export class PostgresDialect implements SQLDialect {
    * @override
    */
   patchDocument(json: string, patch: Record<string, any>, args: any[]): string {
-    const { attributes, removed, paths } = readPatch(patch ?? {});
+    const { attributes, removed, paths } = readPatch(patch);
     const bind = (path: string[]) => {
       args.push(path);
       return `$${args.length}::text[]`;

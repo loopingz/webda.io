@@ -168,6 +168,8 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
     await repo.patch("a", { s: "once" }, "s", undefined);
     await assert.rejects(() => repo.patch("a", { s: "twice" }, "s", undefined), UpdateConditionFailError);
     assert.strictEqual(((await repo.get("a")) as any).s, "once");
+    await repo.patch("a", undefined as any);
+    assert.strictEqual(((await repo.get("a")) as any).s, "once");
   }
 
   @test

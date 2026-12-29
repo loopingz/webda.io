@@ -8,7 +8,8 @@ import {
   isUnsafeKey,
   isUnsafePath,
   readPatch,
-  splitPatch
+  splitPatch,
+  writesOn
 } from "./paths.js";
 
 @suite
@@ -57,6 +58,37 @@ class PathsTest {
   }
 
   @test
+  writesForAStoredObject() {
+    const stored = { meta: { none: null, list: [1], kept: { k: 1 }, constructor: 1 }, text: "t" };
+    const writes = [
+      { path: ["note"], value: "n" },
+      { path: ["meta", "kept", "a"], value: 1 },
+      { path: ["meta", "none", "a", "b"], value: 2 },
+      { path: ["meta", "none", "c"], value: 3 },
+      { path: ["meta", "list", "x"], value: undefined },
+      { path: ["meta", "kept", "k"], value: undefined },
+      { path: ["text", "a"], value: 4 },
+      { path: ["absent", "a", "b"], value: 5 },
+      { path: ["absent", "c"], value: undefined },
+      { path: ["meta", "toString", "a"], value: 6 }
+    ];
+    // What is not an object on the way is written whole, once, and nothing is removed from it
+    assert.deepStrictEqual(writesOn(writes, stored), {
+      writes: [
+        { path: ["note"], value: "n" },
+        { path: ["meta", "kept", "a"], value: 1 },
+        { path: ["meta", "none"], value: { a: { b: 2 }, c: 3 } },
+        { path: ["meta", "kept", "k"], value: undefined },
+        { path: ["text"], value: { a: 4 } },
+        { path: ["absent"], value: { a: { b: 5 } } },
+        { path: ["meta", "toString"], value: { a: 6 } }
+      ],
+      replaced: [["meta", "none"], ["text"], ["absent"], ["meta", "toString"]]
+    });
+    assert.deepStrictEqual(writesOn(writes.slice(0, 2), stored), { writes: writes.slice(0, 2), replaced: [] });
+  }
+
+  @test
   appliesAPatchOnACopy() {
     const stored = { name: "n", gone: 1, options: { retry: { max: 1, wait: 2 }, kept: { k: 1 } }, list: [1] };
     const patch = { name: "m", gone: undefined, "options.retry.max": 3, "options.retry.wait": undefined, "list.a": 1 };
@@ -68,6 +100,7 @@ class PathsTest {
     });
     assert.deepStrictEqual(stored.options.retry, { max: 1, wait: 2 }, "the object should be left as it is");
     assert.strictEqual(result.options.kept, stored.options.kept);
+    assert.deepStrictEqual(applyPatch({ a: 1 }, { "absent.b.c": 2 }), { a: 1, absent: { b: { c: 2 } } });
     assert.throws(() => applyPatch(stored, { "options.__proto__.x": 1 }), /Invalid path/);
     assert.strictEqual(({} as any).x, undefined);
   }

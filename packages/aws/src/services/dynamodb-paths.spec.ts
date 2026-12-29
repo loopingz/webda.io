@@ -150,6 +150,14 @@ class DynamoPathsTest {
   }
 
   @test
+  async aPatchOfNothing() {
+    const { repo, fake } = this.repository();
+    await repo.create({ uuid: "n", note: "kept" });
+    await repo.patch("n", undefined);
+    assert.strictEqual(fake.items.get("n").note, "kept");
+  }
+
+  @test
   async aPathIsWrittenByItself() {
     const { repo, fake } = this.repository();
     await repo.create({ uuid: "n", note: "start", meta: { deep: { x: 1, y: 2 }, old: 1 } });

@@ -542,7 +542,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
       // that an object lost
       const writes: any[] = [];
       for (const name of Object.keys(document)) {
-        if (document[name] !== undefined) writes.push(new FieldPath(name), document[name]);
+        writes.push(new FieldPath(name), document[name]);
       }
       // What is on the way of a path and is not a map is replaced by one, and nothing is removed from it: decided
       // here, from the document the transaction read

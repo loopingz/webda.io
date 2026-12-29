@@ -161,6 +161,24 @@ class MongoPathsTest {
   }
 
   @test
+  async aPatchOfNothing() {
+    const documents = new Map<string, any>();
+    const repo: any = new MongoRepository(PathNote as any, ["uuid"], async () => fakeCollection(documents));
+    await repo.create({ uuid: "n", note: "kept" });
+    await repo.patch("n", undefined);
+    assert.strictEqual((await repo.get("n")).note, "kept");
+  }
+
+  @test
+  async aKeyThatAFieldPathCannotName() {
+    const documents = new Map<string, any>();
+    const repo: any = new MongoRepository(PathNote as any, ["uuid"], async () => fakeCollection(documents));
+    await repo.create({ uuid: "n", meta: { kept: 1 } });
+    await repo.patch("n", { "meta.$odd": 2 });
+    assert.deepStrictEqual((await repo.get("n")).meta, { kept: 1, $odd: 2 });
+  }
+
+  @test
   stageOfAPath() {
     const object = (at: string) => ({ $cond: [{ $eq: [{ $type: at }, "object"] }, at, { $literal: {} }] });
     assert.deepStrictEqual(pathStage(["meta", "deep", "x"], 5), {

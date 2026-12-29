@@ -76,6 +76,20 @@ class FireStorePathsTest {
   }
 
   @test
+  async aPatchOfNothingAndOfAModel() {
+    const documents = new Map<string, any>();
+    const repo: any = new FireStoreRepository(PathNote as any, ["uuid"], fakeFirestore(documents, []), "notes");
+    await repo.create({ uuid: "n", note: "start", extra: "kept" });
+    await repo.patch("n", undefined);
+    const model = new PathNote();
+    model.note = "next";
+    model.extra = undefined;
+    await repo.patch("n", model);
+    const { note, extra } = documents.get("n");
+    assert.deepStrictEqual({ note, extra }, { note: "next", extra: "kept" });
+  }
+
+  @test
   async pathsThroughWhatIsNotAMap() {
     const documents = new Map<string, any>();
     const updates: string[][] = [];

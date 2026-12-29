@@ -573,6 +573,14 @@ class DomainServiceTest extends WebdaApplicationTest {
     assert.deepStrictEqual(patches, [{ name: "Patched" }]);
     // A path would write inside an attribute without being checked against the schema of the model
     await assert.rejects(() => call({ "name.first": "x" }), WebdaError.BadRequest);
+    // The operation refuses it by itself: the schema of a model that accepts any attribute lets a path through
+    const ctx = new FakeOpContext();
+    await ctx.init();
+    ctx.setParameters({ uuid });
+    ctx.setInput(JSON.stringify({ "name.first": "x" }));
+    ctx.setExtension("operationContext", { model: Brand });
+    const service = useDynamicService<DomainService>("DomainService");
+    await assert.rejects(() => runWithContext(ctx, () => service.modelPatch()), /names attributes, not paths/);
     assert.strictEqual(patches.length, 1);
   }
 

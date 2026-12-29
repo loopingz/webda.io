@@ -771,6 +771,64 @@ class TrackingTest {
   }
 
   @test
+  async recordedByHand() {
+    const account = await Account.ref("a").getForUpdate();
+    // Below an attribute that is written whole, there is nothing more to record, nor to forget
+    account.settings = { theme: "x", nested: { level: 1 } };
+    recordChanges(account, [["settings", "theme"]])();
+    assert.deepStrictEqual(Object.keys(changesOf(account)!.patch), ["settings"]);
+    await account.save();
+    const undo = recordChanges(account, [
+      ["settings", "nested", "level"],
+      ["absent", "deep"]
+    ]);
+    assert.deepStrictEqual(changesOf(account)!.patch, { "settings.nested.level": 1, "absent.deep": undefined });
+    undo();
+    assert.deepStrictEqual(changesOf(account)!.patch, {});
+    // Once it is saved, there is nothing to forget
+    const late = recordChanges(account, [["name"]]);
+    await account.save();
+    late();
+    assert.deepStrictEqual(changesOf(account)!.patch, {});
+  }
+
+  @test
+  async objectsThatAreNotModels() {
+    /** Keeps its label behind an accessor, without the storage of a model */
+    class Labelled {
+      kept = { label: "a" };
+      nested: any = {};
+      /**
+       * What the accessor keeps
+       * @returns the object kept
+       */
+      get box(): { label: string } {
+        return this.kept;
+      }
+      set box(value: { label: string }) {
+        this.kept = value;
+      }
+    }
+    const raw = new Labelled();
+    Object.defineProperty(raw.nested, "broken", {
+      get() {
+        throw new RangeError("broken");
+      },
+      configurable: true
+    });
+    const view = forUpdate(raw);
+    // An accessor without storage runs on the editable form: what it reads and writes there is recorded
+    assert.strictEqual(rawOf(view.box), raw.kept);
+    view.box.label = "c";
+    assert.deepStrictEqual(changesOf(view)!.patch, { "kept.label": "c" });
+    view.box = { label: "b" };
+    assert.deepStrictEqual(changesOf(view)!.patch, { kept: { label: "b" } });
+    // What an object inherits is not a part of it, and the error of a nested getter is its own
+    assert.strictEqual(view.nested.__proto__, Object.prototype);
+    assert.throws(() => view.nested.broken, RangeError);
+  }
+
+  @test
   async bytesChangedInPlace() {
     const bytes = new Uint8Array([1, 2, 3]);
     await this.repo.patch("a", { settings: { theme: "light", nested: { level: 1 } } } as any);

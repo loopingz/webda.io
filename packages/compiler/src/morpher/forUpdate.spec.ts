@@ -72,6 +72,14 @@ export async function elsewhere(uuid: string) {
   await (await pending).save();
   const found = await tasks.get();
   await found.save(true);
+  const waited = await pending;
+  await waited.save();
+  const loaded = await load();
+  await loaded.save();
+  const built = await factory(uuid).get();
+  await built.save();
+  const looked = await Task.find(uuid).get();
+  await looked.save();
 }
 async function store(task: Task) {
   await task.save();

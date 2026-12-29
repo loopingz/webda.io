@@ -4014,6 +4014,9 @@
         "expiresAt": {
           "type": "number"
         },
+        "accessExpiresAt": {
+          "type": "number"
+        },
         "rotatedAt": {
           "type": "number"
         },
@@ -4097,6 +4100,10 @@
           },
           "description": "Stored refresh token (only its SHA-256 hash)",
           "properties": {
+            "accessExpiresAt": {
+              "description": "Expiry of the access token issued with it, ms since epoch: a revocation lasts until it at least",
+              "type": "number"
+            },
             "accessTtl": {
               "description": "Access token lifetime of the family (s), when it overrides the TokenService one",
               "type": "number"
@@ -4260,6 +4267,10 @@
           },
           "description": "Stored refresh token (only its SHA-256 hash)",
           "properties": {
+            "accessExpiresAt": {
+              "description": "Expiry of the access token issued with it, ms since epoch: a revocation lasts until it at least",
+              "type": "number"
+            },
             "accessTtl": {
               "description": "Access token lifetime of the family (s), when it overrides the TokenService one",
               "type": "number"
@@ -4423,6 +4434,10 @@
           },
           "description": "Stored refresh token (only its SHA-256 hash)",
           "properties": {
+            "accessExpiresAt": {
+              "description": "Expiry of the access token issued with it, ms since epoch: a revocation lasts until it at least",
+              "type": "number"
+            },
             "accessTtl": {
               "description": "Access token lifetime of the family (s), when it overrides the TokenService one",
               "type": "number"

@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { WebdaApplicationTest } from "../test/application.js";
 import { Session } from "../session/session.js";
-import { InvalidTarget, toIssuedTokens, TokenInvalid, TokenService } from "./token.service.js";
+import { InvalidTarget, toIssuedTokens, TokenInvalid, TokenService, TokenServiceParameters } from "./token.service.js";
 import { RefreshToken } from "../models/refreshtoken.model.js";
 import { RevokedAccess } from "../models/revokedaccess.model.js";
 import { registerUserResolver, useService } from "../core/hooks.js";
@@ -112,6 +112,42 @@ class TokenServiceTest extends WebdaApplicationTest {
       const short = await this.service.issue(this.session());
       vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 61 * 1000 });
       await assert.rejects(() => this.service.refresh(short.refreshToken), TokenInvalid);
+    } finally {
+      vi.useRealTimers();
+      changeParameters({});
+    }
+  }
+
+  @test
+  async aRevocationCoversTheTokensOfTheFormerConfiguration() {
+    const start = (accessTtl: number) => {
+      const service: any = new TokenService(
+        "Restarted",
+        new TokenServiceParameters().load({ accessTtl, revocationCacheTtl: 0 })
+      );
+      service.computeParameters();
+      return service as TokenService;
+    };
+    const clock = Date.now();
+    changeParameters({ SessionManager: { cookie: { maxAge: "1h" }, maxLifetime: "1h" } });
+    try {
+      const former = start(7200);
+      const [family, user, legacy] = await Promise.all(["f1", "f2", "f3"].map(id => former.issue(this.session(id))));
+      const hash = (former as any).hash(legacy.refreshToken);
+      const record = await RefreshToken.ref({ hash } as any).get();
+      assert.ok(record.accessExpiresAt! >= clock + 7200_000);
+      await record.ref().patch({ accessExpiresAt: null } as any);
+      const service = start(60);
+      await service.revokeFamily(family.family);
+      await service.revokeUser("f2");
+      await service.revokeFamily(legacy.family);
+      vi.useFakeTimers({ toFake: ["Date"], now: clock + 5000 * 1000 });
+      await service.sweepRevoked();
+      assert.strictEqual(await service.verifyAccess(family.accessToken), undefined);
+      assert.strictEqual(await service.verifyAccess(user.accessToken), undefined);
+      // Stored by an earlier version: only the lifetimes of the configuration are known
+      const { expiresAt } = (await RevokedAccess.ref({ key: `fam:${legacy.family}` } as any).getOrNull()) ?? {};
+      assert.strictEqual(expiresAt, undefined);
     } finally {
       vi.useRealTimers();
       changeParameters({});

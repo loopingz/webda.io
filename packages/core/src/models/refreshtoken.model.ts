@@ -38,6 +38,8 @@ export class RefreshToken extends Model {
   family: string;
   /** Expiry, ms since epoch */
   expiresAt: number;
+  /** Expiry of the access token issued with it, ms since epoch: a revocation lasts until it at least */
+  accessExpiresAt?: number;
   /** Set once exchanged */
   rotatedAt?: number;
   /** Hash of the token it was exchanged for: a replay within the grace checks whether that one was ever used */

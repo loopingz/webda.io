@@ -189,11 +189,17 @@ export type PropertyPaths<T extends object, Filter = never> = [Filter] extends [
   : _FilteredPropertyPaths<T, Filter>;
 /** JavaScript primitive types. */
 type Primitive = string | number | boolean | bigint | symbol | null | undefined;
+/**
+ * A reference to another object, as a link is: it is stored as the key of its target, so the paths stop at it
+ *
+ * Without it the model a hydrated link holds (`loaded`) would be followed, endlessly when a model links to itself.
+ */
+type Reference = { getPrimaryKey(): any; get(...args: any[]): Promise<any> };
 /** Recursively builds dot-notated paths for non-function properties. */
 type _NonFunctionPropertyPaths<T> = {
   [K in Extract<keyof T, string>]: T[K] extends Function
     ? never
-    : T[K] extends Primitive | Date | RegExp
+    : T[K] extends Primitive | Date | RegExp | Reference
       ? K
       : T[K] extends Array<any> | Map<any, any> | Set<any>
         ? K
@@ -206,7 +212,7 @@ type _FilteredPropertyPaths<T, Filter> = {
   [K in Extract<keyof T, string>]: T[K] extends Function
     ? never
     : | (T[K] extends Filter ? K : never)
-      | (T[K] extends object ? `${K}.${_FilteredPropertyPaths<T[K], Filter>}` : never);
+      | (T[K] extends Reference ? never : T[K] extends object ? `${K}.${_FilteredPropertyPaths<T[K], Filter>}` : never);
 }[Extract<keyof T, string>];
 /**
  * Return dot-notated paths for non-function properties, recursing into sub-objects.

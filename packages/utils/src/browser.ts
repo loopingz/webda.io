@@ -6,7 +6,6 @@
  * This allows bundlers to automatically use this version of the utils when targeting browsers.
  */
 export * from "./case.js";
-export * from "./dirty.js";
 export * from "./debounce.js";
 export * from "./duration.js";
 export * from "./filesize.js";

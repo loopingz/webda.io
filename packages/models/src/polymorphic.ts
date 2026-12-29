@@ -1,6 +1,8 @@
 import { isStorable, type ModelClass, type Storable } from "./storable.js";
 import { getTypeResolver } from "./types-resolver.js";
 import { RelationRole, type ModelLinker } from "./relations.js";
+import { markLoaded } from "./tracking.js";
+import type { ReadOnly } from "./types.js";
 
 /** JSON representation of a scalar or composite model primary key. */
 export type PolymorphicKey = string | number | Record<string, string | number>;
@@ -107,10 +109,10 @@ export class ModelAnyRef<T extends Storable = Storable> {
    * Read the target as the current caller; no target object is cached.
    * @returns the readable target, or rejects like an ordinary model read
    */
-  async get(): Promise<T> {
+  async get(): Promise<ReadOnly<T>> {
     const loader: ModelLinkLoader | undefined = (globalThis as any)[LOADER];
     if (!loader) throw new Error("No permission-aware polymorphic link loader is installed");
-    return (await loader({ model: this.model, key: this.key })) as T;
+    return markLoaded(await loader({ model: this.model, key: this.key })) as unknown as ReadOnly<T>;
   }
 
   /**

@@ -1707,6 +1707,144 @@ async function checkFormerKeyRaces(repo: any): Promise<void> {
 }
 
 /**
+ * Attributes and data written by {@link checkPathPatches}
+ */
+export interface PathPatchOptions {
+  /**
+   * Data of the n-th object to create, without the attributes below; its primary key may be left to the model
+   *
+   * @default no data
+   */
+  data?: (index: number) => any;
+  /**
+   * String attribute
+   * @default "note"
+   */
+  attribute?: string;
+  /**
+   * Second string attribute, removed by the checks
+   * @default "extra"
+   */
+  removable?: string;
+  /**
+   * Attribute holding an object of any shape
+   * @default "meta"
+   */
+  object?: string;
+}
+
+/**
+ * Check that a patch means the same in a store as in every other one
+ *
+ * A key of a patch is an attribute or a nested path. An attribute is replaced by its value, never merged with it. A
+ * path writes the value it names and nothing around it, creates the objects missing on the way, and replaces the value
+ * it names when it is an object. `undefined` removes the key, of the object or of a nested one. The condition of a
+ * patch applies to its paths too.
+ *
+ * @param repo - the repository to check, e.g. the `EventRepository` of a store
+ * @param options - the attributes to write
+ */
+export async function checkPathPatches(repo: Repository<any>, options: PathPatchOptions = {}): Promise<void> {
+  const attribute = options.attribute ?? "note";
+  const removable = options.removable ?? "extra";
+  const object = options.object ?? "meta";
+  const start = () => ({ a: 1, deep: { x: 1, y: 2 }, list: [1, { n: 1 }] });
+  let index = 0;
+  const seed = async () =>
+    repo.getPrimaryKey(
+      await repo.create({
+        ...options.data?.(index++),
+        [attribute]: "start",
+        [removable]: "here",
+        [object]: start()
+      })
+    );
+  const read = async (key: any) => {
+    const item: any = await repo.get(key);
+    const plain = (value: unknown) =>
+      value === undefined || value === null ? undefined : JSON.parse(JSON.stringify(value));
+    return { attribute: item[attribute], removable: item[removable] ?? undefined, object: plain(item[object]) };
+  };
+  const unchanged = { attribute: "start", removable: "here" };
+  const patch = (key: any, data: any, field?: any, condition?: any) => repo.patch(key, data, field, condition);
+
+  let key = await seed();
+  await patch(key, { [`${object}.deep.x`]: 5 });
+  assert.deepStrictEqual(
+    await read(key),
+    { ...unchanged, object: { ...start(), deep: { x: 5, y: 2 } } },
+    "a path should write the value it names and nothing around it"
+  );
+  await patch(key, { [`${object}.b.c`]: true });
+  assert.deepStrictEqual(
+    (await read(key)).object,
+    { ...start(), deep: { x: 5, y: 2 }, b: { c: true } },
+    "a path should create the objects missing on the way"
+  );
+  await patch(key, { [`${object}.deep`]: { z: 1 } });
+  assert.deepStrictEqual(
+    (await read(key)).object,
+    { ...start(), deep: { z: 1 }, b: { c: true } },
+    "an object named by a path should be replaced, not merged"
+  );
+  await patch(key, { [`${object}.b.c`]: undefined, [`${object}.a`]: undefined });
+  assert.deepStrictEqual(
+    (await read(key)).object,
+    { deep: { z: 1 }, b: {}, list: start().list },
+    "a path with an undefined value should remove its key"
+  );
+  await patch(key, { [`${object}.list`]: [2] });
+  assert.deepStrictEqual((await read(key)).object.list, [2], "a list named by a path should be replaced");
+
+  // An attribute is replaced whole
+  await patch(key, { [object]: { only: { one: 1 } } });
+  assert.deepStrictEqual(
+    await read(key),
+    { ...unchanged, object: { only: { one: 1 } } },
+    "an attribute should be replaced, not merged"
+  );
+  await patch(key, { [object]: { only: {} } });
+  assert.deepStrictEqual((await read(key)).object, { only: {} }, "an attribute should lose the keys its value lost");
+
+  // Attributes and paths together, several paths in one attribute
+  await patch(key, { [attribute]: "next", [`${object}.only.two`]: 2, [`${object}.more.three`]: 3 });
+  assert.deepStrictEqual(await read(key), {
+    attribute: "next",
+    removable: "here",
+    object: { only: { two: 2 }, more: { three: 3 } }
+  });
+
+  // Removed attributes, then a path in one
+  await patch(key, { [removable]: undefined, [object]: undefined });
+  assert.deepStrictEqual(
+    await read(key),
+    { attribute: "next", removable: undefined, object: undefined },
+    "an attribute with an undefined value should be removed"
+  );
+  await patch(key, { [`${object}.q.r`]: "s" });
+  assert.deepStrictEqual((await read(key)).object, { q: { r: "s" } }, "a path should create its attribute");
+  await repo.setAttribute(key, `${object}.q.r` as any, "t" as any);
+  assert.deepStrictEqual((await read(key)).object, { q: { r: "t" } }, "setAttribute should take a path");
+
+  // The condition of a patch with paths
+  key = await seed();
+  await assert.rejects(
+    () => patch(key, { [`${object}.a`]: 2 }, attribute, "other"),
+    "a condition that does not hold should refuse the paths"
+  );
+  assert.deepStrictEqual(await read(key), { ...unchanged, object: start() });
+  await patch(key, { [`${object}.a`]: 2, [attribute]: "done" }, attribute, "start");
+  assert.deepStrictEqual(await read(key), { attribute: "done", removable: "here", object: { ...start(), a: 2 } });
+  await patch(key, { [`${object}.deep.x`]: 3 }, `${object}.a`, 2);
+  assert.strictEqual((await read(key)).object.deep.x, 3, "a condition may name a path too");
+
+  // A missing object
+  await repo.delete(key);
+  await assert.rejects(() => patch(key, { [`${object}.a`]: 3 }), "a path should not create an object");
+  assert.strictEqual(await repo.exists(key), false);
+}
+
+/**
  * Check that the save of an object keeps what another request wrote meanwhile in the protected attributes it did not
  * change, and writes everything else
  * @param create - creates the repository of the store for the model
@@ -1764,16 +1902,16 @@ export async function checkProtectedWrites(create: (model: any) => AbstractRepos
   const kept = { _balance: 5, _rights: { read: true }, _since: 1000 };
   await Object.assign(object, { note: "b" }).save();
   await check("a created object should keep what another request wrote", { note: "b", ...kept });
-  await Object.assign(stale, { note: "c" }).save();
+  await Object.assign(stale.forUpdate(), { note: "c" }).save();
   await check("a save should keep what another request wrote", { note: "c", ...kept });
-  await input.load({ note: "d", _balance: input._balance }).save();
+  await input.forUpdate().load({ note: "d", _balance: input._balance }).save();
   await check("an input should too", { note: "d", ...kept });
   await patched.patch({ note: "e" });
-  await patched.save();
+  await patched.forUpdate().save();
   await check("an object patched then saved should too", { note: "e", ...kept });
 
   // What the object changes is written, an entry removed from an object included
-  const writer = await load();
+  const writer = (await load()).forUpdate();
   Object.assign(writer, { _balance: 6, _since: new Date(2000) });
   writer._rights = {};
   await writer.save();
@@ -1789,14 +1927,19 @@ export async function checkProtectedWrites(create: (model: any) => AbstractRepos
   assert.strictEqual((await load())._balance, 6, "a marked attribute should be written");
 
   // A condition, that never creates an object
-  await assert.rejects(() => saveWhen(stale, "note", "other"));
-  await saveWhen(Object.assign(stale, { note: "f" }), ["note", "_balance"], ["e", 6]);
+  const editable = stale.forUpdate();
+  editable.note = "f";
+  await assert.rejects(() => saveWhen(editable, "note", "other"));
+  await saveWhen(editable, ["note", "_balance"], ["e", 6]);
   assert.strictEqual((await load()).note, "f");
   await repo.delete(uuid);
-  await assert.rejects(() => saveWhen(stale, "note", "f"));
+  editable.note = "g";
+  await assert.rejects(() => saveWhen(editable, "note", "f"));
+  // Nor does the save of an object that was read: it writes what changed in a record that is gone
+  await assert.rejects(() => editable.save());
   assert.strictEqual(await repo.exists(uuid), false);
-  // Without condition, the object is stored again, whole
-  await stale.save();
-  await check("a deleted object should be stored whole", { note: "f", _balance: 6, _rights: {}, _since: 2000 });
+  // A new object is stored whole
+  await new Shared().load({ ...stale, note: "g", _since: stale._since }).save();
+  await check("a new object should be stored whole", { note: "g", _balance: 6, _rights: {}, _since: 2000 });
   await repo.delete(uuid);
 }

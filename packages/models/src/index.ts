@@ -14,6 +14,18 @@ export * from "./repositories/pagetoken.js";
 export * from "./repositories/scanbudget.js";
 export { SECOND_KEY_PREFIX, secondKeyPrefix } from "./repositories/secondkey.js";
 export * from "./storable.js";
+export {
+  forUpdate,
+  isForUpdate,
+  isLoaded,
+  markLoaded,
+  rawOf,
+  changesOf,
+  recordChanges,
+  clearChanges
+} from "./tracking.js";
+export type { ModelChanges } from "./tracking.js";
+export { applyPath, hasPaths, isUnsafePath, patchedAttributes, splitPatch } from "./paths.js";
 export { markChanged, markWritten, saveWhen, withStoredAttributes } from "./protectedwrites.js";
 export { decodePrimaryKey, encodePrimaryKey } from "@webda/utils";
 export * from "./visibility.js";

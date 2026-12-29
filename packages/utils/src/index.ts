@@ -2,7 +2,6 @@ export * from "./build-config.js";
 export * from "./case.js";
 export * from "./chdir.js";
 export * from "./debounce.js";
-export * from "./dirty.js";
 export * from "./duration.js";
 export * from "./esm.js";
 export * from "./filesize.js";

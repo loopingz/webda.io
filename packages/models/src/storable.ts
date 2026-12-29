@@ -1,8 +1,7 @@
 import type { FilterAttributes, IsUnion, ReadonlyKeys } from "@webda/utils";
 import type { QueryParameters } from "@webda/ql";
-import { WEBDA_DIRTY } from "@webda/utils";
 import type { ModelRefWithCreate, ModelRelated } from "./relations.js";
-import type { JSONed, Settable } from "./types.js";
+import type { JSONed, ReadOnly, Settable } from "./types.js";
 
 /**
  * Define the model primary key
@@ -68,10 +67,6 @@ export interface Storable<T = any, PrimaryKeyProperties extends keyof T = any> e
    */
   [WEBDA_PLURAL]?: string;
   /**
-   * Properties that are dirty and need to be saved
-   */
-  [WEBDA_DIRTY]?: Set<string>;
-  /**
    * Return the primary key
    */
   getPrimaryKey(): IsUnion<PrimaryKeyProperties> extends true ? Pick<T, PrimaryKeyProperties> : T[PrimaryKeyProperties];
@@ -112,7 +107,7 @@ export interface ModelClass<S extends Storable = Storable> {
     this: T,
     query: string,
     params?: QueryParameters
-  ): AsyncGenerator<InstanceType<T>, any, any>;
+  ): AsyncGenerator<ReadOnly<InstanceType<T>>, any, any>;
   /**
    * Create operation
    */
@@ -125,7 +120,7 @@ export interface ModelClass<S extends Storable = Storable> {
     query: string,
     params?: QueryParameters
   ): Promise<{
-    results: InstanceType<T>[];
+    results: ReadOnly<InstanceType<T>>[];
     continuationToken?: string;
   }>;
   /**

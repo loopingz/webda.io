@@ -26,6 +26,7 @@ import { TypeIndexedMap } from "./typeindexedmap.js";
 
 import { ModelNotFoundError, ReservedKeyError } from "../errors.js";
 import { withStoredAttributes } from "../protectedwrites.js";
+import { applyPath, splitPatch } from "../paths.js";
 import { isReservedKey, SECOND_KEY } from "./secondkey.js";
 export { TypeIndexedMap } from "./typeindexedmap.js";
 
@@ -377,7 +378,9 @@ export class MemoryRepository<
     this.checkCondition(item, conditionField, condition);
     let key = this.storageKey(primaryKey);
     const before = this.getUID(item);
-    item.load(this.withoutType(withStoredAttributes(item, data)));
+    const { attributes, paths } = splitPatch(data);
+    item.load(this.withoutType(withStoredAttributes(item, attributes)));
+    paths.forEach(([path, value]) => applyPath(item, path, value));
     if (this.getUID(item) !== before) {
       // Another key in the data writes another record: checked as a creation
       key = this.checkFree(item);

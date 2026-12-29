@@ -1,6 +1,7 @@
 import type { ModelRefWithCreate } from "../relations.js";
 import { SettablePrimaryKey, type ModelClass } from "../storable.js";
-import { Helpers, PropertyPaths } from "../types.js";
+import { Helpers, PropertyPaths, ReadOnly } from "../types.js";
+import { markLoaded } from "../tracking.js";
 import type { Repository } from "./repository.js";
 import type { AggregationResult, FindOptions, ModelFilter, QueryParameters, WebdaQLString } from "@webda/ql";
 import type { AggregatedRow, AggregationSpec, CountOptions, CountResult, MetricSpec } from "../aggregation.js";
@@ -65,7 +66,7 @@ export interface RepositoryStorageMethods {
     this: T,
     query: WebdaQLString<InstanceType<T>>,
     params?: QueryParameters
-  ): Promise<{ results: InstanceType<T>[]; continuationToken?: string }>;
+  ): Promise<{ results: ReadOnly<InstanceType<T>>[]; continuationToken?: string }>;
   /**
    * Query operation
    */
@@ -73,7 +74,7 @@ export interface RepositoryStorageMethods {
     this: T,
     filter: ModelFilter<InstanceType<T>>,
     options?: FindOptions<InstanceType<T>>
-  ): Promise<{ results: InstanceType<T>[]; continuationToken?: string }>;
+  ): Promise<{ results: ReadOnly<InstanceType<T>>[]; continuationToken?: string }>;
   /**
    * Perform iterate
    */
@@ -81,7 +82,7 @@ export interface RepositoryStorageMethods {
     this: T,
     query: WebdaQLString<InstanceType<T>>,
     params?: QueryParameters
-  ): AsyncGenerator<InstanceType<T>, any, any>;
+  ): AsyncGenerator<ReadOnly<InstanceType<T>>, any, any>;
   /**
    * Perform iterate
    */
@@ -89,7 +90,7 @@ export interface RepositoryStorageMethods {
     this: T,
     filter: ModelFilter<InstanceType<T>>,
     options?: Pick<FindOptions<InstanceType<T>>, "orderBy">
-  ): AsyncGenerator<InstanceType<T>, any, any>;
+  ): AsyncGenerator<ReadOnly<InstanceType<T>>, any, any>;
   /**
    * Perform aggregate
    */
@@ -178,7 +179,7 @@ export function RepositoryStorageClassMixIn<TBase extends new (...args: any[]) =
       this: T,
       query: WebdaQLString<InstanceType<T>>,
       params?: QueryParameters
-    ): Promise<{ results: InstanceType<T>[]; continuationToken?: string }>;
+    ): Promise<{ results: ReadOnly<InstanceType<T>>[]; continuationToken?: string }>;
     /**
      * Query the object directly with a JSON filter, converted to WebdaQL
      * @param this - the model class constructor
@@ -190,7 +191,7 @@ export function RepositoryStorageClassMixIn<TBase extends new (...args: any[]) =
       this: T,
       filter: ModelFilter<InstanceType<T>>,
       options?: FindOptions<InstanceType<T>>
-    ): Promise<{ results: InstanceType<T>[]; continuationToken?: string }>;
+    ): Promise<{ results: ReadOnly<InstanceType<T>>[]; continuationToken?: string }>;
     /**
      * Query the object directly with a query string or a JSON filter
      * @param this - the model class constructor
@@ -202,12 +203,15 @@ export function RepositoryStorageClassMixIn<TBase extends new (...args: any[]) =
       this: T,
       query: WebdaQLString<InstanceType<T>> | ModelFilter<InstanceType<T>>,
       paramsOrOptions?: QueryParameters | FindOptions<InstanceType<T>>
-    ): Promise<{ results: InstanceType<T>[]; continuationToken?: string }> {
-      if (typeof query === "string" || query === undefined || query === null) {
-        return useRepository(this).query(query as string, paramsOrOptions as QueryParameters);
-      }
-      const WebdaQL = await import("@webda/ql");
-      return useRepository(this).query(WebdaQL.toWebdaQL(query, paramsOrOptions as FindOptions<InstanceType<T>>));
+    ): Promise<{ results: ReadOnly<InstanceType<T>>[]; continuationToken?: string }> {
+      const found =
+        typeof query === "string" || query === undefined || query === null
+          ? await useRepository(this).query(query as string, paramsOrOptions as QueryParameters)
+          : await useRepository(this).query(
+              (await import("@webda/ql")).toWebdaQL(query, paramsOrOptions as FindOptions<InstanceType<T>>)
+            );
+      found.results.forEach(markLoaded);
+      return found as { results: ReadOnly<InstanceType<T>>[]; continuationToken?: string };
     }
 
     /**
@@ -221,7 +225,7 @@ export function RepositoryStorageClassMixIn<TBase extends new (...args: any[]) =
       this: T,
       query: WebdaQLString<InstanceType<T>>,
       params?: QueryParameters
-    ): AsyncGenerator<InstanceType<T>, any, any>;
+    ): AsyncGenerator<ReadOnly<InstanceType<T>>, any, any>;
     /**
      * Iterate through the objects matching a JSON filter, converted to WebdaQL
      * @param this - the model class constructor
@@ -233,7 +237,7 @@ export function RepositoryStorageClassMixIn<TBase extends new (...args: any[]) =
       this: T,
       filter: ModelFilter<InstanceType<T>>,
       options?: Pick<FindOptions<InstanceType<T>>, "orderBy">
-    ): AsyncGenerator<InstanceType<T>, any, any>;
+    ): AsyncGenerator<ReadOnly<InstanceType<T>>, any, any>;
     /**
      * Iterate through the objects matching a query string or a JSON filter
      * @param this - the model class constructor
@@ -245,7 +249,7 @@ export function RepositoryStorageClassMixIn<TBase extends new (...args: any[]) =
       this: T,
       query: WebdaQLString<InstanceType<T>> | ModelFilter<InstanceType<T>>,
       params?: QueryParameters | Pick<FindOptions<InstanceType<T>>, "orderBy">
-    ): AsyncGenerator<InstanceType<T>, any, any> {
+    ): AsyncGenerator<ReadOnly<InstanceType<T>>, any, any> {
       const iterator =
         typeof query === "string" || query === undefined || query === null
           ? useRepository(this).iterate(query as string, params as QueryParameters)
@@ -253,7 +257,7 @@ export function RepositoryStorageClassMixIn<TBase extends new (...args: any[]) =
               (await import("@webda/ql")).toWebdaQL(query, params as Pick<FindOptions<InstanceType<T>>, "orderBy">)
             );
       for await (const item of iterator) {
-        yield item as InstanceType<T>;
+        yield markLoaded(item) as ReadOnly<InstanceType<T>>;
       }
     }
 

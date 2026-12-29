@@ -1,4 +1,5 @@
 import { WEBDA_STORAGE } from "./storable.js";
+import { rawOf, recordChanges } from "./tracking.js";
 
 /** A condition on the write of an object */
 export interface WriteCondition {
@@ -30,7 +31,7 @@ const LEFT_OUT = Symbol.for("webda.leftOut");
  * @param value - the value
  * @returns the text; a new one each time for a value that cannot be compared, which is then written
  */
-function fingerprint(value: unknown): string {
+export function fingerprint(value: unknown): string {
   try {
     return `${JSON.stringify(value, function rawFields(this: any, key: string, json: any): unknown {
       const raw = this[key];
@@ -96,7 +97,7 @@ function formOf(object: any): any {
  * @returns the object
  */
 export function rememberProtected<T>(object: T): T {
-  if (object && protectedAttributes(object).length) states.set(object as object, stateOf(object));
+  if (object && protectedAttributes(object).length) states.set(rawOf(object) as object, stateOf(object));
   return object;
 }
 
@@ -124,6 +125,7 @@ function keepsValue(form: any, values: any, name: string): boolean {
  *   the object that holds the record
  */
 export function protectedWrite<T>(object: T, replace = false): { data: T; written: (holder?: any) => void } {
+  object = rawOf(object);
   const names = protectedAttributes(object);
   if (!names.length) return { data: object, written: () => {} };
   const now = stateOf(object);
@@ -140,7 +142,7 @@ export function protectedWrite<T>(object: T, replace = false): { data: T; writte
   names.filter(name => !kept.includes(name) && !untouched.includes(name)).forEach(name => now.delete(name));
   return {
     data: untouched.length ? without(object, untouched) : object,
-    written: (holder = object) => void states.set(holder, now)
+    written: (holder = object) => void states.set(rawOf(holder), now)
   };
 }
 
@@ -150,6 +152,7 @@ export function protectedWrite<T>(object: T, replace = false): { data: T; writte
  * @returns a function to call once they are written, with the values given to the store
  */
 export function protectedPatch(object: any): (patch: object) => void {
+  object = rawOf(object);
   const names = protectedAttributes(object);
   if (!names.length) return () => {};
   const now = stateOf(object);
@@ -212,7 +215,8 @@ export function withStoredAttributes<T>(item: any, data: T): T {
 }
 
 /**
- * Make the next write of an object include some protected attributes even when they hold the value that was read
+ * Make the next write of an object include some attributes even when they hold the value that was read, or were
+ * changed without going through its editable form
  *
  * For a value that must be stored whatever another request wrote since the object was read, like a counter to clear or
  * a credential to reset.
@@ -221,10 +225,19 @@ export function withStoredAttributes<T>(item: any, data: T): T {
  * @returns a function to call when they do not have to be written anymore
  */
 export function markChanged(object: object, names: string[]): () => void {
+  object = rawOf(object);
+  // The editable form of an object does not see what is changed on the object itself, or in an object it holds
+  const forget = recordChanges(
+    object,
+    names.map(name => [name])
+  );
   const state = states.get(object);
   const read = [...(state ?? [])].filter(([name]) => names.includes(name));
   read.forEach(([name]) => state!.delete(name));
-  return () => read.forEach(([name, value]) => state!.set(name, value));
+  return () => {
+    forget();
+    read.forEach(([name, value]) => state!.set(name, value));
+  };
 }
 
 /**
@@ -242,7 +255,7 @@ export function markWritten(object: object, names: string[]): void {
  * @returns false for a new object
  */
 export function isStored(object: object): boolean {
-  return states.has(object);
+  return states.has(rawOf(object));
 }
 
 /**
@@ -251,13 +264,15 @@ export function isStored(object: object): boolean {
  * @returns the condition, undefined for none
  */
 export function writeConditionOf(object: object): WriteCondition | undefined {
-  return conditions.get(object);
+  return conditions.get(rawOf(object));
 }
 
 /**
  * Save an object only if its stored record still holds a value, in one atomic write
  *
- * It calls the `save()` of the object, so what its model adds there still runs.
+ * It calls the `save()` of the object, so what its model adds there still runs. An object read from its repository
+ * writes what changed in its editable form: when nothing changed, nothing is written and the condition is not
+ * checked.
  * @param object - the object
  * @param object.save - its save method
  * @param field - attribute to check, dotted for a nested one, or a list of them
@@ -270,10 +285,11 @@ export async function saveWhen(
   field: string | string[],
   expected: unknown
 ): Promise<void> {
-  conditions.set(object, { field, expected });
+  const target = rawOf(object);
+  conditions.set(target, { field, expected });
   try {
     await object.save();
   } finally {
-    conditions.delete(object);
+    conditions.delete(target);
   }
 }

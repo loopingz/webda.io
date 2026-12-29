@@ -3,7 +3,7 @@ import { EventRepository } from "./event";
 import { MemoryRepository } from "./memory";
 import { SubClassModel, TestModel } from "../model.spec";
 import * as assert from "assert";
-import { PrimaryKeyEquals, SelfJSONed, StorableClass, WEBDA_DIRTY, WEBDA_PRIMARY_KEY } from "../storable";
+import { PrimaryKeyEquals, SelfJSONed, StorableClass, WEBDA_PRIMARY_KEY } from "../storable";
 import { Model, UuidModel } from "../model.model.js";
 import { GET_MANY_SIZE, Repository, WEBDA_TEST } from "./repository";
 import { registerRepository, Repositories } from "./hooks";
@@ -148,7 +148,6 @@ export class RepositoryTest {
     });
     await object.save();
     object.name = "Updated Test";
-    object[WEBDA_DIRTY] = new Set(["name"]);
     await object.save();
     const object2 = await repo.get(object.getPrimaryKey());
     assert.strictEqual(object2.name, "Updated Test");

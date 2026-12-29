@@ -1,0 +1,472 @@
+import { suite, test } from "@webda/test";
+import * as assert from "assert";
+import { UuidModel } from "./model.model.js";
+import { MemoryRepository } from "./repositories/memory.js";
+import { EventRepository } from "./repositories/event.js";
+import { registerRepository } from "./repositories/hooks.js";
+import { WEBDA_STORAGE } from "./storable.js";
+import { ModelLink } from "./relations.js";
+import { changesOf, forUpdate, isForUpdate, isLoaded, markLoaded, rawOf, recordChanges } from "./tracking.js";
+import { markChanged, saveWhen } from "./protectedwrites.js";
+import type { ReadOnly } from "./types.js";
+import { ObjectSerializer, registerSerializer } from "@webda/serialize";
+
+class Badge {
+  label = "";
+  /**
+   * Rename the badge in place
+   * @param label - the new label
+   */
+  rename(label: string) {
+    this.label = label;
+  }
+}
+
+registerSerializer("TrackingTest/Badge", new ObjectSerializer(Badge));
+
+class Account extends UuidModel {
+  name!: string;
+  locale?: string;
+  settings!: { theme: string; nested: { level: number; extra?: string }; [key: string]: any };
+  tags!: string[];
+  items!: { name: string }[];
+  when!: Date;
+  seen!: Set<string>;
+  index!: Map<string, number>;
+  badge!: Badge;
+  slug?: string;
+  owner?: ModelLink<Account>;
+
+  constructor(data: any = {}) {
+    super(data);
+    Object.assign(this, data);
+  }
+
+  /**
+   * An attribute kept in the storage of the model, like the ones the compiler generates
+   * @returns the value
+   */
+  get stamp(): Date | undefined {
+    return (this as any)[WEBDA_STORAGE].stamp;
+  }
+
+  set stamp(value: Date | string | undefined) {
+    (this as any)[WEBDA_STORAGE].stamp = value === undefined ? undefined : new Date(value);
+  }
+
+  /**
+   * An accessor that is not stored: it writes another attribute
+   */
+  set title(value: string) {
+    this.name = value;
+    this.slug = value.toLowerCase();
+  }
+
+  /**
+   * Change the object the way an action does
+   * @param name - the new name
+   * @returns the saved object
+   */
+  async rename(name: string): Promise<this> {
+    this.name = name;
+    return this.save();
+  }
+}
+Account.registerSerializer();
+
+/**
+ * Repository that keeps the patches it is given
+ */
+class Recording extends MemoryRepository<typeof Account> {
+  patches: any[] = [];
+  updates = 0;
+  creations = 0;
+
+  /** @override */
+  async patch(key: any, data: any, field?: any, condition?: any): Promise<void> {
+    this.patches.push(data instanceof Account ? "whole" : { ...data });
+    return super.patch(key, data, field, condition);
+  }
+
+  /** @override */
+  async update(data: any, field?: any, condition?: any): Promise<void> {
+    this.updates++;
+    return super.update(data, field, condition);
+  }
+
+  /** @override */
+  async create(data: any, save?: boolean): Promise<any> {
+    this.creations++;
+    return super.create(data, save);
+  }
+}
+
+@suite
+class TrackingTest {
+  repo!: Recording;
+
+  /**
+   * Register a new repository holding one account
+   */
+  async beforeEach() {
+    this.repo = new Recording(Account, ["uuid"]);
+    registerRepository(Account, this.repo);
+    await this.repo.create(
+      new Account({
+        uuid: "a",
+        name: "start",
+        settings: { theme: "light", nested: { level: 1 } },
+        tags: ["one"],
+        items: [{ name: "first" }],
+        when: new Date("2026-01-01T00:00:00.000Z"),
+        seen: new Set(["x"]),
+        index: new Map([["x", 1]]),
+        badge: Object.assign(new Badge(), { label: "gold" })
+      })
+    );
+    this.repo.patches = [];
+    this.repo.creations = 0;
+  }
+
+  @test
+  async readOnlyIsNotSaved() {
+    const account = await Account.ref("a").get();
+    assert.ok(isLoaded(account));
+    assert.ok(!isForUpdate(account));
+    // @ts-expect-error a read-only model has no save()
+    const save = () => account.save();
+    await assert.rejects(save, /getForUpdate\(\).*forUpdate\(\)/);
+    // @ts-expect-error an attribute of a read-only model cannot be assigned
+    account.name = "ignored";
+    // The type is the only guard: nothing is frozen
+    assert.strictEqual(account.name, "ignored");
+    assert.deepStrictEqual(this.repo.patches, []);
+    const typed: ReadOnly<Account> = account;
+    assert.strictEqual(typed.settings.theme, "light");
+  }
+
+  @test
+  async savesOnlyChangedPaths() {
+    const account = await Account.ref("a").getForUpdate();
+    assert.ok(isForUpdate(account));
+    account.name = "changed";
+    account.settings.theme = "dark";
+    account.settings.nested.level = 2;
+    // Another request writes meanwhile
+    await this.repo.patch("a", { locale: "fr", "settings.other": true });
+    this.repo.patches = [];
+    await account.save();
+    assert.deepStrictEqual(this.repo.patches, [
+      { name: "changed", "settings.theme": "dark", "settings.nested.level": 2 }
+    ]);
+    const stored: any = await this.repo.get("a");
+    assert.strictEqual(stored.locale, "fr");
+    assert.deepStrictEqual(stored.settings, { theme: "dark", nested: { level: 2 }, other: true });
+    // save() does not read back
+    assert.strictEqual(account.locale, undefined);
+    // Nothing changed: nothing is written
+    this.repo.patches = [];
+    await account.save();
+    assert.deepStrictEqual(this.repo.patches, []);
+  }
+
+  @test
+  async forUpdateIsAViewOfTheSameObject() {
+    const account = await Account.ref("a").get();
+    (account as any).locale = "ignored";
+    const editable = account.forUpdate();
+    assert.strictEqual(account.forUpdate(), editable);
+    assert.strictEqual(editable.forUpdate(), editable);
+    assert.strictEqual(rawOf(editable), account);
+    assert.ok(editable instanceof Account);
+    editable.name = "next";
+    assert.strictEqual(account.name, "next");
+    await editable.save();
+    // What was assigned before forUpdate() is not recorded
+    assert.deepStrictEqual(this.repo.patches, [{ name: "next" }]);
+    // Once asked for update, the object is saved through any of its references
+    editable.name = "again";
+    await (account as any).save();
+    assert.deepStrictEqual(this.repo.patches[1], { name: "again" });
+  }
+
+  @test
+  async unchangedAssignmentsAreNotWritten() {
+    const account = await Account.ref("a").getForUpdate();
+    account.name = "start";
+    account.settings.theme = "light";
+    assert.deepStrictEqual(changesOf(account), { patch: {}, whole: false });
+    // An object is always written: it may have been changed before it was assigned
+    account.tags = rawOf(account.tags);
+    assert.deepStrictEqual(Object.keys(changesOf(account)!.patch), ["tags"]);
+  }
+
+  @test
+  async replacedObjectsAreWrittenWhole() {
+    const account = await Account.ref("a").getForUpdate();
+    account.settings.theme = "dark";
+    account.settings = { theme: "blue", nested: { level: 5 } };
+    account.settings.nested.level = 6;
+    assert.deepStrictEqual(changesOf(account)!.patch, { settings: { theme: "blue", nested: { level: 6 } } });
+    await account.save();
+    account.settings.nested = { level: 7 };
+    account.settings.nested.extra = "x";
+    assert.deepStrictEqual(changesOf(account)!.patch, { "settings.nested": { level: 7, extra: "x" } });
+  }
+
+  @test
+  async removedKeys() {
+    const account = await Account.ref("a").getForUpdate();
+    delete (account.settings.nested as any).level;
+    delete account.locale;
+    delete (account as any).name;
+    const { patch } = changesOf(account)!;
+    assert.deepStrictEqual(Object.keys(patch).sort(), ["name", "settings.nested.level"]);
+    assert.strictEqual(patch.name, undefined);
+    await account.save();
+    const stored: any = await this.repo.get("a");
+    assert.ok(!("level" in stored.settings.nested));
+    assert.strictEqual(stored.name, undefined);
+    assert.strictEqual(stored.settings.theme, "light");
+  }
+
+  @test
+  async listsAreWrittenWhole() {
+    const account = await Account.ref("a").getForUpdate();
+    account.tags.push("two");
+    account.items[0].name = "renamed";
+    assert.deepStrictEqual(changesOf(account)!.patch, { tags: ["one", "two"], items: [{ name: "renamed" }] });
+    await account.save();
+    account.settings.list = [{ deep: [1] }];
+    await account.save();
+    this.repo.patches = [];
+    account.settings.list[0].deep.push(2);
+    account.tags.pop();
+    delete (account.items as any)[0];
+    await account.save();
+    assert.deepStrictEqual(Object.keys(this.repo.patches[0]).sort(), ["items", "settings.list", "tags"]);
+    assert.deepStrictEqual(this.repo.patches[0]["settings.list"], [{ deep: [1, 2] }]);
+    assert.deepStrictEqual(((await this.repo.get("a")) as any).tags, ["one"]);
+  }
+
+  @test
+  async valuesChangedInPlaceAreCompared() {
+    const account = await Account.ref("a").getForUpdate();
+    // Read, not changed
+    assert.strictEqual(account.when.getUTCFullYear(), 2026);
+    assert.ok(account.seen.has("x"));
+    assert.strictEqual(account.badge.label, "gold");
+    assert.deepStrictEqual(changesOf(account)!.patch, {});
+    account.when.setUTCFullYear(2027);
+    account.seen.add("y");
+    account.index.set("y", 2);
+    account.badge.rename("silver");
+    assert.deepStrictEqual(Object.keys(changesOf(account)!.patch).sort(), ["badge", "index", "seen", "when"]);
+    await account.save();
+    assert.deepStrictEqual(changesOf(account)!.patch, {});
+    const stored: any = await this.repo.get("a");
+    assert.strictEqual(stored.when.getUTCFullYear(), 2027);
+    assert.ok(stored.seen.has("y"));
+    assert.strictEqual(stored.badge.label, "silver");
+    // A value kept by the code is still compared after a save
+    const when = account.when;
+    await account.save();
+    when.setUTCFullYear(2028);
+    assert.deepStrictEqual(Object.keys(changesOf(account)!.patch), ["when"]);
+    // Replacing one is recorded
+    account.seen = new Set();
+    assert.deepStrictEqual(Object.keys(changesOf(account)!.patch).sort(), ["seen", "when"]);
+    // In a list, the list is written
+    await account.save();
+    account.settings.dates = [new Date(0)];
+    await account.save();
+    account.settings.dates[0].setUTCFullYear(2000);
+    assert.deepStrictEqual(Object.keys(changesOf(account)!.patch), ["settings.dates"]);
+  }
+
+  @test
+  async keysWithDots() {
+    const account = await Account.ref("a").getForUpdate();
+    account.settings.nested["a.b"] = 1;
+    account.settings.theme = "dark";
+    assert.deepStrictEqual(changesOf(account), {
+      patch: { "settings.theme": "dark", "settings.nested": { level: 1, "a.b": 1 } },
+      whole: false
+    });
+    await account.save();
+    account.settings.nested[""] = 1;
+    assert.deepStrictEqual(Object.keys(changesOf(account)!.patch), ["settings.nested"]);
+    await account.save();
+    // An attribute of the model with a dot has no parent: the whole object is written
+    (account as any)["x.y"] = 1;
+    assert.strictEqual(changesOf(account)!.whole, true);
+    await account.save();
+    assert.strictEqual(this.repo.updates, 1);
+    assert.strictEqual(((await this.repo.get("a")) as any)["x.y"], 1);
+    assert.strictEqual(changesOf(account)!.whole, false);
+  }
+
+  @test
+  async accessors() {
+    const account = await Account.ref("a").getForUpdate();
+    account.stamp = "2026-05-05T00:00:00.000Z";
+    account.title = "Title";
+    assert.deepStrictEqual(Object.keys(changesOf(account)!.patch).sort(), ["name", "slug", "stamp"]);
+    await account.save();
+    const stored: any = await this.repo.get("a");
+    assert.strictEqual(stored.stamp.getUTCMonth(), 4);
+    assert.strictEqual(stored.slug, "title");
+    // A stored accessor is compared like any other value
+    account.stamp!.setUTCMonth(6);
+    assert.deepStrictEqual(Object.keys(changesOf(account)!.patch), ["stamp"]);
+  }
+
+  @test
+  async symbolsAndConstants() {
+    const account = await Account.ref("a").getForUpdate();
+    const mark = Symbol("mark");
+    (account as any)[mark] = 1;
+    delete (account as any)[mark];
+    assert.deepStrictEqual(changesOf(account)!.patch, {});
+    (account.settings as any)[mark] = 1;
+    delete (account.settings as any)[mark];
+    assert.deepStrictEqual(Object.keys(changesOf(account)!.patch), ["settings"]);
+    await account.save();
+    Object.defineProperty(rawOf(account), "fixed", { value: { a: 1 }, enumerable: false });
+    assert.deepStrictEqual((account as any).fixed, { a: 1 });
+    assert.strictEqual(Reflect.deleteProperty(account, "fixed"), false);
+    assert.throws(() => ((account as any).fixed = 2), TypeError);
+    Object.freeze(rawOf(account.tags));
+    assert.throws(() => account.tags.push("x"), TypeError);
+    assert.deepStrictEqual(changesOf(account)!.patch, {});
+  }
+
+  @test
+  async movedObjects() {
+    const account = await Account.ref("a").getForUpdate();
+    const nested = account.settings.nested;
+    account.settings.copy = nested;
+    await account.save();
+    account.settings.copy.level = 9;
+    assert.deepStrictEqual(Object.keys(changesOf(account)!.patch), ["settings.copy.level"]);
+    // The object itself is stored, not its view
+    assert.strictEqual(rawOf(account).settings.copy, rawOf(nested));
+    assert.strictEqual(rawOf(null), null);
+    assert.strictEqual(rawOf("text"), "text");
+  }
+
+  @test
+  async newObjectsAreWrittenWhole() {
+    const account = new Account({ uuid: "b", name: "new", settings: { theme: "x", nested: { level: 0 } } });
+    assert.ok(!isLoaded(account));
+    await account.save();
+    assert.strictEqual(this.repo.creations, 1);
+    account.name = "again";
+    await account.save();
+    assert.deepStrictEqual(this.repo.patches, ["whole"]);
+    // The editable form of a new object creates it whole too
+    const other = new Account({ uuid: "c", name: "new" }).forUpdate();
+    other.name = "other";
+    await other.save();
+    assert.strictEqual(this.repo.creations, 2);
+    assert.strictEqual(((await this.repo.get("c")) as any).name, "other");
+    assert.strictEqual(changesOf(new Account()), undefined);
+    assert.strictEqual(markLoaded(undefined), undefined);
+  }
+
+  @test
+  async methodsOfTheModel() {
+    const account = await Account.ref("a").getForUpdate();
+    await account.rename("by-method");
+    assert.deepStrictEqual(this.repo.patches, [{ name: "by-method" }]);
+    const readOnly = await Account.ref("a").get();
+    await assert.rejects(() => readOnly.rename("refused"), /read-only/);
+  }
+
+  @test
+  async explicitPatch() {
+    const account = await Account.ref("a").get();
+    await account.patch({ name: "patched", "settings.nested.level": 3, "settings.theme": undefined } as any);
+    assert.strictEqual(account.name, "patched");
+    assert.deepStrictEqual(account.settings, { nested: { level: 3 } });
+    assert.deepStrictEqual(this.repo.patches, [
+      { "settings.nested.level": 3, "settings.theme": undefined, name: "patched" }
+    ]);
+    assert.deepStrictEqual(((await this.repo.get("a")) as any).settings, { nested: { level: 3 } });
+    await assert.rejects(() => account.patch({ "settings.__proto__.x": 1 } as any), /Invalid path/);
+    // Typed paths
+    await account.patch({ "settings.theme": "typed" });
+    // @ts-expect-error the value of a path is checked
+    const wrong = () => account.patch({ "settings.theme": 1 });
+    assert.ok(wrong);
+    // Without loading
+    await Account.ref("a").patch({ "settings.nested.level": 4, name: "ref" });
+    const stored: any = await this.repo.get("a");
+    assert.strictEqual(stored.settings.nested.level, 4);
+    assert.strictEqual(stored.settings.theme, "typed");
+    // On the editable form: nothing is left to save
+    const editable = account.forUpdate();
+    await editable.patch({ locale: "de" });
+    assert.deepStrictEqual(changesOf(editable)!.patch, {});
+  }
+
+  @test
+  async refreshForgetsChanges() {
+    const account = await Account.ref("a").getForUpdate();
+    account.name = "lost";
+    await this.repo.patch("a", { locale: "it" });
+    await account.refresh();
+    assert.strictEqual(account.name, "start");
+    assert.strictEqual(account.locale, "it");
+    assert.deepStrictEqual(changesOf(account)!.patch, {});
+    // A new object that is refreshed was read
+    const copy = new Account({ uuid: "a" });
+    await copy.refresh();
+    assert.ok(isLoaded(copy));
+  }
+
+  @test
+  async conditionsAndRecordedChanges() {
+    const account = await Account.ref("a").getForUpdate();
+    account.name = "conditional";
+    await assert.rejects(() => saveWhen(account, "locale", "other"));
+    await saveWhen(account, "name", "start");
+    assert.strictEqual(((await this.repo.get("a")) as any).name, "conditional");
+    // A change made on the object itself is told to its editable form
+    rawOf(account).locale = "es";
+    markChanged(account, ["locale"]);
+    recordChanges(account, [["settings", "theme"]]);
+    assert.deepStrictEqual(changesOf(account)!.patch, { locale: "es", "settings.theme": "light" });
+    // Nothing to tell for an object that is not followed
+    recordChanges(new Account(), [["name"]]);
+  }
+
+  @test
+  async queriesAndLinksAreReadOnly() {
+    const events = new EventRepository<typeof Account>(Account, ["uuid"], this.repo);
+    registerRepository(Account, events);
+    const { results } = await Account.query("");
+    assert.ok(results.every(isLoaded));
+    // @ts-expect-error a query result has no save()
+    await assert.rejects(() => results[0].save(), /read-only/);
+    for await (const account of Account.iterate("")) {
+      assert.ok(isLoaded(account));
+      const editable = account.forUpdate();
+      editable.locale = "nl";
+      await editable.save();
+    }
+    assert.ok((await events.getMany(["a"])).every(found => isLoaded(found as object)));
+    assert.ok(isLoaded(await events.get("a")));
+    const link = new ModelLink<Account>(Account).set("a");
+    const linked = await link.get();
+    assert.ok(isLoaded(linked));
+    assert.strictEqual(linked.locale, "nl");
+    assert.strictEqual((await link.getOrNull())?.forUpdate().locale, "nl");
+    // An upsert gives the editable form
+    const upserted = await Account.ref("a").upsert({ name: "upserted" } as any);
+    upserted.locale = "pt";
+    await upserted.save();
+    assert.strictEqual(((await this.repo.get("a")) as any).locale, "pt");
+    assert.strictEqual(forUpdate(upserted), upserted);
+  }
+}

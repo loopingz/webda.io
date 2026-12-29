@@ -3,6 +3,7 @@ import * as assert from "assert";
 import { UuidModel } from "../model.model.js";
 import {
   checkConditionalWrites,
+  checkPathPatches,
   checkModelIsolation,
   checkProtectedWrites,
   checkSecondKeys,
@@ -60,6 +61,12 @@ class ModelIsolationTest {
       skip: ["incrementAttributes", "upsertItemToCollection", "absent"],
       concurrency: 2
     });
+  }
+
+  @test
+  async pathPatches() {
+    await checkPathPatches(this.repo(Note, new TypeIndexedMap()));
+    await checkPathPatches(new MemoryRepository(Note, ["uuid"]));
   }
 
   @test

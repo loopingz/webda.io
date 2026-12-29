@@ -13,7 +13,7 @@ import * as WebdaError from "../errors/errors.js";
 import { registerUserResolver } from "../core/hooks.js";
 import { useInstanceStorage } from "../core/instancestorage.js";
 import { runWithContext } from "../contexts/execution.js";
-import { waitCoreEvent, emitCoreEvent } from "../events/events.js";
+import { waitCoreEvent } from "../events/events.js";
 import { Restrict } from "../models/restrict.js";
 import { AuditEntry, AuditService, AuditServiceParameters } from "./audit.model.js";
 

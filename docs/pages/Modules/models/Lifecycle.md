@@ -151,6 +151,9 @@ await editable.save(); // nothing changed: nothing is written
 - `save()` does not read the record back: what another request wrote meanwhile in other paths is kept in the store and
   is not in the object. `refresh()` reads it again and forgets what was not saved.
 - A model created with `new` or `Model.create()` is editable, and its `save()` writes it whole.
+- A patch holds the attributes as they were assigned: it does not go through a `toJSON()` that the model wrote to
+  store another form than its attributes (a value computed from another one, for example). Save such a model with
+  `saveWhole(object)`.
 - An action (`@Operation`, `@Action`) of a model runs on the editable model: `this.save()` writes what the action
   changed. A [Behavior](../../Concepts/Models/Behaviors.md) changes the editable form of its model, and its change is
   part of the same patch.

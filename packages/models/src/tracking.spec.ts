@@ -475,6 +475,48 @@ class TrackingTest {
   }
 
   @test
+  async modelWithItsOwnStoredForm() {
+    /** Stores its name in upper case: only a whole write goes through its toJSON() */
+    class Loud extends Account {
+      toJSON(): any {
+        return { ...super.toJSON(), name: this.name?.toUpperCase() };
+      }
+    }
+    registerSerializer("TrackingTest/Loud", new ObjectSerializer(Loud));
+    const repo = new MemoryRepository<typeof Loud>(Loud, ["uuid"]);
+    registerRepository(Loud, repo);
+    await repo.create(new Loud({ uuid: "l", name: "quiet", locale: "en" }) as any);
+    const patches: any[] = [];
+    const patch = repo.patch.bind(repo);
+    repo.patch = async (key: any, data: any, ...condition: any[]) => {
+      patches.push(data);
+      return patch(key, data, ...condition);
+    };
+    const loud = await Loud.ref("l").getForUpdate();
+    loud.locale = "fr";
+    await loud.save();
+    assert.deepStrictEqual(patches, [{ locale: "fr" }]);
+    loud.locale = "it";
+    await saveWhole(loud);
+    assert.ok(
+      patches.slice(1).every(data => data instanceof Loud),
+      "a whole save should write the object, not a patch of the changes"
+    );
+    assert.strictEqual(((await repo.get("l")) as any).locale, "it");
+    assert.deepStrictEqual(changesOf(loud)!.patch, {});
+  }
+
+  @test
+  async savedAfterItsRecordWasDeleted() {
+    const account = await Account.ref("a").getForUpdate();
+    await this.repo.delete("a");
+    account.name = "late";
+    // What changed is written in a record that is gone: it is not created again
+    await assert.rejects(() => account.save());
+    assert.strictEqual(await this.repo.exists("a"), false);
+  }
+
+  @test
   async refreshForgetsChanges() {
     const account = await Account.ref("a").getForUpdate();
     account.name = "lost";

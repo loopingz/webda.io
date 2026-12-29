@@ -45,7 +45,8 @@ import {
   User,
   Ident,
   SimpleUser,
-  registerRepository
+  registerRepository,
+  saveWhole
 } from "@webda/core";
 import PostgresStore, { PostgresParameters } from "./postgresstore.service.js";
 import { PostgresDialect } from "./dialect.js";
@@ -224,7 +225,8 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
 
     const computed = await repo.get("contact");
     computed._mail = "b@webda.io";
-    await computed.save();
+    // The stored form is computed by toJSON(): only a whole write goes through it
+    await saveWhole(computed);
     assert.strictEqual((await record()).email, "b@webda.io");
 
     await repo.patch("contact", { _mail: null, email: "a@webda.io" });
@@ -232,10 +234,10 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
     viewer = true;
     hidden.email = "c@webda.io";
     await hidden.password.set("first-password");
-    await hidden.save();
+    await saveWhole(hidden);
     viewer = false;
     assert.strictEqual((await record()).email, "a@webda.io");
-    await hidden.save();
+    await saveWhole(hidden);
     const { email, password } = await record();
     assert.deepStrictEqual([email, password.__hash], ["c@webda.io", hidden.password.__hash]);
   }

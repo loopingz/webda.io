@@ -337,7 +337,8 @@ What changes with it:
   nothing when nothing changed: a `Patch` event where there was an `Update`, no event at all for an unchanged object.
   It does not create again a record deleted meanwhile: it throws. A new object (`new Model()`, `Model.create()`) is
   still written whole. To write every attribute of a model that was read, as the generated `PUT` does, call
-  `saveWhole(object)`.
+  `saveWhole(object)`. Use it too for a model whose own `toJSON()` stores another form than its attributes: a patch
+  holds the attributes as they were assigned, and does not go through it.
 - **`undefined` in a patch removes the key.** `patch({ note: undefined })` removed the attribute in the memory and file
   stores and was ignored by the others: every store removes it now. Leave the key out of the patch to keep the value.
 - **A patch replaces an attribute.** Firestore merged an object given in a patch with the stored one: it replaces it,

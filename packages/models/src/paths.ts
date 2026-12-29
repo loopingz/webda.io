@@ -41,8 +41,13 @@ export function hasPaths(patch: object): boolean {
  * @throws Error for a path that names a prototype
  */
 export function applyPath(object: any, path: string, value: unknown): void {
-  if (isUnsafePath(path)) throw new TypeError(`Invalid path '${path}'`);
-  const segments = path.split(".");
+  // Compared one by one, before anything is written: a key that names a prototype is never used as a property name
+  const segments = path.split(".").map(key => {
+    if (key === "__proto__" || key === "constructor" || key === "prototype") {
+      throw new TypeError(`Invalid path '${path}'`);
+    }
+    return key;
+  });
   const last = segments.pop()!;
   let holder = object;
   for (const [depth, segment] of segments.entries()) {

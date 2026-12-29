@@ -13,6 +13,7 @@ import {
 import type { JSONed, Helpers, PropertyPaths, PropertyPathType, NumericPropertyPaths } from "./types.js";
 import type { Repository } from "./repositories/repository.js";
 import { useRepository } from "./repositories/hooks.js";
+import { groupedGet } from "./repositories/groupedreads.js";
 import { ModelNotFoundError } from "./errors.js";
 import * as WebdaQL from "@webda/ql";
 import type { QueryParameters, WebdaQLString } from "@webda/ql";
@@ -173,10 +174,12 @@ export class ModelRef<T extends Storable> {
 
   /**
    * Get the model referenced by the key
+   *
+   * The references and links of one model read in the same tick are read with one `getMany` of its repository.
    * @returns the resolved model instance
    */
   get(): Promise<T> {
-    return this.getRepository().get(this.getKey()) as Promise<T>;
+    return groupedGet(this.getRepository(), this.getKey()) as Promise<T>;
   }
 
   /**
@@ -497,13 +500,15 @@ export class ModelLink<T extends Storable> implements ModelLinker {
 
   /**
    * Resolve the link and fetch the target model from the repository
+   *
+   * The links and references of one model read in the same tick are read with one `getMany` of its repository.
    * @returns the linked model instance
    */
   async get(): Promise<T> {
     if (!this[RelationKey]) {
       throw new Error("Relation key is not initialized");
     }
-    return (await useRepository(this[RelationModel]).get(this[RelationKey])) as T;
+    return (await groupedGet(useRepository(this[RelationModel]), this[RelationKey])) as T;
   }
 
   /**

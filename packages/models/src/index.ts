@@ -12,6 +12,7 @@ export * from "./repositories/event.js";
 export * from "./repositories/collect.js";
 export * from "./repositories/pagetoken.js";
 export * from "./repositories/scanbudget.js";
+export * from "./repositories/groupedreads.js";
 export { SECOND_KEY_PREFIX, secondKeyPrefix } from "./repositories/secondkey.js";
 export * from "./storable.js";
 export { markChanged, markWritten, saveWhen, withStoredAttributes } from "./protectedwrites.js";

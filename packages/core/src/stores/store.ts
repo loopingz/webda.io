@@ -3,6 +3,9 @@ import * as WebdaError from "../errors/errors.js";
 
 import {
   registerRepository,
+  setReadGrouping,
+  setReadGroupScope,
+  useRepository,
   type AbstractRepository,
   type AggregationOptions,
   type Model,
@@ -54,6 +57,11 @@ import {
   type StoredTypeCounts,
   type TypeCheckSummary
 } from "./migration.js";
+import { useContext } from "../contexts/execution.js";
+import { useOperationTransaction } from "../core/transactions.js";
+
+// A read of the store runs for its caller: the links of two contexts, or of two transactions, are not read together
+setReadGroupScope(() => [useContext(), useOperationTransaction()]);
 
 /** Error thrown when an item is not found in a store */
 export class StoreNotFoundError extends WebdaError.CodeError {
@@ -303,6 +311,14 @@ export class StoreParameters extends ServiceParameters {
    * Disable default memory cache
    */
   noCache?: boolean;
+  /**
+   * Read with one request the links and references to the models of this store that are resolved in the same tick
+   *
+   * Set to false to read each of them on its own, as `repository.get()` does.
+   *
+   * @default true
+   */
+  groupReads?: boolean;
 
   /**
    * Load store parameters with defaults for models, strict mode and the startup type check
@@ -514,6 +530,10 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
       repository.configureAggregation?.(currentStore.getAggregationOptions());
       repository.configureMonitoring?.(currentStore.getQueryMonitorOptions());
       registerRepository(model, repository as any);
+      // A model may register a wrapper of the repository: the links read through it
+      for (const reader of [repository, useRepository(model)]) {
+        setReadGrouping(reader as any, currentStore.parameters.groupReads !== false);
+      }
       useLog("DEBUG", `${useModelId(model)} using store ${currentStore.getName()}`);
     }
 

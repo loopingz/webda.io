@@ -55,6 +55,9 @@ describe("behaviours", () => {
     const text = transform("holder.model.ts");
     expect(text).toMatch(/protected __hydrateBehaviors\(rawData\?: any\): void/);
     expect(text).toContain("if (!(v instanceof MFA))");
+    // An object of another copy of the class holds its critical attributes where Object.assign does not look
+    expect(text).toContain(`const assign = (inst as any)[Symbol.for("webda.assignAll")];`);
+    expect(text).toContain("assign.call(inst, v);");
     expect(text).toMatch(/\{ instance: this, attribute: "mfa" \}/);
     expect(text).toContain("(Holder.prototype as any).__hydrateBehaviors?.call(this, rawData)");
     expect(text).toMatch(/\{ instance: this, attribute: "paymentMfa" \}/);

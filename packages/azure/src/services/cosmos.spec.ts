@@ -35,6 +35,7 @@ const sdk = vi.hoisted(() => ({
   filter: undefined as undefined | ((query: any) => (doc: any) => boolean),
   patches: vi.fn(),
   query: vi.fn(),
+  bulk: vi.fn(),
   create: vi.fn(async () => ({})),
   dispose: vi.fn()
 }));
@@ -89,6 +90,17 @@ vi.mock("@azure/cosmos", () => {
       };
     },
     items: {
+      async executeBulkOperations(operations) {
+        sdk.bulk(operations);
+        return operations.map(operationInput =>
+          sdk.documents.has(operationInput.id)
+            ? {
+                operationInput,
+                response: { statusCode: 200, resourceBody: clone(sdk.documents.get(operationInput.id)) }
+              }
+            : { operationInput, error: { code: 404 } }
+        );
+      },
       async create(doc) {
         if (sdk.documents.has(doc.id)) throw { code: 409 };
         return put(doc.id, doc);
@@ -172,6 +184,31 @@ class CosmosTest extends AzureTest {
     const store = useDynamicService<CosmosStore>("Cosmos");
     const container = () => store["client"].database(store.parameters.database).container(store.parameters.container);
     await checkCriticalAttributes(model => new CosmosRepository(model, ["uuid"], container) as any);
+  }
+
+  @test async severalKeysAreReadTogether() {
+    const store = useDynamicService<CosmosStore>("Cosmos");
+    const repo = store.getRepository(useModel("WebdaTest/Task"));
+    for (const uuid of ["many-a", "many-b"]) await repo.create({ uuid, name: uuid } as any);
+    sdk.bulk.mockClear();
+    const keys = ["many-b", "many-missing", ...Array.from({ length: 120 }, (_, i) => `many-${i}`), "many-a", "many-b"];
+    const tasks: any[] = await repo.getMany(keys);
+    expect(tasks.map(task => task?.name)).toEqual(keys.map(key => (/many-[ab]$/.test(key) ? key : undefined)));
+    expect(tasks[0]).toBeInstanceOf(useModel("WebdaTest/Task"));
+    expect(tasks[0]).not.toBe(tasks[keys.length - 1]);
+    expect(sdk.bulk.mock.calls.map(([operations]) => operations.length)).toEqual([100, 23]);
+    expect(sdk.bulk.mock.calls[0][0][0]).toEqual({
+      operationType: "Read",
+      id: Buffer.from("many-b").toString("base64url"),
+      partitionKey: Buffer.from("many-b").toString("base64url")
+    });
+    // Another failure than a missing document is raised
+    const container = store["client"].database(store.parameters.database).container(store.parameters.container);
+    vi.spyOn(container.items, "executeBulkOperations").mockResolvedValueOnce([
+      { operationInput: {} as any, error: { code: 429, message: "Too many requests" } as any }
+    ]);
+    await expect(repo.getMany(["many-a"])).rejects.toMatchObject({ code: 429 });
+    for (const uuid of ["many-a", "many-b"]) await repo.delete(uuid);
   }
 
   @test async conditionalWrites() {

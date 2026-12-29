@@ -1299,7 +1299,10 @@ export class PostgresStoreResolveTableTest extends WebdaApplicationTest {
 
   @test
   async getRepositoryWrapsInEventRepository() {
-    const store = new PostgresStore("reposWrap", { models: ["Webda/OwnerModel"], table: "idents", strict: true });
+    const store = new PostgresStore(
+      "reposWrap",
+      new PostgresParameters().load({ models: ["Webda/OwnerModel"], table: "idents", strict: true })
+    );
     store.resolve();
     const repo = store.getRepository(useModel("Webda/OwnerModel"));
     assert.ok(repo instanceof EventRepository);
@@ -1307,7 +1310,10 @@ export class PostgresStoreResolveTableTest extends WebdaApplicationTest {
 
   @test
   async getRepositoriesReturnsUnwrappedPostgresRepositories() {
-    const store = new PostgresStore("reposUnwrap", { models: ["Webda/OwnerModel"], table: "idents", strict: true });
+    const store = new PostgresStore(
+      "reposUnwrap",
+      new PostgresParameters().load({ models: ["Webda/OwnerModel"], table: "idents", strict: true })
+    );
     store.resolve();
     const repos = store.getRepositories();
     assert.ok(repos.length >= 1);

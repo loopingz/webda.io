@@ -445,6 +445,37 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     }
   }
 
+  /**
+   * The links of a list are resolved together: one read of the store per target model
+   */
+  @test
+  async linksOfAListAreReadTogether() {
+    await this.seed();
+    this.service.parameters.maxOperationsPerRequest = 100;
+    const reads = { get: [] as string[], getMany: [] as string[][] };
+    const repository: any = useRepository(Teacher as any);
+    const { get, getMany } = repository;
+    repository.get = (key: string) => (reads.get.push(String(key)), get.call(repository, key));
+    repository.getMany = (keys: string[]) => (reads.getMany.push(keys.map(String)), getMany.call(repository, keys));
+    try {
+      const result = await this.gql(`{ Courses { results { uuid, teacher { name, uuid } } } }`, "test");
+      assert.strictEqual(result.errors, undefined);
+      const courses: any[] = result.data.Courses.results;
+      assert.strictEqual(courses.length, 4);
+      assert.ok(courses.every(course => course.teacher.uuid));
+      assert.deepStrictEqual(reads.get, [], "no teacher should be read alone");
+      assert.strictEqual(reads.getMany.length, 1);
+      assert.deepStrictEqual(
+        [...reads.getMany[0]].sort(),
+        courses.map(course => course.teacher.uuid).sort(),
+        "each course should ask for its teacher"
+      );
+    } finally {
+      repository.get = get;
+      repository.getMany = getMany;
+    }
+  }
+
   @test
   async relations() {
     await this.seed();

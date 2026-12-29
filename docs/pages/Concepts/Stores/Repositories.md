@@ -79,8 +79,63 @@ if (await Post.ref(id).exists()) {
 a link that points to nothing. It reads the object once, and only a `ModelNotFoundError` becomes `null`: any other
 failure is thrown.
 
+`get()` and `getOrNull()` of a reference and of a link, and `Model.query()` / `Model.iterate()`, take a `hydrate`
+option that loads the models behind the links with one read per linked model: see
+[Loading the linked models](../../Modules/models/Relationships.md#loading-the-linked-models).
+
 `WebdaError.isNotFound(err)` is true for a `ModelNotFoundError` and for a `WebdaError.NotFound`. A write on a missing
 key (`patch`, `incrementAttributes`, ...) throws `StoreNotFoundError`, as before.
+
+### Reading several keys
+
+`getMany(keys)` reads several objects by primary key and answers them in the order of the keys, with `undefined`
+where `get()` would throw a `ModelNotFoundError`. A key given twice is answered with two objects.
+
+```typescript
+const [first, missing, second] = await Post.getRepository().getMany(["p1", "nope", "p2"]);
+// missing === undefined
+```
+
+| Store                       | One request reads                                     |
+| --------------------------- | ----------------------------------------------------- |
+| PostgreSQL, SQLite, MongoDB | 100 keys (`IN`)                                       |
+| DynamoDB                    | 100 keys (`BatchGetItem`, asked again when throttled) |
+| Firestore                   | 100 keys (`getAll`)                                   |
+| Cosmos DB                   | 100 keys (bulk point reads)                           |
+| Memory, File, Kubernetes    | one key: the objects are read one by one              |
+
+The references and links **read in the same tick are grouped by themselves**: the `get()` of every `Model.ref(key)`
+and of every link to one model, asked before the pending promises are settled, become one `getMany` of its
+repository.
+
+```typescript
+// One read of the users, not one per task
+const owners = await Promise.all(tasks.map(task => task.owner.get()));
+
+// Not grouped: each read waits for the previous one
+for (const task of tasks) {
+  await task.owner.get();
+}
+```
+
+Nothing changes for the caller: each `get()` answers its own object, and the one whose target is missing, or whose
+key is refused, rejects alone with the error it had before. A read alone in its tick is the `get()` of the repository.
+Reads are grouped per repository, and only between callers of the same execution context and of the same
+transaction. `repository.get(key)` itself is never grouped.
+
+A store turns the grouping off with `groupReads`, which follows a change of the configuration:
+
+```jsonc
+{
+  "services": {
+    "auditStore": {
+      "type": "MemoryStore",
+      "models": ["MyApp/AuditEntry"],
+      "groupReads": false
+    }
+  }
+}
+```
 
 ### Records of the model
 

@@ -1,5 +1,6 @@
 import {
   DocumentReference,
+  DocumentSnapshot,
   FieldPath,
   FieldValue,
   Firestore,
@@ -489,6 +490,30 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
       }
       return this.fromFirestore(doc);
     });
+  }
+
+  /**
+   * One `getAll` per group of keys
+   * @override
+   */
+  async getMany(primaryKeys: any[]): Promise<any[]> {
+    return this.getByGroups(
+      primaryKeys,
+      async (keys, group) => {
+        const snapshots = await this.firestore.getAll(...group.map(primaryKey => this.getDocumentRef(primaryKey)));
+        const found = new Map<string, DocumentSnapshot>();
+        snapshots.forEach((snapshot, i) => {
+          const doc = snapshot.data();
+          if (doc && this.reachesRow(storedType(doc))) {
+            found.set(keys[i], snapshot);
+          }
+        });
+        return found;
+      },
+      snapshot => this.fromFirestore(snapshot.data()),
+      // A snapshot decodes its data again for each caller
+      { copy: snapshot => snapshot }
+    );
   }
 
   /** @override */

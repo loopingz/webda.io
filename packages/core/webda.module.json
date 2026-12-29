@@ -2141,6 +2141,11 @@
             ],
             "type": "string"
           },
+          "groupReads": {
+            "default": true,
+            "description": "Read with one request the links and references to the models of this store that are resolved in the same tick\n\nSet to false to read each of them on its own, as `repository.get()` does.",
+            "type": "boolean"
+          },
           "maxGroups": {
             "default": 10000,
             "description": "Maximum number of groups an aggregation may produce without LIMIT (or in memory)",
@@ -2299,6 +2304,11 @@
           "explicitModels": {
             "description": "Whether `models` was explicitly configured on the MigrationStore parameters",
             "internal": true,
+            "type": "boolean"
+          },
+          "groupReads": {
+            "default": true,
+            "description": "Read with one request the links and references to the models of this store that are resolved in the same tick\n\nSet to false to read each of them on its own, as `repository.get()` does.",
             "type": "boolean"
           },
           "leaseDuration": {

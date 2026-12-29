@@ -836,7 +836,7 @@ export class DomainService<
   async modelPatch(): Promise<Model> {
     const { object, input } = await this.authorizeUpdate(useContext<OperationContext>(), "patch");
     // The input schema describes attributes: a path would write inside one without being checked against it
-    if (Object.keys(input ?? {}).some(key => key.includes("."))) {
+    if (Object.keys(input).some(key => key.includes("."))) {
       throw new WebdaError.BadRequest("A patch names attributes, not paths");
     }
     await object.patch(input);

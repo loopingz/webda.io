@@ -16,7 +16,7 @@ import type { Application } from "../application/application.js";
  * Spec acceptance criterion #2 (`docs/superpowers/specs/2026-04-26-model-behaviors-design.md`):
  *
  *   "Round-trip: load a model from a store, call a Behavior action that
- *    mutates `this.secret`, the method calls `this.parent.instance.save()`,
+ *    mutates `this.secret`, the method patches its attribute on `this.parent.instance`,
  *    the new value is persisted in the same nested attribute on the model
  *    record."
  *
@@ -180,7 +180,7 @@ class BehaviorRoundtripTest extends WebdaApplicationTest {
    * AC#2 — round-trip the mutation through a real MemoryRepository.
    *
    * This is the smallest test that exercises the full pipeline a real app
-   * sees: Behavior method runs → `this.parent.instance.save()` → store
+   * sees: Behavior method runs → `this.parent.instance.patch()` → store
    * re-serialize → subsequent `.get()` reads back hydrated state.
    */
   @test
@@ -212,9 +212,9 @@ class BehaviorRoundtripTest extends WebdaApplicationTest {
 
       async set(secret: string, _totp1?: string, _totp2?: string): Promise<void> {
         this.secret = secret;
-        // Spec requires the method to call save(); persistence is the
+        // The method writes its own attribute: persistence is the
         // method's responsibility.
-        await this.parent!.instance.save();
+        await this.parent!.instance.patch({ [this.parent!.attribute]: this });
       }
 
       async verify(_totp: string): Promise<boolean> {
@@ -222,7 +222,7 @@ class BehaviorRoundtripTest extends WebdaApplicationTest {
         // hydrated Behavior instance can read its persisted state on reload.
         if (!this.secret) return false;
         this.lastVerified = Date.now();
-        await this.parent!.instance.save();
+        await this.parent!.instance.patch({ [this.parent!.attribute]: this });
         return true;
       }
     }
@@ -252,13 +252,13 @@ class BehaviorRoundtripTest extends WebdaApplicationTest {
       assert.strictEqual(reloaded.mfa.parent?.attribute, "mfa");
 
       // 3. Mutate via the Behavior method. The method writes this.secret then
-      //    calls this.parent.instance.save() — that's the spec rule.
+      //    patches its attribute on this.parent.instance.
       await reloaded.mfa.set("S", "111111", "222222");
       assert.strictEqual(reloaded.mfa.secret, "S", "in-memory mutation must take effect");
 
       // 4. Reload AGAIN from the store and confirm the new secret is in the
       //    persisted record. This is the proof of AC#2 — a Behavior method
-      //    that calls save() actually persists.
+      //    that patches its attribute actually persists.
       const second = await User.ref(uuid).get();
       assert.ok(second.mfa instanceof FakeMFA, "second reload must rehydrate a Behavior instance");
       assert.strictEqual(second.mfa.secret, "S", "secret must persist across the round-trip");
@@ -311,6 +311,7 @@ class BehaviorRoundtripTest extends WebdaApplicationTest {
       }
       async set(secret: string, _totp1?: string, _totp2?: string): Promise<void> {
         this.secret = secret;
+        // The operation runs the behavior of the editable model: its save writes what the behavior changed
         await this.parent!.instance.save();
       }
       async verify(): Promise<boolean> {
@@ -374,7 +375,7 @@ class BehaviorRoundtripTest extends WebdaApplicationTest {
       await callOperation(ctx, "User.Mfa.Set");
 
       // The dispatcher invoked FakeMFA.set, which mutated this.secret and
-      // called this.parent.instance.save(). The store record must reflect that.
+      // patched its attribute on this.parent.instance. The store record must reflect that.
       const reloaded = await User.ref(uuid).get();
       assert.ok(reloaded.mfa instanceof FakeMFA, "reloaded user must have a hydrated Behavior");
       assert.strictEqual(reloaded.mfa.secret, "TOPSECRET", "secret set via callOperation must persist");
@@ -567,7 +568,7 @@ class BehaviorRoundtripTest extends WebdaApplicationTest {
       }
       async set(secret: string): Promise<void> {
         this.secret = secret;
-        await this.parent!.instance.save();
+        await this.parent!.instance.patch({ [this.parent!.attribute]: this });
       }
       async verify(): Promise<boolean> {
         return !!this.secret;
@@ -590,7 +591,7 @@ class BehaviorRoundtripTest extends WebdaApplicationTest {
       }
       async record(message: string): Promise<void> {
         this.entries.push(message);
-        await this.parent!.instance.save();
+        await this.parent!.instance.patch({ [this.parent!.attribute]: this });
       }
     }
 
@@ -645,7 +646,7 @@ class BehaviorRoundtripTest extends WebdaApplicationTest {
       assert.strictEqual(reloaded.audit.parent?.attribute, "audit");
 
       // Mutate each Behavior independently. The persistence test is critical:
-      // each method calls save() and that single save must capture BOTH
+      // each method writes its own attribute and the record must hold BOTH
       // attributes' state — not just the one being mutated.
       await reloaded.mfa.set("MFA-SECRET");
       await reloaded.audit.record("login");
@@ -697,7 +698,7 @@ class BehaviorRoundtripTest extends WebdaApplicationTest {
       }
       async set(secret: string): Promise<void> {
         this.secret = secret;
-        await this.parent!.instance.save();
+        await this.parent!.instance.patch({ [this.parent!.attribute]: this });
       }
       async verify(): Promise<boolean> {
         return !!this.secret;

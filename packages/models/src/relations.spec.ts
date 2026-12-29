@@ -16,7 +16,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import { PrimaryKeyEquals, WEBDA_PLURAL, WEBDA_PRIMARY_KEY, WEBDA_STORAGE } from "./storable";
 import { registerRepository } from "./repositories/hooks";
-import { track } from "../../utils/lib/dirty";
+import { changesOf, clearChanges, forUpdate } from "./tracking";
 
 class TestSimpleModel extends UuidModel {
   name: string;
@@ -149,35 +149,33 @@ class RelationsTest {
     registerRepository(TestSimpleModel, repo);
     const model = new TestSimpleModel({ name: "Test", age: 10, uuid: "test" });
     await repo.create(model);
-    const model2 = track(await repo.create(new TestSimpleModel({ name: "Test2", age: 20, uuid: "test2" })));
+    const model2: any = forUpdate(await repo.create(new TestSimpleModel({ name: "Test2", age: 20, uuid: "test2" })));
+    const changed = () => Object.keys(changesOf(model2)!.patch).sort();
 
     const links = new ModelLinksArray<TestSimpleModel, { status: "OK" | "NOK" }>(repo, [], model2);
     links.add({
       uuid: "test",
       status: "OK"
     });
-    assert.ok(model2.dirty.getProperties().length === 0);
+    assert.deepStrictEqual(changed(), []);
     links.remove("test");
     assert.ok(links.length === 0);
-    assert.ok(model2.dirty.getProperties().length === 0);
-    // @ts-ignore
+    assert.deepStrictEqual(changed(), []);
     model2["fake"] = links;
-    model2.dirty.clear();
-    // @ts-ignore
+    clearChanges(model2);
+    // Links changed in place are found when the changes are asked
     model2["fake"].add({
       uuid: "test",
       status: "OK"
     });
-    assert.deepStrictEqual(model2.dirty.getProperties(), ["fake.items.0", "fake.items.length"]);
-    model2.dirty.clear();
+    assert.deepStrictEqual(changed(), ["fake"]);
+    clearChanges(model2);
     links.toJSON();
-    // @ts-ignore
     model2["fake2"] = links;
-    // @ts-ignore
     delete model2["fake"];
-    // @ts-ignore
     model2["fake2"].remove(links[0]);
-    assert.deepStrictEqual(model2.dirty.getProperties(), ["fake2", "fake2.items.0", "fake2.items.length"]);
+    assert.deepStrictEqual(changed(), ["fake", "fake2"]);
+    assert.strictEqual(changesOf(model2)!.patch.fake, undefined);
     assert.ok(links.length === 0);
   }
 
@@ -188,51 +186,32 @@ class RelationsTest {
     const model = new TestSimpleModel({ name: "Test", age: 10, uuid: "test" });
     model.setPrimaryKey("test");
     await repo.create(model);
-    const model2 = track(await repo.create(new TestSimpleModel({ name: "Test2", age: 20, uuid: "test2" })));
+    const model2: any = forUpdate(await repo.create(new TestSimpleModel({ name: "Test2", age: 20, uuid: "test2" })));
+    const changed = () => Object.keys(changesOf(model2)!.patch).sort();
     const links = new ModelLinksSimpleArray<TestSimpleModel>(TestSimpleModel);
     links.add(model);
-    assert.ok(model2.dirty.getProperties().length === 0);
+    assert.deepStrictEqual(changed(), []);
     links.remove("test");
     assert.ok(links.length === 0);
-    assert.ok(model2.dirty.getProperties().length === 0);
-    // @ts-ignore
+    assert.deepStrictEqual(changed(), []);
     model2["fake"] = links;
-    model2.dirty.clear();
-    // @ts-ignore
-    model2["fake"].add("test");
-    console.log(model2.dirty.getProperties());
-    assert.deepStrictEqual(model2.dirty.getProperties(), ["fake.items.0", "fake.items.length"]);
-    model2.dirty.clear();
-    // @ts-ignore
-    model2["fake"].unshift("test", "test2");
-    assert.deepStrictEqual(model2.dirty.getProperties(), [
-      "fake.items.2",
-      "fake.items.0",
-      "fake.items.1",
-      "fake.items.length"
-    ]);
-    model2.dirty.clear();
-    // @ts-ignore
-    model2["fake"].shift();
-    assert.deepStrictEqual(model2.dirty.getProperties(), [
-      "fake.items.0",
-      "fake.items.1",
-      "fake.items.2",
-      "fake.items.length"
-    ]);
-    model2.dirty.clear();
-    // @ts-ignore
-    model2["fake"].pop();
-    assert.deepStrictEqual(model2.dirty.getProperties(), ["fake.items.1", "fake.items.length"]);
-    model2.dirty.clear();
+    clearChanges(model2);
+    for (const change of [
+      () => model2["fake"].add("test"),
+      () => model2["fake"].unshift("test", "test2"),
+      () => model2["fake"].shift(),
+      () => model2["fake"].pop()
+    ]) {
+      assert.deepStrictEqual(changed(), []);
+      change();
+      assert.deepStrictEqual(changed(), ["fake"]);
+      clearChanges(model2);
+    }
     links.toJSON();
-    // @ts-ignore
     model2["fake2"] = links;
-    // @ts-ignore
     delete model2["fake"];
-    // @ts-ignore
     model2["fake2"].remove(links[0]);
-    assert.deepStrictEqual(model2.dirty.getProperties(), ["fake2", "fake2.items.0", "fake2.items.length"]);
+    assert.deepStrictEqual(changed(), ["fake", "fake2"]);
     assert.ok(links.length === 0);
   }
 

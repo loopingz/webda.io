@@ -60,6 +60,12 @@ export class Opaque {
   inner: string;
 }
 
+/** What a service keeps at run time. */
+export interface Runtime {
+  /** Its handle. */
+  handle: string;
+}
+
 /** Parameters covering primitives, defaults, enums and nesting. */
 export class BroadParameters extends ServiceParameters implements Retryable {
   /** A plain required string. */
@@ -146,6 +152,11 @@ export class BroadParameters extends ServiceParameters implements Retryable {
   private secret: string;
   /** An ES private field: the compiler names it `__#<n>@#token`, with a number that changes between builds */
   #token: string;
+  /**
+   * Held by the service at run time, not configured.
+   * @SchemaIgnore
+   */
+  runtime: Runtime;
   /** Nor does a method. */
   helper(): void {}
 }

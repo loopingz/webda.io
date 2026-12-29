@@ -1,7 +1,7 @@
 import { Parameters } from "../application/parameters.js";
 import { useBehaviorParameters } from "../application/modelconfiguration.js";
 import crypto from "node:crypto";
-import { ASSIGN_ALL, assignAll, markChanged, saveWhen } from "@webda/models";
+import { ASSIGN_ALL, assignAll, forUpdate, markChanged, saveWhen } from "@webda/models";
 import { operationIdSegment } from "@webda/utils";
 import type { Session } from "../session/session.js";
 import { EncryptedField } from "./encrypted.model.js";
@@ -366,7 +366,9 @@ export class MFA {
    * @returns the owner or undefined when detached
    */
   protected getOwner(): any {
-    return (this as any).parent?.instance;
+    const owner = (this as any).parent?.instance;
+    // The editable form records what is changed on the owner
+    return owner && forUpdate(owner);
   }
 
   /**
@@ -628,7 +630,7 @@ export class MFA {
     const before = Object.fromEntries(Object.keys(extra).map(name => [name, owner[name]]));
     Object.assign(owner, extra);
     // Counted in the store, not here: the value read may be the one to write
-    const unmark = markChanged(owner, Object.keys(extra));
+    const unmark = markChanged(owner, [(this as any).parent.attribute, ...Object.keys(extra)]);
     const written = await writeRevised(owner, (this as any).parent.attribute, this, (field, read) =>
       saveWhen(owner, field, read)
     ).catch(err => {

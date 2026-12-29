@@ -1245,7 +1245,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
         // Queue all actions
         await Promise.all(
           (await this.model.query(`status = 'SCHEDULED' AND scheduled < ${time + 1}`)).results.map(a =>
-            this.launchAction(a)
+            this.launchAction(a.forUpdate())
           )
         );
         time += this.parameters.schedulerResolution;

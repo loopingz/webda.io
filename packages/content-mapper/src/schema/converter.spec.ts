@@ -225,6 +225,12 @@ describe("SchemaConverter", () => {
     expect(properties.helper).toBeUndefined();
   });
 
+  it("excludes a property tagged @SchemaIgnore, and the definition of its type", () => {
+    expect(properties.runtime).toBeUndefined();
+    expect(schema.required ?? []).not.toContain("runtime");
+    expect(schema.definitions?.Runtime).toBeUndefined();
+  });
+
   it("excludes ES private fields, whose compiler name is not stable", () => {
     expect(Object.keys(properties).filter(name => name.includes("#"))).toEqual([]);
     expect((schema.required ?? []).filter(name => name.includes("#"))).toEqual([]);

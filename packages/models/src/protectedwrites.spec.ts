@@ -174,21 +174,21 @@ class ProtectedWritesTest {
       const first: any = await repo.get("w");
       await first.patch({ _balance: 2 });
       await repo.patch("w", { _balance: 3 });
-      await first.save();
+      await first.forUpdate().save();
       assert.strictEqual(await balance(), 3);
 
-      // A listener refused the value, or replaced it: the next save writes the one of the object, as without list
+      // A listener refused the value, or replaced it: a save only writes what changed in the editable form
       let change = (patch: any) => void delete patch._balance;
       repo.on("Patch", ({ object }: any) => change(object));
-      for (const next of [(patch: any) => void (patch._balance = 10), () => {}]) {
-        const second: any = await repo.get("w");
-        await second.patch({ _balance: 4 });
-        change = () => {};
-        await second.save();
-        assert.strictEqual(await balance(), 4);
-        await repo.patch("w", { _balance: 3 });
-        change = next;
-      }
+      const second: any = (await repo.get("w")).forUpdate();
+      await second.patch({ _balance: 4 });
+      change = () => {};
+      await second.save();
+      assert.strictEqual(await balance(), 3);
+      // Unless it is told to write it again
+      markChanged(second, ["_balance"]);
+      await second.save();
+      assert.strictEqual(await balance(), 4);
     }
   }
 

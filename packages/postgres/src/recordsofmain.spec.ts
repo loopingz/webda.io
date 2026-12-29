@@ -8,7 +8,7 @@ import {
   runWithContext,
   User
 } from "@webda/core";
-import { UuidModel } from "@webda/models";
+import { forUpdate, UuidModel } from "@webda/models";
 import { WebdaApplicationTest } from "@webda/core/lib/test";
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
@@ -24,6 +24,78 @@ import { PostgresRepository } from "./sqlstore.js";
  */
 const FIXTURE = join(import.meta.dirname, "../fixtures/records-of-main.json");
 const RECORD = process.env.RECORDS_OF_MAIN;
+
+/**
+ * The records that are no longer the ones of the fixture, for one of the reasons of {@link CHANGES}: see
+ * `fixtures/records-of-main.sh` to write them again
+ */
+const CHANGED_FIXTURE = join(import.meta.dirname, "../fixtures/records-changed.json");
+const RECORD_CHANGED = process.env.RECORDS_CHANGED;
+
+/**
+ * Why a record is not the one of the fixture: a model read from its repository is saved through its editable form,
+ * which writes what changed and no longer the whole object. A model with its own `toJSON()` is still written whole.
+ */
+const CHANGES: { cause: string; sequences?: string[]; models?: string[] }[] = [
+  {
+    cause: "the save of an object whose record was deleted is refused: the record is not created again",
+    sequences: ["deletedThenSaved"]
+  },
+  {
+    cause: "an attribute that is deleted or undefined, on a saved object or in a patch, is removed from the record",
+    sequences: [
+      "deletedSave",
+      "undefinedSave",
+      "undefinedPatch",
+      "repositoryPatch",
+      "listenerUnsets",
+      "listenerUnsetsInPatch"
+    ]
+  },
+  {
+    cause: "a save writes what changed since the object was read: not what a listener took out of an earlier patch",
+    sequences: ["listenerDeletesInPatchOnce"]
+  },
+  {
+    cause: "a listener of a save gets the changed attributes, not the object: it can delete one that an accessor holds",
+    sequences: ["listenerDeletesSpecial"],
+    models: ["accessor"]
+  },
+  {
+    cause: "a save writes what changed: what load() made of the attributes that did not change is not written",
+    sequences: ["storedBefore", "storedBeforeThenSaves", "storedWithoutDefaults", "patchWithPending"]
+  },
+  {
+    cause: "the load() of this model gives undefined to `x` when its input has none: a save is a patch, it has no `x`",
+    models: ["dateOrUndefined"]
+  }
+];
+
+/**
+ * Find why a record may differ from the fixture
+ * @param id - the model, its requests and the sequence
+ * @returns the reason, undefined when the record must be the one of the fixture
+ */
+function changeOf(id: string): string | undefined {
+  const [who, sequence] = id.split(": ");
+  const model = who.split(" read")[0];
+  return CHANGES.find(
+    change => (change.sequences ?? [sequence]).includes(sequence) && (change.models ?? [model]).includes(model)
+  )?.cause;
+}
+
+/**
+ * Leave out of a changed record what depends on the store: the text of its error, the order of the removed attributes
+ * @param record - the record
+ * @returns the record to compare
+ */
+function comparable(record: any): any {
+  return {
+    ...record,
+    ...(record?.error ? { error: true } : {}),
+    ...(record?.removed ? { removed: [...record.removed].sort() } : {})
+  };
+}
 
 /** The behaviors of `User`, and the attribute of the model with a random default */
 const DEFAULTS = ["mfa", "keys", "password", "box"];
@@ -385,7 +457,7 @@ const sequences: Record<string, (run: Run) => Promise<unknown>> = {
     await Object.assign(object, { note: "3" }).save();
   },
   queried: async ({ repo, special }) =>
-    Object.assign((await repo.query("name = 'a'")).results[0] as any, special).save(),
+    Object.assign(forUpdate((await repo.query("name = 'a'")).results[0] as any), special).save(),
   refreshed: async ({ load, special }) => {
     const object = Object.assign(await load(), special, { other: "o" });
     await object.refresh();
@@ -503,7 +575,7 @@ class RecordsOfMainTest extends WebdaApplicationTest {
                 asUser = reader;
                 const object = await repo.get(repo.getPrimaryKey(key));
                 asUser = writer;
-                return object;
+                return forUpdate(object);
               },
               put: input => ((asUser = writer), this.request("modelUpdate", model, key, input)),
               patch: input => ((asUser = writer), this.request("modelPatch", model, key, input))
@@ -554,13 +626,45 @@ class RecordsOfMainTest extends WebdaApplicationTest {
       return;
     }
     assert.deepStrictEqual(Object.keys(records), Object.keys(fixture[name]));
-    const differences: string[] = [];
-    for (const [id, expected] of Object.entries<any>(fixture[name])) {
-      if (listed && ABSENT.includes(id.split(": ")[1])) continue;
+    const changedFile = RECORD_CHANGED ?? CHANGED_FIXTURE;
+    const changed = existsSync(changedFile) ? JSON.parse(readFileSync(changedFile, "utf8")) : {};
+    const differ = (actual: any, expected: any) => {
       try {
-        assert.deepStrictEqual(records[id], expected);
+        assert.deepStrictEqual(actual, expected);
+        return false;
       } catch {
-        differences.push(`${id}\n    main   ${JSON.stringify(expected)}\n    branch ${JSON.stringify(records[id])}`);
+        return true;
+      }
+    };
+    if (RECORD_CHANGED && !listed) {
+      // Only the records that have a reason to change
+      const entries = Object.keys(fixture[name])
+        .filter(id => changeOf(id) && differ(records[id], fixture[name][id]))
+        .map(id => `${JSON.stringify(id)}: ${JSON.stringify(comparable(records[id]))}`);
+      const lines = Object.entries({ ...changed, [name]: undefined }).map(([key, values]) =>
+        key === name
+          ? `${JSON.stringify(key)}: {\n${entries.join(",\n")}\n}`
+          : `${JSON.stringify(key)}: {\n${Object.entries<any>(values)
+              .map(([id, value]) => `${JSON.stringify(id)}: ${JSON.stringify(value)}`)
+              .join(",\n")}\n}`
+      );
+      writeFileSync(changedFile, `{\n${lines.join(",\n")}\n}\n`);
+      changed[name] = JSON.parse(`{${entries.join(",")}}`);
+    }
+    const differences: string[] = [];
+    for (const [id, main] of Object.entries<any>(fixture[name])) {
+      if (listed && ABSENT.includes(id.split(": ")[1])) continue;
+      const expected = changed[name]?.[id];
+      if (expected === undefined) {
+        if (differ(records[id], main)) {
+          differences.push(`${id}\n    main   ${JSON.stringify(main)}\n    branch ${JSON.stringify(records[id])}`);
+        }
+        continue;
+      }
+      assert.ok(changeOf(id), `${id} is in the changed records without a reason in CHANGES`);
+      assert.ok(differ(expected, comparable(main)), `${id} is in the changed records and is the one of main`);
+      if (differ(comparable(records[id]), expected)) {
+        differences.push(`${id}\n    changed ${JSON.stringify(expected)}\n    branch  ${JSON.stringify(records[id])}`);
       }
     }
     assert.strictEqual(differences.length, 0, `${differences.length} records\n${differences.join("\n")}`);

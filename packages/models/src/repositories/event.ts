@@ -17,6 +17,7 @@ import type { QueryMonitorOptions } from "./monitoring.js";
 import { WEBDA_TEST } from "./repository.js";
 import { getTimestamps } from "../timestamps.js";
 import { copiedPatches, protectedWrite, rememberProtected } from "../protectedwrites.js";
+import { markLoaded } from "../tracking.js";
 
 /**
  * Repository decorator that wraps another repository with event emission.
@@ -321,7 +322,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
       () => this.repository.query(query),
       r => ({ count: r.results.length, paginated: !!r.continuationToken })
     );
-    res.results.forEach(rememberProtected);
+    res.results.forEach(result => rememberProtected(markLoaded(result)));
     await this.emit("Queried", { ...res, query } as any);
     return res;
   }
@@ -360,7 +361,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
           break;
         }
         count++;
-        yield rememberProtected(step.value);
+        yield rememberProtected(markLoaded(step.value));
       }
     } finally {
       if (!completed && iterator.return) {
@@ -620,12 +621,12 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
   /** @override */
   async get(primaryKey: PrimaryKeyType<InstanceType<T>>): Promise<Helpers<InstanceType<T>>> {
     await this.checkExistingKey(primaryKey);
-    return rememberProtected(await this.onRecord(primaryKey, repository => repository.get(primaryKey)));
+    return rememberProtected(markLoaded(await this.onRecord(primaryKey, repository => repository.get(primaryKey))));
   }
 
   /** @override */
   async getMany(primaryKeys: PrimaryKeyType<InstanceType<T>>[]): Promise<(Helpers<InstanceType<T>> | undefined)[]> {
-    return (await this.repository.getMany(primaryKeys)).map(rememberProtected);
+    return (await this.repository.getMany(primaryKeys)).map(object => rememberProtected(markLoaded(object)));
   }
 
   /**
@@ -686,7 +687,9 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
     if (!this.events.get("Patched")?.size) {
       return;
     }
-    const object = rememberProtected(await this.onRecord(primaryKey, repository => repository.get(primaryKey)));
+    const object = rememberProtected(
+      markLoaded(await this.onRecord(primaryKey, repository => repository.get(primaryKey)))
+    );
     await this.emit("Patched", { object_id: primaryKey, object, patch: data } as any);
   }
   /**

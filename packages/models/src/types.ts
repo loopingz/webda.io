@@ -237,6 +237,47 @@ type _PropertyPathType<T, K extends string> = K extends `${infer Head}.${infer T
 export type PropertyPathType<T extends object, K extends PropertyPaths<T>> = _PropertyPathType<T, K>;
 
 /**
+ * The values of a patch that are named by a nested path: `{ "settings.theme": "dark" }`
+ *
+ * A path writes the value it names and nothing around it. Its last key is removed when the value is `undefined`.
+ */
+export type PathPatch<T extends object> = {
+  [K in Extract<PropertyPaths<T>, `${string}.${string}`>]?: PropertyPathType<T, K> | JSONed<PropertyPathType<T, K>>;
+};
+
+/**
+ * A patch whose keys are not checked against a model: the nested paths a repository accepts next to the attributes
+ */
+export type AnyPathPatch = { [path: `${string}.${string}`]: unknown };
+
+/** The methods that a model read from its repository does not have: it is written through its editable form */
+type WriteMethods = "save" | "load" | "setPrimaryKey" | "forUpdate";
+
+/**
+ * A model as it is read from its repository: its attributes cannot be assigned and it has no `save()`
+ *
+ * `forUpdate()` gives the editable form of the same object. Only the attributes of the model itself are read-only:
+ * an object or a list it holds can still be changed, but nothing records it before `forUpdate()` is called.
+ */
+export type ReadOnly<T> = 0 extends 1 & T
+  ? any
+  : {
+      readonly [K in keyof T as K extends WriteMethods | "getPrimaryKey" ? never : K]: T[K];
+    } & {
+      /**
+       * Get the editable form of this object: the same object, with a `save()` that writes what was changed through it
+       */
+      forUpdate(): T;
+    } & (T extends { getPrimaryKey: (...args: any[]) => infer Key }
+        ? {
+            /**
+             * Get the primary key of this object. Declared here: the one of a model only accepts the model itself
+             */
+            getPrimaryKey(): Key;
+          }
+        : unknown);
+
+/**
  * Detect whether `T` is `any`.
  */
 export type IsAny<T> = 0 extends 1 & NoInfer<T> ? true : false;

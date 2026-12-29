@@ -42,6 +42,7 @@ import {
   WebdaError,
   ServiceParameters
 } from "@webda/core";
+import type { ReadOnly } from "@webda/core";
 import { countAttempts, recordAttempt } from "./attempts.js";
 import { OAuthError } from "./errors.js";
 import { GRANT_TYPES, parseRegistration, RESPONSE_TYPES } from "./registration.js";
@@ -586,7 +587,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     const families = new Set<string>();
     for await (const token of RefreshToken.iterate("clientId = ?", [clientId])) families.add(token.family);
     for (const family of families) await this.tokenService().revokeFamily(family);
-    const grants: OAuthGrant[] = [];
+    const grants: ReadOnly<OAuthGrant>[] = [];
     for await (const grant of OAuthGrant.iterate("clientId = ?", [clientId])) grants.push(grant);
     for (const grant of grants) await grant.ref().delete();
   }
@@ -1556,7 +1557,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
   protected async decideDevice(pending: PendingRequest, update: Partial<OAuthDeviceCode>): Promise<boolean> {
     const ref = OAuthDeviceCode.ref(pending.userCode!);
     if (!(await ref.exists())) return false;
-    const stored: OAuthDeviceCode = await ref.get();
+    const stored = await ref.get();
     if (stored.clientId !== pending.clientId || !(stored.expiresAt > Date.now())) return false;
     try {
       await ref.patch(update as any, "status" as any, "pending");
@@ -1777,7 +1778,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     }
     const ref = OAuthCode.ref(sha256(code));
     if (!(await ref.exists())) throw invalidCode();
-    const stored: OAuthCode = await ref.get();
+    const stored = await ref.get();
     if (stored.usedAt) {
       await this.codeReused(ref);
       throw invalidCode();
@@ -1890,7 +1891,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     if (!parts) throw invalid();
     const ref = OAuthDeviceCode.ref(parts.userCode);
     if (!(await ref.exists())) throw invalid();
-    const stored: OAuthDeviceCode = await ref.get();
+    const stored = await ref.get();
     if (stored.clientId !== clientId || !sameSecret(sha256(parts.secret), stored.secretHash)) throw invalid();
     const now = Date.now();
     if (!(stored.expiresAt > now)) throw new OAuthError("expired_token", "The device code has expired");
@@ -2064,7 +2065,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
   protected async refreshFamily(token: string, clientId: string): Promise<string | undefined> {
     const ref = RefreshToken.ref({ hash: sha256(token) } as any);
     if (!(await ref.exists())) return undefined;
-    const stored: RefreshToken = await ref.get();
+    const stored = await ref.get();
     return stored.clientId === clientId ? stored.family : undefined;
   }
 
@@ -2302,7 +2303,7 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
     // Counted before the lookup, so concurrent attempts are all counted; withdrawn on success
     this.recordLookupFailure(keys, now);
     const code = normalizeUserCode(userCode);
-    let device: OAuthDeviceCode | undefined;
+    let device: ReadOnly<OAuthDeviceCode> | undefined;
     if (code) {
       const ref = OAuthDeviceCode.ref(code);
       device = (await ref.exists()) ? await ref.get() : undefined;

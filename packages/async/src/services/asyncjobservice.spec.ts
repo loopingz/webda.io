@@ -33,7 +33,8 @@ import {
   useWorkerOutput,
   useRouter,
   WebContext,
-  WebdaError
+  WebdaError,
+  forUpdate
 } from "@webda/core";
 import { CancelablePromise } from "@webda/utils";
 import { suite, test } from "@webda/test";
@@ -820,7 +821,7 @@ class AsyncJobServiceTest extends AsyncTest {
       running = handle(again);
       await this.until(() => run.callCount === 2);
       useWorkerOutput().log("INFO", "log of the first launch");
-      await service.launchAction(await get(again));
+      await service.launchAction(forUpdate(await get(again)));
       await AsyncWebdaAction.ref(again.uuid).patch(<any>{ logs: ["log of the second launch"], _lastJobUpdate: 1 });
       const log2 = sinon.stub(service, "log");
       await clock.tickAsync(60000);

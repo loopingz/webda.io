@@ -17,6 +17,20 @@ export * from "./repositories/scanbudget.js";
 export * from "./repositories/groupedreads.js";
 export { SECOND_KEY_PREFIX, secondKeyPrefix } from "./repositories/secondkey.js";
 export * from "./storable.js";
+export {
+  forUpdate,
+  saveWhole,
+  isForUpdate,
+  isLoaded,
+  markLoaded,
+  rawOf,
+  changesOf,
+  recordChanges,
+  clearChanges
+} from "./tracking.js";
+export type { ModelChanges } from "./tracking.js";
+export { applyPatch, applyPath, foldPaths, hasPaths, isUnsafePath, readPatch, splitPatch, writesOn } from "./paths.js";
+export type { PatchWrites, PathWrite } from "./paths.js";
 export { markChanged, markWritten, saveWhen, withStoredAttributes } from "./protectedwrites.js";
 export { decodePrimaryKey, encodePrimaryKey } from "@webda/utils";
 export * from "./visibility.js";

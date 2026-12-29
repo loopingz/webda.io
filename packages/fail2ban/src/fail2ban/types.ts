@@ -1,6 +1,6 @@
 import { CacheStorage } from "@webda/cache";
 import { MemoryStore, Store, WebdaError, isConditionFailure, normalizeIp } from "@webda/core";
-import type { IWebContext, OperationContext, OperationDefinition } from "@webda/core";
+import type { IWebContext, OperationContext, OperationDefinition, ReadOnly } from "@webda/core";
 import { useLog } from "@webda/workout";
 import { isIP } from "node:net";
 import { randomUUID } from "node:crypto";
@@ -539,7 +539,7 @@ export class StoreFail2BanStorage extends CacheFail2BanStorage {
    * @param entry - stored entry
    * @returns the ban, undefined when it has expired
    */
-  protected toRecord(entry: Fail2BanEntry): BanRecord | undefined {
+  protected toRecord(entry: ReadOnly<Fail2BanEntry>): BanRecord | undefined {
     const { key, reason, action, bannedAt, expiresAt, strikes } = entry;
     if (expiresAt && this.now() >= expiresAt) {
       return undefined;

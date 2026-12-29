@@ -9,6 +9,7 @@ import {
 import {
   checkAggregation,
   checkConditionalWrites,
+  checkPathPatches,
   checkCount,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
@@ -898,6 +899,33 @@ export class SQLiteRelationalRepositoryTest extends WebdaApplicationTest {
   }
 
   @test
+  async pathPatches() {
+    await checkPathPatches(this.repo(RelPost) as any, { attribute: "title", removable: "note", object: "meta" });
+    // The attribute of a path is read and written in one transaction, on a row that is locked
+    const repo: any = this.repo(RelPost);
+    const statements: string[] = [];
+    const { transact } = repo;
+    repo.transact = (fn: any) =>
+      transact((tx: any) =>
+        fn({
+          query: (q: string, values: any[]) => {
+            statements.push(q.split(" ")[0]);
+            return tx.query(q, values);
+          }
+        })
+      );
+    await repo.create({ uuid: "locked", title: "t", meta: { a: 1 } });
+    await repo.patch("locked", { "meta.b": 2 });
+    assert.deepStrictEqual(statements, ["UPDATE", "SELECT", "UPDATE"]);
+    await repo.patch("locked", { title: "u" });
+    assert.strictEqual(statements.length, 3, "a patch without path needs no transaction");
+    assert.deepStrictEqual((await repo.get("locked")).meta, { a: 1, b: 2 });
+    await assert.rejects(() => repo.patch("absent", { "meta.b": 2 }));
+    await assert.rejects(() => repo.patch("locked", { "meta.b": 3 }, "title", "other"));
+    assert.deepStrictEqual((await repo.get("locked")).meta, { a: 1, b: 2 });
+  }
+
+  @test
   async conditionalWrites() {
     await checkConditionalWrites(this.repo(RelPost) as any, {
       attribute: "title",
@@ -1199,7 +1227,7 @@ export class SQLiteRelationalRepositoryTest extends WebdaApplicationTest {
   async patchRoundTripsItsData() {
     const repo = this.repo(RelPost);
     await repo.create({ uuid: "p1", title: "T", views: 1, meta: { a: 1 } });
-    // Undefined values are not patched, dates serialize, an enumerable __type is never trusted
+    // Undefined values remove their attribute, dates serialize, an enumerable __type is never trusted
     await repo.patch("p1", {
       views: undefined,
       title: "T2",
@@ -1207,7 +1235,7 @@ export class SQLiteRelationalRepositoryTest extends WebdaApplicationTest {
       __type: "Rel/Dog"
     } as any);
     const post: any = await repo.get("p1");
-    assert.strictEqual(post.views, 1);
+    assert.strictEqual(post.views ?? undefined, undefined);
     assert.strictEqual(post.title, "T2");
     assert.strictEqual(post._lastUpdate, "2024-05-06T07:08:09.123Z");
     assert.ok(post instanceof RelPost);

@@ -17,6 +17,7 @@ import {
   checkCompareAndSet,
   checkCount,
   checkConditionalWrites,
+  checkPathPatches,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
@@ -168,6 +169,8 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
     await repo.patch("a", { s: "once" }, "s", undefined);
     await assert.rejects(() => repo.patch("a", { s: "twice" }, "s", undefined), UpdateConditionFailError);
     assert.strictEqual(((await repo.get("a")) as any).s, "once");
+    await repo.patch("a", undefined as any);
+    assert.strictEqual(((await repo.get("a")) as any).s, "once");
   }
 
   @test
@@ -229,6 +232,29 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
   @test
   async protectedWrites() {
     await checkProtectedWrites(model => this.repo(model) as any);
+  }
+
+  @test
+  async pathPatches() {
+    await checkPathPatches(this.repo() as any, { data: index => ({ uuid: `path${index}` }) });
+    // A key with a quote or a backslash is the key written, and the one removed
+    const repo: any = this.repo();
+    await repo.create({ uuid: "oddkeys", meta: { kept: 1 } });
+    const quote = 'say "hi"';
+    const backslash = "a\\b";
+    await repo.patch("oddkeys", { [`meta.${quote}`]: 1, [`meta.${backslash}.c`]: 2, [`meta.new\nline`]: 3 });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify((await repo.get("oddkeys")).meta)), {
+      kept: 1,
+      [quote]: 1,
+      [backslash]: { c: 2 },
+      "new\nline": 3
+    });
+    await repo.patch("oddkeys", { [`meta.${quote}`]: undefined, [`meta.${backslash}.c`]: 4 });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify((await repo.get("oddkeys")).meta)), {
+      kept: 1,
+      [backslash]: { c: 4 },
+      "new\nline": 3
+    });
   }
 
   @test

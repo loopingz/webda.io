@@ -23,7 +23,7 @@ import type {
   ModelClass,
   PrimaryKeyAttributes
 } from "../storable.js";
-import type { Helpers, JSONed, NumericPropertyPaths, PropertyPaths, PropertyPathType } from "../types.js";
+import type { AnyPathPatch, Helpers, JSONed, NumericPropertyPaths, PropertyPaths, PropertyPathType } from "../types.js";
 import type { ModelRefWithCreate } from "../relations.js";
 
 /** Symbol key for test utilities on a repository (e.g. `clear()`). */
@@ -327,15 +327,20 @@ export interface Updatable<T extends ModelClass = ModelClass> {
 
   /**
    * Partially update object (only specified fields)
+   *
+   * A key of the data is an attribute, or a nested path whose keys are joined with dots (`"settings.theme"`). An
+   * attribute is replaced by its value, never merged with it. A path writes the value it names and leaves what is
+   * around it: the objects missing on the way are created. `undefined` removes the key. It means the same in every
+   * store; one that cannot write a path reads the attribute and writes it whole. A path does not go through a list.
    * @param uid - Primary key of object to update
-   * @param data - Partial object data (only fields to update)
+   * @param data - The values to write, by attribute or path
    * @param conditionField - Field to check for optimistic locking (null = no check), or a list of fields that must all
    *   hold their value
    * @param condition - Expected value for condition field, the list of them for a list of fields
    */
   patch<K extends PropertyPaths<InstanceType<T>>>(
     uid: PrimaryKeyType<InstanceType<T>> | string,
-    data: Partial<Omit<InstanceType<T>, PrimaryKeyAttributes<InstanceType<T>>>>,
+    data: Partial<Omit<InstanceType<T>, PrimaryKeyAttributes<InstanceType<T>>>> | AnyPathPatch,
     conditionField?: K | null,
     condition?: PropertyPathType<InstanceType<T>, K> | JSONed<PropertyPathType<InstanceType<T>, K>>
   ): Promise<void>;

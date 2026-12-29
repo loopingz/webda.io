@@ -61,9 +61,26 @@ export {
   SECOND_KEY_PREFIX,
   secondKeyPrefix,
   InvalidKeyError,
-  MAX_KEY_LENGTH
+  MAX_KEY_LENGTH,
+  applyPatch,
+  applyPath,
+  foldPaths,
+  hasPaths,
+  readPatch,
+  splitPatch,
+  writesOn,
+  changesOf,
+  forUpdate,
+  isForUpdate,
+  rawOf,
+  saveWhole
 } from "@webda/models";
 export type {
+  AnyPathPatch,
+  PatchWrites,
+  PathPatch,
+  PathWrite,
+  ReadOnly,
   CountOptions,
   CountResult,
   ModelClass,

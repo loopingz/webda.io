@@ -2,6 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { vi } from "vitest";
 import {
+  forUpdate,
   Ident,
   RevokedAccess,
   runAsSystem,
@@ -131,7 +132,7 @@ class ProvenIdentityTest extends EmailTest {
       const second = new Ident({ ...Ident.key(`${sub}@gmail.com`, "email"), email: `${sub}@gmail.com` } as any);
       second.setUser(reg.user.uuid);
       await second.getRepository().create(second);
-      const user: any = await User.ref(reg.user.uuid).get();
+      const user: any = await User.ref(reg.user.uuid).getForUpdate();
       user.mfa.getFactor("totp").enabledAt = Date.now();
       user.mfa.__recoveryCodes = ["hash"];
       user.keys.publicKeys = [{ kid: "k", alg: "ECDH-ES+A256GCM", jwk: {}, createdAt: 1 }];
@@ -163,7 +164,7 @@ class ProvenIdentityTest extends EmailTest {
         ident.verifiedAt = new Date();
         await ident.getRepository().create(ident);
       }
-      const user: any = await User.ref(uuid).get();
+      const user: any = await User.ref(uuid).getForUpdate();
       user.mfa.getFactor("totp").enabledAt = Date.now();
       user.keys.publicKeys = [{ kid: "k", alg: "ECDH-ES+A256GCM", jwk: {}, createdAt: 1 }];
       await user.save();
@@ -480,7 +481,7 @@ class ProvenIdentityTest extends EmailTest {
     assert.ok((await this.ident(email)).isVerified());
     // Without second factor, for the logins below
     await runAsSystem(async () => {
-      const user: any = await this.user(holder.uuid);
+      const user: any = forUpdate(await this.user(holder.uuid));
       user.mfa.reset();
       await user.save();
     });
@@ -488,7 +489,7 @@ class ProvenIdentityTest extends EmailTest {
     const unprove = () =>
       runAsSystem(async () => {
         // As an earlier version left it
-        const ident = await Ident.ref(Ident.key(email, "email")).get();
+        const ident = await Ident.ref(Ident.key(email, "email")).getForUpdate();
         Reflect.set(ident, "verifiedAt", undefined);
         await ident.save();
       });
@@ -1068,7 +1069,7 @@ class ProvenIdentityTest extends EmailTest {
     session.authAt = authAt;
     const arm = (enabledAt?: number) =>
       runAsSystem(async () => {
-        const user: any = await User.ref(session.userId).get();
+        const user: any = await User.ref(session.userId).getForUpdate();
         user.mfa.getFactor("totp").enabledAt = enabledAt;
         await user.save();
       });
@@ -1078,7 +1079,7 @@ class ProvenIdentityTest extends EmailTest {
     // Nobody could log in to the other account: it does not exist anymore, or has no login method
     const holder = await this.user(kept.user.uuid);
     const give = async (uuid: string) => {
-      const ident = await this.ident(email);
+      const ident = forUpdate(await this.ident(email));
       ident.setUser(uuid);
       await runAsSystem(() => ident.save());
     };

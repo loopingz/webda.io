@@ -1,4 +1,5 @@
 import { UuidModel, OneToMany, WEBDA_EVENTS, WEBDA_STORAGE, ModelEvents } from "@webda/models";
+import type { ReadOnly } from "@webda/models";
 import bcrypt from "bcryptjs";
 import { randomBytes, scrypt as scryptCallback, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
@@ -36,14 +37,14 @@ export class UserEvents<T extends User> {
    */
   Follow: {
     user: T;
-    target: User;
+    target: ReadOnly<User>;
   };
   /**
    * Unfollow
    */
   Unfollow: {
     user: T;
-    target: User;
+    target: ReadOnly<User>;
   };
   /**
    * Logout
@@ -282,7 +283,7 @@ export class User extends UuidModel {
    * @param email - the email
    * @returns the user, if any
    */
-  static async findByEmail(email: string): Promise<User | undefined> {
+  static async findByEmail(email: string): Promise<ReadOnly<User> | undefined> {
     // bind() escapes the value: it can never change the query structure
     return (await User.query(bind("__email = ?", [email]))).results.pop();
   }
@@ -337,7 +338,7 @@ export class User extends UuidModel {
     if (session) {
       session.roles = user.getRoles();
     }
-    await User.getRepository().emit("Login", { user });
+    await User.getRepository().emit("Login", { user: user.forUpdate() });
     return true;
   }
 
@@ -376,7 +377,7 @@ export class User extends UuidModel {
    * The user named by the operation input `{target}`
    * @returns the target user
    */
-  private async targetUser(): Promise<User> {
+  private async targetUser(): Promise<ReadOnly<User>> {
     const { target } = await useContext<OperationContext<{ target: string }>>().getInput();
     try {
       return await User.ref(target).get();

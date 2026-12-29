@@ -365,7 +365,7 @@ class MfaBehaviorTest extends WebdaApplicationTest {
       assert.deepStrictEqual(await loaded.mfa.totp.get(), TOTP_SECRET);
     }
     // The factors are still stored
-    const reloaded = await User.ref("u-loaded-factor").get();
+    const reloaded = await User.ref("u-loaded-factor").getForUpdate();
     reloaded.displayName = "Robert";
     await reloaded.save();
     assert.deepStrictEqual(await (await User.ref("u-loaded-factor").get()).mfa.totp.get(), TOTP_SECRET);

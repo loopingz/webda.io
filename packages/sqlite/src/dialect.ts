@@ -1,5 +1,5 @@
 import type { JSONType, SQLDialect, UpdatedAt } from "@webda/sql";
-import { sqlString, sqlValue } from "@webda/sql";
+import { readPatch, sqlString, sqlValue } from "@webda/sql";
 import * as WebdaQL from "@webda/ql";
 import { LIKE_FUNCTION } from "./connection.js";
 
@@ -199,6 +199,49 @@ export class SQLiteDialect implements SQLDialect {
       pairs.push(`'$.${key}', json(?${args.length})`);
     }
     return pairs.length ? `json_set(${json}, ${pairs.join(", ")})` : json;
+  }
+
+  /**
+   * `json_set` creates the objects missing on the way of a path, and writes nothing below a value that is not an
+   * object: what is on the way is set first, shortest path first, from the stored document. The paths are bound, their
+   * keys written as JSON texts, which is how a JSON1 path reads a quoted key
+   * @override
+   */
+  patchDocument(json: string, patch: Record<string, any>, args: any[]): string {
+    const { attributes, removed, paths } = readPatch(patch);
+    const bind = (path: string[]) => {
+      args.push(`$.${path.map(key => JSON.stringify(key)).join(".")}`);
+      return `?${args.length}`;
+    };
+    const written = paths.filter(({ value }) => value !== undefined);
+    const parents = new Map<string, string[]>();
+    for (const { path } of written) {
+      for (let depth = 1; depth < path.length; depth++) {
+        const parent = path.slice(0, depth);
+        parents.set(JSON.stringify(parent), parent);
+      }
+    }
+    let expression = json;
+    if (parents.size) {
+      const pairs = [...parents.values()]
+        .sort((a, b) => a.length - b.length)
+        .map(parent => {
+          const bound = bind(parent);
+          return `${bound}, json(CASE WHEN json_type(${json}, ${bound}) = 'object' THEN json_extract(${json}, ${bound}) ELSE '{}' END)`;
+        });
+      expression = `json_set(${json}, ${pairs.join(", ")})`;
+    }
+    expression = this.shallowMerge(expression, attributes, args);
+    if (written.length) {
+      const pairs = written.map(({ path, value }) => {
+        const bound = bind(path);
+        args.push(JSON.stringify(value));
+        return `${bound}, json(?${args.length})`;
+      });
+      expression = `json_set(${expression}, ${pairs.join(", ")})`;
+    }
+    const gone = [...removed.map(key => [key]), ...paths.filter(({ value }) => value === undefined).map(p => p.path)];
+    return gone.length ? `json_remove(${expression}, ${gone.map(bind).join(", ")})` : expression;
   }
 
   /** @override */

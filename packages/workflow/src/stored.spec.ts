@@ -14,6 +14,7 @@ import {
 import { useRepository } from "@webda/models";
 import * as assert from "assert";
 import { vi } from "vitest";
+import { flowVersion } from "./graph.js";
 import { Workflow } from "./models/workflow.model.js";
 import { WorkflowInstance } from "./models/workflowinstance.model.js";
 import { WorkflowService, WorkflowServiceParameters } from "./workflow.service.js";
@@ -487,6 +488,20 @@ class StoredTest extends WorkflowTestBase {
     await this.drain();
     assert.strictEqual((await this.instance(startedUuid)).error.code, "Forbidden");
     assert.strictEqual(this.ops.calls.whoAmI, 1);
+  }
+
+  @test
+  async pathsOfAPatchAreValidated() {
+    const wf = await this.save({ options: { retries: 1 } });
+    const stored = async () => (await Workflow.ref(wf.uuid).get()) as any;
+    const { version } = await stored();
+    // The workflow is checked as the patch leaves it, not as it was
+    await assert.rejects(() => this.edit(wf.uuid, { "options.useSystem": true }), /useSystem/);
+    assert.strictEqual((await stored()).options.useSystem, undefined);
+    await this.edit(wf.uuid, { "options.retries": 2 });
+    assert.strictEqual((await stored()).options.retries, 2);
+    assert.notStrictEqual((await stored()).version, version, "the version should be the one of the patched workflow");
+    assert.strictEqual((await stored()).version, flowVersion(await stored()));
   }
 
   @test

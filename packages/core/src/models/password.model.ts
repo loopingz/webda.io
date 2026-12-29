@@ -14,7 +14,7 @@ import {
   type ThrottleParameters
 } from "../utils/throttle.js";
 import type { User } from "./user.model.js";
-import { markChanged, saveWhen } from "@webda/models";
+import { forUpdate, markChanged, saveWhen } from "@webda/models";
 
 /** Rule a candidate password must satisfy */
 export interface PasswordPolicy {
@@ -387,10 +387,19 @@ export class Password {
 
   /**
    * Owning user (set by behavior hydration)
-   * @returns the user or undefined when detached
+   * @returns the editable form of the user, that records what is changed on it, or undefined when detached
    */
   protected getUser(): User | undefined {
-    return (this as any).parent?.instance;
+    const user = (this as any).parent?.instance;
+    return user && forUpdate(user);
+  }
+
+  /**
+   * Tell the owner that this password changed: its next save writes it
+   */
+  private changed(): void {
+    const { instance, attribute } = (this as any).parent ?? {};
+    if (instance && attribute) markChanged(forUpdate(instance), [attribute]);
   }
 
   /**
@@ -453,6 +462,7 @@ export class Password {
    */
   async upgrade(plain: string, caller?: PasswordCaller): Promise<void> {
     this.__hash = await whenFree(() => hashPassword(plain), caller);
+    this.changed();
   }
 
   /**
@@ -485,6 +495,7 @@ export class Password {
    */
   stamp(changedAt: number): void {
     this.changedAt = changedAt;
+    this.changed();
     const user = this.getUser();
     if (user) {
       user.__credentialChangedAt = changedAt;
@@ -566,6 +577,11 @@ export class Password {
    * @throws Conflict when one was changed meanwhile
    */
   private async saveChange(user: User, unchanged: Record<string, unknown>): Promise<void> {
+    // What the caller changed from these values is written with the password
+    markChanged(
+      user,
+      Object.keys(unchanged).map(path => path.split(".")[0])
+    );
     try {
       await saveWhen(user, Object.keys(unchanged), Object.values(unchanged));
     } catch (err) {

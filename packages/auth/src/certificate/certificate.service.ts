@@ -633,7 +633,7 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
     const auth = useAuthentication();
     const ident: Ident | undefined = await runAsSystem(async () => {
       const ref = auth.getIdentModel().ref(Ident.key(providerUid, this.providerName));
-      return (await ref.getOrNull()) ?? undefined;
+      return (await ref.getOrNull())?.forUpdate();
     });
     const userId = ident?.getUser()?.toString();
     if (!ident || !userId || !(await runAsSystem(() => auth.getUserModel().ref(userId).getOrNull()))) {

@@ -9,6 +9,7 @@ import {
   registerOperation,
   registerSchema,
   runAsSystem,
+  applyPatch,
   Service,
   ServiceParameters,
   Session,
@@ -794,7 +795,8 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     repo.on("Update", ({ object }: any) => this.prepareStored(object, object));
     repo.on("Patch", async ({ object_id, object }: any) => {
       const current = await runAsSystem(() => StoredWorkflow.ref(object_id).get());
-      await this.prepareStored({ ...current, ...object, uuid: object_id }, object);
+      // The keys of a patch are attributes or paths: the workflow is checked as the patch leaves it
+      await this.prepareStored({ ...applyPatch(current, object), uuid: object_id }, object);
     });
     // Partial updates (increments, collections, attribute removal) would skip the validation
     repo.on("PartialUpdate", () => {
@@ -1949,7 +1951,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
           child.parent.key
         ])
       );
-      const row = rows.find(r => r.child === child.uuid);
+      const row = rows.find(r => r.child === child.uuid) as WorkflowTask | undefined;
       if (!row) return;
       const outcome: Partial<WorkflowTask> =
         child.status === "SUCCESS"
@@ -1995,7 +1997,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       if (await this.patchInstance(instance, { status: "CANCELLED" })) break;
     }
     // Listed before the first change: a page is not read among rows being updated
-    for (const row of await collect(WorkflowTask.iterate(`instance = ?`, [uuid]))) {
+    for (const row of (await collect(WorkflowTask.iterate(`instance = ?`, [uuid]))) as WorkflowTask[]) {
       if (!LIVE_TASK.includes(row.status)) continue;
       // A local attempt stops now, a remote one loses its lease and drops its outcome
       this.running.get(row.uuid)?.controller.abort(DROPPED);
@@ -2050,7 +2052,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
         if (await this.patchInstance(instance, { status: "RUNNING", journal: kept, error: null as any })) break;
       }
       // Finished rows of the dropped keys would stop them from being scheduled again
-      for (const row of await collect(WorkflowTask.iterate(`instance = ?`, [uuid]))) {
+      for (const row of (await collect(WorkflowTask.iterate(`instance = ?`, [uuid]))) as WorkflowTask[]) {
         if ((row.status === "SUCCESS" || row.status === "ERROR") && !kept[row.key]) {
           await this.supersede(row);
         }
@@ -2243,7 +2245,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       if (sender) params.push(sender);
     }
     // Every page is read before the first wait is resolved
-    const tasks = await collect(WorkflowTask.iterate(query, params));
+    const tasks = (await collect(WorkflowTask.iterate(query, params))) as WorkflowTask[];
     const waits: { instance: WorkflowInstance; task: WorkflowTask }[] = [];
     for (const task of tasks) {
       const instance = (await WorkflowInstance.ref(task.instance).get()) as WorkflowInstance;
@@ -2365,7 +2367,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
       ]);
     // Every page: the oldest signal can be in the last one
     const read = (filter: string, ...values: unknown[]): Promise<WorkflowSignal[]> =>
-      collect(search(filter, ...values));
+      collect(search(filter, ...values)) as Promise<WorkflowSignal[]>;
     const mine = (own: boolean) => `(${named}${own ? ` OR ${unnamed}` : ""})`;
     const system = !!instance.launcher?.system;
     const tried = new Set<string>();

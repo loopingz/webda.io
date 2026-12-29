@@ -13,6 +13,7 @@ import { covers, formatScope, InvalidScope, parseScope, type Scope } from "../se
 import { registerOperationAuthorizer } from "../core/operations.js";
 import { scopeAuthorizer } from "./scopeauthorizer.js";
 import { MfaState, type MfaVerification, Session } from "../session/session.js";
+import type { ReadOnly } from "@webda/models";
 import { rememberUser } from "../session/user.js";
 
 /** Audience of the access tokens that are not bound to a resource */
@@ -229,7 +230,7 @@ export class TokenServiceParameters extends ServiceParameters {
  */
 export class TokenService<T extends TokenServiceParameters = TokenServiceParameters> extends Service<T> {
   /** Revoked keys, cached for revocationCacheTtl */
-  protected revocationHits = new Map<string, { entry: RevokedAccess; until: number }>();
+  protected revocationHits = new Map<string, { entry: ReadOnly<RevokedAccess>; until: number }>();
   /** Keys known not revoked, cached for revocationCacheTtl */
   protected revocationMisses = new Map<string, number>();
   /** Shortest life of a `user:` denylist entry (s), see {@link TokenService.keepUserRevocations} */
@@ -427,7 +428,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
    * @param fresh - read the store, whatever the caches hold
    * @returns the entry, or undefined
    */
-  protected async lookupRevoked(key: string, fresh: boolean = false): Promise<RevokedAccess | undefined> {
+  protected async lookupRevoked(key: string, fresh: boolean = false): Promise<ReadOnly<RevokedAccess> | undefined> {
     const now = Date.now();
     if (!fresh) {
       const hit = this.revocationHits.get(key);
@@ -488,7 +489,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
    * @param key - denylist key
    * @param entry - the entry
    */
-  protected cacheHit(key: string, entry: RevokedAccess): void {
+  protected cacheHit(key: string, entry: ReadOnly<RevokedAccess>): void {
     const until = Math.min(entry.expiresAt, Date.now() + this.parameters.revocationCacheTtl * 1000);
     this.revocationHits.set(key, { entry, until });
   }
@@ -662,7 +663,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
     if (!(await ref.exists())) {
       throw new TokenInvalid();
     }
-    const stored: RefreshToken = await ref.get();
+    const stored = await ref.get();
     const now = Date.now();
     if (stored.retiredAt) {
       // replaced, unused, by a replay of its predecessor within the grace, and presented anyway: two holders
@@ -688,7 +689,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
     // Checked before the compare-and-set so an invalid resource does not burn the refresh token
     this.audienceOf(stored.resource, stored.resources, options.resource);
     /** replay within the grace: the unused token it was exchanged for, to retire (undefined when never stored) */
-    let retired: RefreshToken | undefined;
+    let retired: ReadOnly<RefreshToken> | undefined;
     /** replay within the reuse interval: another token of the family, the rotated record is left as is */
     const reuseInterval = this.parameters.refreshReuseInterval * 1000;
     const sibling = reuseInterval > 0 && !!stored.rotatedAt && now - stored.rotatedAt <= reuseInterval;
@@ -780,7 +781,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
    * @returns whether the user was seen, now or before
    * @throws TokenInvalid when the user existed and is gone
    */
-  protected async checkUser(stored: RefreshToken): Promise<boolean | undefined> {
+  protected async checkUser(stored: ReadOnly<RefreshToken>): Promise<boolean | undefined> {
     let user: unknown;
     try {
       user = await runAsSystem(() => useUserResolver().resolve(stored.userId));
@@ -804,12 +805,15 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
    * @param now - ms
    * @returns ok, with the successor's record to retire when it exists
    */
-  protected async unusedSuccessor(stored: RefreshToken, now: number): Promise<{ ok: boolean; record?: RefreshToken }> {
+  protected async unusedSuccessor(
+    stored: ReadOnly<RefreshToken>,
+    now: number
+  ): Promise<{ ok: boolean; record?: ReadOnly<RefreshToken> }> {
     const grace = this.parameters.refreshGrace * 1000;
     if (!(grace > 0) || !stored.successor || now - stored.rotatedAt > grace) return { ok: false };
     const ref = RefreshToken.ref({ hash: stored.successor } as any);
     if (!(await ref.exists())) return { ok: true };
-    const record: RefreshToken = await ref.get();
+    const record = await ref.get();
     return record.rotatedAt || record.revokedAt || record.retiredAt ? { ok: false } : { ok: true, record };
   }
 
@@ -827,7 +831,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
    * @param token - the stored refresh token
    * @returns seconds: its lifetime when the family sets one, and until its expiry when it is known
    */
-  protected accessTtlOf(token: RefreshToken): number {
+  protected accessTtlOf(token: ReadOnly<RefreshToken>): number {
     return Math.max(token.accessTtl ?? 0, ((token.accessExpiresAt ?? 0) - Date.now()) / 1000);
   }
 

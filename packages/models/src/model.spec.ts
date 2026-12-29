@@ -6,7 +6,8 @@ import { MemoryRepository } from "./repositories/memory";
 import { DTO, SelfDTO, SelfJSONed, WebdaFieldsMixIn } from "./types";
 import { registerRepository } from "./repositories/hooks";
 import { serverOnlySchemas } from "./visibility";
-import { Merge, track } from "@webda/utils";
+import { Merge } from "@webda/utils";
+import { changesOf } from "./tracking";
 import { hasSerializer, serializeRaw, unregisterSerializer } from "@webda/serialize";
 import { supportsAtomicOperations, supportsCollectionOperations } from "./repositories/repository";
 
@@ -295,12 +296,12 @@ class ModelTest {
     Vault.registerSerializer();
     const repository = new MemoryRepository(Vault, ["uuid"]);
     await repository.create({ uuid: "v1", password: { hash: "h0", changedAt: 1 } } as any);
-    // A path is a valid attribute: the repository stores the value under it
+    // A path writes the value it names
     await repository.setAttribute("v1", "password.hash", "h1");
     await repository.setAttribute("v1", "password.changedAt", 2);
     const dto = (await repository.get("v1")).toDTO();
     assert.ok(!JSON.stringify(dto).includes("h1") && !JSON.stringify(dto).includes("h0"));
-    assert.deepStrictEqual(dto, { uuid: "v1", password: { changedAt: 1 }, "password.changedAt": 2 });
+    assert.deepStrictEqual(dto, { uuid: "v1", password: { changedAt: 2 } });
   }
 
   @test
@@ -480,13 +481,13 @@ class ModelTest {
       createdAt: "",
       age: 10
     } as any);
-    const trackedModel = track(model);
-    // Simulate dirty tracking
-    assert.strictEqual(trackedModel.dirty.valueOf(), false);
+    assert.strictEqual(changesOf(model), undefined);
+    const trackedModel = await SubClassModel.ref("dirty-test").getForUpdate();
+    assert.deepStrictEqual(changesOf(trackedModel)!.patch, {});
     trackedModel.name = "DirtySave";
-    assert.strictEqual(trackedModel.dirty.getProperties().length, 1);
+    assert.deepStrictEqual(changesOf(trackedModel)!.patch, { name: "DirtySave" });
     await trackedModel.save();
-    assert.strictEqual(trackedModel.dirty.valueOf(), false);
+    assert.deepStrictEqual(changesOf(trackedModel)!.patch, {});
     const fromRepo = await repo1.get("dirty-test");
     assert.strictEqual(fromRepo.name, "DirtySave");
   }

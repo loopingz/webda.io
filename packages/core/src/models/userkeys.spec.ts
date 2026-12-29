@@ -248,7 +248,7 @@ class UserKeysTest extends WebdaApplicationTest {
     const alice = await this.newUser("alice");
     const m = await this.material(alice);
     await this.op(alice, alice, "Setup", m);
-    const owner: any = await User.ref(alice).get();
+    const owner: any = await User.ref(alice).getForUpdate();
     owner.keys.devices = [{ id: "d", name: "n", createdAt: 1 }];
     const { __keyring, __escrows } = owner.keys;
     assert.strictEqual(owner.keys.archive(), true);
@@ -627,7 +627,7 @@ class UserKeysTest extends WebdaApplicationTest {
   @test
   async verifiedMfaRequiredWhenEnabled() {
     const alice = await this.newUser("alice");
-    const user = await User.ref(alice).get();
+    const user = await User.ref(alice).getForUpdate();
     user.mfa!.getFactor("totp").enabledAt = Date.now();
     await user.save();
     assert.ok((await User.ref(alice).get()).mfa!.isEnabled());

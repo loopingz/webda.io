@@ -7,7 +7,7 @@ import {
   withStoredForm
 } from "@webda/core";
 import type { ModelClass } from "@webda/core";
-import { decodePrimaryKey, encodePrimaryKey, keyToken } from "@webda/models";
+import { decodePrimaryKey, encodePrimaryKey, foldPaths, hasPaths, keyToken, readPatch } from "@webda/models";
 import * as WebdaQL from "@webda/ql";
 import { KEY_COLUMN, referenceIdentifier } from "@webda/sql-schema";
 import type {
@@ -1081,11 +1081,22 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
    * @param row - the row
    * @param conditionField - write condition field
    * @param condition - write condition value
+   * @param within - the client of the transaction this write is part of, if any
    */
-  protected async writeRow(primaryKey: any, row: RowWrite, conditionField?: any, condition?: any): Promise<void> {
+  protected async writeRow(
+    primaryKey: any,
+    row: RowWrite,
+    conditionField?: any,
+    condition?: any,
+    within?: SQLClient
+  ): Promise<void> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const owner = this.getPrimaryKey(primaryKey, true) as Record<string, unknown>;
-    await this.maybeTransact(row.junctions.length > 0, "UPDATE", async tx => {
+    const transact = within
+      ? (fn: (tx: SQLClient | undefined) => Promise<void>) => fn(within)
+      : (fn: (tx: SQLClient | undefined) => Promise<void>) =>
+          this.maybeTransact(row.junctions.length > 0, "UPDATE", fn);
+    await transact(async tx => {
       const args: unknown[] = [];
       const sets = this.assignments(row, args);
       let q = `UPDATE ${this.q(this.table)} SET ${sets.join(", ")} WHERE ${this.pkCondition(primaryKey, args)}`;
@@ -1138,9 +1149,44 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
 
   /** @override */
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
-    // The same JSON round trip as create and update: relation instances serialize through their toJSON, undefined
-    // values are not patched
-    const json: Record<string, unknown> = this.toStoredData(data ?? {});
+    if (!hasPaths(data ?? {})) {
+      return this.patchAttributes(undefined, primaryKey, data ?? {}, conditionField, condition);
+    }
+    // A column holds a whole attribute: a path is written with the rest of its attribute, read once the row is locked
+    // so that no other write of the attribute comes between the read and the write
+    const key = this.getPrimaryKey(primaryKey).toString();
+    await this.transact(async tx => {
+      await this.lockRow(tx, primaryKey, key, conditionField, condition);
+      const args: unknown[] = [];
+      const where = this.pkCondition(primaryKey, args);
+      const res = await this.run(tx, `SELECT ${this.selectList()} FROM ${this.q(this.table)} WHERE ${where}`, args);
+      const [stored] = await this.toInstances(res.rows);
+      await this.patchAttributes(tx, primaryKey, foldPaths(data, stored), conditionField, condition);
+    }).catch(err => {
+      throw this.mapError("UPDATE", err);
+    });
+  }
+
+  /**
+   * Write the attributes of a patch
+   * @param tx - the transaction client, undefined to write on the store client
+   * @param primaryKey - the row key
+   * @param data - the patch, without any path
+   * @param conditionField - write condition field
+   * @param condition - write condition value
+   */
+  protected async patchAttributes(
+    tx: SQLClient | undefined,
+    primaryKey: any,
+    data: any,
+    conditionField?: any,
+    condition?: any
+  ): Promise<void> {
+    const { attributes, removed } = readPatch(data);
+    // The same JSON round trip as create and update: relation instances serialize through their toJSON, the undefined
+    // values of an object of a class are not patched
+    const json: Record<string, unknown> = this.toStoredData(attributes);
+    for (const name of removed) json[name] = null;
     // An enumerable `__type` of plain data is never trusted
     delete json.__type;
     const keyValues = this.getPrimaryKey(primaryKey, true) as Record<string, unknown>;
@@ -1153,7 +1199,8 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
       primaryKey,
       { columns: kept.map(([c]) => c), values: kept.map(([, v]) => v), junctions: row.junctions },
       conditionField,
-      condition
+      condition,
+      tx
     );
   }
 

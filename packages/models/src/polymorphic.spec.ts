@@ -1,8 +1,8 @@
-import { track } from "@webda/utils";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ModelTypeResolver } from "./types-resolver.js";
 import { Model, UuidModel } from "./model.model.js";
 import { WEBDA_PRIMARY_KEY } from "./storable.js";
+import { changesOf, forUpdate } from "./tracking.js";
 import { ModelAnyRef, ModelLinksAny, modelLinkIdentity, sameModelLink, setModelLinkLoader } from "./polymorphic.js";
 
 class Task extends UuidModel {}
@@ -87,12 +87,13 @@ describe("polymorphic model links", () => {
     expect(links[0].key).toBe("one");
   });
 
-  it("works through the framework's deep dirty proxy, including constrained composite references", async () => {
-    const model = track({ links: new ModelLinksAny<{ rel: string }, Task>([Task]) });
+  it("is compared by the editable form of the model that holds it, including constrained composite references", async () => {
+    const model = forUpdate({ links: new ModelLinksAny<{ rel: string }, Task>([Task]) });
+    expect(model.links.length).toBe(0);
     model.links.add({ model: "Test/Task", key: { tenant: "acme", id: 42 }, rel: "implements" });
     expect(model.links[0].key).toEqual({ tenant: "acme", id: 42 });
     expect(model.links.toJSON()).toEqual([{ model: "Test/Task", key: { tenant: "acme", id: 42 }, rel: "implements" }]);
-    expect(model.dirty.valueOf()).toBe(true);
+    expect(Object.keys(changesOf(model)!.patch)).toEqual(["links"]);
     expect(() => model.links.add({ model: "Test/Report", key: "bad", rel: "bad" })).toThrow(/not an allowed/);
     model.links[0].rel = "changed";
     expect(model.links[0].rel).toBe("changed");

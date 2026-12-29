@@ -114,9 +114,37 @@ describe("SQLiteDialect query translation", () => {
 });
 
 describe("SQLiteDialect writes", () => {
+  it("writes the paths of a patch with json_set and removes its undefined keys", () => {
+    const args: any[] = [];
+    const expression = new SQLiteDialect().patchDocument(
+      "data",
+      { n: 3, "meta.deep.x": { y: 1 }, "meta.old": undefined, gone: undefined },
+      args
+    );
+    const parent = (bound: string) =>
+      `${bound}, json(CASE WHEN json_type(data, ${bound}) = 'object' THEN json_extract(data, ${bound}) ELSE '{}' END)`;
+    expect(expression).toBe(
+      `json_remove(json_set(json_set(json_set(data, ${parent("?1")}, ${parent("?2")}), '$.n', json(?3)), ?4, json(?5)), ?6, ?7)`
+    );
+    expect(args).toEqual([
+      '$."meta"',
+      '$."meta"."deep"',
+      "3",
+      '$."meta"."deep"."x"',
+      '{"y":1}',
+      '$."gone"',
+      '$."meta"."old"'
+    ]);
+    // A key is bound as a JSON text: a quote or a backslash in it is escaped
+    const odd: any[] = [];
+    new SQLiteDialect().patchDocument("data", { 'a.b"c\\d': undefined }, odd);
+    expect(odd).toEqual(['$."a"."b\\"c\\\\d"']);
+    expect(new SQLiteDialect().patchDocument("data", {}, [])).toBe("data");
+  });
+
   it("patches top-level keys with json_set and keeps the stored type", async () => {
     const { repo, last } = recorder();
-    await repo.patch("a", { n: 3, tags: ["x"], gone: null, skipped: undefined });
+    await repo.patch("a", { n: 3, tags: ["x"], gone: null });
     const merge = "json_set(data, '$.n', json(?1), '$.tags', json(?2), '$.gone', json(?3))";
     expect(last().q).toBe(
       `UPDATE items SET data = CASE WHEN json_type(data, '$.__type') IS NOT NULL THEN json_set((${merge}), '$.__type', COALESCE(json(?5) ->> NULLIF(lower(data ->> '$.__type'), ''), data ->> '$.__type')) ELSE ${merge} END WHERE uuid=?4`

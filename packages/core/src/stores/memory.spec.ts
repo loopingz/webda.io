@@ -17,7 +17,13 @@ import {
 } from "../index.js";
 import { registerRepository, UuidModel } from "@webda/models";
 import { WebdaApplicationTest } from "../test/application.js";
-import { changeParameters, checkConditionalWrites, checkModelIsolation, checkSecondKeys } from "../test/index.js";
+import {
+  changeParameters,
+  checkConditionalWrites,
+  checkModelIsolation,
+  checkPathPatches,
+  checkSecondKeys
+} from "../test/index.js";
 
 /**
  * MemoryStore model wiring and the Webda 3 → 4 types migration
@@ -94,6 +100,7 @@ class MemoryStoreModelsTest extends WebdaApplicationTest {
       const store = new MemoryStore("shared", new StoreParameters().load({ models: Object.keys(models) })).resolve();
       const [first, second] = [First, Second].map(model => store.getRepository(model as any));
       await checkConditionalWrites(first);
+      await checkPathPatches(first);
       await first.deleteMany("DELETE");
       await checkModelIsolation(first, second);
 

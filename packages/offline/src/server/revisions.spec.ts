@@ -36,7 +36,7 @@ class RevisionsTest extends SyncTest {
     assert.strictEqual((await Note.ref(note.uuid).get())._rev, 1);
     await note.patch({ title: "b" } as any);
     assert.strictEqual((await Note.ref(note.uuid).get())._rev, 2);
-    const loaded = await Note.ref(note.uuid).get();
+    const loaded = await Note.ref(note.uuid).getForUpdate();
     loaded.title = "c";
     await loaded.save();
     assert.strictEqual((await Note.ref(note.uuid).get())._rev, 3);

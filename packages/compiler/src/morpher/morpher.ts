@@ -12,6 +12,7 @@ import { isExposeIncomplete, migrateExpose, summarizeExpose } from "./expose.js"
 import { migrateServiceParameters } from "./serviceParameters.js";
 import { migrateCron } from "./cron.js";
 import { replaceThrownStatus } from "./throwStatus.js";
+import { readForUpdate } from "./forUpdate.js";
 import { useLog, useWorkerOutput } from "@webda/workout";
 import { diffLines } from "diff";
 import { dirname } from "node:path";
@@ -66,7 +67,8 @@ export class WebdaMorpher {
       migrateExpose(sourceFile, { restrictAll: this.options.restrictAll, acceptExposed: this.options.acceptExposed }),
     serviceParameters: migrateServiceParameters,
     cron: migrateCron,
-    throwStatus: replaceThrownStatus
+    throwStatus: replaceThrownStatus,
+    forUpdate: readForUpdate
   };
 
   /**

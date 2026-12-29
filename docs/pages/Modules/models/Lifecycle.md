@@ -122,24 +122,92 @@ export class NotificationService extends Service {
 }
 ```
 
-## Dirty tracking
+## Reading and saving
 
-Models automatically track which fields have changed since the last load or save. The dirty set is stored under `model[WEBDA_DIRTY]`:
+A model is read to look at it, or to change it. The read says which:
 
 ```typescript
-import { WEBDA_DIRTY } from "@webda/utils";
+const post = await Post.ref("hello-world").get(); // read-only
+post.title = "New Title"; // does not compile
+await post.save(); // does not compile, and throws if a cast hides it
 
-const post = await Post.ref("hello-world").get();
-console.log(post[WEBDA_DIRTY]); // Set {} — clean
-
-post.title = "New Title";
-console.log(post[WEBDA_DIRTY]); // Set { "title" } — title is dirty
-
-await post.save();
-console.log(post[WEBDA_DIRTY]); // Set {} — clean again
+const editable = await Post.ref("hello-world").getForUpdate();
+editable.title = "New Title";
+editable.meta.views++;
+await editable.save(); // patches { title, "meta.views" }
+await editable.save(); // nothing changed: nothing is written
 ```
 
-This is used internally by stores to emit partial update events and to optimize database writes.
+- `get()`, `getOrNull()`, `query()`, `iterate()` and the links (`comment.post.get()`) return a `ReadOnly<Model>`: the
+  attributes of the model cannot be assigned and it has no `save()`. Only the type says so: nothing is frozen, and the
+  `save()` of a model that was read this way throws.
+- `getForUpdate()` returns the editable model. A read-only model gives its editable form with `forUpdate()`: the same
+  object, so what one shows the other shows too. There is no cache of the objects: two reads of the same record are two
+  objects.
+- `save()` on the editable model writes the paths that changed, with one patch. An attribute holding an object is
+  written by path (`"address.city"`), a list changed in place is written whole, a `Date`, a `Map`, a `Set` or the
+  object of another class, an `ArrayBuffer` is compared with what was read and written whole when it differs. A key
+  that contains a dot, or that is named `constructor`, `prototype` or `__proto__`, is written with the object that
+  holds it. A removed key is removed from the record.
+- What changes while a `save()` is writing stays to save: the next `save()` writes it. A `save()` that fails keeps its
+  changes.
+- `save()` does not read the record back: what another request wrote meanwhile in other paths is kept in the store and
+  is not in the object. `refresh()` reads it again and forgets what was not saved, an attribute that the store does
+  not hold excepted. A nested object or a list read before a `refresh()` is no longer part of the model: changing it
+  throws, read it again from the model.
+- A model created with `new` or `Model.create()` is editable, and its `save()` writes it whole.
+- A model that writes its own `toJSON()`, in its class, in a parent class or on the object, decides what is stored
+  for it (a sealed value, a value computed from another one): its `save()` writes the whole object through it, as the
+  save of a new object does, changed or not. The `toJSON()` that the compiler adds to a model does not count.
+- An attribute behind a getter and a setter is written as its `toJSON()` form when the getter gives another value
+  than the one the model keeps, and a change below what the getter gives is a change of the whole attribute. An
+  accessor that keeps its value elsewhere (the `data` of a `BinaryModel`) follows its own changes.
+- An action (`@Operation`, `@Action`) of a model runs on the editable model: `this.save()` writes what the action
+  changed. A [Behavior](../../Concepts/Models/Behaviors.md) changes the editable form of its model, and its change is
+  part of the same patch.
+- The generated `PATCH` writes the attributes of its input. The generated `PUT` and the GraphQL update replace the
+  object: they use `saveWhole(object)`, which writes every attribute of a model that was read.
+
+`patch()` writes without the model being editable, on a reference or on a model that was read, and updates the object
+in memory. Its keys are attributes or paths:
+
+```typescript
+await Post.ref("hello-world").patch({ status: "archived", "meta.views": 0 });
+await post.patch({ "meta.reviewer": undefined }); // removes the key
+```
+
+The meaning of a patch is the same in every store:
+
+| Key                   | What is written                                                                      |
+| --------------------- | ------------------------------------------------------------------------------------ |
+| an attribute (`meta`) | its value replaces the stored one: an object is not merged with the former one       |
+| a path (`meta.views`) | the value it names and nothing around it. The objects missing on the way are created |
+| a value `undefined`   | the key is removed, from the object or from a nested one                             |
+
+On the way of a path, a value that is not an object (`null`, a text, a number, a list) is replaced by an object, and
+a path with `undefined` changes nothing when there is no object to remove its key from. A path does not go through a
+list. Every store writes a path in one atomic write: the relational SQL stores, whose columns hold whole attributes,
+read the attribute and write it in one transaction on a locked row, and DynamoDB reads the item only when a value
+that is not a map is on the way, then writes on the condition that it still is not one. The condition of a patch
+(`patch(data, field, expected)`) applies in every case. The `Patch` and `Patched` events carry the patch with its paths
+as keys: a listener that needs the object as the patch leaves it calls `applyPatch(stored, patch)`.
+
+### What the editable model does not see
+
+The editable model records what is changed through it. It cannot follow:
+
+- **`#private` members.** The editable form is another object than the model, and only the model has its `#private`
+  fields and methods. A method, a getter or an action that uses one throws through the editable form
+  (`Post has #private members…`), and `webdac build` warns about each one (`WQL9008`). Declare them with the TypeScript
+  `private` keyword.
+- **A nested value read before `forUpdate()`.** `const meta = post.meta; post.forUpdate(); meta.views++` changes the
+  object without recording it: read the value from the editable form.
+- **An object assigned, then changed through its former reference.** `editable.meta = meta; meta.views++`: the
+  assignment is recorded with the value it had, the later change is not. Change `editable.meta.views`.
+- **One object held by two attributes.** A change is recorded under the attribute it was reached through, not under
+  the other one.
+
+`markChanged(model, ["meta"])` records an attribute by hand in these cases.
 
 ## User-defined lifecycle hooks (prepareCreate, canAct)
 

@@ -24,9 +24,12 @@ import {
   useModel,
   useModelMetadata,
   WebdaError,
-  withStoredForm
+  applyPath,
+  readPatch,
+  withStoredForm,
+  writesOn
 } from "@webda/core";
-import type { MigratableStore, ModelClass, RawPage, RawPatch, RawTable, Repository } from "@webda/core";
+import type { MigratableStore, ModelClass, PathWrite, RawPage, RawPatch, RawTable, Repository } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
 import { WorkerOutput } from "@webda/workout";
 import { AWSServiceParameters, getAWSClientConfig, loadAWSParameters } from "./aws-parameters.js";
@@ -215,6 +218,41 @@ function cleanValue(object: any): any {
     res[i] = cleanValue(object[i]);
   }
   return res;
+}
+
+/** The times a patch is sent again after its item was read, when what is in the way of its paths keeps changing */
+const PATCH_ATTEMPTS = 3;
+
+/**
+ * The writes of a patch, none of them inside another one: an update expression refuses two paths that overlap
+ *
+ * A path below an attribute or another path of the patch is written in the value of that one.
+ * @param patch - the patch, its nested values keyed by dotted paths
+ * @returns the writes, the attributes first
+ */
+export function itemWrites(patch: object): PathWrite[] {
+  const { attributes, removed, paths } = readPatch(patch);
+  const object = cleanObject(attributes);
+  const writes: PathWrite[] = [
+    ...Object.keys(object)
+      .filter(name => object[name] !== undefined)
+      .map(name => ({ path: [name], value: object[name] })),
+    ...removed.map(name => ({ path: [name], value: undefined }))
+  ];
+  for (const { path, value } of [...paths].sort((a, b) => a.path.length - b.path.length)) {
+    const cleaned = cleanObject({ value }).value;
+    // An empty text is not stored, in an attribute either
+    if (value !== undefined && cleaned === undefined) continue;
+    const holder = writes.find(write => write.path.length < path.length && write.path.every((k, i) => k === path[i]));
+    if (!holder) {
+      writes.push({ path, value: cleaned });
+    } else if (holder.value !== undefined || cleaned !== undefined) {
+      const within = { value: holder.value };
+      applyPath(within, ["value", ...path.slice(holder.path.length)].join("."), cleaned);
+      holder.value = within.value;
+    }
+  }
+  return writes;
 }
 
 /**
@@ -781,53 +819,104 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     });
   }
 
-  /** @override */
+  /**
+   * A nested value is written by its path, in one request: nothing else of its attribute is read or written. An update
+   * expression refuses a path through a value that is not a map (missing, null, a text, a list): the item is then
+   * read, and what is in the way written whole, on the condition that it still is not a map.
+   * @override
+   */
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
     await this.writeAt(primaryKey, async located => {
       const key = this.getKey(located);
-      const object = cleanObject(data);
-      const sets: string[] = [];
-      const ExpressionAttributeValues = {};
-      const ExpressionAttributeNames = { "#k": KEY_ATTRIBUTE };
-      let i = 1;
-      for (const attr in object) {
-        if (
-          attr === KEY_ATTRIBUTE ||
-          attr === TYPE_ATTRIBUTE ||
-          this.pks.includes(attr) ||
-          object[attr] === undefined
-        ) {
-          continue;
-        }
-        sets.push(`#a${i} = :v${i}`);
-        ExpressionAttributeValues[`:v${i}`] = object[attr];
-        ExpressionAttributeNames[`#a${i}`] = attr;
-        i++;
-      }
-      const params: any = {
-        TableName: this.table,
-        Key: { [KEY_ATTRIBUTE]: key },
-        // Nothing to write: the condition is still checked
-        ...(sets.length ? { UpdateExpression: "SET " + sets.join(", ") } : {}),
-        ConditionExpression: "attribute_exists(#k)",
-        // An empty one is refused
-        ...(sets.length ? { ExpressionAttributeValues } : {}),
-        ExpressionAttributeNames,
-        // The stored type, to rewrite a legacy one
-        ReturnValues: "ALL_NEW"
-      };
-      // The Write Condition checks the value before writing
-      if (conditionField) {
-        this.setWriteCondition(params, condition, conditionField);
-      }
-      const res = await this.writeItem(
-        "update",
-        located,
-        () => params,
-        () => this.refusedWrite(key, Boolean(conditionField), conditionField, condition)
+      const refused = () => this.refusedWrite(key, Boolean(conditionField), conditionField, condition);
+      const all = itemWrites(data ?? {}).filter(
+        ({ path: [name] }) => name !== KEY_ATTRIBUTE && name !== TYPE_ATTRIBUTE && !this.pks.includes(name)
       );
-      await this.rewriteLegacyType(located, res.Attributes?.[TYPE_ATTRIBUTE]);
+      let plan: { writes: PathWrite[]; replaced: string[][] } = { writes: all, replaced: [] };
+      for (let attempt = 0; ; attempt++) {
+        const params = this.patchParams(key, plan.writes, plan.replaced);
+        // The Write Condition checks the value before writing
+        if (conditionField) {
+          this.setWriteCondition(params, condition, conditionField);
+        }
+        try {
+          const res = await this.writeItem("update", located, () => params, refused);
+          await this.rewriteLegacyType(located, res.Attributes?.[TYPE_ATTRIBUTE]);
+          return;
+        } catch (err) {
+          const invalidPath = (err as any)?.name === "ValidationException";
+          const wasRefused = err instanceof StoreNotFoundError || err instanceof UpdateConditionFailError;
+          if (attempt === PATCH_ATTEMPTS || !(invalidPath || (wasRefused && plan.replaced.length))) {
+            throw err;
+          }
+          const item = (
+            await this.client.get({ TableName: this.table, Key: { [KEY_ATTRIBUTE]: key }, ConsistentRead: true })
+          ).Item;
+          if (!item) {
+            throw refused();
+          }
+          const next = writesOn(all, item);
+          // What was in the way still is: the write was refused for another reason
+          if (wasRefused && JSON.stringify(next.replaced) === JSON.stringify(plan.replaced)) {
+            throw err;
+          }
+          plan = next;
+        }
+      }
     });
+  }
+
+  /**
+   * Build the update of an item for the writes of a patch
+   * @param key - the item key
+   * @param writes - the writes, none of them inside another one
+   * @param replaced - the paths written whole, on the condition that they do not hold a map
+   * @returns the DynamoDB parameters
+   */
+  protected patchParams(key: string, writes: PathWrite[], replaced: string[][]): any {
+    const sets: string[] = [];
+    const removes: string[] = [];
+    const ExpressionAttributeValues: Record<string, unknown> = {};
+    const ExpressionAttributeNames: Record<string, string> = { "#k": KEY_ATTRIBUTE };
+    let count = 0;
+    const named = (path: string[]) =>
+      path
+        .map(name => {
+          ExpressionAttributeNames[`#a${++count}`] = name;
+          return `#a${count}`;
+        })
+        .join(".");
+    for (const { path, value } of writes) {
+      const target = named(path);
+      if (value === undefined) {
+        removes.push(target);
+      } else {
+        sets.push(`${target} = :v${count}`);
+        ExpressionAttributeValues[`:v${count}`] = value;
+      }
+    }
+    const conditions = ["attribute_exists(#k)"];
+    for (const path of replaced) {
+      const target = named(path);
+      conditions.push(`(attribute_not_exists(${target}) OR NOT attribute_type(${target}, :map))`);
+      ExpressionAttributeValues[":map"] = "M";
+    }
+    const expression = [
+      ...(sets.length ? ["SET " + sets.join(", ")] : []),
+      ...(removes.length ? ["REMOVE " + removes.join(", ")] : [])
+    ].join(" ");
+    return {
+      TableName: this.table,
+      Key: { [KEY_ATTRIBUTE]: key },
+      // Nothing to write: the condition is still checked
+      ...(expression ? { UpdateExpression: expression } : {}),
+      ConditionExpression: conditions.join(" AND "),
+      // An empty one is refused
+      ...(Object.keys(ExpressionAttributeValues).length ? { ExpressionAttributeValues } : {}),
+      ExpressionAttributeNames,
+      // The stored type, to rewrite a legacy one
+      ReturnValues: "ALL_NEW"
+    };
   }
 
   /**

@@ -4,12 +4,13 @@ import {
   type PK,
   type PrimaryKeyType,
   type Storable,
+  WEBDA_GENERATED,
   WEBDA_PRIMARY_KEY_SEPARATOR,
   WEBDA_STORAGE,
   ModelClass
 } from "./storable.js";
-import { DirtyState, WEBDA_DIRTY, encodePrimaryKey } from "@webda/utils";
-import type { Helpers, ModelPatch, SelfDTO } from "./types.js";
+import { encodePrimaryKey } from "@webda/utils";
+import type { Helpers, ModelPatch, PathPatch, SelfDTO } from "./types.js";
 import { randomUUID } from "crypto";
 import { type ModelRef, RelationRole } from "./relations.js";
 import type { Repository } from "./repositories/repository.js";
@@ -18,6 +19,17 @@ import { LoadParameters } from "./types.js";
 import { RepositoryStorageClassMixIn } from "./repositories/hooks.js";
 import { isStored, protectedPatch, rememberProtected, writeConditionOf } from "./protectedwrites.js";
 import { convertToPublicForm, setDefaultDTO, toJSONData } from "./dto.js";
+import {
+  clearChanges,
+  forUpdate,
+  isForUpdate,
+  isLoaded,
+  isSavedWhole,
+  rawOf,
+  recordChanges,
+  sendChanges
+} from "./tracking.js";
+import { applyPath, isUnsafePath } from "./paths.js";
 import { assignAll, spreadAll, criticalAttributes, isStoredForm } from "./critical.js";
 
 /**
@@ -134,6 +146,21 @@ export interface CanActContext {
 }
 
 /**
+ * Whether a model defines what is stored for it: a `toJSON()` written in its class, in a parent class or on the object
+ *
+ * Its attributes cannot be written one by one: what is stored is what its `toJSON()` gives for the whole object.
+ * @param object - the model
+ * @returns true when a `toJSON()` other than the one of {@link Model} and the ones the compiler adds applies
+ */
+function hasStoredForm(object: object): boolean {
+  for (let holder = object; holder && holder !== Model.prototype; holder = Object.getPrototypeOf(holder)) {
+    const toJSON = Object.getOwnPropertyDescriptor(holder, "toJSON")?.value;
+    if (toJSON && !toJSON[WEBDA_GENERATED]) return true;
+  }
+  return false;
+}
+
+/**
  * Model object definition
  *
  * This is the core of many application
@@ -196,12 +223,6 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
    * `static WriteProtectedAttributes = [...User.WriteProtectedAttributes, "_balance"]`
    */
   static WriteProtectedAttributes: readonly string[] = [];
-  /**
-   * Properties that are dirty and need to be saved
-   * @private
-   */
-  [WEBDA_DIRTY]?: Set<string>;
-
   /** Non-abstract class need to define their PrimaryKey */
   public abstract [WEBDA_PRIMARY_KEY]: readonly (keyof this)[];
 
@@ -350,34 +371,82 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
    * @returns the refreshed model instance
    */
   async refresh(): Promise<this> {
-    const repo = this.getRepository();
-    const data = await repo.get(this.getPrimaryKey());
-    Object.assign(this, data);
-    for (const name of criticalAttributes(this)) {
-      (this as any)[name] = (data as any)[name];
+    const target = rawOf(this);
+    const repo = target.getRepository();
+    const data = await repo.get(target.getPrimaryKey());
+    // What the object holds and the store does not stays on the object: it is still to save
+    const kept = Object.keys(target).filter(key => !(key in data));
+    Object.assign(target, data);
+    for (const name of criticalAttributes(target)) {
+      (target as any)[name] = (data as any)[name];
     }
-    return rememberProtected(this);
+    // What was changed and not saved is replaced by what the store holds
+    clearChanges(target, true);
+    recordChanges(
+      target,
+      kept.map(key => [key])
+    );
+    // An object the application created stays one: its save still writes it whole
+    rememberProtected(target);
+    return this;
   }
 
   /**
-   * Save the model to the repository, without the {@link Model.WriteProtectedAttributes} that did not change since it
-   * was read. See {@link saveWhen} for a condition.
+   * Get the editable form of this object: the same object, with a `save()` that writes what was changed through it
+   *
+   * A model read from its repository (`Model.ref(key).get()`, a query, a link) is read-only: this is how it is
+   * changed. `Model.ref(key).getForUpdate()` reads the editable form directly. The same form is given each time, and
+   * what was assigned to the object before the first call is not recorded.
+   * @returns the editable form
+   */
+  forUpdate(): this {
+    return forUpdate(this);
+  }
+
+  /**
+   * Save the model to the repository
+   *
+   * A new object is written whole. An object read from its repository is saved through its editable form
+   * ({@link forUpdate}, `Model.ref(key).getForUpdate()`): only the paths that changed are written, and nothing when
+   * nothing changed. The object is not read back. See {@link saveWhen} for a condition and {@link saveWhole} to
+   * replace the stored object.
    * @returns the saved model instance
+   * @throws Error for an object read from its repository that was not asked for update
    */
   async save(): Promise<this> {
-    const repo = this.getRepository();
-    const concreteThis: this & Storable & { dirty?: DirtyState } = this as any;
-    const { field, expected } = writeConditionOf(this) ?? {};
-    if (concreteThis["dirty"]?.valueOf()) {
-      const patch = concreteThis["dirty"].getPatch() as Partial<this>;
-      const written = protectedPatch(this);
-      await repo.patch(this.getPrimaryKey(), patch, field as never, expected as never);
-      written(patch);
-      concreteThis["dirty"].clear();
-    } else if (field && (isStored(this) || (await repo.exists(this.getPrimaryKey())))) {
-      await repo.patch(this.getPrimaryKey(), this, field as never, expected as never);
+    const target = rawOf(this);
+    const repo = target.getRepository();
+    const { field, expected } = writeConditionOf(target) ?? {};
+    if (isLoaded(target) && !isSavedWhole(target)) {
+      if (!isForUpdate(target)) {
+        throw new TypeError(
+          `${target.constructor.name} was read with get(): it is read-only. Read it with getForUpdate(), or call forUpdate() on it, to save it`
+        );
+      }
+      // What changes while the store is written is left for the next save
+      const sent = sendChanges(target)!;
+      const { patch } = sent;
+      try {
+        if (sent.whole) {
+          await repo.update(target as Helpers<this>, field as never, expected as never);
+        } else if (hasStoredForm(target)) {
+          // Its attributes are not what is stored: the object is written, changed or not, as the save of a created
+          // object that the store already holds does
+          await repo.patch(target.getPrimaryKey(), target, field as never, expected as never);
+        } else if (Object.keys(patch).length) {
+          const written = protectedPatch(target);
+          await repo.patch(target.getPrimaryKey(), patch as Partial<this>, field as never, expected as never);
+          written(patch);
+        }
+      } catch (error) {
+        sent.failed();
+        throw error;
+      }
+      sent.written();
+    } else if (field && (isStored(target) || (await repo.exists(target.getPrimaryKey())))) {
+      await repo.patch(target.getPrimaryKey(), target, field as never, expected as never);
     } else {
-      await repo.upsert(concreteThis as Helpers<this>);
+      await repo.upsert(target as Helpers<this>);
     }
     return this;
   }
@@ -445,7 +514,8 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
     // Models without such properties simply lack the method, so the optional
     // chain makes this a no-op for them. The same call sits inside the base
     // ObjectSerializer.deserializer so both load paths share the contract.
-    (instance as any).__hydrateBehaviors?.(data);
+    // On the object itself: its editable form would record every behavior as changed
+    (rawOf(instance) as any).__hydrateBehaviors?.(data);
     return instance;
   }
 
@@ -480,19 +550,44 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
   }
 
   /**
-   * Patch the object
-   * @param data - the partial data to patch with
+   * Write some attributes of the object, and set them on it
+   *
+   * It is the explicit write: it does not need the editable form, and writes nothing else than what it is given. A
+   * key is an attribute or a nested path (`"settings.theme"`): a path writes the value it names and leaves what is
+   * around it, in every store. `undefined` removes the key.
+   * @param data - the values to write, by attribute or path
    * @returns the patched model instance
    */
-  async patch(data: ModelPatch<this>): Promise<this> {
-    this.load(data as any);
-    const repo = this.getRepository();
-    const written = protectedPatch(this);
-    const patch = Object.keys(data).reduce((acc, key) => {
-      (acc as any)[key] = (this as any)[key];
-      return acc;
-    }, {} as Partial<this>);
-    await repo.patch(this.getPrimaryKey(), patch);
+  async patch(data: ModelPatch<this>): Promise<this>;
+  /**
+   * Write some attributes and nested paths of the object, and set them on it
+   * @param data - the values to write, by attribute or path
+   * @returns the patched model instance
+   */
+  async patch(data: ModelPatch<this> & PathPatch<this>): Promise<this>;
+  /**
+   * Write some attributes and nested paths of the object, and set them on it
+   * @param data - the values to write, by attribute or path
+   * @returns the patched model instance
+   */
+  async patch(data: Record<string, unknown>): Promise<this> {
+    const target: any = rawOf(this);
+    const attributes: Record<string, unknown> = {};
+    const patch: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(data)) {
+      if (key.includes(".")) {
+        if (isUnsafePath(key)) throw new TypeError(`Invalid path '${key}'`);
+        patch[key] = value;
+      } else {
+        attributes[key] = value;
+      }
+    }
+    target.load(attributes);
+    Object.entries(patch).forEach(([path, value]) => applyPath(target, path, value));
+    // What the model made of the values it was given
+    Object.keys(attributes).forEach(key => (patch[key] = target[key]));
+    const written = protectedPatch(target);
+    await target.getRepository().patch(target.getPrimaryKey(), patch);
     written(patch);
     return this;
   }

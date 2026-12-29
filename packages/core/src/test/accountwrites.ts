@@ -2,6 +2,7 @@ import * as assert from "node:assert";
 import {
   type AbstractRepository,
   EventRepository,
+  forUpdate,
   registerRepository,
   type Repository,
   saveWhen,
@@ -74,7 +75,7 @@ async function checkListedAttributes(model: any, seed: () => Promise<any>, own: 
     for (const absent of [false, true]) {
       const key = await seed();
       if (absent) await repository.removeAttribute(key, name);
-      const [before, after] = [await repository.get(key), await repository.get(key)];
+      const [before, after] = [forUpdate(await repository.get(key)), forUpdate(await repository.get(key))];
       await Object.assign(before, { [own]: "before" }).save();
       await repository.patch(key, { [name]: value });
       await Object.assign(after, { [own]: "after" }).save();
@@ -114,7 +115,7 @@ export async function checkAccountWrites(
   await runAsSystem(async () => {
     const repository = User.getRepository() as unknown as Repository<any>;
     let index = 0;
-    const read = async (uuid: string): Promise<Account> => (await repository.get(uuid)) as Account;
+    const read = async (uuid: string): Promise<Account> => forUpdate((await repository.get(uuid)) as Account);
     const together = async (uuid: string): Promise<[Account, Account]> => [await read(uuid), await read(uuid)];
     const seed = async (): Promise<string> => {
       const uuid = `account${index++}`;
@@ -215,9 +216,7 @@ export async function checkAccountWrites(
     for (const renamedFirst of [false, true]) {
       uuid = await seed();
       for (const name of ["mfa", "password", "keys"]) await repository.removeAttribute(uuid, name);
-      const enrolling = (await repository.get(uuid)) as Account;
-      const registering = (await repository.get(uuid)) as Account;
-      const renaming = (await repository.get(uuid)) as Account;
+      const [enrolling, registering, renaming] = [await read(uuid), await read(uuid), await read(uuid)];
       const rename = () => Object.assign(renaming, { displayName: "renamed" }).save();
       if (renamedFirst) await rename();
       await enrolling.mfa.startEnrollment("step");

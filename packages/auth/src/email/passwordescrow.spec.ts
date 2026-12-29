@@ -144,7 +144,7 @@ class PasswordEscrowTest extends EmailTest {
   async keysChangedMeanwhile() {
     const ctx = await this.enrolled("race@x.com", { password: escrow(), recovery: escrow("recovery") });
     const users: any = this.auth.getUserModel();
-    const read = (): Promise<any> => runAsSystem(() => users.ref(ctx.getCurrentUserId()).get());
+    const read = (): Promise<any> => runAsSystem(() => users.ref(ctx.getCurrentUserId()).getForUpdate());
     const repo = users.getRepository();
     const patch = repo.patch.bind(repo);
     const change = (next: string, blob?: EscrowBlob) =>

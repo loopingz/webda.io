@@ -313,6 +313,62 @@ Where a missing object is an expected case (create on first use, optional parent
 `null` instead of throwing. Where the object must exist, drop the check: the `404` is already the answer. See
 [Missing keys](../Concepts/Stores/Repositories.md#missing-keys).
 
+## Models are read read-only
+
+`Model.ref(key).get()`, `getOrNull()`, `query()`, `iterate()` and the links return a `ReadOnly<Model>`: its attributes
+cannot be assigned and it has no `save()`. Code that reads, assigns and saves does not compile anymore, and its
+`save()` throws when a cast or an `any` hides it:
+
+```typescript
+const task = await Task.ref(uuid).get();
+task.done = true; // Cannot assign to 'done' because it is a read-only property
+await task.save(); // Error: Task was read with get(): it is read-only
+```
+
+Read the model with `getForUpdate()`, or call `forUpdate()` on the one you have. The
+[`forUpdate`](../Modules/compiler/CodeGen.md#forupdate) module of `webdac code` does it where a variable is read with
+`ref(key).get()` and saved in the same function. Settle the other cases by hand: a result of `query()` or `iterate()`
+(`object.forUpdate()`), a model kept in a property, a model saved by another function, a function whose parameter or
+return type is the model (`ReadOnly<Task>` where it only reads).
+
+What changes with it:
+
+- **`save()` writes what changed.** The `save()` of an editable model sends one patch with the paths that changed, and
+  nothing when nothing changed: a `Patch` event where there was an `Update`, no event at all for an unchanged object.
+  It does not create again a record deleted meanwhile: it throws. A new object (`new Model()`, `Model.create()`) is
+  still written whole. To write every attribute of a model that was read, as the generated `PUT` does, call
+  `saveWhole(object)`. A model that writes its own `toJSON()` is not concerned: its `save()` still writes the whole
+  object through it.
+- **A `save()` no longer writes what did not change.** What `load()` made of the other attributes when the object was
+  read (a default for a missing attribute, a normalized value, a date that was not one) stays as it is stored until
+  the attribute is assigned. An attribute that a `Patch` listener took out of an earlier `patch()` is on the object
+  and is not written by the next `save()`. A model whose `load()` gives `undefined` to an attribute missing from its
+  input loses it in the memory store at each save, as it did at each `patch()`.
+- **A listener of `Patch` gets the changes of a save**, where a listener of `Update` got the object: deleting an
+  attribute of `event.object` takes it out of what is written, also when an accessor of the model holds it. Its keys
+  can be paths (`"meta.views"`): `applyPatch(stored, event.object)` gives the object as the patch leaves it.
+- **An attribute deleted or set to `undefined`, then saved, is removed from the record.** It was left as stored.
+- **`#private` members do not work through the editable model**, which is another object: a method or an action that
+  uses one throws an error that says so, and `webdac build` warns (`WQL9008`). Declare them `private`.
+- **`undefined` in a patch removes the key.** `patch({ note: undefined })` removed the attribute in the memory and file
+  stores and was ignored by the others: every store removes it now. Leave the key out of the patch to keep the value.
+- **A patch replaces an attribute.** Firestore merged an object given in a patch with the stored one: it replaces it,
+  as the other stores do. Name a path (`patch({ "address.city": "Paris" })`) to write inside an object.
+- **A dot in the key of a patch is a path.** `patch({ "a.b": 1 })` writes `b` inside `a` in every store.
+- **Actions get the editable model.** `this.save()` in an `@Operation` or `@Action` writes what the action changed.
+- **Behaviors do not save their model whole.** `Password`, `MFA` and the other behaviors of the framework record their
+  change on the editable form of their model. A Behavior of yours that calls `this.parent.instance.save()` on a model
+  that was read throws: patch its own attribute, or work on `forUpdate(this.parent.instance)`.
+- **The generated `PATCH` refuses a key with a dot** (`400`): its input is validated as attributes of the model.
+- **`RegistryEntry.get(key)`** returns a read-only entry: `RegistryEntry.put(key, data)` or `forUpdate()` to write it.
+- **`track()`, `DirtyState` and `WEBDA_DIRTY` are gone** from `@webda/utils` and `@webda/models`: `getForUpdate()`
+  replaces them. `changesOf(model)` gives the patch that the next save would send.
+- **A `refresh()`** forgets what was changed and not saved, an attribute that the store does not hold excepted. A
+  nested object read before it can no longer be changed: read it again from the model.
+- **A path below `null`, a text, a number or a list** replaces it by an object in every store; SQLite wrote nothing.
+
+See [Reading and saving](../Modules/models/Lifecycle.md#reading-and-saving).
+
 ## Links read together
 
 The `get()` of the links and references (`Model.ref(key)`) to one model that are asked in the same tick is now one
@@ -2392,7 +2448,7 @@ For existing resources with such fields in their `spec`:
 
    The operator does not do it for the models that no operator reconciles, nor for a resource that the earlier version
    never reconciled. Save each of these objects once, else their fields are read as absent, with only a warning in the log:
-   `for await (const object of repository.iterate("")) await object.save()`. For a resource never reconciled, do it before
+   `for await (const object of repository.iterate("")) await saveWhole(object)`. For a resource never reconciled, do it before
    the operator starts.
 
 3. Remove the parameter when nothing is left to copy, for every model and in each namespace: each operator only counts the

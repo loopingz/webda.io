@@ -1,0 +1,395 @@
+{
+  "memory": {
+    "plain: deletedSave": { "removed": ["note"] },
+    "plain: listenerDeletesInPatchOnce": { "name": "b", "note": "2" },
+    "plain: deletedThenSaved": { "error": true, "gone": true },
+    "tutorialUser read by system, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "tutorialUser read by system, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "tutorialUser read by user, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "tutorialUser read by user, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "sampleUser read by system, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "sampleUser read by system, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "sampleUser read by user, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "sampleUser read by user, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "hidden: deletedThenSaved": { "error": true, "gone": true },
+    "hiddenFromUsers read by system, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "hiddenFromUsers read by system, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "hiddenFromUsers read by user, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "hiddenFromUsers read by user, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "masked read by system, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "masked read by system, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "masked read by user, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "masked read by user, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "ignored read by system, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "ignored read by system, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "ignored read by user, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "ignored read by user, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "computed: deletedThenSaved": { "error": true, "gone": true },
+    "computedDeclared: deletedThenSaved": { "error": true, "gone": true },
+    "computedDropped: deletedThenSaved": { "error": true, "gone": true },
+    "pinHash: deletedThenSaved": { "error": true, "gone": true },
+    "pinHashDeclared: deletedThenSaved": { "error": true, "gone": true },
+    "sealed: deletedThenSaved": { "error": true, "gone": true },
+    "sealedOpened: deletedThenSaved": { "error": true, "gone": true },
+    "renamed: deletedThenSaved": { "error": true, "gone": true },
+    "normalized: deletedSave": { "removed": ["note"] },
+    "normalized: listenerDeletesInPatchOnce": { "name": "b", "note": "2" },
+    "normalized: deletedThenSaved": { "error": true, "gone": true },
+    "nested: deletedSave": { "removed": ["note"] },
+    "nested: listenerDeletesInPatchOnce": { "name": "b", "note": "2" },
+    "nested: deletedThenSaved": { "error": true, "gone": true },
+    "child: deletedThenSaved": { "error": true, "gone": true },
+    "dateOrUndefined: save": {
+      "note": "2",
+      "$serializer": {
+        "nested": { "list": { "type": "array" }, "type": "object" },
+        "type": "@webda/models/Test/DateOrUndefined"
+      },
+      "removed": ["x"]
+    },
+    "dateOrUndefined: saveNested": {
+      "nested": { "deep": { "x": 2 }, "list": ["a", "b"] },
+      "$serializer": {
+        "nested": { "list": { "type": "array" }, "type": "object" },
+        "type": "@webda/models/Test/DateOrUndefined"
+      },
+      "removed": ["x"]
+    },
+    "dateOrUndefined: saves": {
+      "note": "3",
+      "$serializer": {
+        "nested": { "list": { "type": "array" }, "type": "object" },
+        "type": "@webda/models/Test/DateOrUndefined"
+      },
+      "removed": ["x"]
+    },
+    "dateOrUndefined: patchThenSave": {
+      "note": "2",
+      "$serializer": {
+        "nested": { "list": { "type": "array" }, "type": "object" },
+        "type": "@webda/models/Test/DateOrUndefined"
+      },
+      "removed": ["x"]
+    },
+    "dateOrUndefined: emptied": {
+      "note": "",
+      "$serializer": {
+        "nested": { "list": { "type": "array" }, "type": "object" },
+        "type": "@webda/models/Test/DateOrUndefined"
+      },
+      "removed": ["x"]
+    },
+    "dateOrUndefined: nulled": {
+      "note": null,
+      "$serializer": {
+        "note": { "type": "null" },
+        "nested": { "list": { "type": "array" }, "type": "object" },
+        "type": "@webda/models/Test/DateOrUndefined"
+      },
+      "removed": ["x"]
+    },
+    "dateOrUndefined: undefinedSave": {
+      "$serializer": {
+        "nested": { "list": { "type": "array" }, "type": "object" },
+        "type": "@webda/models/Test/DateOrUndefined"
+      },
+      "removed": ["note", "x"]
+    },
+    "dateOrUndefined: deletedSave": {
+      "$serializer": {
+        "nested": { "list": { "type": "array" }, "type": "object" },
+        "type": "@webda/models/Test/DateOrUndefined"
+      },
+      "removed": ["note", "x"]
+    },
+    "dateOrUndefined: listenerDeletesInSave": {
+      "name": "b",
+      "$serializer": {
+        "nested": { "list": { "type": "array" }, "type": "object" },
+        "type": "@webda/models/Test/DateOrUndefined"
+      },
+      "removed": ["x"]
+    },
+    "dateOrUndefined: listenerDeletesInPatchOnce": {
+      "name": "b",
+      "note": "2",
+      "$serializer": {
+        "nested": { "list": { "type": "array" }, "type": "object" },
+        "type": "@webda/models/Test/DateOrUndefined"
+      },
+      "removed": ["x"]
+    },
+    "dateOrUndefined: listenerUnsets": {
+      "name": "b",
+      "$serializer": {
+        "nested": { "list": { "type": "array" }, "type": "object" },
+        "type": "@webda/models/Test/DateOrUndefined"
+      },
+      "removed": ["role", "x"]
+    },
+    "dateOrUndefined: listenerOfPartialUpdate": {
+      "note": "2",
+      "count": 6,
+      "$serializer": {
+        "nested": { "list": { "type": "array" }, "type": "object" },
+        "type": "@webda/models/Test/DateOrUndefined"
+      },
+      "removed": ["x"]
+    },
+    "dateOrUndefined: storedBefore": {
+      "note": "2",
+      "nested": { "list": [], "deep": {} },
+      "$serializer": {
+        "nested": { "list": { "type": "array" }, "type": "object" },
+        "type": "@webda/models/Test/DateOrUndefined"
+      },
+      "removed": ["x"]
+    },
+    "dateOrUndefined: refreshed": {
+      "note": "2",
+      "other": "o",
+      "$serializer": {
+        "nested": { "list": { "type": "array" }, "type": "object" },
+        "type": "@webda/models/Test/DateOrUndefined"
+      },
+      "removed": ["x"]
+    },
+    "dateOrUndefined: storedBeforeThenSaves": {
+      "note": "3",
+      "nested": { "list": [], "deep": {} },
+      "$serializer": {
+        "nested": { "list": { "type": "array" }, "type": "object" },
+        "type": "@webda/models/Test/DateOrUndefined"
+      },
+      "removed": ["x"]
+    },
+    "dateOrUndefined: storedWithoutDefaults": {
+      "note": "2",
+      "$serializer": {
+        "nested": { "list": { "type": "array" }, "type": "object" },
+        "type": "@webda/models/Test/DateOrUndefined"
+      },
+      "removed": ["x"]
+    },
+    "dateOrUndefined: deletedThenSaved": { "error": true, "gone": true },
+    "dateOrUndefined: savedByBoth": {
+      "note": "3",
+      "$serializer": {
+        "nested": { "list": { "type": "array" }, "type": "object" },
+        "type": "@webda/models/Test/DateOrUndefined"
+      },
+      "removed": ["x"]
+    },
+    "randomDefault: deletedSave": { "removed": ["note"] },
+    "randomDefault: listenerDeletesInPatchOnce": { "name": "b", "note": "2" },
+    "randomDefault: deletedThenSaved": { "error": true, "gone": true },
+    "behavior: deletedSave": { "removed": ["note"] },
+    "behavior: listenerDeletesInPatchOnce": { "name": "b", "note": "2" },
+    "behavior: deletedThenSaved": { "error": true, "gone": true },
+    "accessor: deletedSave": { "removed": ["note"] },
+    "accessor: listenerDeletesInPatchOnce": { "name": "b", "note": "2" },
+    "accessor: listenerDeletesSpecial": {},
+    "accessor: deletedThenSaved": { "error": true, "gone": true }
+  },
+  "postgres": {
+    "plain: undefinedSave": { "removed": ["note"] },
+    "plain: deletedSave": { "removed": ["note"] },
+    "plain: undefinedPatch": { "removed": ["note"] },
+    "plain: listenerDeletesInPatchOnce": { "name": "b", "note": "2" },
+    "plain: listenerUnsets": { "name": "b", "removed": ["role"] },
+    "plain: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "plain: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "plain: deletedThenSaved": { "error": true, "gone": true },
+    "tutorialUser read by system, written by system: undefinedPatch": { "removed": ["note"] },
+    "tutorialUser read by system, written by system: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "tutorialUser read by system, written by system: repositoryPatch": { "__password": "hash2", "removed": ["note"] },
+    "tutorialUser read by system, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "tutorialUser read by system, written by user: undefinedPatch": { "removed": ["note"] },
+    "tutorialUser read by system, written by user: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "tutorialUser read by system, written by user: repositoryPatch": { "__password": "hash2", "removed": ["note"] },
+    "tutorialUser read by system, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "tutorialUser read by user, written by system: undefinedPatch": { "removed": ["note"] },
+    "tutorialUser read by user, written by system: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "tutorialUser read by user, written by system: repositoryPatch": { "__password": "hash2", "removed": ["note"] },
+    "tutorialUser read by user, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "tutorialUser read by user, written by user: undefinedPatch": { "removed": ["note"] },
+    "tutorialUser read by user, written by user: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "tutorialUser read by user, written by user: repositoryPatch": { "__password": "hash2", "removed": ["note"] },
+    "tutorialUser read by user, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "sampleUser read by system, written by system: undefinedPatch": { "removed": ["note"] },
+    "sampleUser read by system, written by system: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "sampleUser read by system, written by system: repositoryPatch": { "__password": "hash2", "removed": ["note"] },
+    "sampleUser read by system, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "sampleUser read by system, written by user: undefinedPatch": { "removed": ["note"] },
+    "sampleUser read by system, written by user: listenerUnsetsInPatch": {
+      "name": "b",
+      "email": "a@webda.io",
+      "removed": ["role"]
+    },
+    "sampleUser read by system, written by user: repositoryPatch": { "__password": "hash2", "removed": ["note"] },
+    "sampleUser read by system, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "sampleUser read by user, written by system: undefinedPatch": { "removed": ["note"] },
+    "sampleUser read by user, written by system: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "sampleUser read by user, written by system: repositoryPatch": { "__password": "hash2", "removed": ["note"] },
+    "sampleUser read by user, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "sampleUser read by user, written by user: undefinedPatch": { "removed": ["note"] },
+    "sampleUser read by user, written by user: listenerUnsetsInPatch": {
+      "name": "b",
+      "email": "a@webda.io",
+      "removed": ["role"]
+    },
+    "sampleUser read by user, written by user: repositoryPatch": { "__password": "hash2", "removed": ["note"] },
+    "sampleUser read by user, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "hidden: undefinedPatch": { "removed": ["note"] },
+    "hidden: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "hidden: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "hidden: deletedThenSaved": { "error": true, "gone": true },
+    "hiddenFromUsers read by system, written by system: undefinedPatch": { "removed": ["note"] },
+    "hiddenFromUsers read by system, written by system: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "hiddenFromUsers read by system, written by system: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "hiddenFromUsers read by system, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "hiddenFromUsers read by system, written by user: undefinedPatch": { "removed": ["note"] },
+    "hiddenFromUsers read by system, written by user: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "hiddenFromUsers read by system, written by user: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "hiddenFromUsers read by system, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "hiddenFromUsers read by user, written by system: undefinedPatch": { "removed": ["note"] },
+    "hiddenFromUsers read by user, written by system: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "hiddenFromUsers read by user, written by system: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "hiddenFromUsers read by user, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "hiddenFromUsers read by user, written by user: undefinedPatch": { "removed": ["note"] },
+    "hiddenFromUsers read by user, written by user: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "hiddenFromUsers read by user, written by user: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "hiddenFromUsers read by user, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "masked read by system, written by system: undefinedPatch": { "removed": ["note"] },
+    "masked read by system, written by system: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "masked read by system, written by system: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "masked read by system, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "masked read by system, written by user: undefinedPatch": { "removed": ["note"] },
+    "masked read by system, written by user: listenerUnsetsInPatch": { "name": "b", "x": "***", "removed": ["role"] },
+    "masked read by system, written by user: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "masked read by system, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "masked read by user, written by system: undefinedPatch": { "removed": ["note"] },
+    "masked read by user, written by system: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "masked read by user, written by system: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "masked read by user, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "masked read by user, written by user: undefinedPatch": { "removed": ["note"] },
+    "masked read by user, written by user: listenerUnsetsInPatch": { "name": "b", "x": "***", "removed": ["role"] },
+    "masked read by user, written by user: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "masked read by user, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "ignored read by system, written by system: undefinedPatch": { "removed": ["note"] },
+    "ignored read by system, written by system: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "ignored read by system, written by system: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "ignored read by system, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "ignored read by system, written by user: undefinedPatch": { "removed": ["note"] },
+    "ignored read by system, written by user: listenerUnsetsInPatch": { "name": "b", "x": "***", "removed": ["role"] },
+    "ignored read by system, written by user: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "ignored read by system, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "ignored read by user, written by system: undefinedPatch": { "removed": ["note"] },
+    "ignored read by user, written by system: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "ignored read by user, written by system: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "ignored read by user, written by system: deletedThenSaved": { "error": true, "gone": true },
+    "ignored read by user, written by user: undefinedPatch": { "removed": ["note"] },
+    "ignored read by user, written by user: listenerUnsetsInPatch": { "name": "b", "x": "***", "removed": ["role"] },
+    "ignored read by user, written by user: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "ignored read by user, written by user: deletedThenSaved": { "error": true, "gone": true },
+    "computed: undefinedPatch": { "removed": ["note"] },
+    "computed: listenerUnsetsInPatch": { "name": "b", "full": "b 1", "removed": ["role"] },
+    "computed: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "computed: deletedThenSaved": { "error": true, "gone": true },
+    "computedDeclared: undefinedPatch": { "removed": ["note"] },
+    "computedDeclared: listenerUnsetsInPatch": { "name": "b", "full": "b 1", "removed": ["role"] },
+    "computedDeclared: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "computedDeclared: deletedThenSaved": { "error": true, "gone": true },
+    "computedDropped: undefinedPatch": { "removed": ["note"] },
+    "computedDropped: listenerUnsetsInPatch": { "name": "b", "full": "b 1", "removed": ["role"] },
+    "computedDropped: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "computedDropped: deletedThenSaved": { "error": true, "gone": true },
+    "pinHash: undefinedPatch": { "removed": ["note"] },
+    "pinHash: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "pinHash: repositoryPatch": { "pin": "2", "removed": ["note"] },
+    "pinHash: deletedThenSaved": { "error": true, "gone": true },
+    "pinHashDeclared: undefinedPatch": { "removed": ["note"] },
+    "pinHashDeclared: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "pinHashDeclared: repositoryPatch": { "pin": "2", "removed": ["note"] },
+    "pinHashDeclared: deletedThenSaved": { "error": true, "gone": true },
+    "sealed: undefinedPatch": { "removed": ["note"] },
+    "sealed: listenerUnsetsInPatch": { "name": "b", "x": "sealed:*:sealed:*:1", "removed": ["role"] },
+    "sealed: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "sealed: deletedThenSaved": { "error": true, "gone": true },
+    "sealedOpened: undefinedPatch": { "removed": ["note"] },
+    "sealedOpened: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "sealedOpened: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "sealedOpened: deletedThenSaved": { "error": true, "gone": true },
+    "renamed: undefinedPatch": { "removed": ["note"] },
+    "renamed: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "renamed: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "renamed: deletedThenSaved": { "error": true, "gone": true },
+    "normalized: undefinedSave": { "removed": ["note"] },
+    "normalized: deletedSave": { "removed": ["note"] },
+    "normalized: undefinedPatch": { "removed": ["note"] },
+    "normalized: listenerDeletesInPatchOnce": { "name": "b", "note": "2" },
+    "normalized: listenerUnsets": { "name": "b", "removed": ["role"] },
+    "normalized: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "normalized: repositoryPatch": { "x": "b", "removed": ["note"] },
+    "normalized: storedBefore": { "note": "2", "x": "OLD", "nested": { "list": [], "deep": {} }, "removed": ["added"] },
+    "normalized: storedBeforeThenSaves": {
+      "note": "3",
+      "x": "OLD",
+      "nested": { "list": [], "deep": {} },
+      "removed": ["added"]
+    },
+    "normalized: deletedThenSaved": { "error": true, "gone": true },
+    "nested: undefinedSave": { "removed": ["note"] },
+    "nested: deletedSave": { "removed": ["note"] },
+    "nested: undefinedPatch": { "removed": ["note"] },
+    "nested: listenerDeletesInPatchOnce": { "name": "b", "note": "2" },
+    "nested: listenerUnsets": { "name": "b", "removed": ["role"] },
+    "nested: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "nested: repositoryPatch": { "removed": ["note"] },
+    "nested: deletedThenSaved": { "error": true, "gone": true },
+    "child: undefinedPatch": { "removed": ["note"] },
+    "child: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "child: repositoryPatch": { "pin": "2", "removed": ["note"] },
+    "child: deletedThenSaved": { "error": true, "gone": true },
+    "dateOrUndefined: patchWithPending": { "note": "2", "removed": ["x"] },
+    "dateOrUndefined: undefinedSave": { "removed": ["note"] },
+    "dateOrUndefined: deletedSave": { "removed": ["note"] },
+    "dateOrUndefined: undefinedPatch": { "removed": ["note"] },
+    "dateOrUndefined: listenerDeletesInPatchOnce": { "name": "b", "note": "2" },
+    "dateOrUndefined: listenerUnsets": { "name": "b", "removed": ["role"] },
+    "dateOrUndefined: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "dateOrUndefined: repositoryPatch": { "x": "2026-01-02T00:00:00.000Z", "removed": ["note"] },
+    "dateOrUndefined: storedBefore": { "note": "2", "x": "OLD", "nested": { "list": [], "deep": {} } },
+    "dateOrUndefined: storedBeforeThenSaves": { "note": "3", "x": "OLD", "nested": { "list": [], "deep": {} } },
+    "dateOrUndefined: deletedThenSaved": { "error": true, "gone": true },
+    "randomDefault: undefinedSave": { "removed": ["note"] },
+    "randomDefault: deletedSave": { "removed": ["note"] },
+    "randomDefault: undefinedPatch": { "removed": ["note"] },
+    "randomDefault: listenerDeletesInPatchOnce": { "name": "b", "note": "2" },
+    "randomDefault: listenerUnsets": { "name": "b", "removed": ["role"] },
+    "randomDefault: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "randomDefault: repositoryPatch": { "x": "2", "removed": ["note"] },
+    "randomDefault: storedWithoutDefaults": { "note": "2", "removed": ["box"] },
+    "randomDefault: deletedThenSaved": { "error": true, "gone": true },
+    "behavior: undefinedSave": { "removed": ["note"] },
+    "behavior: deletedSave": { "removed": ["note"] },
+    "behavior: undefinedPatch": { "removed": ["note"] },
+    "behavior: listenerDeletesInPatchOnce": { "name": "b", "note": "2" },
+    "behavior: listenerUnsets": { "name": "b", "removed": ["role"] },
+    "behavior: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "behavior: repositoryPatch": { "displayName": "2", "removed": ["note"] },
+    "behavior: storedWithoutDefaults": { "note": "2", "removed": ["keys", "mfa", "password"] },
+    "behavior: deletedThenSaved": { "error": true, "gone": true },
+    "accessor: undefinedSave": { "removed": ["note"] },
+    "accessor: deletedSave": { "removed": ["note"] },
+    "accessor: undefinedPatch": { "removed": ["note"] },
+    "accessor: listenerDeletesInPatchOnce": { "name": "b", "note": "2" },
+    "accessor: listenerDeletesSpecial": {},
+    "accessor: listenerUnsets": { "name": "b", "removed": ["role"] },
+    "accessor: listenerUnsetsInPatch": { "name": "b", "removed": ["role"] },
+    "accessor: repositoryPatch": { "verifiedAt": "2026-01-02T00:00:00.000Z", "removed": ["note"] },
+    "accessor: storedBefore": { "note": "2", "nested": { "list": [], "deep": {} }, "verifiedAt": "OLD" },
+    "accessor: storedBeforeThenSaves": { "note": "3", "nested": { "list": [], "deep": {} }, "verifiedAt": "OLD" },
+    "accessor: deletedThenSaved": { "error": true, "gone": true }
+  }
+}

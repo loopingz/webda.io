@@ -421,6 +421,55 @@ export function clear(task: Task) {
     expect(tsc.match(/TS\d+/g)).toEqual(["TS2304", "TS2304", "TS2304"]);
   });
 
+  it("warns about a #private member of a model, and marks the toJSON it generates", async () => {
+    write(
+      "src/vault.model.ts",
+      `${HEAD}export class Vault extends Model {
+  #opened = 0;
+  due: Date;
+  #open() { return ++this.#opened; }
+  open() { return this.#open(); }
+}
+export class Own extends Model {
+  due: Date;
+  toJSON(): any { return { due: 1 }; }
+}
+export class Plain {
+  #kept = 1;
+  kept() { return this.#kept; }
+}
+`
+    );
+    write(
+      "tsconfig.json",
+      JSON.stringify({
+        compilerOptions: {
+          target: "es2022",
+          module: "nodenext",
+          strict: true,
+          strictPropertyInitialization: false,
+          types: [],
+          rootDir: "src",
+          outDir: "lib"
+        },
+        include: ["src"]
+      })
+    );
+    const report = emitProject(join(dir, "tsconfig.json"), join(dir, "src"), { storageModule: "./runtime.js" });
+    expect(report.diagnostics).toBe("");
+    const said = "the methods that use it cannot run on the editable form of the model";
+    expect(report.warnings.map(warning => warning.split(said)[0])).toEqual([
+      "src/vault.model.ts(3,3): warning WQL9008: '#opened' is a #private member: ",
+      "src/vault.model.ts(5,3): warning WQL9008: '#open' is a #private member: "
+    ]);
+    const { Vault, Own } = await load("lib/vault.model.js");
+    const generated = Symbol.for("webda.generated");
+    expect(Vault.prototype.toJSON[generated]).toBe(true);
+    expect(Object.keys(Vault.prototype.toJSON)).toEqual([]);
+    expect(Own.prototype.toJSON[generated]).toBeUndefined();
+    expect(new Vault().open()).toBe(1);
+  });
+
   it("refuses an attribute that cannot have its accessor", () => {
     const text = `${HEAD}const deco = (..._: any[]) => {};
 class Target extends Model {}

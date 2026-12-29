@@ -43,6 +43,13 @@ An attribute that cannot have its accessor is an error (`WQL9007` in `webdac bui
 its values would be stored without being converted. Export the class or the type the message names from the module that the
 file imports the attribute type from.
 
+A `#private` member of a model is a warning (`WQL9008`): the methods that use it throw on the
+[editable form](../models/Lifecycle.md#what-the-editable-model-does-not-see) of the model, which actions run on. Declare
+it with the `private` keyword.
+
+The generated `toJSON()` carries the `Symbol.for("webda.generated")` property, so that a save tells it from a `toJSON()`
+that the model wrote to decide what is stored.
+
 It also discovers the Webda objects of a project and produces the JSON schemas of models, services and operations
 used in `webda.module.json`.
 

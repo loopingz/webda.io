@@ -2,6 +2,7 @@ import type { PK, PrimaryKey, PrimaryKeyType, ModelClass } from "../storable.js"
 import type { Helpers, JSONed, NumericPropertyPaths, PropertyPaths, PropertyPathType } from "../types.js";
 import { WEBDA_PRIMARY_KEY, WEBDA_EVENTS, WEBDA_LEGACY_UID } from "../storable.js";
 import { ModelNotFoundError } from "../errors.js";
+import { forUpdate, markLoaded } from "../tracking.js";
 import { ModelRefWithCreate } from "../relations.js";
 import { GET_MANY_SIZE, readOneByOne, Repository } from "./repository.js";
 import type { ArrayElement } from "@webda/utils";
@@ -1039,7 +1040,7 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     const key = this.getPrimaryKey(data);
     if (await this.exists(key)) {
       await this.patch(key, data as InstanceType<T>);
-      return this.get(key) as InstanceType<T>;
+      return forUpdate(markLoaded((await this.get(key)) as InstanceType<T>));
     }
     return this.create(data);
   }

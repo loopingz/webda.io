@@ -18,6 +18,8 @@ import {
   UpdateConditionFailError,
   useModelMetadata,
   ServiceParameters,
+  foldPaths,
+  readPatch,
   withStoredForm
 } from "@webda/core";
 import type {
@@ -260,6 +262,62 @@ function afterId(after: any[]): Document {
 }
 
 /**
+ * The value of a field when it is an object, an empty object otherwise
+ * @param field - the field, as an aggregation expression
+ * @returns the expression
+ */
+function objectAt(field: string): Document {
+  return { $cond: [{ $eq: [{ $type: field }, "object"] }, field, { $literal: {} }] };
+}
+
+/**
+ * The object of a field with a value written below it: what is on the way and is not an object (missing, null, a
+ * text, a list) is replaced by one
+ * @param field - the field, as an aggregation expression
+ * @param keys - the keys below it, the last one is written
+ * @param value - the value
+ * @returns the expression
+ */
+function written(field: string, keys: string[], value: unknown): Document {
+  const [key, ...deeper] = keys;
+  const below = deeper.length ? written(`${field}.${key}`, deeper, value) : { $literal: value };
+  return { $mergeObjects: [objectAt(field), { [key]: below }] };
+}
+
+/**
+ * The value of a field without a key below it: left as it is when there is no object to remove the key from
+ * @param field - the field, as an aggregation expression
+ * @param keys - the keys below it, the last one is removed
+ * @returns the expression
+ */
+function removed(field: string, keys: string[]): Document {
+  const [key, ...deeper] = keys;
+  const without = deeper.length
+    ? { $mergeObjects: [field, { [key]: removed(`${field}.${key}`, deeper) }] }
+    : {
+        $arrayToObject: {
+          $filter: { input: { $objectToArray: field }, cond: { $ne: ["$$this.k", { $literal: key }] } }
+        }
+      };
+  return { $cond: [{ $eq: [{ $type: field }, "object"] }, without, field] };
+}
+
+/**
+ * The stage of an update pipeline that writes the value named by a path
+ *
+ * `$set` and `$unset` with a dotted field go through the lists: they would write in each item of a list found on the
+ * way. The objects on the way are rebuilt here, one level at a time.
+ * @param path - the attribute, then the keys below it: none starts with `$` or holds a dot
+ * @param value - the value, undefined to remove what the path names
+ * @returns the stage
+ */
+export function pathStage(path: string[], value: unknown): Document {
+  const [attribute, ...keys] = path;
+  const field = `$${attribute}`;
+  return { $set: { [attribute]: value === undefined ? removed(field, keys) : written(field, keys, value) } };
+}
+
+/**
  * MongoDB-backed repository for a single model class
  *
  * Every object is stored as a plain document with `_id` set to its primary key
@@ -499,17 +557,30 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
     await this.writeAt(primaryKey, async located => {
       const key = this.getPrimaryKey(located).toString();
-      const $set = withStoredForm(() => JSON.parse(JSON.stringify(data)));
+      // A field path cannot hold a key starting with `$`: such a path is written with its whole attribute, as read
+      const named = Object.keys(data ?? {}).some(
+        name => name.includes(".") && name.split(".").some(k => k.startsWith("$"))
+      )
+        ? foldPaths(data, await this.get(located))
+        : (data ?? {});
+      const { attributes, removed, paths } = readPatch(named);
+      const $set = withStoredForm(() => JSON.parse(JSON.stringify(attributes)));
       delete $set._id;
       delete $set.__type;
+      const gone = removed.filter(name => name !== "_id" && name !== "__type");
       // One atomic pipeline: the fields are merged at the top level and a legacy type gets its current identifier.
-      // `$literal` keeps `$`-prefixed values as data.
+      // `$literal` keeps `$`-prefixed values as data, and replaces the object a path names instead of merging it.
+      const stages: any[] = [{ $replaceWith: { $mergeObjects: ["$$ROOT", { $literal: $set }] } }];
+      if (gone.length) stages.push({ $unset: gone });
+      for (const { path, value } of paths) {
+        stages.push(
+          pathStage(path, value === undefined ? undefined : withStoredForm(() => JSON.parse(JSON.stringify(value))))
+        );
+      }
+      stages.push({ $set: { __type: this.keptTypeExpression() } });
       const res = await (
         await this.getCollection()
-      ).updateOne(this.getFilter(located, conditionField, condition), [
-        { $replaceWith: { $mergeObjects: ["$$ROOT", { $literal: $set }] } },
-        { $set: { __type: this.keptTypeExpression() } }
-      ]);
+      ).updateOne(this.getFilter(located, conditionField, condition), stages);
       if (res.matchedCount === 0) {
         throw new UpdateConditionFailError(key as any, conditionField as string, condition);
       }

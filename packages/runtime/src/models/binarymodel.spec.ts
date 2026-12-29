@@ -222,6 +222,27 @@ class BinaryModelTest extends WebdaApplicationTest {
   }
 
   @test
+  async dataChangedThroughTheEditableForm() {
+    const R: any = Report;
+    await R.create({ uuid: "e", title: "one", data: { a: 1, nested: { x: 1 } } });
+    const report = await R.ref("e").getForUpdate();
+    await report.loadData();
+    // Its data is behind an accessor of the model, which follows its changes itself
+    report.data.b = 2;
+    report.data.nested.x = 3;
+    report.title = "two";
+    assert.strictEqual(report.needsUpload(), true);
+    await report.save();
+    assert.deepStrictEqual(await this.stored("e"), { a: 1, nested: { x: 3 }, b: 2 });
+    assert.strictEqual((await R.ref("e").get()).title, "two");
+    // Replaced whole, then deleted from
+    report.data = { c: 3, d: 4 };
+    delete report.data.d;
+    await report.save();
+    assert.deepStrictEqual(await this.stored("e"), { c: 3 });
+  }
+
+  @test
   async everyWriteKeepsTheData() {
     const R: any = Report;
     const created: Report = await R.create({ uuid: "w", title: "one", data: { a: 1 } });
@@ -270,7 +291,7 @@ class BinaryModelTest extends WebdaApplicationTest {
   async theDataFoundInAnObjectMovesToTheBinary() {
     const R: any = Report;
     const writes: [string, (data: any) => Promise<any>][] = [
-      ["save", async data => Object.assign(await R.ref("save").get(), { data }).save()],
+      ["save", async data => Object.assign(await R.ref("save").getForUpdate(), { data }).save()],
       ["patch", async data => (await R.ref("patch").get()).patch({ data })],
       ["ref", data => R.ref("ref").patch({ data })],
       ["update", data => R.ref("update").update({ title: "two", data })],

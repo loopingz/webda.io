@@ -1,8 +1,7 @@
 import type { FilterAttributes, IsUnion, ReadonlyKeys } from "@webda/utils";
 import type { QueryParameters } from "@webda/ql";
-import { WEBDA_DIRTY } from "@webda/utils";
 import type { ModelRefWithCreate, ModelRelated } from "./relations.js";
-import type { JSONed, Settable } from "./types.js";
+import type { JSONed, ReadOnly, Settable } from "./types.js";
 
 /**
  * Define the model primary key
@@ -28,6 +27,11 @@ export const WEBDA_EVENTS: unique symbol = Symbol("Events definition");
 /**
  * Symbol for internal storage of model properties that require custom getters/setters (e.g. for handling multiple input types like Date).
  */
+/**
+ * Set on the `toJSON()` that the compiler adds to a model: it is not a stored form the model wrote for itself
+ */
+export const WEBDA_GENERATED: unique symbol = Symbol.for("webda.generated");
+
 export const WEBDA_STORAGE: unique symbol = Symbol("Storage definition");
 /**
  * Raw storage key carried (non-enumerable) by a primary key parsed from a legacy UID
@@ -67,10 +71,6 @@ export interface Storable<T = any, PrimaryKeyProperties extends keyof T = any> e
    * Define the plural for your model
    */
   [WEBDA_PLURAL]?: string;
-  /**
-   * Properties that are dirty and need to be saved
-   */
-  [WEBDA_DIRTY]?: Set<string>;
   /**
    * Return the primary key
    */
@@ -112,7 +112,7 @@ export interface ModelClass<S extends Storable = Storable> {
     this: T,
     query: string,
     params?: QueryParameters
-  ): AsyncGenerator<InstanceType<T>, any, any>;
+  ): AsyncGenerator<ReadOnly<InstanceType<T>>, any, any>;
   /**
    * Create operation
    */
@@ -125,7 +125,7 @@ export interface ModelClass<S extends Storable = Storable> {
     query: string,
     params?: QueryParameters
   ): Promise<{
-    results: InstanceType<T>[];
+    results: ReadOnly<InstanceType<T>>[];
     continuationToken?: string;
   }>;
   /**

@@ -10,7 +10,16 @@ import {
   WEBDA_PRIMARY_KEY,
   ModelClass
 } from "./storable.js";
-import type { JSONed, Helpers, PropertyPaths, PropertyPathType, NumericPropertyPaths } from "./types.js";
+import type {
+  JSONed,
+  Helpers,
+  PropertyPaths,
+  PropertyPathType,
+  NumericPropertyPaths,
+  PathPatch,
+  ReadOnly
+} from "./types.js";
+import { forUpdate, markLoaded } from "./tracking.js";
 import type { Repository } from "./repositories/repository.js";
 import { useRepository } from "./repositories/hooks.js";
 import { groupedGet } from "./repositories/groupedreads.js";
@@ -155,17 +164,40 @@ export class ModelRef<T extends Storable> {
   }
 
   /**
-   * Patch the model
-   * @param data - the partial data to patch
+   * Patch the model, without loading it
+   *
+   * A key is an attribute or a nested path (`"settings.theme"`): a path writes the value it names and leaves what is
+   * around it, in every store. `undefined` removes the key.
+   * @param data - the values to write, by attribute or path
    * @param conditionField - optional field for optimistic locking
    * @param condition - expected value for the condition field
    * @returns a promise resolving when complete
    */
-  patch<K extends keyof T, A extends PropertyPaths<T>>(
+  patch<A extends PropertyPaths<T>>(
     data: Partial<Omit<T, PrimaryKeyAttributes<T>>>,
     conditionField?: A,
     condition?: PropertyPathType<T, A>
-  ): Promise<void> {
+  ): Promise<void>;
+  /**
+   * Patch attributes and nested paths of the model, without loading it
+   * @param data - the values to write, by attribute or path
+   * @param conditionField - optional field for optimistic locking
+   * @param condition - expected value for the condition field
+   * @returns a promise resolving when complete
+   */
+  patch<A extends PropertyPaths<T>>(
+    data: Partial<Omit<T, PrimaryKeyAttributes<T>>> & PathPatch<T>,
+    conditionField?: A,
+    condition?: PropertyPathType<T, A>
+  ): Promise<void>;
+  /**
+   * Patch attributes and nested paths of the model, without loading it
+   * @param data - the values to write, by attribute or path
+   * @param conditionField - optional field for optimistic locking
+   * @param condition - expected value for the condition field
+   * @returns a promise resolving when complete
+   */
+  patch(data: any, conditionField?: any, condition?: any): Promise<void> {
     return this.getRepository().patch(this.getKey(), data, conditionField, condition);
   }
 
@@ -189,23 +221,42 @@ export class ModelRef<T extends Storable> {
   }
 
   /**
-   * Get the model referenced by the key
+   * Get the model referenced by the key, to read it
+   *
+   * The model is read-only: its attributes cannot be assigned and it has no `save()`. Its `forUpdate()` gives its
+   * editable form, see {@link getForUpdate}.
    *
    * An item of a list of links that was hydrated answers with what was loaded, without reading the store.
    * Otherwise the references and links of one model read in the same tick are read with one `getMany` of its repository.
    * @param options - `hydrate` loads links of the model with it
    * @returns the resolved model instance
    */
-  get<P extends HydratePath<T>>(options?: HydrateOptions<T, P>): Promise<T> {
+  get<P extends HydratePath<T>>(options?: HydrateOptions<T, P>): Promise<ReadOnly<T>> {
     const repository = this.getRepository();
     const key = this.getKey();
-    return resolveLink(this[RelationLoaded], key, () => groupedGet(repository, key) as Promise<T>, options);
+    return resolveLink(this[RelationLoaded], key, () => groupedGet(repository, key) as Promise<T>, options).then(
+      markLoaded
+    ) as Promise<unknown> as Promise<ReadOnly<T>>;
+  }
+
+  /**
+   * Get the model referenced by the key, to change it
+   *
+   * What is changed through the model is recorded, by path: its `save()` writes these paths and nothing else, so what
+   * another request wrote elsewhere in the object meanwhile stays.
+   * @returns the editable form of the resolved model instance
+   */
+  getForUpdate(): Promise<T> {
+    return this.getRepository()
+      .get(this.getKey())
+      .then(object => forUpdate(markLoaded(object) as T));
   }
 
   /**
    * The model loaded for this reference by the `hydrate` option, without reading the store
    * @returns the model, or null when it does not exist
    * @throws when the reference was not hydrated
+   * @SchemaIgnore
    */
   get loaded(): T | null {
     return loadedOf<T>(this[RelationLoaded]);
@@ -235,7 +286,7 @@ export class ModelRef<T extends Storable> {
    * @param options - `hydrate` loads links of the model with it
    * @returns the resolved model instance, or null
    */
-  getOrNull<P extends HydratePath<T>>(options?: HydrateOptions<T, P>): Promise<T | null> {
+  getOrNull<P extends HydratePath<T>>(options?: HydrateOptions<T, P>): Promise<ReadOnly<T> | null> {
     return nullIfNotFound(this.get(options));
   }
 
@@ -462,10 +513,12 @@ export class ModelRelated<
   async query(
     query: WebdaQLString<T> = "" as WebdaQLString<T>,
     params?: QueryParameters
-  ): Promise<{ results: T[]; continuationToken?: string }> {
+  ): Promise<{ results: ReadOnly<T>[]; continuationToken?: string }> {
     // Bind before merging the relation condition, which parses the query
     const q = this.getQuery(params === undefined ? query : WebdaQL.bind<T>(query, params));
-    return this.repoSource.query(q);
+    const found = await this.repoSource.query(q);
+    found.results.forEach(markLoaded);
+    return found;
   }
 
   /**
@@ -474,9 +527,11 @@ export class ModelRelated<
    * @param params - values for the placeholders: an array for `?`, an object for `:name`
    * @returns an async iterable of linked objects
    */
-  iterate(query: WebdaQLString<T>, params?: QueryParameters): AsyncIterable<T> {
+  async *iterate(query: WebdaQLString<T>, params?: QueryParameters): AsyncGenerator<ReadOnly<T>> {
     const q = this.getQuery(params === undefined ? query : WebdaQL.bind<T>(query, params));
-    return this.repoSource.iterate(q);
+    for await (const item of this.repoSource.iterate(q)) {
+      yield markLoaded(item);
+    }
   }
 
   /**
@@ -555,17 +610,19 @@ export class ModelLink<T extends Storable> implements ModelLinker {
    * @param options - `hydrate` loads links of the target with it
    * @returns the linked model instance
    */
-  async get<P extends HydratePath<T>>(options?: HydrateOptions<T, P>): Promise<T> {
+  async get<P extends HydratePath<T>>(options?: HydrateOptions<T, P>): Promise<ReadOnly<T>> {
     const key = this[RelationKey];
     if (!key) {
       throw new Error("Relation key is not initialized");
     }
-    return resolveLink(
-      this[RelationLoaded],
-      key,
-      async () => (await groupedGet(useRepository(this[RelationModel]), key)) as T,
-      options
-    );
+    return markLoaded(
+      await resolveLink(
+        this[RelationLoaded],
+        key,
+        async () => (await groupedGet(useRepository(this[RelationModel]), key)) as T,
+        options
+      )
+    ) as unknown as ReadOnly<T>;
   }
 
   /**
@@ -575,7 +632,7 @@ export class ModelLink<T extends Storable> implements ModelLinker {
    * @param options - `hydrate` loads links of the target with it
    * @returns the linked model instance, or null
    */
-  async getOrNull<P extends HydratePath<T>>(options?: HydrateOptions<T, P>): Promise<T | null> {
+  async getOrNull<P extends HydratePath<T>>(options?: HydrateOptions<T, P>): Promise<ReadOnly<T> | null> {
     if (!this[RelationKey]) {
       return null;
     }
@@ -586,6 +643,7 @@ export class ModelLink<T extends Storable> implements ModelLinker {
    * The model loaded for this link by the `hydrate` option, without reading the store
    * @returns the linked model instance, or null when the link points to nothing or to an object that does not exist
    * @throws when the link was not hydrated, or was set since
+   * @SchemaIgnore
    */
   get loaded(): T | null {
     return loadedOf<T>(this[RelationLoaded]);
@@ -1002,7 +1060,7 @@ export class ModelLinksSimpleArray<T extends Storable> implements ModelLinker {
    * Mark the parent model's property for this collection as dirty
    */
   protected setDirty(): void {
-    // no-op: dirty tracking is handled by the deep proxy in track()
+    // The editable form of the model that holds the links compares them when it is saved
   }
 }
 
@@ -1384,7 +1442,7 @@ export class ModelLinksArray<T extends Storable, K extends object> implements Mo
    * Mark the parent model's property for this collection as dirty
    */
   protected setDirty(): void {
-    // no-op: dirty tracking is handled by the deep proxy in track()
+    // The editable form of the model that holds the links compares them when it is saved
   }
 }
 

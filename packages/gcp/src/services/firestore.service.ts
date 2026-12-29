@@ -23,7 +23,9 @@ import {
   WebdaError,
   UpdateConditionFailError,
   useModelMetadata,
-  withStoredForm
+  readPatch,
+  withStoredForm,
+  writesOn
 } from "@webda/core";
 import type { MigratableStore, ModelClass, RawPage, RawPatch, RawTable, Repository } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
@@ -570,12 +572,21 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
   /** @override */
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
     await this.writeDocument(primaryKey, conditionField, condition, (t, ref, stored) => {
-      const document = this.toDocument(data, this.keptType(stored));
-      t.set(ref, document, { merge: true });
-      // The merge keeps the keys that an object lost, like a factor that was disabled
-      for (const name of (this.model as any).WriteProtectedAttributes ?? []) {
-        if (name in document) t.update(ref, new FieldPath(name), document[name]);
+      const { attributes, removed, paths } = readPatch(data ?? {});
+      const document = this.toDocument(attributes, this.keptType(stored));
+      // A field written by its path is replaced, and the maps missing on its way created: a merge would keep the keys
+      // that an object lost
+      const writes: any[] = [];
+      for (const name of Object.keys(document)) {
+        writes.push(new FieldPath(name), document[name]);
       }
+      // What is on the way of a path and is not a map is replaced by one, and nothing is removed from it: decided
+      // here, from the document the transaction read
+      for (const { path, value } of writesOn(paths, stored).writes) {
+        writes.push(new FieldPath(...path), value === undefined ? FieldValue.delete() : toFirestore({ value }).value);
+      }
+      for (const name of removed) writes.push(new FieldPath(name), FieldValue.delete());
+      if (writes.length) t.update(ref, writes[0], writes[1], ...writes.slice(2));
     });
   }
 

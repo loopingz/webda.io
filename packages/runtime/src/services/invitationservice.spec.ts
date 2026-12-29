@@ -713,7 +713,7 @@ class InvitationServiceTest extends InvitationTest {
     // Nobody could accept it any more
     const users = [(await this.user()).getUUID()];
     await this.call(owner, "POST", company, { users, metadata: "admin" });
-    const stored = await this.stored(company);
+    const stored = (await this.stored(company)).forUpdate();
     stored.members = { [writer.getUUID()]: "write" };
     await stored.save();
     await this.call(writer, "POST", company, { users, metadata: "read" });
@@ -837,7 +837,10 @@ class InvitationServiceTest extends InvitationTest {
     ]);
     const [owner, member, invited] = await Promise.all([this.user(), this.user(), this.user()]);
     const company = await this.company({ [owner.getUUID()]: "admin", [member.getUUID()]: "read" });
-    const [stale, staleUser]: any[] = [await this.stored(company), await User.ref(invited.getUUID()).get()];
+    const [stale, staleUser]: any[] = [
+      (await this.stored(company)).forUpdate(),
+      await User.ref(invited.getUUID()).getForUpdate()
+    ];
     await this.call(owner, "DELETE", company, { users: [member.getUUID()] });
     await this.call(owner, "POST", company, { users: [invited.getUUID()], metadata: "read" });
     await this.call(invited, "PUT", company, { accept: true });

@@ -26,7 +26,7 @@ const windowsPackages = new Set([
 
 // The CI runs each shard in its own job, with the services that its packages need. A package that is in none of them
 // goes to "others": a new package is tested without being listed here.
-const shards = {
+const linuxShards = {
   core: ["@webda/core", "@webda/compiler", "@webda/content-mapper"],
   // PostgreSQL, MongoDB, Elasticsearch and RabbitMQ; the application templates start on MongoDB and PostgreSQL
   data: [
@@ -42,6 +42,8 @@ const shards = {
   // LocalStack, the GCP emulators and the fake GCS server
   cloud: ["@webda/gcp", "@webda/aws", "@webda/azure", "@webda/google-auth", "@webda/kubernetes"]
 };
+// Windows tests the packages that need no service: the core on one side, the compiler and the libraries on the other
+const shards = windows ? { core: ["@webda/core"] } : linuxShards;
 if (shard && shard !== "others" && !shards[shard]) {
   throw new Error(`Unknown shard: ${shard}`);
 }

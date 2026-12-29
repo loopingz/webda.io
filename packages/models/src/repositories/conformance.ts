@@ -1884,6 +1884,13 @@ export async function checkCriticalAttributes(create: (model: any) => AbstractRe
       !(token && text.includes(token)) && !(hash && text.includes(hash)),
       `${message}: a loaded object should hide them`
     );
+    const [many]: any[] = await repo.getMany([uuid]);
+    assert.deepStrictEqual(
+      { token: many.__token, hash: many.credential?.__hash, note: many.note },
+      { token, hash, note },
+      `${message}: read with other keys`
+    );
+    assert.deepStrictEqual(JSON.stringify(many), JSON.stringify(loaded), `${message}: read with other keys`);
     return loaded;
   };
   const credential = (hash: string) => Object.assign(new Credential(), { __hash: hash, changedAt: 1 });

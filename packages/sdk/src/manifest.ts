@@ -241,6 +241,15 @@ export class SdkManifestBuilder {
   }
 
   /**
+   * Return the first configured service of a class
+   * @param name - constructor name (`GraphQLService`, `GrpcService`, `SyncService`)
+   * @returns the service, undefined when none is configured
+   */
+  serviceNamed(name: string): any | undefined {
+    return this.serviceOf(name);
+  }
+
+  /**
    * Return the first configured service of that class, by duck typing on the class chain
    * @param name - constructor name (`GraphQLService`, `GrpcService`, `SyncService`)
    * @returns the first configured service of that class, by duck typing on the class chain

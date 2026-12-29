@@ -14,6 +14,39 @@
             "description": "Construct a type with a set of properties K of type T",
             "type": "object"
           },
+          "Record<string, { transport?: \"graphql\" | \"grpc\" | \"rest\" | undefined; outDir?: string | undefined; templates?: string | undefined; arguments?: string[] | undefined; }>": {
+            "additionalProperties": {
+              "$ref": "#/definitions/languages%232%24%5Bkey%3A%20string%5D"
+            },
+            "description": "Construct a type with a set of properties K of type T",
+            "type": "object"
+          },
+          "languages#2$[key: string]": {
+            "additionalProperties": false,
+            "properties": {
+              "arguments": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "outDir": {
+                "type": "string"
+              },
+              "templates": {
+                "type": "string"
+              },
+              "transport": {
+                "enum": [
+                  "rest",
+                  "grpc",
+                  "graphql"
+                ],
+                "type": "string"
+              }
+            },
+            "type": "object"
+          },
           "package#2": {
             "additionalProperties": false,
             "description": "Write a `package.json` so the folder is a workspace package",
@@ -28,6 +61,25 @@
             "required": [
               "name"
             ],
+            "type": "object"
+          },
+          "toolVersions#2": {
+            "additionalProperties": false,
+            "description": "The version of the tools the clients in other languages are generated with, when not the tested one:\n`openapi-generator`, `buf`, `protoc` (as Maven names it, `4.29.3`) and `grpc-java`",
+            "properties": {
+              "buf": {
+                "type": "string"
+              },
+              "grpc-java": {
+                "type": "string"
+              },
+              "openapi-generator": {
+                "type": "string"
+              },
+              "protoc": {
+                "type": "string"
+              }
+            },
             "type": "object"
           }
         },
@@ -46,6 +98,10 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "languages": {
+            "$ref": "#/definitions/Record%3Cstring%2C%20%7B%20transport%3F%3A%20%22graphql%22%20%7C%20%22grpc%22%20%7C%20%22rest%22%20%7C%20undefined%3B%20outDir%3F%3A%20string%20%7C%20undefined%3B%20templates%3F%3A%20string%20%7C%20undefined%3B%20arguments%3F%3A%20string%5B%5D%20%7C%20undefined%3B%20%7D%3E",
+            "description": "The clients in other languages `webda sdk generate --language <name>` writes, by language: what the client\ntalks to (`rest` by default), its folder (`.webda/sdk-<language>` by default), your own templates (a folder for\n`openapi-generator`, a `buf.gen.yaml` for gRPC) and more arguments for the generator"
           },
           "models": {
             "default": true,
@@ -75,6 +131,14 @@
               "type": "string"
             },
             "type": "array"
+          },
+          "toolVersions": {
+            "$ref": "#/definitions/toolVersions%232",
+            "description": "The version of the tools the clients in other languages are generated with, when not the tested one:\n`openapi-generator`, `buf`, `protoc` (as Maven names it, `4.29.3`) and `grpc-java`"
+          },
+          "toolsCache": {
+            "description": "The folder these tools are downloaded to (`~/.cache/webda/tools` by default)",
+            "type": "string"
           },
           "transports": {
             "description": "Exposures to describe in the manifest (defaults to every configured transport service)",
@@ -123,6 +187,15 @@
           "method": "generate",
           "args": {
             "outDir": {
+              "type": "string"
+            },
+            "language": {
+              "type": "string"
+            },
+            "transport": {
+              "type": "string"
+            },
+            "templates": {
               "type": "string"
             }
           },

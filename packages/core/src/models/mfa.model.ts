@@ -1,7 +1,7 @@
 import { Parameters } from "../application/parameters.js";
 import { useBehaviorParameters } from "../application/modelconfiguration.js";
 import crypto from "node:crypto";
-import { markChanged, saveWhen } from "@webda/models";
+import { copyCritical, criticalAttributes, markChanged, saveWhen } from "@webda/models";
 import { operationIdSegment } from "@webda/utils";
 import type { Session } from "../session/session.js";
 import { EncryptedField } from "./encrypted.model.js";
@@ -302,6 +302,8 @@ export class MFA {
   constructor(data?: any) {
     if (data) {
       Object.assign(this, data);
+      // Not enumerable when the data is another instance
+      copyCritical(this, data, criticalAttributes(this));
     }
     this.bindEncryptedFields();
   }

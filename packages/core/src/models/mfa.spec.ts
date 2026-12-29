@@ -53,6 +53,13 @@ class MfaBehaviorTest extends WebdaApplicationTest {
   }
 
   @test
+  aCopyKeepsTheRecoveryCodes() {
+    const mfa = new MFA({ factors: {}, __recoveryCodes: ["hashed"] });
+    assert.ok(!JSON.stringify(mfa).includes("hashed"));
+    assert.deepStrictEqual(new MFA(mfa).__recoveryCodes, ["hashed"]);
+  }
+
+  @test
   userWithHydratedPasswordInitializesMfa() {
     const user = new User({ uuid: "hydrated-password", password: new Password() } as any);
     assert.ok(user.mfa instanceof MFA);

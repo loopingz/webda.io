@@ -160,6 +160,15 @@ class UserKeysTest extends WebdaApplicationTest {
   }
 
   @test
+  aCopyKeepsTheKeyring() {
+    const keys = new UserKeys({ __keyring: "sealed", __escrows: { password: "wrapped" } });
+    assert.ok(!JSON.stringify(keys).includes("sealed"));
+    const copy = new UserKeys(keys);
+    assert.strictEqual(copy.__keyring, "sealed");
+    assert.deepStrictEqual(copy.__escrows, { password: "wrapped" });
+  }
+
+  @test
   hydratedOnUser() {
     assert.ok(new User({ uuid: "h" } as any).keys instanceof UserKeys);
     const user = new User({

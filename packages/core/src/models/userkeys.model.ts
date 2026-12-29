@@ -8,7 +8,7 @@ import { SealedFormatError } from "../errors/sealed.js";
 import { b64u, fingerprint, type EscrowBlob, type KeyringBlob, type PublicKeyEntry } from "../sealed/index.js";
 import type { JsonWebKey } from "../sealed/encoding.js";
 import { countAttempt } from "../utils/throttle.js";
-import { markWritten } from "@webda/models";
+import { copyCritical, criticalAttributes, markWritten } from "@webda/models";
 import { writeRevised } from "./revisedbehavior.js";
 import { Action } from "./decorator.js";
 
@@ -335,6 +335,8 @@ export class UserKeys {
   constructor(data?: any) {
     if (data) {
       Object.assign(this, data);
+      // Not enumerable when the data is another instance
+      copyCritical(this, data, criticalAttributes(this));
     }
     this.publicKeys ??= [];
     this.devices ??= [];

@@ -493,7 +493,8 @@ export class PlainDrawer extends Drawer {}
 
   test("adds no route silently, whatever the project holds", { timeout: 600000 }, () => {
     /*
-     * One project out of `EXPOSE_STRIDE`: 1 runs them all, in some minutes.
+     * One project out of `EXPOSE_STRIDE`: 1 runs them all, in some minutes. The daily run of the CI takes twice as
+     * many as a pull request.
      * City <- Drawer (nested) <- SubDrawer (extends it) <- Leaf (nested under SubDrawer): each one as Webda 3 had it,
      * then at most one of them changed by hand
      */
@@ -533,10 +534,11 @@ export class PlainDrawer extends Drawer {}
         )
       );
     }
-    const stride = Number(process.env.EXPOSE_STRIDE ?? 97);
+    const stride = Number(process.env.EXPOSE_STRIDE || 193);
     const silent: string[] = [];
     let settled = 0;
-    for (const { before, decorators, decided } of cases.filter((_case, index) => index % stride === 0)) {
+    const sampled = cases.filter((_case, index) => index % stride === 0);
+    for (const { before, decorators, decided } of sampled) {
       const routes = webda3Routes(before);
       let source = `import { CoreModel, Expose, ModelParent, Restrict } from "@webda/core";
 const R = { create: true };
@@ -564,7 +566,7 @@ ${NAMES.map((name, n) => `${decorators[n]}\nexport class ${name} ${BODIES[name]}
     }
     expect(silent).toEqual([]);
     // The runs that report everything would prove nothing
-    expect(settled).toBeGreaterThan(10);
+    expect(settled).toBeGreaterThan(sampled.length / 3);
   });
 
   test("restricts the models whatever the project imports of the framework", () => {

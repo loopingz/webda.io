@@ -27,7 +27,9 @@ jobs:
       matrix:
         # Pull requests and pushes test the latest Node, the daily and on demand runs the older one
         node: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["24"]' || '["26"]') }}
-    name: Build with NodeJS v${{ matrix.node }} on Windows
+        # The core in one job, the other packages in another: see scripts/run-affected-tests.mjs
+        shard: [core, others]
+    name: Test ${{ matrix.shard }} with NodeJS v${{ matrix.node }} on Windows
     env:
       FORCE_COLOR: 1
       PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
@@ -63,6 +65,16 @@ jobs:
           NODE_OPTIONS: "--max-old-space-size=4096"
 
       - name: Run tests
-        run: node scripts/run-affected-tests.mjs test "$env:PR_BASE_SHA" --windows
+        run: node scripts/run-affected-tests.mjs test "$env:PR_BASE_SHA" --windows --shard=${{ matrix.shard }}
         env:
           NODE_OPTIONS: "--max-old-space-size=6144"
+
+  # The check that the branch protection requires: it keeps the name that the single test job had
+  tests:
+    name: Build with NodeJS v${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '24' || '26' }} on Windows
+    runs-on: ubuntu-latest
+    needs: test
+    if: always()
+    steps:
+      - name: Every shard passed
+        run: test "${{ needs.test.result }}" = "success"

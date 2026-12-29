@@ -3,9 +3,10 @@ import { existsSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 
 const script = process.argv[2];
-const base = process.argv[3];
+const base = process.argv.slice(3).find(arg => !arg.startsWith("--"));
 const windows = process.argv.includes("--windows");
 const dryRun = process.argv.includes("--dry-run");
+const shard = process.argv.find(arg => arg.startsWith("--shard="))?.slice("--shard=".length);
 const allowedScripts = new Set(["test", "test:templates", "test:mocha", "test:jest", "test:bun"]);
 
 if (!allowedScripts.has(script)) {
@@ -23,6 +24,41 @@ const windowsPackages = new Set([
   "@webda/core"
 ]);
 
+// The CI runs each shard in its own job, with the services that its packages need. A package that is in none of them
+// goes to "others": a new package is tested without being listed here.
+const linuxShards = {
+  core: ["@webda/core", "@webda/compiler", "@webda/content-mapper"],
+  // PostgreSQL, MongoDB, Elasticsearch and RabbitMQ; the application templates start on MongoDB and PostgreSQL
+  data: [
+    "@webda/postgres",
+    "@webda/sqlite",
+    "@webda/sql",
+    "@webda/sql-schema",
+    "@webda/mongo",
+    "@webda/elasticsearch",
+    "@webda/amqp",
+    "@webda/create"
+  ],
+  // LocalStack, the GCP emulators and the fake GCS server
+  cloud: ["@webda/gcp", "@webda/aws", "@webda/azure", "@webda/google-auth", "@webda/kubernetes"]
+};
+// Windows tests the packages that need no service: the core on one side, the compiler and the libraries on the other
+const shards = windows ? { core: ["@webda/core"] } : linuxShards;
+if (shard && shard !== "others" && !shards[shard]) {
+  throw new Error(`Unknown shard: ${shard}`);
+}
+
+/**
+ * Keep the packages of the shard that runs
+ * @param names - package names
+ * @returns the ones to test in this job
+ */
+function inShard(names) {
+  if (!shard) return names;
+  const listed = new Set(Object.values(shards).flat());
+  return names.filter(name => (shard === "others" ? !listed.has(name) : shards[shard].includes(name)));
+}
+
 function run(command, args) {
   console.log(`Running ${command} ${args.join(" ")}`);
   if (dryRun) return;
@@ -32,16 +68,18 @@ function run(command, args) {
 }
 
 // Scheduled builds run the full suite. Push and PR builds pass a base commit from the event.
-if (!base) {
+if (!base && !shard) {
   const filters = windows ? [...windowsPackages].flatMap(name => ["--filter", name]) : ["-r"];
   run("pnpm", ["--no-bail", ...filters, "run", script]);
   process.exit(0);
 }
 
-const changed = execFileSync("git", ["diff", "--name-only", "--diff-filter=ACDMRT", "-z", base, "HEAD"])
-  .toString()
-  .split("\0")
-  .filter(Boolean);
+const changed = base
+  ? execFileSync("git", ["diff", "--name-only", "--diff-filter=ACDMRT", "-z", base, "HEAD"])
+      .toString()
+      .split("\0")
+      .filter(Boolean)
+  : [];
 const workspaceOutput = execFileSync("pnpm", ["-r", "list", "--depth", "-1", "--json"], {
   encoding: "utf8",
   shell: process.platform === "win32"
@@ -62,7 +100,10 @@ const sharedChange = changed.some(file => {
 });
 
 let names;
-if (sharedChange) {
+if (!base) {
+  // The full run of a shard, one package at a time
+  names = workspaces.map(pkg => pkg.name);
+} else if (sharedChange) {
   console.log("Shared configuration or tooling changed; selecting all workspace tests.");
   names = workspaces.map(pkg => pkg.name);
 } else if (changed.length) {
@@ -83,7 +124,7 @@ if (sharedChange) {
 }
 
 if (windows) names = names.filter(name => windowsPackages.has(name));
-names = [...new Set(names)];
+names = inShard([...new Set(names)]);
 
 // Only invoke packages that actually define the requested test script.
 const scriptsByName = new Map(
@@ -98,5 +139,5 @@ if (!names.length) {
 
 console.log(`Affected packages for ${script}: ${names.join(", ")}`);
 // Shared changes can select every package. Run those test suites serially so CPU contention does not skew latency tests.
-const concurrency = sharedChange && script === "test" ? ["--workspace-concurrency=1"] : [];
+const concurrency = (sharedChange || !base) && script === "test" ? ["--workspace-concurrency=1"] : [];
 run("pnpm", ["--no-bail", ...concurrency, ...names.flatMap(name => ["--filter", name]), "run", script]);

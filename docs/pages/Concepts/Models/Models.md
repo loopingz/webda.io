@@ -357,8 +357,13 @@ export class ApiClient extends UuidModel {
 - the attribute is not enumerable: `JSON.stringify(client)`, `{ ...client }`, `Object.keys(client)`, `toJSON()`,
   `toDTO()` and a logged object do not have it. It implies `@serverOnly`: the schemas and the APIs do not have it either;
 - it is read and written by name (`this.__secretHash`), and the stores keep it: a loaded object has it;
-- a copy does not have it. Code that copies an object with a spread or with `Object.assign` and needs the attribute
-  assigns it by name, or calls `copyCritical(target, source)` of `@webda/models`;
+- a copy made with a spread or with `Object.assign` does not have it. `load()`, the repositories and the constructors
+  of the models of Webda carry it: a loaded copy of an object, or an object saved through any method of its
+  repository, keeps it. Code of your own that copies an object and needs the attribute uses `assignAll(target, source)`
+  in place of `Object.assign`, or `spreadAll(source)` in place of a spread (`@webda/models`);
+- an object rebuilt from the JSON form of another one has lost it: `carryCritical(rebuilt, original)` gives it back,
+  at any depth. The `CoreModelAdapter` of `@webda/versioning` does it: a delta never holds a critical attribute, and a
+  patched or merged model keeps the ones of the model it was made from;
 - the `webda/no-critical-read` ESLint rule reports a read by name outside of the class declaring it and of its
   subclasses: give the class a method that answers the question (`check(secret)`, a fingerprint) instead of handing
   the value out. Code that has to move the value as it is disables the rule on the line, with the reason:

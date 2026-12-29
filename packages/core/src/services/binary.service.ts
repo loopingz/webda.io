@@ -548,9 +548,12 @@ export class Binary<T extends object = {}> extends BinaryMap<T> {
    * Migrated from `DomainService.binaryPut`; the parent-loading step is
    * unnecessary here because the Behavior is already attached to its parent
    * by `__hydrateBehaviors`.
+   * @param name - the name of the file, from the query (`?name=me.png`)
+   * @param mimetype - its media type, the `Content-Type` of the request by default
+   * @param size - its size in bytes: a file announced as too big is refused before it is read
    */
   @Action({
-    rest: { route: ".", method: "POST" },
+    rest: { route: ".{?name?,mimetype?,size?}", method: "POST" },
     openapi: {
       post: {
         requestBody: {
@@ -560,14 +563,14 @@ export class Binary<T extends object = {}> extends BinaryMap<T> {
       }
     }
   })
-  async attach(): Promise<void> {
+  async attach(name?: string, mimetype?: string, size?: number): Promise<void> {
     const context = useContext<OperationContext>();
     const parent = this.getParent();
     if (!parent) {
       throw new Error("Binary parent not yet wired — cannot attach");
     }
     const service = this.getService();
-    const file = await service.getFile(context);
+    const file = await service.getFile(context, { name, mimetype, size });
     const { hash } = await file.getHashes();
     if (this.hash === hash) {
       return; // already linked — idempotent
@@ -963,9 +966,12 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
    * `POST /<plural>/{uuid}/<attribute>` — same shape as `Binary.attach` but
    * pushes the new file rather than replacing the existing one.
    * Migrated from `DomainService.binaryPut` (MANY-cardinality branch).
+   * @param name - the name of the file, from the query (`?name=me.png`)
+   * @param mimetype - its media type, the `Content-Type` of the request by default
+   * @param size - its size in bytes: a file announced as too big is refused before it is read
    */
   @Action({
-    rest: { route: ".", method: "POST" },
+    rest: { route: ".{?name?,mimetype?,size?}", method: "POST" },
     openapi: {
       post: {
         requestBody: {
@@ -975,14 +981,14 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
       }
     }
   })
-  async attach(): Promise<void> {
+  async attach(name?: string, mimetype?: string, size?: number): Promise<void> {
     const context = useContext<OperationContext>();
     const parent = this.getParent();
     if (!parent) {
       throw new Error("Binaries parent not yet wired — cannot attach");
     }
     const service = this.getService();
-    const file = await service.getFile(context);
+    const file = await service.getFile(context, { name, mimetype, size });
     const { hash } = await file.getHashes();
     if (this.find(item => item.hash === hash)) {
       return; // dedup
@@ -2238,11 +2244,20 @@ export abstract class BinaryService<
   /**
    * Get file either from multipart post or raw
    * @param req - the request
+   * @param info - what the caller already read of the file: it wins over the parameters of the request
+   * @param info.name - the name of the file
+   * @param info.mimetype - its media type
+   * @param info.size - its size in bytes
    * @returns the result
    */
-  async getFile(req: IOperationContext): Promise<BinaryFile> {
-    const { size } = req.getParameters();
-    let { mimetype, name } = req.getParameters();
+  async getFile(
+    req: IOperationContext,
+    info: { name?: string; mimetype?: string; size?: number } = {}
+  ): Promise<BinaryFile> {
+    const parameters = req.getParameters();
+    const size = info.size ?? parameters.size;
+    let mimetype = info.mimetype ?? parameters.mimetype;
+    let name = info.name ?? parameters.name;
     // A size that is not a number is refused too
     if (size !== undefined && !(size <= this.parameters.maxFileSize)) {
       throw new WebdaError.BadRequest("File too big");

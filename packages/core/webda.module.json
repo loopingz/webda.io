@@ -10091,12 +10091,35 @@
     },
     "Webda/Binary.attach.input": {
       "type": "object",
-      "properties": {},
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "mimetype": {
+          "type": "string"
+        },
+        "size": {
+          "type": "number"
+        }
+      },
       "x-webda-rest": {
         "method": "post",
-        "template": ".",
+        "template": ".{?name?,mimetype?,size?}",
         "path": [],
-        "query": [],
+        "query": [
+          {
+            "name": "name",
+            "required": false
+          },
+          {
+            "name": "mimetype",
+            "required": false
+          },
+          {
+            "name": "size",
+            "required": false
+          }
+        ],
         "body": []
       }
     },
@@ -10298,12 +10321,35 @@
     },
     "Webda/BinariesImpl.attach.input": {
       "type": "object",
-      "properties": {},
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "mimetype": {
+          "type": "string"
+        },
+        "size": {
+          "type": "number"
+        }
+      },
       "x-webda-rest": {
         "method": "post",
-        "template": ".",
+        "template": ".{?name?,mimetype?,size?}",
         "path": [],
-        "query": [],
+        "query": [
+          {
+            "name": "name",
+            "required": false
+          },
+          {
+            "name": "mimetype",
+            "required": false
+          },
+          {
+            "name": "size",
+            "required": false
+          }
+        ],
         "body": []
       }
     },
@@ -10573,7 +10619,7 @@
         },
         "attach": {
           "rest": {
-            "route": ".",
+            "route": ".{?name?,mimetype?,size?}",
             "method": "POST"
           },
           "openapi": {
@@ -10651,7 +10697,7 @@
       "Actions": {
         "attach": {
           "rest": {
-            "route": ".",
+            "route": ".{?name?,mimetype?,size?}",
             "method": "POST"
           },
           "openapi": {

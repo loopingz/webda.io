@@ -1,5 +1,5 @@
 import { SdkError } from "./errors.js";
-import type { BidiStream, CallContext, OperationDescriptor, Transport } from "./types.js";
+import type { BidiStream, BinaryContent, CallContext, OperationDescriptor, Transport, UploadInfo } from "./types.js";
 
 /** Options of the REST transport */
 export interface HttpTransportOptions {
@@ -133,6 +133,8 @@ export interface PreparedRequest {
    * Body
    */
   body?: unknown;
+  /** Bytes sent as they are in place of the JSON body, with their media type */
+  raw?: { content: BodyInit; type: string };
 }
 
 /** Code of a WebSocket closed because the caller aborted */
@@ -249,12 +251,16 @@ export class HttpTransport implements Transport {
       signal: ctx.signal,
       headers: {
         Accept: "application/json",
-        ...(request.body !== undefined ? { "Content-Type": "application/json" } : {}),
+        ...(request.raw
+          ? { "Content-Type": request.raw.type }
+          : request.body !== undefined
+            ? { "Content-Type": "application/json" }
+            : {}),
         ...(await this.options.headers?.()),
         ...headers,
         ...ctx.headers
       },
-      body: request.body !== undefined ? JSON.stringify(request.body) : undefined
+      body: request.raw?.content ?? (request.body !== undefined ? JSON.stringify(request.body) : undefined)
     };
     const doFetch = this.options.fetch ?? globalThis.fetch;
     let response: Response;
@@ -300,7 +306,16 @@ export class HttpTransport implements Transport {
    * @returns the parsed output, undefined on an empty response
    */
   async call(op: OperationDescriptor, input: unknown, ctx: CallContext): Promise<unknown> {
-    const response = await this.send(this.prepare(op, input, ctx), {}, ctx);
+    return this.parse(await this.send(this.prepare(op, input, ctx), {}, ctx));
+  }
+
+  /**
+   * Read the answer of a call
+   * @param response - the response
+   * @returns the parsed output, undefined on an empty response
+   * @throws SdkError when the call failed
+   */
+  protected async parse(response: Response): Promise<unknown> {
     if (!response.ok) throw await this.failure(response);
     if (response.status === 204) return undefined;
     const text = await response.text();
@@ -312,6 +327,41 @@ export class HttpTransport implements Transport {
     } catch {
       return text;
     }
+  }
+
+  /**
+   * Send the bytes of a file as the body of an operation
+   * @param op - the operation
+   * @param input - the rest of the input: it fills the path of the route
+   * @param content - the bytes
+   * @param info - the name and the media type of the file
+   * @param ctx - the call context
+   * @returns the parsed output, undefined on an empty response
+   */
+  async upload(
+    op: OperationDescriptor,
+    input: unknown,
+    content: BinaryContent,
+    info: UploadInfo,
+    ctx: CallContext
+  ): Promise<unknown> {
+    // The name is a query parameter of the route; the media type is the one of the body
+    const { url, method } = this.prepare(op, { ...(input as object), name: info.name }, ctx);
+    const type = info.mimetype || (content instanceof Blob && content.type) || "application/octet-stream";
+    return this.parse(await this.send({ url, method, raw: { content: content as BodyInit, type } }, {}, ctx));
+  }
+
+  /**
+   * Call an operation that answers a file
+   * @param op - the operation
+   * @param input - the input
+   * @param ctx - the call context
+   * @returns the response, its body not read yet: a redirection to where the file is stored is followed
+   */
+  async download(op: OperationDescriptor, input: unknown, ctx: CallContext): Promise<Response> {
+    const response = await this.send(this.prepare(op, input, ctx), { Accept: "*/*" }, ctx);
+    if (!response.ok) throw await this.failure(response);
+    return response;
   }
 
   /**

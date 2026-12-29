@@ -8,6 +8,7 @@ import type { SdkModel } from "./model.js";
 import {
   MUTATION_KINDS,
   type BidiStream,
+  type BinaryContent,
   type CallOptions,
   type ChangeEvent,
   type ModelDescriptor,
@@ -17,6 +18,7 @@ import {
   type OperationsManifest,
   type OperationsMap,
   type ServerManifest,
+  type UploadOptions,
   type Transport
 } from "./types.js";
 
@@ -143,7 +145,10 @@ export class WebdaClient<Ops extends OperationsMap<Ops> = Record<string, Operati
    * @returns the first transport carrying the operation
    * @throws SdkError when none does
    */
-  transportFor(op: OperationDescriptor, feature: "call" | "stream" | "connect" = "call"): Transport {
+  transportFor(
+    op: OperationDescriptor,
+    feature: "call" | "stream" | "connect" | "upload" | "download" = "call"
+  ): Transport {
     const transport = this.transports.find(t => t.supports(op) && (feature === "call" || t[feature] !== undefined));
     if (!transport) {
       const names = this.transports.map(t => t.name).join(", ") || "none";
@@ -177,6 +182,45 @@ export class WebdaClient<Ops extends OperationsMap<Ops> = Record<string, Operati
     const result = await this.transportFor(op).call(op, input, this.withTrace(options));
     this.invalidateAfter(op);
     return result as Ops[K]["output"];
+  }
+
+  /**
+   * Call an operation that takes the bytes of a file as its body
+   * @param id - operation id
+   * @param input - the rest of the input
+   * @param content - the bytes
+   * @param options - the name and the media type of the file, and call options
+   * @returns the output
+   */
+  async upload<K extends keyof Ops & string>(
+    id: K,
+    input: unknown,
+    content: BinaryContent,
+    options: UploadOptions = {}
+  ): Promise<Ops[K]["output"]> {
+    const op = this.operation(id);
+    const { name, mimetype, ...call } = options;
+    const result = await this.transportFor(op, "upload").upload!(
+      op,
+      input,
+      content,
+      { name, mimetype },
+      this.withTrace(call)
+    );
+    this.invalidateAfter(op);
+    return result as Ops[K]["output"];
+  }
+
+  /**
+   * Call an operation that answers a file
+   * @param id - operation id
+   * @param input - the input
+   * @param options - call options
+   * @returns the response, its body not read yet
+   */
+  async download<K extends keyof Ops & string>(id: K, input?: unknown, options: CallOptions = {}): Promise<Response> {
+    const op = this.operation(id);
+    return this.transportFor(op, "download").download!(op, input, this.withTrace(options));
   }
 
   /**

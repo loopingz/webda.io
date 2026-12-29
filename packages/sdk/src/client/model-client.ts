@@ -4,13 +4,16 @@ import { Emitter } from "./emitter.js";
 import { SdkError } from "./errors.js";
 import type { SdkModel } from "./model.js";
 import type {
+  BinaryContent,
   CallOptions,
   ChangeEvent,
+  DownloadOptions,
   ModelDescriptor,
   PrimaryKeyInput,
   QueryOptions,
   QueryResult,
-  QueryTotal
+  QueryTotal,
+  UploadOptions
 } from "./types.js";
 
 /** A raw object, as the server sends it */
@@ -596,6 +599,44 @@ export class ModelClient<T extends SdkModel = SdkModel> extends Emitter<{ change
     const id = this.descriptor.operations.behaviors[`${attribute}.${name}`];
     if (!id) throw new SdkError(0, `Model ${this.descriptor.id} has no behavior action ${attribute}.${name}`);
     return this.callOnObject<O>(id, pk, input, options);
+  }
+
+  /**
+   * Upload the file of a binary attribute (`api.User.upload("profilePicture", uid, file, { name: "me.png" })`)
+   *
+   * The bytes are sent in one request, through the application. The cached object is not refreshed: read it again to
+   * see the new file.
+   * @param attribute - the binary attribute
+   * @param pk - the primary key
+   * @param content - the bytes
+   * @param options - the name and the media type of the file, and call options
+   */
+  async upload(
+    attribute: string,
+    pk: PrimaryKeyInput,
+    content: BinaryContent,
+    options: UploadOptions = {}
+  ): Promise<void> {
+    const id = this.descriptor.operations.behaviors[`${attribute}.attach`];
+    if (!id) throw new SdkError(0, `Model ${this.descriptor.id} has no binary attribute ${attribute}`);
+    await this.client.upload(id, this.pkInput(pk), content, this.withParents(options, this.uid(pk)));
+  }
+
+  /**
+   * Download the file of a binary attribute (`await (await api.User.download("profilePicture", uid)).blob()`)
+   * @param attribute - the binary attribute
+   * @param pk - the primary key
+   * @param options - call options, and the `index` of the file for an attribute that holds several
+   * @returns the response, its body not read yet
+   */
+  async download(attribute: string, pk: PrimaryKeyInput, options: DownloadOptions = {}): Promise<Response> {
+    const { index, ...call } = options;
+    const behaviors = this.descriptor.operations.behaviors;
+    const one = behaviors[`${attribute}.download`];
+    const id = one ?? behaviors[`${attribute}.get`];
+    if (!id) throw new SdkError(0, `Model ${this.descriptor.id} has no binary attribute ${attribute}`);
+    const input = one ? this.pkInput(pk) : { ...this.pkInput(pk), index: index ?? 0 };
+    return this.client.download(id, input, this.withParents(call, this.uid(pk)));
   }
 
   /**

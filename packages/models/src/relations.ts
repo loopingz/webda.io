@@ -59,6 +59,11 @@ async function nullIfNotFound<T>(read: Promise<T>): Promise<T | null> {
 }
 
 /**
+ * The kinds of link, as the model metadata records them, that store a list of keys
+ */
+const LIST_LINKS = ["LINKS_SIMPLE_ARRAY", "LINKS_ARRAY"];
+
+/**
  * A reference to a model
  */
 export class ModelRef<T extends Storable> {
@@ -377,10 +382,18 @@ export class ModelRelated<
     private attribute: K = "" as K
   ) {
     this.repoSource = useRepository(targetClass) as Repository<any>;
+    const links: { attribute: string; type: string }[] = (targetClass as any).Metadata?.Relations?.links ?? [];
+    this.list = links.some(link => link.attribute === attribute && LIST_LINKS.includes(link.type));
   }
 
   /**
-   * Build a WebdaQL query string that filters related objects by this model's primary key.
+   * Whether the attribute of the related model is a list of links: it then holds the key, where a single link is it
+   */
+  private list: boolean;
+
+  /**
+   * Build a WebdaQL query string that filters related objects by this model's primary key: the ones whose link is
+   * the key, or whose list of links contains it.
    * @param query - optional additional query filter
    * @returns the constructed query string
    */
@@ -388,7 +401,7 @@ export class ModelRelated<
     // escape() makes keys containing quotes or backslashes round-trip through the parser
     return WebdaQL.PrependCondition(
       query as string,
-      WebdaQL.escape([`${this.attribute} = `, ""], [String(this.object.getPrimaryKey())])
+      WebdaQL.escape([`${this.attribute} ${this.list ? "CONTAINS" : "="} `, ""], [String(this.object.getPrimaryKey())])
     ) as WebdaQLString<T>;
   }
 
@@ -1291,6 +1304,36 @@ export class ModelRefCustomMap<T extends Storable, K> extends ModelRefCustom<T, 
     return this[RelationData] || {};
   }
 }
+
+/**
+ * One item of a {@link ModelsMapped}: the copied attributes of a model, and its `uuid`
+ */
+export type ModelMapped<T extends Storable, L extends keyof T> = Readonly<Omit<Pick<T, L>, "uuid"> & { uuid: string }>;
+
+/**
+ * Copies of the models that link to this one: for each of them, the attributes `L` and its `uuid`
+ *
+ * `T` is the model that links, `K` its link to this model (a single link or a list of links) and `L` the attributes
+ * to copy. The list is read-only: a relational store fills it on read, a mapper service keeps it on the other stores.
+ * `@CascadeDelete` on the attribute deletes the mapped models with this one.
+ *
+ * ```ts
+ * class Company extends UuidModel {
+ *   staff: ModelsMapped<Member, "employer", "name" | "role">;
+ * }
+ * class Member extends UuidModel {
+ *   name: string;
+ *   role: string;
+ *   employer: ModelLink<Company>;
+ * }
+ * company.staff; // [{ uuid: "m1", name: "Ada", role: "cto" }, ...]
+ * ```
+ */
+export type ModelsMapped<
+  T extends Storable,
+  K extends Extract<FilterAttributes<T, ModelLinker>, string>,
+  L extends Extract<keyof T, string>
+> = readonly ModelMapped<T, L>[];
 
 /** Alias for a many-to-one relation (foreign key link). */
 export type ManyToOne<T extends Storable> = ModelLink<T>;

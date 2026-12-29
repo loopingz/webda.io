@@ -334,10 +334,25 @@ export class MongoRepositoryOfflineTest {
   @test
   async severalKeysAreReadTogether() {
     const { repo, calls } = this.fake(Item, { docs: [{ _id: "a", uuid: "a", counter: 1 }] });
-    const items = await repo.getMany(["b", "a"]);
+    const items = await repo.getMany(["b", "a", "a"]);
     assert.strictEqual(items[0], undefined);
     assert.strictEqual(items[1].counter, 1);
-    assert.deepStrictEqual(calls.find, [[{ _id: { $in: ["b", "a"] } }]]);
+    assert.notStrictEqual(items[1], items[2], "a key given twice is answered with two objects");
+    assert.deepStrictEqual(items[1], items[2]);
+    assert.strictEqual(calls.find.length, 1);
+    const { $and, ...filter } = calls.find[0][0];
+    assert.deepStrictEqual(filter, { _id: { $in: ["b", "a"] } });
+    assert.ok(JSON.stringify($and).includes("Test/Item"), "the filter is restricted to the model");
+    // Nothing is asked for no key
+    assert.deepStrictEqual(await repo.getMany([]), []);
+    assert.strictEqual(calls.find.length, 1);
+    // A model without metadata has every document of the collection
+    const rows = this.fake(Row, { docs: [{ _id: "r", uuid: "r", n: 1 }] });
+    assert.deepStrictEqual(
+      (await rows.repo.getMany(["r", "missing"])).map((row: any) => row?.n),
+      [1, undefined]
+    );
+    assert.deepStrictEqual(rows.calls.find[0][0], { _id: { $in: ["r", "missing"] } });
   }
 
   @test

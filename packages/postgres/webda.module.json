@@ -2336,6 +2336,11 @@
             "description": "Also create a foreign key to the `uuid` column of the JSONB table of a model served by a `PostgresStore` (the\n`Registry`) on the same server and database with a table per model; the JSONB table is created at `init()`",
             "type": "boolean"
           },
+          "groupReads": {
+            "default": true,
+            "description": "Read with one request the links and references to the models of this store that are resolved in the same tick\n\nSet to false to read each of them on its own, as `repository.get()` does.",
+            "type": "boolean"
+          },
           "maxGroups": {
             "default": 10000,
             "description": "Maximum number of groups an aggregation may produce without LIMIT (or in memory)",
@@ -3408,6 +3413,11 @@
           "database": {
             "$ref": "#/definitions/SQLDatabase",
             "description": "Database"
+          },
+          "groupReads": {
+            "default": true,
+            "description": "Read with one request the links and references to the models of this store that are resolved in the same tick\n\nSet to false to read each of them on its own, as `repository.get()` does.",
+            "type": "boolean"
           },
           "maxGroups": {
             "default": 10000,

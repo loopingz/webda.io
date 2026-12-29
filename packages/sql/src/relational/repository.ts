@@ -680,6 +680,15 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
    * @returns the model instances, their junction and filled `ModelsMapped` attributes set
    */
   protected async toInstances(rows: Record<string, unknown>[]): Promise<InstanceType<T>[]> {
+    return (await this.toRecords(rows)).map(record => this.fromJSON(record));
+  }
+
+  /**
+   * Convert rows to the data of their objects
+   * @param rows - rows of the table
+   * @returns what {@link fromJSON} loads, the junction and filled `ModelsMapped` attributes set
+   */
+  protected async toRecords(rows: Record<string, unknown>[]): Promise<any[]> {
     const junctions = await this.loadJunctions(rows);
     const mapped = new Map<string, Map<string, Record<string, unknown>[]>>();
     if (rows.length) {
@@ -707,7 +716,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
           .join("\u0000");
         json[attribute] = mapped.get(attribute)!.get(key) ?? [];
       }
-      return this.fromJSON(json);
+      return json;
     });
   }
 
@@ -819,10 +828,10 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
         `SELECT ${this.selectList()} FROM ${this.q(this.table)} WHERE ${conditions}`,
         args
       );
-      const objects = await this.toInstances(rows);
-      return new Map(objects.map(object => [identify(object), object]));
+      const records = await this.toRecords(rows);
+      return new Map(records.map(record => [identify(record), record]));
     };
-    return this.getByGroups(primaryKeys, load, identify);
+    return this.getByGroups(primaryKeys, load, record => this.fromJSON(record), { identify });
   }
 
   /** @override */

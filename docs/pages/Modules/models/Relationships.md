@@ -191,6 +191,30 @@ export class UserFollow extends Model {
 }
 ```
 
+## ModelsMapped — Copies of the models that link back
+
+`ModelsMapped<T, Link, Attributes>` is the read-only list of the models `T` whose `Link` targets this model: for each
+of them, the copied `Attributes` and its `uuid`. It avoids a query when a page only needs a few attributes of each.
+
+```typescript
+import { UuidModel, ModelLink, ModelsMapped } from "@webda/models";
+
+export class Company extends UuidModel {
+  // [{ uuid: "m1", name: "Ada", role: "cto" }, ...]
+  staff!: ModelsMapped<Member, "employer", "name" | "role">;
+}
+
+export class Member extends UuidModel {
+  name!: string;
+  role!: string;
+  employer!: ModelLink<Company>;
+}
+```
+
+The application never writes it. A [relational store](../postgres/PostgresRelationalStore.md#mapped-attributes) fills
+it on read when both models are in the store; on the other stores it holds what a mapper service keeps in the owner.
+`@CascadeDelete` on the attribute deletes the mapped models with their owner.
+
 ## Delete policies
 
 A relation carries a **delete policy**: what happens to a model when the model its relation targets is deleted.
@@ -278,9 +302,24 @@ Limits:
 - Store-native constraints are separate: `@webda/sql-schema` derives the `ON DELETE` of its foreign keys from the
   same policies (`SET_NULL` → `SET NULL`, `NONE` → `NO ACTION`)
 
+## Reading the target of a link
+
+`link.get()` reads the target and throws a `ModelNotFoundError` when it does not exist; `link.getOrNull()` answers
+`null` instead. The items of a list of links are references with the same methods.
+
+```typescript
+const author = await post.author.get();
+const tags = await Promise.all(post.tags.map(tag => tag.get()));
+```
+
+The links to one model read in the same tick are read with **one request of the store**: see
+[Reading several keys](../../Concepts/Stores/Repositories.md#reading-several-keys).
+
 ## Querying relations at runtime
 
-All relation types expose a `.query(wql)` method that returns paginated results:
+The reverse side of a relation (`OneToMany`) exposes a `.query(wql)` method that returns paginated results. Over a
+single link it selects the models whose link is this one (`author = '<key>'`), over a list of links the ones whose
+list contains it (`tags CONTAINS '<key>'`):
 
 ```typescript
 // Get all published posts by a user

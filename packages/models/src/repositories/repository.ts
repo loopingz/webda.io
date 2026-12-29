@@ -117,11 +117,13 @@ export interface CoreRepository<T extends ModelClass = ModelClass> {
   /**
    * Get several objects by primary key
    *
-   * The stores that can read them with one request per {@link GET_MANY_SIZE} keys, the others read them one by one.
+   * The stores that can read them with one request per group of keys ({@link GET_MANY_SIZE} at most), the others read
+   * them one by one. Each key is answered as {@link get} would, with `undefined` where it would not find the object.
+   * A key given twice is answered with two objects.
    * @param primaryKeys - the primary keys
    * @returns the objects in the order of the keys, undefined for the ones that do not exist
    */
-  getMany?(primaryKeys: PrimaryKeyType<InstanceType<T>>[]): Promise<(Helpers<InstanceType<T>> | undefined)[]>;
+  getMany(primaryKeys: PrimaryKeyType<InstanceType<T>>[]): Promise<(Helpers<InstanceType<T>> | undefined)[]>;
 
   /**
    * Create data in the store

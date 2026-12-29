@@ -395,6 +395,12 @@ class QueryTest {
     // CONTAINS on non-array should return false
     assert.ok(!new WebdaQL.QueryValidator("x CONTAINS 'a'").eval({ x: "hello" }));
     assert.ok(!new WebdaQL.QueryValidator("x CONTAINS 'a'").eval({ x: 42 }));
+    // An object stored as a list is compared as the list
+    const links = { toJSON: () => ["a", "b"] };
+    assert.ok(new WebdaQL.QueryValidator("x CONTAINS 'a'").eval({ x: links }));
+    assert.ok(!new WebdaQL.QueryValidator("x CONTAINS 'c'").eval({ x: links }));
+    assert.ok(!new WebdaQL.QueryValidator("x CONTAINS 'a'").eval({ x: { toJSON: () => "a" } }));
+    assert.ok(!new WebdaQL.QueryValidator("x CONTAINS 'a'").eval({ x: { a: 1 } }));
   }
 
   @test

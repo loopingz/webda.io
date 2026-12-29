@@ -1,5 +1,5 @@
 import bcrypt from "bcryptjs";
-import { createHash, randomBytes, scrypt, type ScryptOptions, timingSafeEqual } from "node:crypto";
+import { createHmac, randomBytes, scrypt, type ScryptOptions, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import * as WebdaError from "../errors/errors.js";
 import { Throttled } from "../errors/mfa.js";
@@ -26,6 +26,9 @@ export interface PasswordPolicy {
    */
   validate(password: string, user?: User): Promise<boolean>;
 }
+
+/** Separates the fingerprint of a password hash from any other keyed digest */
+const FINGERPRINT_LABEL = "webda:password-fingerprint:v1";
 
 const DEFAULT_POLICY: PasswordPolicy = { validate: async p => /.{8,}/.test(p) };
 let currentPolicy: PasswordPolicy = DEFAULT_POLICY;
@@ -400,11 +403,14 @@ export class Password {
 
   /**
    * A value that changes when the password does and tells nothing of its hash: what an event, a token or a comparison
-   * carries in place of the hash
+   * carries in place of the hash. A keyed digest of the stored hash, under a fixed label: the same for every
+   * instance of the application, and of no use where a hash is expected
    * @returns the fingerprint, undefined without password
    */
   fingerprint(): string | undefined {
-    return this.hasPassword() ? createHash("sha256").update(this.__hash).digest("base64url") : undefined;
+    return this.hasPassword()
+      ? createHmac("sha256", FINGERPRINT_LABEL).update(this.__hash).digest("base64url")
+      : undefined;
   }
 
   /**

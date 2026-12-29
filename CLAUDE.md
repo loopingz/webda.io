@@ -353,8 +353,9 @@ import { Bean, Service, ServiceParameters } from "@webda/core";
  *
  * It must be an exported class. A `@default` written as a JSON literal (`10`, `true`, `"text"`, `[]`)
  * or a sibling-parameter template (`2*${keepAlive}`, `"./${url}"`) is recorded in `Schema` (`default`
- * / `x-webda-default`) and applied at runtime; override `load()` only for defaults that depend on external state.
- * Never define `loadParameters()` on the service: nothing calls it.
+ * / `x-webda-default`) and applied at runtime; override `load()` only for defaults that depend on external state,
+ * never for a literal one (`this.x ??= 10`). Never define `loadParameters()`, `static Parameters` nor
+ * `createConfiguration()` on the service: the type argument of `Service` is the only declaration.
  */
 export class MyServiceParameters extends ServiceParameters {
   setting1: string;

@@ -409,7 +409,8 @@ class ClusterServiceTest extends WebdaApplicationTest {
       () => new ClusterServiceParameters().load({ leaseDuration: 1000, renewInterval: 1000 }),
       /renewInterval/
     );
-    const params = new ClusterServiceParameters().load({});
+    // The schema of a service gives the defaults, the abstract class has none
+    const params = new StoreClusterServiceParameters().load({});
     assert.strictEqual(params.leaseDuration, 15000);
     assert.strictEqual(params.renewInterval, 5000);
     assert.strictEqual(params.leaseName, "leader");

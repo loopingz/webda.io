@@ -361,14 +361,6 @@ export class StoreParameters extends ServiceParameters {
       this.models = ["Webda/RegistryEntry"];
     }
 
-    // When the caller passed `models[]` (or nothing at all), backfill the deprecated
-    // fields from the canonical `models[]` so any code still reading `parameters.model`
-    // or `parameters.additionalModels` keeps working. In the legacy-input branch
-    // `super.load(params)` already set both via Object.assign, so the `??=` is a no-op.
-    this.strict ??= false;
-    this.slowQueryThreshold ??= 30000;
-    this.slowQueryLogLevel ??= "WARN";
-    this.slowQueryMaxLength ??= 1024;
     this.typeCheck = { enabled: true, maxRows: 10000, ...(this.typeCheck ?? {}) };
     return this;
   }

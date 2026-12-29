@@ -22,17 +22,6 @@ export class SocketPubSubParameters extends ServiceParameters {
    * @default 100
    */
   reconnectDelay?: number;
-
-  /**
-   * @override
-   * @param params - the input parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.reconnectDelay ??= 100;
-    return this;
-  }
 }
 
 /**

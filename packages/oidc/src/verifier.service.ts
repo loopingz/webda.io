@@ -177,22 +177,6 @@ export class OIDCVerifierParameters extends ServiceParameters {
    * @default 1048576
    */
   maxResponseSize: number;
-
-  /**
-   * @override
-   * @param params - the input parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.trustedIssuers ??= [];
-    this.clockTolerance ??= 30;
-    this.maxTokenAge ??= 3600;
-    this.jwksCacheTtl ??= 600;
-    this.requestTimeout ??= 5000;
-    this.maxResponseSize ??= 1048576;
-    return this;
-  }
 }
 
 /**

@@ -312,22 +312,7 @@ export class WorkflowServiceParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.pollInterval ??= 1000;
-    this.concurrency ??= 10;
-    this.leaseDuration ??= 60000;
-    this.maxContextSize ??= 262144;
     this.maxSteps ??= MAX_FLOW_STEPS;
-    this.maxDepth ??= 16;
-    this.maxDescendants ??= 1000;
-    this.worker ??= true;
-    this.allowStoredSystem ??= false;
-    this.sweepInterval ??= 60000;
-    this.stopTimeout ??= 30000;
-    this.signalTtl ??= "1d";
-    this.storedWorkflowRole ??= "workflow-admin";
-    this.maxSignalPayload ??= 65536;
-    this.maxBufferedSignals ??= 100;
-    this.syncInterval ??= 60000;
     return this;
   }
 }

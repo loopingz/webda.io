@@ -431,23 +431,8 @@ export class KnativeDeployerParameters extends ServiceParameters implements Kube
    */
   load(params: any = {}): this {
     super.load(params);
-    this.platform ??= "knative";
-    this.namespace ??= "default";
     this.name ??= "${package.name}";
-    this.env ??= {};
-    this.envFrom ??= [];
-    this.minScale ??= 0;
-    this.containerConcurrency ??= 0;
-    this.cloudRunReadinessProbe ??= false;
-    this.timeoutSeconds ??= 300;
-    this.port ??= 8080;
-    this.healthPath ??= "/healthz";
     this.revisionSuffix ??= "${git.short}";
-    this.visibility ??= "public";
-    this.annotations ??= {};
-    this.labels ??= {};
-    this.triggers ??= [];
-    this.readyTimeout ??= 300;
     return this;
   }
 }

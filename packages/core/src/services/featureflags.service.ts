@@ -47,19 +47,6 @@ export class FeatureFlagsServiceParameters extends ServiceParameters {
    * @default false
    */
   defaultValue: boolean;
-
-  /**
-   * Load parameters
-   * @param params - raw parameters
-   * @returns this
-   */
-  load(params: any): this {
-    super.load(params);
-    this.flags ??= {};
-    this.operations ??= {};
-    this.defaultValue ??= false;
-    return this;
-  }
 }
 
 /**

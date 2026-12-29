@@ -11,6 +11,7 @@
         "definitions": {
           "emailTemplateOptions#2": {
             "additionalProperties": false,
+            "default": {},
             "description": "Rendering options",
             "properties": {
               "juiceResources": {
@@ -57,6 +58,7 @@
           },
           "emailTemplateOptions": {
             "$ref": "#/definitions/emailTemplateOptions%232",
+            "default": {},
             "description": "Rendering options"
           },
           "greetingTimeout": {

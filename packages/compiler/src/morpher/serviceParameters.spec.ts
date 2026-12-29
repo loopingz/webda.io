@@ -179,17 +179,7 @@ export class A extends ServiceParameters {
     expect(warnings()).toEqual([]);
   });
 
-  test("reports a service with its own Parameters, and a class that is not exported", () => {
-    const declared = `import { Service, ServiceParameters } from "@webda/core";
-export class P extends ServiceParameters {}
-export class A extends Service<P> {
-  static Parameters = P;
-  loadParameters(params: any) {
-    return new P(params);
-  }
-}
-`;
-    expect(transform(declared)).toBe(declared);
+  test("removes loadParameters(), and reports a class that is not exported", () => {
     expect(
       transform(`import { Service, ServiceParameters } from "@webda/core";
 class P extends ServiceParameters {}
@@ -199,11 +189,12 @@ export class B extends Service<P> {
   }
 }
 `)
-    ).toContain("static Parameters = P;");
-    expect(warnings()).toEqual([
-      expect.stringMatching(/loadParameters\(\) of A is not migrated/),
-      expect.stringMatching(/loadParameters\(\) of B .*export P/)
-    ]);
+    ).toBe(`import { Service, ServiceParameters } from "@webda/core";
+class P extends ServiceParameters {}
+export class B extends Service<P> {
+}
+`);
+    expect(warnings()).toEqual([expect.stringMatching(/loadParameters\(\) of B .*export P/)]);
   });
 
   test("ignores the classes that do not come from Webda", () => {

@@ -94,6 +94,7 @@
             "type": "array"
           },
           "globalSubscription": {
+            "default": true,
             "description": "Expose a aggregation of all available subscriptions",
             "type": "boolean"
           },

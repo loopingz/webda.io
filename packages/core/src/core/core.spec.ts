@@ -4,6 +4,7 @@ import { useCoreEvents, useRegistry, WebContext, Bean, Service, WebdaError } fro
 import { TestApplication, WebdaInternalSimpleTest, WebdaInternalTest } from "../test/index.js";
 import { UnpackedConfiguration } from "../application/iconfiguration.js";
 import { useApplication } from "../application/hooks.js";
+import { installConfigurationFactories } from "../application/application.js";
 import { BinaryService } from "../services/binary.service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { JSONUtils, State } from "@webda/utils";
@@ -128,6 +129,52 @@ class CoreTest extends WebdaInternalTest {
     // Should warn about unknown service
     const warnCalls = stub.getCalls().filter(c => c.args[0] === "WARN" && c.args[1].includes("unknown service"));
     assert.ok(warnCalls.length > 0, "Should warn about unknown service");
+  }
+
+  @test
+  async unknownParameterOfAServiceIsReported() {
+    const core: any = this.webda;
+    const stub = this.stub(this.webda, "log");
+    const saved = {
+      applicationConfiguration: core.applicationConfiguration,
+      moddas: core.moddas,
+      configuration: core.configuration
+    };
+    class Target {}
+    installConfigurationFactories(Target, ServiceParameters, { properties: { type: {}, url: {} } } as any);
+    const warnings = () =>
+      stub
+        .getCalls()
+        .filter(c => c.args[0] === "WARN")
+        .map(c => c.args[1]);
+    try {
+      core.moddas = { Typo: Target, Clean: Target, Untyped: undefined };
+      core.applicationConfiguration = {
+        // Given to every service: a service that does not use them is not a mistake
+        parameters: { region: "eu", url: "/global" },
+        services: {
+          Typo: { type: "Test/Target", url: "/a", ulr: "/b", prot: 1, unset: undefined },
+          Clean: { type: "Test/Target" },
+          Untyped: { type: "Test/Unknown", anything: true }
+        }
+      };
+      core.computeServicesConfiguration();
+      assert.deepStrictEqual(core.configuration.Typo, { type: "Test/Target", url: "/a" });
+      assert.deepStrictEqual(core.configuration.Clean, { type: "Test/Target", url: "/global" });
+      assert.deepStrictEqual(warnings(), [
+        "Service Typo (Test/Target) ignores 'ulr', 'prot': not a parameter of this service"
+      ]);
+      // Computed again once the configuration is decrypted: reported once
+      core.computeServicesConfiguration();
+      assert.strictEqual(warnings().length, 1);
+      // A reload reports what it adds
+      this.webda.updateConfiguration({ services: { Typo: { ulr: "/c", urll: "/d" } } });
+      assert.deepStrictEqual(warnings().slice(1), [
+        "Service Typo (Test/Target) ignores 'urll': not a parameter of this service"
+      ]);
+    } finally {
+      Object.assign(core, saved);
+    }
   }
 
   @test

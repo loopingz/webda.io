@@ -69,11 +69,8 @@ export class ClusterServiceParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.leaseDuration ??= 15000;
-    this.renewInterval ??= 5000;
     // The pid and a random suffix: processes sharing a hostname (PM2 workers, host network) must not share it
     this.instanceId ??= `${process.env.HOSTNAME || hostname()}-${process.pid}-${randomUUID().slice(0, 8)}`;
-    this.leaseName ??= "leader";
     if (this.renewInterval >= this.leaseDuration) {
       throw new Error(`renewInterval (${this.renewInterval}) must be lower than leaseDuration (${this.leaseDuration})`);
     }
@@ -180,11 +177,6 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
   extends Service<T>
   implements Cluster
 {
-  /**
-   * Parameters
-   */
-  static Parameters = ClusterServiceParameters;
-
   /** Whether this instance holds the lease */
   protected leading = false;
   /**

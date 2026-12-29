@@ -19,6 +19,7 @@ import {
 export class CloudBinaryParameters extends BinaryParameters {
   /**
    * Prefix
+   * @default ""
    */
   prefix?: string;
   /**
@@ -36,7 +37,6 @@ export class CloudBinaryParameters extends BinaryParameters {
    */
   load(params: any): this {
     super.load(params);
-    this.prefix ??= "";
     this.contentStorage = {
       register: params?.contentStorage?.register ?? true,
       default: params?.contentStorage?.default ?? false

@@ -85,6 +85,7 @@
         "properties": {
           "attachments": {
             "$ref": "#/definitions/Record%3Cstring%2C%20string%5B%5D%3E",
+            "default": {},
             "description": "Principal to policy names"
           },
           "maxStale": {
@@ -93,6 +94,7 @@
             "type": "number"
           },
           "policies": {
+            "default": [],
             "description": "Policies defined in configuration (read-only)",
             "items": {
               "$ref": "#/definitions/PolicyDocument"
@@ -134,8 +136,6 @@
           }
         },
         "required": [
-          "attachments",
-          "policies",
           "type"
         ],
         "type": "object",

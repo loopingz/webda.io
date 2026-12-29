@@ -168,7 +168,7 @@ class CryptoRotationTest extends ClockedTest {
     assert.strictEqual(params.autoRotate, 30);
     assert.strictEqual(params.keyLifespan, 720);
     assert.strictEqual(params.keysRefresh, 60);
-    assert.strictEqual(params.retireWithoutReencryption, undefined);
+    assert.strictEqual(params.retireWithoutReencryption, false);
     // A session, the longest-lived token signed by default, ends before the key that signed it
     assert.ok(new CookieOptions({}).maxAge < params.keyLifespan * 3600);
     // The real clock and timer

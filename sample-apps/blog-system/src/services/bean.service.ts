@@ -5,6 +5,7 @@ import {
   RestParameters,
   Service,
   ServiceName,
+  ServiceParameters,
   useApplication,
   useLog,
   useRepository
@@ -16,7 +17,7 @@ import { getCompletions, fieldsFromSchema, type CompletionField, type Completion
 /**
  * Parameters for the TestBean service
  */
-export class TestBeanParameters extends Service.Parameters {
+export class TestBeanParameters extends ServiceParameters {
   /**
    * Service
    */

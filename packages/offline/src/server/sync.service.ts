@@ -67,6 +67,7 @@ import type {
 export class SyncServiceParameters extends ServiceParameters {
   /**
    * Models clients can sync; each must implement `Syncable`
+   * @default []
    */
   models: string[];
   /**
@@ -118,26 +119,6 @@ export class SyncServiceParameters extends ServiceParameters {
    * @default 25000
    */
   watchKeepAlive: number;
-
-  /**
-   * Load operation
-   * @param params - the raw parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.models ??= [];
-    this.retention ??= "30d";
-    this.resyncInterval ??= "1d";
-    this.maxScopes ??= 20;
-    this.maxQueryLength ??= 1024;
-    this.pageSize ??= 500;
-    this.maxMutations ??= 100;
-    this.overlap ??= "5s";
-    this.watchDebounce ??= 250;
-    this.watchKeepAlive ??= 25000;
-    return this;
-  }
 }
 
 /**

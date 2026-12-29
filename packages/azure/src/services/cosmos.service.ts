@@ -714,10 +714,6 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
  */
 export class CosmosStore extends Store<CosmosStoreParameters> implements AzureContributor {
   /**
-   * Parameters
-   */
-  static Parameters = CosmosStoreParameters;
-  /**
    * Client
    */
   protected client!: CosmosClient;

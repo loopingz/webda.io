@@ -38,11 +38,6 @@ export class ClientCertificateFilter<T extends ClientCertificateFilterParameters
   extends Service<T>
   implements RequestFilter<IWebContext>
 {
-  /**
-   * Parameters
-   */
-  static Parameters = ClientCertificateFilterParameters;
-
   /** Compiled `paths` */
   protected patterns?: RegExp[];
 

@@ -57,10 +57,6 @@ export interface AzureLogRecord extends Record<string, unknown> {
  */
 export class AzureMonitorLogger extends Service<AzureMonitorLoggerParameters> {
   /**
-   * Parameters
-   */
-  static Parameters = AzureMonitorLoggerParameters;
-  /**
    * Client
    */
   protected client!: LogsIngestionClient;

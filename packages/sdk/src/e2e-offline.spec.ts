@@ -12,6 +12,10 @@ import { SdkGenerator } from "./sdkgenerator.service.js";
 import { SdkError } from "./client/errors.js";
 import { offline, OfflineBackend, splitQuery } from "./client/offline/index.js";
 import { RemoteBackend } from "./client/model-client.js";
+import { useSchemaDefaults } from "@webda/core/lib/test/objects.js";
+
+// SyncService is added to the application without the module of its package
+useSchemaDefaults(join(import.meta.dirname, "../../offline"));
 
 /** A model the SyncService does not sync: it keeps going through the transports */
 const TAG_SCHEMA = {

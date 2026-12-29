@@ -108,26 +108,32 @@ export class Fail2BanServiceParameters extends ServiceParameters {
   rules: Fail2BanRule[] = DEFAULT_FAIL2BAN_RULES.map(r => ({ ...r, match: { ...r.match } }));
   /**
    * IP addresses or CIDR ranges, IPv4 or IPv6, exempt from Fail2Ban (e.g. `["127.0.0.1", "10.0.0.0/8", "fd00::/8"]`)
+   * @default []
    */
   allowIps: string[] = [];
   /**
    * Authenticated user IDs exempt from Fail2Ban
+   * @default []
    */
   allowUsers: string[] = [];
   /**
    * Regular expressions of request paths ignored by Fail2Ban (e.g. `["^/health$"]`)
+   * @default []
    */
   ignorePaths: string[] = [];
   /**
    * Regular expressions of operation IDs ignored by Fail2Ban (e.g. `["^Health\\."]`)
+   * @default []
    */
   ignoreOperations: string[] = [];
   /**
    * Regular expressions of request paths that always require a valid CAPTCHA token
+   * @default []
    */
   requireCaptchaPaths: string[] = [];
   /**
    * Regular expressions of operation IDs that always require a valid CAPTCHA token
+   * @default []
    */
   requireCaptchaOperations: string[] = [];
   /**
@@ -179,22 +185,10 @@ export class Fail2BanServiceParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.enabled ??= true;
     this.rules ??= DEFAULT_FAIL2BAN_RULES.map(r => ({ ...r, match: { ...r.match } }));
-    this.allowIps ??= [];
-    this.allowUsers ??= [];
-    this.ignorePaths ??= [];
-    this.ignoreOperations ??= [];
-    this.requireCaptchaPaths ??= [];
-    this.requireCaptchaOperations ??= [];
-    this.maxCacheEntries ??= 50_000;
-    this.ipv6PrefixLength ??= 64;
     if (!Number.isInteger(this.ipv6PrefixLength) || this.ipv6PrefixLength < 16 || this.ipv6PrefixLength > 128) {
       throw new WebdaError.CodeError("FAIL2BAN_IPV6_PREFIX", "ipv6PrefixLength must be an integer between 16 and 128");
     }
-    this.authenticationFailureEvents ??= ["Authentication.LoginFailed", "Authentication.MfaFailed"];
-    this.maxCaptchaFailures ??= 5;
-    this.banStorage ??= "memory";
     return this;
   }
 }
@@ -212,9 +206,6 @@ export class Fail2BanServiceParameters extends ServiceParameters {
  */
 @Bean
 export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServiceParameters> extends Service<T> {
-  /** Service parameters class */
-  static Parameters = Fail2BanServiceParameters;
-
   /** Optional injected CAPTCHA service */
   @Inject("captchaService", "CaptchaService", true)
   protected captcha: CaptchaService;

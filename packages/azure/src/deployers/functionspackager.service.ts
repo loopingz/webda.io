@@ -158,11 +158,6 @@ export class AzureFunctionsPackagerParameters extends ServiceParameters implemen
  */
 export class AzureFunctionsPackager extends Service<AzureFunctionsPackagerParameters> implements Deployer {
   /**
-   * Parameters
-   */
-  static Parameters = AzureFunctionsPackagerParameters;
-
-  /**
    * Create the Functions archive with the declared cron timers.
    * @returns The package result
    */

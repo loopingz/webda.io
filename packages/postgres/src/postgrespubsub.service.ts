@@ -65,9 +65,7 @@ export class PostgresPubSubParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.reconnectDelay ??= 500;
     this.heartbeatInterval ??= HEARTBEAT_INTERVAL;
-    this.publishTimeout ??= 10000;
     return this;
   }
 }

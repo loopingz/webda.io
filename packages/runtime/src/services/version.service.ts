@@ -21,7 +21,6 @@ export class VersionServiceParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.url ??= "/version";
     this.version ??= useApplication().getPackageDescription().version;
     return this;
   }

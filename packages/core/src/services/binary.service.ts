@@ -1536,8 +1536,6 @@ export class BinaryParameters extends ServiceParameters {
     };
     this.maxFileSize = new FileSize(params.maxFileSize ?? "10 MB").valueOf();
     this.maxUploadSize = params.maxUploadSize;
-    this.urlExpiry ??= 30;
-    this.maxBinaries ??= 100;
     return this;
   }
 }

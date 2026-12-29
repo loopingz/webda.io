@@ -160,14 +160,6 @@ const { InputTimeout } = await import("@webda/core");
 @suite
 class GrpcServiceParametersTest {
   @test
-  defaultValues() {
-    const params = new GrpcServiceParameters();
-    params.load({});
-    assert.strictEqual(params.protoFile, ".webda/app.proto");
-    assert.strictEqual(params.packageName, "webda");
-  }
-
-  @test
   customValues() {
     const params = new GrpcServiceParameters();
     params.load({
@@ -176,14 +168,6 @@ class GrpcServiceParametersTest {
     });
     assert.strictEqual(params.protoFile, "custom.proto");
     assert.strictEqual(params.packageName, "myapp");
-  }
-
-  @test
-  defaultsNotOverriddenWhenValueProvided() {
-    const params = new GrpcServiceParameters();
-    params.load({ protoFile: "my.proto" });
-    assert.strictEqual(params.protoFile, "my.proto");
-    assert.strictEqual(params.packageName, "webda");
   }
 }
 

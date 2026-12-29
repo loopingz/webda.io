@@ -182,32 +182,6 @@ export class GrpcServiceParameters extends OperationsTransportParameters {
    * @default 10000
    */
   answeredStreamTimeout: number;
-
-  /**
-   * Load and apply default parameter values.
-   * @param params - raw configuration object to load into this parameters instance
-   * @returns this instance with defaults applied
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.protoFile ??= ".webda/app.proto";
-    this.packageName ??= "webda";
-    this.maxQueuedMessages ??= 1000;
-    this.maxQueuedBytes ??= 16 * 1024 * 1024;
-    this.requestTimeout ??= 60000;
-    this.streamIdleTimeout ??= 60000;
-    this.maxCallDuration ??= 3600000;
-    this.maxStreamDuration ??= 0;
-    this.maxConcurrentCalls ??= 10000;
-    this.maxCallsPerClient ??= 1000;
-    this.maxStreamsPerClient ??= 500;
-    this.maxConnectionsPerClient ??= 100;
-    this.maxAbandonedRuns ??= 1000;
-    this.maxAbandonedRunsPerClient ??= 100;
-    this.abandonedRunTimeout ??= 600000;
-    this.answeredStreamTimeout ??= 10000;
-    return this;
-  }
 }
 
 /**

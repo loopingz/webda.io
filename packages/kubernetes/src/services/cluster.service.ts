@@ -56,11 +56,6 @@ export class KubernetesClusterServiceParameters extends ClusterServiceParameters
 export class KubernetesClusterService<
   T extends KubernetesClusterServiceParameters = KubernetesClusterServiceParameters
 > extends ClusterService<T> {
-  /**
-   * Parameters
-   */
-  static Parameters = KubernetesClusterServiceParameters;
-
   /** Lease logic, the election loop is the one of ClusterService */
   protected elector?: LeaderElector;
 

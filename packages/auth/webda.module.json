@@ -325,6 +325,7 @@
           },
           "redirects": {
             "additionalProperties": false,
+            "default": {},
             "description": "Browser redirects for emailed links (no defaults: init() refuses a missing required one). `failure` and `recover`\nare always required, `verified` and `register` unless `verification` is \"none\". `recover` receives the recovery\nlink as `?token=...` (the page then calls Auth.Password.Recover). `confirm` (default `failure`) receives a\nverification link opened without the matching session, with `?reason=LOGIN_REQUIRED&token=...`: log in then call\nAuth.Email.Verify with the token",
             "properties": {
               "confirm": {
@@ -451,6 +452,7 @@
           },
           "redirects": {
             "$ref": "#/definitions/redirects",
+            "default": {},
             "description": "Browser redirects for emailed links (no defaults: init() refuses a missing required one). `failure` and `recover`\nare always required, `verified` and `register` unless `verification` is \"none\". `recover` receives the recovery\nlink as `?token=...` (the page then calls Auth.Password.Recover). `confirm` (default `failure`) receives a\nverification link opened without the matching session, with `?reason=LOGIN_REQUIRED&token=...`: log in then call\nAuth.Email.Verify with the token"
           },
           "throttle": {
@@ -502,7 +504,6 @@
           }
         },
         "required": [
-          "redirects",
           "type"
         ],
         "type": "object",

@@ -108,13 +108,6 @@ export class KubernetesOperatorParameters extends ServiceParameters implements K
     if (!Array.isArray(this.models) || !this.models.length) {
       throw new Error("The Kubernetes operator needs the models to reconcile");
     }
-    this.timeout ??= 10000;
-    this.concurrency ??= 1;
-    this.resyncPeriod ??= 300000;
-    this.maxBackoff ??= 300000;
-    this.leaderElection ??= true;
-    this.autoStart ??= false;
-    this.maxRetries ??= 5;
     return this;
   }
 }

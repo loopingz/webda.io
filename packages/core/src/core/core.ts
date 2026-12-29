@@ -144,6 +144,10 @@ export class Core implements ICore {
    */
   protected configuration: Record<string, any>;
   /**
+   * The unknown parameters already reported, as `service.parameter`
+   */
+  protected reportedUnknownParameters = new Set<string>();
+  /**
    * Console logger
    * @hidden
    */
@@ -264,13 +268,34 @@ export class Core implements ICore {
   protected computeServicesConfiguration() {
     this.configuration = {};
     for (const [key, value] of Object.entries(this.applicationConfiguration.services || {})) {
-      this.configuration[key] = Object.freeze(
-        (this.moddas[key]?.filterParameters || (p => p))({
-          ...this.applicationConfiguration.parameters,
-          ...(value as object)
-        })
-      );
+      const filtered = (this.moddas[key]?.filterParameters || (p => p))({
+        ...this.applicationConfiguration.parameters,
+        ...(value as object)
+      });
+      this.reportUnknownParameters(key, value, filtered);
+      this.configuration[key] = Object.freeze(filtered);
     }
+  }
+
+  /**
+   * Warn, once, about what the configuration of a service sets that is not one of its parameters (a typo most often)
+   *
+   * The global parameters are given to every service, so only what the service itself declares is checked.
+   * @param key - the name of the service
+   * @param own - what the configuration declares for this service
+   * @param filtered - its parameters, without what its schema does not know
+   */
+  protected reportUnknownParameters(key: string, own: any, filtered: any) {
+    const unknown = Object.keys(own ?? {}).filter(
+      name => own[name] !== undefined && !(name in filtered) && !this.reportedUnknownParameters.has(`${key}.${name}`)
+    );
+    if (!unknown.length) return;
+    unknown.forEach(name => this.reportedUnknownParameters.add(`${key}.${name}`));
+    const type = own.type ?? this.configuration?.[key]?.type ?? key;
+    this.log(
+      "WARN",
+      `Service ${key} (${type}) ignores ${unknown.map(name => `'${name}'`).join(", ")}: not a parameter of this service`
+    );
   }
 
   /**
@@ -940,6 +965,7 @@ export class Core implements ICore {
       newConfiguration[key] = (this.moddas[key]?.filterParameters || (p => p))(
         this.mergeServiceConfiguration(key, updates)
       );
+      this.reportUnknownParameters(key, updates.services[key], newConfiguration[key]);
     }
     for (const key in this.configuration) {
       newConfiguration[key] = (this.moddas[key]?.filterParameters || (p => p))(

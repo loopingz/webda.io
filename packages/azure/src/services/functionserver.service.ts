@@ -110,10 +110,6 @@ class AzureFunctionContext extends WebContext {
  */
 export class AzureFunctionServer extends Service<AzureFunctionServerParameters> {
   /**
-   * Parameters
-   */
-  static Parameters = AzureFunctionServerParameters;
-  /**
    * Tells whether the peer of the Functions host is one of the `trustedProxies`
    */
   protected isProxyTrusted!: ProxyTrust;

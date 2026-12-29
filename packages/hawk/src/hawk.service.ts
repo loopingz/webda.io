@@ -79,19 +79,6 @@ export class HawkServiceParameters extends ServiceParameters {
    * store, and after a restart. Each request writes one record, and is refused when the store fails
    */
   nonceModel?: string;
-
-  /**
-   * @override
-   * @param params - the input parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.redirectUris ??= [];
-    this.timestampSkewSec ??= 60;
-    this.nonceCacheSize ??= 100000;
-    return this;
-  }
 }
 
 /**

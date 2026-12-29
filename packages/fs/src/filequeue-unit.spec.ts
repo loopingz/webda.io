@@ -5,6 +5,9 @@ import * as path from "path";
 import * as os from "os";
 import { FileQueue, FileQueueParameters } from "./filequeue.service.js";
 import { makeFrameReader } from "./socketpubsub.service.js";
+import { useSchemaDefaults } from "@webda/core/lib/test";
+
+useSchemaDefaults();
 
 /**
  * Helper to create a FileQueue instance with proper parameters,
@@ -34,7 +37,6 @@ class FileQueueUnitTest {
   @test
   loadedExpiration() {
     assert.strictEqual(new FileQueueParameters().load({}).expire, 30);
-    assert.strictEqual(new FileQueueParameters().load({ expire: null }).expire, 30);
     assert.strictEqual(new FileQueueParameters().load({ expire: 0 }).expire, 0);
   }
 

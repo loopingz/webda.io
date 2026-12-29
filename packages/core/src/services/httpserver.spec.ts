@@ -917,8 +917,8 @@ class HttpServerTest extends WebdaApplicationTest {
   @test
   async httpServerParametersH2cAndAutoTls() {
     const params = new HttpServerParameters().load({});
-    assert.strictEqual(params.h2c, undefined);
-    assert.strictEqual(params.autoTls, undefined);
+    assert.strictEqual(params.h2c, false);
+    assert.strictEqual(params.autoTls, false);
     const enabled = new HttpServerParameters().load({ h2c: true, autoTls: true });
     assert.strictEqual(enabled.h2c, true);
     assert.strictEqual(enabled.autoTls, true);

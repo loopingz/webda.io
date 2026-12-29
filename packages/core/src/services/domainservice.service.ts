@@ -330,22 +330,6 @@ export class DomainServiceParameters extends ServiceParameters {
   models?: string[];
 
   /**
-   * Load parameters with defaults for operations, naming, and query method
-   * @param params - the service parameters
-   * @returns this for chaining
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    // Init default here
-    this.operations ??= true;
-    this.operationNaming ??= "mixed";
-    this.nameTransfomer ??= "camelCase";
-    this.queryMethod ??= "PUT";
-    this.models ??= ["*"];
-    return this;
-  }
-
-  /**
    * Is a model is included in the service
    * @param model - the model to use
    * @returns the result

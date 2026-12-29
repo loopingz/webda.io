@@ -19,7 +19,7 @@ import { existsSync, lstatSync, readFileSync } from "node:fs";
 import { join, resolve, dirname, isAbsolute } from "node:path";
 import * as WebdaError from "../errors/errors.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
-import { extractSchemaDefaults } from "./parameters.js";
+import { extractSchemaDefaults, registerParametersDefaults } from "./parameters.js";
 import { isModelClass, type Model, type ModelClass, type Storable } from "@webda/models";
 import { JSONSchema7 } from "json-schema";
 import { InstanceCache } from "../cache/cache.js";
@@ -77,7 +77,7 @@ function defineOwnStatic(target: any, property: string, value: any, fallback: an
  *
  * Both are bound to `target`: a subclass that is not registered itself would otherwise inherit them and
  * have its own parameters filtered out by the parent schema. Such a subclass gets the parent configuration
- * class without filtering.
+ * class and its defaults, without filtering.
  * @param target - the modda or bean class
  * @param configurationClass - the parameters class to instantiate
  * @param schema - the parameters JSON schema, used to filter the parameters and supply defaults
@@ -100,6 +100,8 @@ export function installConfigurationFactories(
     return filteredParams;
   };
   const { defaults, templates } = extractSchemaDefaults(schema);
+  // The base class is shared by every service without parameters of its own
+  if (configurationClass !== ServiceParameters) registerParametersDefaults(configurationClass, schema);
   // A parameters class that does not extend Parameters handles its defaults itself
   const withDefaults = (parameters: ServiceParameters) => parameters.setDefaults?.(defaults, templates) ?? parameters;
   defineOwnStatic(target, "filterParameters", filterParameters, (params: any = {}) => params);
@@ -107,7 +109,8 @@ export function installConfigurationFactories(
     target,
     "createConfiguration",
     (params: any = {}) => withDefaults(new configurationClass()).load(filterParameters(params)),
-    (params: any = {}) => new configurationClass().load(params)
+    // A subclass has the parameters of its parent, so their defaults too
+    (params: any = {}) => withDefaults(new configurationClass()).load(params)
   );
 }
 

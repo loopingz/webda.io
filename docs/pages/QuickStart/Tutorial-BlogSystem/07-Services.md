@@ -9,23 +9,21 @@ sidebar_label: "07 — Service Layer"
 
 **Files touched:** `src/services/publisher.service.ts`, `src/services/bean.service.ts`, `webda.config.json`.
 
-**Concepts:** `Service.Parameters`, `@WebdaModda`, `@Bean`, `@Operation` on service methods, custom REST routes, `useLog`, service lifecycle.
+**Concepts:** `ServiceParameters`, `@WebdaModda`, `@Bean`, `@Operation` on service methods, custom REST routes, `useLog`, service lifecycle.
 
 ## Walkthrough
 
 ### 1. Create `src/services/publisher.service.ts`
 
 ```typescript title="src/services/publisher.service.ts"
-import { Operation, Service, useLog } from "@webda/core";
+import { Operation, Service, ServiceParameters, useLog } from "@webda/core";
 
-export class PublisherParameters extends Service.Parameters {}
+export class PublisherParameters extends ServiceParameters {}
 
 /**
  * @WebdaModda
  */
 export class Publisher<T extends PublisherParameters = PublisherParameters> extends Service<T> {
-  static Parameters = PublisherParameters;
-
   @Operation()
   publish(message: string): string {
     useLog("INFO", "Publishing message:", message);
@@ -42,7 +40,7 @@ export class Publisher<T extends PublisherParameters = PublisherParameters> exte
 
 - **File name** — services live in `*.service.ts` files; the build fails on a service file without that suffix.
 - **`@WebdaModda`** — this JSDoc tag registers the class in `webda.module.json` as `MyBlog/Publisher`, so `webda.config.json` can instantiate it.
-- **`Service.Parameters`** — the typed parameters of the service. Each field becomes part of the configuration schema (`.webda/config.schema.json`) and is read as `this.parameters.<field>`. Use JSDoc tags for validation and a default value for optional fields, e.g. `delayHours: number = 24;`.
+- **`ServiceParameters`** — the typed parameters of the service, given to `Service` as its type argument. Each field becomes part of the configuration schema (`.webda/config.schema.json`) and is read as `this.parameters.<field>`. Use JSDoc tags for validation and for the default value of an optional field: `/** @default 24 */ delayHours: number;`.
 - **`@Operation()`** — the operation id is the configured service name, capitalized, then the method name: `Publisher.Publish`, `Publisher.PublishPost`. REST exposes it as `PUT /publisher/publish` with the parameters read from the body; GraphQL and gRPC transports read the same operations.
 - **`useLog`** — log through Webda's logger, never `console.log`.
 

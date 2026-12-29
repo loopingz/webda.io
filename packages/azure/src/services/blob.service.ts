@@ -115,10 +115,6 @@ interface PendingUpload {
  */
 export class AzureBlobBinary extends CloudBinary<AzureBlobBinaryParameters> implements AzureContributor {
   /**
-   * Parameters
-   */
-  static Parameters = AzureBlobBinaryParameters;
-  /**
    * Schemes
    */
   readonly schemes = ["azure", "azblob"];

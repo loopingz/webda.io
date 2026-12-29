@@ -6,6 +6,9 @@ import * as os from "os";
 import { Readable } from "stream";
 import { FileBinary, FileBinaryParameters } from "./filebinary.service.js";
 import { BinaryNotFoundError } from "@webda/core";
+import { useSchemaDefaults } from "@webda/core/lib/test";
+
+useSchemaDefaults();
 
 /**
  * Helper to create a FileBinary instance with proper parameters,

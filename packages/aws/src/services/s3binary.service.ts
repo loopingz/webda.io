@@ -143,8 +143,6 @@ export class S3BinaryParameters extends CloudBinaryParameters implements AWSServ
     if (!this.bucket) {
       throw new WebdaError.CodeError("S3BUCKET_PARAMETER_REQUIRED", "Need to define a bucket at least");
     }
-    this.forcePathStyle ??= false;
-    this.pendingTimeout ??= 86400;
     if (typeof this.pendingTimeout !== "number" || !(this.pendingTimeout > 0)) {
       throw new WebdaError.CodeError("S3PENDINGTIMEOUT_INVALID", "pendingTimeout must be a positive number of seconds");
     }

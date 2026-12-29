@@ -163,6 +163,7 @@ export class EmailPasswordParameters extends ServiceParameters {
    * link as `?token=...` (the page then calls Auth.Password.Recover). `confirm` (default `failure`) receives a
    * verification link opened without the matching session, with `?reason=LOGIN_REQUIRED&token=...`: log in then call
    * Auth.Email.Verify with the token
+   * @default {}
    */
   redirects: { verified?: string; failure?: string; register?: string; confirm?: string; recover?: string };
   /**
@@ -187,8 +188,6 @@ export class EmailPasswordParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.mailer ??= "Mailer";
-    this.verification ??= "before";
     this.password = { ...this.password, policy: this.password?.policy ?? ".{8,}" };
     this.throttle = {
       ...this.throttle,
@@ -197,8 +196,6 @@ export class EmailPasswordParameters extends ServiceParameters {
       lockout: this.throttle?.lockout ?? 900000
     };
     this.deviceCookie = { name: "webda-device", maxAge: 7776000, sameSite: "lax", ...this.deviceCookie };
-    this.redirects ??= {};
-    this.url ??= "/auth/email";
     if (typeof this.baseUrl === "string") {
       this.baseUrl = this.baseUrl.replace(/\/+$/, "");
     }
@@ -310,11 +307,6 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
   extends Service<T>
   implements AuthProvider
 {
-  /**
-   * Parameters
-   */
-  static Parameters = EmailPasswordParameters;
-
   /**
    * Provider name
    */

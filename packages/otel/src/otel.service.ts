@@ -200,11 +200,9 @@ export class OtelServiceParameters extends ServiceParameters {
       type: "otlp",
       url: "http://localhost:4317"
     };
-    this.diagnostic ??= "NONE";
     this.webTracing ??= {};
     this.webTracing.allowedEmails ??= [];
     this.webTracing.duration ??= 900;
-    this.trustedTraceSources ??= [];
     return this;
   }
 }

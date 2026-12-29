@@ -68,7 +68,6 @@ export class AMQPPubSubParameters extends ServiceParameters {
     super.load(params);
     this.exchange ??= {};
     this.exchange.type ??= "fanout";
-    this.subscription ??= "";
     return this;
   }
 }

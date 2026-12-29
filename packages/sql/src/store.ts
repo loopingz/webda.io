@@ -50,6 +50,7 @@ export class SQLStoreParameters extends StoreParameters {
   /**
    * Per-model table name overrides.
    * Maps a model identifier (e.g. "Webda/User") to a custom table name.
+   * @default {}
    */
   tables?: { [modelIdentifier: string]: string };
   /**
@@ -61,19 +62,6 @@ export class SQLStoreParameters extends StoreParameters {
    * @default "none"
    */
   transaction?: SQLTransactionMode;
-
-  /**
-   * @override
-   * @param params - raw parameters
-   * @returns this
-   */
-  load(params: any): this {
-    super.load(params);
-    this.autoCreateTable ??= true;
-    this.tables ??= {};
-    this.transaction ??= "none";
-    return this;
-  }
 }
 
 /**

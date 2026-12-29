@@ -78,7 +78,8 @@ function getLoadedClass(method: MethodDeclaration): { name: string; cls: ClassDe
  * Morpher module that migrates the parameters of the services.
  *
  * Webda 3 called `loadParameters()` to create them, and their constructor copied the configuration. Webda 4 never calls
- * `loadParameters()`: it creates the class declared by the service, without argument, then calls its `load()`.
+ * `loadParameters()`: it creates the class given as the type argument of the service (`Service<MyParameters>`),
+ * without argument, then calls its `load()`.
  *
  * A constructor or a `loadParameters()` that does more than that is reported and left alone.
  *
@@ -92,7 +93,7 @@ function getLoadedClass(method: MethodDeclaration): { name: string; cls: ClassDe
  *
  * // After morpher:
  * load(params: any = {}): this { super.load(params); this.interval ??= 24; return this; }
- * static Parameters = ReminderParameters;
+ * // loadParameters() is removed
  * ```
  */
 export function migrateServiceParameters(sourceFile: SourceFile): void {
@@ -118,15 +119,18 @@ export function migrateServiceParameters(sourceFile: SourceFile): void {
     if (!method || !cls.getExtends()) continue;
     const loaded = getLoadedClass(method);
     if (loaded && !isParameters(loaded.cls)) continue;
-    if (!loaded || cls.getStaticMember("Parameters")) {
+    if (!loaded) {
       report(
         method,
         `loadParameters() of ${cls.getName()} is not migrated, Webda 4 does not call it: ` +
-          "declare `static Parameters` and move the rest to the load() of the parameters"
+          "give the parameters class as the type argument of the service and move the rest to its load()"
       );
       continue;
     }
-    edits.push({ start: method.getStart(true), end: method.getEnd(), text: `static Parameters = ${loaded.name};` });
+    const text = sourceFile.getFullText();
+    const indent = text.slice(0, method.getStart(true)).match(/[ \t]*$/)[0].length;
+    const following = text.slice(method.getEnd()).match(/^[ \t]*\n([ \t]*\n)?/)?.[0].length ?? 0;
+    edits.push({ start: method.getStart(true) - indent, end: method.getEnd() + following, text: "" });
 
     for (const call of cls.getDescendantsOfKind(SyntaxKind.CallExpression)) {
       if (call.getExpression().getText() !== "this.loadParameters") continue;

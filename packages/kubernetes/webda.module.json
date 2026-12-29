@@ -1254,6 +1254,7 @@
           },
           "labelFields": {
             "$ref": "#/definitions/Record%3Cstring%2C%20string%5B%5D%3E",
+            "default": {},
             "description": "Fields mirrored as labels, by model identifier: queries with `=` or `IN` on them are filtered by the API server"
           },
           "maxGroups": {
@@ -1324,6 +1325,7 @@
           },
           "statusFields": {
             "$ref": "#/definitions/Record%3Cstring%2C%20string%5B%5D%3E",
+            "default": {},
             "description": "Fields stored in the status, by model identifier: written through the status subresource"
           },
           "strict": {

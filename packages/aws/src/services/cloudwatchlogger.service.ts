@@ -71,7 +71,6 @@ export class CloudWatchLoggerParameters extends ServiceParameters implements AWS
   load(params: any = {}): this {
     super.load(params);
     loadAWSParameters(this);
-    this.logLevel ??= "INFO";
     return this;
   }
 }

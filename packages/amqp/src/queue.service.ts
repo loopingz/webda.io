@@ -31,17 +31,6 @@ export class AMQPQueueParameters extends QueueParameters {
    * @default true
    */
   push?: boolean;
-
-  /**
-   * @override
-   * @param params - the input parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.push ??= true;
-    return this;
-  }
 }
 
 /**

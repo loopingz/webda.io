@@ -142,7 +142,6 @@ export class OAuthProviderParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.authorized_uris ??= [];
     this.redirects = { ...this.redirects, success: this.redirects?.success ?? "/" };
     return this;
   }
@@ -321,11 +320,6 @@ export abstract class OAuthProvider<
   extends Service<T, E>
   implements AuthProvider
 {
-  /**
-   * Parameters
-   */
-  static Parameters = OAuthProviderParameters;
-
   /** Unique provider name, used in ident keys ("google") */
   abstract readonly providerName: string;
 

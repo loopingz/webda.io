@@ -174,12 +174,6 @@ export class RESTOperationsTransportParameters extends OperationsTransportParame
    */
   load(params: any = {}): this {
     super.load(params);
-    this.nameTransformer ??= "camelCase";
-    this.queryMethod ??= "PUT";
-    this.webSocketMaxPayload ??= 1024 * 1024;
-    this.webSocketMaxQueuedMessages ??= 1000;
-    this.webSocketMaxQueuedBytes ??= 16 * 1024 * 1024;
-    this.streamKeepAliveInterval ??= 20000;
     // Ensure url ends with /
     if (this.url && !this.url.endsWith("/")) {
       this.url += "/";

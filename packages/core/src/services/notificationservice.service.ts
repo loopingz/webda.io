@@ -37,6 +37,7 @@ export class MultiNotificationParameters extends ServiceParameters {
    * The order of the array is important if multiple is false
    * When multiple is `false` the first available NotificationService will
    * be used, otherwise every available NotificationService will be used
+   * @default []
    */
   senders: ServiceName[];
   /**
@@ -44,16 +45,6 @@ export class MultiNotificationParameters extends ServiceParameters {
    * @default false
    */
   multiple?: boolean;
-
-  /**
-   * @override
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.senders ??= [];
-    this.multiple ??= false;
-    return this;
-  }
 }
 
 /**

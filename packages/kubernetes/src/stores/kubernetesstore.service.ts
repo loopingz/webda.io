@@ -71,10 +71,12 @@ export class KubernetesStoreParameters extends StoreParameters implements Kubern
   scope?: "Namespaced" | "Cluster";
   /**
    * Fields mirrored as labels, by model identifier: queries with `=` or `IN` on them are filtered by the API server
+   * @default {}
    */
   labelFields?: Record<string, string[]>;
   /**
    * Fields stored in the status, by model identifier: written through the status subresource
+   * @default {}
    */
   statusFields?: Record<string, string[]>;
   /**
@@ -115,16 +117,6 @@ export class KubernetesStoreParameters extends StoreParameters implements Kubern
     if (!this.group) {
       throw new Error("A group is required for the Kubernetes store, e.g. myapp.example.com");
     }
-    this.timeout ??= 10000;
-    this.version ??= "v1";
-    this.namespace ??= "default";
-    this.scope ??= "Namespaced";
-    this.labelFields ??= {};
-    this.statusFields ??= {};
-    this.serverFieldsFromSpec ??= false;
-    this.installCrds ??= false;
-    this.maxRetries ??= 5;
-    this.watch ??= false;
     return this;
   }
 }

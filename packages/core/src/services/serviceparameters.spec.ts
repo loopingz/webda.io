@@ -5,6 +5,8 @@ import {
   DEFAULT_TEMPLATE_KEYWORD,
   extractSchemaDefaults,
   Parameters,
+  registerParametersDefaults,
+  registerParametersDefaultsByName,
   resolveTemplatedDefault
 } from "../application/parameters.js";
 import { ServiceParameters } from "./serviceparameters.js";
@@ -273,6 +275,47 @@ class ServiceParametersTest {
     }
     installConfigurationFactories(Target, Custom as any, schema);
     assert.deepStrictEqual((Target as any).createConfiguration({ ttl: 1 }).loaded, { ttl: 1 });
+  }
+
+  @test
+  schemaDefaultsFollowTheParametersClass() {
+    class OwnParameters extends ServiceParameters {
+      keepAlive?: number;
+      region?: string;
+    }
+    class ChildParameters extends OwnParameters {}
+    class Target {}
+    class SubTarget extends Target {}
+    const schema: any = {
+      properties: { keepAlive: { type: "number", default: 1000 }, region: { type: "string", default: "us" } }
+    };
+    installConfigurationFactories(Target, OwnParameters, schema);
+    // Built without the factory
+    assert.strictEqual(new OwnParameters().load({}).keepAlive, 1000);
+    assert.strictEqual(new OwnParameters().load({ keepAlive: 5 }).keepAlive, 5);
+    // A subclass without a schema of its own
+    assert.strictEqual(new ChildParameters().load({}).region, "us");
+    // A subclass of the service: the defaults, without the filter
+    const inherited = (SubTarget as any).createConfiguration({ other: 1 });
+    assert.strictEqual(inherited.keepAlive, 1000);
+    assert.strictEqual(inherited.other, 1);
+    // The base class is shared by the services without parameters: it never gets the defaults of one of them
+    installConfigurationFactories(Target, ServiceParameters, schema);
+    assert.strictEqual((new ServiceParameters().load({}) as any).keepAlive, undefined);
+    // A schema without defaults removes the former ones
+    registerParametersDefaults(OwnParameters, { properties: {} });
+    assert.strictEqual(new OwnParameters().load({}).keepAlive, undefined);
+
+    // By name, for the tests: the class of the sources is not the one that the module declares
+    class NamedParameters extends ServiceParameters {
+      size?: number;
+    }
+    registerParametersDefaultsByName("NamedParameters", { properties: { size: { default: 1 } } });
+    registerParametersDefaultsByName("NamedParameters", { properties: { size: { default: 1 } } });
+    assert.strictEqual(new NamedParameters().load({}).size, 1);
+    // Two classes of this name with different defaults: none is applied
+    registerParametersDefaultsByName("NamedParameters", { properties: { size: { default: 2 } } });
+    assert.strictEqual(new NamedParameters().load({}).size, undefined);
   }
 
   @test

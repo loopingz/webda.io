@@ -94,9 +94,6 @@ export class OIDCIssuerParameters extends ServiceParameters {
   load(params: any = {}): this {
     super.load(params);
     this.issuer = this.issuer?.replace(/\/+$/, "");
-    this.tokenTtl ??= 300;
-    this.algorithm ??= "RS256";
-    this.audiences ??= ["*"];
     return this;
   }
 }

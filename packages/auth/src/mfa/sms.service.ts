@@ -77,11 +77,6 @@ export function maskPhone(phone: string): string {
  */
 export class SmsMfaService extends SecondFactorService<SmsMfaParameters> {
   /**
-   * Parameters
-   */
-  static Parameters = SmsMfaParameters;
-
-  /**
    * Method
    */
   readonly method = "sms";

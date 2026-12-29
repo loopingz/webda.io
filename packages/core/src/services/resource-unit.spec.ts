@@ -8,6 +8,9 @@ import * as nodeOs from "node:os";
 import * as nodePath from "node:path";
 import { ResourceServiceParameters } from "./resource.service.js";
 import { runWithInstanceStorage } from "../core/instancestorage.js";
+import { useSchemaDefaults } from "../test/objects.js";
+
+useSchemaDefaults();
 
 /**
  * Unit coverage for the @Route decorators and parameter loading on

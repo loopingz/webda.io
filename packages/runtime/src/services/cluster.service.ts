@@ -155,12 +155,7 @@ export class ClusterServiceParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.keepAlive ??= 30000;
     this.ttl ??= this.keepAlive * 2;
-    this.pubsub ??= "PubSub";
-    this.messageWindow ??= 30000;
-    this.maxMembers ??= 1000;
-    this.acceptUnsigned ??= false;
     return this;
   }
 }

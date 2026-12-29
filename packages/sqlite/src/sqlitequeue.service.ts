@@ -53,22 +53,6 @@ export class SQLiteQueueParameters extends QueueParameters implements SQLiteConn
    * Extra PRAGMAs run on open
    */
   pragmas?: Record<string, string | number>;
-
-  /**
-   * @override
-   * @param params - the input parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.table ??= "webda_queue";
-    this.visibilityTimeout ??= 30;
-    this.batchSize ??= 10;
-    this.autoCreateTable ??= true;
-    this.waitTime ??= 1;
-    this.busyTimeout ??= 5000;
-    return this;
-  }
 }
 
 /**

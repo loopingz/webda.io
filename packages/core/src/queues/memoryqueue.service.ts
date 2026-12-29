@@ -23,17 +23,6 @@ export class MemoryQueueParameters extends QueueParameters {
   timeout?: number;
 
   /**
-   * Load parameters with defaults for expiration and timeout
-   * @param params - the service parameters
-   * @returns this for chaining
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.expire ??= 30;
-    return this;
-  }
-
-  /**
    * Get the expiration delay in milliseconds
    * @returns the result number
    */

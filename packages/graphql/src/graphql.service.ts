@@ -350,6 +350,7 @@ export class GraphQLParameters extends DomainServiceParameters {
   exposeGraphiQL?: boolean;
   /**
    * Expose a aggregation of all available subscriptions
+   * @default true
    */
   globalSubscription?: boolean;
   /**
@@ -379,12 +380,6 @@ export class GraphQLParameters extends DomainServiceParameters {
    */
   load(params: any = {}): this {
     super.load({ ...params, nameTransfomer: params.nameTransfomer || "PascalCase" });
-    this.url ??= "/graphql";
-    this.maxOperationsPerRequest ??= 10;
-    this.userModel ??= "User";
-    this.exposeMe ??= true;
-    this.globalSubscription ??= true;
-    this.exposeOperations ??= ["*"];
     this.limits = { ...DEFAULT_LIMITS, ...params.limits };
     return this;
   }

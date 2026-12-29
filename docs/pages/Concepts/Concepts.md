@@ -5,6 +5,7 @@ sidebar_position: 2
 # Concepts
 
 <!-- webda-video:webda-concepts -->
+
 [![Webda core concepts](https://i.ytimg.com/vi/zYNQfLgsvn0/hqdefault.jpg)](https://www.youtube.com/watch?v=zYNQfLgsvn0)
 <!-- /webda-video -->
 
@@ -70,14 +71,10 @@ If you plan to reuse your component, it might be a good idea to make its routes 
 
 ```js title="src/myservice.ts"
 class MyServiceParameters extends ServiceParameters {
+    /**
+     * @default "/myroute"
+     */
     url: string;
-
-    load(params: any = {}): this {
-        super.load(params);
-        // Define your default params here
-        this.url ??= "/myroute";
-        return this;
-    }
 }
 
 class MyService<T extends MyServiceParameters = MyServiceParameters> extends Service<T> {

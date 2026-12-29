@@ -79,6 +79,7 @@ export class ConfigurationServiceParameters extends ServiceParameters {
         "Cannot use both source and sources parameters in ConfigurationServiceParameters"
       );
     }
+    // After the check above: a default would hide that `sources` was not configured
     this.sources ??= [];
     if (this.source) {
       this.sources.push(this.source);

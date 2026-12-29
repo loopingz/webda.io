@@ -28,11 +28,6 @@ interface LeaseEntry {
 export class StoreClusterService<
   T extends StoreClusterServiceParameters = StoreClusterServiceParameters
 > extends ClusterService<T> {
-  /**
-   * Parameters
-   */
-  static Parameters = StoreClusterServiceParameters;
-
   /** `leaseUntil` last written by this instance */
   protected leaseUntil?: number;
 

@@ -43,7 +43,8 @@ Service<T extends ServiceParameters, E extends Events>
 ## Parameters
 
 Declare the parameters of a service as an exported class extending `ServiceParameters`, and pass it as the first
-type argument. `webdac build` reads the class and its JSDoc to generate the configuration schema.
+type argument. `webdac build` reads the class and its JSDoc to generate the configuration schema. This is the only
+declaration: no `static Parameters`, no `loadParameters()`, no `createConfiguration()` on the service.
 
 ```typescript title="Service parameters"
 export class MailerParameters extends ServiceParameters {
@@ -81,16 +82,16 @@ A `@default` written as a JSON literal or a sibling-parameter template is record
 JSON Schema (`Schema.properties.*`) in `webda.module.json` and applied by the framework when the configuration
 leaves the parameter undefined. You do not repeat it in the code.
 
-| `@default`                     | Emitted in `Schema` | Applied | Why                                                                   |
-| ------------------------------ | ------------------- | ------- | --------------------------------------------------------------------- |
-| `true`, `false`, `587`, `2.5`  | `default`           | yes     | JSON literals of the property type                                    |
-| `"info"`                       | `default`           | yes     | a quoted string                                                       |
-| `["*"]`, `{"interval": 50}`    | `default`           | yes     | JSON arrays and objects, copied for each service                      |
-| `warn` on `"allow" \| "warn"`  | `default`           | yes     | unquoted, but one of the values of the union                          |
-| `2*${keepAlive}`, `"./${url}"` | `x-webda-default`   | yes     | templated expression over sibling parameters (`+ - * / % ( )` / text) |
-| `"10M"` on `FileSize` / `"1h"` on `Duration` | `default` | yes | value types tagged `@type number \| string` and `@WebdaAutoSetter` coerce strings automatically |
-| `info`, `twice the keepAlive`  | omitted             | no      | unquoted prose belongs in the property description                    |
-| `"10 MB"` on a plain `number`  | omitted             | no      | not a value of the property type                                      |
+| `@default`                                   | Emitted in `Schema` | Applied | Why                                                                                             |
+| -------------------------------------------- | ------------------- | ------- | ----------------------------------------------------------------------------------------------- |
+| `true`, `false`, `587`, `2.5`                | `default`           | yes     | JSON literals of the property type                                                              |
+| `"info"`                                     | `default`           | yes     | a quoted string                                                                                 |
+| `["*"]`, `{"interval": 50}`                  | `default`           | yes     | JSON arrays and objects, copied for each service                                                |
+| `warn` on `"allow" \| "warn"`                | `default`           | yes     | unquoted, but one of the values of the union                                                    |
+| `2*${keepAlive}`, `"./${url}"`               | `x-webda-default`   | yes     | templated expression over sibling parameters (`+ - * / % ( )` / text)                           |
+| `"10M"` on `FileSize` / `"1h"` on `Duration` | `default`           | yes     | value types tagged `@type number \| string` and `@WebdaAutoSetter` coerce strings automatically |
+| `info`, `twice the keepAlive`                | omitted             | no      | unquoted prose belongs in the property description                                              |
+| `"10 MB"` on a plain `number`                | omitted             | no      | not a value of the property type                                                                |
 
 Templated defaults (`x-webda-default`) are evaluated after literal defaults, in dependency order, without `eval`:
 
@@ -101,14 +102,64 @@ Templated defaults (`x-webda-default`) are evaluated after literal defaults, in 
 - if any referenced variable is missing (such as a deployment template like `${package.version}`), the parameter
   is left `undefined` rather than inserting `"undefined"`.
 
-Compute defaults that depend on external state (such as environment variables) in a `load()` override of the
-parameters class:
+Override `load()` in the parameters class only for what a tag cannot say: a default that depends on external state
+(an environment variable, the host name), a value to normalize, a check between two parameters.
 
 - before `super.load(params)`, `params` holds only what was configured;
 - after it, `this` holds the configured values, literal defaults, and resolved templated defaults.
 
+```typescript title="load() for what is computed"
+export class MailerParameters extends ServiceParameters {
+  /**
+   * @default 587
+   */
+  port?: number;
+  /**
+   * Name given to the server, the host name by default
+   */
+  clientName?: string;
+
+  load(params: any = {}): this {
+    super.load(params);
+    this.clientName ??= hostname();
+    if (this.port < 1) {
+      throw new Error("port must be positive");
+    }
+    return this;
+  }
+}
+```
+
+Do not write a literal default in `load()` (`this.port ??= 587`) nor as an initial value (`port = 587`): the schema would
+not have it. The `webda/prefer-default-tag` ESLint rule reports the first one. Do not write `@default` on a parameter
+whose default is computed in `load()`: the literal is applied first, and the computed one never is.
+
 Do not define `loadParameters()` on the service. Nothing calls it: `webdac build` prints a warning and the
 `webda/no-load-parameters` ESLint rule reports it.
+
+### Unknown keys
+
+The configuration of a service is filtered by its schema: a key that is not one of its parameters is dropped. The start
+warns about each one, as it is a typo most often:
+
+```
+Service Mailer (Webda/Mailer) ignores 'prot': not a parameter of this service
+```
+
+The global `parameters` of the configuration are given to every service, so they are not checked.
+
+### In a test
+
+The defaults come from the schema written by `webdac build` in `webda.module.json`. `new MailerParameters().load({})`
+gets them once the application of the test is loaded (`WebdaApplicationTest`). A test without application calls
+`useSchemaDefaults()` first:
+
+```typescript
+import { useSchemaDefaults } from "@webda/core/lib/test";
+
+useSchemaDefaults(); // reads the webda.module.json of the working directory
+assert.strictEqual(new MailerParameters().load({}).port, 587);
+```
 
 ## Dependencies
 

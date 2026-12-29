@@ -60,8 +60,6 @@ export class SQSQueueParameters extends QueueParameters implements AWSServicePar
   load(params: any = {}): this {
     super.load(params);
     loadAWSParameters(this);
-    this.WaitTimeSeconds ??= 20;
-    this.queue ??= "";
     return this;
   }
 }

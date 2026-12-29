@@ -34,19 +34,6 @@ export class FileQueueParameters extends QueueParameters {
   pollInterval?: number;
 
   /**
-   * Load parameters with expiration in seconds.
-   * @param params - raw parameters
-   * @returns this instance
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.expire ??= 30;
-    this.timeout ??= 10;
-    this.pollInterval ??= 100;
-    return this;
-  }
-
-  /**
    * Expiration in milliseconds
    * @returns `expire`, 30 seconds without it
    */

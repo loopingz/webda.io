@@ -2250,6 +2250,7 @@
             "additionalProperties": {
               "type": "string"
             },
+            "default": {},
             "description": "Per-model table name overrides.\nMaps a model identifier (e.g. \"Webda/User\") to a custom table name.",
             "type": "object"
           },
@@ -2425,6 +2426,7 @@
           },
           "tables": {
             "$ref": "#/definitions/tables%232",
+            "default": {},
             "description": "Per-model table name overrides.\nMaps a model identifier (e.g. \"Webda/User\") to a custom table name."
           },
           "transaction": {
@@ -3372,6 +3374,7 @@
             "additionalProperties": {
               "type": "string"
             },
+            "default": {},
             "description": "Per-model table name overrides.\nMaps a model identifier (e.g. \"Webda/User\") to a custom table name.",
             "type": "object"
           },
@@ -3487,6 +3490,7 @@
           },
           "tables": {
             "$ref": "#/definitions/tables%232",
+            "default": {},
             "description": "Per-model table name overrides.\nMaps a model identifier (e.g. \"Webda/User\") to a custom table name."
           },
           "transaction": {

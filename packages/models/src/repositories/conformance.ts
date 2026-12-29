@@ -987,6 +987,23 @@ export async function checkModelIsolation(
   );
   assert.strictEqual(await snapshot(), before, "compareAndSet should leave the record of another model as it was");
   assert.strictEqual(await other.exists(key), false, "exists should not see a record of another model");
+  const many = async (repo: Repository<any>, targets: any[]) =>
+    (await repo.getMany(targets)).map((object: any) => object?.[attribute]);
+  assert.deepStrictEqual(
+    await many(other, [key, mine, gone]),
+    [undefined, "mine", undefined],
+    "getMany should not see a record of another model"
+  );
+  const asked = [keys[2], gone, keys[0], keys[2]];
+  assert.deepStrictEqual(await many(owner, asked), ["three", undefined, "one", "three"]);
+  const objects = await owner.getMany(asked);
+  assert.notStrictEqual(objects[0], objects[3], "getMany should answer a key given twice with two objects");
+  assert.strictEqual(
+    JSON.stringify(objects[0]),
+    JSON.stringify(await owner.get(keys[2])),
+    "getMany should read as get"
+  );
+  assert.strictEqual(JSON.stringify(objects[3]), JSON.stringify(objects[0]));
   const removal = async (target: any) => (await Promise.allSettled([other.delete(target)]))[0].status;
   assert.strictEqual(await removal(key), await removal(gone), "delete should answer as for a missing record");
   assert.strictEqual(await snapshot(), before, "delete should leave the record of another model");

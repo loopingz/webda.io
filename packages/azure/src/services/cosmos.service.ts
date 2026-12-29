@@ -308,6 +308,39 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     });
   }
   /**
+   * Read several documents with one bulk request per group of keys.
+   * @override
+   */
+  async getMany(primaryKeys: any[]): Promise<any[]> {
+    return this.getByGroups(
+      primaryKeys,
+      async (keys, group) => {
+        const results = await this.container().items.executeBulkOperations(
+          group.map(primaryKey => ({
+            operationType: "Read" as const,
+            id: this.key(primaryKey),
+            partitionKey: this.partition(primaryKey)
+          }))
+        );
+        const found = new Map<string, CosmosDocument>();
+        results.forEach(({ response, error }, i) => {
+          const status = response?.statusCode ?? error?.code;
+          if (status === 404) return;
+          if (error || !response || response.statusCode >= 300) {
+            throw error ?? new Error(`Cosmos answered ${status} reading '${keys[i]}'`);
+          }
+          const resource = response.resourceBody as CosmosDocument | undefined;
+          if (resource && this.reachesRow(resource.__type)) {
+            found.set(keys[i], resource);
+          }
+        });
+        return found;
+      },
+      resource => this.fromDocument(resource)
+    );
+  }
+
+  /**
    * Read the type stored under a key, whatever the model of the document.
    * @override
    */

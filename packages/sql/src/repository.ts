@@ -519,14 +519,19 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
 
   /** @override */
   async getMany(primaryKeys: any[]): Promise<any[]> {
-    return this.getByGroups(primaryKeys, async keys => {
-      const placeholders = keys.map((_, i) => this.dialect.placeholder(i + 1)).join(", ");
-      const { rows } = await this.sqlQuery(
-        `SELECT uuid, data FROM ${this.table} WHERE uuid IN (${placeholders})`,
-        keys
-      );
-      return new Map(rows.map(row => [row.uuid, this.fromJSON(this.dialect.decode(row.data))]));
-    });
+    const classCondition = this.getClassCondition(true);
+    return this.getByGroups(
+      primaryKeys,
+      async keys => {
+        const placeholders = keys.map((_, i) => this.dialect.placeholder(i + 1)).join(", ");
+        const { rows } = await this.sqlQuery(
+          `SELECT uuid, data FROM ${this.table} WHERE uuid IN (${placeholders})${classCondition ? ` AND ${classCondition}` : ""}`,
+          keys
+        );
+        return new Map(rows.map(row => [row.uuid, row.data]));
+      },
+      data => this.fromJSON(this.dialect.decode(data))
+    );
   }
 
   /** @override */

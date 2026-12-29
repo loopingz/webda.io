@@ -1,5 +1,5 @@
 import bcrypt from "bcryptjs";
-import { createHmac, randomBytes, scrypt, type ScryptOptions, timingSafeEqual } from "node:crypto";
+import { hkdfSync, randomBytes, scrypt, type ScryptOptions, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import * as WebdaError from "../errors/errors.js";
 import { Throttled } from "../errors/mfa.js";
@@ -403,13 +403,13 @@ export class Password {
 
   /**
    * A value that changes when the password does and tells nothing of its hash: what an event, a token or a comparison
-   * carries in place of the hash. A keyed digest of the stored hash, under a fixed label: the same for every
+   * carries in place of the hash. A key derived from the stored hash (HKDF), under a fixed label: the same for every
    * instance of the application, and of no use where a hash is expected
    * @returns the fingerprint, undefined without password
    */
   fingerprint(): string | undefined {
     return this.hasPassword()
-      ? createHmac("sha256", FINGERPRINT_LABEL).update(this.__hash).digest("base64url")
+      ? Buffer.from(hkdfSync("sha256", this.__hash, "", FINGERPRINT_LABEL, 32)).toString("base64url")
       : undefined;
   }
 

@@ -9,6 +9,13 @@
 /** The critical attributes of the classes, by prototype: the ones of the parent classes first */
 const declared = new WeakMap<object, readonly string[]>();
 
+/**
+ * The method of a class with critical attributes that copies data, or another object, onto an object: the generated
+ * code hydrates a behavior with it. {@link defineCritical} gives the class one that calls {@link assignAll}; a class
+ * declares its own to finish its hydration, and calls `assignAll` in it.
+ */
+export const ASSIGN_ALL: unique symbol = Symbol.for("webda.assignAll") as any;
+
 /** How many {@link withStoredForm} are running: they are synchronous, so they only nest */
 let storedForms = 0;
 
@@ -75,6 +82,66 @@ export function copyCritical<T extends object>(target: T, source: any, names = c
 }
 
 /**
+ * `Object.assign` that also carries the critical attributes of each source: use it wherever an object that may be a
+ * model or a behavior is copied onto another one
+ *
+ * An attribute the source never had is left as it is on the target; one it holds without value is cleared.
+ * @param target - the object that receives the attributes
+ * @param sources - the objects, or plain data, to copy
+ * @returns the target
+ */
+export function assignAll<T extends object>(target: T, ...sources: any[]): T {
+  const own = criticalAttributes(target);
+  for (const source of sources) {
+    if (source === null || typeof source !== "object") continue;
+    Object.assign(target, source);
+    // The ones of the target too: an object of another copy of its class is not known as holding any
+    for (const name of new Set([...criticalAttributes(source), ...own])) {
+      if (Object.hasOwn(source, name)) {
+        (target as any)[name] = source[name];
+      }
+    }
+  }
+  return target;
+}
+
+/**
+ * A spread that also carries the critical attributes: plain data holding every attribute of an object
+ * @param source - a model, a behavior or plain data
+ * @returns the copy, or the source when it is not an object
+ */
+export function spreadAll<T>(source: T): T {
+  return source !== null && typeof source === "object" ? (assignAll({}, source) as T) : source;
+}
+
+/**
+ * Give back its critical attributes to an object rebuilt from the JSON form of another one, at any depth: what a
+ * round trip through JSON, which never holds them, has to do before the result replaces the original
+ * @param target - the rebuilt object
+ * @param source - the object it was built from
+ * @param seen - the objects already visited
+ * @returns the target
+ */
+export function carryCritical<T extends object>(target: T, source: any, seen = new Set<unknown>()): T {
+  if (source === null || typeof source !== "object" || seen.has(source)) {
+    return target;
+  }
+  seen.add(source);
+  for (const name of criticalAttributes(source)) {
+    if (Object.hasOwn(source, name)) {
+      (target as any)[name] = source[name];
+    }
+  }
+  for (const key of Object.keys(source)) {
+    const value = (target as any)[key];
+    if (value !== null && typeof value === "object" && value !== source[key]) {
+      carryCritical(value, source[key], seen);
+    }
+  }
+  return target;
+}
+
+/**
  * Declare the critical attributes of a class. The compiler calls it for a class with `@critical` attributes; a class
  * that is not compiled by Webda calls it in a `static` block, and declares the attributes with `declare`: a field
  * would be defined on each object, enumerable.
@@ -106,6 +173,22 @@ export function defineCritical(type: { prototype: any }, names: readonly string[
        */
       set(value: unknown) {
         Object.defineProperty(this, name, { value, writable: true, configurable: true, enumerable: false });
+      }
+    });
+  }
+  // For the generated code, which cannot import: it hydrates a behavior from data or from another object
+  if (!(ASSIGN_ALL in prototype)) {
+    Object.defineProperty(prototype, ASSIGN_ALL, {
+      configurable: true,
+      writable: true,
+      enumerable: false,
+      /**
+       * Copy data or another object onto this one, with its critical attributes
+       * @param source - what to copy
+       * @returns this object
+       */
+      value: function assignAllTo(this: any, source: unknown): any {
+        return assignAll(this, source);
       }
     });
   }

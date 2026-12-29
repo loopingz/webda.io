@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { inspect } from "node:util";
 import { serialize } from "@webda/serialize";
-import { criticalAttributes, defineCritical, withStoredForm } from "./critical.js";
+import { assignAll, carryCritical, criticalAttributes, defineCritical, spreadAll, withStoredForm } from "./critical.js";
 import { UuidModel } from "./model.model.js";
 import { checkCriticalAttributes } from "./repositories/conformance.js";
 import { MemoryRepository } from "./repositories/memory.js";
@@ -130,6 +130,83 @@ class CriticalTest {
       withStoredForm(() => JSON.parse(JSON.stringify(sealed))),
       { uuid: sealed.uuid, sealed: true, __token: "t0k3n", __seal: "s34l" }
     );
+  }
+
+  @test
+  copiesCarryIt() {
+    const account = this.account();
+    // On an object of the class, hidden; on plain data, an attribute like another
+    const same = assignAll(new Account(), account);
+    assert.strictEqual(same.__token, "t0k3n");
+    assert.ok(!Object.keys(same).includes("__token"));
+    assert.strictEqual(spreadAll(account).__token, "t0k3n");
+    assert.strictEqual(assignAll(new Account(), { __token: "plain" }).__token, "plain");
+    // What the source never had is left as it is, what it cleared is cleared
+    const target = assignAll(new Account(), { __token: "kept" });
+    assert.strictEqual(assignAll(target, new Account()).__token, "kept");
+    const cleared = new Account();
+    cleared.__token = undefined;
+    assert.strictEqual(assignAll(target, cleared).__token, undefined);
+    assert.strictEqual(spreadAll(undefined), undefined);
+  }
+
+  @test
+  aRebuiltObjectTakesThemBack() {
+    const account = this.account();
+    (account as any).self = account;
+    const rebuilt = new Account().load(JSON.parse(JSON.stringify({ ...account, self: undefined })));
+    assert.strictEqual(rebuilt.__token, undefined);
+    assert.strictEqual(carryCritical(rebuilt, account), rebuilt);
+    assert.deepStrictEqual([rebuilt.__token, rebuilt.credential.__hash], ["t0k3n", "h4sh"]);
+    // What the rebuilt object no longer holds is not created
+    const bare = new Account();
+    bare.credential = undefined;
+    assert.strictEqual(carryCritical(bare, account).credential, undefined);
+    assert.strictEqual(bare.__token, "t0k3n");
+  }
+
+  @test
+  anObjectOfAnotherCopyOfTheClassIsCopied() {
+    /** The same class, loaded twice */
+    class Twin {
+      declare __hash?: string;
+      changedAt?: number;
+    }
+    // Not registered: what its critical attribute looks like for this copy of the module
+    const foreign = new Twin();
+    Object.defineProperty(foreign, "__hash", { value: "h4sh", enumerable: false });
+    foreign.changedAt = 2;
+    const copy: Credential = (Credential.prototype as any)[Symbol.for("webda.assignAll")].call(
+      new Credential(),
+      foreign
+    );
+    assert.deepStrictEqual([copy.__hash, copy.changedAt], ["h4sh", 2]);
+    assert.ok(!Object.keys(copy).includes("__hash"));
+  }
+
+  @test
+  loadingAnObjectCarriesIt() {
+    const account = this.account();
+    for (const copy of [new Account().load(account as any)]) {
+      assert.strictEqual(copy.__token, "t0k3n");
+      assert.strictEqual(copy.credential.__hash, "h4sh");
+      assert.ok(!JSON.stringify(copy).includes("t0k3n"));
+    }
+    /** A model with a deserializer */
+    class Dated extends Account {
+      since?: Date;
+
+      /** @override */
+      static getDeserializers(): any {
+        return { since: (value: any) => new Date(value), __token: (value: string) => value.toUpperCase() };
+      }
+    }
+    const dated = new Dated().load({ since: 0, __token: "first" } as any);
+    assert.strictEqual(dated.__token, "FIRST");
+    dated.__token = "second";
+    const copy = new Dated().load(dated as any);
+    assert.strictEqual(copy.__token, "SECOND");
+    assert.ok(copy.since instanceof Date && !Object.keys(copy).includes("__token"));
   }
 
   @test

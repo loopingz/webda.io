@@ -26,7 +26,7 @@ import { TypeIndexedMap } from "./typeindexedmap.js";
 
 import { ModelNotFoundError, ReservedKeyError } from "../errors.js";
 import { withStoredAttributes } from "../protectedwrites.js";
-import { withStoredForm } from "../critical.js";
+import { assignAll, withStoredForm } from "../critical.js";
 import { isReservedKey, SECOND_KEY } from "./secondkey.js";
 export { TypeIndexedMap } from "./typeindexedmap.js";
 
@@ -344,7 +344,7 @@ export class MemoryRepository<
       if (typeof (next as any).load === "function") {
         (next as any).load(fields);
       } else {
-        Object.assign(next, fields);
+        assignAll(next, fields);
       }
     }
     this.storage.set(this.storageKey(data), this.serializeOver(next, item));
@@ -602,7 +602,7 @@ export class MemoryRepository<
     if (typeof instance.load === "function") {
       instance.load(data);
     } else {
-      Object.assign(instance, data);
+      assignAll(instance, data);
     }
     return instance;
   }

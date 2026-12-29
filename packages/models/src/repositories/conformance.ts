@@ -1855,7 +1855,7 @@ export async function checkCriticalAttributes(create: (model: any) => AbstractRe
   const repo = new EventRepository<any>(Vault as any, ["uuid"], create(Vault));
   registerRepository(Vault as any, repo as any);
   const uuid = "critical-vault";
-  const check = async (message: string, token: string, hash: string, note: string) => {
+  const check = async (message: string, token: string | undefined, hash: string | undefined, note: string) => {
     const loaded: any = await repo.get(uuid);
     assert.deepStrictEqual(
       { token: loaded.__token, hash: loaded.credential?.__hash, note: loaded.note },
@@ -1863,7 +1863,10 @@ export async function checkCriticalAttributes(create: (model: any) => AbstractRe
       message
     );
     const text = JSON.stringify([loaded, { ...loaded }, { ...loaded.credential }, Object.keys(loaded)]);
-    assert.ok(!text.includes(token) && !text.includes(hash), `${message}: a loaded object should hide them`);
+    assert.ok(
+      !(token && text.includes(token)) && !(hash && text.includes(hash)),
+      `${message}: a loaded object should hide them`
+    );
     return loaded;
   };
   const credential = (hash: string) => Object.assign(new Credential(), { __hash: hash, changedAt: 1 });
@@ -1890,6 +1893,43 @@ export async function checkCriticalAttributes(create: (model: any) => AbstractRe
   loaded.note = "c";
   await loaded.save();
   await check("the save of a loaded object should keep them", "token4", "hash3", "c");
+
+  // A loaded object whose secrets changed, by each way to write an object
+  loaded = await repo.get(uuid);
+  loaded.__token = "token6";
+  loaded.credential.__hash = "hash6";
+  await loaded.save();
+  loaded = await check("the save of a loaded object should write the secrets it changed", "token6", "hash6", "c");
+  loaded.__token = "token7";
+  loaded.credential.__hash = "hash7";
+  await repo.upsert(loaded);
+  loaded = await check("an upsert of an object should write its secrets", "token7", "hash7", "c");
+  loaded.__token = "token8";
+  loaded.credential.__hash = "hash8";
+  await repo.patch(uuid, loaded);
+  await check("a patch with an object should write its secrets", "token8", "hash8", "c");
+  await repo.patch(uuid, { __token: "token9", credential: { __hash: "hash9", changedAt: 2 } } as any);
+  await check("a patch with data should write both secrets", "token9", "hash9", "c");
+  // Another object for the same key
+  const other: any = new Vault().load({ uuid, note: "e", __token: "token10", credential: credential("hash10") } as any);
+  await other.save();
+  await check("the save of another object should write its secrets", "token10", "hash10", "e");
+  await repo.upsert(new Vault().load({ uuid, note: "e", __token: "token11", credential: credential("hash11") } as any));
+  await check("an upsert of another object should write its secrets", "token11", "hash11", "e");
+  // A copy made by loading an object
+  const copy: any = new Vault().load(await repo.get(uuid));
+  assert.deepStrictEqual([copy.__token, copy.credential.__hash], ["token11", "hash11"], "a loaded copy has them");
+  assert.ok(!JSON.stringify(copy).includes("token11"), "a loaded copy should hide them");
+
+  await repo.removeAttribute(uuid, "__token" as any);
+  loaded = await check("removeAttribute should remove a secret, and only it", undefined, "hash11", "e");
+  loaded.__token = "token12";
+  await loaded.save();
+  loaded = await check("a removed secret should be written again", "token12", "hash11", "e");
+  loaded.__token = undefined;
+  loaded.credential.__hash = undefined;
+  await repo.update(loaded);
+  await check("an update without the secrets should remove them", undefined, undefined, "e");
 
   await repo.delete(uuid);
   await repo.create({ uuid, note: "d", __token: "token5", credential: { __hash: "hash5", changedAt: 1 } } as any);

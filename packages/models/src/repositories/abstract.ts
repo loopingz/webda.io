@@ -27,7 +27,7 @@ import type {
 import { ModelTypeResolver, useTypeResolver, WEBDA3_ROOT_IDENTIFIER } from "../types-resolver.js";
 import { SECOND_KEY, secondKey, secondKeyPrefix } from "./secondkey.js";
 import { isServerOnlyPath, serverOnlySchemas } from "../visibility.js";
-import { withStoredForm } from "../critical.js";
+import { assignAll, spreadAll, withStoredForm } from "../critical.js";
 import { getTimestamps } from "../timestamps.js";
 import { assertKeyLength, assertKeyValue, UnknownStoredTypeError } from "../errors.js";
 import { scanBudget } from "./scanbudget.js";
@@ -396,7 +396,7 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     if (!data || !Object.prototype.propertyIsEnumerable.call(data, "__type")) {
       return data;
     }
-    const { __type, ...fields } = data as any;
+    const { __type, ...fields } = spreadAll(data) as any;
     return fields;
   }
 
@@ -534,7 +534,7 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     }
     let input: any = this.withoutType(data);
     if (input && this.pks.some(k => k in input && (input[k] === undefined || input[k] === null))) {
-      input = { ...input };
+      input = spreadAll(input);
       for (const k of this.pks) {
         if (input[k] === undefined || input[k] === null) {
           delete input[k];
@@ -548,7 +548,7 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     if (typeof (item as any).load === "function") {
       (item as any).load(input);
     } else {
-      Object.assign(item as any, input);
+      assignAll(item as any, input);
     }
     return item;
   }
@@ -909,7 +909,7 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
   /** @override */
   excludePrimaryKey(object: any): any {
     const pkFields = (object.PrimaryKey || this.pks || []) as Array<keyof T>;
-    const result = { ...object };
+    const result = spreadAll(object);
     for (const field of pkFields) {
       delete result[field];
     }

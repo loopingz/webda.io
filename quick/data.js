@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798083917313,
+  "lastUpdate": 1798516326969,
   "repoUrl": "https://github.com/loopingz/webda.io",
   "entries": {
     "Throughput (quick)": [
@@ -29852,6 +29852,2020 @@ window.BENCHMARK_DATA = {
             "value": 7.59,
             "unit": "ops/s",
             "extra": "ops=6 errors=0 p50=121.307ms max=162.136ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Remi Cattiau",
+            "username": "loopingz",
+            "email": "remi@cattiau.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "1085aedc91dc3f59b05fc2a49f714d4eb1e794e7",
+          "message": "fix(models,core,auth)!: keep the credentials and the rights that another request changed (#1385)\n\n* fix(sqlite)!: store what the toJSON() of a model gives when an object is saved\n\nThe save of an existing object wrote its attributes as they are: a value that the model seals was stored in clear, and a\nchanged date was not stored. It now writes the same form as the creation and as the other databases.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix(models,core,auth)!: keep the protected attributes that another request wrote\n\nsave(), PUT and the GraphQL updates write the whole object. A model can now list, in the static\nWriteProtectedAttributes, the attributes to leave out of such a write while they hold the value that was read. A model\nwithout a list writes what it wrote before.\n\nUser, SimpleUser and Ident list their credentials, second factors, keys, counts of attempts, roles, groups, emails and\nproofs. The invitation service adds its attributes to the ones of its model.\n\nThe changes of a password, of the second factors and of the keys, the recovery links and the owner of an identity are\nwritten only when nothing changed them since they were read: a code is used once. A write condition can name a nested\nfield, or several fields, in every store.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix(models,runtime): store a protected attribute that toJSON() computes or hides\n\nThe save of an object left out a listed attribute whose value did not change, even when its toJSON() gave another value\nfor it, or had hidden the value of the previous save. It is now left out only when the record holds the value of the object.\n\nA patch in the Memory and File stores no longer gives load() the attributes without value, and the invitation service\nalso protects its attributes in the subclasses of its model.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(auth): cover a user model without keys and the recovery of an address that is not one\n\nA user whose model has no encryption keys changes its password, and an escrow is refused. The recovery of an unproven\naddress stored before the emails were validated sends no mail.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T21:31:30Z",
+          "url": "https://github.com/loopingz/webda.io/commit/1085aedc91dc3f59b05fc2a49f714d4eb1e794e7"
+        },
+        "date": 1798516326238,
+        "tool": "customBiggerIsBetter",
+        "benches": [
+          {
+            "name": "pubsub/AMQPPubSub/pubsub.publish[concurrency=1,subscribers=0] throughput",
+            "value": 111346.18,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.006ms max=0.69ms"
+          },
+          {
+            "name": "pubsub/AMQPPubSub/pubsub.publish[concurrency=10,subscribers=0] throughput",
+            "value": 107146.68,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.063ms max=0.751ms"
+          },
+          {
+            "name": "pubsub/AMQPPubSub/pubsub.e2e.latency[ratePerSec=100,subscribers=1] throughput",
+            "value": 100.31,
+            "unit": "ops/s",
+            "extra": "ops=300 errors=0 p50=0.406ms max=2.847ms"
+          },
+          {
+            "name": "pubsub/AMQPPubSub/pubsub.e2e.throughput[messages=1000,publishConcurrency=10,subscribers=1] throughput",
+            "value": 19268.19,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=15.532ms max=46.301ms"
+          },
+          {
+            "name": "pubsub/AMQPPubSub/pubsub.fanout[messages=1000,subscribers=1] throughput",
+            "value": 34025.18,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=18.973ms max=22.315ms"
+          },
+          {
+            "name": "pubsub/AMQPPubSub/pubsub.fanout[messages=200,subscribers=5] throughput",
+            "value": 18771.94,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=45.679ms max=52.232ms"
+          },
+          {
+            "name": "pubsub/AMQPPubSub/pubsub.payload[payloadBytes=100,subscribers=1] throughput",
+            "value": 3041.46,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=0.311ms max=0.494ms"
+          },
+          {
+            "name": "pubsub/AMQPPubSub/pubsub.payload[payloadBytes=10240,subscribers=1] throughput",
+            "value": 2855.43,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=0.325ms max=0.642ms"
+          },
+          {
+            "name": "queue/AMQPQueue/queue.send[concurrency=1,payloadBytes=100] throughput",
+            "value": 64541.11,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.012ms max=0.328ms"
+          },
+          {
+            "name": "queue/AMQPQueue/queue.send[concurrency=10,payloadBytes=100] throughput",
+            "value": 104504.13,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.079ms max=0.186ms"
+          },
+          {
+            "name": "queue/AMQPQueue/queue.drain.raw[concurrency=10,messages=1000] throughput",
+            "value": 48.53,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=10309.599ms max=20619.198ms"
+          },
+          {
+            "name": "queue/AMQPQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=true] throughput",
+            "value": 421.4,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1223.688ms max=2373.976ms"
+          },
+          {
+            "name": "queue/AMQPQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=false] throughput",
+            "value": 424.56,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1211.105ms max=2357.199ms"
+          },
+          {
+            "name": "queue/AMQPQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=true] throughput",
+            "value": 3178.94,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=184.418ms max=314.835ms"
+          },
+          {
+            "name": "queue/AMQPQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=false] throughput",
+            "value": 3193.71,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=185.729ms max=313.262ms"
+          },
+          {
+            "name": "queue/AMQPQueue/queue.e2e.latency[maxConsumers=10,ratePerSec=100] throughput",
+            "value": 99.92,
+            "unit": "ops/s",
+            "extra": "ops=300 errors=0 p50=21.152ms max=41.976ms"
+          },
+          {
+            "name": "queue/SQSQueue/queue.send[concurrency=1,payloadBytes=100] throughput",
+            "value": 494.02,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1.982ms max=5.919ms emulated"
+          },
+          {
+            "name": "queue/SQSQueue/queue.send[concurrency=10,payloadBytes=100] throughput",
+            "value": 675.46,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=14.852ms max=39.289ms emulated"
+          },
+          {
+            "name": "queue/SQSQueue/queue.drain.raw[concurrency=1,messages=1000] throughput",
+            "value": 393.09,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=2197.815ms max=2569.011ms emulated"
+          },
+          {
+            "name": "queue/SQSQueue/queue.drain.raw[concurrency=10,messages=1000] throughput",
+            "value": 633.47,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1509.949ms max=1671.43ms emulated"
+          },
+          {
+            "name": "queue/SQSQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=true] throughput",
+            "value": 162.2,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=3797.942ms max=6182.404ms emulated"
+          },
+          {
+            "name": "queue/SQSQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=false] throughput",
+            "value": 162.4,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=3808.428ms max=6169.821ms emulated"
+          },
+          {
+            "name": "queue/SQSQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=true] throughput",
+            "value": 531.31,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1659.896ms max=1910.505ms emulated"
+          },
+          {
+            "name": "queue/SQSQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=false] throughput",
+            "value": 233.16,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=2856.321ms max=4311.745ms emulated"
+          },
+          {
+            "name": "queue/SQSQueue/queue.e2e.latency[maxConsumers=10,ratePerSec=100] throughput",
+            "value": 100.23,
+            "unit": "ops/s",
+            "extra": "ops=300 errors=0 p50=2.863ms max=6.828ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.get[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 254.04,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=3.77ms max=9.495ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.exists[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 257.88,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=3.74ms max=7.852ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.update[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 99.42,
+            "unit": "ops/s",
+            "extra": "ops=995 errors=0 p50=9.814ms max=20.627ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.patch[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 156.15,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=6.205ms max=11.534ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.setAttribute[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 157.72,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=6.095ms max=29.098ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.incrementAttribute[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 164.8,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=5.886ms max=10.494ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.upsert[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 85,
+            "unit": "ops/s",
+            "extra": "ops=851 errors=0 p50=13.033ms max=21.905ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.query.eq[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 24.66,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=36.274ms max=385.876ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.query.range[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 25.35,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=34.079ms max=386.662ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.query.in[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 15.36,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=53.346ms max=407.896ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.query.orderBy[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 157.59,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=6.189ms max=8.626ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.create[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 181.88,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=5.345ms max=19.956ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.delete[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 105.34,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=9.241ms max=23.183ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.get[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 359.34,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=27.754ms max=60.49ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.exists[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 348.45,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=28.541ms max=58.589ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.update[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 171.82,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=57.77ms max=97.714ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.patch[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 300.66,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=33.145ms max=61.637ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.setAttribute[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 280.64,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=32.653ms max=407.896ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.incrementAttribute[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 324.37,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=31.556ms max=49.48ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.upsert[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 136.2,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=71.827ms max=136.315ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.query.eq[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 43.14,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=193.724ms max=575.144ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.query.range[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 32.57,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=244.449ms max=666.37ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.query.in[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 24.96,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=327.156ms max=831.521ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.query.orderBy[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 39.98,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=210.108ms max=605.553ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.create[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 327.89,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=29.868ms max=66.159ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.delete[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 170.65,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=58.556ms max=97.452ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.contention.increment[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 319.89,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=31.408ms max=53.707ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.query.paginate[dataset=1000,docSize=small,pageSize=100] throughput",
+            "value": 4,
+            "unit": "ops/s",
+            "extra": "ops=3 errors=0 p50=255.721ms max=258.867ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.iterate[dataset=1000,docSize=small,pageSize=100] throughput",
+            "value": 2.82,
+            "unit": "ops/s",
+            "extra": "ops=3 errors=0 p50=230.294ms max=604.504ms emulated"
+          },
+          {
+            "name": "queue/MemoryQueue/queue.send[concurrency=1,payloadBytes=100] throughput",
+            "value": 209248.8,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.004ms max=0.086ms"
+          },
+          {
+            "name": "queue/MemoryQueue/queue.send[concurrency=10,payloadBytes=100] throughput",
+            "value": 274122.81,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.034ms max=0.093ms"
+          },
+          {
+            "name": "queue/MemoryQueue/queue.drain.raw[concurrency=1,messages=1000] throughput",
+            "value": 24733.5,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=32.653ms max=40.436ms"
+          },
+          {
+            "name": "queue/MemoryQueue/queue.drain.raw[concurrency=10,messages=1000] throughput",
+            "value": 37629.35,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=23.118ms max=26.591ms"
+          },
+          {
+            "name": "queue/MemoryQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=true] throughput",
+            "value": 453.98,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1114.636ms max=2204.107ms"
+          },
+          {
+            "name": "queue/MemoryQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=false] throughput",
+            "value": 455.46,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1106.248ms max=2195.718ms"
+          },
+          {
+            "name": "queue/MemoryQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=true] throughput",
+            "value": 3977.77,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=140.509ms max=251.527ms"
+          },
+          {
+            "name": "queue/MemoryQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=false] throughput",
+            "value": 3959.82,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=140.378ms max=252.576ms"
+          },
+          {
+            "name": "queue/MemoryQueue/queue.e2e.latency[maxConsumers=10,ratePerSec=100] throughput",
+            "value": 100.33,
+            "unit": "ops/s",
+            "extra": "ops=300 errors=0 p50=0.024ms max=80.151ms"
+          },
+          {
+            "name": "store/MemoryStore/store.get[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 71454.09,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.012ms max=0.148ms"
+          },
+          {
+            "name": "store/MemoryStore/store.exists[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 131630.91,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.007ms max=0.04ms"
+          },
+          {
+            "name": "store/MemoryStore/store.update[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 47492.4,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.016ms max=3.633ms"
+          },
+          {
+            "name": "store/MemoryStore/store.patch[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 74638.01,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.01ms max=0.075ms"
+          },
+          {
+            "name": "store/MemoryStore/store.setAttribute[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 68222.13,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.011ms max=0.088ms"
+          },
+          {
+            "name": "store/MemoryStore/store.incrementAttribute[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 70556.69,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.011ms max=0.653ms"
+          },
+          {
+            "name": "store/MemoryStore/store.upsert[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 48780.49,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.019ms max=0.199ms"
+          },
+          {
+            "name": "store/MemoryStore/store.query.eq[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 686.45,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=1.304ms max=2.478ms"
+          },
+          {
+            "name": "store/MemoryStore/store.query.range[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 409.77,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=2.367ms max=3.564ms"
+          },
+          {
+            "name": "store/MemoryStore/store.query.in[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 1217.36,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=0.743ms max=1.623ms"
+          },
+          {
+            "name": "store/MemoryStore/store.query.orderBy[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 151.3,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=6.476ms max=7.967ms"
+          },
+          {
+            "name": "store/MemoryStore/store.create[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 88888.89,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.01ms max=0.235ms"
+          },
+          {
+            "name": "store/MemoryStore/store.delete[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 118231.26,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.007ms max=0.491ms"
+          },
+          {
+            "name": "store/MemoryStore/store.get[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 164744.65,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.058ms max=0.105ms"
+          },
+          {
+            "name": "store/MemoryStore/store.exists[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 200521.36,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.046ms max=0.134ms"
+          },
+          {
+            "name": "store/MemoryStore/store.update[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 98531.88,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.096ms max=0.179ms"
+          },
+          {
+            "name": "store/MemoryStore/store.patch[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 78727.76,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.1ms max=0.795ms"
+          },
+          {
+            "name": "store/MemoryStore/store.setAttribute[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 102891.24,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.091ms max=0.169ms"
+          },
+          {
+            "name": "store/MemoryStore/store.incrementAttribute[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 79497.58,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.099ms max=0.267ms"
+          },
+          {
+            "name": "store/MemoryStore/store.upsert[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 58275.06,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.161ms max=0.883ms"
+          },
+          {
+            "name": "store/MemoryStore/store.query.eq[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 742.43,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=12.476ms max=16.572ms"
+          },
+          {
+            "name": "store/MemoryStore/store.query.range[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 476.45,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=19.726ms max=26.804ms"
+          },
+          {
+            "name": "store/MemoryStore/store.query.in[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 1459.47,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=6.64ms max=8.114ms"
+          },
+          {
+            "name": "store/MemoryStore/store.query.orderBy[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 116.15,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=85.787ms max=87.294ms"
+          },
+          {
+            "name": "store/MemoryStore/store.create[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 92353.16,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.102ms max=0.298ms"
+          },
+          {
+            "name": "store/MemoryStore/store.delete[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 136836.34,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.067ms max=0.208ms"
+          },
+          {
+            "name": "store/MemoryStore/store.contention.increment[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 102870.08,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.091ms max=0.197ms"
+          },
+          {
+            "name": "store/MemoryStore/store.query.paginate[dataset=1000,docSize=small,pageSize=100] throughput",
+            "value": 70.79,
+            "unit": "ops/s",
+            "extra": "ops=3 errors=0 p50=13.64ms max=15.63ms"
+          },
+          {
+            "name": "store/MemoryStore/store.iterate[dataset=1000,docSize=small,pageSize=100] throughput",
+            "value": 70.89,
+            "unit": "ops/s",
+            "extra": "ops=3 errors=0 p50=13.804ms max=15.778ms"
+          },
+          {
+            "name": "pubsub/SocketPubSub/pubsub.publish[concurrency=1,subscribers=0] throughput",
+            "value": 116672.5,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.006ms max=0.259ms"
+          },
+          {
+            "name": "pubsub/SocketPubSub/pubsub.publish[concurrency=10,subscribers=0] throughput",
+            "value": 128899.2,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.05ms max=2.66ms"
+          },
+          {
+            "name": "pubsub/SocketPubSub/pubsub.e2e.latency[ratePerSec=100,subscribers=1] throughput",
+            "value": 100.32,
+            "unit": "ops/s",
+            "extra": "ops=300 errors=0 p50=0.058ms max=3.582ms"
+          },
+          {
+            "name": "pubsub/SocketPubSub/pubsub.e2e.throughput[messages=1000,publishConcurrency=10,subscribers=1] throughput",
+            "value": 81499.59,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=6.341ms max=7.16ms"
+          },
+          {
+            "name": "pubsub/SocketPubSub/pubsub.fanout[messages=1000,subscribers=1] throughput",
+            "value": 94903.67,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=5.366ms max=6.07ms"
+          },
+          {
+            "name": "pubsub/SocketPubSub/pubsub.fanout[messages=200,subscribers=5] throughput",
+            "value": 117564.07,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=4.227ms max=6.693ms"
+          },
+          {
+            "name": "pubsub/SocketPubSub/pubsub.payload[payloadBytes=100,subscribers=1] throughput",
+            "value": 20588.84,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=0.045ms max=0.149ms"
+          },
+          {
+            "name": "pubsub/SocketPubSub/pubsub.payload[payloadBytes=10240,subscribers=1] throughput",
+            "value": 5711.02,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=0.187ms max=0.403ms"
+          },
+          {
+            "name": "queue/FileQueue/queue.send[concurrency=1,payloadBytes=100] throughput",
+            "value": 42841.23,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.019ms max=0.244ms"
+          },
+          {
+            "name": "queue/FileQueue/queue.send[concurrency=10,payloadBytes=100] throughput",
+            "value": 47580.53,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.164ms max=4.354ms"
+          },
+          {
+            "name": "queue/FileQueue/queue.drain.raw[concurrency=1,messages=1000] throughput",
+            "value": 692.42,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1101.005ms max=1444.938ms"
+          },
+          {
+            "name": "queue/FileQueue/queue.drain.raw[concurrency=10,messages=1000] throughput",
+            "value": 679.84,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1121.976ms max=1472.201ms"
+          },
+          {
+            "name": "queue/FileQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=true] throughput",
+            "value": 279.38,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=2172.649ms max=3579.838ms"
+          },
+          {
+            "name": "queue/FileQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=false] throughput",
+            "value": 278.57,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=2138.046ms max=3590.324ms"
+          },
+          {
+            "name": "queue/FileQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=true] throughput",
+            "value": 623.91,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1203.765ms max=1603.273ms"
+          },
+          {
+            "name": "queue/FileQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=false] throughput",
+            "value": 617.59,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1223.688ms max=1620.05ms"
+          },
+          {
+            "name": "queue/FileQueue/queue.e2e.latency[maxConsumers=10,ratePerSec=100] throughput",
+            "value": 100.32,
+            "unit": "ops/s",
+            "extra": "ops=300 errors=0 p50=0.262ms max=1.199ms"
+          },
+          {
+            "name": "store/FileStore/store.get[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 44553.35,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.018ms max=0.409ms"
+          },
+          {
+            "name": "store/FileStore/store.exists[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 68596.52,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.013ms max=0.133ms"
+          },
+          {
+            "name": "store/FileStore/store.update[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 6365.41,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.073ms max=3.494ms"
+          },
+          {
+            "name": "store/FileStore/store.patch[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 4243.13,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.245ms max=3.738ms"
+          },
+          {
+            "name": "store/FileStore/store.setAttribute[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 3556.74,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.274ms max=3.631ms"
+          },
+          {
+            "name": "store/FileStore/store.incrementAttribute[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 3330.66,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.283ms max=3.518ms"
+          },
+          {
+            "name": "store/FileStore/store.upsert[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 5829.61,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.135ms max=6.889ms"
+          },
+          {
+            "name": "store/FileStore/store.query.eq[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 177.85,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=5.554ms max=7.361ms"
+          },
+          {
+            "name": "store/FileStore/store.query.range[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 155.92,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=6.349ms max=7.156ms"
+          },
+          {
+            "name": "store/FileStore/store.query.in[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 273,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=3.604ms max=4.71ms"
+          },
+          {
+            "name": "store/FileStore/store.query.orderBy[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 59.69,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=16.63ms max=18.743ms"
+          },
+          {
+            "name": "store/FileStore/store.create[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 33650.77,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.027ms max=0.333ms"
+          },
+          {
+            "name": "store/FileStore/store.delete[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 33380.07,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.027ms max=0.553ms"
+          },
+          {
+            "name": "store/FileStore/store.get[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 81070.13,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.118ms max=0.22ms"
+          },
+          {
+            "name": "store/FileStore/store.exists[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 99245.73,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.098ms max=0.204ms"
+          },
+          {
+            "name": "store/FileStore/store.update[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 3695.26,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=2.54ms max=9.019ms"
+          },
+          {
+            "name": "store/FileStore/store.patch[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 3765.22,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=2.531ms max=11.395ms"
+          },
+          {
+            "name": "store/FileStore/store.setAttribute[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 3740.6,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=2.548ms max=9.208ms"
+          },
+          {
+            "name": "store/FileStore/store.incrementAttribute[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 3612.85,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=2.558ms max=12.894ms"
+          },
+          {
+            "name": "store/FileStore/store.upsert[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 6078.25,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1.56ms max=8.217ms"
+          },
+          {
+            "name": "store/FileStore/store.query.eq[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 130.51,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=75.104ms max=86.311ms"
+          },
+          {
+            "name": "store/FileStore/store.query.range[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 145.99,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=68.551ms max=69.468ms"
+          },
+          {
+            "name": "store/FileStore/store.query.in[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 216.49,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=45.711ms max=49.48ms"
+          },
+          {
+            "name": "store/FileStore/store.query.orderBy[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 44.52,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=224.92ms max=230.425ms"
+          },
+          {
+            "name": "store/FileStore/store.create[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 35280.84,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.27ms max=0.725ms"
+          },
+          {
+            "name": "store/FileStore/store.delete[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 35289.55,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.273ms max=0.447ms"
+          },
+          {
+            "name": "store/FileStore/store.contention.increment[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 3045.32,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=3.228ms max=8.29ms"
+          },
+          {
+            "name": "store/FileStore/store.query.paginate[dataset=1000,docSize=small,pageSize=100] throughput",
+            "value": 4.46,
+            "unit": "ops/s",
+            "extra": "ops=3 errors=0 p50=223.74ms max=231.342ms"
+          },
+          {
+            "name": "store/FileStore/store.iterate[dataset=1000,docSize=small,pageSize=100] throughput",
+            "value": 4.64,
+            "unit": "ops/s",
+            "extra": "ops=3 errors=0 p50=214.041ms max=219.546ms"
+          },
+          {
+            "name": "pubsub/GCPPubSub/pubsub.publish[concurrency=1,subscribers=0] throughput",
+            "value": 92.26,
+            "unit": "ops/s",
+            "extra": "ops=923 errors=0 p50=10.969ms max=22.331ms emulated"
+          },
+          {
+            "name": "pubsub/GCPPubSub/pubsub.publish[concurrency=10,subscribers=0] throughput",
+            "value": 849.94,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=11.485ms max=20.447ms emulated"
+          },
+          {
+            "name": "pubsub/GCPPubSub/pubsub.e2e.latency[ratePerSec=100,subscribers=1] throughput",
+            "value": 99.73,
+            "unit": "ops/s",
+            "extra": "ops=300 errors=0 p50=34.144ms max=58.294ms emulated"
+          },
+          {
+            "name": "pubsub/GCPPubSub/pubsub.e2e.throughput[messages=1000,publishConcurrency=10,subscribers=1] throughput",
+            "value": 828.69,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=38.044ms max=64.618ms emulated"
+          },
+          {
+            "name": "pubsub/GCPPubSub/pubsub.fanout[messages=1000,subscribers=1] throughput",
+            "value": 92.77,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=36.34ms max=62.128ms emulated"
+          },
+          {
+            "name": "pubsub/GCPPubSub/pubsub.fanout[messages=200,subscribers=5] throughput",
+            "value": 451.49,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=35.619ms max=61.637ms emulated"
+          },
+          {
+            "name": "pubsub/GCPPubSub/pubsub.payload[payloadBytes=100,subscribers=1] throughput",
+            "value": 19.95,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=50.135ms max=50.758ms emulated"
+          },
+          {
+            "name": "pubsub/GCPPubSub/pubsub.payload[payloadBytes=10240,subscribers=1] throughput",
+            "value": 19.95,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=50.135ms max=51.118ms emulated"
+          },
+          {
+            "name": "queue/GCPQueue/queue.send[concurrency=1,payloadBytes=100] throughput",
+            "value": 87.74,
+            "unit": "ops/s",
+            "extra": "ops=878 errors=0 p50=11.477ms max=30.441ms emulated"
+          },
+          {
+            "name": "queue/GCPQueue/queue.send[concurrency=10,payloadBytes=100] throughput",
+            "value": 789.06,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=12.157ms max=30.638ms emulated"
+          },
+          {
+            "name": "queue/GCPQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=true] throughput",
+            "value": 807.42,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1064.829ms max=1291.846ms emulated"
+          },
+          {
+            "name": "queue/GCPQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=false] throughput",
+            "value": 1003.01,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=853.017ms max=1081.082ms emulated"
+          },
+          {
+            "name": "queue/GCPQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=true] throughput",
+            "value": 1052.65,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=789.053ms max=1017.643ms emulated"
+          },
+          {
+            "name": "queue/GCPQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=false] throughput",
+            "value": 1008.2,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=842.007ms max=1060.635ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.get[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 401.45,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=2.378ms max=11.076ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.exists[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 468.56,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=2.073ms max=14.017ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.update[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 224.34,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=4.272ms max=15.507ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.patch[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 234.13,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=4.102ms max=21.414ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.setAttribute[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 256.22,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=3.774ms max=12.1ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.incrementAttribute[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 253.33,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=3.799ms max=17.089ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.upsert[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 188.55,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=6.164ms max=21.774ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.query.eq[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 67.86,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=13.812ms max=28.606ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.query.range[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 81.25,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=11.592ms max=25.887ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.query.in[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 46.64,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=19.595ms max=43.221ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.query.orderBy[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 146.36,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=6.283ms max=13.656ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.create[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 788.3,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1.071ms max=10.633ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.delete[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 178.48,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=5.374ms max=19.628ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.get[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 2525.14,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=3.613ms max=13.468ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.exists[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 2988.38,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=3.025ms max=11.239ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.update[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 1093.28,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=8.237ms max=25.444ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.patch[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 276.78,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=8.073ms max=3231.711ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.setAttribute[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 292.99,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=6.693ms max=3403.678ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.incrementAttribute[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 291.45,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=6.054ms max=3393.192ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.upsert[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 778.35,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=14.18ms max=33.276ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.query.eq[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 108.94,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=88.736ms max=148.374ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.query.range[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 121.93,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=80.282ms max=122.159ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.query.in[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 75.88,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=128.451ms max=210.764ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.query.orderBy[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 235.63,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=40.272ms max=63.701ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.create[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 1876.81,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=4.997ms max=20.742ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.delete[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 998.18,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=9.273ms max=24.297ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.contention.increment[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 20.2,
+            "unit": "ops/s",
+            "extra": "ops=349 errors=0 p50=3.463ms max=17280.532ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.query.paginate[dataset=1000,docSize=small,pageSize=100] throughput",
+            "value": 2.16,
+            "unit": "ops/s",
+            "extra": "ops=3 errors=0 p50=427.819ms max=548.405ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.iterate[dataset=1000,docSize=small,pageSize=100] throughput",
+            "value": 2.45,
+            "unit": "ops/s",
+            "extra": "ops=3 errors=0 p50=413.139ms max=418.12ms emulated"
+          },
+          {
+            "name": "store/MongoStore/store.get[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 1476.09,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.698ms max=3.619ms"
+          },
+          {
+            "name": "store/MongoStore/store.exists[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 3545.27,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.239ms max=0.866ms"
+          },
+          {
+            "name": "store/MongoStore/store.update[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 1321.66,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.802ms max=1.24ms"
+          },
+          {
+            "name": "store/MongoStore/store.patch[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 1485.33,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.634ms max=1.89ms"
+          },
+          {
+            "name": "store/MongoStore/store.setAttribute[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 1494.72,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.693ms max=1.368ms"
+          },
+          {
+            "name": "store/MongoStore/store.incrementAttribute[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 1645.54,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.624ms max=1.765ms"
+          },
+          {
+            "name": "store/MongoStore/store.upsert[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 860.73,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1.24ms max=2.478ms"
+          },
+          {
+            "name": "store/MongoStore/store.query.eq[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 433.25,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=2.286ms max=3.492ms"
+          },
+          {
+            "name": "store/MongoStore/store.query.range[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 418.04,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=2.374ms max=2.939ms"
+          },
+          {
+            "name": "store/MongoStore/store.query.in[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 505.37,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=1.95ms max=3.24ms"
+          },
+          {
+            "name": "store/MongoStore/store.query.orderBy[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 371.51,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=2.484ms max=5.075ms"
+          },
+          {
+            "name": "store/MongoStore/store.create[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 3128.6,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.298ms max=5.267ms"
+          },
+          {
+            "name": "store/MongoStore/store.delete[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 1185.02,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.891ms max=8.18ms"
+          },
+          {
+            "name": "store/MongoStore/store.get[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 4654.58,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1.817ms max=5.816ms"
+          },
+          {
+            "name": "store/MongoStore/store.exists[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 9911.79,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.881ms max=4.592ms"
+          },
+          {
+            "name": "store/MongoStore/store.update[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 3615.68,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=2.519ms max=7.754ms"
+          },
+          {
+            "name": "store/MongoStore/store.patch[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 3821.43,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=2.468ms max=7.041ms"
+          },
+          {
+            "name": "store/MongoStore/store.setAttribute[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 3614.77,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=2.679ms max=7.594ms"
+          },
+          {
+            "name": "store/MongoStore/store.incrementAttribute[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 5560.03,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1.608ms max=4.854ms"
+          },
+          {
+            "name": "store/MongoStore/store.upsert[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 2164.06,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=4.159ms max=11.436ms"
+          },
+          {
+            "name": "store/MongoStore/store.query.eq[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 726.16,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=11.461ms max=30.589ms"
+          },
+          {
+            "name": "store/MongoStore/store.query.range[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 724.17,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=11.239ms max=28.115ms"
+          },
+          {
+            "name": "store/MongoStore/store.query.in[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 641.89,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=13.681ms max=33.145ms"
+          },
+          {
+            "name": "store/MongoStore/store.query.orderBy[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 557.96,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=16.015ms max=30.327ms"
+          },
+          {
+            "name": "store/MongoStore/store.create[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 8513.68,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.998ms max=5.14ms"
+          },
+          {
+            "name": "store/MongoStore/store.delete[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 3101.59,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=2.769ms max=8.155ms"
+          },
+          {
+            "name": "store/MongoStore/store.contention.increment[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 5095.07,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1.78ms max=7.328ms"
+          },
+          {
+            "name": "store/MongoStore/store.query.paginate[dataset=1000,docSize=small,pageSize=100] throughput",
+            "value": 25.5,
+            "unit": "ops/s",
+            "extra": "ops=3 errors=0 p50=37.913ms max=42.238ms"
+          },
+          {
+            "name": "store/MongoStore/store.iterate[dataset=1000,docSize=small,pageSize=100] throughput",
+            "value": 26.59,
+            "unit": "ops/s",
+            "extra": "ops=3 errors=0 p50=36.897ms max=39.453ms"
+          },
+          {
+            "name": "pubsub/PostgresPubSub/pubsub.publish[concurrency=1,subscribers=0] throughput",
+            "value": 4995.4,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.19ms max=0.807ms"
+          },
+          {
+            "name": "pubsub/PostgresPubSub/pubsub.publish[concurrency=10,subscribers=0] throughput",
+            "value": 19207.87,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.467ms max=2.363ms"
+          },
+          {
+            "name": "pubsub/PostgresPubSub/pubsub.e2e.latency[ratePerSec=100,subscribers=1] throughput",
+            "value": 100.31,
+            "unit": "ops/s",
+            "extra": "ops=300 errors=0 p50=0.471ms max=3.441ms"
+          },
+          {
+            "name": "pubsub/PostgresPubSub/pubsub.e2e.throughput[messages=1000,publishConcurrency=10,subscribers=1] throughput",
+            "value": 12371.64,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.533ms max=4.379ms"
+          },
+          {
+            "name": "pubsub/PostgresPubSub/pubsub.fanout[messages=1000,subscribers=1] throughput",
+            "value": 4738.64,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.269ms max=0.541ms"
+          },
+          {
+            "name": "pubsub/PostgresPubSub/pubsub.fanout[messages=200,subscribers=5] throughput",
+            "value": 17712.91,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.313ms max=1.119ms"
+          },
+          {
+            "name": "pubsub/PostgresPubSub/pubsub.payload[payloadBytes=100,subscribers=1] throughput",
+            "value": 3587.83,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=0.273ms max=0.402ms"
+          },
+          {
+            "name": "queue/PostgresQueue/queue.send[concurrency=1,payloadBytes=100] throughput",
+            "value": 2160.24,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.471ms max=1.02ms"
+          },
+          {
+            "name": "queue/PostgresQueue/queue.send[concurrency=10,payloadBytes=100] throughput",
+            "value": 4175.92,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=2.357ms max=3.719ms"
+          },
+          {
+            "name": "queue/PostgresQueue/queue.drain.raw[concurrency=1,messages=1000] throughput",
+            "value": 2208.87,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=342.36ms max=458.752ms"
+          },
+          {
+            "name": "queue/PostgresQueue/queue.drain.raw[concurrency=10,messages=1000] throughput",
+            "value": 8674.91,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=180.224ms max=247.595ms"
+          },
+          {
+            "name": "queue/PostgresQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=true] throughput",
+            "value": 2423.17,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=330.039ms max=418.644ms"
+          },
+          {
+            "name": "queue/PostgresQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=false] throughput",
+            "value": 377.84,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1458.569ms max=2652.897ms"
+          },
+          {
+            "name": "queue/PostgresQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=true] throughput",
+            "value": 2481.61,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=328.466ms max=409.469ms"
+          },
+          {
+            "name": "queue/PostgresQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=false] throughput",
+            "value": 377.02,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1438.646ms max=2659.189ms"
+          },
+          {
+            "name": "queue/PostgresQueue/queue.e2e.latency[maxConsumers=10,ratePerSec=100] throughput",
+            "value": 100.27,
+            "unit": "ops/s",
+            "extra": "ops=300 errors=0 p50=1.484ms max=9.667ms"
+          },
+          {
+            "name": "store/PostgresStore/store.get[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 2536.04,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.391ms max=6.259ms"
+          },
+          {
+            "name": "store/PostgresStore/store.exists[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 5001.98,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.191ms max=1.627ms"
+          },
+          {
+            "name": "store/PostgresStore/store.update[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 1505.49,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.686ms max=0.976ms"
+          },
+          {
+            "name": "store/PostgresStore/store.patch[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 1624.32,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.581ms max=0.93ms"
+          },
+          {
+            "name": "store/PostgresStore/store.setAttribute[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 1430.18,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.698ms max=1.24ms"
+          },
+          {
+            "name": "store/PostgresStore/store.incrementAttribute[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 1646.84,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.622ms max=2.074ms"
+          },
+          {
+            "name": "store/PostgresStore/store.upsert[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 1020.33,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.912ms max=1.938ms"
+          },
+          {
+            "name": "store/PostgresStore/store.query.eq[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 562.01,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=1.696ms max=3.928ms"
+          },
+          {
+            "name": "store/PostgresStore/store.query.range[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 464.29,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=2.118ms max=2.771ms"
+          },
+          {
+            "name": "store/PostgresStore/store.query.in[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 520.52,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=1.886ms max=2.531ms"
+          },
+          {
+            "name": "store/PostgresStore/store.query.orderBy[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 759.12,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=1.302ms max=2.183ms"
+          },
+          {
+            "name": "store/PostgresStore/store.create[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 2216.41,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.449ms max=2.142ms"
+          },
+          {
+            "name": "store/PostgresStore/store.delete[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 1418.67,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.745ms max=1.243ms"
+          },
+          {
+            "name": "store/PostgresStore/store.get[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 10199.5,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.886ms max=5.542ms"
+          },
+          {
+            "name": "store/PostgresStore/store.exists[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 18412.82,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.503ms max=1.803ms"
+          },
+          {
+            "name": "store/PostgresStore/store.update[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 5736.71,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1.55ms max=8.823ms"
+          },
+          {
+            "name": "store/PostgresStore/store.patch[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 6983.83,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1.38ms max=3.228ms"
+          },
+          {
+            "name": "store/PostgresStore/store.setAttribute[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 7012.48,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1.388ms max=2.777ms"
+          },
+          {
+            "name": "store/PostgresStore/store.incrementAttribute[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 4274.64,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1.374ms max=85.131ms"
+          },
+          {
+            "name": "store/PostgresStore/store.upsert[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 3963.99,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=2.439ms max=6.746ms"
+          },
+          {
+            "name": "store/PostgresStore/store.query.eq[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 1147.03,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=7.631ms max=17.793ms"
+          },
+          {
+            "name": "store/PostgresStore/store.query.range[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 921.23,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=10.224ms max=21.381ms"
+          },
+          {
+            "name": "store/PostgresStore/store.query.in[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 1034.48,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=8.11ms max=19.235ms"
+          },
+          {
+            "name": "store/PostgresStore/store.query.orderBy[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 1851.68,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=5.218ms max=11.87ms"
+          },
+          {
+            "name": "store/PostgresStore/store.create[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 11116.18,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.865ms max=1.917ms"
+          },
+          {
+            "name": "store/PostgresStore/store.delete[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 5923.36,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1.626ms max=3.721ms"
+          },
+          {
+            "name": "store/PostgresStore/store.contention.increment[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 3049.71,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=2.599ms max=22.151ms"
+          },
+          {
+            "name": "store/PostgresStore/store.query.paginate[dataset=1000,docSize=small,pageSize=100] throughput",
+            "value": 25.15,
+            "unit": "ops/s",
+            "extra": "ops=3 errors=0 p50=38.371ms max=42.598ms"
+          },
+          {
+            "name": "store/PostgresStore/store.iterate[dataset=1000,docSize=small,pageSize=100] throughput",
+            "value": 23.32,
+            "unit": "ops/s",
+            "extra": "ops=3 errors=0 p50=42.828ms max=43.057ms"
+          },
+          {
+            "name": "pubsub/SQLitePubSub/pubsub.publish[concurrency=1,subscribers=0] throughput",
+            "value": 15883.1,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.016ms max=19.481ms"
+          },
+          {
+            "name": "pubsub/SQLitePubSub/pubsub.publish[concurrency=10,subscribers=0] throughput",
+            "value": 19213.4,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.148ms max=15.237ms"
+          },
+          {
+            "name": "pubsub/SQLitePubSub/pubsub.e2e.latency[ratePerSec=100,subscribers=1] throughput",
+            "value": 100.33,
+            "unit": "ops/s",
+            "extra": "ops=300 errors=0 p50=0.107ms max=11.051ms"
+          },
+          {
+            "name": "pubsub/SQLitePubSub/pubsub.e2e.throughput[messages=1000,publishConcurrency=10,subscribers=1] throughput",
+            "value": 15480.36,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.136ms max=12.231ms"
+          },
+          {
+            "name": "pubsub/SQLitePubSub/pubsub.fanout[messages=1000,subscribers=1] throughput",
+            "value": 14196.88,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.031ms max=9.273ms"
+          },
+          {
+            "name": "pubsub/SQLitePubSub/pubsub.fanout[messages=200,subscribers=5] throughput",
+            "value": 47301.45,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.066ms max=0.431ms"
+          },
+          {
+            "name": "pubsub/SQLitePubSub/pubsub.payload[payloadBytes=100,subscribers=1] throughput",
+            "value": 6927.13,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=0.036ms max=10.011ms"
+          },
+          {
+            "name": "pubsub/SQLitePubSub/pubsub.payload[payloadBytes=10240,subscribers=1] throughput",
+            "value": 13171.76,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=0.068ms max=0.179ms"
+          },
+          {
+            "name": "queue/SQLiteQueue/queue.send[concurrency=1,payloadBytes=100] throughput",
+            "value": 16007.43,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.015ms max=18.579ms"
+          },
+          {
+            "name": "queue/SQLiteQueue/queue.send[concurrency=10,payloadBytes=100] throughput",
+            "value": 19296.82,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.148ms max=15.376ms"
+          },
+          {
+            "name": "queue/SQLiteQueue/queue.drain.raw[concurrency=1,messages=1000] throughput",
+            "value": 19031.67,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=52.527ms max=64.422ms"
+          },
+          {
+            "name": "queue/SQLiteQueue/queue.drain.raw[concurrency=10,messages=1000] throughput",
+            "value": 17686.91,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=57.868ms max=73.597ms"
+          },
+          {
+            "name": "queue/SQLiteQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=true] throughput",
+            "value": 3671.8,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=167.248ms max=272.63ms"
+          },
+          {
+            "name": "queue/SQLiteQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=false] throughput",
+            "value": 462.93,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1112.539ms max=2162.164ms"
+          },
+          {
+            "name": "queue/SQLiteQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=true] throughput",
+            "value": 3948.18,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=164.495ms max=258.212ms"
+          },
+          {
+            "name": "queue/SQLiteQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=false] throughput",
+            "value": 465.34,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=1106.248ms max=2149.581ms"
+          },
+          {
+            "name": "queue/SQLiteQueue/queue.e2e.latency[maxConsumers=10,ratePerSec=100] throughput",
+            "value": 100.32,
+            "unit": "ops/s",
+            "extra": "ops=300 errors=0 p50=0.152ms max=12.509ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.get[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 20691.94,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.038ms max=2.195ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.exists[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 58861.62,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.01ms max=5.333ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.update[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 19248.91,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.039ms max=5.587ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.patch[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 16857.72,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.044ms max=12.026ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.setAttribute[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 21386.71,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.034ms max=8.221ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.incrementAttribute[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 24147.01,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.026ms max=10.854ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.upsert[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 9505.43,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.076ms max=11.739ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.query.eq[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 855.59,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=1.098ms max=1.883ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.query.range[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 805.71,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=1.21ms max=1.483ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.query.in[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 1088.9,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=0.89ms max=1.776ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.query.orderBy[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 620.42,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=1.556ms max=2.644ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.create[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 20000.8,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.023ms max=10.494ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.delete[concurrency=1,dataset=1000,docSize=small] throughput",
+            "value": 18246.18,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.032ms max=11.51ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.get[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 37519.23,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.227ms max=1.208ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.exists[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 93773.44,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.092ms max=0.203ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.update[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 22046.83,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.368ms max=8.544ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.patch[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 19510.67,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.355ms max=11.756ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.setAttribute[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 29552.57,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.323ms max=0.541ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.incrementAttribute[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 31197.35,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.242ms max=7.389ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.upsert[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 12438.58,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.627ms max=12.476ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.query.eq[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 938.87,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=10.535ms max=13.181ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.query.range[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 854.18,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=11.485ms max=14.008ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.query.in[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 1129.55,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=8.552ms max=11.076ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.query.orderBy[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 556.51,
+            "unit": "ops/s",
+            "extra": "ops=100 errors=0 p50=17.94ms max=21.561ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.create[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 19792.18,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.243ms max=13.05ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.delete[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 17409.17,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.332ms max=8.298ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.contention.increment[concurrency=10,dataset=1000,docSize=small] throughput",
+            "value": 23573.79,
+            "unit": "ops/s",
+            "extra": "ops=1000 errors=0 p50=0.288ms max=11.297ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.query.paginate[dataset=1000,docSize=small,pageSize=100] throughput",
+            "value": 76.75,
+            "unit": "ops/s",
+            "extra": "ops=3 errors=0 p50=11.583ms max=16.212ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.iterate[dataset=1000,docSize=small,pageSize=100] throughput",
+            "value": 67.39,
+            "unit": "ops/s",
+            "extra": "ops=3 errors=0 p50=14.852ms max=15.073ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.rest.getPost[concurrency=1,posts=1000] throughput",
+            "value": 886.91,
+            "unit": "ops/s",
+            "extra": "ops=200 errors=0 p50=1.065ms max=5.423ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.grpc.getPost[concurrency=1,posts=1000] throughput",
+            "value": 638.16,
+            "unit": "ops/s",
+            "extra": "ops=200 errors=0 p50=1.392ms max=10.961ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.graphql.getPost[concurrency=1,posts=1000] throughput",
+            "value": 536.8,
+            "unit": "ops/s",
+            "extra": "ops=200 errors=0 p50=1.733ms max=8.716ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.rest.feed[concurrency=1,posts=1000] throughput",
+            "value": 88.55,
+            "unit": "ops/s",
+            "extra": "ops=200 errors=0 p50=11.133ms max=15.131ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.grpc.feed[concurrency=1,posts=1000] throughput",
+            "value": 82.58,
+            "unit": "ops/s",
+            "extra": "ops=200 errors=0 p50=11.338ms max=28.082ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.graphql.feed[concurrency=1,posts=1000] throughput",
+            "value": 84.41,
+            "unit": "ops/s",
+            "extra": "ops=200 errors=0 p50=11.469ms max=25.035ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.rest.getPost[concurrency=10,posts=1000] throughput",
+            "value": 1683.88,
+            "unit": "ops/s",
+            "extra": "ops=200 errors=0 p50=5.595ms max=17.203ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.grpc.getPost[concurrency=10,posts=1000] throughput",
+            "value": 1477.27,
+            "unit": "ops/s",
+            "extra": "ops=200 errors=0 p50=5.083ms max=17.351ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.graphql.getPost[concurrency=10,posts=1000] throughput",
+            "value": 893.1,
+            "unit": "ops/s",
+            "extra": "ops=200 errors=0 p50=10.715ms max=14.59ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.rest.feed[concurrency=10,posts=1000] throughput",
+            "value": 94.49,
+            "unit": "ops/s",
+            "extra": "ops=200 errors=0 p50=105.578ms max=108.331ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.grpc.feed[concurrency=10,posts=1000] throughput",
+            "value": 91.12,
+            "unit": "ops/s",
+            "extra": "ops=200 errors=0 p50=99.746ms max=189.53ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.graphql.feed[concurrency=10,posts=1000] throughput",
+            "value": 88.16,
+            "unit": "ops/s",
+            "extra": "ops=200 errors=0 p50=113.181ms max=120.652ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.total[boots=5] throughput",
+            "value": 0.94,
+            "unit": "ops/s",
+            "extra": "ops=5 errors=0 p50=1045.955ms max=1097.859ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.nodeStart[boots=5] throughput",
+            "value": 39.18,
+            "unit": "ops/s",
+            "extra": "ops=5 errors=0 p50=25.084ms max=26.706ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.import[boots=5] throughput",
+            "value": 2.91,
+            "unit": "ops/s",
+            "extra": "ops=5 errors=0 p50=343.409ms max=346.554ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.load[boots=5] throughput",
+            "value": 2.79,
+            "unit": "ops/s",
+            "extra": "ops=5 errors=0 p50=358.089ms max=362.807ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.init[boots=5] throughput",
+            "value": 3.68,
+            "unit": "ops/s",
+            "extra": "ops=5 errors=0 p50=263.324ms max=310.116ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.resolve[boots=5] throughput",
+            "value": 15.95,
+            "unit": "ops/s",
+            "extra": "ops=5 errors=0 p50=63.046ms max=64.487ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.servicesInit[boots=5] throughput",
+            "value": 4.78,
+            "unit": "ops/s",
+            "extra": "ops=5 errors=0 p50=200.802ms max=246.94ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.firstRequest[boots=5] throughput",
+            "value": 16.83,
+            "unit": "ops/s",
+            "extra": "ops=5 errors=0 p50=59.507ms max=60.457ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.warmRequest[boots=5] throughput",
+            "value": 65.16,
+            "unit": "ops/s",
+            "extra": "ops=5 errors=0 p50=14.033ms max=20.66ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.total[boots=5,compileCache=true] throughput",
+            "value": 1.12,
+            "unit": "ops/s",
+            "extra": "ops=5 errors=0 p50=883.95ms max=935.33ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.nodeStart[boots=5,compileCache=true] throughput",
+            "value": 38.85,
+            "unit": "ops/s",
+            "extra": "ops=5 errors=0 p50=26.198ms max=28.148ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.import[boots=5,compileCache=true] throughput",
+            "value": 3.87,
+            "unit": "ops/s",
+            "extra": "ops=5 errors=0 p50=255.066ms max=277.348ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.load[boots=5,compileCache=true] throughput",
+            "value": 3.68,
+            "unit": "ops/s",
+            "extra": "ops=5 errors=0 p50=271.319ms max=279.97ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.init[boots=5,compileCache=true] throughput",
+            "value": 3.64,
+            "unit": "ops/s",
+            "extra": "ops=5 errors=0 p50=270.008ms max=313.262ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.resolve[boots=5,compileCache=true] throughput",
+            "value": 16.27,
+            "unit": "ops/s",
+            "extra": "ops=5 errors=0 p50=61.374ms max=62.259ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.servicesInit[boots=5,compileCache=true] throughput",
+            "value": 4.69,
+            "unit": "ops/s",
+            "extra": "ops=5 errors=0 p50=207.618ms max=251.527ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.firstRequest[boots=5,compileCache=true] throughput",
+            "value": 17.08,
+            "unit": "ops/s",
+            "extra": "ops=5 errors=0 p50=58.884ms max=60.719ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.warmRequest[boots=5,compileCache=true] throughput",
+            "value": 53.75,
+            "unit": "ops/s",
+            "extra": "ops=5 errors=0 p50=19.907ms max=20.611ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.boot[audit=true,mode=warm] throughput",
+            "value": 6.32,
+            "unit": "ops/s",
+            "extra": "ops=6 errors=0 p50=154.272ms max=187.171ms"
           }
         ]
       }

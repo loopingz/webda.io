@@ -2057,6 +2057,25 @@ export async function checkCriticalAttributes(create: (model: any) => AbstractRe
   const repo = new EventRepository<any>(Vault as any, ["uuid"], create(Vault));
   registerRepository(Vault as any, repo as any);
   const uuid = "critical-vault";
+  const secrets = /token\d|hash\d/;
+  const leaks: string[] = [];
+  for (const event of [
+    "Create",
+    "Created",
+    "Update",
+    "Updated",
+    "Patch",
+    "Patched",
+    "PartialUpdate",
+    "PartialUpdated",
+    "Delete",
+    "Deleted"
+  ]) {
+    repo.on(event as any, (payload: any) => {
+      const shown = [payload, { ...payload.object }, { ...payload.patch }, { ...payload.object?.credential }];
+      if (secrets.test(JSON.stringify(shown))) leaks.push(event);
+    });
+  }
   const check = async (message: string, token: string | undefined, hash: string | undefined, note: string) => {
     const loaded: any = await repo.get(uuid);
     assert.deepStrictEqual(
@@ -2149,4 +2168,5 @@ export async function checkCriticalAttributes(create: (model: any) => AbstractRe
   await repo.create({ uuid, note: "d", __token: "token5", credential: { __hash: "hash5", changedAt: 1 } } as any);
   await check("a creation from data should store them", "token5", "hash5", "d");
   await repo.delete(uuid);
+  assert.deepStrictEqual([...new Set(leaks)], [], "an event should not show a secret");
 }

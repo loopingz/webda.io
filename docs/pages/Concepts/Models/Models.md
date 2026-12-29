@@ -361,6 +361,9 @@ export class ApiClient extends UuidModel {
   of the models of Webda carry it: a loaded copy of an object, or an object saved through any method of its
   repository, keeps it. Code of your own that copies an object and needs the attribute uses `assignAll(target, source)`
   in place of `Object.assign`, or `spreadAll(source)` in place of a spread (`@webda/models`);
+- the events of a repository do not show it either. The patch that `Patch` and `Patched` carry (the one of a `save()`
+  too) holds the value under its name, not enumerable: a listener that logs or forwards the event does not send it, one
+  that reads `object.__secretHash` gets it, and what a listener of `Patch` sets in the patch is written;
 - an object rebuilt from the JSON form of another one has lost it: `carryCritical(rebuilt, original)` gives it back,
   at any depth. The `CoreModelAdapter` of `@webda/versioning` does it: a delta never holds a critical attribute, and a
   patched or merged model keeps the ones of the model it was made from;

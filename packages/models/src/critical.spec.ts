@@ -2,9 +2,19 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { inspect } from "node:util";
 import { serialize } from "@webda/serialize";
-import { assignAll, carryCritical, criticalAttributes, defineCritical, spreadAll, withStoredForm } from "./critical.js";
+import {
+  assignAll,
+  carryCritical,
+  criticalAttributes,
+  defineCritical,
+  hideCritical,
+  revealCritical,
+  spreadAll,
+  withStoredForm
+} from "./critical.js";
 import { UuidModel } from "./model.model.js";
 import { checkCriticalAttributes } from "./repositories/conformance.js";
+import { EventRepository } from "./repositories/event.js";
 import { MemoryRepository } from "./repositories/memory.js";
 import { WEBDA_STORAGE } from "./storable.js";
 
@@ -266,6 +276,95 @@ class CriticalTest {
     await repo.update(other as any);
     await account.refresh();
     assert.strictEqual(account.__token, "changed");
+  }
+
+  @test
+  aPatchHidesItsCriticalValues() {
+    const holder = new Account().load({} as any);
+    const patch = {
+      name: "b",
+      __token: "t0k3n",
+      "credential.__hash": "h4sh",
+      "credential.changedAt": 2,
+      credential: { __hash: "h4sh2", changedAt: 3 },
+      "__token.part": "t0k3n2",
+      unknown: { __hash: "kept" }
+    };
+    const shown: any = hideCritical(patch, holder);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(shown)), {
+      name: "b",
+      "credential.changedAt": 2,
+      credential: { changedAt: 3 },
+      unknown: { __hash: "kept" }
+    });
+    assert.ok(!/t0k3n|h4sh/.test(inspect([{ ...shown }, { ...shown.credential }], { depth: 5 })));
+    // Read by name, by the code that asks for it
+    assert.deepStrictEqual(
+      [shown.__token, shown["credential.__hash"], shown.credential.__hash, shown["__token.part"]],
+      ["t0k3n", "h4sh", "h4sh2", "t0k3n2"]
+    );
+    assert.deepStrictEqual(revealCritical(shown), patch);
+    assert.notStrictEqual(shown, patch);
+    assert.strictEqual(Object.keys(patch).length, 7, "the patch given is left as it is");
+
+    // Nothing to hide: no copy
+    assert.strictEqual(hideCritical({ name: "b", "credential.changedAt": 2 }, holder), undefined);
+    assert.strictEqual(hideCritical(this.account(), holder), undefined);
+    assert.strictEqual(
+      hideCritical({ credential: Object.assign(new Credential(), { __hash: "h" }) }, holder),
+      undefined
+    );
+    assert.strictEqual(hideCritical(undefined, holder), undefined);
+    for (const value of [patch, null, "text", [1]]) {
+      assert.strictEqual(revealCritical(value), value);
+    }
+  }
+
+  @test
+  async aListenerOfAPatchReadsAndChangesIt() {
+    const repo = new EventRepository<any>(Account as any, ["uuid"], new MemoryRepository(Account as any, ["uuid"]));
+    (Account as any).getRepository = () => repo;
+    const account = await repo.create(this.account() as any);
+    const seen: any[] = [];
+    repo.on("Patch" as any, ({ object }: any) => {
+      seen.push(JSON.stringify(object), object.__token);
+      object.name = "set by a listener";
+      if (object.__token === "replace me") object.__token = "replaced";
+    });
+    repo.on("Patched" as any, ({ patch }: any) => {
+      seen.push(JSON.stringify(patch), patch.__token);
+    });
+    const patch = { __token: "n3w", credential: { __hash: "n3wh4sh", changedAt: 5 } };
+    await repo.patch(account.uuid, patch as any);
+    assert.deepStrictEqual(seen, [
+      '{"credential":{"changedAt":5}}',
+      "n3w",
+      '{"credential":{"changedAt":5},"name":"set by a listener"}',
+      "n3w"
+    ]);
+    let stored: any = await repo.get(account.uuid);
+    assert.deepStrictEqual(
+      [stored.__token, stored.credential.__hash, stored.credential.changedAt, stored.name],
+      ["n3w", "n3wh4sh", 5, "set by a listener"]
+    );
+    assert.deepStrictEqual(Object.keys(patch), ["__token", "credential"], "the patch given is left as it is");
+
+    await repo.patch(account.uuid, { __token: "replace me" } as any);
+    stored = await repo.get(account.uuid);
+    assert.strictEqual(stored.__token, "replaced");
+
+    // A patch without critical value is the object the listeners are given
+    const plain: any = { name: "c" };
+    await repo.patch(account.uuid, plain);
+    assert.strictEqual(plain.name, "set by a listener");
+
+    // The save of a loaded object
+    seen.length = 0;
+    const loaded: any = (await repo.get(account.uuid)).forUpdate();
+    loaded.credential.__hash = "s4v3d";
+    await loaded.save();
+    assert.ok(!seen.join().includes("s4v3d"), seen.join());
+    assert.strictEqual((await repo.get(account.uuid)).credential.__hash, "s4v3d");
   }
 
   @test

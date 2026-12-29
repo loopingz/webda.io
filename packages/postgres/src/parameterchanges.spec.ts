@@ -125,9 +125,9 @@ class PostgresParameterChangesTest extends WebdaApplicationTest {
   @test
   parametersReadOnlyAtTheStart() {
     // Given once to the repositories, to the models and to the transactions of the operations
+    // `autoCreateTable` is read while the store connects, or before each first statement on a table
     const store = [
       "aggregationFallback",
-      "autoCreateTable",
       "maxGroups",
       "models",
       "strict",
@@ -137,11 +137,7 @@ class PostgresParameterChangesTest extends WebdaApplicationTest {
       "typeCheck"
     ];
     assert.deepStrictEqual(getStartReads("Store"), store);
-    // A shared pool is there at once: the tables are checked before the callback that connects waits
-    assert.deepStrictEqual(
-      getStartReads("Pooled"),
-      store.filter(name => name !== "autoCreateTable")
-    );
+    assert.deepStrictEqual(getStartReads("Pooled"), store);
     assert.deepStrictEqual(getStartReads("Queue"), []);
     assert.deepStrictEqual(getStartReads("PubSub"), []);
   }

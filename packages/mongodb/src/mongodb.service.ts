@@ -16,7 +16,8 @@ import {
   keyToken,
   readPageToken,
   UpdateConditionFailError,
-  useModelMetadata
+  useModelMetadata,
+  ServiceParameters
 } from "@webda/core";
 import type {
   CountResult,
@@ -982,9 +983,15 @@ export class MongoStore<K extends MongoParameters = MongoParameters> extends Sto
    * @param params - the parameters of the connection
    * @returns the collection
    */
-  async _connect(params: MongoParameters = this.parameters): Promise<Collection<Document>> {
-    // Read even when the connection is there: the callback that follows them may come after a first statement
-    const { mongoUrl, options, database, databaseOptions, collection } = params;
+  async _connect(params?: MongoParameters): Promise<Collection<Document>> {
+    // Read even when the connection is there: the callback that follows them may come after a first statement. A
+    // statement that comes before it uses the parameters of the moment, which the callback follows
+    const { mongoUrl, options, database, databaseOptions, collection } =
+      params ??
+      ServiceParameters.untracked(() => {
+        const { mongoUrl, options, database, databaseOptions, collection } = this.parameters;
+        return { mongoUrl, options, database, databaseOptions, collection };
+      });
     this._connectPromise ??= (async () => {
       const client = new MongoClient(SecretString.unwrap(mongoUrl) as string, SecretString.unwrap(options));
       // Kept before it connects, and again after: stop() may have run meanwhile, and runs again after a late init()
@@ -1060,7 +1067,9 @@ export class MongoStore<K extends MongoParameters = MongoParameters> extends Sto
    * @override
    */
   getRawTables(): RawTable[] {
-    return [{ name: this.parameters.collection, root: this.getTableRoot(), models: this.getServedModels() }];
+    // Listed for each scan: it is never the collection of the start
+    const name = ServiceParameters.untracked(() => this.parameters.collection);
+    return [{ name, root: this.getTableRoot(), models: this.getServedModels() }];
   }
 
   /**

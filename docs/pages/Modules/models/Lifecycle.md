@@ -146,14 +146,22 @@ await editable.save(); // nothing changed: nothing is written
   objects.
 - `save()` on the editable model writes the paths that changed, with one patch. An attribute holding an object is
   written by path (`"address.city"`), a list changed in place is written whole, a `Date`, a `Map`, a `Set` or the
-  object of another class is compared with what was read and written whole when it differs. A key that contains a dot
-  is written with the attribute that holds it. A removed key is removed from the record.
+  object of another class, an `ArrayBuffer` is compared with what was read and written whole when it differs. A key
+  that contains a dot, or that is named `constructor`, `prototype` or `__proto__`, is written with the object that
+  holds it. A removed key is removed from the record.
+- What changes while a `save()` is writing stays to save: the next `save()` writes it. A `save()` that fails keeps its
+  changes.
 - `save()` does not read the record back: what another request wrote meanwhile in other paths is kept in the store and
-  is not in the object. `refresh()` reads it again and forgets what was not saved.
+  is not in the object. `refresh()` reads it again and forgets what was not saved, an attribute that the store does
+  not hold excepted. A nested object or a list read before a `refresh()` is no longer part of the model: changing it
+  throws, read it again from the model.
 - A model created with `new` or `Model.create()` is editable, and its `save()` writes it whole.
-- A patch holds the attributes as they were assigned: it does not go through a `toJSON()` that the model wrote to
-  store another form than its attributes (a value computed from another one, for example). Save such a model with
-  `saveWhole(object)`.
+- A model that writes its own `toJSON()`, in its class, in a parent class or on the object, decides what is stored
+  for it (a sealed value, a value computed from another one): its `save()` writes the whole object through it, as the
+  save of a new object does, changed or not. The `toJSON()` that the compiler adds to a model does not count.
+- An attribute behind a getter and a setter is written as its `toJSON()` form when the getter gives another value
+  than the one the model keeps, and a change below what the getter gives is a change of the whole attribute. An
+  accessor that keeps its value elsewhere (the `data` of a `BinaryModel`) follows its own changes.
 - An action (`@Operation`, `@Action`) of a model runs on the editable model: `this.save()` writes what the action
   changed. A [Behavior](../../Concepts/Models/Behaviors.md) changes the editable form of its model, and its change is
   part of the same patch.
@@ -176,10 +184,30 @@ The meaning of a patch is the same in every store:
 | a path (`meta.views`) | the value it names and nothing around it. The objects missing on the way are created |
 | a value `undefined`   | the key is removed, from the object or from a nested one                             |
 
-A path does not go through a list. A store that cannot write a path (the relational SQL stores, DynamoDB) reads the
-object and writes the attribute of the path whole: another write in the same attribute at the same moment can be
-lost, as with a whole save. The condition of a patch (`patch(data, field, expected)`) applies in every case. The
-`Patch` and `Patched` events carry the patch with its paths as keys.
+On the way of a path, a value that is not an object (`null`, a text, a number, a list) is replaced by an object, and
+a path with `undefined` changes nothing when there is no object to remove its key from. A path does not go through a
+list. Every store writes a path in one atomic write: the relational SQL stores, whose columns hold whole attributes,
+read the attribute and write it in one transaction on a locked row, and DynamoDB reads the item only when a value
+that is not a map is on the way, then writes on the condition that it still is not one. The condition of a patch
+(`patch(data, field, expected)`) applies in every case. The `Patch` and `Patched` events carry the patch with its paths
+as keys: a listener that needs the object as the patch leaves it calls `applyPatch(stored, patch)`.
+
+### What the editable model does not see
+
+The editable model records what is changed through it. It cannot follow:
+
+- **`#private` members.** The editable form is another object than the model, and only the model has its `#private`
+  fields and methods. A method, a getter or an action that uses one throws through the editable form
+  (`Post has #private members…`), and `webdac build` warns about each one (`WQL9008`). Declare them with the TypeScript
+  `private` keyword.
+- **A nested value read before `forUpdate()`.** `const meta = post.meta; post.forUpdate(); meta.views++` changes the
+  object without recording it: read the value from the editable form.
+- **An object assigned, then changed through its former reference.** `editable.meta = meta; meta.views++`: the
+  assignment is recorded with the value it had, the later change is not. Change `editable.meta.views`.
+- **One object held by two attributes.** A change is recorded under the attribute it was reached through, not under
+  the other one.
+
+`markChanged(model, ["meta"])` records an attribute by hand in these cases.
 
 ## User-defined lifecycle hooks (prepareCreate, canAct)
 

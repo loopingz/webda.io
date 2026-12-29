@@ -337,8 +337,19 @@ What changes with it:
   nothing when nothing changed: a `Patch` event where there was an `Update`, no event at all for an unchanged object.
   It does not create again a record deleted meanwhile: it throws. A new object (`new Model()`, `Model.create()`) is
   still written whole. To write every attribute of a model that was read, as the generated `PUT` does, call
-  `saveWhole(object)`. Use it too for a model whose own `toJSON()` stores another form than its attributes: a patch
-  holds the attributes as they were assigned, and does not go through it.
+  `saveWhole(object)`. A model that writes its own `toJSON()` is not concerned: its `save()` still writes the whole
+  object through it.
+- **A `save()` no longer writes what did not change.** What `load()` made of the other attributes when the object was
+  read (a default for a missing attribute, a normalized value, a date that was not one) stays as it is stored until
+  the attribute is assigned. An attribute that a `Patch` listener took out of an earlier `patch()` is on the object
+  and is not written by the next `save()`. A model whose `load()` gives `undefined` to an attribute missing from its
+  input loses it in the memory store at each save, as it did at each `patch()`.
+- **A listener of `Patch` gets the changes of a save**, where a listener of `Update` got the object: deleting an
+  attribute of `event.object` takes it out of what is written, also when an accessor of the model holds it. Its keys
+  can be paths (`"meta.views"`): `applyPatch(stored, event.object)` gives the object as the patch leaves it.
+- **An attribute deleted or set to `undefined`, then saved, is removed from the record.** It was left as stored.
+- **`#private` members do not work through the editable model**, which is another object: a method or an action that
+  uses one throws an error that says so, and `webdac build` warns (`WQL9008`). Declare them `private`.
 - **`undefined` in a patch removes the key.** `patch({ note: undefined })` removed the attribute in the memory and file
   stores and was ignored by the others: every store removes it now. Leave the key out of the patch to keep the value.
 - **A patch replaces an attribute.** Firestore merged an object given in a patch with the stored one: it replaces it,
@@ -352,7 +363,9 @@ What changes with it:
 - **`RegistryEntry.get(key)`** returns a read-only entry: `RegistryEntry.put(key, data)` or `forUpdate()` to write it.
 - **`track()`, `DirtyState` and `WEBDA_DIRTY` are gone** from `@webda/utils` and `@webda/models`: `getForUpdate()`
   replaces them. `changesOf(model)` gives the patch that the next save would send.
-- **A `refresh()`** forgets what was changed and not saved.
+- **A `refresh()`** forgets what was changed and not saved, an attribute that the store does not hold excepted. A
+  nested object read before it can no longer be changed: read it again from the model.
+- **A path below `null`, a text, a number or a list** replaces it by an object in every store; SQLite wrote nothing.
 
 See [Reading and saving](../Modules/models/Lifecycle.md#reading-and-saving).
 

@@ -17,6 +17,7 @@ import { ModelNotFoundError } from "./errors.js";
 import {
   forgetLoaded,
   type HydrateOptions,
+  type HydratePath,
   linkToken,
   type LinkTarget,
   loadedOf,
@@ -188,7 +189,7 @@ export class ModelRef<T extends Storable> {
    * @param options - `hydrate` loads links of the model with it
    * @returns the resolved model instance
    */
-  get(options?: HydrateOptions<T>): Promise<T> {
+  get<P extends HydratePath<T>>(options?: HydrateOptions<T, P>): Promise<T> {
     const repository = this.getRepository();
     const key = this.getKey();
     return resolveLink(this[RelationLoaded], key, () => repository.get(key) as Promise<T>, options);
@@ -227,7 +228,7 @@ export class ModelRef<T extends Storable> {
    * @param options - `hydrate` loads links of the model with it
    * @returns the resolved model instance, or null
    */
-  getOrNull(options?: HydrateOptions<T>): Promise<T | null> {
+  getOrNull<P extends HydratePath<T>>(options?: HydrateOptions<T, P>): Promise<T | null> {
     return nullIfNotFound(this.get(options));
   }
 
@@ -538,7 +539,7 @@ export class ModelLink<T extends Storable> implements ModelLinker {
    * @param options - `hydrate` loads links of the target with it
    * @returns the linked model instance
    */
-  async get(options?: HydrateOptions<T>): Promise<T> {
+  async get<P extends HydratePath<T>>(options?: HydrateOptions<T, P>): Promise<T> {
     const key = this[RelationKey];
     if (!key) {
       throw new Error("Relation key is not initialized");
@@ -558,7 +559,7 @@ export class ModelLink<T extends Storable> implements ModelLinker {
    * @param options - `hydrate` loads links of the target with it
    * @returns the linked model instance, or null
    */
-  async getOrNull(options?: HydrateOptions<T>): Promise<T | null> {
+  async getOrNull<P extends HydratePath<T>>(options?: HydrateOptions<T, P>): Promise<T | null> {
     if (!this[RelationKey]) {
       return null;
     }

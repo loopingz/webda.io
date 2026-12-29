@@ -88,6 +88,7 @@ export function forgetLoaded(token: symbol): void {
  * @param key - the primary key of the target
  * @param read - reads the target from the store
  * @param options - the links of the target to hydrate
+ * @param options.hydrate - their paths
  * @returns the target
  * @throws ModelNotFoundError when the link was hydrated and its target does not exist
  */
@@ -95,7 +96,7 @@ export async function resolveLink<T extends object>(
   token: symbol,
   key: unknown,
   read: () => Promise<T>,
-  options?: HydrateOptions<T>
+  options?: { hydrate?: readonly string[] }
 ): Promise<T> {
   const known = loaded.get(token);
   if (known === null) {
@@ -103,7 +104,7 @@ export async function resolveLink<T extends object>(
   }
   const model = (known as T | undefined) ?? (await read());
   if (options?.hydrate?.length) {
-    await loadLinks([model], options.hydrate as readonly string[]);
+    await loadLinks([model], options.hydrate);
   }
   return model;
 }
@@ -154,14 +155,14 @@ export type HydratePath<T, D extends readonly unknown[] = [1, 1]> = {
 /**
  * Option of the methods that load models
  */
-export interface HydrateOptions<T> {
+export interface HydrateOptions<T, P extends HydratePath<T> = HydratePath<T>> {
   /**
    * Links to load with the models: each link is read with the others of its level, with one read per linked model
    * whatever the number of models
    *
    * The link stays a link: `await link.get()` then answers without reading the store, and `link.loaded` is the model.
    */
-  hydrate?: readonly HydratePath<T>[];
+  hydrate?: readonly P[];
 }
 
 /**

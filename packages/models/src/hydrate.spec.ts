@@ -4,7 +4,7 @@ import { track } from "../../utils/lib/dirty";
 import { ModelNotFoundError } from "./errors";
 import { hydrateLinks, type HydratePath } from "./hydrate";
 import { UuidModel } from "./model.model";
-import { ModelLink, ModelLinksArray, ModelLinksSimpleArray, ModelParent, ModelRelated } from "./relations";
+import { ModelLink, ModelLinksArray, ModelLinksSimpleArray, ModelParent, ModelRef, ModelRelated } from "./relations";
 import { registerRepository, useRepository } from "./repositories/hooks";
 import { MemoryRepository } from "./repositories/memory";
 import { WEBDA_STORAGE } from "./storable";
@@ -488,6 +488,10 @@ class HydrateTest {
     void (() => Task.ref("t01").get({ hydrate: ["owner.manager.manager", "project.customer"] }));
     void (() => Task.query("status = 'open'", { hydrate: ["owner", "watchers.manager"] }));
     void (() => new ModelLink(Task).get({ hydrate: ["assignees"] }));
+    // A reference or a link to a model is one to the model it extends
+    const reference: ModelRef<UuidModel> = Task.ref("t01");
+    const parent: ModelLink<UuidModel> = new ModelLink(Task);
+    assert.ok(reference && parent);
     // The paths of a model stop at its links, so a model that links to itself still has paths
     const path: PropertyPaths<User> = "manager";
     assert.strictEqual(path, "manager");

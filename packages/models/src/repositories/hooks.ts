@@ -66,7 +66,7 @@ export type ModelQueryParameters = QueryParameters & { hydrate?: never };
 function queryArguments(
   query: unknown,
   params: any,
-  options: HydrateOptions<any> | undefined
+  options: { hydrate?: readonly string[] } | undefined
 ): { params: any; hydrate?: readonly string[] } {
   if (
     options === undefined &&
@@ -77,7 +77,7 @@ function queryArguments(
     const { hydrate, ...others } = params;
     return { params: typeof query === "string" ? undefined : others, hydrate };
   }
-  return { params, hydrate: options?.hydrate as readonly string[] | undefined };
+  return { params, hydrate: options?.hydrate };
 }
 
 /** Static repository operations supplied by the storage mixin. */

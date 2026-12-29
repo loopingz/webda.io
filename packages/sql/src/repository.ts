@@ -365,13 +365,12 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   }
 
   /**
-   * The stored form of an object, of a patch or of the item of a collection: its JSON form, with the critical
-   * attributes that only a store reads
+   * The stored form of an object or of a patch: its JSON form, with the critical attributes that only a store reads
    * @param value - what is written
    * @returns plain JSON data
    */
   protected toStoredData(value: any): any {
-    return value === undefined ? undefined : withStoredForm(() => JSON.parse(JSON.stringify(value)));
+    return withStoredForm(() => JSON.parse(JSON.stringify(value)));
   }
 
   /**
@@ -750,7 +749,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
       const key = this.getPrimaryKey(located).toString();
       const attr = String(collection);
       // The item is bound as a parameter: inlining it would break (and inject) on any quote, e.g. a file named l'été.png
-      const args: any[] = [JSON.stringify(this.toStoredData(item))];
+      const args: any[] = [withStoredForm(() => JSON.stringify(item))];
       let q = `UPDATE ${this.table} SET data = ${this.dialect.setCollectionItem(attr, 1, index, this.updatedAt())} WHERE ${this.rowCondition(located, args)}`;
       q += this.getItemCondition(key, index, itemWriteConditionField, itemWriteCondition, args, {
         equals: (field, param) => this.dialect.collectionItemCondition(attr, index, field, param),

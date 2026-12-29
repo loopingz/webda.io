@@ -3,7 +3,8 @@ import {
   StoreNotFoundError,
   UpdateConditionFailError,
   WebdaError,
-  useApplication
+  useApplication,
+  withStoredForm
 } from "@webda/core";
 import type { ModelClass } from "@webda/core";
 import { decodePrimaryKey, encodePrimaryKey, keyToken } from "@webda/models";
@@ -1407,7 +1408,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     }
     const column = target.column.name;
     // The item is bound as a parameter: inlining it would break (and inject) on any quote
-    const args: unknown[] = [JSON.stringify(this.toStoredData(item))];
+    const args: unknown[] = [withStoredForm(() => JSON.stringify(item))];
     const sets = [`${this.q(column)} = ${this.sql.columnJsonSetItem(column, 1, index)}`, ...this.lastUpdateSet(args)];
     let q = `UPDATE ${this.q(this.table)} SET ${sets.join(", ")} WHERE ${this.pkCondition(primaryKey, args)}`;
     q += this.getItemCondition(key, index, itemWriteConditionField, itemWriteCondition, args, {

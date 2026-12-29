@@ -53,6 +53,15 @@ class MfaBehaviorTest extends WebdaApplicationTest {
   }
 
   @test
+  storedDataWithoutFactorsIsHydrated() {
+    // A record whose factors were removed, or written as null
+    const user = new User().load({ uuid: "u-no-factors", mfa: { factors: null, __recoveryCodes: ["hashed"] } } as any);
+    assert.deepStrictEqual(user.mfa.factors, {});
+    assert.deepStrictEqual(user.mfa.methods(), []);
+    assert.deepStrictEqual(user.mfa.__recoveryCodes, ["hashed"]);
+  }
+
+  @test
   aCopyKeepsTheRecoveryCodes() {
     const mfa = new MFA({ factors: {}, __recoveryCodes: ["hashed"] });
     assert.ok(!JSON.stringify(mfa).includes("hashed"));

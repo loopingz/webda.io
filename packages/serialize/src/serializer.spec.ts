@@ -7,6 +7,7 @@ import {
   unregisterSerializer,
   deserialize,
   ObjectSerializer,
+  SERIALIZED_ATTRIBUTES,
   serializeRaw,
   deserializeRaw,
   Constructor,
@@ -1345,5 +1346,37 @@ class Serializer {
       type: "object",
       prototype: { attribute: { type: "Date" } }
     });
+  }
+
+  @test
+  hiddenAttributes() {
+    /** Holds an attribute where `for...in` does not look, and lists it */
+    class Holder {
+      name = "a";
+      declare secret?: string;
+      listed = true;
+
+      [SERIALIZED_ATTRIBUTES](): string[] {
+        return this.listed ? ["secret", "name"] : [];
+      }
+    }
+    const holder = new Holder();
+    // Without value, it is described as an attribute without value is
+    const fields = { name: "a", listed: true };
+    assert.deepStrictEqual(serializeRaw(holder), {
+      value: { ...fields, secret: undefined },
+      $serializer: { secret: { type: "undefined" }, type: "object" }
+    });
+    assert.strictEqual(
+      serialize(holder),
+      `{"$serializer":{"secret":{"type":"undefined"},"type":"object"},"value":{"name":"a","listed":true}}`
+    );
+    Object.defineProperty(holder, "secret", { value: new Date(0), enumerable: false });
+    assert.deepStrictEqual(serializeRaw(holder), {
+      value: { ...fields, secret: new Date(0) },
+      $serializer: { secret: { type: "Date" }, type: "object" }
+    });
+    holder.listed = false;
+    assert.deepStrictEqual(serializeRaw(holder), { name: "a", listed: false });
   }
 }

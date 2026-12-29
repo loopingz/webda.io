@@ -1878,7 +1878,7 @@ export async function checkCriticalAttributes(create: (model: any) => AbstractRe
   loaded.__token = "token2";
   loaded.credential.__hash = "hash2";
   await repo.update(loaded);
-  loaded = await check("an update should write them", "token2", "hash2", "a");
+  await check("an update should write them", "token2", "hash2", "a");
 
   await repo.patch(uuid, { credential: credential("hash3") } as any);
   await check("a patch with a behavior should write its secret", "token2", "hash3", "a");

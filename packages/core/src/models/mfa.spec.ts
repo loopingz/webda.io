@@ -22,7 +22,7 @@ import {
   verifyMfaProof
 } from "./mfa.model.js";
 import { Ident } from "./ident.model.js";
-import { WEBDA_STORAGE } from "@webda/models";
+import { MemoryRepository, WEBDA_STORAGE } from "@webda/models";
 import { runWithContext } from "../contexts/execution.js";
 import { useCrypto } from "../services/cryptoservice.service.js";
 import * as WebdaError from "../errors/errors.js";
@@ -233,6 +233,104 @@ class MfaBehaviorTest extends WebdaApplicationTest {
     assert.deepStrictEqual(secret, TOTP_SECRET);
     assert.strictEqual(reloaded.mfa.consumeRecoveryCode("code-1"), true);
     assert.strictEqual(reloaded.mfa.hasRecoveryCodes(), false);
+  }
+
+  @test
+  async theStoredRecordOfAUserIsTheOneOfTheFormerVersions() {
+    // What a store wrote when these attributes were class fields: a record must stay as it was, and an attribute
+    // without value is still described
+    const storage = new Map<string, string>();
+    const repository = new MemoryRepository(User as any, ["uuid"], undefined, storage);
+    await repository.create(
+      new User().load({
+        uuid: "stored-user",
+        displayName: "a",
+        password: { __hash: "H", changedAt: 1 },
+        mfa: { __recoveryCodes: ["c1"], factors: { totp: { data: { __ciphertext: "CT" }, enabledAt: 2 } } },
+        keys: { publicKeys: [], __keyring: { k: 1 }, __escrows: { recovery: { e: 1 } }, __archives: [{ a: 1 }] }
+      } as any) as any
+    );
+    await repository.create(new User().load({ uuid: "empty-user" } as any) as any);
+    const none = { type: "undefined" };
+    const counters = { _mfaVerifiedAttempts: 0, _mfaAttempts: 0, _passwordAttempts: 0, _escrowAttempts: 0 };
+    const types = {
+      _lastMfaVerifiedAttemptAt: none,
+      _lastMfaAttemptAt: none,
+      _lastPasswordAttemptAt: none,
+      __knownSources: none,
+      __credentialChangedAt: none,
+      _lastEscrowAttemptAt: none,
+      _avatar: none,
+      locale: none,
+      email: none,
+      type: "@webda/models/Webda/User"
+    };
+    assert.deepStrictEqual(JSON.parse(storage.get("stored-user")), {
+      __type: "Webda/User",
+      value: {
+        uuid: "stored-user",
+        displayName: "a",
+        password: { __hash: "H", changedAt: 1 },
+        mfa: { factors: { totp: { data: { __ciphertext: "CT" }, enabledAt: 2 } }, __recoveryCodes: ["c1"] },
+        keys: {
+          publicKeys: [],
+          devices: [],
+          __keyring: { k: 1 },
+          __escrows: { recovery: { e: 1 } },
+          __archives: [{ a: 1 }]
+        },
+        ...counters
+      },
+      $serializer: {
+        ...types,
+        mfa: { __revision: none, __recoveryCodes: { type: "array" }, type: "object" },
+        keys: {
+          publicKeys: { type: "array" },
+          devices: { type: "array" },
+          __revision: none,
+          __archives: { type: "array" },
+          type: "object"
+        }
+      }
+    });
+    assert.deepStrictEqual(JSON.parse(storage.get("empty-user")), {
+      __type: "Webda/User",
+      value: {
+        uuid: "empty-user",
+        password: {},
+        mfa: { factors: {} },
+        keys: { publicKeys: [], devices: [] },
+        ...counters
+      },
+      $serializer: {
+        ...types,
+        displayName: none,
+        password: { changedAt: none, __hash: none, type: "object" },
+        mfa: { __revision: none, __recoveryCodes: none, type: "object" },
+        keys: {
+          publicKeys: { type: "array" },
+          devices: { type: "array" },
+          __revision: none,
+          __keyring: none,
+          __escrows: none,
+          __archives: none,
+          type: "object"
+        }
+      }
+    });
+    // An Ident without tokens: its encrypted field is described too
+    const idents = new Map<string, string>();
+    await new MemoryRepository(Ident as any, ["providerUid", "provider"], undefined, idents).create(
+      new Ident().load({ provider: "email", providerUid: "a" } as any) as any
+    );
+    const { $serializer } = JSON.parse([...idents.values()][0]);
+    assert.deepStrictEqual($serializer.tokens, { __ciphertext: none, type: "object" });
+    // A record written by a former version loads
+    const loaded: any = await repository.get("stored-user");
+    assert.deepStrictEqual(
+      [loaded.password.__hash, loaded.mfa.__recoveryCodes, loaded.keys.__keyring, loaded.mfa.totp.__ciphertext],
+      ["H", ["c1"], { k: 1 }, "CT"]
+    );
   }
 
   @test

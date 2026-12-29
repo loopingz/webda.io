@@ -18,7 +18,7 @@ import { LoadParameters } from "./types.js";
 import { RepositoryStorageClassMixIn } from "./repositories/hooks.js";
 import { isStored, protectedPatch, rememberProtected, writeConditionOf } from "./protectedwrites.js";
 import { convertToPublicForm, setDefaultDTO, toJSONData } from "./dto.js";
-import { assignAll, copyCritical, spreadAll, criticalAttributes, isStoredForm } from "./critical.js";
+import { assignAll, spreadAll, criticalAttributes, isStoredForm } from "./critical.js";
 
 /**
  * Make all properties optional except those in K.
@@ -95,7 +95,10 @@ export class ModelSerializer extends ObjectSerializer {
       fields[key] = obj[key];
     }
     if (isStoredForm()) {
-      copyCritical(fields, obj);
+      // One without value too: it is described as the class field it was
+      for (const name of criticalAttributes(obj)) {
+        fields[name] = obj[name];
+      }
     }
     for (const key of Object.keys(storage)) {
       const value = obj[key];

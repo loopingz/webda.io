@@ -6,6 +6,8 @@
  * names it still reads it. Only a store reads the full form, with {@link withStoredForm}.
  */
 
+import { SERIALIZED_ATTRIBUTES } from "@webda/serialize";
+
 /** The critical attributes of the classes, by prototype: the ones of the parent classes first */
 const declared = new WeakMap<object, readonly string[]>();
 
@@ -192,6 +194,19 @@ export function defineCritical(type: { prototype: any }, names: readonly string[
       }
     });
   }
+  Object.defineProperty(prototype, SERIALIZED_ATTRIBUTES, {
+    configurable: true,
+    writable: true,
+    enumerable: false,
+    /**
+     * What a serializer adds to the enumerable attributes: the critical ones for a store, one without value
+     * included, as the records hold the class fields they were
+     * @returns their names while a stored form is read
+     */
+    value: function storedAttributes(this: any): readonly string[] {
+      return storedForms > 0 ? criticalAttributes(this) : [];
+    }
+  });
   const toJSON: (() => any) | undefined = prototype.toJSON;
   Object.defineProperty(prototype, "toJSON", {
     configurable: true,

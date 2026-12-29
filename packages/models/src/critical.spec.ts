@@ -6,6 +6,7 @@ import { assignAll, carryCritical, criticalAttributes, defineCritical, spreadAll
 import { UuidModel } from "./model.model.js";
 import { checkCriticalAttributes } from "./repositories/conformance.js";
 import { MemoryRepository } from "./repositories/memory.js";
+import { WEBDA_STORAGE } from "./storable.js";
 
 /** A credential held by a model, as the compiler writes a behavior */
 class Credential {
@@ -148,6 +149,7 @@ class CriticalTest {
     cleared.__token = undefined;
     assert.strictEqual(assignAll(target, cleared).__token, undefined);
     assert.strictEqual(spreadAll(undefined), undefined);
+    assert.strictEqual(assignAll(target, undefined, null).__token, undefined);
   }
 
   @test
@@ -155,7 +157,11 @@ class CriticalTest {
     const account = this.account();
     (account as any).self = account;
     const rebuilt = new Account().load(JSON.parse(JSON.stringify({ ...account, self: undefined })));
+    (rebuilt as any).self = rebuilt;
     assert.strictEqual(rebuilt.__token, undefined);
+    assert.strictEqual(carryCritical(rebuilt, undefined).__token, undefined);
+    // A secret the original never had is not created
+    assert.ok(!Object.hasOwn(carryCritical(new Account(), new Account()), "__token"));
     assert.strictEqual(carryCritical(rebuilt, account), rebuilt);
     assert.deepStrictEqual([rebuilt.__token, rebuilt.credential.__hash], ["t0k3n", "h4sh"]);
     // What the rebuilt object no longer holds is not created
@@ -163,6 +169,26 @@ class CriticalTest {
     bare.credential = undefined;
     assert.strictEqual(carryCritical(bare, account).credential, undefined);
     assert.strictEqual(bare.__token, "t0k3n");
+  }
+
+  @test
+  aClassWithoutToJSONIsCompleted() {
+    /** Serialized as it is */
+    class Bare {
+      declare __key?: string;
+      name = "a";
+
+      static {
+        defineCritical(this, ["__key"]);
+      }
+    }
+    const bare = new Bare();
+    bare.__key = "k3y";
+    assert.strictEqual(JSON.stringify(bare), `{"name":"a"}`);
+    assert.strictEqual(
+      withStoredForm(() => JSON.stringify(bare)),
+      `{"name":"a","__key":"k3y"}`
+    );
   }
 
   @test
@@ -207,6 +233,27 @@ class CriticalTest {
     const copy = new Dated().load(dated as any);
     assert.strictEqual(copy.__token, "SECOND");
     assert.ok(copy.since instanceof Date && !Object.keys(copy).includes("__token"));
+  }
+
+  @test
+  aSecretWithoutValueIsStoredAsAnAttributeWithoutValue() {
+    // What a class field without value gives: the records are the ones written before the attribute was critical
+    const account = new Account().load({ name: "a", credential: { changedAt: 1 } } as any);
+    const stored = withStoredForm(() => serialize(account));
+    assert.deepStrictEqual(JSON.parse(stored).$serializer, {
+      __token: { type: "undefined" },
+      credential: { __hash: { type: "undefined" }, type: "object" },
+      type: "@webda/models/Account"
+    });
+    assert.ok(!serialize(account).includes("__token") && !serialize(account).includes("__hash"));
+    // With its accessors holding a value, a model is serialized from a copy of its attributes
+    (account as any)[WEBDA_STORAGE] = { held: 1 };
+    assert.deepStrictEqual(JSON.parse(withStoredForm(() => serialize(account))).$serializer.__token, {
+      type: "undefined"
+    });
+    account.__token = "t0k3n";
+    assert.strictEqual(JSON.parse(withStoredForm(() => serialize(account))).value.__token, "t0k3n");
+    assert.ok(!serialize(account).includes("t0k3n"));
   }
 
   @test

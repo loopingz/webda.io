@@ -324,12 +324,12 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
         );
         const found = new Map<string, CosmosDocument>();
         results.forEach(({ response, error }, i) => {
-          const status = response?.statusCode ?? error?.code;
-          if (status === 404) return;
-          if (error || !response || response.statusCode >= 300) {
-            throw error ?? new Error(`Cosmos answered ${status} reading '${keys[i]}'`);
+          // A read that did not succeed has an error and no response
+          if (error) {
+            if (error.code === 404) return;
+            throw error;
           }
-          const resource = response.resourceBody as CosmosDocument | undefined;
+          const resource = response?.resourceBody as CosmosDocument | undefined;
           if (resource && this.reachesRow(resource.__type)) {
             found.set(keys[i], resource);
           }

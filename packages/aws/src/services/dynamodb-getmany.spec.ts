@@ -30,15 +30,14 @@ function fakeClient(items: Map<string, any>, processed: number = 100) {
       const keys: string[] = Keys.map((key: any) => key.uuid);
       assert.ok(keys.length <= 100, "DynamoDB refuses more than 100 keys");
       requests.push(keys);
+      // DynamoDB answers in no order
+      const answered = keys
+        .slice(0, processed)
+        .filter(key => items.has(key))
+        .map(key => structuredClone(items.get(key)))
+        .reverse();
       return {
-        // DynamoDB answers in no order
-        Responses: {
-          [table]: keys
-            .slice(0, processed)
-            .filter(key => items.has(key))
-            .map(key => structuredClone(items.get(key)))
-            .reverse()
-        },
+        Responses: answered.length ? { [table]: answered } : {},
         UnprocessedKeys: keys.length > processed ? { [table]: { Keys: Keys.slice(processed) } } : {}
       };
     }
@@ -68,6 +67,9 @@ class DynamoGetManyTest {
     assert.notStrictEqual(objects[4], objects[150], "a key given twice is answered with two objects");
     objects[4].tags.push("b");
     assert.deepStrictEqual(objects[150].tags, ["a"]);
+    // Nothing is asked for no key
+    assert.deepStrictEqual(await repo.getMany([]), []);
+    assert.strictEqual(requests.length, 2);
   }
 
   @test

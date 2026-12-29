@@ -55,6 +55,9 @@ class FireStoreGetManyTest {
     assert.notStrictEqual(objects[4], objects[150], "a key given twice is answered with two objects");
     objects[4].tags.push("b");
     assert.deepStrictEqual(objects[150].tags, ["a"]);
+    // Nothing is asked for no key
+    assert.deepStrictEqual(await repo.getMany([]), []);
+    assert.strictEqual(requests.length, 2);
   }
 
   @test

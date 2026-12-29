@@ -343,6 +343,16 @@ export class MongoRepositoryOfflineTest {
     const { $and, ...filter } = calls.find[0][0];
     assert.deepStrictEqual(filter, { _id: { $in: ["b", "a"] } });
     assert.ok(JSON.stringify($and).includes("Test/Item"), "the filter is restricted to the model");
+    // Nothing is asked for no key
+    assert.deepStrictEqual(await repo.getMany([]), []);
+    assert.strictEqual(calls.find.length, 1);
+    // A model without metadata has every document of the collection
+    const rows = this.fake(Row, { docs: [{ _id: "r", uuid: "r", n: 1 }] });
+    assert.deepStrictEqual(
+      (await rows.repo.getMany(["r", "missing"])).map((row: any) => row?.n),
+      [1, undefined]
+    );
+    assert.deepStrictEqual(rows.calls.find[0][0], { _id: { $in: ["r", "missing"] } });
   }
 
   @test

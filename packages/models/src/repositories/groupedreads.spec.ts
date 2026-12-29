@@ -74,6 +74,23 @@ class GroupedReadsTest {
   }
 
   @test
+  async readsOfATickAreGroupedOutsideNode() {
+    const node = globalThis.process;
+    let reads: Promise<Owner>[];
+    (globalThis as any).process = undefined;
+    try {
+      reads = [link(Owner, "o0").get(), link(Owner, "o1").get()];
+    } finally {
+      globalThis.process = node;
+    }
+    assert.deepStrictEqual(
+      (await Promise.all(reads)).map(owner => owner.name),
+      ["owner 0", "owner 1"]
+    );
+    assert.deepStrictEqual(this.owners.reads, { get: [], getMany: [["o0", "o1"]] });
+  }
+
+  @test
   async linksAskedTogetherAreReadTogether() {
     const owners = await Promise.all(["o3", "o0", "o4"].map(key => link(Owner, key).get()));
     assert.deepStrictEqual(

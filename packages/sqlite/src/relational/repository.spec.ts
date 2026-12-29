@@ -900,7 +900,29 @@ export class SQLiteRelationalRepositoryTest extends WebdaApplicationTest {
 
   @test
   async pathPatches() {
-    await checkPathPatches(this.repo(RelPost) as any, { attribute: "title", removable: "day", object: "meta" });
+    await checkPathPatches(this.repo(RelPost) as any, { attribute: "title", removable: "note", object: "meta" });
+    // The attribute of a path is read and written in one transaction, on a row that is locked
+    const repo: any = this.repo(RelPost);
+    const statements: string[] = [];
+    const { transact } = repo;
+    repo.transact = (fn: any) =>
+      transact((tx: any) =>
+        fn({
+          query: (q: string, values: any[]) => {
+            statements.push(q.split(" ")[0]);
+            return tx.query(q, values);
+          }
+        })
+      );
+    await repo.create({ uuid: "locked", title: "t", meta: { a: 1 } });
+    await repo.patch("locked", { "meta.b": 2 });
+    assert.deepStrictEqual(statements, ["UPDATE", "SELECT", "UPDATE"]);
+    await repo.patch("locked", { title: "u" });
+    assert.strictEqual(statements.length, 3, "a patch without path needs no transaction");
+    assert.deepStrictEqual((await repo.get("locked")).meta, { a: 1, b: 2 });
+    await assert.rejects(() => repo.patch("absent", { "meta.b": 2 }));
+    await assert.rejects(() => repo.patch("locked", { "meta.b": 3 }, "title", "other"));
+    assert.deepStrictEqual((await repo.get("locked")).meta, { a: 1, b: 2 });
   }
 
   @test

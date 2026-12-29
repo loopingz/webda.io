@@ -9,6 +9,7 @@ import {
   registerOperation,
   registerSchema,
   runAsSystem,
+  applyPatch,
   Service,
   ServiceParameters,
   Session,
@@ -794,7 +795,8 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     repo.on("Update", ({ object }: any) => this.prepareStored(object, object));
     repo.on("Patch", async ({ object_id, object }: any) => {
       const current = await runAsSystem(() => StoredWorkflow.ref(object_id).get());
-      await this.prepareStored({ ...current, ...object, uuid: object_id }, object);
+      // The keys of a patch are attributes or paths: the workflow is checked as the patch leaves it
+      await this.prepareStored({ ...applyPatch(current, object), uuid: object_id }, object);
     });
     // Partial updates (increments, collections, attribute removal) would skip the validation
     repo.on("PartialUpdate", () => {

@@ -26,8 +26,8 @@ export {
   clearChanges
 } from "./tracking.js";
 export type { ModelChanges } from "./tracking.js";
-export { applyPath, foldPaths, hasPaths, isUnsafePath, readPatch, splitPatch } from "./paths.js";
-export type { PatchWrites } from "./paths.js";
+export { applyPatch, applyPath, foldPaths, hasPaths, isUnsafePath, readPatch, splitPatch, writesOn } from "./paths.js";
+export type { PatchWrites, PathWrite } from "./paths.js";
 export { markChanged, markWritten, saveWhen, withStoredAttributes } from "./protectedwrites.js";
 export { decodePrimaryKey, encodePrimaryKey } from "@webda/utils";
 export * from "./visibility.js";

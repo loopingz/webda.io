@@ -608,9 +608,9 @@ class TrackingTest {
       return patch(key, data, ...condition);
     };
     const loud = await Loud.ref("l").getForUpdate();
-    // Nothing changed: nothing is written
+    // Changed or not, it is written
     await loud.save();
-    assert.deepStrictEqual(patches, []);
+    assert.strictEqual(patches.length, 1);
     loud.locale = "fr";
     await loud.save();
     loud.locale = "it";
@@ -822,6 +822,13 @@ class TrackingTest {
     assert.strictEqual(account.name, "start");
     assert.strictEqual(account.locale, "it");
     assert.deepStrictEqual(changesOf(account)!.patch, {});
+    // What the store does not hold stays on the object, and is still to save
+    account.slug = "kept";
+    account.name = "lost again";
+    await account.refresh();
+    assert.deepStrictEqual(changesOf(account)!.patch, { slug: "kept" });
+    await account.save();
+    assert.strictEqual(((await this.repo.get("a")) as any).slug, "kept");
     // A new object that is refreshed is still one the application created: it can be saved
     const copy = new Account({ uuid: "a" });
     await copy.refresh();

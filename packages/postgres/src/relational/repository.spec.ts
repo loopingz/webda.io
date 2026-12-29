@@ -855,7 +855,7 @@ export class RelationalRepositoryTest extends WebdaApplicationTest {
       counter: "views",
       collection: "files"
     });
-    await checkPathPatches(repo, { attribute: "title", removable: "day", object: "meta" });
+    await checkPathPatches(repo, { attribute: "title", removable: "note", object: "meta" });
     // Collections held by a junction table
     for (const uuid of ["t1", "t2", "t3"]) await this.insert("rel_tag", { uuid, label: uuid, __type: "Rel/Tag" });
     await repo.create({ uuid: "tagged", title: "start", tags: ["t1", "t2"] });

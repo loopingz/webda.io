@@ -176,15 +176,23 @@ export class PostgresDialect implements SQLDialect {
       const stored = `${json} #> ${bound}`;
       expression = `jsonb_set(${expression}, ${bound}, CASE WHEN jsonb_typeof(${stored}) = 'object' THEN ${stored} ELSE '{}'::jsonb END)`;
     }
-    expression = `(${this.shallowMerge(expression, attributes, args)})`;
+    const gone = [...removed.map(key => [key]), ...paths.filter(({ value }) => value === undefined).map(p => p.path)];
+    expression = this.shallowMerge(expression, attributes, args);
+    // `||` binds less than the operators that follow
+    if (written.length || gone.length) expression = `(${expression})`;
     for (const { path, value } of written) {
       const bound = bind(path);
       args.push(JSON.stringify(value));
       expression = `jsonb_set(${expression}, ${bound}, $${args.length}::jsonb)`;
     }
-    const gone = [...removed.map(key => [key]), ...paths.filter(({ value }) => value === undefined).map(p => p.path)];
     for (const path of gone) {
-      expression = `(${expression} #- ${bind(path)})`;
+      const bound = bind(path);
+      // `#-` refuses a key in a list: nothing is removed from what is not an object
+      const target =
+        path.length === 1
+          ? bound
+          : `CASE WHEN jsonb_typeof(${json} #> ${bind(path.slice(0, -1))}) = 'object' THEN ${bound} ELSE '{}'::text[] END`;
+      expression = `(${expression} #- ${target})`;
     }
     return expression;
   }

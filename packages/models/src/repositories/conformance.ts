@@ -1738,8 +1738,9 @@ export interface PathPatchOptions {
  *
  * A key of a patch is an attribute or a nested path. An attribute is replaced by its value, never merged with it. A
  * path writes the value it names and nothing around it, creates the objects missing on the way, and replaces the value
- * it names when it is an object. `undefined` removes the key, of the object or of a nested one. The condition of a
- * patch applies to its paths too.
+ * it names when it is an object. On its way, a value that is not an object (`null`, a text, a number, a list) is
+ * replaced by one. `undefined` removes the key, of the object or of a nested one, and changes nothing when there is no
+ * object to remove it from. The condition of a patch applies to its paths too.
  *
  * @param repo - the repository to check, e.g. the `EventRepository` of a store
  * @param options - the attributes to write
@@ -1825,6 +1826,49 @@ export async function checkPathPatches(repo: Repository<any>, options: PathPatch
   assert.deepStrictEqual((await read(key)).object, { q: { r: "s" } }, "a path should create its attribute");
   await repo.setAttribute(key, `${object}.q.r` as any, "t" as any);
   assert.deepStrictEqual((await read(key)).object, { q: { r: "t" } }, "setAttribute should take a path");
+
+  // On the way of a path, what is not an object is replaced by one
+  const odd = () => ({ none: null, text: "t", count: 3, list: [1, { n: 1 }], kept: { k: 1 } });
+  await patch(key, { [object]: odd() });
+  await patch(key, {
+    [`${object}.none.a`]: undefined,
+    [`${object}.text.a`]: undefined,
+    [`${object}.list.n`]: undefined,
+    [`${object}.missing.a.b`]: undefined
+  });
+  assert.deepStrictEqual((await read(key)).object, odd(), "there is nothing to remove from what is not an object");
+  await patch(key, {
+    [`${object}.none.a`]: 1,
+    [`${object}.text.a.b`]: 2,
+    [`${object}.count.a`]: { b: 3 },
+    [`${object}.list.n`]: 4,
+    [`${object}.missing.a.b`]: 5,
+    [`${object}.missing.a.c`]: 6
+  });
+  assert.deepStrictEqual(
+    (await read(key)).object,
+    {
+      none: { a: 1 },
+      text: { a: { b: 2 } },
+      count: { a: { b: 3 } },
+      list: { n: 4 },
+      missing: { a: { b: 5, c: 6 } },
+      kept: { k: 1 }
+    },
+    "a path should replace what is not an object on its way: null, a text, a number, a list"
+  );
+  await patch(key, { [object]: null });
+  await patch(key, { [`${object}.a.b`]: undefined });
+  assert.strictEqual((await read(key)).object, undefined, "there is nothing to remove from a null attribute");
+  await patch(key, { [`${object}.theme`]: "dark" });
+  assert.deepStrictEqual((await read(key)).object, { theme: "dark" }, "a path should replace a null attribute");
+  await patch(key, { [object]: [1, 2] });
+  await patch(key, { [`${object}.a.b`]: 1, [attribute]: "after" });
+  assert.deepStrictEqual(
+    await read(key),
+    { attribute: "after", removable: undefined, object: { a: { b: 1 } } },
+    "a path should replace an attribute that holds a list"
+  );
 
   // The condition of a patch with paths
   key = await seed();

@@ -32,7 +32,7 @@ export function hasPaths(patch: object): boolean {
  * Write the value named by a path in an object, as every store does for a patch
  *
  * The objects missing on the way are created, a value that is not an object (`null`, a text, a list) is replaced by
- * one. `undefined` removes the last key.
+ * one. `undefined` removes the last key, and changes nothing when there is no object to remove it from.
  * @param object - the object
  * @param path - the path, its keys joined with dots
  * @param value - the value
@@ -47,6 +47,7 @@ export function applyPath(object: any, path: string, value: unknown): void {
     // The attributes of a model may be accessors of its class
     const next = depth === 0 || Object.hasOwn(holder, segment) ? holder[segment] : undefined;
     if (next === null || typeof next !== "object" || Array.isArray(next)) {
+      if (value === undefined) return;
       if (depth === 0) holder[segment] = {};
       else Object.defineProperty(holder, segment, { value: {}, writable: true, enumerable: true, configurable: true });
     }
@@ -59,6 +60,40 @@ export function applyPath(object: any, path: string, value: unknown): void {
   } else {
     Object.defineProperty(holder, last, { value, writable: true, enumerable: true, configurable: true });
   }
+}
+
+/**
+ * Give an object as a patch leaves it: its attributes replaced, the values named by its paths written
+ *
+ * For what listens to a patch before it is written, and needs the object it gives. The object and the patch are left
+ * as they are: the objects on the way of a path are copied.
+ * @param object - the object, as stored
+ * @param patch - the patch, see {@link applyPath} for its paths
+ * @returns a copy of the object with the patch applied
+ */
+export function applyPatch<T extends object>(object: T, patch: object): T {
+  const result: any = { ...object };
+  const copied = new Set<object>();
+  for (const [key, value] of Object.entries(patch)) {
+    if (!key.includes(".")) {
+      if (value === undefined) delete result[key];
+      else result[key] = value;
+      continue;
+    }
+    if (isUnsafePath(key)) throw new TypeError(`Invalid path '${key}'`);
+    let holder = result;
+    for (const segment of key.split(".").slice(0, -1)) {
+      const next = Object.hasOwn(holder, segment) ? holder[segment] : undefined;
+      if (next === null || typeof next !== "object" || Array.isArray(next)) break;
+      if (!copied.has(next)) {
+        holder[segment] = { ...next };
+        copied.add(holder[segment]);
+      }
+      holder = holder[segment];
+    }
+    applyPath(result, key, value);
+  }
+  return result;
 }
 
 /**
@@ -130,9 +165,64 @@ export function foldPaths<T extends object>(patch: T, stored: any): T {
     const name = path.split(".")[0];
     if (!Object.hasOwn(folded, name)) {
       const current = stored?.[name];
-      folded[name] = current === undefined || current === null ? undefined : JSON.parse(JSON.stringify(current));
+      folded[name] = current === undefined ? undefined : JSON.parse(JSON.stringify(current));
     }
     applyPath(folded, path, value);
   }
   return folded;
+}
+
+/**
+ * A value written at a path of a stored object, `undefined` to remove what the path names
+ */
+export interface PathWrite {
+  /** The attribute, then the keys of the objects below it */
+  path: string[];
+  /** The value */
+  value: unknown;
+}
+
+/**
+ * Whether a stored value is an object that a path goes through
+ * @param value - the value, as the client of the store reads it
+ * @returns true for a plain object: not for a list, an object of a class or null
+ */
+function isMap(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && [Object.prototype, null].includes(Object.getPrototypeOf(value));
+}
+
+/**
+ * Rewrite the writes of a patch for the object a store holds, when the store refuses, or writes otherwise, a path
+ * through a value that is not an object
+ *
+ * A value written below what is not an object replaces it by an object, written whole; nothing is removed from it.
+ * @param writes - the writes of the patch
+ * @param stored - the stored object, as read
+ * @returns the writes, and the paths that are written whole because they did not hold an object
+ */
+export function writesOn(writes: PathWrite[], stored: any): { writes: PathWrite[]; replaced: string[][] } {
+  const planned: PathWrite[] = [];
+  const replaced = new Map<string, PathWrite>();
+  for (const write of writes) {
+    let holder = stored;
+    let depth = 0;
+    while (depth < write.path.length - 1) {
+      const next = Object.hasOwn(holder, write.path[depth]) ? holder[write.path[depth]] : undefined;
+      if (!isMap(next)) break;
+      holder = next;
+      depth++;
+    }
+    if (depth === write.path.length - 1) {
+      planned.push(write);
+    } else if (write.value !== undefined) {
+      const path = write.path.slice(0, depth + 1);
+      const id = JSON.stringify(path);
+      if (!replaced.has(id)) {
+        replaced.set(id, { path, value: {} });
+        planned.push(replaced.get(id)!);
+      }
+      applyPath(replaced.get(id), ["value", ...write.path.slice(depth + 1)].join("."), write.value);
+    }
+  }
+  return { writes: planned, replaced: [...replaced.values()].map(write => write.path) };
 }

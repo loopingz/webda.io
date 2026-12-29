@@ -234,6 +234,24 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
   @test
   async pathPatches() {
     await checkPathPatches(this.repo() as any, { data: index => ({ uuid: `path${index}` }) });
+    // A key with a quote or a backslash is the key written, and the one removed
+    const repo: any = this.repo();
+    await repo.create({ uuid: "oddkeys", meta: { kept: 1 } });
+    const quote = 'say "hi"';
+    const backslash = "a\\b";
+    await repo.patch("oddkeys", { [`meta.${quote}`]: 1, [`meta.${backslash}.c`]: 2, [`meta.new\nline`]: 3 });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify((await repo.get("oddkeys")).meta)), {
+      kept: 1,
+      [quote]: 1,
+      [backslash]: { c: 2 },
+      "new\nline": 3
+    });
+    await repo.patch("oddkeys", { [`meta.${quote}`]: undefined, [`meta.${backslash}.c`]: 4 });
+    assert.deepStrictEqual(JSON.parse(JSON.stringify((await repo.get("oddkeys")).meta)), {
+      kept: 1,
+      [backslash]: { c: 4 },
+      "new\nline": 3
+    });
   }
 
   @test

@@ -19,7 +19,16 @@ import { LoadParameters } from "./types.js";
 import { RepositoryStorageClassMixIn } from "./repositories/hooks.js";
 import { isStored, protectedPatch, rememberProtected, writeConditionOf } from "./protectedwrites.js";
 import { convertToPublicForm, setDefaultDTO, toJSONData } from "./dto.js";
-import { clearChanges, forUpdate, isForUpdate, isLoaded, isSavedWhole, rawOf, sendChanges } from "./tracking.js";
+import {
+  clearChanges,
+  forUpdate,
+  isForUpdate,
+  isLoaded,
+  isSavedWhole,
+  rawOf,
+  recordChanges,
+  sendChanges
+} from "./tracking.js";
 import { applyPath, isUnsafePath } from "./paths.js";
 
 /**
@@ -355,9 +364,15 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
     const target = rawOf(this);
     const repo = target.getRepository();
     const data = await repo.get(target.getPrimaryKey());
+    // What the object holds and the store does not stays on the object: it is still to save
+    const kept = Object.keys(target).filter(key => !(key in data));
     Object.assign(target, data);
     // What was changed and not saved is replaced by what the store holds
     clearChanges(target, true);
+    recordChanges(
+      target,
+      kept.map(key => [key])
+    );
     // An object the application created stays one: its save still writes it whole
     rememberProtected(target);
     return this;
@@ -401,9 +416,9 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
       try {
         if (sent.whole) {
           await repo.update(target as Helpers<this>, field as never, expected as never);
-        } else if (Object.keys(patch).length && hasStoredForm(target)) {
-          // Its attributes are not what is stored: the object is written, as the save of a created object that the
-          // store already holds does
+        } else if (hasStoredForm(target)) {
+          // Its attributes are not what is stored: the object is written, changed or not, as the save of a created
+          // object that the store already holds does
           await repo.patch(target.getPrimaryKey(), target, field as never, expected as never);
         } else if (Object.keys(patch).length) {
           const written = protectedPatch(target);

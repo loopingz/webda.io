@@ -202,19 +202,36 @@ export class SQLiteDialect implements SQLDialect {
   }
 
   /**
-   * `json_set` creates the objects missing on the way of a path. The paths are bound: their keys are any string
-   * without a double quote, which a JSON1 path cannot escape
+   * `json_set` creates the objects missing on the way of a path, and writes nothing below a value that is not an
+   * object: what is on the way is set first, shortest path first, from the stored document. The paths are bound, their
+   * keys written as JSON texts, which is how a JSON1 path reads a quoted key
    * @override
    */
   patchDocument(json: string, patch: Record<string, any>, args: any[]): string {
     const { attributes, removed, paths } = readPatch(patch ?? {});
     const bind = (path: string[]) => {
-      if (path.some(key => key.includes('"'))) throw new Error(`Invalid path: ${path.join(".")}`);
-      args.push(`$.${path.map(key => `"${key}"`).join(".")}`);
+      args.push(`$.${path.map(key => JSON.stringify(key)).join(".")}`);
       return `?${args.length}`;
     };
-    let expression = this.shallowMerge(json, attributes, args);
     const written = paths.filter(({ value }) => value !== undefined);
+    const parents = new Map<string, string[]>();
+    for (const { path } of written) {
+      for (let depth = 1; depth < path.length; depth++) {
+        const parent = path.slice(0, depth);
+        parents.set(JSON.stringify(parent), parent);
+      }
+    }
+    let expression = json;
+    if (parents.size) {
+      const pairs = [...parents.values()]
+        .sort((a, b) => a.length - b.length)
+        .map(parent => {
+          const bound = bind(parent);
+          return `${bound}, json(CASE WHEN json_type(${json}, ${bound}) = 'object' THEN json_extract(${json}, ${bound}) ELSE '{}' END)`;
+        });
+      expression = `json_set(${json}, ${pairs.join(", ")})`;
+    }
+    expression = this.shallowMerge(expression, attributes, args);
     if (written.length) {
       const pairs = written.map(({ path, value }) => {
         const bound = bind(path);

@@ -121,9 +121,24 @@ describe("SQLiteDialect writes", () => {
       { n: 3, "meta.deep.x": { y: 1 }, "meta.old": undefined, gone: undefined },
       args
     );
-    expect(expression).toBe("json_remove(json_set(json_set(data, '$.n', json(?1)), ?2, json(?3)), ?4, ?5)");
-    expect(args).toEqual(["3", '$."meta"."deep"."x"', '{"y":1}', '$."gone"', '$."meta"."old"']);
-    expect(() => new SQLiteDialect().patchDocument("data", { 'a."b': 1 }, [])).toThrow(/Invalid path/);
+    const parent = (bound: string) =>
+      `${bound}, json(CASE WHEN json_type(data, ${bound}) = 'object' THEN json_extract(data, ${bound}) ELSE '{}' END)`;
+    expect(expression).toBe(
+      `json_remove(json_set(json_set(json_set(data, ${parent("?1")}, ${parent("?2")}), '$.n', json(?3)), ?4, json(?5)), ?6, ?7)`
+    );
+    expect(args).toEqual([
+      '$."meta"',
+      '$."meta"."deep"',
+      "3",
+      '$."meta"."deep"."x"',
+      '{"y":1}',
+      '$."gone"',
+      '$."meta"."old"'
+    ]);
+    // A key is bound as a JSON text: a quote or a backslash in it is escaped
+    const odd: any[] = [];
+    new SQLiteDialect().patchDocument("data", { 'a.b"c\\d': undefined }, odd);
+    expect(odd).toEqual(['$."a"."b\\"c\\\\d"']);
     expect(new SQLiteDialect().patchDocument("data", {}, [])).toBe("data");
   });
 

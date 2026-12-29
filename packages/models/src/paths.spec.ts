@@ -1,6 +1,15 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { applyPath, foldPaths, hasPaths, isUnsafePath, readPatch, splitPatch } from "./paths.js";
+import {
+  applyPatch,
+  applyPath,
+  foldPaths,
+  hasPaths,
+  isUnsafeKey,
+  isUnsafePath,
+  readPatch,
+  splitPatch
+} from "./paths.js";
 
 @suite
 class PathsTest {
@@ -18,6 +27,49 @@ class PathsTest {
     assert.throws(() => applyPath(object, "meta.__proto__.polluted", 1), /Invalid path/);
     assert.ok(isUnsafePath("a.constructor.b"));
     assert.ok(!isUnsafePath("a.b"));
+    assert.ok(isUnsafeKey("prototype"));
+    assert.ok(!isUnsafeKey("proto"));
+  }
+
+  @test
+  pathsUnderWhatIsNotAnObject() {
+    const start = () => ({ meta: { none: null, text: "t", list: [1, { n: 1 }] }, gone: null }) as any;
+    const object = start();
+    applyPath(object, "meta.none.a", 1);
+    applyPath(object, "meta.text.a.b", 2);
+    applyPath(object, "meta.list.n", 3);
+    applyPath(object, "meta.missing.a.b", 4);
+    applyPath(object, "gone.a", 5);
+    assert.deepStrictEqual(object, {
+      meta: { none: { a: 1 }, text: { a: { b: 2 } }, list: { n: 3 }, missing: { a: { b: 4 } } },
+      gone: { a: 5 }
+    });
+    // Nothing to remove a key from
+    const kept = start();
+    for (const path of ["meta.none.a", "meta.text.a", "meta.list.n", "meta.missing.a.b", "gone.a", "absent.a"]) {
+      applyPath(kept, path, undefined);
+    }
+    assert.deepStrictEqual(kept, start());
+    assert.deepStrictEqual(foldPaths({ "gone.a": undefined, "meta.none.a": 1 }, start()), {
+      gone: null,
+      meta: { none: { a: 1 }, text: "t", list: [1, { n: 1 }] }
+    });
+  }
+
+  @test
+  appliesAPatchOnACopy() {
+    const stored = { name: "n", gone: 1, options: { retry: { max: 1, wait: 2 }, kept: { k: 1 } }, list: [1] };
+    const patch = { name: "m", gone: undefined, "options.retry.max": 3, "options.retry.wait": undefined, "list.a": 1 };
+    const result: any = applyPatch(stored, patch);
+    assert.deepStrictEqual(result, {
+      name: "m",
+      options: { retry: { max: 3 }, kept: { k: 1 } },
+      list: { a: 1 }
+    });
+    assert.deepStrictEqual(stored.options.retry, { max: 1, wait: 2 }, "the object should be left as it is");
+    assert.strictEqual(result.options.kept, stored.options.kept);
+    assert.throws(() => applyPatch(stored, { "options.__proto__.x": 1 }), /Invalid path/);
+    assert.strictEqual(({} as any).x, undefined);
   }
 
   @test

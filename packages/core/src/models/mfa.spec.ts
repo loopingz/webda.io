@@ -236,6 +236,35 @@ class MfaBehaviorTest extends WebdaApplicationTest {
   }
 
   @test
+  async aLoadedUserHidesTheCiphertextOfItsFactors() {
+    const user = new User({ uuid: "u-loaded-factor", displayName: "Bob" } as any);
+    await user.mfa!.totp.set(TOTP_SECRET);
+    user.mfa!.totpEnabledAt = Date.now();
+    await User.getRepository().create(user);
+    const ciphertext = user.mfa!.factors.totp.data.__ciphertext;
+    assert.ok(ciphertext);
+
+    for (const loaded of [
+      await User.ref("u-loaded-factor").get(),
+      (await User.getRepository().query("")).results.find(found => found.uuid === "u-loaded-factor"),
+      await new User({ uuid: "u-loaded-factor" } as any).refresh()
+    ]) {
+      // Before anything reads the factor
+      const data = loaded.mfa.factors.totp.data;
+      assert.ok(data instanceof EncryptedField);
+      assert.strictEqual(data.__ciphertext, ciphertext);
+      const text = JSON.stringify([loaded, loaded.mfa, { ...loaded.mfa.factors.totp.data }]);
+      assert.ok(!text.includes("__ciphertext") && !text.includes(ciphertext), text);
+      assert.deepStrictEqual(await loaded.mfa.totp.get(), TOTP_SECRET);
+    }
+    // The factors are still stored
+    const reloaded = await User.ref("u-loaded-factor").get();
+    reloaded.displayName = "Robert";
+    await reloaded.save();
+    assert.deepStrictEqual(await (await User.ref("u-loaded-factor").get()).mfa.totp.get(), TOTP_SECRET);
+  }
+
+  @test
   async mfaModelEdgeCases() {
     // normalizeRecoveryCode
     assert.strictEqual(normalizeRecoveryCode(undefined as any), "");

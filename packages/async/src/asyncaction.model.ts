@@ -2,6 +2,7 @@ import {
   Action,
   Context,
   CoreModel,
+  assignAll,
   GlobalOperationContext,
   IOperationContext,
   isUserGone,
@@ -103,7 +104,7 @@ export default class AsyncAction extends CoreModel {
   constructor(data?: Partial<AsyncAction>) {
     super(data);
     if (data) {
-      Object.assign(this, data);
+      assignAll(this, data);
     }
     this.type ??= this.constructor.name;
     this.__lastJobTime ??= 0;

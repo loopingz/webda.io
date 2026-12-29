@@ -1,4 +1,4 @@
-import { type Settable, UuidModel } from "@webda/models";
+import { assignAll, type Settable, UuidModel } from "@webda/models";
 
 /**
  * Specific type for registry
@@ -13,7 +13,7 @@ export class RegistryEntry extends UuidModel {
    */
   constructor(data?: Settable<RegistryEntry>) {
     super(data);
-    Object.assign(this, data);
+    assignAll(this, data);
   }
 
   /**

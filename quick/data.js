@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798516326969,
+  "lastUpdate": 1798516330661,
   "repoUrl": "https://github.com/loopingz/webda.io",
   "entries": {
     "Throughput (quick)": [
@@ -66655,6 +66655,2352 @@ window.BENCHMARK_DATA = {
             "range": "± 16.353",
             "unit": "ms",
             "extra": "ops=6 errors=0 p50=121.307ms max=162.136ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Remi Cattiau",
+            "username": "loopingz",
+            "email": "remi@cattiau.com"
+          },
+          "committer": {
+            "name": "GitHub",
+            "username": "web-flow",
+            "email": "noreply@github.com"
+          },
+          "id": "1085aedc91dc3f59b05fc2a49f714d4eb1e794e7",
+          "message": "fix(models,core,auth)!: keep the credentials and the rights that another request changed (#1385)\n\n* fix(sqlite)!: store what the toJSON() of a model gives when an object is saved\n\nThe save of an existing object wrote its attributes as they are: a value that the model seals was stored in clear, and a\nchanged date was not stored. It now writes the same form as the creation and as the other databases.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix(models,core,auth)!: keep the protected attributes that another request wrote\n\nsave(), PUT and the GraphQL updates write the whole object. A model can now list, in the static\nWriteProtectedAttributes, the attributes to leave out of such a write while they hold the value that was read. A model\nwithout a list writes what it wrote before.\n\nUser, SimpleUser and Ident list their credentials, second factors, keys, counts of attempts, roles, groups, emails and\nproofs. The invitation service adds its attributes to the ones of its model.\n\nThe changes of a password, of the second factors and of the keys, the recovery links and the owner of an identity are\nwritten only when nothing changed them since they were read: a code is used once. A write condition can name a nested\nfield, or several fields, in every store.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* fix(models,runtime): store a protected attribute that toJSON() computes or hides\n\nThe save of an object left out a listed attribute whose value did not change, even when its toJSON() gave another value\nfor it, or had hidden the value of the previous save. It is now left out only when the record holds the value of the object.\n\nA patch in the Memory and File stores no longer gives load() the attributes without value, and the invitation service\nalso protects its attributes in the subclasses of its model.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* test(auth): cover a user model without keys and the recovery of an address that is not one\n\nA user whose model has no encryption keys changes its password, and an escrow is refused. The recovery of an unproven\naddress stored before the emails were validated sends no mail.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T21:31:30Z",
+          "url": "https://github.com/loopingz/webda.io/commit/1085aedc91dc3f59b05fc2a49f714d4eb1e794e7"
+        },
+        "date": 1798516330175,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "pubsub/AMQPPubSub/pubsub.publish[concurrency=1,subscribers=0] p99",
+            "value": 0.034,
+            "range": "± 0.022",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.006ms max=0.69ms"
+          },
+          {
+            "name": "pubsub/AMQPPubSub/pubsub.publish[concurrency=10,subscribers=0] p99",
+            "value": 0.251,
+            "range": "± 0.079",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.063ms max=0.751ms"
+          },
+          {
+            "name": "pubsub/AMQPPubSub/pubsub.e2e.latency[ratePerSec=100,subscribers=1] p99",
+            "value": 2.238,
+            "range": "± 0.303",
+            "unit": "ms",
+            "extra": "ops=300 errors=0 p50=0.406ms max=2.847ms"
+          },
+          {
+            "name": "pubsub/AMQPPubSub/pubsub.e2e.throughput[messages=1000,publishConcurrency=10,subscribers=1] p99",
+            "value": 46.268,
+            "range": "± 4.89",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=15.532ms max=46.301ms"
+          },
+          {
+            "name": "pubsub/AMQPPubSub/pubsub.fanout[messages=1000,subscribers=1] p99",
+            "value": 22.282,
+            "range": "± 3.72",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=18.973ms max=22.315ms"
+          },
+          {
+            "name": "pubsub/AMQPPubSub/pubsub.fanout[messages=200,subscribers=5] p99",
+            "value": 52.199,
+            "range": "± 21.122",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=45.679ms max=52.232ms"
+          },
+          {
+            "name": "pubsub/AMQPPubSub/pubsub.payload[payloadBytes=100,subscribers=1] p99",
+            "value": 0.463,
+            "range": "± 0.044",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=0.311ms max=0.494ms"
+          },
+          {
+            "name": "pubsub/AMQPPubSub/pubsub.payload[payloadBytes=10240,subscribers=1] p99",
+            "value": 0.631,
+            "range": "± 0.097",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=0.325ms max=0.642ms"
+          },
+          {
+            "name": "queue/AMQPQueue/queue.send[concurrency=1,payloadBytes=100] p99",
+            "value": 0.056,
+            "range": "± 0.013",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.012ms max=0.328ms"
+          },
+          {
+            "name": "queue/AMQPQueue/queue.send[concurrency=10,payloadBytes=100] p99",
+            "value": 0.176,
+            "range": "± 0.027",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.079ms max=0.186ms"
+          },
+          {
+            "name": "queue/AMQPQueue/queue.drain.raw[concurrency=10,messages=1000] p99",
+            "value": 20401.095,
+            "range": "± 5947.677",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=10309.599ms max=20619.198ms"
+          },
+          {
+            "name": "queue/AMQPQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=true] p99",
+            "value": 2350.907,
+            "range": "± 670.856",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1223.688ms max=2373.976ms"
+          },
+          {
+            "name": "queue/AMQPQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=false] p99",
+            "value": 2334.13,
+            "range": "± 665.375",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1211.105ms max=2357.199ms"
+          },
+          {
+            "name": "queue/AMQPQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=true] p99",
+            "value": 312.476,
+            "range": "± 76.624",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=184.418ms max=314.835ms"
+          },
+          {
+            "name": "queue/AMQPQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=false] p99",
+            "value": 310.903,
+            "range": "± 74.794",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=185.729ms max=313.262ms"
+          },
+          {
+            "name": "queue/AMQPQueue/queue.e2e.latency[maxConsumers=10,ratePerSec=100] p99",
+            "value": 41.026,
+            "range": "± 11.822",
+            "unit": "ms",
+            "extra": "ops=300 errors=0 p50=21.152ms max=41.976ms"
+          },
+          {
+            "name": "queue/SQSQueue/queue.send[concurrency=1,payloadBytes=100] p99",
+            "value": 2.671,
+            "range": "± 0.256",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1.982ms max=5.919ms emulated"
+          },
+          {
+            "name": "queue/SQSQueue/queue.send[concurrency=10,payloadBytes=100] p99",
+            "value": 25.002,
+            "range": "± 4.372",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=14.852ms max=39.289ms emulated"
+          },
+          {
+            "name": "queue/SQSQueue/queue.drain.raw[concurrency=1,messages=1000] p99",
+            "value": 2552.234,
+            "range": "± 387.393",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=2197.815ms max=2569.011ms emulated"
+          },
+          {
+            "name": "queue/SQSQueue/queue.drain.raw[concurrency=10,messages=1000] p99",
+            "value": 1643.119,
+            "range": "± 66.791",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1509.949ms max=1671.43ms emulated"
+          },
+          {
+            "name": "queue/SQSQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=true] p99",
+            "value": 6136.267,
+            "range": "± 1370.285",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=3797.942ms max=6182.404ms emulated"
+          },
+          {
+            "name": "queue/SQSQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=false] p99",
+            "value": 6119.49,
+            "range": "± 1376.114",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=3808.428ms max=6169.821ms emulated"
+          },
+          {
+            "name": "queue/SQSQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=true] p99",
+            "value": 1900.02,
+            "range": "± 147.087",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1659.896ms max=1910.505ms emulated"
+          },
+          {
+            "name": "queue/SQSQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=false] p99",
+            "value": 4278.19,
+            "range": "± 836.578",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=2856.321ms max=4311.745ms emulated"
+          },
+          {
+            "name": "queue/SQSQueue/queue.e2e.latency[maxConsumers=10,ratePerSec=100] p99",
+            "value": 3.842,
+            "range": "± 0.426",
+            "unit": "ms",
+            "extra": "ops=300 errors=0 p50=2.863ms max=6.828ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.get[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 6.205,
+            "range": "± 0.498",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=3.77ms max=9.495ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.exists[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 5.48,
+            "range": "± 0.4",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=3.74ms max=7.852ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.update[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 12.657,
+            "range": "± 0.823",
+            "unit": "ms",
+            "extra": "ops=995 errors=0 p50=9.814ms max=20.627ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.patch[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 9.167,
+            "range": "± 0.659",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=6.205ms max=11.534ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.setAttribute[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 9.085,
+            "range": "± 1.01",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=6.095ms max=29.098ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.incrementAttribute[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 8.782,
+            "range": "± 0.616",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=5.886ms max=10.494ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.upsert[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 17.793,
+            "range": "± 2.572",
+            "unit": "ms",
+            "extra": "ops=851 errors=0 p50=13.033ms max=21.905ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.query.eq[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 45.154,
+            "range": "± 34.768",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=36.274ms max=385.876ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.query.range[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 59.31,
+            "range": "± 35.238",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=34.079ms max=386.662ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.query.in[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 397.148,
+            "range": "± 59.217",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=53.346ms max=407.896ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.query.orderBy[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 8.511,
+            "range": "± 0.498",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=6.189ms max=8.626ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.create[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 8.438,
+            "range": "± 0.722",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=5.345ms max=19.956ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.delete[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 12.804,
+            "range": "± 0.937",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=9.241ms max=23.183ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.get[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 48.89,
+            "range": "± 7.697",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=27.754ms max=60.49ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.exists[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 49.906,
+            "range": "± 8.27",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=28.541ms max=58.589ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.update[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 83.558,
+            "range": "± 9.794",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=57.77ms max=97.714ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.patch[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 52.265,
+            "range": "± 8.778",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=33.145ms max=61.637ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.setAttribute[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 54.493,
+            "range": "± 37.125",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=32.653ms max=407.896ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.incrementAttribute[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 45.416,
+            "range": "± 7.34",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=31.556ms max=49.48ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.upsert[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 118.292,
+            "range": "± 18.57",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=71.827ms max=136.315ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.query.eq[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 564.134,
+            "range": "± 108.857",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=193.724ms max=575.144ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.query.range[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 639.631,
+            "range": "± 135.181",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=244.449ms max=666.37ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.query.in[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 800.063,
+            "range": "± 166.035",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=327.156ms max=831.521ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.query.orderBy[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 587.203,
+            "range": "± 117.796",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=210.108ms max=605.553ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.create[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 54.493,
+            "range": "± 7.559",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=29.868ms max=66.159ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.delete[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 84.41,
+            "range": "± 10.471",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=58.556ms max=97.452ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.contention.increment[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 47.972,
+            "range": "± 7.819",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=31.408ms max=53.707ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.query.paginate[dataset=1000,docSize=small,pageSize=100] p99",
+            "value": 258.867,
+            "range": "± 10.643",
+            "unit": "ms",
+            "extra": "ops=3 errors=0 p50=255.721ms max=258.867ms emulated"
+          },
+          {
+            "name": "store/DynamoStore/store.iterate[dataset=1000,docSize=small,pageSize=100] p99",
+            "value": 604.504,
+            "range": "± 176.839",
+            "unit": "ms",
+            "extra": "ops=3 errors=0 p50=230.294ms max=604.504ms emulated"
+          },
+          {
+            "name": "queue/MemoryQueue/queue.send[concurrency=1,payloadBytes=100] p99",
+            "value": 0.02,
+            "range": "± 0.004",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.004ms max=0.086ms"
+          },
+          {
+            "name": "queue/MemoryQueue/queue.send[concurrency=10,payloadBytes=100] p99",
+            "value": 0.069,
+            "range": "± 0.008",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.034ms max=0.093ms"
+          },
+          {
+            "name": "queue/MemoryQueue/queue.drain.raw[concurrency=1,messages=1000] p99",
+            "value": 40.436,
+            "range": "± 11.009",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=32.653ms max=40.436ms"
+          },
+          {
+            "name": "queue/MemoryQueue/queue.drain.raw[concurrency=10,messages=1000] p99",
+            "value": 26.378,
+            "range": "± 6.408",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=23.118ms max=26.591ms"
+          },
+          {
+            "name": "queue/MemoryQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=true] p99",
+            "value": 2181.038,
+            "range": "± 634.695",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1114.636ms max=2204.107ms"
+          },
+          {
+            "name": "queue/MemoryQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=false] p99",
+            "value": 2174.747,
+            "range": "± 631.343",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1106.248ms max=2195.718ms"
+          },
+          {
+            "name": "queue/MemoryQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=true] p99",
+            "value": 249.299,
+            "range": "± 67.148",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=140.509ms max=251.527ms"
+          },
+          {
+            "name": "queue/MemoryQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=false] p99",
+            "value": 250.479,
+            "range": "± 68.487",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=140.378ms max=252.576ms"
+          },
+          {
+            "name": "queue/MemoryQueue/queue.e2e.latency[maxConsumers=10,ratePerSec=100] p99",
+            "value": 50.135,
+            "range": "± 8.171",
+            "unit": "ms",
+            "extra": "ops=300 errors=0 p50=0.024ms max=80.151ms"
+          },
+          {
+            "name": "store/MemoryStore/store.get[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.044,
+            "range": "± 0.008",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.012ms max=0.148ms"
+          },
+          {
+            "name": "store/MemoryStore/store.exists[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.023,
+            "range": "± 0.003",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.007ms max=0.04ms"
+          },
+          {
+            "name": "store/MemoryStore/store.update[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.047,
+            "range": "± 0.114",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.016ms max=3.633ms"
+          },
+          {
+            "name": "store/MemoryStore/store.patch[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.041,
+            "range": "± 0.007",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.01ms max=0.075ms"
+          },
+          {
+            "name": "store/MemoryStore/store.setAttribute[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.04,
+            "range": "± 0.006",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.011ms max=0.088ms"
+          },
+          {
+            "name": "store/MemoryStore/store.incrementAttribute[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.045,
+            "range": "± 0.021",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.011ms max=0.653ms"
+          },
+          {
+            "name": "store/MemoryStore/store.upsert[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.056,
+            "range": "± 0.011",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.019ms max=0.199ms"
+          },
+          {
+            "name": "store/MemoryStore/store.query.eq[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 2.454,
+            "range": "± 0.35",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=1.304ms max=2.478ms"
+          },
+          {
+            "name": "store/MemoryStore/store.query.range[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 2.968,
+            "range": "± 0.207",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=2.367ms max=3.564ms"
+          },
+          {
+            "name": "store/MemoryStore/store.query.in[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 1.461,
+            "range": "± 0.183",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=0.743ms max=1.623ms"
+          },
+          {
+            "name": "store/MemoryStore/store.query.orderBy[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 7.946,
+            "range": "± 0.375",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=6.476ms max=7.967ms"
+          },
+          {
+            "name": "store/MemoryStore/store.create[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.029,
+            "range": "± 0.01",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.01ms max=0.235ms"
+          },
+          {
+            "name": "store/MemoryStore/store.delete[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.029,
+            "range": "± 0.017",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.007ms max=0.491ms"
+          },
+          {
+            "name": "store/MemoryStore/store.get[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.098,
+            "range": "± 0.008",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.058ms max=0.105ms"
+          },
+          {
+            "name": "store/MemoryStore/store.exists[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.089,
+            "range": "± 0.011",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.046ms max=0.134ms"
+          },
+          {
+            "name": "store/MemoryStore/store.update[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.173,
+            "range": "± 0.013",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.096ms max=0.179ms"
+          },
+          {
+            "name": "store/MemoryStore/store.patch[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.196,
+            "range": "± 0.075",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.1ms max=0.795ms"
+          },
+          {
+            "name": "store/MemoryStore/store.setAttribute[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.163,
+            "range": "± 0.015",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.091ms max=0.169ms"
+          },
+          {
+            "name": "store/MemoryStore/store.incrementAttribute[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.237,
+            "range": "± 0.039",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.099ms max=0.267ms"
+          },
+          {
+            "name": "store/MemoryStore/store.upsert[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.306,
+            "range": "± 0.074",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.161ms max=0.883ms"
+          },
+          {
+            "name": "store/MemoryStore/store.query.eq[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 16.572,
+            "range": "± 1.506",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=12.476ms max=16.572ms"
+          },
+          {
+            "name": "store/MemoryStore/store.query.range[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 26.804,
+            "range": "± 2.385",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=19.726ms max=26.804ms"
+          },
+          {
+            "name": "store/MemoryStore/store.query.in[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 8.114,
+            "range": "± 0.486",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=6.64ms max=8.114ms"
+          },
+          {
+            "name": "store/MemoryStore/store.query.orderBy[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 87.294,
+            "range": "± 0.751",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=85.787ms max=87.294ms"
+          },
+          {
+            "name": "store/MemoryStore/store.create[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.189,
+            "range": "± 0.019",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.102ms max=0.298ms"
+          },
+          {
+            "name": "store/MemoryStore/store.delete[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.133,
+            "range": "± 0.017",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.067ms max=0.208ms"
+          },
+          {
+            "name": "store/MemoryStore/store.contention.increment[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.161,
+            "range": "± 0.012",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.091ms max=0.197ms"
+          },
+          {
+            "name": "store/MemoryStore/store.query.paginate[dataset=1000,docSize=small,pageSize=100] p99",
+            "value": 15.63,
+            "range": "± 1.086",
+            "unit": "ms",
+            "extra": "ops=3 errors=0 p50=13.64ms max=15.63ms"
+          },
+          {
+            "name": "store/MemoryStore/store.iterate[dataset=1000,docSize=small,pageSize=100] p99",
+            "value": 15.778,
+            "range": "± 1.262",
+            "unit": "ms",
+            "extra": "ops=3 errors=0 p50=13.804ms max=15.778ms"
+          },
+          {
+            "name": "pubsub/SocketPubSub/pubsub.publish[concurrency=1,subscribers=0] p99",
+            "value": 0.035,
+            "range": "± 0.01",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.006ms max=0.259ms"
+          },
+          {
+            "name": "pubsub/SocketPubSub/pubsub.publish[concurrency=10,subscribers=0] p99",
+            "value": 0.138,
+            "range": "± 0.259",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.05ms max=2.66ms"
+          },
+          {
+            "name": "pubsub/SocketPubSub/pubsub.e2e.latency[ratePerSec=100,subscribers=1] p99",
+            "value": 0.328,
+            "range": "± 0.208",
+            "unit": "ms",
+            "extra": "ops=300 errors=0 p50=0.058ms max=3.582ms"
+          },
+          {
+            "name": "pubsub/SocketPubSub/pubsub.e2e.throughput[messages=1000,publishConcurrency=10,subscribers=1] p99",
+            "value": 7.148,
+            "range": "± 0.426",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=6.341ms max=7.16ms"
+          },
+          {
+            "name": "pubsub/SocketPubSub/pubsub.fanout[messages=1000,subscribers=1] p99",
+            "value": 5.931,
+            "range": "± 0.28",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=5.366ms max=6.07ms"
+          },
+          {
+            "name": "pubsub/SocketPubSub/pubsub.fanout[messages=200,subscribers=5] p99",
+            "value": 6.451,
+            "range": "± 1.402",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=4.227ms max=6.693ms"
+          },
+          {
+            "name": "pubsub/SocketPubSub/pubsub.payload[payloadBytes=100,subscribers=1] p99",
+            "value": 0.118,
+            "range": "± 0.024",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=0.045ms max=0.149ms"
+          },
+          {
+            "name": "pubsub/SocketPubSub/pubsub.payload[payloadBytes=10240,subscribers=1] p99",
+            "value": 0.37,
+            "range": "± 0.079",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=0.187ms max=0.403ms"
+          },
+          {
+            "name": "queue/FileQueue/queue.send[concurrency=1,payloadBytes=100] p99",
+            "value": 0.058,
+            "range": "± 0.011",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.019ms max=0.244ms"
+          },
+          {
+            "name": "queue/FileQueue/queue.send[concurrency=10,payloadBytes=100] p99",
+            "value": 0.242,
+            "range": "± 0.416",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.164ms max=4.354ms"
+          },
+          {
+            "name": "queue/FileQueue/queue.drain.raw[concurrency=1,messages=1000] p99",
+            "value": 1444.938,
+            "range": "± 419.617",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1101.005ms max=1444.938ms"
+          },
+          {
+            "name": "queue/FileQueue/queue.drain.raw[concurrency=10,messages=1000] p99",
+            "value": 1471.152,
+            "range": "± 422.281",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1121.976ms max=1472.201ms"
+          },
+          {
+            "name": "queue/FileQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=true] p99",
+            "value": 3558.867,
+            "range": "± 1031.836",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=2172.649ms max=3579.838ms"
+          },
+          {
+            "name": "queue/FileQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=false] p99",
+            "value": 3569.353,
+            "range": "± 1033.388",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=2138.046ms max=3590.324ms"
+          },
+          {
+            "name": "queue/FileQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=true] p99",
+            "value": 1601.176,
+            "range": "± 459.315",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1203.765ms max=1603.273ms"
+          },
+          {
+            "name": "queue/FileQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=false] p99",
+            "value": 1617.953,
+            "range": "± 459.535",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1223.688ms max=1620.05ms"
+          },
+          {
+            "name": "queue/FileQueue/queue.e2e.latency[maxConsumers=10,ratePerSec=100] p99",
+            "value": 0.654,
+            "range": "± 0.098",
+            "unit": "ms",
+            "extra": "ops=300 errors=0 p50=0.262ms max=1.199ms"
+          },
+          {
+            "name": "store/FileStore/store.get[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.063,
+            "range": "± 0.016",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.018ms max=0.409ms"
+          },
+          {
+            "name": "store/FileStore/store.exists[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.036,
+            "range": "± 0.006",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.013ms max=0.133ms"
+          },
+          {
+            "name": "store/FileStore/store.update[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.397,
+            "range": "± 0.202",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.073ms max=3.494ms"
+          },
+          {
+            "name": "store/FileStore/store.patch[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.415,
+            "range": "± 0.203",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.245ms max=3.738ms"
+          },
+          {
+            "name": "store/FileStore/store.setAttribute[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.449,
+            "range": "± 0.187",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.274ms max=3.631ms"
+          },
+          {
+            "name": "store/FileStore/store.incrementAttribute[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.466,
+            "range": "± 0.208",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.283ms max=3.518ms"
+          },
+          {
+            "name": "store/FileStore/store.upsert[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.355,
+            "range": "± 0.239",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.135ms max=6.889ms"
+          },
+          {
+            "name": "store/FileStore/store.query.eq[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 6.304,
+            "range": "± 0.266",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=5.554ms max=7.361ms"
+          },
+          {
+            "name": "store/FileStore/store.query.range[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 7.139,
+            "range": "± 0.189",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=6.349ms max=7.156ms"
+          },
+          {
+            "name": "store/FileStore/store.query.in[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 4.223,
+            "range": "± 0.186",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=3.604ms max=4.71ms"
+          },
+          {
+            "name": "store/FileStore/store.query.orderBy[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 18.219,
+            "range": "± 0.439",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=16.63ms max=18.743ms"
+          },
+          {
+            "name": "store/FileStore/store.create[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.067,
+            "range": "± 0.013",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.027ms max=0.333ms"
+          },
+          {
+            "name": "store/FileStore/store.delete[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.068,
+            "range": "± 0.021",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.027ms max=0.553ms"
+          },
+          {
+            "name": "store/FileStore/store.get[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.201,
+            "range": "± 0.017",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.118ms max=0.22ms"
+          },
+          {
+            "name": "store/FileStore/store.exists[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.144,
+            "range": "± 0.013",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.098ms max=0.204ms"
+          },
+          {
+            "name": "store/FileStore/store.update[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 8.831,
+            "range": "± 0.912",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=2.54ms max=9.019ms"
+          },
+          {
+            "name": "store/FileStore/store.patch[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 4.645,
+            "range": "± 0.915",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=2.531ms max=11.395ms"
+          },
+          {
+            "name": "store/FileStore/store.setAttribute[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 3.6,
+            "range": "± 0.689",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=2.548ms max=9.208ms"
+          },
+          {
+            "name": "store/FileStore/store.incrementAttribute[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 8.716,
+            "range": "± 1.204",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=2.558ms max=12.894ms"
+          },
+          {
+            "name": "store/FileStore/store.upsert[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 2.349,
+            "range": "± 0.651",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1.56ms max=8.217ms"
+          },
+          {
+            "name": "store/FileStore/store.query.eq[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 86.311,
+            "range": "± 4.127",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=75.104ms max=86.311ms"
+          },
+          {
+            "name": "store/FileStore/store.query.range[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 69.468,
+            "range": "± 0.705",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=68.551ms max=69.468ms"
+          },
+          {
+            "name": "store/FileStore/store.query.in[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 49.48,
+            "range": "± 1.142",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=45.711ms max=49.48ms"
+          },
+          {
+            "name": "store/FileStore/store.query.orderBy[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 230.425,
+            "range": "± 2.605",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=224.92ms max=230.425ms"
+          },
+          {
+            "name": "store/FileStore/store.create[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.388,
+            "range": "± 0.044",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.27ms max=0.725ms"
+          },
+          {
+            "name": "store/FileStore/store.delete[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.422,
+            "range": "± 0.028",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.273ms max=0.447ms"
+          },
+          {
+            "name": "store/FileStore/store.contention.increment[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 4.899,
+            "range": "± 0.558",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=3.228ms max=8.29ms"
+          },
+          {
+            "name": "store/FileStore/store.query.paginate[dataset=1000,docSize=small,pageSize=100] p99",
+            "value": 231.342,
+            "range": "± 5.577",
+            "unit": "ms",
+            "extra": "ops=3 errors=0 p50=223.74ms max=231.342ms"
+          },
+          {
+            "name": "store/FileStore/store.iterate[dataset=1000,docSize=small,pageSize=100] p99",
+            "value": 219.546,
+            "range": "± 3.035",
+            "unit": "ms",
+            "extra": "ops=3 errors=0 p50=214.041ms max=219.546ms"
+          },
+          {
+            "name": "pubsub/GCPPubSub/pubsub.publish[concurrency=1,subscribers=0] p99",
+            "value": 12.722,
+            "range": "± 0.713",
+            "unit": "ms",
+            "extra": "ops=923 errors=0 p50=10.969ms max=22.331ms emulated"
+          },
+          {
+            "name": "pubsub/GCPPubSub/pubsub.publish[concurrency=10,subscribers=0] p99",
+            "value": 18.006,
+            "range": "± 1.197",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=11.485ms max=20.447ms emulated"
+          },
+          {
+            "name": "pubsub/GCPPubSub/pubsub.e2e.latency[ratePerSec=100,subscribers=1] p99",
+            "value": 57.934,
+            "range": "± 14.27",
+            "unit": "ms",
+            "extra": "ops=300 errors=0 p50=34.144ms max=58.294ms emulated"
+          },
+          {
+            "name": "pubsub/GCPPubSub/pubsub.e2e.throughput[messages=1000,publishConcurrency=10,subscribers=1] p99",
+            "value": 64.127,
+            "range": "± 14.376",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=38.044ms max=64.618ms emulated"
+          },
+          {
+            "name": "pubsub/GCPPubSub/pubsub.fanout[messages=1000,subscribers=1] p99",
+            "value": 60.85,
+            "range": "± 14.492",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=36.34ms max=62.128ms emulated"
+          },
+          {
+            "name": "pubsub/GCPPubSub/pubsub.fanout[messages=200,subscribers=5] p99",
+            "value": 60.588,
+            "range": "± 14.464",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=35.619ms max=61.637ms emulated"
+          },
+          {
+            "name": "pubsub/GCPPubSub/pubsub.payload[payloadBytes=100,subscribers=1] p99",
+            "value": 50.725,
+            "range": "± 0.255",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=50.135ms max=50.758ms emulated"
+          },
+          {
+            "name": "pubsub/GCPPubSub/pubsub.payload[payloadBytes=10240,subscribers=1] p99",
+            "value": 50.856,
+            "range": "± 0.332",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=50.135ms max=51.118ms emulated"
+          },
+          {
+            "name": "queue/GCPQueue/queue.send[concurrency=1,payloadBytes=100] p99",
+            "value": 12.911,
+            "range": "± 0.921",
+            "unit": "ms",
+            "extra": "ops=878 errors=0 p50=11.477ms max=30.441ms emulated"
+          },
+          {
+            "name": "queue/GCPQueue/queue.send[concurrency=10,payloadBytes=100] p99",
+            "value": 19.333,
+            "range": "± 1.99",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=12.157ms max=30.638ms emulated"
+          },
+          {
+            "name": "queue/GCPQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=true] p99",
+            "value": 1288.7,
+            "range": "± 125.388",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1064.829ms max=1291.846ms emulated"
+          },
+          {
+            "name": "queue/GCPQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=false] p99",
+            "value": 1058.013,
+            "range": "± 120.483",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=853.017ms max=1081.082ms emulated"
+          },
+          {
+            "name": "queue/GCPQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=true] p99",
+            "value": 1011.876,
+            "range": "± 126.073",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=789.053ms max=1017.643ms emulated"
+          },
+          {
+            "name": "queue/GCPQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=false] p99",
+            "value": 1053.819,
+            "range": "± 122.33",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=842.007ms max=1060.635ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.get[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 4.432,
+            "range": "± 0.619",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=2.378ms max=11.076ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.exists[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 3.334,
+            "range": "± 0.688",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=2.073ms max=14.017ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.update[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 8.208,
+            "range": "± 0.883",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=4.272ms max=15.507ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.patch[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 7.479,
+            "range": "± 1.035",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=4.102ms max=21.414ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.setAttribute[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 6.013,
+            "range": "± 0.594",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=3.774ms max=12.1ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.incrementAttribute[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 7.25,
+            "range": "± 0.817",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=3.799ms max=17.089ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.upsert[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 9.658,
+            "range": "± 2.615",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=6.164ms max=21.774ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.query.eq[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 26.558,
+            "range": "± 3.114",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=13.812ms max=28.606ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.query.range[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 22.594,
+            "range": "± 2.328",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=11.592ms max=25.887ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.query.in[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 35.095,
+            "range": "± 4.451",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=19.595ms max=43.221ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.query.orderBy[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 13.246,
+            "range": "± 1.612",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=6.283ms max=13.656ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.create[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 3.144,
+            "range": "± 0.654",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1.071ms max=10.633ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.delete[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 10.985,
+            "range": "± 1.082",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=5.374ms max=19.628ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.get[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 10.543,
+            "range": "± 1.471",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=3.613ms max=13.468ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.exists[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 10.314,
+            "range": "± 1.252",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=3.025ms max=11.239ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.update[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 19.923,
+            "range": "± 3.133",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=8.237ms max=25.444ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.patch[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 25.936,
+            "range": "± 180.819",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=8.073ms max=3231.711ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.setAttribute[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 48.234,
+            "range": "± 197.808",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=6.693ms max=3403.678ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.incrementAttribute[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 16.105,
+            "range": "± 148.935",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=6.054ms max=3393.192ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.upsert[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 30.392,
+            "range": "± 6.313",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=14.18ms max=33.276ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.query.eq[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 144.572,
+            "range": "± 24.878",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=88.736ms max=148.374ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.query.range[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 119.669,
+            "range": "± 19.747",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=80.282ms max=122.159ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.query.in[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 203.817,
+            "range": "± 29.796",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=128.451ms max=210.764ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.query.orderBy[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 62.947,
+            "range": "± 11.298",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=40.272ms max=63.701ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.create[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 15.417,
+            "range": "± 2.088",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=4.997ms max=20.742ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.delete[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 20.447,
+            "range": "± 2.619",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=9.273ms max=24.297ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.contention.increment[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 16936.6,
+            "range": "± 2576.675",
+            "unit": "ms",
+            "extra": "ops=349 errors=0 p50=3.463ms max=17280.532ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.query.paginate[dataset=1000,docSize=small,pageSize=100] p99",
+            "value": 548.405,
+            "range": "± 61.196",
+            "unit": "ms",
+            "extra": "ops=3 errors=0 p50=427.819ms max=548.405ms emulated"
+          },
+          {
+            "name": "store/FireStore/store.iterate[dataset=1000,docSize=small,pageSize=100] p99",
+            "value": 418.12,
+            "range": "± 10.396",
+            "unit": "ms",
+            "extra": "ops=3 errors=0 p50=413.139ms max=418.12ms emulated"
+          },
+          {
+            "name": "store/MongoStore/store.get[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.964,
+            "range": "± 0.174",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.698ms max=3.619ms"
+          },
+          {
+            "name": "store/MongoStore/store.exists[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.593,
+            "range": "± 0.096",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.239ms max=0.866ms"
+          },
+          {
+            "name": "store/MongoStore/store.update[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 1.038,
+            "range": "± 0.139",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.802ms max=1.24ms"
+          },
+          {
+            "name": "store/MongoStore/store.patch[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.956,
+            "range": "± 0.142",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.634ms max=1.89ms"
+          },
+          {
+            "name": "store/MongoStore/store.setAttribute[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.996,
+            "range": "± 0.146",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.693ms max=1.368ms"
+          },
+          {
+            "name": "store/MongoStore/store.incrementAttribute[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.921,
+            "range": "± 0.127",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.624ms max=1.765ms"
+          },
+          {
+            "name": "store/MongoStore/store.upsert[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 2.173,
+            "range": "± 0.536",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1.24ms max=2.478ms"
+          },
+          {
+            "name": "store/MongoStore/store.query.eq[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 2.879,
+            "range": "± 0.203",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=2.286ms max=3.492ms"
+          },
+          {
+            "name": "store/MongoStore/store.query.range[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 2.718,
+            "range": "± 0.111",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=2.374ms max=2.939ms"
+          },
+          {
+            "name": "store/MongoStore/store.query.in[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 2.41,
+            "range": "± 0.175",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=1.95ms max=3.24ms"
+          },
+          {
+            "name": "store/MongoStore/store.query.orderBy[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 4.694,
+            "range": "± 0.538",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=2.484ms max=5.075ms"
+          },
+          {
+            "name": "store/MongoStore/store.create[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 1.288,
+            "range": "± 0.273",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.298ms max=5.267ms"
+          },
+          {
+            "name": "store/MongoStore/store.delete[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 1.5,
+            "range": "± 0.32",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.891ms max=8.18ms"
+          },
+          {
+            "name": "store/MongoStore/store.get[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 4.325,
+            "range": "± 0.851",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1.817ms max=5.816ms"
+          },
+          {
+            "name": "store/MongoStore/store.exists[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 2.4,
+            "range": "± 0.424",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.881ms max=4.592ms"
+          },
+          {
+            "name": "store/MongoStore/store.update[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 5.353,
+            "range": "± 1.017",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=2.519ms max=7.754ms"
+          },
+          {
+            "name": "store/MongoStore/store.patch[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 5.452,
+            "range": "± 1.01",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=2.468ms max=7.041ms"
+          },
+          {
+            "name": "store/MongoStore/store.setAttribute[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 5.833,
+            "range": "± 1.054",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=2.679ms max=7.594ms"
+          },
+          {
+            "name": "store/MongoStore/store.incrementAttribute[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 3.596,
+            "range": "± 0.687",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1.608ms max=4.854ms"
+          },
+          {
+            "name": "store/MongoStore/store.upsert[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 10.019,
+            "range": "± 1.968",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=4.159ms max=11.436ms"
+          },
+          {
+            "name": "store/MongoStore/store.query.eq[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 26.853,
+            "range": "± 4.941",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=11.461ms max=30.589ms"
+          },
+          {
+            "name": "store/MongoStore/store.query.range[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 27.46,
+            "range": "± 4.928",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=11.239ms max=28.115ms"
+          },
+          {
+            "name": "store/MongoStore/store.query.in[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 31.916,
+            "range": "± 4.906",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=13.681ms max=33.145ms"
+          },
+          {
+            "name": "store/MongoStore/store.query.orderBy[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 29.901,
+            "range": "± 5.151",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=16.015ms max=30.327ms"
+          },
+          {
+            "name": "store/MongoStore/store.create[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 3.357,
+            "range": "± 0.511",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.998ms max=5.14ms"
+          },
+          {
+            "name": "store/MongoStore/store.delete[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 6.332,
+            "range": "± 1.147",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=2.769ms max=8.155ms"
+          },
+          {
+            "name": "store/MongoStore/store.contention.increment[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 4.653,
+            "range": "± 0.822",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1.78ms max=7.328ms"
+          },
+          {
+            "name": "store/MongoStore/store.query.paginate[dataset=1000,docSize=small,pageSize=100] p99",
+            "value": 42.238,
+            "range": "± 2.138",
+            "unit": "ms",
+            "extra": "ops=3 errors=0 p50=37.913ms max=42.238ms"
+          },
+          {
+            "name": "store/MongoStore/store.iterate[dataset=1000,docSize=small,pageSize=100] p99",
+            "value": 39.453,
+            "range": "± 1.307",
+            "unit": "ms",
+            "extra": "ops=3 errors=0 p50=36.897ms max=39.453ms"
+          },
+          {
+            "name": "pubsub/PostgresPubSub/pubsub.publish[concurrency=1,subscribers=0] p99",
+            "value": 0.336,
+            "range": "± 0.051",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.19ms max=0.807ms"
+          },
+          {
+            "name": "pubsub/PostgresPubSub/pubsub.publish[concurrency=10,subscribers=0] p99",
+            "value": 0.976,
+            "range": "± 0.198",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.467ms max=2.363ms"
+          },
+          {
+            "name": "pubsub/PostgresPubSub/pubsub.e2e.latency[ratePerSec=100,subscribers=1] p99",
+            "value": 1.336,
+            "range": "± 0.202",
+            "unit": "ms",
+            "extra": "ops=300 errors=0 p50=0.471ms max=3.441ms"
+          },
+          {
+            "name": "pubsub/PostgresPubSub/pubsub.e2e.throughput[messages=1000,publishConcurrency=10,subscribers=1] p99",
+            "value": 3.535,
+            "range": "± 0.606",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.533ms max=4.379ms"
+          },
+          {
+            "name": "pubsub/PostgresPubSub/pubsub.fanout[messages=1000,subscribers=1] p99",
+            "value": 0.36,
+            "range": "± 0.052",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.269ms max=0.541ms"
+          },
+          {
+            "name": "pubsub/PostgresPubSub/pubsub.fanout[messages=200,subscribers=5] p99",
+            "value": 0.705,
+            "range": "± 0.103",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.313ms max=1.119ms"
+          },
+          {
+            "name": "pubsub/PostgresPubSub/pubsub.payload[payloadBytes=100,subscribers=1] p99",
+            "value": 0.391,
+            "range": "± 0.048",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=0.273ms max=0.402ms"
+          },
+          {
+            "name": "queue/PostgresQueue/queue.send[concurrency=1,payloadBytes=100] p99",
+            "value": 0.668,
+            "range": "± 0.086",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.471ms max=1.02ms"
+          },
+          {
+            "name": "queue/PostgresQueue/queue.send[concurrency=10,payloadBytes=100] p99",
+            "value": 3.328,
+            "range": "± 0.229",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=2.357ms max=3.719ms"
+          },
+          {
+            "name": "queue/PostgresQueue/queue.drain.raw[concurrency=1,messages=1000] p99",
+            "value": 455.344,
+            "range": "± 66.215",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=342.36ms max=458.752ms"
+          },
+          {
+            "name": "queue/PostgresQueue/queue.drain.raw[concurrency=10,messages=1000] p99",
+            "value": 243.794,
+            "range": "± 36.461",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=180.224ms max=247.595ms"
+          },
+          {
+            "name": "queue/PostgresQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=true] p99",
+            "value": 416.809,
+            "range": "± 52.126",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=330.039ms max=418.644ms"
+          },
+          {
+            "name": "queue/PostgresQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=false] p99",
+            "value": 2629.829,
+            "range": "± 694.84",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1458.569ms max=2652.897ms"
+          },
+          {
+            "name": "queue/PostgresQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=true] p99",
+            "value": 407.372,
+            "range": "± 46.426",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=328.466ms max=409.469ms"
+          },
+          {
+            "name": "queue/PostgresQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=false] p99",
+            "value": 2636.12,
+            "range": "± 699.189",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1438.646ms max=2659.189ms"
+          },
+          {
+            "name": "queue/PostgresQueue/queue.e2e.latency[maxConsumers=10,ratePerSec=100] p99",
+            "value": 8.229,
+            "range": "± 1.148",
+            "unit": "ms",
+            "extra": "ops=300 errors=0 p50=1.484ms max=9.667ms"
+          },
+          {
+            "name": "store/PostgresStore/store.get[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.595,
+            "range": "± 0.203",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.391ms max=6.259ms"
+          },
+          {
+            "name": "store/PostgresStore/store.exists[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.428,
+            "range": "± 0.085",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.191ms max=1.627ms"
+          },
+          {
+            "name": "store/PostgresStore/store.update[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.886,
+            "range": "± 0.102",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.686ms max=0.976ms"
+          },
+          {
+            "name": "store/PostgresStore/store.patch[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.867,
+            "range": "± 0.113",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.581ms max=0.93ms"
+          },
+          {
+            "name": "store/PostgresStore/store.setAttribute[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.935,
+            "range": "± 0.093",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.698ms max=1.24ms"
+          },
+          {
+            "name": "store/PostgresStore/store.incrementAttribute[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.866,
+            "range": "± 0.118",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.622ms max=2.074ms"
+          },
+          {
+            "name": "store/PostgresStore/store.upsert[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 1.63,
+            "range": "± 0.32",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.912ms max=1.938ms"
+          },
+          {
+            "name": "store/PostgresStore/store.query.eq[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 2.869,
+            "range": "± 0.317",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=1.696ms max=3.928ms"
+          },
+          {
+            "name": "store/PostgresStore/store.query.range[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 2.621,
+            "range": "± 0.135",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=2.118ms max=2.771ms"
+          },
+          {
+            "name": "store/PostgresStore/store.query.in[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 2.41,
+            "range": "± 0.133",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=1.886ms max=2.531ms"
+          },
+          {
+            "name": "store/PostgresStore/store.query.orderBy[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 2.146,
+            "range": "± 0.208",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=1.302ms max=2.183ms"
+          },
+          {
+            "name": "store/PostgresStore/store.create[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.719,
+            "range": "± 0.103",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.449ms max=2.142ms"
+          },
+          {
+            "name": "store/PostgresStore/store.delete[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 1.027,
+            "range": "± 0.137",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.745ms max=1.243ms"
+          },
+          {
+            "name": "store/PostgresStore/store.get[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 2.796,
+            "range": "± 0.479",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.886ms max=5.542ms"
+          },
+          {
+            "name": "store/PostgresStore/store.exists[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 1.372,
+            "range": "± 0.237",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.503ms max=1.803ms"
+          },
+          {
+            "name": "store/PostgresStore/store.update[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 5.394,
+            "range": "± 0.841",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1.55ms max=8.823ms"
+          },
+          {
+            "name": "store/PostgresStore/store.patch[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 2.634,
+            "range": "± 0.375",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1.38ms max=3.228ms"
+          },
+          {
+            "name": "store/PostgresStore/store.setAttribute[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 2.417,
+            "range": "± 0.368",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1.388ms max=2.777ms"
+          },
+          {
+            "name": "store/PostgresStore/store.incrementAttribute[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 7.909,
+            "range": "± 8.294",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1.374ms max=85.131ms"
+          },
+          {
+            "name": "store/PostgresStore/store.upsert[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 4.686,
+            "range": "± 0.81",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=2.439ms max=6.746ms"
+          },
+          {
+            "name": "store/PostgresStore/store.query.eq[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 17.744,
+            "range": "± 3.253",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=7.631ms max=17.793ms"
+          },
+          {
+            "name": "store/PostgresStore/store.query.range[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 20.89,
+            "range": "± 3.697",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=10.224ms max=21.381ms"
+          },
+          {
+            "name": "store/PostgresStore/store.query.in[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 18.072,
+            "range": "± 3.589",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=8.11ms max=19.235ms"
+          },
+          {
+            "name": "store/PostgresStore/store.query.orderBy[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 11.731,
+            "range": "± 2.047",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=5.218ms max=11.87ms"
+          },
+          {
+            "name": "store/PostgresStore/store.create[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 1.548,
+            "range": "± 0.217",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.865ms max=1.917ms"
+          },
+          {
+            "name": "store/PostgresStore/store.delete[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 2.74,
+            "range": "± 0.382",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1.626ms max=3.721ms"
+          },
+          {
+            "name": "store/PostgresStore/store.contention.increment[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 11.395,
+            "range": "± 2.405",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=2.599ms max=22.151ms"
+          },
+          {
+            "name": "store/PostgresStore/store.query.paginate[dataset=1000,docSize=small,pageSize=100] p99",
+            "value": 42.598,
+            "range": "± 2",
+            "unit": "ms",
+            "extra": "ops=3 errors=0 p50=38.371ms max=42.598ms"
+          },
+          {
+            "name": "store/PostgresStore/store.iterate[dataset=1000,docSize=small,pageSize=100] p99",
+            "value": 43.057,
+            "range": "± 0.126",
+            "unit": "ms",
+            "extra": "ops=3 errors=0 p50=42.828ms max=43.057ms"
+          },
+          {
+            "name": "pubsub/SQLitePubSub/pubsub.publish[concurrency=1,subscribers=0] p99",
+            "value": 0.057,
+            "range": "± 0.821",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.016ms max=19.481ms"
+          },
+          {
+            "name": "pubsub/SQLitePubSub/pubsub.publish[concurrency=10,subscribers=0] p99",
+            "value": 13.771,
+            "range": "± 2.151",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.148ms max=15.237ms"
+          },
+          {
+            "name": "pubsub/SQLitePubSub/pubsub.e2e.latency[ratePerSec=100,subscribers=1] p99",
+            "value": 0.436,
+            "range": "± 0.637",
+            "unit": "ms",
+            "extra": "ops=300 errors=0 p50=0.107ms max=11.051ms"
+          },
+          {
+            "name": "pubsub/SQLitePubSub/pubsub.e2e.throughput[messages=1000,publishConcurrency=10,subscribers=1] p99",
+            "value": 8.946,
+            "range": "± 1.221",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.136ms max=12.231ms"
+          },
+          {
+            "name": "pubsub/SQLitePubSub/pubsub.fanout[messages=1000,subscribers=1] p99",
+            "value": 0.1,
+            "range": "± 0.521",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.031ms max=9.273ms"
+          },
+          {
+            "name": "pubsub/SQLitePubSub/pubsub.fanout[messages=200,subscribers=5] p99",
+            "value": 0.143,
+            "range": "± 0.03",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.066ms max=0.431ms"
+          },
+          {
+            "name": "pubsub/SQLitePubSub/pubsub.payload[payloadBytes=100,subscribers=1] p99",
+            "value": 0.519,
+            "range": "± 0.992",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=0.036ms max=10.011ms"
+          },
+          {
+            "name": "pubsub/SQLitePubSub/pubsub.payload[payloadBytes=10240,subscribers=1] p99",
+            "value": 0.147,
+            "range": "± 0.019",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=0.068ms max=0.179ms"
+          },
+          {
+            "name": "queue/SQLiteQueue/queue.send[concurrency=1,payloadBytes=100] p99",
+            "value": 0.041,
+            "range": "± 0.823",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.015ms max=18.579ms"
+          },
+          {
+            "name": "queue/SQLiteQueue/queue.send[concurrency=10,payloadBytes=100] p99",
+            "value": 13.124,
+            "range": "± 2.08",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.148ms max=15.376ms"
+          },
+          {
+            "name": "queue/SQLiteQueue/queue.drain.raw[concurrency=1,messages=1000] p99",
+            "value": 64.389,
+            "range": "± 4.584",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=52.527ms max=64.422ms"
+          },
+          {
+            "name": "queue/SQLiteQueue/queue.drain.raw[concurrency=10,messages=1000] p99",
+            "value": 70.713,
+            "range": "± 5.784",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=57.868ms max=73.597ms"
+          },
+          {
+            "name": "queue/SQLiteQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=true] p99",
+            "value": 270.533,
+            "range": "± 61.61",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=167.248ms max=272.63ms"
+          },
+          {
+            "name": "queue/SQLiteQueue/queue.consume[maxConsumers=1,messages=1000,workMs=2,workerParallelism=false] p99",
+            "value": 2128.609,
+            "range": "± 605.951",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1112.539ms max=2162.164ms"
+          },
+          {
+            "name": "queue/SQLiteQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=true] p99",
+            "value": 255.984,
+            "range": "± 59.123",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=164.495ms max=258.212ms"
+          },
+          {
+            "name": "queue/SQLiteQueue/queue.consume[maxConsumers=10,messages=1000,workMs=2,workerParallelism=false] p99",
+            "value": 2134.901,
+            "range": "± 604.79",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=1106.248ms max=2149.581ms"
+          },
+          {
+            "name": "queue/SQLiteQueue/queue.e2e.latency[maxConsumers=10,ratePerSec=100] p99",
+            "value": 1.328,
+            "range": "± 0.96",
+            "unit": "ms",
+            "extra": "ops=300 errors=0 p50=0.152ms max=12.509ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.get[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.108,
+            "range": "± 0.071",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.038ms max=2.195ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.exists[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.039,
+            "range": "± 0.168",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.01ms max=5.333ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.update[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.112,
+            "range": "± 0.177",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.039ms max=5.587ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.patch[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.107,
+            "range": "± 0.379",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.044ms max=12.026ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.setAttribute[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.071,
+            "range": "± 0.26",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.034ms max=8.221ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.incrementAttribute[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.075,
+            "range": "± 0.342",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.026ms max=10.854ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.upsert[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.238,
+            "range": "± 0.517",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.076ms max=11.739ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.query.eq[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 1.88,
+            "range": "± 0.203",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=1.098ms max=1.883ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.query.range[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 1.48,
+            "range": "± 0.076",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=1.21ms max=1.483ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.query.in[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 1.108,
+            "range": "± 0.108",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=0.89ms max=1.776ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.query.orderBy[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 2.449,
+            "range": "± 0.195",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=1.556ms max=2.644ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.create[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.086,
+            "range": "± 0.467",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.023ms max=10.494ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.delete[concurrency=1,dataset=1000,docSize=small] p99",
+            "value": 0.095,
+            "range": "± 0.42",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.032ms max=11.51ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.get[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.441,
+            "range": "± 0.109",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.227ms max=1.208ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.exists[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.179,
+            "range": "± 0.024",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.092ms max=0.203ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.update[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.972,
+            "range": "± 0.806",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.368ms max=8.544ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.patch[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 1.452,
+            "range": "± 1.119",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.355ms max=11.756ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.setAttribute[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.469,
+            "range": "± 0.041",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.323ms max=0.541ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.incrementAttribute[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.778,
+            "range": "± 0.703",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.242ms max=7.389ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.upsert[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 11.69,
+            "range": "± 1.583",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.627ms max=12.476ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.query.eq[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 12.026,
+            "range": "± 1.238",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=10.535ms max=13.181ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.query.range[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 13.238,
+            "range": "± 1.504",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=11.485ms max=14.008ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.query.in[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 10.42,
+            "range": "± 1.116",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=8.552ms max=11.076ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.query.orderBy[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 19.71,
+            "range": "± 2.193",
+            "unit": "ms",
+            "extra": "ops=100 errors=0 p50=17.94ms max=21.561ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.create[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 12.804,
+            "range": "± 1.764",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.243ms max=13.05ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.delete[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 7.045,
+            "range": "± 1.191",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.332ms max=8.298ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.contention.increment[concurrency=10,dataset=1000,docSize=small] p99",
+            "value": 0.753,
+            "range": "± 1.09",
+            "unit": "ms",
+            "extra": "ops=1000 errors=0 p50=0.288ms max=11.297ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.query.paginate[dataset=1000,docSize=small,pageSize=100] p99",
+            "value": 16.212,
+            "range": "± 2.255",
+            "unit": "ms",
+            "extra": "ops=3 errors=0 p50=11.583ms max=16.212ms"
+          },
+          {
+            "name": "store/SQLiteStore/store.iterate[dataset=1000,docSize=small,pageSize=100] p99",
+            "value": 15.073,
+            "range": "± 0.198",
+            "unit": "ms",
+            "extra": "ops=3 errors=0 p50=14.852ms max=15.073ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.rest.getPost[concurrency=1,posts=1000] p99",
+            "value": 1.767,
+            "range": "± 0.368",
+            "unit": "ms",
+            "extra": "ops=200 errors=0 p50=1.065ms max=5.423ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.grpc.getPost[concurrency=1,posts=1000] p99",
+            "value": 2.529,
+            "range": "± 0.82",
+            "unit": "ms",
+            "extra": "ops=200 errors=0 p50=1.392ms max=10.961ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.graphql.getPost[concurrency=1,posts=1000] p99",
+            "value": 2.816,
+            "range": "± 0.646",
+            "unit": "ms",
+            "extra": "ops=200 errors=0 p50=1.733ms max=8.716ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.rest.feed[concurrency=1,posts=1000] p99",
+            "value": 12.911,
+            "range": "± 0.529",
+            "unit": "ms",
+            "extra": "ops=200 errors=0 p50=11.133ms max=15.131ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.grpc.feed[concurrency=1,posts=1000] p99",
+            "value": 25.494,
+            "range": "± 2.462",
+            "unit": "ms",
+            "extra": "ops=200 errors=0 p50=11.338ms max=28.082ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.graphql.feed[concurrency=1,posts=1000] p99",
+            "value": 16.187,
+            "range": "± 1.408",
+            "unit": "ms",
+            "extra": "ops=200 errors=0 p50=11.469ms max=25.035ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.rest.getPost[concurrency=10,posts=1000] p99",
+            "value": 12.362,
+            "range": "± 1.415",
+            "unit": "ms",
+            "extra": "ops=200 errors=0 p50=5.595ms max=17.203ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.grpc.getPost[concurrency=10,posts=1000] p99",
+            "value": 17.302,
+            "range": "± 3.104",
+            "unit": "ms",
+            "extra": "ops=200 errors=0 p50=5.083ms max=17.351ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.graphql.getPost[concurrency=10,posts=1000] p99",
+            "value": 14.156,
+            "range": "± 1.135",
+            "unit": "ms",
+            "extra": "ops=200 errors=0 p50=10.715ms max=14.59ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.rest.feed[concurrency=10,posts=1000] p99",
+            "value": 108.265,
+            "range": "± 1.044",
+            "unit": "ms",
+            "extra": "ops=200 errors=0 p50=105.578ms max=108.331ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.grpc.feed[concurrency=10,posts=1000] p99",
+            "value": 189.137,
+            "range": "± 21.688",
+            "unit": "ms",
+            "extra": "ops=200 errors=0 p50=99.746ms max=189.53ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.http.graphql.feed[concurrency=10,posts=1000] p99",
+            "value": 120.652,
+            "range": "± 1.968",
+            "unit": "ms",
+            "extra": "ops=200 errors=0 p50=113.181ms max=120.652ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.total[boots=5] p99",
+            "value": 1097.859,
+            "range": "± 25.849",
+            "unit": "ms",
+            "extra": "ops=5 errors=0 p50=1045.955ms max=1097.859ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.nodeStart[boots=5] p99",
+            "value": 26.706,
+            "range": "± 0.851",
+            "unit": "ms",
+            "extra": "ops=5 errors=0 p50=25.084ms max=26.706ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.import[boots=5] p99",
+            "value": 346.554,
+            "range": "± 2.222",
+            "unit": "ms",
+            "extra": "ops=5 errors=0 p50=343.409ms max=346.554ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.load[boots=5] p99",
+            "value": 362.807,
+            "range": "± 2.682",
+            "unit": "ms",
+            "extra": "ops=5 errors=0 p50=358.089ms max=362.807ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.init[boots=5] p99",
+            "value": 310.116,
+            "range": "± 25.795",
+            "unit": "ms",
+            "extra": "ops=5 errors=0 p50=263.324ms max=310.116ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.resolve[boots=5] p99",
+            "value": 64.487,
+            "range": "± 1.494",
+            "unit": "ms",
+            "extra": "ops=5 errors=0 p50=63.046ms max=64.487ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.servicesInit[boots=5] p99",
+            "value": 246.94,
+            "range": "± 24.879",
+            "unit": "ms",
+            "extra": "ops=5 errors=0 p50=200.802ms max=246.94ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.firstRequest[boots=5] p99",
+            "value": 60.457,
+            "range": "± 0.68",
+            "unit": "ms",
+            "extra": "ops=5 errors=0 p50=59.507ms max=60.457ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.warmRequest[boots=5] p99",
+            "value": 20.66,
+            "range": "± 2.662",
+            "unit": "ms",
+            "extra": "ops=5 errors=0 p50=14.033ms max=20.66ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.total[boots=5,compileCache=true] p99",
+            "value": 935.33,
+            "range": "± 24.581",
+            "unit": "ms",
+            "extra": "ops=5 errors=0 p50=883.95ms max=935.33ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.nodeStart[boots=5,compileCache=true] p99",
+            "value": 28.148,
+            "range": "± 1.635",
+            "unit": "ms",
+            "extra": "ops=5 errors=0 p50=26.198ms max=28.148ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.import[boots=5,compileCache=true] p99",
+            "value": 277.348,
+            "range": "± 9.736",
+            "unit": "ms",
+            "extra": "ops=5 errors=0 p50=255.066ms max=277.348ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.load[boots=5,compileCache=true] p99",
+            "value": 279.97,
+            "range": "± 5.879",
+            "unit": "ms",
+            "extra": "ops=5 errors=0 p50=271.319ms max=279.97ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.init[boots=5,compileCache=true] p99",
+            "value": 313.262,
+            "range": "± 20.282",
+            "unit": "ms",
+            "extra": "ops=5 errors=0 p50=270.008ms max=313.262ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.resolve[boots=5,compileCache=true] p99",
+            "value": 62.259,
+            "range": "± 0.507",
+            "unit": "ms",
+            "extra": "ops=5 errors=0 p50=61.374ms max=62.259ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.servicesInit[boots=5,compileCache=true] p99",
+            "value": 251.527,
+            "range": "± 20.174",
+            "unit": "ms",
+            "extra": "ops=5 errors=0 p50=207.618ms max=251.527ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.firstRequest[boots=5,compileCache=true] p99",
+            "value": 60.719,
+            "range": "± 1.407",
+            "unit": "ms",
+            "extra": "ops=5 errors=0 p50=58.884ms max=60.719ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.coldboot.warmRequest[boots=5,compileCache=true] p99",
+            "value": 20.611,
+            "range": "± 2.787",
+            "unit": "ms",
+            "extra": "ops=5 errors=0 p50=19.907ms max=20.611ms"
+          },
+          {
+            "name": "blog/MemoryStore/blog.boot[audit=true,mode=warm] p99",
+            "value": 187.171,
+            "range": "± 24.582",
+            "unit": "ms",
+            "extra": "ops=6 errors=0 p50=154.272ms max=187.171ms"
           }
         ]
       }

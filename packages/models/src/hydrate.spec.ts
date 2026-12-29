@@ -1,9 +1,9 @@
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
-import { track } from "../../utils/lib/dirty";
 import { ModelNotFoundError } from "./errors";
 import { hydrateLinks, type HydratePath } from "./hydrate";
 import { UuidModel } from "./model.model";
+import { changesOf } from "./tracking";
 import { ModelLink, ModelLinksArray, ModelLinksSimpleArray, ModelParent, ModelRef, ModelRelated } from "./relations";
 import { registerRepository, useRepository } from "./repositories/hooks";
 import { MemoryRepository } from "./repositories/memory";
@@ -406,10 +406,10 @@ class HydrateTest {
 
   @test
   async trackedModel() {
-    const task = track(await Task.ref("t01").get());
+    const task = await Task.ref("t01").getForUpdate();
     await hydrateLinks([task], ["watchers", "assignees"]);
     // Loading is not a change of the model
-    assert.ok(!task.dirty.valueOf());
+    assert.deepStrictEqual(changesOf(task), { patch: {}, whole: false });
     assert.strictEqual(task.watchers[0].loaded.name, "User 1");
     assert.strictEqual(task.assignees[0].loaded.name, "User 4");
   }

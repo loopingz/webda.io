@@ -1,3 +1,5 @@
+import { withStoredForm } from "./critical.js";
+
 /** The keys that reach the prototype of an object */
 const UNSAFE = ["__proto__", "constructor", "prototype"];
 
@@ -165,7 +167,8 @@ export function foldPaths<T extends object>(patch: T, stored: any): T {
     const name = path.split(".")[0];
     if (!Object.hasOwn(folded, name)) {
       const current = stored?.[name];
-      folded[name] = current === undefined ? undefined : JSON.parse(JSON.stringify(current));
+      // The stored form: the attribute is written back whole, with the critical attributes it holds
+      folded[name] = current === undefined ? undefined : withStoredForm(() => JSON.parse(JSON.stringify(current)));
     }
     applyPath(folded, path, value);
   }

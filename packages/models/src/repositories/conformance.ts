@@ -2098,13 +2098,13 @@ export async function checkCriticalAttributes(create: (model: any) => AbstractRe
 
   await loaded.patch({ note: "b" });
   await check("the patch of something else should keep them", "token4", "hash3", "b");
-  loaded = await repo.get(uuid);
+  loaded = (await repo.get(uuid)).forUpdate();
   loaded.note = "c";
   await loaded.save();
   await check("the save of a loaded object should keep them", "token4", "hash3", "c");
 
   // A loaded object whose secrets changed, by each way to write an object
-  loaded = await repo.get(uuid);
+  loaded = (await repo.get(uuid)).forUpdate();
   loaded.__token = "token6";
   loaded.credential.__hash = "hash6";
   await loaded.save();
@@ -2119,6 +2119,11 @@ export async function checkCriticalAttributes(create: (model: any) => AbstractRe
   await check("a patch with an object should write its secrets", "token8", "hash8", "c");
   await repo.patch(uuid, { __token: "token9", credential: { __hash: "hash9", changedAt: 2 } } as any);
   await check("a patch with data should write both secrets", "token9", "hash9", "c");
+  await repo.patch(uuid, { "credential.changedAt": 3 } as any);
+  loaded = await check("a path beside a secret should keep it", "token9", "hash9", "c");
+  assert.strictEqual(loaded.credential.changedAt, 3, "a path beside a secret should be written");
+  await repo.patch(uuid, { "credential.__hash": "hash9b" } as any);
+  await check("a path to a secret should write it", "token9", "hash9b", "c");
   // Another object for the same key
   const other: any = new Vault().load({ uuid, note: "e", __token: "token10", credential: credential("hash10") } as any);
   await other.save();
@@ -2131,7 +2136,7 @@ export async function checkCriticalAttributes(create: (model: any) => AbstractRe
   assert.ok(!JSON.stringify(copy).includes("token11"), "a loaded copy should hide them");
 
   await repo.removeAttribute(uuid, "__token" as any);
-  loaded = await check("removeAttribute should remove a secret, and only it", undefined, "hash11", "e");
+  loaded = (await check("removeAttribute should remove a secret, and only it", undefined, "hash11", "e")).forUpdate();
   loaded.__token = "token12";
   await loaded.save();
   loaded = await check("a removed secret should be written again", "token12", "hash11", "e");

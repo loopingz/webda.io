@@ -4,7 +4,8 @@
  * A critical attribute never travels with its object: it is not enumerable, so `JSON.stringify`, a spread,
  * `Object.keys` and a logger leave it out. A field cannot be that, as it is defined on each object when it is built.
  * The attribute is therefore only declared, and its class registers it with `defineCritical` of `@webda/models`,
- * which installs an accessor on the prototype:
+ * which installs an accessor on the prototype. It is imported from a module the file already imports when one exports
+ * it:
  *
  * | authored | generated |
  * |---|---|
@@ -92,6 +93,30 @@ function inheritsCritical(ctx: AnalysisContext, cls: any): boolean {
 }
 
 /**
+ * The module a file takes `defineCritical` from: one it already imports, so that a package needs no other dependency
+ * than the ones its author chose (`@webda/core` gives it as `@webda/models` does).
+ * @param ctx - analysis context
+ * @param sf - the file
+ * @param storageModule - the module to use when the file imports none that exports it
+ * @returns the module specifier, quoted
+ */
+function providerOf(ctx: AnalysisContext, sf: SourceFile, storageModule: string): string {
+  const found: string[] = [];
+  for (const statement of sf.statements) {
+    if (!is.isImportDeclaration(statement)) continue;
+    const specifier = (statement as any).moduleSpecifier;
+    const symbol = specifier && ctx.checker.getSymbolAtLocation(specifier);
+    if (symbol && ctx.checker.getExportsOfModule(symbol).some((exported: any) => exported.name === "defineCritical")) {
+      found.push(JSON.stringify(specifier.text));
+    }
+  }
+  const preferred = JSON.stringify(storageModule);
+  if (found.includes(preferred)) return preferred;
+  // A package before a file of the project, which may be loading this one
+  return found.find(specifier => !specifier.startsWith('".')) ?? found[0] ?? preferred;
+}
+
+/**
  * Create the critical attributes generator.
  * @param options - generator options
  * @returns a generator
@@ -173,7 +198,7 @@ export function criticalGenerator(options: CriticalOptions = {}): Generator {
           edits.push({
             start: 0,
             end: 0,
-            text: `import { defineCritical as ${DEFINE} } from ${JSON.stringify(storageModule)};\n`,
+            text: `import { defineCritical as ${DEFINE} } from ${providerOf(ctx, sf, storageModule)};\n`,
             source: "critical",
             anchor: importAnchor
           });

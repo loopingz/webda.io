@@ -61,6 +61,21 @@ describe("critical attributes", () => {
     expect(result.editCounts.critical).toBeGreaterThan(0);
   });
 
+  it("imports defineCritical from a module the file already imports", () => {
+    // The storage module of the project is not a dependency of every package
+    const session = new WarmSession({ configFile, cwd: fixture, storageModule: "@webda/unknown" });
+    try {
+      const { text } = session.transform(file, readFileSync(file, "utf8"));
+      expect(text).toContain(`import { defineCritical as __webdaCritical } from "../models/index.js";`);
+      const detached = readFileSync(file, "utf8")
+        .replace(/^import .*\n/, "")
+        .replace(/ extends Model/, "");
+      expect(session.transform(file, detached).text).toContain(`from "@webda/unknown";`);
+    } finally {
+      session.dispose();
+    }
+  });
+
   it("refuses an initializer", () => {
     const { diagnostics } = transform(
       readFileSync(file, "utf8").replace("public __token!: string;", `public __token: string = "seed";`)

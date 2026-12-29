@@ -257,6 +257,10 @@ declaration. Two annotations say who can read and write an attribute:
 | none                                    | yes                   | yes             | yes    |
 | `@readOnly`, or the `readonly` modifier | no                    | yes             | yes    |
 | `@serverOnly`                           | no                    | no              | yes    |
+| `@critical`                             | no                    | no              | yes    |
+
+`@critical` is `@serverOnly` for an attribute that must not leave its object at all: see
+[Critical attributes](#critical-attributes).
 
 ```typescript
 export class User extends CoreModel {
@@ -323,6 +327,68 @@ the documentation, only a tag at the start of a line fails the build.
 A client sending a `@readOnly` or `@serverOnly` attribute is answered `400`: the attribute is not part of the
 input schema, which refuses unknown properties. A client that sends back an object it read must leave these
 attributes out.
+
+### Critical attributes
+
+A `@serverOnly` attribute is kept out of the APIs, and is still part of the object for the code of the server: a
+`JSON.stringify(user)` in a log, an event or a message holds it. `@critical` is for the attributes that must not follow
+their object anywhere: a password hash, recovery codes, a keyring, a ciphertext, the secret of a job.
+
+```typescript
+export class ApiClient extends UuidModel {
+  name: string;
+  /**
+   * Hash of the secret of the client
+   * @critical
+   */
+  __secretHash?: string;
+
+  /**
+   * Check a secret
+   * @param secret - what the client sent
+   * @returns true when it is its secret
+   */
+  check(secret: string): boolean {
+    return this.__secretHash !== undefined && hash(secret) === this.__secretHash;
+  }
+}
+```
+
+- the attribute is not enumerable: `JSON.stringify(client)`, `{ ...client }`, `Object.keys(client)`, `toJSON()`,
+  `toDTO()` and a logged object do not have it. It implies `@serverOnly`: the schemas and the APIs do not have it either;
+- it is read and written by name (`this.__secretHash`), and the stores keep it: a loaded object has it;
+- a copy does not have it. Code that copies an object with a spread or with `Object.assign` and needs the attribute
+  assigns it by name, or calls `copyCritical(target, source)` of `@webda/models`;
+- the `webda/no-critical-read` ESLint rule reports a read by name outside of the class declaring it and of its
+  subclasses: give the class a method that answers the question (`check(secret)`, a fingerprint) instead of handing
+  the value out. Code that has to move the value as it is disables the rule on the line, with the reason:
+
+  ```typescript
+  // eslint-disable-next-line webda/no-critical-read -- the export of the clients to the new region
+  const hash = client.__secretHash;
+  ```
+
+The tag is for a direct attribute of a model or of a behavior: the build fails on one written anywhere else. The
+attribute cannot have an initializer (assign it in the constructor), and a subclass declaring it again keeps it
+critical. The compiler records the critical attributes of a package in the `critical` entry of its `webda.module.json`,
+which is what the ESLint rule reads, for the package and for the Webda modules it depends on: build before linting.
+
+The compiler makes the attribute non-enumerable in the files it transforms (`*.model.ts`). A class written anywhere
+else declares the attribute with `declare` and registers it:
+
+```typescript
+import { defineCritical } from "@webda/models";
+
+class Session {
+  declare __token?: string;
+  static {
+    defineCritical(this, ["__token"]);
+  }
+}
+```
+
+What a store writes is the one form that holds these attributes: see
+[Stored form](../Stores/Repositories.md#stored-form).
 
 ### Creation and update dates
 

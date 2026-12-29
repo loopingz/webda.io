@@ -580,7 +580,7 @@ useService("google").on("GoogleAuth.Tokens", async ({ tokens, context }) => {
 
 `EncryptedField<T>` (`@webda/core`, behavior `Webda/Encrypted`) stores a value encrypted at rest with the
 CryptoService: `await field.set(value)`, `await field.get()`, `field.clear()`, `field.isSet()`. Only `__ciphertext`
-is stored (server-only, never in an API output): the JSON value encrypted with AES-256-GCM under a key derived from
+is stored ([critical](../Concepts/Models/Models.md#critical-attributes): never in an API output, nor in the JSON form of the model): the JSON value encrypted with AES-256-GCM under a key derived from
 the current symmetric key, so tampering is detected, and bound to the model, the key of the record and the
 attribute: a ciphertext copied into another record or attribute does not decrypt. Values encrypted before a key rotation still decrypt
 while the old key is in the CryptoService registry; a value read with an old key is encrypted again with the current
@@ -1017,8 +1017,8 @@ Listen on the `Authentication` service. All payloads include `context`.
 | `Authentication.LoginFailed`     | `user` (undefined for an unknown email, or when refused before looking for it), `throttled` (true when refused without checking the password, see [Login throttling](#login-throttling)) |
 | `Authentication.Logout`          | `everywhere` (true for `Auth.LogoutAll`)                                                                                                                                                 |
 | `Authentication.GetMe`           | `user`                                                                                                                                                                                   |
-| `Authentication.PasswordCreate`  | `user`, `password`                                                                                                                                                                       |
-| `Authentication.PasswordUpdate`  | `user`, `password`                                                                                                                                                                       |
+| `Authentication.PasswordCreate`  | `user`, `password` (`user.password.fingerprint()`: it changes with the password and is not its hash)                                                                                     |
+| `Authentication.PasswordUpdate`  | `user`, `password` (`user.password.fingerprint()`: it changes with the password and is not its hash)                                                                                     |
 | `Authentication.Linked`          | `user`, `ident`                                                                                                                                                                          |
 | `Authentication.Unlinked`        | `user`, `ident` (projection: `uuid`, `provider`, `providerUid`, `email`, `verifiedAt`, `lastUsedAt`, `userId`; no provider tokens nor profile)                                           |
 | `Authentication.SessionsRevoked` | `user`, `userId`, `reason` (`"recovery"`, `"verification"`: first proof of the address, `"abandon"`): everything `userId` authenticated before now must end                              |

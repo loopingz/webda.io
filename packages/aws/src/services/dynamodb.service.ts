@@ -22,7 +22,8 @@ import {
   UpdateConditionFailError,
   useModel,
   useModelMetadata,
-  WebdaError
+  WebdaError,
+  withStoredForm
 } from "@webda/core";
 import type { MigratableStore, ModelClass, RawPage, RawPatch, RawTable, Repository } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
@@ -179,12 +180,22 @@ function serializeDate(date: Date): string {
 /**
  * Clean an object to store in DynamoDB
  *
- * Dates are converted to ISO strings, empty strings and undefined values are removed
+ * Dates are converted to ISO strings, empty strings and undefined values are removed. It is the stored form of the
+ * object: its critical attributes are part of it.
  *
  * @param object - the value to clean
  * @returns the cleaned value
  */
 export function cleanObject(object: any): any {
+  return withStoredForm(() => cleanValue(object));
+}
+
+/**
+ * Clean a value and what it holds, see {@link cleanObject}
+ * @param object - the value to clean
+ * @returns the cleaned value
+ */
+function cleanValue(object: any): any {
   if (object === null || typeof object !== "object") return object;
   if (object instanceof Date) {
     return serializeDate(object);
@@ -192,7 +203,7 @@ export function cleanObject(object: any): any {
   if (typeof object.toJSON === "function" && !Array.isArray(object)) {
     const json = object.toJSON();
     if (json !== object) {
-      return cleanObject(json);
+      return cleanValue(json);
     }
   }
   const res: any = Array.isArray(object) ? [] : {};
@@ -200,7 +211,7 @@ export function cleanObject(object: any): any {
     if (object[i] === "" || object[i] === undefined || typeof object[i] === "function") {
       continue;
     }
-    res[i] = cleanObject(object[i]);
+    res[i] = cleanValue(object[i]);
   }
   return res;
 }

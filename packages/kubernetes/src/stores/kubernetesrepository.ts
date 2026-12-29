@@ -6,7 +6,8 @@ import {
   ModelNotFoundError,
   StoreNotFoundError,
   UpdateConditionFailError,
-  withStoredAttributes
+  withStoredAttributes,
+  withStoredForm
 } from "@webda/core";
 import type { ModelClass } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
@@ -99,7 +100,7 @@ class PlainMemoryRepository<T extends ModelClass> extends MemoryRepository<T> {
    * @override
    */
   serialize(item: InstanceType<T>): string {
-    const row = JSON.parse(JSON.stringify(item));
+    const row = withStoredForm(() => JSON.parse(JSON.stringify(item)));
     delete row.__type;
     const type = this.declaredType(item);
     if (type) row.__type = type;
@@ -213,7 +214,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
    */
   protected toResource(item: any, current?: CustomResource): CustomResource {
     const name = this.toName(this.getPrimaryKey(item).toString());
-    const spec = JSON.parse(JSON.stringify(item));
+    const spec = withStoredForm(() => JSON.parse(JSON.stringify(item)));
     delete spec.__type;
     const declared = this.declaredType(item);
     const type = current ? this.writtenType(this.typeOf(current), declared) : declared;

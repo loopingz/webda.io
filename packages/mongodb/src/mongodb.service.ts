@@ -17,7 +17,8 @@ import {
   readPageToken,
   UpdateConditionFailError,
   useModelMetadata,
-  ServiceParameters
+  ServiceParameters,
+  withStoredForm
 } from "@webda/core";
 import type {
   CountResult,
@@ -295,7 +296,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     key: string,
     fallbackType: string | null | undefined = (this.model as any).Metadata?.Identifier
   ): any {
-    const doc = JSON.parse(JSON.stringify(item));
+    const doc = withStoredForm(() => JSON.parse(JSON.stringify(item)));
     doc._id = key;
     // An enumerable `__type` key of plain data is never trusted
     delete doc.__type;
@@ -490,7 +491,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
     await this.writeAt(primaryKey, async located => {
       const key = this.getPrimaryKey(located).toString();
-      const $set = JSON.parse(JSON.stringify(data));
+      const $set = withStoredForm(() => JSON.parse(JSON.stringify(data)));
       delete $set._id;
       delete $set.__type;
       // One atomic pipeline: the fields are merged at the top level and a legacy type gets its current identifier.
@@ -648,7 +649,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
       if (!/^[A-Za-z0-9_]+$/.test(prop)) {
         throw new Error("Invalid collection property name");
       }
-      const value = JSON.parse(JSON.stringify(item));
+      const value = withStoredForm(() => JSON.parse(JSON.stringify(item)));
       let params: any;
       if (index === undefined) {
         params = this.withUpdateDate({ $push: { [prop]: value } });

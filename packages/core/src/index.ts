@@ -98,6 +98,7 @@ export {
   type ScanLimits
 } from "@webda/models";
 export type { ModelLinkData, ModelAnyRefWithData, PolymorphicKey } from "@webda/models";
+export { copyCritical, criticalAttributes, defineCritical, withStoredForm } from "@webda/models";
 export * from "./models/registry.model.js";
 export * from "./models/user.model.js";
 export * from "./models/password.model.js";

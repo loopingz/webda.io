@@ -29,7 +29,8 @@ import {
   checkTimestamps,
   WebdaApplicationTest,
   checkAccountWrites,
-  checkProtectedWrites
+  checkProtectedWrites,
+  checkCriticalAttributes
 } from "@webda/core/lib/test";
 import {
   collect,
@@ -242,6 +243,13 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
   @test
   async protectedWrites() {
     await checkProtectedWrites(
+      model => new PostgresRepository<any>(model, ["uuid"], this.store!.getClient(), "smoke_idents") as any
+    );
+  }
+
+  @test
+  async criticalAttributes() {
+    await checkCriticalAttributes(
       model => new PostgresRepository<any>(model, ["uuid"], this.store!.getClient(), "smoke_idents") as any
     );
   }

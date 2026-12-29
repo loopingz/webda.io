@@ -1130,7 +1130,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
     // The same JSON round trip as create and update: relation instances serialize through their toJSON, undefined
     // values are not patched
-    const json: Record<string, unknown> = JSON.parse(JSON.stringify(data ?? {}));
+    const json: Record<string, unknown> = this.toStoredData(data ?? {});
     // An enumerable `__type` of plain data is never trusted
     delete json.__type;
     const keyValues = this.getPrimaryKey(primaryKey, true) as Record<string, unknown>;
@@ -1407,7 +1407,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     }
     const column = target.column.name;
     // The item is bound as a parameter: inlining it would break (and inject) on any quote
-    const args: unknown[] = [JSON.stringify(item)];
+    const args: unknown[] = [JSON.stringify(this.toStoredData(item))];
     const sets = [`${this.q(column)} = ${this.sql.columnJsonSetItem(column, 1, index)}`, ...this.lastUpdateSet(args)];
     let q = `UPDATE ${this.q(this.table)} SET ${sets.join(", ")} WHERE ${this.pkCondition(primaryKey, args)}`;
     q += this.getItemCondition(key, index, itemWriteConditionField, itemWriteCondition, args, {

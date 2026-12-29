@@ -1832,6 +1832,7 @@ export async function checkCriticalAttributes(create: (model: any) => AbstractRe
     /** Not a secret */
     note?: string;
     /** Its secret */
+    // eslint-disable-next-line webda/model-attribute-visibility -- registered below, as a class that is not compiled is
     declare __token?: string;
     /** Its credential */
     credential?: Credential;

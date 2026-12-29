@@ -19,7 +19,8 @@ import {
   checkTimestamps,
   WebdaApplicationTest,
   checkAccountWrites,
-  checkProtectedWrites
+  checkProtectedWrites,
+  checkCriticalAttributes
 } from "@webda/core/lib/test";
 import {
   EventRepository,
@@ -574,6 +575,11 @@ export class MongoStoreTest extends WebdaApplicationTest {
   @test
   async protectedWrites() {
     await checkProtectedWrites(model => new MongoRepository(model, ["uuid"], () => this.store._connect()) as any);
+  }
+
+  @test
+  async criticalAttributes() {
+    await checkCriticalAttributes(model => new MongoRepository(model, ["uuid"], () => this.store._connect()) as any);
   }
 
   @test

@@ -1,4 +1,4 @@
-import { MemoryRepository, StoreNotFoundError, UpdateConditionFailError } from "@webda/core";
+import { MemoryRepository, StoreNotFoundError, UpdateConditionFailError, withStoredForm } from "@webda/core";
 import type { CountResult, ModelClass } from "@webda/core";
 import {
   keyToken,
@@ -365,13 +365,23 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   }
 
   /**
+   * The stored form of an object, of a patch or of the item of a collection: its JSON form, with the critical
+   * attributes that only a store reads
+   * @param value - what is written
+   * @returns plain JSON data
+   */
+  protected toStoredData(value: any): any {
+    return value === undefined ? undefined : withStoredForm(() => JSON.parse(JSON.stringify(value)));
+  }
+
+  /**
    * The JSON stored for an object: its fields, and its declared type in `__type` (see {@link declaredType})
    * @param item - the object
    * @param fallbackType - the type to stamp when the object declares none
    * @returns the JSON text
    */
   protected toStoredJSON(item: any, fallbackType?: string): string {
-    const data = JSON.parse(JSON.stringify(item));
+    const data = this.toStoredData(item);
     // An enumerable `__type` key of plain data is never trusted
     delete data.__type;
     const type = this.declaredType(item) ?? fallbackType;
@@ -582,7 +592,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
       const key = this.getPrimaryKey(located).toString();
       const d = this.dialect;
       const args: any[] = [];
-      const merged = d.shallowMerge("data", this.withoutType(data ?? {}), args);
+      const merged = d.shallowMerge("data", this.toStoredData(this.withoutType(data ?? {})), args);
       const row = this.rowCondition(located, args);
       // A legacy form of the stored type is written as the current identifier
       args.push(JSON.stringify(this.legacyTypeMap()));
@@ -740,7 +750,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
       const key = this.getPrimaryKey(located).toString();
       const attr = String(collection);
       // The item is bound as a parameter: inlining it would break (and inject) on any quote, e.g. a file named l'été.png
-      const args: any[] = [JSON.stringify(item)];
+      const args: any[] = [JSON.stringify(this.toStoredData(item))];
       let q = `UPDATE ${this.table} SET data = ${this.dialect.setCollectionItem(attr, 1, index, this.updatedAt())} WHERE ${this.rowCondition(located, args)}`;
       q += this.getItemCondition(key, index, itemWriteConditionField, itemWriteCondition, args, {
         equals: (field, param) => this.dialect.collectionItemCondition(attr, index, field, param),

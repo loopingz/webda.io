@@ -26,7 +26,7 @@
  *
  * @module
  */
-import type { UuidModel } from "@webda/models";
+import { carryCritical, type UuidModel } from "@webda/models";
 
 import { diff as coreDiff } from "../engine/diff.js";
 import { patch as corePatch } from "../engine/patch.js";
@@ -66,7 +66,8 @@ function fromPlain<T extends UuidModel>(source: T, plain: Record<string, unknown
   const fresh = new Ctor(plain as Partial<T>);
   // Then call load() so any custom per-field deserializers run.
   fresh.load(plain as any);
-  return fresh;
+  // The JSON form never holds the critical attributes: saved without them, the result would erase them
+  return carryCritical(fresh, source);
 }
 
 /**
@@ -89,6 +90,9 @@ function fromPlain<T extends UuidModel>(source: T, plain: Record<string, unknown
  * const patched = CoreModelAdapter.patch(taskV1, delta);
  * const { merged, clean } = CoreModelAdapter.merge3(base, ours, theirs);
  * ```
+ *
+ * The critical attributes of a model (`@critical`) are never part of a delta. `patch` returns a model with the ones of
+ * its base, and `merge3` with the ones of `ours`.
  *
  * Note: `Date` fields serialize to ISO strings and will round-trip as strings
  * unless the subclass declares them in `static getDeserializers()`.

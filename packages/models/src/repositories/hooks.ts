@@ -1,7 +1,8 @@
 import type { ModelRefWithCreate } from "../relations.js";
 import { SettablePrimaryKey, type ModelClass } from "../storable.js";
 import { Helpers, PropertyPaths } from "../types.js";
-import type { Repository } from "./repository.js";
+import { GET_MANY_SIZE, type Repository } from "./repository.js";
+import { loadLinks, type HydrateOptions } from "../hydrate.js";
 import type { AggregationResult, FindOptions, ModelFilter, QueryParameters, WebdaQLString } from "@webda/ql";
 import type { AggregatedRow, AggregationSpec, CountOptions, CountResult, MetricSpec } from "../aggregation.js";
 
@@ -48,6 +49,37 @@ export function registerRepository<T extends ModelClass>(model: T, repository: R
   Repositories.set(model, wrapRepository ? wrapRepository.call(model, repository) : repository);
 }
 
+/**
+ * Values for the placeholders of a query given to a model
+ *
+ * A named parameter cannot be called `hydrate`: an object with that key is the options of the query.
+ */
+export type ModelQueryParameters = QueryParameters & { hydrate?: never };
+
+/**
+ * Tell the options of a query from the values of its placeholders
+ * @param query - the query
+ * @param params - what follows the query
+ * @param options - what follows the parameters
+ * @returns the values of the placeholders and the links to hydrate
+ */
+function queryArguments(
+  query: unknown,
+  params: any,
+  options: { hydrate?: readonly string[] } | undefined
+): { params: any; hydrate: readonly string[] } {
+  if (
+    options === undefined &&
+    Array.isArray(params?.hydrate) &&
+    // A JSON filter always takes options; a query string takes them unless it has a placeholder of that name
+    (typeof query !== "string" || !/:hydrate\b/.test(query))
+  ) {
+    const { hydrate, ...others } = params;
+    return { params: typeof query === "string" ? undefined : others, hydrate };
+  }
+  return { params, hydrate: options?.hydrate ?? [] };
+}
+
 /** Static repository operations supplied by the storage mixin. */
 export interface RepositoryStorageMethods {
   /**
@@ -64,7 +96,16 @@ export interface RepositoryStorageMethods {
   query<T extends ModelClass>(
     this: T,
     query: WebdaQLString<InstanceType<T>>,
-    params?: QueryParameters
+    params?: ModelQueryParameters,
+    options?: HydrateOptions<InstanceType<T>>
+  ): Promise<{ results: InstanceType<T>[]; continuationToken?: string }>;
+  /**
+   * Query operation
+   */
+  query<T extends ModelClass>(
+    this: T,
+    query: WebdaQLString<InstanceType<T>>,
+    options: HydrateOptions<InstanceType<T>>
   ): Promise<{ results: InstanceType<T>[]; continuationToken?: string }>;
   /**
    * Query operation
@@ -72,7 +113,7 @@ export interface RepositoryStorageMethods {
   query<T extends ModelClass>(
     this: T,
     filter: ModelFilter<InstanceType<T>>,
-    options?: FindOptions<InstanceType<T>>
+    options?: FindOptions<InstanceType<T>> & HydrateOptions<InstanceType<T>>
   ): Promise<{ results: InstanceType<T>[]; continuationToken?: string }>;
   /**
    * Perform iterate
@@ -80,7 +121,16 @@ export interface RepositoryStorageMethods {
   iterate<T extends ModelClass>(
     this: T,
     query: WebdaQLString<InstanceType<T>>,
-    params?: QueryParameters
+    params?: ModelQueryParameters,
+    options?: HydrateOptions<InstanceType<T>>
+  ): AsyncGenerator<InstanceType<T>, any, any>;
+  /**
+   * Perform iterate
+   */
+  iterate<T extends ModelClass>(
+    this: T,
+    query: WebdaQLString<InstanceType<T>>,
+    options: HydrateOptions<InstanceType<T>>
   ): AsyncGenerator<InstanceType<T>, any, any>;
   /**
    * Perform iterate
@@ -88,7 +138,7 @@ export interface RepositoryStorageMethods {
   iterate<T extends ModelClass>(
     this: T,
     filter: ModelFilter<InstanceType<T>>,
-    options?: Pick<FindOptions<InstanceType<T>>, "orderBy">
+    options?: Pick<FindOptions<InstanceType<T>>, "orderBy"> & HydrateOptions<InstanceType<T>>
   ): AsyncGenerator<InstanceType<T>, any, any>;
   /**
    * Perform aggregate
@@ -166,48 +216,68 @@ export function RepositoryStorageClassMixIn<TBase extends new (...args: any[]) =
      * Task.query("owner = ? AND priority >= ?", [user, 2]);
      * Task.query("owner = :owner", { owner: user });
      * Task.query({ owner: user, priority: { $gte: 2 } }, { limit: 10 });
+     * Task.query("status = 'open'", { hydrate: ["owner", "project.customer"] });
+     * Task.query("status = ?", ["open"], { hydrate: ["owner"] });
      * ```
      *
      * A JSON filter is converted to WebdaQL here, so repositories only ever receive query strings.
      * @param this - the model class constructor
      * @param query - the query string, optionally with `?` or `:name` placeholders, or a JSON filter
      * @param params - values for the placeholders: an array for `?`, an object for `:name`; or the find options of a JSON filter
+     * @param options - `hydrate` loads links of the results with them
      * @returns the query results
      */
     static query<T extends ModelClass>(
       this: T,
       query: WebdaQLString<InstanceType<T>>,
-      params?: QueryParameters
+      params?: ModelQueryParameters,
+      options?: HydrateOptions<InstanceType<T>>
+    ): Promise<{ results: InstanceType<T>[]; continuationToken?: string }>;
+    /**
+     * Query the object directly with a query string that has no placeholder
+     * @param this - the model class constructor
+     * @param query - the query string
+     * @param options - `hydrate` loads links of the results with them
+     * @returns the query results
+     */
+    static query<T extends ModelClass>(
+      this: T,
+      query: WebdaQLString<InstanceType<T>>,
+      options: HydrateOptions<InstanceType<T>>
     ): Promise<{ results: InstanceType<T>[]; continuationToken?: string }>;
     /**
      * Query the object directly with a JSON filter, converted to WebdaQL
      * @param this - the model class constructor
      * @param filter - the JSON filter
-     * @param options - ordering, limit and continuation token
+     * @param options - ordering, limit, continuation token and links to hydrate
      * @returns the query results
      */
     static query<T extends ModelClass>(
       this: T,
       filter: ModelFilter<InstanceType<T>>,
-      options?: FindOptions<InstanceType<T>>
+      options?: FindOptions<InstanceType<T>> & HydrateOptions<InstanceType<T>>
     ): Promise<{ results: InstanceType<T>[]; continuationToken?: string }>;
     /**
      * Query the object directly with a query string or a JSON filter
      * @param this - the model class constructor
      * @param query - the query string or the JSON filter
-     * @param paramsOrOptions - the placeholder values of a query string, or the find options of a JSON filter
+     * @param paramsOrOptions - the placeholder values of a query string, or the options
+     * @param options - the options of a query string with placeholders
      * @returns the query results
      */
     static async query<T extends ModelClass>(
       this: T,
       query: WebdaQLString<InstanceType<T>> | ModelFilter<InstanceType<T>>,
-      paramsOrOptions?: QueryParameters | FindOptions<InstanceType<T>>
+      paramsOrOptions?: QueryParameters | (FindOptions<InstanceType<T>> & HydrateOptions<InstanceType<T>>),
+      options?: HydrateOptions<InstanceType<T>>
     ): Promise<{ results: InstanceType<T>[]; continuationToken?: string }> {
-      if (typeof query === "string" || query === undefined || query === null) {
-        return useRepository(this).query(query as string, paramsOrOptions as QueryParameters);
-      }
-      const WebdaQL = await import("@webda/ql");
-      return useRepository(this).query(WebdaQL.toWebdaQL(query, paramsOrOptions as FindOptions<InstanceType<T>>));
+      const { params, hydrate } = queryArguments(query, paramsOrOptions, options);
+      const found =
+        typeof query === "string" || query === undefined || query === null
+          ? await useRepository(this).query(query as string, params)
+          : await useRepository(this).query((await import("@webda/ql")).toWebdaQL(query, params));
+      await loadLinks(found.results, hydrate);
+      return found;
     }
 
     /**
@@ -215,46 +285,76 @@ export function RepositoryStorageClassMixIn<TBase extends new (...args: any[]) =
      * @param this - the model class constructor
      * @param query - the query string, optionally with `?` or `:name` placeholders, or a JSON filter
      * @param params - values for the placeholders: an array for `?`, an object for `:name`; or the ordering of a JSON filter
+     * @param options - `hydrate` loads links of the objects with them, {@link GET_MANY_SIZE} objects at a time
      * @returns an async generator of model instances
      */
     static iterate<T extends ModelClass>(
       this: T,
       query: WebdaQLString<InstanceType<T>>,
-      params?: QueryParameters
+      params?: ModelQueryParameters,
+      options?: HydrateOptions<InstanceType<T>>
+    ): AsyncGenerator<InstanceType<T>, any, any>;
+    /**
+     * Iterate through the objects matching a query string that has no placeholder
+     * @param this - the model class constructor
+     * @param query - the query string
+     * @param options - `hydrate` loads links of the objects with them, {@link GET_MANY_SIZE} objects at a time
+     * @returns an async generator of model instances
+     */
+    static iterate<T extends ModelClass>(
+      this: T,
+      query: WebdaQLString<InstanceType<T>>,
+      options: HydrateOptions<InstanceType<T>>
     ): AsyncGenerator<InstanceType<T>, any, any>;
     /**
      * Iterate through the objects matching a JSON filter, converted to WebdaQL
      * @param this - the model class constructor
      * @param filter - the JSON filter
-     * @param options - the ordering
+     * @param options - the ordering and the links to hydrate
      * @returns an async generator of model instances
      */
     static iterate<T extends ModelClass>(
       this: T,
       filter: ModelFilter<InstanceType<T>>,
-      options?: Pick<FindOptions<InstanceType<T>>, "orderBy">
+      options?: Pick<FindOptions<InstanceType<T>>, "orderBy"> & HydrateOptions<InstanceType<T>>
     ): AsyncGenerator<InstanceType<T>, any, any>;
     /**
      * Iterate through the objects matching a query string or a JSON filter
      * @param this - the model class constructor
      * @param query - the query string or the JSON filter
-     * @param params - the placeholder values of a query string, or the ordering of a JSON filter
+     * @param paramsOrOptions - the placeholder values of a query string, or the options
+     * @param options - the options of a query string with placeholders
      * @returns an async generator of model instances
      */
     static async *iterate<T extends ModelClass>(
       this: T,
       query: WebdaQLString<InstanceType<T>> | ModelFilter<InstanceType<T>>,
-      params?: QueryParameters | Pick<FindOptions<InstanceType<T>>, "orderBy">
+      paramsOrOptions?:
+        QueryParameters | (Pick<FindOptions<InstanceType<T>>, "orderBy"> & HydrateOptions<InstanceType<T>>),
+      options?: HydrateOptions<InstanceType<T>>
     ): AsyncGenerator<InstanceType<T>, any, any> {
+      const { params, hydrate } = queryArguments(query, paramsOrOptions, options);
       const iterator =
         typeof query === "string" || query === undefined || query === null
-          ? useRepository(this).iterate(query as string, params as QueryParameters)
-          : useRepository(this).iterate(
-              (await import("@webda/ql")).toWebdaQL(query, params as Pick<FindOptions<InstanceType<T>>, "orderBy">)
-            );
-      for await (const item of iterator) {
-        yield item as InstanceType<T>;
+          ? useRepository(this).iterate(query as string, params)
+          : useRepository(this).iterate((await import("@webda/ql")).toWebdaQL(query, params));
+      if (!hydrate.length) {
+        for await (const item of iterator) {
+          yield item as InstanceType<T>;
+        }
+        return;
       }
+      // Links are read for a group of objects at once: one by one would be one read per object and per link
+      let group: InstanceType<T>[] = [];
+      for await (const item of iterator) {
+        if (group.push(item as InstanceType<T>) === GET_MANY_SIZE) {
+          await loadLinks(group, hydrate);
+          yield* group;
+          group = [];
+        }
+      }
+      await loadLinks(group, hydrate);
+      yield* group;
     }
 
     /**

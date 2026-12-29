@@ -79,6 +79,10 @@ if (await Post.ref(id).exists()) {
 a link that points to nothing. It reads the object once, and only a `ModelNotFoundError` becomes `null`: any other
 failure is thrown.
 
+`get()` and `getOrNull()` of a reference and of a link, and `Model.query()` / `Model.iterate()`, take a `hydrate`
+option that loads the models behind the links with one read per linked model: see
+[Loading the linked models](../../Modules/models/Relationships.md#loading-the-linked-models).
+
 `WebdaError.isNotFound(err)` is true for a `ModelNotFoundError` and for a `WebdaError.NotFound`. A write on a missing
 key (`patch`, `incrementAttributes`, ...) throws `StoreNotFoundError`, as before.
 

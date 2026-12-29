@@ -329,6 +329,81 @@ const { results } = await user.posts.query(`status = 'published' ORDER BY create
 const { results: comments } = await post.comments.query(`ORDER BY createdAt DESC LIMIT 5`);
 ```
 
+## Loading the linked models
+
+A link is read with `get()`: one store read per link, so one per result on a list. The `hydrate` option of the methods
+that load models reads the links with them, whatever the number of models:
+
+```typescript
+// One read for the task, one for its owner, one for its project, one for the customer of the project
+const task = await Task.ref(id).get({ hydrate: ["owner", "project.customer"] });
+
+// 50 tasks: one read for all the owners, not 50
+const { results } = await Task.query("status = 'open' LIMIT 50", { hydrate: ["owner"] });
+```
+
+| Method                                           | With the option                                                 |
+| ------------------------------------------------ | --------------------------------------------------------------- |
+| `Model.ref(key).get()` / `getOrNull()`           | `Task.ref(id).get({ hydrate: [...] })`                          |
+| `link.get()` / `getOrNull()`                     | `task.project.get({ hydrate: ["customer"] })`                   |
+| `Model.query()` / `iterate()`, no placeholder    | `Task.query("status = 'open'", { hydrate: [...] })`             |
+| `Model.query()` / `iterate()`, with placeholders | `Task.query("status = ?", ["open"], { hydrate: [...] })`        |
+| `Model.query()` / `iterate()`, JSON filter       | `Task.query({ status: "open" }, { limit: 10, hydrate: [...] })` |
+| Models loaded another way                        | `await hydrateLinks(tasks, [...])`                              |
+
+`iterate()` hydrates the objects by groups of 100. The repositories are not involved: the option is the one of the
+model methods above, and `hydrateLinks(models, paths)` of `@webda/models` does the same on models you already hold.
+
+### What can be hydrated
+
+The forward links: a single link (`ModelLink`, `RelateTo`, `ManyToOne`, `OneToOne`), the parent (`ModelParent`,
+`BelongTo`) and the lists of links (`ModelLinksSimpleArray`, `ModelLinksArray`, `ManyToMany`, `Contains`). A list is
+named by its attribute and every item is loaded.
+
+A path follows the links of the linked model with dots: `"project.customer"` loads the project of each task, then the
+customer of each project. `"watchers.manager"` loads every watcher of the list, then the manager of each.
+
+The names are checked at build time against the links that the model declares, on three levels (`"a.b.c"`):
+
+```typescript
+await Task.ref(id).get({ hydrate: ["ownr"] }); // does not compile: unknown name
+await Project.ref(id).get({ hydrate: ["tasks"] }); // does not compile: reverse relation
+```
+
+A reverse relation (`ModelRelated`, `OneToMany`) cannot be hydrated: it is a query, with its own filter and limit
+(`project.tasks.query(...)`). For a deeper path, call `hydrateLinks` on the models that the first three levels loaded.
+
+### A hydrated link stays a link
+
+Its type and what it serializes to do not change. What changes is where it answers from:
+
+```typescript
+const owner = await task.owner.get(); // no store read
+task.project.loaded.customer.loaded.name; // synchronous
+task.watchers[0].loaded; // each item of a list
+task.assignees[0].role; // the data of an item stays next to it
+```
+
+| On a link                | Hydrated, target found | Hydrated, target missing     | Not hydrated    |
+| ------------------------ | ---------------------- | ---------------------------- | --------------- |
+| `await link.get()`       | the model, no read     | rejects `ModelNotFoundError` | reads the store |
+| `await link.getOrNull()` | the model, no read     | `null`                       | reads the store |
+| `link.loaded`            | the model              | `null`                       | throws          |
+
+A link that points to nothing has `loaded` at `null` once hydrated, and its `get()` still throws
+`Relation key is not initialized`.
+
+- **A link that changes forgets what was loaded.** After `task.owner.set(other)` or `task.owner = other`, `loaded`
+  throws and `get()` reads the store. An item added to a list is not hydrated. To read a hydrated target again from the
+  store, use `Model.ref(link.getPrimaryKey()).get()`.
+- **One target is one object.** During one call, a target that several links or several results lead to is read once,
+  and all of them hold the same object: a change made through one is seen through the others. Two calls give two
+  objects.
+- **Reads.** Each level of the paths costs one `getMany` per linked model, with every key once. A store without a
+  native `getMany` reads the keys one by one: the number of reads is then the number of distinct targets.
+- **No permission is checked.** `hydrate` is for server code, as `get()` on a link is. What goes out to a client still
+  goes through `toDTO()`, which serializes a link as the key of its target, hydrated or not.
+
 ## Relationship graph diagram (blog-system)
 
 import BlogModelSchema from "@site/src/components/BlogModelSchema";

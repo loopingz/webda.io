@@ -2,6 +2,8 @@ import { registerWebdaPackage } from "@webda/utils";
 export * from "./errors.js";
 export * from "./model.model.js";
 export * from "./relations.js";
+export { hydrateLinks, RelationTargets } from "./hydrate.js";
+export type { HydrateOptions, HydratePath, LinkedModel, LinkTarget } from "./hydrate.js";
 export * from "./polymorphic.js";
 export * from "./types.js";
 export * from "./repositories/hooks.js";

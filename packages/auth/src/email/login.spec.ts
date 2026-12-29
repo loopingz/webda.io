@@ -556,17 +556,15 @@ class EmailLoginTest extends EmailTest {
   async aChangeOfThePolicyApplies() {
     const provider: any = this.email;
     const { password } = provider.getParameters();
+    const change = (value: any) => provider.getParameters().update({ password: value }, { password: true });
     const register = (email: string) => this.op("Auth.Email.Register", { email, password: "longenough" });
     try {
-      provider.getParameters().password = { ...password, policy: "^.{20,}$" };
-      provider.computeParameters();
+      change({ ...password, policy: "^.{20,}$" });
       await assert.rejects(() => register("policy1@x.com"));
-      provider.getParameters().password = { ...password, policy: "(" };
-      assert.throws(() => provider.computeParameters(), SyntaxError);
+      assert.throws(() => change({ ...password, policy: "(" }), SyntaxError);
       await assert.rejects(() => register("policy2@x.com"));
     } finally {
-      provider.getParameters().password = password;
-      provider.computeParameters();
+      change(password);
     }
     await register("policy3@x.com");
   }
@@ -575,17 +573,16 @@ class EmailLoginTest extends EmailTest {
   async aChangeOfTheThrottleAppliesToThePasswordChange() {
     const provider: any = this.email;
     const { throttle } = provider.getParameters();
+    const set = (value: any) => provider.getParameters().update({ throttle: value }, { throttle: true });
     const user = (await this.op<any>("Auth.Email.Register", { email: "limit@x.com", password: "longenough" })).user;
     const load = () => this.auth.getUserModel().ref(user.uuid).get() as Promise<any>;
     const change = async () => (await load()).password.change("not this one", "another-pass");
     try {
-      provider.getParameters().throttle = { ...throttle, failedBeforeDelay: 1 };
-      provider.computeParameters();
+      set({ ...throttle, failedBeforeDelay: 1 });
       await assert.rejects(change, { code: "FORBIDDEN" });
       await assert.rejects(change, (err: any) => err.getResponseCode() === 429);
     } finally {
-      provider.getParameters().throttle = throttle;
-      provider.computeParameters();
+      set(throttle);
     }
   }
 }

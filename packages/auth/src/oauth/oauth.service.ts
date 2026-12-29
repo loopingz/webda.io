@@ -385,26 +385,6 @@ export abstract class OAuthProvider<
     return `webda_oauth_${this.providerName}`;
   }
 
-  /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [
-      ...super.getLiveParameters(),
-      "access_type",
-      "allowedEmailDomains",
-      "audiences",
-      "auth_options",
-      "authorized_uris",
-      "client_id",
-      "client_secret",
-      "redirect_uri",
-      "redirects",
-      "scope",
-      "trustEmailVerification"
-    ];
-  }
-
   /** @override */
   resolve(): this {
     super.resolve();
@@ -415,36 +395,29 @@ export abstract class OAuthProvider<
   /** @override */
   async init(): Promise<this> {
     await super.init();
-    this.checkParameters();
+    this.parameters.with(params => this.checkParameters(params));
     const name = `${this.constructor.name} '${this.getName()}'`;
+    this.parameters.with(({ redirect_uri }) => {
+      if (!redirect_uri) {
+        this.log(
+          "WARN",
+          `The parameter 'redirect_uri' of ${name} is not set, only the logins on a loopback host are started`
+        );
+      }
+    });
     if (!useDynamicService("Authentication")) {
       throw new WebdaError.FatalInitError(`${name} requires the Authentication service`);
-    }
-    if (!this.parameters.redirect_uri) {
-      this.log(
-        "WARN",
-        `The parameter 'redirect_uri' of ${name} is not set, only the logins on a loopback host are started`
-      );
     }
     return this;
   }
 
   /**
-   * Refuse a change that the start would refuse
-   * @override
-   */
-  computeParameters(): void {
-    super.computeParameters();
-    if (this.getState() === "running") this.checkParameters();
-  }
-
-  /**
    * Check what a login needs
+   * @param params - the parameters
    * @throws FatalInitError when a parameter is missing or not valid
    */
-  protected checkParameters(): void {
+  protected checkParameters(params: T): void {
     const name = `${this.constructor.name} '${this.getName()}'`;
-    const params = this.parameters;
     if (!params.client_id) {
       throw new WebdaError.FatalInitError(`${name} requires the 'client_id' parameter`);
     }

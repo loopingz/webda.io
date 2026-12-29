@@ -1,21 +1,30 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { getParameterChanges } from "@webda/core/lib/test/index.js";
-import { DebugService } from "./debugservice.service.js";
+import { installConfigurationFactories } from "@webda/core";
+import { getStartReads, WebdaApplicationTest } from "@webda/core/lib/test/index.js";
+import type { TestApplication } from "@webda/core/lib/test/objects.js";
+import { DebugService, DebugServiceParameters } from "./debugservice.service.js";
 
 @suite
-class DebugParameterChangesTest {
+class DebugParameterChangesTest extends WebdaApplicationTest {
+  /** @override */
+  getTestConfiguration(): any {
+    return { parameters: {}, services: { Debug: { type: "Webda/DebugService" } } };
+  }
+
+  /** @override */
+  async tweakApp(app: TestApplication) {
+    await super.tweakApp(app);
+    installConfigurationFactories(DebugService, DebugServiceParameters);
+    app.addModda("Webda/DebugService", DebugService as any);
+  }
+
   /**
-   * What keeps its value until the next start, and what is applied with a warning. The others follow a change of the
-   * configuration: a new parameter goes there, or in getLiveParameters() once a test shows that it does
+   * A parameter that a service reads when it starts is read in a `parameters.with()` callback, or is listed here: its
+   * change is applied with a warning
    */
   @test
-  whatDoesNotFollowAChange() {
-    const services: [string, any, string[], string[]][] = [
-      ["Webda/DebugService", DebugService, [], ["allowInProduction"]]
-    ];
-    for (const [type, clazz, restart, warned] of services) {
-      assert.deepStrictEqual(getParameterChanges(type, clazz), { restart, warned }, type);
-    }
+  whatIsOnlyReadAtTheStart() {
+    assert.deepStrictEqual(getStartReads("Debug"), []);
   }
 }

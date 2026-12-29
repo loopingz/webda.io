@@ -203,13 +203,6 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
     return useModelInPlaceOf(this.parameters.identModel, Ident);
   }
 
-  /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "compatibility", "linking", "reauthMaxAge", "registration"];
-  }
-
   /** @override */
   resolve(): this {
     super.resolve();

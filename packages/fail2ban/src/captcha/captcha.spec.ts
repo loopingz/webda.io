@@ -333,8 +333,7 @@ class CaptchaTest extends WebdaApplicationTest {
     service.resolve();
     const change = (params: any) => {
       service.getParameters().unset(["secret", "minScore", "verifyUrl"]);
-      service.getParameters().load(params);
-      service.computeParameters();
+      service.getParameters().update(params, { provider: true });
     };
     const config = () => (service.getProvider() as any).config;
     change({ provider: "google", secret: "new", minScore: 0.9 });
@@ -362,7 +361,10 @@ class CaptchaTest extends WebdaApplicationTest {
   async theSecretCanBeEncrypted() {
     for (const provider of ["google", "cloudflare", "hcaptcha"]) {
       const secret = new SecretString("sec", "local");
-      const service = new CaptchaService("Captcha", { provider, secret, timeoutMs: 1000 });
+      const service = new CaptchaService(
+        "Captcha",
+        new CaptchaServiceParameters().load({ provider, secret, timeoutMs: 1000 })
+      );
       service.resolve();
       assert.strictEqual((service.getProvider(provider) as any).config.secret, "sec");
     }

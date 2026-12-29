@@ -558,18 +558,147 @@ class HawkServiceTest extends WebdaApplicationTest {
       return new URL(<string>ctx.getResponseHeaders().Location).host;
     };
     const change = (redirectUris: string[]) =>
-      changeParameters({ HawkService: { redirectUris, dynamicSessionKey: "bouzouf" } }).filter(message =>
-        message.includes("redirectUris")
-      );
+      changeParameters({ HawkService: { redirectUris, dynamicSessionKey: "bouzouf" } });
     try {
-      assert.deepStrictEqual(change(["http://one.webda.io"]), []);
+      assert.deepStrictEqual(await change(["http://one.webda.io"]), []);
       assert.strictEqual(await redirect("http://one.webda.io"), "one.webda.io");
-      assert.deepStrictEqual(change(["http://two.webda.io"]), []);
+      assert.deepStrictEqual(await change(["http://two.webda.io"]), []);
       await assert.rejects(() => redirect("http://one.webda.io"), WebdaError.Forbidden);
       assert.strictEqual(await redirect("http://two.webda.io"), "two.webda.io");
     } finally {
-      changeParameters({});
+      await changeParameters({});
     }
+  }
+
+  @test
+  async theRedirectRouteFollowsTheConfiguration() {
+    const served = (url: string) => (useRouter().getRoutes()[url] ?? []).length;
+    const change = (redirectUrl: string) =>
+      changeParameters({ HawkService: { redirectUrl, dynamicSessionKey: "bouzouf" } });
+    try {
+      assert.deepStrictEqual(await change("/csrf"), []);
+      assert.strictEqual(served("/csrf{?url}"), 1);
+      assert.deepStrictEqual(await change("/moved"), []);
+      assert.strictEqual(served("/csrf{?url}"), 0);
+      assert.strictEqual(served("/moved{?url}"), 1);
+    } finally {
+      await changeParameters({});
+    }
+    assert.strictEqual(served("/moved{?url}"), 0);
+    // The nonces stay where they are: the change is announced
+    assert.deepStrictEqual(await changeParameters({ HawkService: { nonceModel: "Webda/HawkNonce" } }), [
+      "WARN HawkService may only use the new value of nonceModel once the application restarts: " +
+        "it read it at its start, outside a parameters.with() callback"
+    ]);
+    assert.strictEqual((<any>this.service).nonceModel, undefined);
+    await changeParameters({});
+  }
+
+  @test
+  async theReplayWindowFollowsTheConfiguration() {
+    const service: any = this.service;
+    const send = async (header?: string, ts?: number) => {
+      const signed =
+        ts === undefined
+          ? await this.signedContext({ method: "GET", header })
+          : await this.signedContext({
+              method: "GET",
+              header: Hawk.client.header("http://test.webda.io/", "GET", {
+                credentials: this.key.toHawkCredentials(),
+                timestamp: ts
+              }).header
+            });
+      await service.checkRequest(signed.context);
+      return signed.header;
+    };
+    const now = () => Math.floor(Date.now() / 1000);
+    try {
+      const header = await send();
+      const former = service.nonces;
+      assert.deepStrictEqual(
+        await changeParameters({ HawkService: { timestampSkewSec: 600, nonceCacheSize: 10 } }),
+        []
+      );
+      assert.notStrictEqual(service.nonces, former);
+      assert.deepStrictEqual((<any>service.nonces).options, { ttl: 1200000, maxSize: 10 });
+      // Seen with the former skew: still refused, and kept as long as that skew accepted its timestamp
+      await assert.rejects(() => send(header), WebdaError.Forbidden);
+      assert.ok(service.nonces.size > 0 && service.nonces.size <= 10);
+      assert.ok([...service.nonces.values()].every((seen: any) => seen.ttl === 120000));
+      // Refused by the former skew: its nonce may be forgotten, the new skew does not accept it
+      await assert.rejects(() => send(undefined, now() - 300), /Bad Hawk credentials/);
+      await send(undefined, now() - 30);
+      // A timestamp that the former skew never saw gets the new one
+      service.narrowed.until = now() - 500;
+      await send(undefined, now() - 300);
+      // A smaller skew applies at once, with the nonces already seen
+      const late = await send(undefined, now() - 20);
+      assert.deepStrictEqual(await changeParameters({ HawkService: { timestampSkewSec: 10 } }), []);
+      await assert.rejects(() => send(undefined, now() - 20), WebdaError.Forbidden);
+      await assert.rejects(() => send(late), WebdaError.Forbidden);
+      assert.ok(service.nonces.size >= 4);
+      // A value that cannot protect is refused, the former one is kept
+      for (const HawkService of [{ timestampSkewSec: 0 }, { timestampSkewSec: "1m" }, { nonceCacheSize: -1 }]) {
+        const [message, ...others] = await changeParameters({ HawkService });
+        assert.match(message, /ERROR HawkService refuses its new parameters and keeps the former ones/);
+        assert.deepStrictEqual(others, []);
+        assert.strictEqual(service.parameters.timestampSkewSec, 10);
+        assert.strictEqual(service.parameters.nonceCacheSize, 100000);
+      }
+    } finally {
+      await changeParameters({});
+      service.narrowed = undefined;
+    }
+  }
+
+  @test
+  async theNonceSweepFollowsTheSkew() {
+    const service: any = await this.addService(
+      HawkService,
+      new HawkServiceParameters().load({ keyModel: "Webda/ApiKey", nonceModel: "Webda/HawkNonce" }),
+      "sweeper"
+    );
+    const setIntervalSpy = vi.spyOn(globalThis, "setInterval");
+    const clearIntervalSpy = vi.spyOn(globalThis, "clearInterval");
+    try {
+      const former = service.sweepTimer;
+      service.parameters.update({ timestampSkewSec: 5 }, { timestampSkewSec: true });
+      assert.ok(clearIntervalSpy.mock.calls.some(([timer]) => timer === former));
+      assert.strictEqual(setIntervalSpy.mock.calls.at(-1)![1], 15000);
+      assert.notStrictEqual(service.sweepTimer, former);
+    } finally {
+      vi.restoreAllMocks();
+      await service.stop();
+    }
+  }
+
+  @test
+  async theKeysFollowTheConfiguration() {
+    const service: any = this.service;
+    const repository: any = ApiKey.getRepository();
+    const check = async () => this.checkRequest((await this.signedContext({ method: "GET" })).context);
+    const unsubscribe = service.unsubscribeKeys;
+    try {
+      assert.strictEqual(await check(), true);
+      // A model that does not exist, or no way to authenticate anymore: refused, the keys are still accepted
+      for (const HawkService of [{ keyModel: "Webda/Unknown" }, { keyModel: "" }]) {
+        const [message] = await changeParameters({ HawkService });
+        assert.match(message, /ERROR HawkService refuses its new parameters and keeps the former ones/);
+        assert.strictEqual(service.model, ApiKey);
+        assert.strictEqual(await check(), true);
+      }
+      const off = vi.spyOn(repository, "off");
+      assert.deepStrictEqual(await changeParameters({ HawkService: { keyModel: "", dynamicSessionKey: "csrf" } }), []);
+      assert.strictEqual(service.model, undefined);
+      assert.strictEqual(off.mock.calls.length, 4);
+      assert.notStrictEqual(service.unsubscribeKeys, unsubscribe);
+      assert.strictEqual(await check(), false);
+    } finally {
+      vi.restoreAllMocks();
+      await changeParameters({});
+    }
+    assert.strictEqual(service.model, ApiKey);
+    assert.strictEqual(await check(), true);
   }
 
   @test

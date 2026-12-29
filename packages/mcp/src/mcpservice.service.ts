@@ -9,7 +9,8 @@ import {
   type RequestHeaders,
   useService,
   watchSession,
-  WebContext
+  WebContext,
+  ServiceParameters
 } from "@webda/core";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { AsyncResource } from "node:async_hooks";
@@ -299,31 +300,11 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
   }
 
   /**
-   * The route, the authenticator and the sessions are created with them
    * @override
    */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "url", "authenticator", "resources", "sessionTimeout", "abandonDelay"];
-  }
-
-  /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [
-      ...super.getLiveParameters(),
-      "allowedHosts",
-      "allowedOrigins",
-      "forwardHeaders",
-      "listOutOfScopeTools",
-      "maxAnonymousCalls",
-      "maxCallerCalls",
-      "maxOutputBytes",
-      "maxSessionCalls",
-      "maxSessions",
-      "serverName",
-      "serverVersion"
-    ];
+  protected initTransport(): void {
+    // What is served follows the parameters afterwards: these operations are not kept from the start
+    ServiceParameters.untracked(() => super.initTransport());
   }
 
   /**
@@ -344,36 +325,41 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
       ? new ResourceRegistry(this.parameters.resources.models)
       : undefined;
     await this.sessions?.closeAll();
-    this.sessions = new McpSessionManager(this.parameters.sessionTimeout * 1000);
+    this.sessions = new McpSessionManager(() => this.parameters.sessionTimeout * 1000);
     const { parameters } = this;
-    this.calls = new RunningCalls(
-      {
-        // Read at each call: they follow the configuration
-        /**
-         * Limit of a session
-         * @returns the number of calls
-         */
-        get session() {
-          return parameters.maxSessionCalls;
-        },
-        /**
-         * Limit of a user, or of an address
-         * @returns the number of calls
-         */
-        get caller() {
-          return parameters.maxCallerCalls;
-        },
-        /**
-         * Limit of all the calls without user
-         * @returns the number of calls
-         */
-        get anonymous() {
-          return parameters.maxAnonymousCalls;
-        }
+    this.calls = new RunningCalls({
+      // Read at each call: they follow the configuration
+      /**
+       * Limit of a session
+       * @returns the number of calls
+       */
+      get session() {
+        return parameters.maxSessionCalls;
       },
-      this.parameters.abandonDelay * 1000
-    );
-    this.refreshRegistries();
+      /**
+       * Limit of a user, or of an address
+       * @returns the number of calls
+       */
+      get caller() {
+        return parameters.maxCallerCalls;
+      },
+      /**
+       * Limit of all the calls without user
+       * @returns the number of calls
+       */
+      get anonymous() {
+        return parameters.maxAnonymousCalls;
+      },
+      /**
+       * Time left to an operation that goes on without its client
+       * @returns the milliseconds
+       */
+      get abandonDelay() {
+        return parameters.abandonDelay * 1000;
+      }
+    });
+    // The tools and the resources follow the operations of the parameters, open sessions are told
+    this.parameters.with(() => this.checkForChanges());
     if (this.parameters.url !== false) {
       this.addRoute(this.parameters.url, ["GET", "POST", "DELETE"], this.handleHttp, { hidden: true } as any);
     }

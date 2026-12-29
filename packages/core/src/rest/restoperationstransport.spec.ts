@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { WebdaApplicationTest } from "../test/index.js";
+import { getStartReads, WebdaApplicationTest } from "../test/index.js";
 import { RESTOperationsTransport, RESTOperationsTransportParameters } from "./restoperationstransport.service.js";
 import { useRouter } from "./hooks.js";
 import { callOperation, listOperations, Operation } from "../core/operations.js";
@@ -141,6 +141,18 @@ class RESTOperationsTransportTest extends WebdaApplicationTest {
     transport.resolve();
     await transport.init();
     return transport;
+  }
+
+  @test
+  theRoutesAreCreatedWithTheParametersOfTheStart() {
+    assert.deepStrictEqual(getStartReads("RESTService"), [
+      "exposeOpenAPI",
+      "nameTransformer",
+      "openapi",
+      "operations",
+      "queryMethod",
+      "url"
+    ]);
   }
 
   @test

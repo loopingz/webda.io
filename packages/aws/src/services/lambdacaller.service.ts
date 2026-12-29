@@ -128,19 +128,25 @@ export class LambdaCaller<T extends LambdaCallerParameters = LambdaCallerParamet
   protected client: Lambda;
 
   /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "arn", "credentials", "endpoint", "region"];
-  }
-
-  /**
    * Create the Lambda client
    * @override
    */
-  computeParameters(): void {
-    super.computeParameters();
-    this.client = new Lambda(getAWSClientConfig(this.parameters));
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(params => {
+      const client = new Lambda(getAWSClientConfig(params));
+      this.client = client;
+      return () => client.destroy();
+    });
+    return this;
+  }
+
+  /**
+   * @override
+   */
+  async stop(): Promise<void> {
+    this.client?.destroy();
+    await super.stop();
   }
 
   /**

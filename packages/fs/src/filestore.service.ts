@@ -16,7 +16,8 @@ import {
   type MigratableStore,
   type RawPage,
   type RawPatch,
-  type RawTable
+  type RawTable,
+  ServiceParameters
 } from "@webda/core";
 
 /** Configuration parameters for the JSON-file-backed store. */
@@ -37,16 +38,32 @@ export class FileStoreParameters extends StoreParameters {
  */
 class FileBackedMap extends Map<string, string> {
   /** Create a new FileBackedMap.
-   * @param folder - the directory to store files in
+   * @param parameters - the directory to store files in, and the `space` argument of JSON.stringify for the files
+   * written: read at each use, so that the map follows them
    * @param extension - the file extension to use
-   * @param beautify - the `space` argument of JSON.stringify for the files written, none to write them as given
    */
   constructor(
-    private folder: string,
-    private extension: string = ".json",
-    private beautify?: string | number
+    private parameters: Pick<FileStoreParameters, "folder" | "beautify">,
+    private extension: string = ".json"
   ) {
     super();
+  }
+
+  /**
+   * The directory of the files
+   * @returns its path
+   */
+  private get folder(): string {
+    // Read for each file: it is never the folder of the start
+    return ServiceParameters.untracked(() => this.parameters.folder);
+  }
+
+  /**
+   * The `space` argument of JSON.stringify for the files written
+   * @returns the argument, undefined to write them as given
+   */
+  private get beautify(): string | number | undefined {
+    return this.parameters.beautify;
   }
 
   /**
@@ -180,20 +197,21 @@ export class FileStore<K extends FileStoreParameters = FileStoreParameters>
   static EXTENSION = ".json";
 
   /**
-   * The objects are in it
    * @override
    */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "folder"];
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(params => this.createFolder(params.folder));
+    return this;
   }
 
   /**
    * Create the storage folder, and its missing parents, if it does not exist
+   * @param folder - the storage folder
    */
-  computeParameters() {
-    super.computeParameters();
-    if (!fs.existsSync(this.parameters.folder)) {
-      fs.mkdirSync(this.parameters.folder, { recursive: true });
+  createFolder(folder: string): void {
+    if (!fs.existsSync(folder)) {
+      fs.mkdirSync(folder, { recursive: true });
     }
   }
 
@@ -218,7 +236,7 @@ export class FileStore<K extends FileStoreParameters = FileStoreParameters>
    * @returns the map
    */
   protected getStorage(): Map<string, string> {
-    return new FileBackedMap(this.parameters.folder, FileStore.EXTENSION, this.parameters.beautify);
+    return new FileBackedMap(this.parameters, FileStore.EXTENSION);
   }
 
   /**

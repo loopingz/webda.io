@@ -251,22 +251,19 @@ export class DebugService extends Service<DebugServiceParameters> {
    * Resolve the typed parameters and the capture knobs (with safe defaults
    * when the surrounding test environment does not load real parameters).
    *
+   * @param params - the parameters
    * @returns The effective `{ captureRequests, captureBodyLimit, captureBinaryPreview }` triple.
    */
-  private getCaptureSettings(): { captureRequests: boolean; bodyLimit: number; binaryPreview: number } {
-    const params = (this.parameters || {}) as Partial<DebugServiceParameters>;
+  private getCaptureSettings(params: Partial<DebugServiceParameters> = this.parameters || {}): {
+    captureRequests: boolean;
+    bodyLimit: number;
+    binaryPreview: number;
+  } {
     return {
       captureRequests: params.captureRequests !== false,
       bodyLimit: typeof params.captureBodyLimit === "number" ? params.captureBodyLimit : 65536,
       binaryPreview: typeof params.captureBinaryPreview === "number" ? params.captureBinaryPreview : 4
     };
-  }
-
-  /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "captureBinaryPreview", "captureBodyLimit", "captureRequests", "redaction"];
   }
 
   /**
@@ -280,19 +277,19 @@ export class DebugService extends Service<DebugServiceParameters> {
     // The HTTP handler runs outside the application's async context, so the
     // framework version is read here, where useApplication() is available.
     this.frameworkVersion = frameworkVersion();
+    this.parameters.with(params => this.createRedactors(params));
     return this;
   }
 
   /**
    * Create the redactors
-   * @override
+   * @param params - the service parameters
    */
-  computeParameters(): void {
-    super.computeParameters();
-    const redaction = this.parameters?.redaction;
+  private createRedactors(params: DebugServiceParameters): void {
+    const redaction = params.redaction;
     this.redactor = new Redactor(redaction);
     // A JSON text has fewer values than characters
-    const limit = Math.max(this.getCaptureSettings().bodyLimit, 1);
+    const limit = Math.max(this.getCaptureSettings(params).bodyLimit, 1);
     this.bodyRedactor = new Redactor({
       maxStringLength: limit,
       maxKeys: limit,

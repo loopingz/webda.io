@@ -66,13 +66,6 @@ export class MemoryQueue<T = any, K extends MemoryQueueParameters = MemoryQueueP
   private pendingReads: (() => void)[] = [];
 
   /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "expire", "timeout"];
-  }
-
-  /**
    * Return queue size
    * @returns the result number
    */

@@ -1,5 +1,5 @@
-import { DiagLogLevel, diag, trace } from "@opentelemetry/api";
-import { Logger as OtelLibLogger } from "@opentelemetry/api-logs";
+import { DiagLogLevel, context, diag, metrics, propagation, trace } from "@opentelemetry/api";
+import { Logger as OtelLibLogger, logs } from "@opentelemetry/api-logs";
 import { getNodeAutoInstrumentations } from "@opentelemetry/auto-instrumentations-node";
 import type { Instrumentation } from "@opentelemetry/instrumentation";
 import { OTLPLogExporter } from "@opentelemetry/exporter-logs-otlp-grpc";
@@ -26,6 +26,7 @@ import {
   WebdaError,
   registerRequestTracer,
   useApplication,
+  createSubnetChecker,
   useContext,
   useCore,
   useCrypto,
@@ -220,7 +221,7 @@ export class OtelService<T extends OtelServiceParameters = OtelServiceParameters
   /**
    * SDK
    */
-  sdk: NodeSDK;
+  sdk?: NodeSDK;
   /**
    * Stubs
    */
@@ -233,15 +234,15 @@ export class OtelService<T extends OtelServiceParameters = OtelServiceParameters
   /**
    * OTEL logger
    */
-  otelLogger: OtelLogger;
+  otelLogger?: OtelLogger;
   /**
    * Logger exporter
    */
-  loggerExporter: LogRecordExporter;
+  loggerExporter?: LogRecordExporter;
   /**
    * Logger provider
    */
-  loggerProvider: LoggerProvider;
+  loggerProvider?: LoggerProvider;
   /**
    * Request tracer
    */
@@ -252,137 +253,162 @@ export class OtelService<T extends OtelServiceParameters = OtelServiceParameters
   instrumentations?: Instrumentation[];
 
   /**
+   * Tells whether an address is one of `trustedTraceSources`
+   */
+  isTrustedSource: (ip: string) => boolean;
+
+  /**
    * Stop otlp
    */
   async stop() {
-    if (this.requestTracer && useRequestTracer() === this.requestTracer) {
-      registerRequestTracer(undefined);
-    }
-    this.requestTracer?.close();
-    this.unpatch();
-    // The SDK shutdown leaves the instrumentations enabled
-    this.instrumentations?.forEach(instrumentation => instrumentation.disable());
-    this.otelLogger?.close();
-    await Promise.all([super.stop(), this.loggerProvider?.shutdown(), this.sdk?.shutdown()]);
+    await Promise.all([super.stop(), this.stopSdk()]);
   }
 
   /**
    * Get diag level based on parameters
+   * @param params - the service parameters
    * @returns the OpenTelemetry diagnostic level
    */
-  getDiagLevel() {
+  getDiagLevel(params: OtelServiceParameters = this.parameters) {
     let diagLevel = DiagLogLevel.NONE;
-    if (this.parameters.diagnostic === "DEBUG") {
+    if (params.diagnostic === "DEBUG") {
       diagLevel = DiagLogLevel.DEBUG;
-    } else if (this.parameters.diagnostic === "ERROR") {
+    } else if (params.diagnostic === "ERROR") {
       diagLevel = DiagLogLevel.ERROR;
-    } else if (this.parameters.diagnostic === "INFO") {
+    } else if (params.diagnostic === "INFO") {
       diagLevel = DiagLogLevel.INFO;
-    } else if (this.parameters.diagnostic === "TRACE") {
+    } else if (params.diagnostic === "TRACE") {
       diagLevel = DiagLogLevel.VERBOSE;
-    } else if (this.parameters.diagnostic === "WARN") {
+    } else if (params.diagnostic === "WARN") {
       diagLevel = DiagLogLevel.WARN;
-    } else if (this.parameters.diagnostic === "ALL") {
+    } else if (params.diagnostic === "ALL") {
       diagLevel = DiagLogLevel.ALL;
     }
     return diagLevel;
   }
 
-  /** @override */
-  computeParameters(): void {
-    super.computeParameters();
-    this.requestTracer?.refreshTrustedSources();
-  }
-
   /**
-   * The SDK starts with them
-   * @override
-   */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "name", "diagnostic", "traceExporter", "metricExporter", "loggerExporter"];
-  }
-
-  /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "trustedTraceSources"];
-  }
-
-  /**
-   * Start the SDK as early as possible so instrumentations are in place
+   * Start the SDK as early as possible so instrumentations are in place: it is replaced by another one when a
+   * parameter that it was created with changes
    * @returns this
    */
   resolve(): this {
     super.resolve();
 
     this.log("INFO", "Start otel");
-    const pkgInfo = useApplication().getPackageDescription();
-
     // Route OpenTelemetry diagnostics to our logger
-    diag.setLogger(
-      {
-        verbose: (message: string) => this.log("TRACE", message),
-        debug: (message: string) => this.log("DEBUG", message),
-        error: (message: string) => this.log("ERROR", message),
-        warn: (message: string) => this.log("WARN", message),
-        info: (message: string) => this.log("INFO", message)
-      },
-      this.getDiagLevel()
-    );
-
-    const resource = resourceFromAttributes({
-      [ATTR_SERVICE_NAME]: this.parameters.name || pkgInfo.name,
-      [ATTR_SERVICE_VERSION]: pkgInfo.version
-    });
-
-    // Logger part
-    if (this.parameters.loggerExporter?.enable !== false) {
-      this.loggerExporter ??= new OTLPLogExporter(
-        // Encrypted values are unwrapped to plain strings for the exporter
-        SecretString.unwrap({ ...this.parameters.loggerExporter }) as any
+    this.parameters.with(params => {
+      diag.setLogger(
+        {
+          verbose: (message: string) => this.log("TRACE", message),
+          debug: (message: string) => this.log("DEBUG", message),
+          error: (message: string) => this.log("ERROR", message),
+          warn: (message: string) => this.log("WARN", message),
+          info: (message: string) => this.log("INFO", message)
+        },
+        { logLevel: this.getDiagLevel(params), suppressOverrideMessage: true }
       );
-      this.loggerProvider ??= new LoggerProvider({
-        resource,
-        processors: [new BatchLogRecordProcessor({ exporter: this.loggerExporter })]
-      });
-      this.otelLogger ??= new OtelLogger(this.loggerProvider.getLogger("webda"), useApplication().getWorkerOutput());
-    }
-    // Webda starts the server spans itself, after deciding whether to trust the incoming trace context:
-    // the instrumentations that would extract an untrusted context from an incoming request are disabled
-    // (the outgoing HTTP requests are still instrumented, the Lambda server starts its own root span)
-    this.instrumentations ??= getNodeAutoInstrumentations({
-      "@opentelemetry/instrumentation-http": { disableIncomingRequestInstrumentation: true },
-      "@opentelemetry/instrumentation-aws-lambda": { enabled: false }
     });
-    this.sdk ??= new NodeSDK({
-      resource,
-      spanProcessors: this.getSpanProcessors(),
-      // Honor the sampling decision of a (verified) remote parent, sample the roots by ratio
-      // unless a trace token asks for the request to be recorded
-      sampler: new tracing.ParentBasedSampler({
-        root: new ForceableRootSampler(new tracing.TraceIdRatioBasedSampler(this.parameters.traceExporter.sampling))
-      }),
-      metricReaders: this.getMetricReaders(),
-      logRecordProcessors: this.getLogRecordProcessors(),
-      instrumentations: this.instrumentations
+    this.parameters.with(({ trustedTraceSources }) => {
+      this.isTrustedSource = createSubnetChecker(trustedTraceSources ?? []);
     });
-
-    this.sdk.start();
-    this.requestTracer?.close();
-    this.requestTracer = new OtelRequestTracer(this);
-    registerRequestTracer(this.requestTracer);
+    this.parameters.with(params => {
+      this.startSdk(params);
+      return () => this.stopSdk().catch(err => this.log("ERROR", "Cannot stop the former OpenTelemetry SDK", err));
+    });
     useRouter()?.addCorsAllowedHeaders("traceparent", "tracestate", "baggage", "X-Webda-Trace");
-    this.updatePatch();
     return this;
   }
 
   /**
+   * Start an SDK, the export of the logs and the tracing of the requests and of the services
+   * @param params - the service parameters
+   */
+  protected startSdk(params: OtelServiceParameters): void {
+    const pkgInfo = useApplication().getPackageDescription();
+    const resource = resourceFromAttributes({
+      [ATTR_SERVICE_NAME]: params.name || pkgInfo.name,
+      [ATTR_SERVICE_VERSION]: pkgInfo.version
+    });
+    try {
+      // Logger part
+      if (params.loggerExporter?.enable !== false) {
+        this.loggerExporter = new OTLPLogExporter(
+          // Encrypted values are unwrapped to plain strings for the exporter
+          SecretString.unwrap({ ...params.loggerExporter }) as any
+        );
+        this.loggerProvider = new LoggerProvider({
+          resource,
+          processors: [new BatchLogRecordProcessor({ exporter: this.loggerExporter })]
+        });
+        this.otelLogger = new OtelLogger(this.loggerProvider.getLogger("webda"), useApplication().getWorkerOutput());
+      }
+      // Webda starts the server spans itself, after deciding whether to trust the incoming trace context:
+      // the instrumentations that would extract an untrusted context from an incoming request are disabled
+      // (the outgoing HTTP requests are still instrumented, the Lambda server starts its own root span)
+      this.instrumentations ??= getNodeAutoInstrumentations({
+        "@opentelemetry/instrumentation-http": { disableIncomingRequestInstrumentation: true },
+        "@opentelemetry/instrumentation-aws-lambda": { enabled: false }
+      });
+      // An SDK only enables the instrumentations that are disabled by their configuration
+      this.instrumentations.forEach(instrumentation => instrumentation.enable());
+      this.sdk = new NodeSDK({
+        resource,
+        spanProcessors: this.getSpanProcessors(params),
+        // Honor the sampling decision of a (verified) remote parent, sample the roots by ratio
+        // unless a trace token asks for the request to be recorded
+        sampler: new tracing.ParentBasedSampler({
+          root: new ForceableRootSampler(new tracing.TraceIdRatioBasedSampler(params.traceExporter.sampling))
+        }),
+        metricReaders: this.getMetricReaders(params),
+        logRecordProcessors: this.getLogRecordProcessors(params),
+        instrumentations: this.instrumentations
+      });
+
+      this.sdk.start();
+      this.requestTracer = new OtelRequestTracer(this);
+      registerRequestTracer(this.requestTracer);
+      this.updatePatch(params);
+    } catch (err) {
+      this.stopSdk().catch(() => {});
+      throw err;
+    }
+  }
+
+  /**
+   * Stop the SDK and what {@link startSdk} created with it
+   * @returns once what was recorded is exported
+   */
+  protected async stopSdk(): Promise<void> {
+    const { sdk, loggerProvider } = this;
+    if (this.requestTracer && useRequestTracer() === this.requestTracer) {
+      registerRequestTracer(undefined);
+    }
+    this.requestTracer?.close();
+    this.requestTracer = undefined;
+    this.unpatch();
+    // The SDK shutdown leaves the instrumentations enabled
+    this.instrumentations?.forEach(instrumentation => instrumentation.disable());
+    this.otelLogger?.close();
+    this.sdk = this.loggerProvider = this.loggerExporter = this.otelLogger = undefined;
+    if (sdk) {
+      // The SDK shutdown leaves its providers registered: another SDK could not register its own
+      trace.disable();
+      metrics.disable();
+      propagation.disable();
+      context.disable();
+      logs.disable();
+    }
+    await Promise.all([loggerProvider?.shutdown(), sdk?.shutdown()]);
+  }
+
+  /**
    * Span processors of the SDK: `session.id` attribute then export
+   * @param params - the service parameters
    * @returns the processors, empty when the trace exporter is disabled
    */
-  protected getSpanProcessors(): tracing.SpanProcessor[] {
-    const exporter = this.getTraceExporter();
+  protected getSpanProcessors(params: OtelServiceParameters = this.parameters): tracing.SpanProcessor[] {
+    const exporter = this.getTraceExporter(params);
     return exporter ? [new SessionIdSpanProcessor(), new tracing.BatchSpanProcessor({ exporter })] : [];
   }
 
@@ -390,16 +416,16 @@ export class OtelService<T extends OtelServiceParameters = OtelServiceParameters
    * Metric readers of the SDK
    *
    * An empty list, not undefined, when disabled: the SDK would otherwise read its exporters from the environment
+   * @param params - the service parameters
    * @returns the readers, empty when the metric exporter is disabled
    */
-  protected getMetricReaders(): MetricReader[] {
-    if (this.parameters.metricExporter?.enable === false) {
+  protected getMetricReaders(params: OtelServiceParameters = this.parameters): MetricReader[] {
+    if (params.metricExporter?.enable === false) {
       return [];
     }
     return [
       new PeriodicExportingMetricReader({
-        exporter:
-          this.parameters.metricExporter?.type === "console" ? new ConsoleMetricExporter() : new OTLPMetricExporter()
+        exporter: params.metricExporter?.type === "console" ? new ConsoleMetricExporter() : new OTLPMetricExporter()
       })
     ];
   }
@@ -409,10 +435,11 @@ export class OtelService<T extends OtelServiceParameters = OtelServiceParameters
    *
    * The Webda logs use their own provider ({@link loggerProvider}). When the logger exporter is disabled, the SDK
    * gets an empty list so it does not read its exporters from the environment.
+   * @param params - the service parameters
    * @returns an empty list when the logger exporter is disabled, else undefined (SDK defaults)
    */
-  protected getLogRecordProcessors(): LogRecordProcessor[] | undefined {
-    return this.parameters.loggerExporter?.enable === false ? [] : undefined;
+  protected getLogRecordProcessors(params: OtelServiceParameters = this.parameters): LogRecordProcessor[] | undefined {
+    return params.loggerExporter?.enable === false ? [] : undefined;
   }
 
   /**
@@ -499,23 +526,23 @@ export class OtelService<T extends OtelServiceParameters = OtelServiceParameters
 
   /**
    * Create the trace exporter based on parameters
+   * @param params - the service parameters
    * @returns the trace exporter or undefined if disabled
    */
-  getTraceExporter(): tracing.SpanExporter | undefined {
-    if (this.parameters.traceExporter?.enable === false) {
+  getTraceExporter(params: OtelServiceParameters = this.parameters): tracing.SpanExporter | undefined {
+    if (params.traceExporter?.enable === false) {
       return undefined;
     }
-    return this.parameters.traceExporter?.type === "console"
-      ? new tracing.ConsoleSpanExporter()
-      : new OTLPTraceExporter();
+    return params.traceExporter?.type === "console" ? new tracing.ConsoleSpanExporter() : new OTLPTraceExporter();
   }
 
   /**
    * Patch or unpatch the services depending on the trace exporter configuration
+   * @param params - the service parameters
    * @returns this
    */
-  updatePatch(): this {
-    if (this.parameters.traceExporter?.enable !== false) {
+  updatePatch(params: OtelServiceParameters = this.parameters): this {
+    if (params.traceExporter?.enable !== false) {
       this.patch();
     } else {
       this.unpatch();

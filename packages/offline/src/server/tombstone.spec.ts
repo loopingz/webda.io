@@ -3,6 +3,7 @@ import { WEBDA_STORAGE } from "@webda/models";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { vi } from "vitest";
+import { changeParameters } from "@webda/core/lib/test/index.js";
 import { MemoryStorage, OfflineClient } from "../client/index.js";
 import { Member, Note, SyncTest, Tag, UserContext } from "../../test/fixture.js";
 import { SyncChange } from "./syncchange.model.js";
@@ -553,20 +554,15 @@ class TombstoneTest extends SyncTest {
 
   @test
   async aShortIntervalIsRefused() {
-    const parameters = this.sync.getParameters();
-    const hook = vi.spyOn(this.sync as any, "hook").mockImplementation(() => {});
-    try {
-      for (const interval of ["0s", "9m", "599999ms"]) {
-        parameters.resyncInterval = interval;
-        await assert.rejects(() => this.sync.init(), /resyncInterval must be at least 10m/, interval);
-      }
-      parameters.resyncInterval = "10m";
-      await this.sync.init();
-    } finally {
-      parameters.resyncInterval = "1d";
-      hook.mockRestore();
-      await this.sync.init();
+    for (const interval of ["0s", "9m", "599999ms"]) {
+      const logs = await changeParameters({ sync: { resyncInterval: interval } });
+      assert.strictEqual(logs.length, 1, interval);
+      assert.match(logs[0], /^ERROR .*resyncInterval must be at least 10m/, interval);
+      assert.strictEqual(this.sync.getParameters().resyncInterval, "1d");
     }
+    assert.deepStrictEqual(await changeParameters({ sync: { resyncInterval: "10m" } }), []);
+    assert.strictEqual(this.sync.getParameters().resyncInterval, "10m");
+    assert.deepStrictEqual(await changeParameters({}), []);
   }
 
   @test

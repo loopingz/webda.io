@@ -59,19 +59,25 @@ export class SnsSmsSender<T extends SnsSmsSenderParameters = SnsSmsSenderParamet
   client: SNSClient;
 
   /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "credentials", "endpoint", "originationNumber", "region", "senderId"];
-  }
-
-  /**
    * Create the AWS client
    * @override
    */
-  computeParameters() {
-    super.computeParameters();
-    this.client = new SNSClient(getAWSClientConfig(this.parameters));
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(params => {
+      const client = new SNSClient(getAWSClientConfig(params));
+      this.client = client;
+      return () => client.destroy();
+    });
+    return this;
+  }
+
+  /**
+   * @override
+   */
+  async stop(): Promise<void> {
+    this.client?.destroy();
+    await super.stop();
   }
 
   /**

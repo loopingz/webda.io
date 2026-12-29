@@ -69,7 +69,7 @@ class Injector {
       }
     } else {
       this.value = defaultValue;
-      this.parameter = parameterOrName;
+      this.parameter = parameterOrName.startsWith("params:") ? parameterOrName.substring(7) : parameterOrName;
     }
   }
 
@@ -228,7 +228,12 @@ abstract class Service<
     Injector.resolveAll(this);
 
     // We wait for all services to be created before calling computeParameters
-    this.computeParameters();
+    const parameters: unknown = this.parameters;
+    if (ServiceParameters.is(parameters)) {
+      parameters.with(() => this.computeParameters(), true);
+    } else {
+      this.computeParameters();
+    }
 
     this.loadCapabilities();
     this.initOperations();
@@ -509,7 +514,8 @@ abstract class Service<
   @ServiceState({ start: "initializing", end: "running" })
   async init(): Promise<this> {
     try {
-      this.checkDependencies();
+      // It runs again at each change: what it reads is not only read at the start
+      ServiceParameters.untracked(() => this.checkDependencies());
     } catch (err) {
       if (err instanceof FatalInitError) throw err;
       throw new FatalInitError(err.message, { cause: err, code: err.code });

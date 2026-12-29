@@ -93,9 +93,10 @@ export abstract class OperationsTransport<
    */
   getOperations(): Record<string, OperationDefinition> {
     const all = useInstanceStorage().operations;
+    const isIncluded = createOperationFilter(this.parameters.operations);
     const filtered: Record<string, OperationDefinition> = {};
     for (const [id, op] of Object.entries(all)) {
-      if (this.parameters.isIncluded(id)) {
+      if (isIncluded(id)) {
         filtered[id] = op;
       }
     }
@@ -107,14 +108,6 @@ export abstract class OperationsTransport<
    */
   getOperationRules(): OperationRule[] {
     return getExposureRules(`The operations of ${this.getName()}`, this.parameters.operations);
-  }
-
-  /**
-   * The operations are exposed when the transport starts
-   * @override
-   */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "operations"];
   }
 
   /**

@@ -416,21 +416,6 @@ export class InvitationService<
   model: any;
 
   /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [
-      ...super.getLiveParameters(),
-      "autoAccept",
-      "mapFields",
-      "maxInvitations",
-      "maxNotificationsPerAddress",
-      "maxNotificationsPerInviter",
-      "notificationWindow"
-    ];
-  }
-
-  /**
    * Register invitation routes and event listeners on the authentication service
    * @returns this instance for chaining
    */
@@ -619,12 +604,11 @@ export class InvitationService<
    */
   async init(): Promise<this> {
     await super.init();
-    if (
-      this.parameters.notification &&
-      !(await this.notificationService.hasNotification(this.parameters.notification))
-    ) {
-      throw new Error(`Email template should exist`);
-    }
+    await this.parameters.with(async ({ notification }) => {
+      if (notification && !(await this.notificationService.hasNotification(notification))) {
+        throw new Error(`Email template should exist`);
+      }
+    });
     return this;
   }
 

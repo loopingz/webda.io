@@ -16,29 +16,25 @@ export class LoggerService<T extends LoggerServiceParameters = LoggerServicePara
   private addingLine = false;
 
   /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "addLogProducerLine", "redaction"];
-  }
-
-  /**
    * Ensure that if addLogProducerLine is set, we set it on the output, and apply the redaction options
    * @override
    */
-  computeParameters(): void {
-    super.computeParameters();
-    const addLine = this.parameters.addLogProducerLine === true;
-    // Another logger may have asked for it
-    if (addLine || this.addingLine) {
-      useWorkerOutput().addLogProducerLine = addLine;
-      this.addingLine = addLine;
-    }
-    const { redaction } = this.parameters;
-    if (redaction !== undefined || this.redacting) {
-      // Without the parameter anymore, the default redaction is back
-      useRedactor(redaction ?? {});
-      this.redacting = redaction !== undefined;
-    }
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(params => {
+      const addLine = params.addLogProducerLine === true;
+      // Another logger may have asked for it
+      if (addLine || this.addingLine) {
+        useWorkerOutput().addLogProducerLine = addLine;
+        this.addingLine = addLine;
+      }
+      const { redaction } = params;
+      if (redaction !== undefined || this.redacting) {
+        // Without the parameter anymore, the default redaction is back
+        useRedactor(redaction ?? {});
+        this.redacting = redaction !== undefined;
+      }
+    });
+    return this;
   }
 }

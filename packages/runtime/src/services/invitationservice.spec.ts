@@ -12,7 +12,7 @@ import {
 } from "@webda/core";
 import { UuidModel } from "@webda/models";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
-import { changeParameters } from "@webda/core/lib/test/index.js";
+import { changeParameters, getStartReads } from "@webda/core/lib/test/index.js";
 import { InvitationParameters, InvitationService } from "./invitationservice.service.js";
 
 const RANKS = ["read", "write", "admin"];
@@ -307,6 +307,40 @@ class InvitationServiceTest extends InvitationTest {
     assert.strictEqual((await this.listed(invited)).length, 1);
   }
 
+  /**
+   * A parameter that the service reads when it starts is read in a `parameters.with()` callback, or is listed here: its
+   * change is applied with a warning
+   */
+  @test
+  whatIsOnlyReadAtTheStart() {
+    // The model, its attributes and the services are resolved once, the routes are registered once
+    assert.deepStrictEqual(getStartReads("Invitations"), [
+      "attribute",
+      "authenticationService",
+      "invitationStore",
+      "mapAttribute",
+      "model",
+      "notificationService",
+      "openapi",
+      "pendingAttribute",
+      "revisionAttribute",
+      "url"
+    ]);
+  }
+
+  @test
+  async anUnknownTemplateIsRefused() {
+    try {
+      assert.deepStrictEqual(await changeParameters({ Invitations: { notification: "UNKNOWN", maxInvitations: 1 } }), [
+        "ERROR Invitations refuses its new parameters and keeps the former ones: Email template should exist"
+      ]);
+      const { notification, maxInvitations } = this.service.getParameters();
+      assert.deepStrictEqual([notification, maxInvitations], ["INVITE", this.parameters().maxInvitations]);
+    } finally {
+      await changeParameters({});
+    }
+  }
+
   @test
   async theLimitsFollowTheConfiguration() {
     const [owner, invited] = [await this.user(), await this.user()];
@@ -315,7 +349,7 @@ class InvitationServiceTest extends InvitationTest {
       await this.call(owner, "POST", company, { idents: addresses.map(a => `${a}:email`), metadata: "read" });
       return this.stored(company);
     };
-    const change = (Invitations: any) => assert.deepStrictEqual(changeParameters({ Invitations }), []);
+    const change = async (Invitations: any) => assert.deepStrictEqual(await changeParameters({ Invitations }), []);
     const sent = async (address: string, count: number) => {
       this.notifications.sent = [];
       for (let i = 0; i < count; i++) await invite([address]);
@@ -323,21 +357,21 @@ class InvitationServiceTest extends InvitationTest {
     };
     try {
       await invite([this.address(), this.address()]);
-      change({ maxInvitations: 1 });
+      await change({ maxInvitations: 1 });
       await assert.rejects(() => invite([this.address(), this.address()]), /No more than 1 invitations at once/);
-      change({ maxNotificationsPerInviter: 1000 });
+      await change({ maxNotificationsPerInviter: 1000 });
       assert.strictEqual(await sent(this.address(), 3), 2);
-      change({ maxNotificationsPerInviter: 1000, maxNotificationsPerAddress: 1 });
+      await change({ maxNotificationsPerInviter: 1000, maxNotificationsPerAddress: 1 });
       assert.strictEqual(await sent(this.address(), 3), 1);
-      change({ maxNotificationsPerInviter: 1 });
+      await change({ maxNotificationsPerInviter: 1 });
       assert.strictEqual(await sent(this.address(), 1), 0);
       const address = this.address();
       await this.ident(invited, address, true);
       assert.strictEqual((await invite([address])).members[invited.getUUID()], undefined);
-      change({ autoAccept: true });
+      await change({ autoAccept: true });
       assert.strictEqual((await invite([address])).members[invited.getUUID()], "read");
     } finally {
-      changeParameters({});
+      await changeParameters({});
     }
   }
 

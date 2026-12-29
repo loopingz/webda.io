@@ -125,6 +125,18 @@ function escapeSubject(dn: string): string {
 /** Alias of a CA */
 const ALIAS = /^[A-Za-z0-9._-]*$/;
 
+/** Parameters that decide what a certificate resolves to */
+const RESOLUTION_PARAMETERS = [
+  "allowedIssuers",
+  "allowedSubjects",
+  "authorities",
+  "autoRegister",
+  "cacheTtl",
+  "identityField",
+  "mode",
+  "roles"
+] as const;
+
 /**
  * Between the alias and the name in an ident uid: a "%" of a name is always encoded as "%25", so no name has it
  */
@@ -212,49 +224,22 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
   /** Compiled `allowedSubjects` */
   protected subjectPatterns = new Map<string, RegExp>();
 
-  /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [
-      ...super.getLiveParameters(),
-      "allowedIssuers",
-      "allowedSubjects",
-      "authorities",
-      "autoRegister",
-      "cacheTtl",
-      "identityField",
-      "mode",
-      "roles"
-    ];
-  }
-
   /** @override */
   resolve(): this {
     super.resolve();
+    this.parameters.with(({ allowedSubjects }) => {
+      allowedSubjects?.forEach(pattern => {
+        this.subjectPattern(pattern);
+        if (!SUBJECT_START.test(pattern)) {
+          this.log(
+            "WARN",
+            `allowedSubjects "${pattern}" does not start with an attribute (such as "O=Webda, .*" or ".*, CN=alice"): it may accept more subjects than expected`
+          );
+        }
+      });
+    });
     registerCertificateResolver(this);
     return this;
-  }
-
-  /**
-   * Compile `allowedSubjects`, and read the CAs again once they are known
-   * @override
-   */
-  computeParameters(): void {
-    super.computeParameters();
-    this.parameters.allowedSubjects?.forEach(pattern => {
-      this.subjectPattern(pattern);
-      if (!SUBJECT_START.test(pattern)) {
-        this.log(
-          "WARN",
-          `allowedSubjects "${pattern}" does not start with an attribute (such as "O=Webda, .*" or ".*, CN=alice"): it may accept more subjects than expected`
-        );
-      }
-    });
-    if (this.getState() === "running") {
-      this.loadAuthorities();
-      this.cache.clear();
-    }
   }
 
   /**
@@ -265,7 +250,12 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
     await super.init();
     this.unsubscribers.splice(0).forEach(unsubscribe => unsubscribe());
     this.warnedAuthorities = false;
-    this.loadAuthorities();
+    this.parameters.with(params => {
+      this.loadAuthorities(params);
+      // A certificate was resolved with the former values of each of them
+      RESOLUTION_PARAMETERS.forEach(name => params[name]);
+      this.cache.clear();
+    });
     const auth = useAuthentication();
     if (auth) {
       // An unlinked certificate stops authenticating at once on this instance (after cacheTtl on the others)
@@ -331,11 +321,12 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
 
   /**
    * Read the CAs of `authorities` and of the HTTP servers, and check that a name cannot be the one of two CAs
+   * @param params - the parameters
    * @throws FatalInitError when a CA has no alias although `identityField` is a name, when a file cannot be read, or
    * when a name of `allowedIssuers` is not the one of a single CA
    */
-  protected loadAuthorities(): void {
-    const { authorities = {}, identityField, allowedIssuers = [] } = this.parameters;
+  protected loadAuthorities(params: T = this.parameters): void {
+    const { authorities = {}, identityField, allowedIssuers = [] } = params;
     const fail = (message: string) => {
       throw new WebdaError.FatalInitError(`${this.getName()}: ${message}`);
     };

@@ -12,7 +12,7 @@ import { isUserGone } from "../session/user.js";
 import { listOperationAuthorizers } from "../core/operations.js";
 import { InsufficientScope, scopeAuthorizer } from "./scopeauthorizer.js";
 import { vi } from "vitest";
-import { changeParameters } from "../test/parameterchanges.js";
+import { changeParameters, getStartReads } from "../test/parameterchanges.js";
 
 @suite
 class TokenServiceTest extends WebdaApplicationTest {
@@ -78,19 +78,19 @@ class TokenServiceTest extends WebdaApplicationTest {
 
   @test
   async theParametersFollowTheConfiguration() {
-    const change = (TokenService: any, cookie?: any) =>
+    const change = async (TokenService: any, cookie?: any) =>
       assert.deepStrictEqual(
-        changeParameters({ TokenService, ...(cookie ? { SessionManager: { cookie, maxLifetime: "1h" } } : {}) }),
+        await changeParameters({ TokenService, ...(cookie ? { SessionManager: { cookie, maxLifetime: "1h" } } : {}) }),
         []
       );
     const accepted = async (token: string) => !!(await this.service.verifyAccess(token));
     const clock = Date.now();
     try {
-      change({ accessTtl: 7200, refreshTtl: 60, revocationCacheTtl: 0 }, { maxAge: "1h" });
+      await change({ accessTtl: 7200, refreshTtl: 60, revocationCacheTtl: 0 }, { maxAge: "1h" });
       const long = await this.service.issue(this.session());
       assert.strictEqual(long.expiresIn, 7200);
       // A revocation lasts as long as the tokens issued before the change
-      change({ accessTtl: 60, refreshTtl: 60, revocationCacheTtl: 0 }, { maxAge: "1h" });
+      await change({ accessTtl: 60, refreshTtl: 60, revocationCacheTtl: 0 }, { maxAge: "1h" });
       assert.strictEqual((await this.service.issue(this.session())).expiresIn, 60);
       assert.ok(await accepted(long.accessToken));
       await this.service.revokeFamily(long.family);
@@ -99,13 +99,13 @@ class TokenServiceTest extends WebdaApplicationTest {
       await this.service.sweepRevoked();
       assert.ok(!(await accepted(long.accessToken)), "the revoked token is accepted again");
       vi.useRealTimers();
-      change({ revocationCheck: false, revocationCacheTtl: 0 });
+      await change({ revocationCheck: false, revocationCacheTtl: 0 });
       assert.ok(await accepted(long.accessToken));
-      change({ revocationCheck: true, revocationCacheTtl: 0 });
+      await change({ revocationCheck: true, revocationCacheTtl: 0 });
       assert.ok(!(await accepted(long.accessToken)));
       // The refresh tokens
       const { refreshToken } = await this.service.issue(this.session());
-      change({ refreshReuseInterval: 0, refreshGrace: 0, refreshTtl: 60 });
+      await change({ refreshReuseInterval: 0, refreshGrace: 0, refreshTtl: 60 });
       const { refreshToken: next } = await this.service.refresh(refreshToken);
       await assert.rejects(() => this.service.refresh(refreshToken), TokenInvalid);
       await assert.rejects(() => this.service.refresh(next), TokenInvalid);
@@ -114,7 +114,7 @@ class TokenServiceTest extends WebdaApplicationTest {
       await assert.rejects(() => this.service.refresh(short.refreshToken), TokenInvalid);
     } finally {
       vi.useRealTimers();
-      changeParameters({});
+      await changeParameters({});
     }
   }
 
@@ -125,11 +125,10 @@ class TokenServiceTest extends WebdaApplicationTest {
         "Restarted",
         new TokenServiceParameters().load({ accessTtl, revocationCacheTtl: 0 })
       );
-      service.computeParameters();
       return service as TokenService;
     };
     const clock = Date.now();
-    changeParameters({ SessionManager: { cookie: { maxAge: "1h" }, maxLifetime: "1h" } });
+    await changeParameters({ SessionManager: { cookie: { maxAge: "1h" }, maxLifetime: "1h" } });
     try {
       const former = start(7200);
       const [family, user, legacy] = await Promise.all(["f1", "f2", "f3"].map(id => former.issue(this.session(id))));
@@ -150,7 +149,7 @@ class TokenServiceTest extends WebdaApplicationTest {
       assert.strictEqual(expiresAt, undefined);
     } finally {
       vi.useRealTimers();
-      changeParameters({});
+      await changeParameters({});
     }
   }
 
@@ -814,6 +813,23 @@ class TokenServiceTest extends WebdaApplicationTest {
     await service.init();
     assert.notStrictEqual(service.sweepTimer, first);
     assert.strictEqual(first._destroyed, true);
+  }
+
+  @test
+  async theSweepFollowsAccessTtl() {
+    const service: any = this.service;
+    assert.deepStrictEqual(getStartReads("TokenService"), []);
+    const { sweepTimer: first, longestAccessTtl } = service;
+    assert.strictEqual(first._repeat, 900_000);
+    try {
+      assert.deepStrictEqual(await changeParameters({ TokenService: { accessTtl: 60 } }), []);
+      assert.strictEqual(first._destroyed, true);
+      assert.strictEqual(service.sweepTimer._repeat, 60_000);
+      assert.strictEqual(service.longestAccessTtl, longestAccessTtl);
+    } finally {
+      await changeParameters({});
+    }
+    assert.strictEqual(service.sweepTimer._repeat, 900_000);
   }
 
   @test

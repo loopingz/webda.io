@@ -32,13 +32,31 @@ vi.mock("./introspection.js", () => ({
 
 vi.mock("@webda/core", () => ({
   Service: class {
-    parameters: any = {};
+    followers: ((params: any) => void)[] = [];
+    values: any;
+    constructor() {
+      this.parameters = {};
+    }
+    get parameters() {
+      return this.values;
+    }
+    /** The callbacks given to `with()` run again, as when the configuration changes */
+    set parameters(values: any) {
+      this.values =
+        values &&
+        Object.defineProperty(values, "with", {
+          configurable: true,
+          value: (callback: (params: any) => void) => {
+            this.followers.push(callback);
+            callback(values);
+          }
+        });
+      this.followers.forEach(callback => callback(values ?? {}));
+    }
     log(...args: any[]) {
       logs.push(args);
     }
-    computeParameters() {}
     resolve() {
-      this.computeParameters();
       return this;
     }
     init() {
@@ -245,7 +263,6 @@ class DebugServiceRedactionTest {
     ]);
     // A change of the redaction applies to the next answer
     (this.service as any).parameters = {};
-    this.service.computeParameters();
     assert.notStrictEqual(JSON.parse(await this.api("/api/services"))[0].configuration.table, "[REDACTED:secret]");
   }
 

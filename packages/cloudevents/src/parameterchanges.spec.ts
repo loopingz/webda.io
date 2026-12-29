@@ -1,23 +1,65 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { getParameterChanges } from "@webda/core/lib/test";
-import { CloudEventsReceiver } from "./services/cloudeventsreceiver.service.js";
-import { KnativeBrokerPubSub } from "./services/knativebrokerpubsub.service.js";
+import { useCore } from "@webda/core";
+import { changeParameters, getStartReads, WebdaApplicationTest } from "@webda/core/lib/test";
+import { CloudEventsReceiver, CloudEventsReceiverParameters } from "./services/cloudeventsreceiver.service.js";
+import { KnativeBrokerPubSub, KnativeBrokerPubSubParameters } from "./services/knativebrokerpubsub.service.js";
 
 @suite
-class CloudeventsParameterChangesTest {
+class CloudeventsParameterChangesTest extends WebdaApplicationTest {
+  /** @override */
+  getTestConfiguration(): any {
+    return {
+      parameters: { ignoreBeans: true },
+      services: {
+        CloudEventsReceiver: { type: "Webda/CloudEventsReceiver", bearerToken: "first" },
+        Events: { type: "Webda/KnativeBrokerPubSub" }
+      }
+    };
+  }
+
+  /** @override */
+  async tweakApp(app: any) {
+    await super.tweakApp(app);
+    (CloudEventsReceiver as any).createConfiguration = (params: any) =>
+      new CloudEventsReceiverParameters().load(params);
+    (KnativeBrokerPubSub as any).createConfiguration = (params: any) =>
+      new KnativeBrokerPubSubParameters().load(params);
+    app
+      .addModda("Webda/CloudEventsReceiver", CloudEventsReceiver)
+      .addModda("Webda/KnativeBrokerPubSub", KnativeBrokerPubSub);
+  }
+
   /**
-   * What keeps its value until the next start, and what is applied with a warning. The others follow a change of the
-   * configuration: a new parameter goes there, or in getLiveParameters() once a test shows that it does
+   * A parameter that a service starts to read outside a `parameters.with()` callback has to be listed here, or to be
+   * read in one
    */
   @test
   whatDoesNotFollowAChange() {
-    const services: [string, any, string[], string[]][] = [
-      ["Webda/CloudEventsReceiver", CloudEventsReceiver, [], ["url"]],
-      ["Webda/KnativeBrokerPubSub", KnativeBrokerPubSub, [], ["broker", "namespace", "receiver"]]
-    ];
-    for (const [type, clazz, restart, warned] of services) {
-      assert.deepStrictEqual(getParameterChanges(type, clazz), { restart, warned }, type);
-    }
+    assert.deepStrictEqual(getStartReads("CloudEventsReceiver"), []);
+    assert.deepStrictEqual(getStartReads("Events"), []);
+  }
+
+  @test
+  async filtersFollowTheirParameter() {
+    const receiver: any = useCore().getServices()["CloudEventsReceiver"];
+    assert.strictEqual(receiver.filter, undefined);
+    assert.deepStrictEqual(
+      await changeParameters({ CloudEventsReceiver: { bearerToken: "second", filters: [{ exact: { type: "a" } }] } }),
+      []
+    );
+    assert.ok(receiver.filter);
+    assert.strictEqual(receiver.parameters.bearerToken, "second");
+    assert.deepStrictEqual(await changeParameters({}), []);
+    assert.strictEqual(receiver.filter, undefined);
+  }
+
+  @test
+  async refusesToTrustNoSender() {
+    const receiver: any = useCore().getServices()["CloudEventsReceiver"];
+    const logs = await changeParameters({ CloudEventsReceiver: { bearerToken: "" } });
+    assert.strictEqual(logs.length, 1, logs.join("\n"));
+    assert.match(logs[0], /^ERROR .*no sender is trusted/);
+    assert.strictEqual(receiver.parameters.bearerToken, "first");
   }
 }

@@ -366,23 +366,13 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
    */
   protected issuers = new Map<string, IssuerState>();
   /**
+   * Cache and timeout of the key sets
+   */
+  protected keySetOptions: { cacheMaxAge: number; timeoutDuration: number };
+  /**
    * `oidc_verify_total{issuer,result}`
    */
   protected verifyCounter: Counter<string>;
-
-  /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [
-      ...super.getLiveParameters(),
-      "audience",
-      "clockTolerance",
-      "maxResponseSize",
-      "maxTokenAge",
-      "trustedIssuers"
-    ];
-  }
 
   /**
    * Register as a Bearer resolver
@@ -390,6 +380,12 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
    */
   resolve(): this {
     super.resolve();
+    this.parameters.with(params => this.useTrustedIssuers(params));
+    this.parameters.with(({ jwksCacheTtl, requestTimeout }) => {
+      this.keySetOptions = { cacheMaxAge: jwksCacheTtl * 1000, timeoutDuration: requestTimeout };
+      // A key set keeps the options it was created with
+      for (const state of this.issuers.values()) state.keys = undefined;
+    });
     this.verifyCounter = useMetric(Counter, {
       name: "oidc_verify_total",
       help: "OIDC token verifications",
@@ -400,12 +396,14 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
   }
 
   /**
-   * Validate the configuration of the trusted issuers
-   * @override
+   * Validate the configuration of the trusted issuers, and trust them in place of the former ones
+   * @param params - the parameters
+   * @param params.audience - the `audience` parameter
+   * @param params.trustedIssuers - the `trustedIssuers` parameter
+   * @param params.maxTokenAge - the `maxTokenAge` parameter
+   * @throws OIDCConfigurationError when an issuer is not valid: the former ones stay
    */
-  computeParameters(): void {
-    super.computeParameters();
-    const { audience, trustedIssuers, maxTokenAge } = this.parameters;
+  protected useTrustedIssuers({ audience, trustedIssuers, maxTokenAge }: T): void {
     const issuers = new Map<string, IssuerState>();
     const namespaces = new Set<string | undefined>();
     for (const trusted of trustedIssuers) {
@@ -858,9 +856,8 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
    */
   protected createKeySet(state: IssuerState, url: string): jose.JWTVerifyGetKey {
     return jose.createRemoteJWKSet(new URL(url), {
-      cacheMaxAge: this.parameters.jwksCacheTtl * 1000,
+      ...this.keySetOptions,
       cooldownDuration: DISCOVERY_RETRY,
-      timeoutDuration: this.parameters.requestTimeout,
       [jose.customFetch]: (target: string, init: RequestInit) => this.fetchKeys(state, target, init)
     });
   }

@@ -28,6 +28,17 @@ export class Places {
   constructor(protected max: number) {}
 
   /**
+   * Change the number of places: what has one keeps it, what waits gets the new ones
+   * @param max - number of places
+   */
+  resize(max: number): void {
+    this.max = max;
+    for (const next of [...this.waiting]) {
+      if (this.isFree(next)) next.start!();
+    }
+  }
+
+  /**
    * Count what a group holds
    * @param group - group
    * @returns places the group has or waits for

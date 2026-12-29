@@ -128,42 +128,38 @@ export class AzureBlobBinary extends CloudBinary<AzureBlobBinaryParameters> impl
   protected client!: BlobServiceClient;
 
   /**
-   * The client is created with them
-   * @override
-   */
-  getStartParameters(): string[] {
-    return [
-      ...super.getStartParameters(),
-      "account",
-      "connectionString",
-      "endpoint",
-      "serviceVersion",
-      "tenantId",
-      "clientId",
-      "clientSecret"
-    ];
-  }
-
-  /**
    * Perform init.
    * @override
    */
   async init(): Promise<this> {
+    this.parameters.with(params => {
+      this.client = this.createClient(params);
+    });
     const p = this.parameters;
+    if (p.createContainer) await this.client.getContainerClient(p.container).createIfNotExists();
+    await super.init();
+    return this;
+  }
+
+  /**
+   * Construct the Blob SDK client without performing network I/O.
+   * @param p - Raw configuration parameters
+   * @returns The client
+   */
+  protected createClient(p: AzureBlobBinaryParameters): BlobServiceClient {
+    let client: BlobServiceClient;
     if (p.connectionString !== undefined) {
-      this.client = BlobServiceClient.fromConnectionString(SecretString.from(p.connectionString, "connectionString"));
-      if (p.endpoint) this.client = new BlobServiceClient(p.endpoint, this.client.credential);
+      client = BlobServiceClient.fromConnectionString(SecretString.from(p.connectionString, "connectionString"));
+      if (p.endpoint) client = new BlobServiceClient(p.endpoint, client.credential);
     } else {
       if (!p.account) throw new WebdaError.BadRequest("Azure Blob storage requires account or connectionString");
-      this.client = new BlobServiceClient(
-        p.endpoint ?? `https://${p.account}.blob.core.windows.net`,
-        getAzureCredential(p)
-      );
+      client = new BlobServiceClient(p.endpoint ?? `https://${p.account}.blob.core.windows.net`, getAzureCredential(p));
     }
-    if (p.serviceVersion) {
-      if (!/^\d{4}-\d{2}-\d{2}$/.test(p.serviceVersion))
+    const { serviceVersion } = p;
+    if (serviceVersion) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(serviceVersion))
         throw new WebdaError.BadRequest("Invalid Azure Blob serviceVersion");
-      const pipeline = newPipeline(this.client.credential);
+      const pipeline = newPipeline(client.credential);
       pipeline.factories.push({
         /**
          * Create operation
@@ -178,17 +174,15 @@ export class AzureBlobBinary extends CloudBinary<AzureBlobBinaryParameters> impl
              * @returns the result
              */
             sendRequest(request) {
-              request.headers.set("x-ms-version", p.serviceVersion!);
+              request.headers.set("x-ms-version", serviceVersion);
               return next.sendRequest(request);
             }
           };
         }
       });
-      this.client = new BlobServiceClient(this.client.url, pipeline);
+      client = new BlobServiceClient(client.url, pipeline);
     }
-    if (p.createContainer) await this.client.getContainerClient(p.container).createIfNotExists();
-    await super.init();
-    return this;
+    return client;
   }
 
   /**

@@ -4,7 +4,7 @@ import * as execution from "../contexts/execution.js";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import * as WebdaError from "../errors/errors.js";
-import { WebdaApplicationTest } from "../test/index.js";
+import { WebdaApplicationTest, changeParameters, getStartReads } from "../test/index.js";
 import { TestApplication } from "../test/objects.js";
 import { OperationContext } from "../contexts/operationcontext.js";
 import { Service } from "./service.js";
@@ -553,7 +553,7 @@ class FeatureFlagsTest extends WebdaApplicationTest {
     assert.strictEqual(await canCallOperation(ctx, "FlagTest.HotReload"), false);
 
     // Update config dynamically
-    useCore().updateConfiguration({
+    await useCore().updateConfiguration({
       services: {
         featureFlags: {
           flags: {
@@ -569,7 +569,7 @@ class FeatureFlagsTest extends WebdaApplicationTest {
     assert.deepStrictEqual(JSON.parse(ctx.getOutput()), { success: true });
 
     // The operations mapping reloads too: a configured pattern gates the operation with a second flag
-    useCore().updateConfiguration({
+    await useCore().updateConfiguration({
       services: {
         featureFlags: {
           flags: { "hot-flag": true, "hot-mapped": false },
@@ -580,7 +580,7 @@ class FeatureFlagsTest extends WebdaApplicationTest {
     assert.deepStrictEqual(getOperationFeatureFlags("FlagTest.HotReload"), ["hot-flag", "hot-mapped"]);
     assert.strictEqual(await canCallOperation(ctx, "FlagTest.HotReload"), false);
     // A new mapping replaces the previous one
-    useCore().updateConfiguration({
+    await useCore().updateConfiguration({
       services: {
         featureFlags: { flags: { "hot-flag": true }, operations: { "Other.*": "hot-mapped" } }
       }
@@ -704,5 +704,35 @@ class FeatureFlagsTest extends WebdaApplicationTest {
       assert.strictEqual(err.getResponseCode(), 404);
       assert.strictEqual(err.message, "FlagTest.NotFoundDisabled Unknown");
     }
+  }
+
+  @test
+  async aConditionThatDoesNotCompileIsRefused() {
+    assert.deepStrictEqual(getStartReads("featureFlags"), []);
+    const service = useCore().getServices()["featureFlags"] as FeatureFlagsService;
+    const beta = { session: { roles: ["beta"] } } as any;
+    registerOperation("Gated.Call", { service: "flagService", method: "testAction", input: "void", output: "void" });
+    try {
+      assert.deepStrictEqual(
+        await changeParameters({
+          featureFlags: { flags: { gated: { condition: "roles CONTAINS 'beta'" } }, operations: { "Gated.*": "gated" } }
+        }),
+        []
+      );
+      assert.deepStrictEqual(
+        [service.isEnabled("gated", beta), service.isEnabled("gated", { session: {} } as any)],
+        [true, false]
+      );
+      const logs = await changeParameters({
+        featureFlags: { flags: { gated: { condition: "roles CONTAINS" }, other: true }, operations: {} }
+      });
+      assert.match(logs.join(), /featureFlags refuses/);
+      assert.strictEqual(service.isEnabled("gated", beta), true);
+      assert.strictEqual(service.isEnabled("other", beta), false);
+      assert.deepStrictEqual(getOperationFeatureFlags("Gated.Call"), ["gated"]);
+    } finally {
+      await changeParameters({});
+    }
+    assert.deepStrictEqual(getOperationFeatureFlags("Gated.Call"), []);
   }
 }

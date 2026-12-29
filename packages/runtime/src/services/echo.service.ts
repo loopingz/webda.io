@@ -35,13 +35,6 @@ export class EchoServiceParameters extends ServiceParameters {
  * @WebdaModda
  */
 export class EchoService extends Service<EchoServiceParameters> {
-  /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "mime", "result"];
-  }
-
   /** @ignore */
   @Route(".", ["GET"])
   async execute(ctx: WebContext): Promise<any> {

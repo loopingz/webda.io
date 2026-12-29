@@ -1,10 +1,10 @@
 import { suite, test } from "@webda/test";
-import { WebdaError } from "@webda/core";
+import { installConfigurationFactories, WebdaError } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import type { TestApplication } from "@webda/core/lib/test/objects.js";
 import * as assert from "assert";
 import { ApiKey } from "./apikey.model.js";
-import { HawkService } from "./hawk.service.js";
+import { HawkService, HawkServiceParameters } from "./hawk.service.js";
 
 /** An application whose only request filter cannot work */
 @suite
@@ -20,6 +20,7 @@ class HawkStartupTest extends WebdaApplicationTest {
   async tweakApp(app: TestApplication): Promise<void> {
     await super.tweakApp(app);
     app.addModel("Webda/ApiKey", ApiKey, app.getModel("Webda/ApiKey").Metadata);
+    installConfigurationFactories(HawkService, HawkServiceParameters);
     app.addModda("Webda/Hawk", HawkService);
   }
 
@@ -61,9 +62,11 @@ class HawkStartupTest extends WebdaApplicationTest {
       await core.init();
       const hawk = core.getService<any>("Hawk");
       assert.strictEqual(hawk.isCritical(), true);
-      // Initialized again, after a subclass failed: one listener for the keys, one for the responses
+      // Initialized again, after a subclass failed: the keys and the responses are listened to once
+      const { unsubscribeKeys } = hawk;
       await hawk.init();
-      assert.strictEqual(hawk.unsubscribers.length, 2);
+      assert.strictEqual(hawk.unsubscribeKeys, unsubscribeKeys);
+      assert.strictEqual(hawk.unsubscribers.length, 1);
     } finally {
       await core.stop();
     }

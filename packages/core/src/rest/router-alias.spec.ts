@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { TestApplication, WebdaApplicationTest } from "../test/index.js";
+import { changeParameters, getStartReads, TestApplication, WebdaApplicationTest } from "../test/index.js";
 import { HttpContext, HttpMethodType } from "../contexts/httpcontext.js";
 import { WebContext } from "../contexts/webcontext.js";
 import { useRouter } from "./hooks.js";
@@ -99,6 +99,18 @@ class RouterAliasTest extends WebdaApplicationTest {
   /**
    * 1. Static alias: /healthz -> /version serves the /version route, and routeAlias extension is set
    */
+  @test
+  async theConfiguredAliasesFollowTheConfiguration() {
+    const router = useRouter();
+    const mapped = () => router["aliasMap"].map(alias => alias.rawUrl).sort();
+    assert.ok(!getStartReads("Router").includes("aliases"));
+    assert.deepStrictEqual(Object.keys(router.getAliases()), ["/configured"]);
+    assert.deepStrictEqual(await changeParameters({ Router: { aliases: { "/other": "/version" } } }), []);
+    assert.deepStrictEqual(mapped(), ["/configured", "/other"]);
+    assert.deepStrictEqual(await changeParameters({}), []);
+    assert.deepStrictEqual(mapped(), ["/configured"]);
+  }
+
   @test
   async testStaticAlias() {
     useRouter().addRouteToRouter("/version", {

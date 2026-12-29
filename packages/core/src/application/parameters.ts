@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { NotEnumerable } from "@webda/utils";
 import { useLog } from "@webda/workout";
 import type { JSONSchema7 } from "json-schema";
@@ -331,13 +332,10 @@ export function extractSchemaDefaults(schema?: JSONSchema7): {
  */
 export class Parameters {
   /**
-   * Watch for changes on the parameters and call watchers when a parameter is changed
+   * The callbacks given to {@link with}, each with the parameters that it read
    */
   @NotEnumerable
-  private watchers: {
-    props: string[];
-    callback: (params: any) => void;
-  }[] = [];
+  private watchers: ParameterWatcher[] = [];
 
   /**
    * Literal defaults of the parameters, see {@link setDefaults}
@@ -460,58 +458,394 @@ export class Parameters {
   }
 
   /**
-   * Update parameters and call watchers if a parameter was changed
+   * Load new values, then run again the {@link with} callbacks that read a parameter of the delta
    * @param params - the service parameters
-   * @param delta - the delta
-   * @returns this for chaining
+   * @param delta - an object with a key for each parameter that changed
+   * @returns this, once the asynchronous callbacks are done when there are some
    */
-  update(params: any = {}, delta: any): this {
+  update(params: any = {}, delta: any): this | Promise<this> {
     this.load(params);
-    // Check delta to call watchers
-    for (const watcher of this.watchers) {
-      if (watcher.props.some(p => p in delta)) {
-        const watchers = [];
-        const proxy = new Proxy(this, {
-          get: (target, prop) => {
-            if (!watchers.includes(prop)) {
-              watchers.push(prop);
-            }
-            return target[prop as keyof this];
-          }
-        });
-        // We need to call the watcher with another proxy
-        watcher.callback(proxy);
-        // Update the watcher props if they accessed new properties
-        if (watchers.length) {
-          watcher.props = Array.from(new Set([...watcher.props, ...watchers]));
-        }
-      }
-    }
-    return this;
+    const changed = Object.keys(delta ?? {});
+    Parameters.notify(this, changed, false);
+    const pending = Parameters.notify(this, changed, true);
+    return pending ? pending.then(() => this) : this;
   }
 
   /**
-   * Watch for changes on the parameters and call watchers when a parameter is changed
-   * @param callback - the callback function
-   * @returns this for chaining
+   * Run a callback now, and again each time one of the parameters that it read changes
+   *
+   * The parameters are the ones that the callback reads on its argument: after an `await`, a parameter read on the
+   * service is not seen. A function that the callback returns, or resolves to, is called before the next run: it
+   * releases what this run created, a connection for example. A callback that returns a promise is run again once the
+   * whole change is accepted; the other ones run while it is applied, and the change is refused when one throws.
+   * @param callback - computes what derives from the parameters
+   * @param optional - do not warn when the callback reads no parameter: it is then never run again
+   * @returns this, as a promise when the callback returned one
    */
-  with(callback: (params: this) => void): this {
-    const watchers = [];
-    const proxy = new Proxy(this, {
-      get: (target, prop) => {
-        if (!watchers.includes(prop)) {
-          watchers.push(prop);
-        }
-        return target[prop as keyof this];
+  with(callback: (params: this) => Promise<void | ParameterTeardown>, optional?: boolean): Promise<this>;
+  with(callback: (params: this) => void | ParameterTeardown, optional?: boolean): this;
+  with(callback: (params: this) => unknown, optional: boolean = false): this | Promise<this> {
+    const watcher: ParameterWatcher = { props: [], callback };
+    const remove = () => {
+      this.watchers = this.watchers.filter(other => other !== watcher);
+    };
+    const check = () => {
+      if (watcher.props.length) return this;
+      remove();
+      if (!optional) useLog("WARN", "Parameters.with: No properties accessed in callback");
+      return this;
+    };
+    const result = Parameters.run(this, watcher);
+    // Registered before an asynchronous callback is done: a change that comes meanwhile runs it again
+    this.watchers.push(watcher);
+    if (!result) return check();
+    return result.then(check, err => {
+      // Its owner did not start: it registers the callback again when it tries again
+      remove();
+      throw err;
+    });
+  }
+
+  /**
+   * Run a callback and record the parameters that it reads
+   * @param parameters - the parameters
+   * @param watcher - the callback
+   * @returns a promise when the callback returned one
+   */
+  private static run(parameters: Parameters, watcher: ParameterWatcher): void | Promise<void> {
+    const read = new Set<string>();
+    const proxy = new Proxy(parameters, {
+      get: (target, prop, receiver) => {
+        if (typeof prop === "string" && !prop.startsWith("__") && !isMethod(target, prop)) read.add(prop);
+        // A getter of a subclass reads the parameters that it derives from on this object
+        return readParameter(target, prop, receiver);
+      },
+      // A copy of the parameters uses each of them, and the ones that a change adds
+      ownKeys: target => {
+        read.add(ANY_PARAMETER);
+        return Reflect.ownKeys(target);
       }
     });
-    callback(proxy);
-    // If properties were accessed, add the watcher
-    if (watchers.length) {
-      this.watchers.push({ props: watchers, callback });
-    } else {
-      useLog("WARN", "Parameters.with: No properties accessed in callback");
+    const done = (teardown: unknown) => {
+      watcher.teardown = typeof teardown === "function" ? (teardown as ParameterTeardown) : undefined;
+      watcher.props = [...new Set([...watcher.props, ...read])];
+    };
+    let result: unknown;
+    try {
+      // What the callback reads on the service, and not on its argument, counts too: also after an await
+      result = running.callbacks.run({ target: parameters, read }, () => watcher.callback(proxy));
+    } finally {
+      watcher.props = [...new Set([...watcher.props, ...read])];
     }
-    return this;
+    if (result instanceof Promise) {
+      watcher.asynchronous = true;
+      return Parameters.track(watcher, result.then(done));
+    }
+    done(result);
   }
+
+  /**
+   * Remember the run of a callback until it is done: the next one waits for it
+   * @param watcher - the callback
+   * @param run - its run
+   * @returns the run
+   */
+  private static track(watcher: ParameterWatcher, run: Promise<void>): Promise<void> {
+    watcher.running = run;
+    const clear = () => {
+      if (watcher.running === run) watcher.running = undefined;
+    };
+    run.then(clear, clear);
+    return run;
+  }
+
+  /**
+   * Run again the {@link with} callbacks that read one of these parameters, each one after what it returned to undo its
+   * former run
+   *
+   * This method and the next ones are static: a method of the object could have the name of a parameter.
+   * @param parameters - the parameters, tracked or not
+   * @param changed - the names of the parameters that changed
+   * @param asynchronous - the callbacks that returned a promise, or the other ones
+   * @returns a promise when asynchronous callbacks ran: it rejects with the first error, once all of them are done
+   */
+  static notify(parameters: unknown, changed: string[], asynchronous: boolean): Promise<void> | undefined {
+    const target = getTarget(parameters);
+    if (!target) return undefined;
+    const pending: Promise<void>[] = [];
+    // A callback can add another one: it already ran with these values
+    for (const watcher of [...target.watchers]) {
+      if (asynchronous && watcher.handed) {
+        // Started while the change was applied: it is not run again, only awaited
+        watcher.handed = false;
+        pending.push(watcher.running ?? Promise.resolve());
+        continue;
+      }
+      if (
+        !!watcher.asynchronous !== asynchronous ||
+        !watcher.props.some(prop => prop === ANY_PARAMETER || changed.includes(prop))
+      )
+        continue;
+      const teardown = watcher.teardown;
+      watcher.teardown = undefined;
+      if (asynchronous) {
+        // One run at a time: the former one gives what the next one releases
+        const former = watcher.running?.catch(() => {});
+        pending.push(
+          Parameters.track(
+            watcher,
+            (async () => {
+              await former;
+              await (teardown ?? watcher.teardown)?.();
+              watcher.teardown = undefined;
+              await Parameters.run(target, watcher);
+            })()
+          )
+        );
+        continue;
+      }
+      const released = teardown?.();
+      if (released instanceof Promise) {
+        watcher.asynchronous = true;
+        watcher.handed = true;
+        Parameters.track(
+          watcher,
+          released.then(() => Parameters.run(target, watcher))
+        ).catch(() => {});
+      } else if (Parameters.run(target, watcher)) {
+        watcher.handed = true;
+      }
+    }
+    if (!pending.length) return undefined;
+    return Promise.allSettled(pending).then(results => {
+      const failed = results.find(result => result.status === "rejected") as PromiseRejectedResult | undefined;
+      if (failed) throw failed.reason;
+    });
+  }
+
+  /**
+   * Get parameters with their reads recorded: {@link getStartReads} then tells what was read before {@link started}
+   * without a {@link with} callback to follow its changes
+   * @param parameters - the parameters
+   * @returns the parameters, to read and write as the object given; itself when it is not a Parameters
+   */
+  static tracked<T>(parameters: T): T {
+    const target = getTarget(parameters);
+    if (!target) return parameters;
+    const tracking = getTracking(target);
+    return new Proxy(target as T & Parameters, {
+      get: (target, prop, receiver) => {
+        // A getter of a subclass reads the parameters that it derives from on this object
+        const value = readParameter(target, prop, receiver);
+        if (typeof prop === "string" && prop !== "type" && !prop.startsWith("__") && !isMethod(target, prop)) {
+          const callback = running.callbacks.getStore();
+          if (callback?.target === target) {
+            callback.read.add(prop);
+          } else if (running.captured || (!tracking.running && !running.untracked)) {
+            tracking.startReads.add(prop);
+          }
+        }
+        return value;
+      }
+    });
+  }
+
+  /**
+   * Whether an object is parameters, of this copy of the module or of another one that the application loads
+   * @param parameters - the object
+   * @returns true for parameters, tracked or not
+   */
+  static is(parameters: unknown): parameters is Parameters {
+    return getTarget(parameters) !== undefined;
+  }
+
+  /**
+   * Run a function whose reads are not the ones of a start: a check that runs again at each change, for example
+   * @param callback - the function
+   * @returns what it returns
+   */
+  static untracked<T>(callback: () => T): T {
+    running.untracked++;
+    try {
+      return callback();
+    } finally {
+      running.untracked--;
+    }
+  }
+
+  /**
+   * Run a function that keeps what it reads for the life of the application, whenever it runs: the routes that the
+   * router creates once every service has started, for example. Its reads are the ones of a start.
+   * @param callback - the function
+   * @returns what it returns
+   */
+  static captured<T>(callback: () => T): T {
+    running.captured++;
+    try {
+      return callback();
+    } finally {
+      running.captured--;
+    }
+  }
+
+  /**
+   * Declare that the owner of the parameters has started: what it reads from now on is read when it is needed
+   * @param parameters - the parameters, tracked or not
+   */
+  static started(parameters: unknown): void {
+    const target = getTarget(parameters);
+    if (target) getTracking(target).running = true;
+  }
+
+  /**
+   * Count the {@link with} callbacks, to {@link forget} the next ones
+   * @param parameters - the parameters, tracked or not
+   * @returns their number
+   */
+  static watching(parameters: unknown): number {
+    return getTarget(parameters)?.watchers.length ?? 0;
+  }
+
+  /**
+   * Forget the {@link with} callbacks added after a count, and release what they created: the `init()` that added
+   * them failed, and adds them again when it is called again
+   * @param parameters - the parameters, tracked or not
+   * @param count - the number of callbacks to keep
+   */
+  static async forget(parameters: unknown, count: number): Promise<void> {
+    for (const watcher of getTarget(parameters)?.watchers.splice(count) ?? []) {
+      const teardown = watcher.teardown;
+      watcher.teardown = undefined;
+      try {
+        await teardown?.();
+      } catch (err) {
+        useLog("WARN", "Parameters.forget: a callback could not release what it created", err);
+      }
+    }
+  }
+
+  /**
+   * Names of the parameters read before {@link started} that no {@link with} callback read: their owner may still use
+   * the value that they had then
+   * @param parameters - the parameters, tracked or not
+   * @returns the names
+   */
+  static getStartReads(parameters: unknown): string[] {
+    const target = getTarget(parameters);
+    if (!target) return [];
+    return [...getTracking(target).startReads];
+  }
+}
+
+/** What is recorded about the reads of parameters */
+interface ParameterTracking {
+  /** The parameters themselves */
+  target: Parameters;
+  /** Parameters read through {@link Parameters.tracked} before {@link Parameters.started}, outside a callback */
+  startReads: Set<string>;
+  /** Whether their owner has started: reads are not recorded anymore */
+  running: boolean;
+}
+
+/**
+ * Key of the tracking of a parameters object, and of what is shared by every copy of this module that an application
+ * loads: a package and its tests can each have their own
+ */
+const TRACKING = Symbol.for("webda.parameters.tracking");
+
+/** What a callback that lists the parameters has read: it runs again for any of them */
+const ANY_PARAMETER = "*";
+
+/** Key that the parameters of every copy of this module have */
+const BRAND = Symbol.for("webda.parameters");
+
+/** Functions that are running, for every copy of this module */
+const running: {
+  /** Number of {@link Parameters.untracked} functions */
+  untracked: number;
+  /** Number of {@link Parameters.captured} functions */
+  captured: number;
+  /** The {@link Parameters.with} callback that the code runs in, with what it read so far */
+  callbacks: AsyncLocalStorage<{ target: Parameters; read: Set<string> }>;
+} = ((globalThis as any)[TRACKING] ??= { untracked: 0, captured: 0, callbacks: new AsyncLocalStorage() });
+
+/**
+ * Get what is recorded about parameters
+ * @param parameters - the parameters themselves
+ * @returns their tracking, created when needed
+ */
+function getTracking(parameters: Parameters): ParameterTracking {
+  if (!Object.hasOwn(parameters, TRACKING)) {
+    Object.defineProperty(parameters, TRACKING, {
+      value: { target: parameters, startReads: new Set(), running: false },
+      enumerable: false
+    });
+  }
+  return (parameters as any)[TRACKING];
+}
+
+/**
+ * Get the parameters themselves
+ * @param parameters - parameters, tracked or not, or the plain object of a service without a Parameters class
+ * @returns the parameters, undefined for another object
+ */
+function getTarget(parameters: any): Parameters | undefined {
+  if (typeof parameters !== "object" || parameters === null || !parameters[BRAND]) return undefined;
+  // Read through a tracked object, it is the tracking of the parameters behind it
+  return parameters[TRACKING]?.target ?? parameters;
+}
+
+Object.defineProperty(Parameters.prototype, BRAND, { value: true, enumerable: false });
+
+/**
+ * Called before the next run of a {@link Parameters.with} callback, to release what the former run created
+ */
+export type ParameterTeardown = () => void | Promise<void>;
+
+/**
+ * A callback given to {@link Parameters.with}
+ */
+interface ParameterWatcher {
+  /** The parameters that it read */
+  props: string[];
+  /** The callback */
+  callback: (params: any) => unknown;
+  /** Whether it returned a promise */
+  asynchronous?: boolean;
+  /** What its last run returned to be undone */
+  teardown?: ParameterTeardown;
+  /** Its run, while it is not done */
+  running?: Promise<void>;
+  /** Whether it started while a change was applied, and has to be awaited once the change is accepted */
+  handed?: boolean;
+}
+
+/**
+ * Read a parameter for a proxy
+ *
+ * A method of {@link Parameters}, overridden or not, runs on the parameters themselves: what `load()` reads is not
+ * read by their owner. A method that a subclass adds runs on the proxy, and its reads count.
+ * @param target - the parameters
+ * @param prop - the name
+ * @param receiver - the object that a getter reads on
+ * @returns the value
+ */
+function readParameter(target: any, prop: string | symbol, receiver: any = target): any {
+  const value = Reflect.get(target, prop, receiver);
+  return isMethod(target, prop) && prop in Parameters.prototype ? value.bind(target) : value;
+}
+
+/**
+ * Whether a name is a method of the parameters, and not one of them
+ * @param target - the parameters
+ * @param prop - the name
+ * @returns true for a function that a class defines
+ */
+function isMethod(target: any, prop: string | symbol): boolean {
+  if (Object.hasOwn(target, prop)) return false;
+  for (let proto = Object.getPrototypeOf(target); proto; proto = Object.getPrototypeOf(proto)) {
+    const descriptor = Object.getOwnPropertyDescriptor(proto, prop);
+    if (descriptor) return typeof descriptor.value === "function";
+  }
+  return false;
 }

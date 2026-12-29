@@ -356,8 +356,8 @@ class S3BinaryContentStorageTest extends WebdaApplicationTest {
       ContentCredentialNotFoundError
     );
     // A profile that changes is used for the next request
-    this.s3Binary.parameters.credentialProfiles = { source: { accessKeyId: "new-key", secretAccessKey: "new-secret" } };
-    this.s3Binary.computeParameters();
+    const credentialProfiles = { source: { accessKeyId: "new-key", secretAccessKey: "new-secret" } };
+    await this.s3Binary.parameters.update({ credentialProfiles }, { credentialProfiles });
     const renewed = (this.s3Binary as any).getContentClient(endpoint, "source") as S3;
     assert.strictEqual((await renewed.config.credentials()).accessKeyId, "new-key");
     this.s3Binary.parameters.credentialProfiles = undefined;

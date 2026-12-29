@@ -47,11 +47,11 @@ export class McpSessionManager {
 
   /**
    * Create a new McpSessionManager instance
-   * @param timeoutMs - idle time before eviction
+   * @param getTimeout - idle time before eviction in milliseconds, read at each eviction
    * @param now - clock (injectable for tests)
    */
   constructor(
-    protected timeoutMs: number,
+    protected getTimeout: () => number,
     protected now: () => number = () => Date.now()
   ) {}
 
@@ -102,7 +102,7 @@ export class McpSessionManager {
    * @returns number of evicted sessions
    */
   async evictIdle(): Promise<number> {
-    const limit = this.now() - this.timeoutMs;
+    const limit = this.now() - this.getTimeout();
     const idle = this.all().filter(e => e.lastSeen < limit);
     for (const entry of idle) {
       await this.close(entry);

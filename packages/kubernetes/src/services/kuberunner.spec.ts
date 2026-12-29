@@ -1,5 +1,8 @@
 import { suite, test } from "@webda/test";
+import { installConfigurationFactories } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
+import { changeParameters, getStartReads } from "@webda/core/lib/test";
+import type { TestApplication } from "@webda/core/lib/test/objects.js";
 import * as assert from "assert";
 import { vi } from "vitest";
 import { AsyncAction } from "@webda/async";
@@ -154,5 +157,46 @@ class KubeRunnerTest extends WebdaApplicationTest {
     // The first error is the one reported
     deleted.mockRejectedValue(new Error("gone"));
     await assert.rejects(launch, /secrets is forbidden/);
+  }
+}
+
+@suite
+class KubeRunnerConfigurationChangeTest extends WebdaApplicationTest {
+  /** @override */
+  getTestConfiguration(): any {
+    return {
+      parameters: {},
+      services: { Runner: { type: "Webda/KubeRunner", config: FAKE_KUBECONFIG, jobImage: "webda.io/runner" } }
+    };
+  }
+
+  /** @override */
+  async tweakApp(app: TestApplication) {
+    await super.tweakApp(app);
+    installConfigurationFactories(KubeRunner, KubeRunnerParameters);
+    app.addModda("Webda/KubeRunner", KubeRunner as any);
+  }
+
+  @test
+  async theClientFollowsTheCluster() {
+    const runner = this.webda.getService<KubeRunner>("Runner");
+    const server = () => (runner.client as any).configuration.baseServer.url;
+    assert.deepStrictEqual(getStartReads("Runner"), []);
+    assert.strictEqual(server(), "https://localhost:6443");
+    const first = runner.client;
+    const moved = { ...FAKE_KUBECONFIG, clusters: [{ ...FAKE_KUBECONFIG.clusters[0], server: "https://other:6443" }] };
+    try {
+      assert.deepStrictEqual(await changeParameters({ Runner: { config: moved } }), []);
+      assert.strictEqual(server(), "https://other:6443");
+      // The image is read when a job is launched: the client is kept
+      const second = runner.client;
+      assert.deepStrictEqual(await changeParameters({ Runner: { config: moved, jobImage: "webda.io/other" } }), []);
+      assert.strictEqual(runner.client, second);
+      assert.strictEqual(runner.getParameters().jobImage, "webda.io/other");
+    } finally {
+      await changeParameters({});
+    }
+    assert.notStrictEqual(runner.client, first);
+    assert.strictEqual(server(), "https://localhost:6443");
   }
 }

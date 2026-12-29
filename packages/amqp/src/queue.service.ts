@@ -72,12 +72,9 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
   }
 
   /**
-   * The connection is opened with them
-   * @override
+   * Consumers subscribed with `basic.consume`: they leave the connection that is closed and join the next one
    */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "url", "queue", "queueOptions"];
-  }
+  protected consumers = new Set<{ attach: () => void; detach: () => Promise<void> }>();
 
   /**
    * @override
@@ -85,10 +82,47 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
    */
   async init(): Promise<this> {
     await super.init();
-    this.conn = await amqplib.connect(SecretString.unwrap(this.parameters.url) as string);
-    this.channel = await this.conn.createChannel();
-    await this.getChannel().assertQueue(this.parameters.queue, this.parameters.queueOptions);
+    await this.parameters.with(params => this.connect(params));
     return this;
+  }
+
+  /**
+   * Open the connection, declare the queue and subscribe the consumers again
+   * @param params - the service parameters
+   * @returns what closes this connection, once its consumers are done
+   */
+  protected async connect(params: K): Promise<() => Promise<void>> {
+    const conn = await amqplib.connect(SecretString.unwrap(params.url) as string);
+    try {
+      const channel = await conn.createChannel();
+      await channel.assertQueue(params.queue, params.queueOptions);
+      this.channel = channel;
+    } catch (err) {
+      await conn.close().catch(() => {
+        /* already closed */
+      });
+      throw err;
+    }
+    this.conn = conn;
+    this.consumers.forEach(consumer => consumer.attach());
+    return async () => {
+      await Promise.all([...this.consumers].map(consumer => consumer.detach()));
+      await this.disconnect();
+    };
+  }
+
+  /**
+   * Close the AMQP connection
+   */
+  protected async disconnect(): Promise<void> {
+    if (this.conn) {
+      const conn = this.conn;
+      this.conn = undefined;
+      this.channel = undefined;
+      await conn.close().catch(() => {
+        /* already closed */
+      });
+    }
   }
 
   /**
@@ -105,14 +139,7 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
    * @override
    */
   async stop(): Promise<void> {
-    if (this.conn) {
-      const conn = this.conn;
-      this.conn = undefined;
-      this.channel = undefined;
-      await conn.close().catch(() => {
-        /* already closed */
-      });
-    }
+    await this.disconnect();
     await super.stop();
   }
 
@@ -178,6 +205,9 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
     let channel: amqplib.Channel | undefined;
     let consumerTag: string | undefined;
     let cancelled = false;
+    // Set while the service changes its connection: the consumer subscribes again on the next one
+    let detached = false;
+    let retryTimer: NodeJS.Timeout | undefined;
     // Consecutive failed messages, and failed subscriptions
     let failures = 0;
     let failedSubscriptions = 0;
@@ -246,24 +276,56 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
       ).consumerTag;
     };
     const retry = () => {
+      if (cancelled || detached) return;
       if (!this.conn) {
         // The service was stopped
         finish();
         return;
       }
-      setTimeout(() => {
-        if (cancelled) return;
+      retryTimer = setTimeout(() => {
+        if (cancelled || detached) return;
         subscribe().catch(err => {
           this.log("ERROR", `Cannot consume ${this.parameters.queue}`, err);
           retry();
         });
       }, this.delayer(++failedSubscriptions));
     };
+    const unsubscribe = async () => {
+      clearTimeout(retryTimer);
+      const ch = channel;
+      channel = undefined;
+      if (ch && consumerTag) {
+        await ch.cancel(consumerTag).catch(() => {});
+      }
+      requeues.forEach(timer => clearTimeout(timer));
+      requeues.clear();
+      await Promise.all(processing);
+      // Messages waiting to be requeued go back to the queue with the channel
+      await ch?.close().catch(() => {});
+    };
+    const consumer = {
+      attach: () => {
+        detached = false;
+        subscribe().catch(err => {
+          this.log("ERROR", `Cannot consume ${this.parameters.queue}`, err);
+          retry();
+        });
+      },
+      detach: async () => {
+        detached = true;
+        await unsubscribe();
+      }
+    };
     return new CancelablePromise<void>(
       (resolve, reject) => {
-        finish = resolve;
+        finish = () => {
+          this.consumers.delete(consumer);
+          resolve();
+        };
+        this.consumers.add(consumer);
         subscribe().catch(err => {
           if (!this.conn) {
+            this.consumers.delete(consumer);
             reject(err);
             return;
           }
@@ -273,16 +335,7 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
       },
       async () => {
         cancelled = true;
-        const ch = channel;
-        channel = undefined;
-        if (ch && consumerTag) {
-          await ch.cancel(consumerTag).catch(() => {});
-        }
-        requeues.forEach(timer => clearTimeout(timer));
-        requeues.clear();
-        await Promise.all(processing);
-        // Messages waiting to be requeued go back to the queue with the channel
-        await ch?.close().catch(() => {});
+        await unsubscribe();
         finish();
       }
     );

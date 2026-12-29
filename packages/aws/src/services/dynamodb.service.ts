@@ -236,7 +236,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
    * Create a new DynamoRepository
    * @param model - the model class
    * @param pks - primary key field names
-   * @param client - the DynamoDB document client
+   * @param client - the DynamoDB document client, or what returns the current one
    * @param table - the table name
    * @param globalIndexes - global secondary indexes usable by queries
    * @param scanPage - scan page size used by __clean
@@ -246,7 +246,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   constructor(
     model: T,
     pks: string[],
-    protected readonly client: DynamoDBDocument,
+    client: DynamoDBDocument | (() => DynamoDBDocument),
     protected readonly table: string,
     protected readonly globalIndexes: DynamoGlobalIndexes = {},
     protected readonly scanPage?: number,
@@ -255,6 +255,20 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   ) {
     // Pass an empty Map — we do NOT use in-memory storage
     super(model, pks, separator, new Map<string, string>() as any);
+    this.getClient = typeof client === "function" ? client : () => client;
+  }
+
+  /**
+   * Get the DynamoDB document client of the store
+   */
+  protected readonly getClient: () => DynamoDBDocument;
+
+  /**
+   * The DynamoDB document client
+   * @returns the client
+   */
+  protected get client(): DynamoDBDocument {
+    return this.getClient();
   }
 
   /**
@@ -1372,12 +1386,9 @@ export class DynamoStore<K extends DynamoStoreParameters = DynamoStoreParameters
   _client: DynamoDBDocument;
 
   /**
-   * The repositories are created with the client
-   * @override
+   * Client that {@link _client} sends its commands with
    */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "credentials", "region", "endpoint"];
-  }
+  protected dynamodb: DynamoDBClient;
 
   /**
    * Create the AWS client
@@ -1385,13 +1396,26 @@ export class DynamoStore<K extends DynamoStoreParameters = DynamoStoreParameters
    */
   resolve(): this {
     super.resolve();
-    this._client = DynamoDBDocument.from(new DynamoDBClient(getAWSClientConfig(this.parameters)), {
-      marshallOptions: {
-        removeUndefinedValues: true,
-        convertClassInstanceToMap: true
-      }
+    this.parameters.with(params => {
+      const client = new DynamoDBClient(getAWSClientConfig(params));
+      this.dynamodb = client;
+      this._client = DynamoDBDocument.from(client, {
+        marshallOptions: {
+          removeUndefinedValues: true,
+          convertClassInstanceToMap: true
+        }
+      });
+      return () => client.destroy();
     });
     return this;
+  }
+
+  /**
+   * @override
+   */
+  async stop(): Promise<void> {
+    this.dynamodb?.destroy();
+    await super.stop();
   }
 
   /**
@@ -1459,7 +1483,7 @@ export class DynamoStore<K extends DynamoStoreParameters = DynamoStoreParameters
     const inner = new DynamoRepository<T>(
       model,
       meta.PrimaryKey,
-      this._client,
+      () => this._client,
       this.resolveTable(model),
       this.parameters.globalIndexes,
       this.parameters.scanPage,

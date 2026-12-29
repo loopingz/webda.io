@@ -324,24 +324,19 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
   }
 
   /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "acceptUnsigned", "maxMembers", "messageWindow", "unsyncCodeAlert"];
-  }
-
-  /**
    * Subscribe to model, service, and store events for cross-instance replication
    * @returns this instance for chaining
    */
   async init() {
     await super.init();
-    if (this.parameters.acceptUnsigned) {
-      this.log(
-        "WARN",
-        "acceptUnsigned: whoever can publish on the pub/sub is trusted. Remove it once every instance signs its messages"
-      );
-    }
+    this.parameters.with(({ acceptUnsigned }) => {
+      if (acceptUnsigned) {
+        this.log(
+          "WARN",
+          "acceptUnsigned: whoever can publish on the pub/sub is trusted. Remove it once every instance signs its messages"
+        );
+      }
+    });
 
     this.models = useApplication().getModels();
     for (const i in this.models) {
@@ -376,9 +371,13 @@ export class ClusterService<T extends ClusterServiceParameters = ClusterServiceP
     useCoreEvents("Webda.Init.Services", async () => {
       this.subscribe();
       await this.updateCluster();
-      this.keepAliveTimer = setInterval(() => {
-        this.updateCluster();
-      }, this.parameters.keepAlive);
+      this.parameters.with(({ keepAlive }) => {
+        const timer = setInterval(() => {
+          this.updateCluster();
+        }, keepAlive);
+        this.keepAliveTimer = timer;
+        return () => clearInterval(timer);
+      });
       this._ready = true;
     });
     return this;

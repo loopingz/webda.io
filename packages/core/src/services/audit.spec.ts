@@ -1,12 +1,13 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { WebdaApplicationTest } from "../test/index.js";
+import { WebdaApplicationTest, changeParameters, getStartReads } from "../test/index.js";
 import { TestApplication } from "../test/objects.js";
 import { AuditEntry, AuditService, AuditServiceParameters } from "./audit.model.js";
 import { callOperation, registerOperation } from "../core/operations.js";
 import { OperationContext } from "../contexts/operationcontext.js";
 import { Service } from "./service.js";
 import { useApplication } from "../application/hooks.js";
+import { useCore } from "../core/hooks.js";
 import { ServiceParameters } from "./serviceparameters.js";
 
 /**
@@ -322,5 +323,47 @@ class AuditServiceTest extends WebdaApplicationTest {
     } finally {
       AuditEntry.prototype.save = originalSave;
     }
+  }
+}
+
+@suite
+class AuditConfigurationTest extends WebdaApplicationTest {
+  getTestConfiguration() {
+    return {
+      services: {
+        Audit: { type: "Webda/AuditService", readPermission: "roles CONTAINS 'support'", level: "failure" }
+      }
+    };
+  }
+
+  async tweakApp(app: TestApplication): Promise<void> {
+    app.addModda("Webda/AuditService", AuditService);
+  }
+
+  @test
+  async theParametersFollowTheConfiguration() {
+    const audit = useCore().getServices()["Audit"] as AuditService;
+    assert.deepStrictEqual(getStartReads("Audit"), ["exposeReadOperations"]);
+    const can = (...roles: string[]) => {
+      const session: any = { userId: "u", roles, isLogged: () => true };
+      return audit.hasReadPermission(<any>{ getSession: () => session });
+    };
+    const permission = (readPermission?: string) => ({ Audit: { readPermission, level: "failure" } });
+    try {
+      assert.deepStrictEqual([can("support"), can("admin")], [true, false]);
+      assert.deepStrictEqual(await changeParameters(permission("roles CONTAINS 'admin'")), []);
+      assert.deepStrictEqual([can("support"), can("admin")], [false, true]);
+      assert.match((await changeParameters(permission("roles CONTAINS"))).join(), /Audit refuses/);
+      assert.deepStrictEqual([can("support"), can("admin")], [false, true]);
+      assert.strictEqual(audit.shouldAudit("Audit.Create", true), false);
+      assert.deepStrictEqual(await changeParameters({ Audit: { level: "all" } }), []);
+      assert.strictEqual(audit.shouldAudit("Audit.Create", true), true);
+      assert.deepStrictEqual(await changeParameters({ Audit: { exposeReadOperations: true } }), [
+        "WARN Audit may only use the new value of exposeReadOperations once the application restarts: it read it at its start, outside a parameters.with() callback"
+      ]);
+    } finally {
+      await changeParameters({});
+    }
+    assert.deepStrictEqual([can("support"), can("admin")], [true, false]);
   }
 }

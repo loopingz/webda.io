@@ -119,39 +119,12 @@ export class CloudWatchLogger<T extends CloudWatchLoggerParameters = CloudWatchL
   protected resultListenerOff: () => void;
 
   /**
-   * The log stream is opened with them
-   * @override
-   */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "credentials", "region", "endpoint", "logGroupName", "logStreamNamePrefix"];
-  }
-
-  /**
    * Create the log group and stream, then forward the logs
    * @returns this
    */
   async init(): Promise<this> {
     await super.init();
-    this._logGroupName = this.parameters.logGroupName;
-    if (!this._logGroupName) {
-      throw Error("Require a log group `logGroupName` parameter");
-    }
-    this._logStreamName = (this.parameters.logStreamNamePrefix || "") + randomUUID();
-    this._cloudwatch = new CloudWatchLogs(getAWSClientConfig(this.parameters));
-    const res = await this._cloudwatch.describeLogGroups({
-      logGroupNamePrefix: this._logGroupName
-    });
-    if (!res.logGroups.length) {
-      await this._cloudwatch.createLogGroup({
-        logGroupName: this._logGroupName,
-        kmsKeyId: this.parameters.kmsKeyId,
-        tags: this.parameters.tags
-      });
-    }
-    this._logStream = await this._cloudwatch.createLogStream({
-      logGroupName: this._logGroupName,
-      logStreamName: this._logStreamName
-    });
+    await this.parameters.with(params => this.openStream(params));
     this.removeListeners();
     this.messageListener = (msg: WorkerMessage) => {
       if (msg.type !== "log") {
@@ -164,6 +137,45 @@ export class CloudWatchLogger<T extends CloudWatchLoggerParameters = CloudWatchL
     useWorkerOutput().on("message", this.messageListener);
     this.resultListenerOff = useCoreEvents("Webda.Result", () => this.sendLogs());
     return this;
+  }
+
+  /**
+   * Create the log group when it does not exist, and a log stream in it
+   * @param params - the service parameters
+   * @returns what sends the buffered logs to the stream and closes its client
+   */
+  protected async openStream(params: T): Promise<() => Promise<void>> {
+    const logGroupName = params.logGroupName;
+    if (!logGroupName) {
+      throw Error("Require a log group `logGroupName` parameter");
+    }
+    const logStreamName = (params.logStreamNamePrefix || "") + randomUUID();
+    const client = new CloudWatchLogs(getAWSClientConfig(params));
+    try {
+      const res = await client.describeLogGroups({
+        logGroupNamePrefix: logGroupName
+      });
+      if (!res.logGroups.length) {
+        await client.createLogGroup({
+          logGroupName,
+          kmsKeyId: params.kmsKeyId,
+          tags: params.tags
+        });
+      }
+      this._logStream = await client.createLogStream({ logGroupName, logStreamName });
+    } catch (err) {
+      client.destroy();
+      throw err;
+    }
+    this._logGroupName = logGroupName;
+    this._logStreamName = logStreamName;
+    this._seqToken = undefined;
+    this._cloudwatch = client;
+    return async () => {
+      await this.sendLogs().catch(err => this.log("WARN", "Cannot send the logs to the former stream", err));
+      if (this._cloudwatch === client) this._cloudwatch = undefined;
+      client.destroy();
+    };
   }
 
   /**
@@ -185,6 +197,7 @@ export class CloudWatchLogger<T extends CloudWatchLoggerParameters = CloudWatchL
   async stop(): Promise<void> {
     this.removeListeners();
     await this.sendLogs();
+    this._cloudwatch?.destroy();
     await super.stop();
   }
 
@@ -194,7 +207,8 @@ export class CloudWatchLogger<T extends CloudWatchLoggerParameters = CloudWatchL
    * @param copy - send a copy of the buffer and reset it before sending
    */
   async sendLogs(copy: boolean = false): Promise<void> {
-    if (!this._bufferedLogs.length) {
+    // Without a stream the logs wait for the next one
+    if (!this._bufferedLogs.length || !this._cloudwatch) {
       return;
     }
     let toSend;

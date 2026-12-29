@@ -67,27 +67,21 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
   protected waiters = new Set<() => void>();
 
   /**
-   * The messages are in it
    * @override
    */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "folder"];
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(params => this.createFolder(params.folder));
+    return this;
   }
 
   /**
-   * @override
+   * Create the storage folder, and its missing parents, if it does not exist
+   * @param folder - the storage folder
    */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "expire", "pollInterval", "timeout"];
-  }
-
-  /**
-   * Create the storage folder if does not exist
-   */
-  computeParameters() {
-    super.computeParameters();
-    if (!fs.existsSync(this.parameters.folder)) {
-      fs.mkdirSync(this.parameters.folder, { recursive: true });
+  createFolder(folder: string): void {
+    if (!fs.existsSync(folder)) {
+      fs.mkdirSync(folder, { recursive: true });
     }
   }
 

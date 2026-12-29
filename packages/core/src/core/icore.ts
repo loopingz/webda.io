@@ -350,7 +350,7 @@ export interface ICore {
   /**
    * Update configuration
    */
-  updateConfiguration(newConfig: { [key: string]: any }): void;
+  updateConfiguration(newConfig: { [key: string]: any }): Promise<void>;
 }
 
 /**

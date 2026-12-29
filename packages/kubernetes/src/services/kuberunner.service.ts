@@ -200,19 +200,15 @@ export default class KubeRunner<T extends KubeRunnerParameters = KubeRunnerParam
   }
 
   /**
+   * Create the client, again when the cluster it reaches changes
    * @override
    */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "config", "context", "jobImage", "jobResources"];
-  }
-
-  /**
-   * Create the client
-   * @override
-   */
-  computeParameters(): void {
-    super.computeParameters();
-    this.client = <k8s.KubernetesObjectApi>getKubernetesApiClient(this.parameters);
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(params => {
+      this.client = <k8s.KubernetesObjectApi>getKubernetesApiClient(params);
+    });
+    return this;
   }
 }
 

@@ -83,69 +83,114 @@ The service is fully initialized. The application handles requests and the servi
 #### Configuration changes
 
 When a configuration service (a file, a Kubernetes `ConfigMap`, a secrets manager) publishes new values, each service whose
-configuration changed gets its new parameters, then its `computeParameters()` is called again. Compute there, and not in
-`init()`, what derives from the parameters: a compiled pattern, a list of addresses, a key.
+configuration changed gets its new parameters. `this.parameters.with(callback)` runs the callback at once, and again each
+time one of the parameters that it read changes. Build there what derives from the parameters: a compiled pattern, a
+client, a timer.
+
+A synchronous callback, registered in `resolve()`:
 
 ```typescript
 export class GateService extends Service<GateParameters> {
   private allowed: RegExp[] = [];
-  private keys?: KeySet;
 
-  computeParameters(): void {
-    super.computeParameters();
+  resolve(): this {
+    super.resolve();
     // Throws for an invalid pattern: at the start the application stops, later the former parameters are kept
-    this.allowed = this.parameters.allowed.map(pattern => new RegExp(pattern));
-  }
-
-  // Changing them needs a restart
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "address"];
-  }
-
-  // Read at each use, by computeParameters(), or by the listener below
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "allowed", "keysUrl"];
-  }
-
-  async init(): Promise<this> {
-    await super.init();
-    this.keys = await loadKeys(this.parameters.keysUrl);
-    // What is asynchronous, or needs another service, is refreshed by the event
-    useCoreEvents("Webda.Configuration.Applied", async ({ delta }) => {
-      if (delta[this.getName()]) this.keys = await loadKeys(this.parameters.keysUrl);
+    this.parameters.with(params => {
+      this.allowed = params.allowed.map(pattern => new RegExp(pattern));
     });
     return this;
   }
 }
 ```
 
-- `computeParameters()` runs during `resolve()` and after each change: it must be synchronous and repeatable.
-- When it throws after a change, the service keeps its former parameters, an `ERROR` names it, and the other services
-  still get theirs.
-- A parameter that is not in the configuration anymore has its default value again.
-- `getStartParameters()` lists the parameters that are only read at the start, such as the ones of a connection: a new
-  value is not applied, and a `WARN` says that it waits for the next start.
-- `getLiveParameters()` lists the ones that the service follows. A parameter that is in neither list is applied with a
-  `WARN`: the service may have read the former value at its start and still use it. A new parameter is then reported until
-  you check that it is followed.
-- **A subclass inherits both lists.** When it reads an inherited live parameter only once, in its `init()`, its constructor
-  or a client that it creates, it must declare it as needing a restart: otherwise its change is silent and not applied.
+An asynchronous callback, awaited in `init()`. The function that it returns is its teardown: it releases what the run
+created.
 
-  ```typescript
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "timeout"];
+```typescript
+export class GateService extends Service<GateParameters> {
+  private client?: Client;
+
+  async init(): Promise<this> {
+    await super.init();
+    await this.parameters.with(async params => {
+      const client = await Client.connect(params.address, { timeout: params.timeout });
+      this.client = client;
+      // Called and awaited before the next run
+      return () => client.close();
+    });
+    return this;
   }
 
-  getLiveParameters(): string[] {
-    return super.getLiveParameters().filter(name => name !== "timeout");
+  async stop(): Promise<void> {
+    await this.client?.close();
+    await super.stop();
   }
-  ```
+}
+```
 
+- The callback runs again for the parameters that it read, on its argument or on `this.parameters`, also after an
+  `await`. A callback that copies or lists the parameters runs again for any of them.
+- A synchronous callback runs while the change is applied. When it throws, the service keeps its former parameters, an
+  `ERROR` names it, and the other services still get theirs.
+- A callback that returns a promise runs once the whole change is accepted, and `Core.updateConfiguration()` awaits it.
+  When it rejects, the service gets its former parameters back, an `ERROR` names it, and the callback runs again with
+  them.
+- The teardown is the function that the callback returns, or that its promise resolves to. It is called before the next
+  run, and awaited when the callback is asynchronous. A callback has one run at a time: the next one waits for the
+  former one and its teardown. Nothing calls the last teardown when the service stops: release in `stop()` what the last
+  run created. A change that comes once `Core.stop()` is called is ignored, so no callback builds it again.
+- A callback that returned no promise so far and returns one for the new parameters is awaited like an asynchronous one.
+- Changes are applied one after the other: `Core.updateConfiguration()` waits for the change that is being applied, and
+  compares the new configuration with what that change left.
+- A value that `load()` derives from another parameter is computed again when that parameter changes, and the callbacks
+  that read it run again.
+- A parameter that is not in the configuration anymore has its default value again. A list in the new configuration
+  replaces the list of the application configuration.
+- `with(callback, true)` does not warn when the callback reads no parameter.
 - `checkDependencies()` compares the parameters with the ones of other services, such as an algorithm that both must share.
   `init()` calls it, and each change does once every service has its new parameters: the change that makes it throw is
   refused, whichever service it is made on.
-- A package that defines services can compare both lists with its module in a test, with `getParameterChanges()` of
-  `@webda/core/lib/test/index.js`: a name that is not a parameter fails, and so does a parameter that you did not classify.
+
+##### Parameters read at the start
+
+A new value is always applied. The framework records the parameters that a service reads in its constructor, its
+`resolve()` or its `init()` outside a `with()` callback: the service may still use what it built from the former value.
+When one of them changes, a `WARN` names it:
+
+```
+GateService may only use the new value of address once the application restarts: it read it at its start, outside a parameters.with() callback
+```
+
+To remove the warning, either:
+
+- read the parameter in a `with()` callback, which builds again what derives from it;
+- or read it each time it is needed, in the method that handles a request for example, and not at the start. A parameter
+  that is only read once the service has started gives no warning.
+
+Leave the warning when the service cannot follow the parameter: the routes or the operations that it registered once,
+the models that a store owns, a value that another service captured.
+
+##### Testing
+
+`@webda/core/lib/test/index.js` exports two helpers for the tests of a running application:
+
+- `await changeParameters({ ServiceName: {...} })` changes the configuration as a configuration service does, and returns
+  the `WARN` and `ERROR` lines logged. The values are added to the configuration that the application started with:
+  `changeParameters({})` gives every service its first parameters back.
+- `getStartReads("ServiceName")` returns the sorted names of the parameters that the service read at its start outside a
+  `with()` callback. Compare it with the list that you expect: a new read at the start then fails the test.
+
+```typescript
+@test
+async theAddressFollowsTheConfiguration() {
+  assert.deepStrictEqual(getStartReads("Gate"), []);
+  const former = useService<GateService>("Gate").client;
+  assert.deepStrictEqual(await changeParameters({ Gate: { address: "other.example.com:443" } }), []);
+  assert.ok(former.closed);
+  assert.strictEqual(useService<GateService>("Gate").client.address, "other.example.com:443");
+}
+```
 
 ### 5. `stop(): Promise<void>`
 

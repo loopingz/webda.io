@@ -118,11 +118,35 @@ export default class SQLiteQueueService<T = any, K extends SQLiteQueueParameters
   }
 
   /**
-   * The database is opened with them
-   * @override
+   * Open the database of the parameters and prepare the table
+   * @param params - the parameters, read to be followed
+   * @returns what closes it
    */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "database", "persistence", "busyTimeout", "pragmas"];
+  protected async connect(params: K): Promise<() => void> {
+    const { table, autoCreateTable } = params;
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table!)) {
+      throw new Error(`Invalid table name "${table}" — must match /^[a-zA-Z_][a-zA-Z0-9_]*$/`);
+    }
+    this.handle = await acquireDatabase(params, this.getName());
+    try {
+      if (autoCreateTable) {
+        await this.ensureTable();
+      }
+    } catch (err) {
+      this.disconnect();
+      throw err;
+    }
+    return () => this.disconnect();
+  }
+
+  /**
+   * Release the database: it closes when no other service uses it
+   */
+  protected disconnect(): void {
+    if (this.handle) {
+      releaseDatabase(this.handle);
+      this.handle = undefined;
+    }
   }
 
   /**
@@ -131,13 +155,7 @@ export default class SQLiteQueueService<T = any, K extends SQLiteQueueParameters
    */
   async init(): Promise<this> {
     await super.init();
-    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(this.table)) {
-      throw new Error(`Invalid table name "${this.table}" — must match /^[a-zA-Z_][a-zA-Z0-9_]*$/`);
-    }
-    this.handle = await acquireDatabase(this.parameters, this.getName());
-    if (this.parameters.autoCreateTable) {
-      await this.ensureTable();
-    }
+    await this.parameters.with(params => this.connect(params));
     return this;
   }
 
@@ -276,10 +294,7 @@ export default class SQLiteQueueService<T = any, K extends SQLiteQueueParameters
    * @override
    */
   async stop(): Promise<void> {
-    if (this.handle) {
-      releaseDatabase(this.handle);
-      this.handle = undefined;
-    }
+    this.disconnect();
     await super.stop();
   }
 }

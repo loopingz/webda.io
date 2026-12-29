@@ -116,7 +116,7 @@ class TemplateServiceTest extends TemplateServiceTestBase {
       assert.deepStrictEqual(unhandled, []);
     } finally {
       process.off("unhandledRejection", listener);
-      Reflect.get(svc, "configuring").length = 0;
+      Reflect.set(svc, "configuring", Promise.resolve());
     }
   }
 

@@ -647,15 +647,12 @@ class Fail2BanTest extends WebdaApplicationTest {
     const rule = (path: string) => ({ id: "r", scope: "ip", match: { paths: [path] }, maxAttempts: 1, windowMs: 1000 });
     const service: any = new Fail2BanService("Changed", new Fail2BanServiceParameters().load({ rules: [rule("^/a")] }));
     const patterns = () => JSON.stringify([...service.rulePaths], (_, v) => (v instanceof RegExp ? v.source : v));
-    service.computeParameters();
+    service.resolve();
     assert.ok(patterns().includes("a"));
-    service.getParameters().load({ rules: [rule("^/changed")] });
-    service.computeParameters();
+    service.getParameters().update({ rules: [rule("^/changed")] }, { rules: true });
     assert.ok(patterns().includes("changed"));
-    assert.deepStrictEqual(service.getStartParameters(), [
-      "banStorage",
-      "maxCacheEntries",
-      "authenticationFailureEvents"
-    ]);
+    // A pattern that is not one refuses the change
+    assert.throws(() => service.getParameters().update({ ignorePaths: ["("] }, { ignorePaths: true }), SyntaxError);
+    assert.ok(patterns().includes("changed"));
   }
 }

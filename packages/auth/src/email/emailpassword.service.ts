@@ -320,70 +320,83 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
    */
   readonly providerName = "email";
 
-  /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [
-      ...super.getLiveParameters(),
-      "allowedEmailDomains",
-      "deviceCookie",
-      "hashing",
-      "password",
-      "throttle",
-      "trustEmailVerification"
-    ];
+  /** @override */
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(params => this.usePasswordRules(params));
+    return this;
   }
 
   /**
    * Set the policy, the hashing and the throttle of the passwords
-   * @override
+   * @param params - the parameters
+   * @param params.password - the `password` parameter
+   * @param params.hashing - the `hashing` parameter
+   * @param params.throttle - the `throttle` parameter
+   * @throws SyntaxError when the policy is not a regular expression
    */
-  computeParameters(): void {
-    super.computeParameters();
-    const verifierName = this.parameters.password.verifier;
-    const regexp = new RegExp(this.parameters.password.policy);
+  protected usePasswordRules({ password, hashing, throttle }: T): void {
+    const verifierName = password.verifier;
+    const regexp = new RegExp(password.policy);
     registerPasswordPolicy(
       verifierName
         ? { validate: (p, u) => useDynamicService<any>(verifierName).validate(p, u) }
         : { validate: async p => regexp.test(p) }
     );
-    registerPasswordHashing(this.parameters.hashing);
-    registerPasswordThrottle(this.attemptThrottle());
+    registerPasswordHashing(hashing);
+    registerPasswordThrottle(this.attemptThrottle(throttle));
   }
 
-  /** @override */
-  async init(): Promise<this> {
-    await super.init();
-    if (this.parameters.verification !== "none" && !useDynamicService(this.parameters.mailer)) {
-      throw new WebdaError.FatalInitError(
-        `EmailPasswordProvider requires a Mailer service '${this.parameters.mailer}'`
-      );
+  /**
+   * Check what the mails and the redirections need
+   * @param params - the parameters
+   * @param params.verification - the `verification` parameter
+   * @param params.mailer - the `mailer` parameter
+   * @param params.redirects - the `redirects` parameter
+   * @param params.baseUrl - the `baseUrl` parameter
+   * @throws FatalInitError when a mail could not be sent, or would lead somewhere else than a configured address
+   */
+  protected checkParameters({ verification, mailer, redirects, baseUrl }: T): void {
+    if (verification !== "none" && !useDynamicService(mailer)) {
+      throw new WebdaError.FatalInitError(`EmailPasswordProvider requires a Mailer service '${mailer}'`);
     }
     const required: (keyof EmailPasswordParameters["redirects"])[] = [
       "failure",
       "recover",
-      ...(this.parameters.verification !== "none" ? (["verified", "register"] as const) : [])
+      ...(verification !== "none" ? (["verified", "register"] as const) : [])
     ];
     for (const key of required) {
-      if (!this.parameters.redirects?.[key]) {
+      if (!redirects?.[key]) {
         throw new WebdaError.FatalInitError(
           `EmailPasswordProvider '${this.getName()}' requires the 'redirects.${key}' parameter`
         );
       }
     }
-    const base = this.linkBase();
-    if (base !== undefined && !isPublicAddress(base)) {
+    if (baseUrl && !isPublicAddress(baseUrl)) {
       throw new WebdaError.FatalInitError(
         `EmailPasswordProvider '${this.getName()}': 'baseUrl' must be an http(s) address without credentials, query, fragment or backslash`
       );
     }
-    // The address in a mail cannot come from the request that triggers it
-    if (base === undefined && useDynamicService(this.parameters.mailer)) {
-      throw new WebdaError.FatalInitError(
-        `EmailPasswordProvider '${this.getName()}' requires the 'baseUrl' parameter: the public address of the API, used in the emailed links`
-      );
-    }
+  }
+
+  /** @override */
+  async init(): Promise<this> {
+    await super.init();
+    this.parameters.with(params => {
+      this.checkParameters(params);
+      const base = this.linkBase();
+      if (base !== undefined && !isPublicAddress(base)) {
+        throw new WebdaError.FatalInitError(
+          `EmailPasswordProvider '${this.getName()}': 'baseUrl' must be an http(s) address without credentials, query, fragment or backslash`
+        );
+      }
+      // The address in a mail cannot come from the request that triggers it
+      if (base === undefined && useDynamicService(this.parameters.mailer)) {
+        throw new WebdaError.FatalInitError(
+          `EmailPasswordProvider '${this.getName()}' requires the 'baseUrl' parameter: the public address of the API, used in the emailed links`
+        );
+      }
+    });
     const isLocal = (model: any) => Store.storeOf(model) instanceof MemoryStore;
     if (isLocal(LoginAttempts) && !isLocal(useAuthentication().getIdentModel())) {
       this.log(
@@ -510,10 +523,11 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
 
   /**
    * Return the throttle of the attempts of one source on one account
+   * @param throttle - the throttle of the parameters
    * @returns the throttle of the attempts of one source on one account
    */
-  protected attemptThrottle(): ThrottleParameters {
-    const { failedBeforeDelay, lockout, delay } = this.parameters.throttle;
+  protected attemptThrottle(throttle: T["throttle"] = this.parameters.throttle): ThrottleParameters {
+    const { failedBeforeDelay, lockout, delay } = throttle;
     return { failedBeforeDelay, lockout, delay };
   }
 

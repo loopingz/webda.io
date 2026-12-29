@@ -374,20 +374,6 @@ export class ProxyService<T extends ProxyParameters = ProxyParameters> extends S
   protected upgradeServers = new Set<http.Server>();
 
   /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [
-      ...super.getLiveParameters(),
-      "backend",
-      "forwardCredentials",
-      "proxyHeaders",
-      "requireAuthentication",
-      "timeout"
-    ];
-  }
-
-  /**
    * Serve the WebSocket upgrades of every HTTP server once it listens
    * @returns this instance for chaining
    */

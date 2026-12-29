@@ -16,7 +16,7 @@ import { useInstanceStorage } from "../core/instancestorage.js";
 import { callOperation, registerOperation } from "../core/operations.js";
 import { registerSchema } from "../schemas/hooks.js";
 import type { TestApplication } from "../test/index.js";
-import { changeParameters, WebdaApplicationTest } from "../test/index.js";
+import { changeParameters, getStartReads, WebdaApplicationTest } from "../test/index.js";
 import { HttpServer, HttpServerParameters } from "./httpserver.service.js";
 import { WEBDA_STORAGE } from "@webda/models";
 import { BinariesImpl, BinaryService } from "./binary.service.js";
@@ -387,6 +387,13 @@ class RequestBodyTest extends WebdaApplicationTest {
   }
 
   @test
+  theServerAndTheTransportsReadFewParametersOnlyAtTheirStart() {
+    assert.deepStrictEqual(getStartReads("HttpServer"), []);
+    assert.deepStrictEqual(getStartReads("RESTService"), ["exposeOpenAPI", "operations"]);
+    assert.deepStrictEqual(getStartReads("ById"), ["openapi", "url"]);
+  }
+
+  @test
   async theLimitsFollowTheConfiguration() {
     const status = async (path: string, size: number) =>
       (await this.send({ path, body: "a".repeat(size), headers: { "content-type": "text/plain" } })).status;
@@ -406,19 +413,19 @@ class RequestBodyTest extends WebdaApplicationTest {
       assert.strictEqual(await status("/files/one", MAX_FILE), 204);
       await challenge();
       assert.deepStrictEqual(
-        changeParameters({ HttpServer: { requestLimit: 10 }, Upload: { maxFileSize: 20, maxUploadSize: 99 } }),
+        await changeParameters({ HttpServer: { requestLimit: 10 }, Upload: { maxFileSize: 20, maxUploadSize: 99 } }),
         []
       );
       assert.deepStrictEqual([await status("/upload/one", 11), await status("/upload/one", 10)], [413, 204]);
       assert.deepStrictEqual([await status("/files/one", 21), await status("/files/one", 20)], [413, 204]);
       await assert.rejects(challenge, /File too big/);
       upload.checkBinariesCount(instance, attribute, 1);
-      assert.deepStrictEqual(changeParameters({ Upload: { maxBinaries: 1 } }), []);
+      assert.deepStrictEqual(await changeParameters({ Upload: { maxBinaries: 1 } }), []);
       await assert.rejects(challenge, /holds at most 1/);
       assert.strictEqual(await status("/files/one", MAX_FILE), 204);
     } finally {
       delete upload.putRedirectUrl;
-      changeParameters({});
+      await changeParameters({});
     }
   }
 

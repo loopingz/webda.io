@@ -40,11 +40,29 @@ let mockRouterThrows = false;
 
 vi.mock("@webda/core", () => ({
   Service: class {
-    parameters: any = {};
+    followers: ((params: any) => void)[] = [];
+    values: any;
+    constructor() {
+      this.parameters = {};
+    }
+    get parameters() {
+      return this.values;
+    }
+    /** The callbacks given to `with()` run again, as when the configuration changes */
+    set parameters(values: any) {
+      this.values =
+        values &&
+        Object.defineProperty(values, "with", {
+          configurable: true,
+          value: (callback: (params: any) => void) => {
+            this.followers.push(callback);
+            callback(values);
+          }
+        });
+      this.followers.forEach(callback => callback(values ?? {}));
+    }
     log() {}
-    computeParameters() {}
     resolve() {
-      this.computeParameters();
       return this;
     }
     init() {

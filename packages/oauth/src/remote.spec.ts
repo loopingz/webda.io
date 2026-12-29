@@ -286,18 +286,18 @@ class RemoteResourceTest extends OAuthTest {
 
   @test
   async theKeysStayTheOnesTheResourcesVerify() {
-    const messages = changeParameters({ CryptoService: { jwt: { algorithm: "HS256" } } });
+    const messages = await changeParameters({ CryptoService: { jwt: { algorithm: "HS256" } } });
     assert.match(messages.join(), /^ERROR The new parameters of CryptoService are refused.*asymmetric/);
     assert.strictEqual(useService<any>("CryptoService").getParameters().jwt.algorithm, "RS256");
     try {
       // Another asymmetric one is accepted
       assert.deepStrictEqual(
-        changeParameters({ CryptoService: { jwt: { algorithm: "RS512" } } }).filter(m => m.startsWith("ERROR")),
+        (await changeParameters({ CryptoService: { jwt: { algorithm: "RS512" } } })).filter(m => m.startsWith("ERROR")),
         []
       );
       assert.strictEqual(useService<any>("CryptoService").getParameters().jwt.algorithm, "RS512");
     } finally {
-      changeParameters({});
+      await changeParameters({});
     }
   }
 

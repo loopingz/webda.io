@@ -240,11 +240,12 @@ class SQLiteQueueTest extends WebdaApplicationTest {
     holder.client.query = async () => {
       throw new Error("disk is full");
     };
+    const held = holder.refCount;
     await assert.rejects(() => service.init(), /disk is full/);
-    const failed = holder.refCount;
+    assert.strictEqual(holder.refCount, held);
     holder.client.query = query;
     await service.retryInit();
-    assert.strictEqual(holder.refCount, failed);
+    assert.strictEqual(holder.refCount, held + 1);
     await service.sendMessage({ n: 1 });
     releaseDatabase(holder);
   }

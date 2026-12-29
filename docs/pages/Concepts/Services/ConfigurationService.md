@@ -4,7 +4,7 @@ ConfigurationService refreshes application parameters from files, configuration 
 
 ## When to use it
 
-Use dynamic configuration for values that can change while the application runs, such as feature settings or integration parameters. Service types remain fixed. A warning names each parameter that waits for the next start, see
+Use dynamic configuration for values that can change while the application runs, such as feature settings or integration parameters. Service types remain fixed. A warning names each changed parameter that its service read only at its start, see
 [Configuration changes](../../Modules/core/Lifecycle.md#configuration-changes).
 
 ## Before you begin

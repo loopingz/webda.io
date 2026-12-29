@@ -1,48 +1,21 @@
 import * as assert from "assert";
-import { readFileSync } from "fs";
-import { join } from "path";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
+import { Parameters } from "../application/parameters.js";
 import { useCore } from "../core/hooks.js";
-import type { Service } from "../services/service.js";
 
 /**
- * What a change of the configuration does to the parameters of a service that do not follow it
- */
-export interface ParameterChanges {
-  /** The ones that keep their value until the next start */
-  restart: string[];
-  /** The ones that are applied with a warning: the service does not declare that it follows them */
-  warned: string[];
-}
-
-/**
- * Read what a service declares about its parameters, and check that each name is one of its schema
+ * Names of the parameters that a running service read while it started, without a `parameters.with()` callback to
+ * follow them: their change is applied with a warning
  *
- * A package compares the result with the lists it expects: a new parameter has to be put in one of them, or in
- * `getLiveParameters()`.
- * @param type - the identifier of the service in the module of the package
- * @param clazz - its class
- * @param folder - the folder of the package
- * @returns the parameters that do not follow a change
+ * A package compares the result with the list it expects: a parameter that a service starts to read in its
+ * constructor, its `resolve()` or its `init()` has to be read in a `parameters.with()` callback, or to be listed.
+ * @param name - the name of the service in the running application
+ * @returns the names, sorted
  */
-export function getParameterChanges(
-  type: string,
-  clazz: { prototype: Service },
-  folder: string = process.cwd()
-): ParameterChanges {
-  const { moddas, beans } = JSON.parse(readFileSync(join(folder, "webda.module.json"), "utf8"));
-  const schema = (moddas?.[type] ?? beans?.[type])?.Schema;
-  assert.ok(schema, `${type} is not in the module of ${folder}`);
-  const names = Object.keys(schema.properties ?? {}).filter(name => name !== "type" && name !== "openapi");
-  const restart = clazz.prototype.getStartParameters.call(Object.create(clazz.prototype));
-  const live = clazz.prototype.getLiveParameters.call(Object.create(clazz.prototype));
-  const declared = [...restart, ...live];
-  assert.deepStrictEqual(
-    declared.filter((name, index) => !names.includes(name) || declared.indexOf(name) !== index),
-    [],
-    `${type} declares a parameter twice, or one that it does not have`
-  );
-  return { restart, warned: names.filter(name => !declared.includes(name)) };
+export function getStartReads(name: string): string[] {
+  const service = useCore().getServices()[name];
+  assert.ok(service, `${name} is not a service of the application`);
+  return Parameters.getStartReads(service.parameters).sort();
 }
 
 /**
@@ -51,12 +24,12 @@ export function getParameterChanges(
  * The values are added to the configuration the application started with: the ones of a former call are forgotten, and
  * `changeParameters({})` gives every service its first parameters back.
  * @param services - the new parameters, by service name
- * @returns the warnings and the errors logged, each one with its level
+ * @returns the warnings and the errors logged, each one with its level, once the change is applied
  */
-export function changeParameters(services: Record<string, any>): string[] {
+export async function changeParameters(services: Record<string, any>): Promise<string[]> {
   const logger = new MemoryLogger(useWorkerOutput(), "WARN");
   try {
-    useCore().updateConfiguration({ services });
+    await useCore().updateConfiguration({ services });
     return logger.getLogs().map(({ log }) => `${log!.level} ${log!.args.join(" ")}`);
   } finally {
     logger.close();

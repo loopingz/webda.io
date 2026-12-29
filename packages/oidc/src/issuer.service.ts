@@ -132,19 +132,22 @@ export class OIDCIssuer<T extends OIDCIssuerParameters = OIDCIssuerParameters> e
   protected cryptoService: CryptoService;
 
   /**
-   * @override
+   * Validate the configuration
+   * @returns this
    */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "algorithm", "audiences", "issuer", "name", "tokenTtl"];
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(params => this.checkParameters(params));
+    return this;
   }
 
   /**
-   * Validate the configuration
-   * @override
+   * Validate the configuration, and name the application when it has no name
+   * @param params - the parameters
+   * @throws OIDCConfigurationError when the tokens could not be minted or verified
    */
-  computeParameters(): void {
-    super.computeParameters();
-    const { issuer, algorithm, tokenTtl } = this.parameters;
+  protected checkParameters(params: T): void {
+    const { issuer, algorithm, tokenTtl } = params;
     if (!issuer) {
       throw new OIDCConfigurationError(`${this.getName()}: issuer is required`);
     }
@@ -160,8 +163,8 @@ export class OIDCIssuer<T extends OIDCIssuerParameters = OIDCIssuerParameters> e
     if (!(tokenTtl > 0)) {
       throw new OIDCConfigurationError(`${this.getName()}: tokenTtl must be positive`);
     }
-    this.parameters.name ??= useApplication()?.getPackageDescription?.()?.name as string;
-    if (!this.parameters.name) {
+    params.name ??= useApplication()?.getPackageDescription?.()?.name as string;
+    if (!params.name) {
       throw new OIDCConfigurationError(`${this.getName()}: name is required when the application has no package name`);
     }
   }

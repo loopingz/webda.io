@@ -123,32 +123,22 @@ export class GoogleAuthentication<T extends GoogleParameters = GoogleParameters>
   /** Client verifying ID tokens: one per service so the Google certificates cache is reused */
   protected verifier?: GoogleVerifier;
 
-  /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "hostedDomain"];
-  }
-
   /** @override */
   async init(): Promise<this> {
     await super.init();
-    this.verifier = this.createVerifier();
+    this.parameters.with(({ client_id }) => {
+      this.verifier = this.createVerifier(client_id);
+    });
     return this;
-  }
-
-  /** @override */
-  computeParameters(): void {
-    super.computeParameters();
-    if (this.verifier) this.verifier = this.createVerifier();
   }
 
   /**
    * Create the client verifying the ID tokens
+   * @param clientId - the OAuth client of the application
    * @returns the client
    */
-  protected createVerifier(): GoogleVerifier {
-    return new GoogleVerifier({ clientId: this.parameters.client_id, transporterOptions: TRANSPORT });
+  protected createVerifier(clientId: string): GoogleVerifier {
+    return new GoogleVerifier({ clientId, transporterOptions: TRANSPORT });
   }
 
   /**

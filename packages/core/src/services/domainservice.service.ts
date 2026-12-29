@@ -446,14 +446,6 @@ export class DomainService<
   };
 
   /**
-   * The operations are registered with them
-   * @override
-   */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "models", "nameTransfomer", "operationNaming", "operations", "queryMethod"];
-  }
-
-  /**
    * Return the model name for this service
    * @param name - the name to use
    * @returns the result string

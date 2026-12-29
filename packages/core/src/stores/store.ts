@@ -574,9 +574,7 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
    * — preserving the pre-migration fallback behaviour for test-only stores.
    * @throws FatalInitError when an entry names no model of the application
    */
-  computeParameters(): void {
-    super.computeParameters();
-
+  protected computeModels(): void {
     const ids = this.parameters.models ?? [];
     // Empty / default RegistryEntry → leave hierarchy empty (preserves test-only / fallback behaviour).
     const isOnlyDefault = ids.length === 1 && ids[0] === "Webda/RegistryEntry";
@@ -648,18 +646,13 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
   }
 
   /**
-   * The repositories are given to the models once: another store would not have the objects already written
    * @override
    */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "models", "strict"];
-  }
-
-  /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "slowQueryLogLevel", "slowQueryMaxLength", "slowQueryThreshold", "typeCheck"];
+  resolve(): this {
+    super.resolve();
+    // The repositories are given to the models once: another store would not have the objects already written
+    this.computeModels();
+    return this;
   }
 
   /**

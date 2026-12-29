@@ -604,8 +604,9 @@ export class MigrationStore<
   /**
    * Validate `source` and `target` stores, inherit their models when not explicitly provided,
    * and claim model routing from both underlying stores.
+   * @override
    */
-  computeParameters(): void {
+  protected computeModels(): void {
     if (!this.sourceStore || !(this.sourceStore instanceof Store)) {
       throw new WebdaError.FatalInitError(
         `MigrationStore ${this.getName()}: source '${this.parameters.source}' is not a valid Store`
@@ -635,26 +636,11 @@ export class MigrationStore<
       ];
     }
 
-    super.computeParameters();
+    super.computeModels();
 
     this.sourceStore._migratedBy = this;
     this.targetStore._migratedBy = this;
-    // Kept when the parameters change: it tells which store is read
     this.cachedStatus ??= this.createInitialStatus();
-  }
-
-  /**
-   * @override
-   */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "source", "target"];
-  }
-
-  /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "batchSize", "leaseDuration", "statusRefreshInterval", "verify"];
   }
 
   /**

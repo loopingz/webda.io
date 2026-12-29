@@ -19,19 +19,15 @@ export class ConsoleLoggerService<
    */
   workoutLogger: ConsoleLogger;
   /**
-   * The logger is created with them
-   * @override
-   */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "logLevel", "format"];
-  }
-
-  /**
    * Resolve dependencies and create the underlying ConsoleLogger
    * @returns the result
    */
   resolve() {
-    this.workoutLogger = new ConsoleLogger(useWorkerOutput(), this.parameters.logLevel, this.parameters.format);
+    this.parameters.with(params => {
+      const logger = new ConsoleLogger(useWorkerOutput(), params.logLevel, params.format);
+      this.workoutLogger = logger;
+      return () => logger.close();
+    });
     return super.resolve();
   }
 }

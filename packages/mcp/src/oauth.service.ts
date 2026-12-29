@@ -92,13 +92,6 @@ export class McpOAuthAuthenticator<T extends McpOAuthAuthenticatorParameters = M
   }
 
   /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "authorizationServers", "scopesSupported"];
-  }
-
-  /**
    * Mount the metadata routes: the base path, and the RFC 9728 path-suffixed form per resource
    * @returns this
    */
@@ -109,16 +102,17 @@ export class McpOAuthAuthenticator<T extends McpOAuthAuthenticatorParameters = M
     for (const resource of this.resources) {
       this.addRoute(`${base}${resource}`, ["GET"], this.metadata, { hidden: true } as any);
     }
-    const publicUrl = this.parameters.publicUrl;
-    for (const path of this.resources) {
-      registerProtectedResource({ path, uri: publicUrl ? publicUrl + path : undefined });
-    }
-    if (!publicUrl) {
-      this.log(
-        "WARN",
-        "McpOAuthAuthenticator: publicUrl is not set, the token audience is derived from the request host (development only)"
-      );
-    }
+    this.parameters.with(({ publicUrl }) => {
+      for (const path of this.resources) {
+        registerProtectedResource({ path, uri: publicUrl ? publicUrl + path : undefined });
+      }
+      if (!publicUrl) {
+        this.log(
+          "WARN",
+          "McpOAuthAuthenticator: publicUrl is not set, the token audience is derived from the request host (development only)"
+        );
+      }
+    });
     return this;
   }
 

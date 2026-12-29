@@ -304,6 +304,91 @@ class ServiceParametersTest {
   }
 
   @test
+  trackedParametersTellWhatWasReadAtTheStart() {
+    const params = Parameters.tracked(new TestParameters().load({ permissions: ["A"], random: true, value: 1 }));
+    // Read at the start, without a callback to follow it
+    void params.random;
+    let sorted: string[] = [];
+    // Read on the parameters and not on the argument: seen while the callback is synchronous
+    params.with(() => {
+      sorted = [...params.permissions].sort();
+    });
+    assert.deepStrictEqual(Parameters.getStartReads(params), ["random"]);
+    Parameters.started(params);
+    // Read when it is needed
+    void params.value;
+    assert.deepStrictEqual(Parameters.getStartReads(params), ["random"]);
+    params.update({ permissions: ["C", "B"] }, { permissions: [] });
+    assert.deepStrictEqual(sorted, ["B", "C"]);
+    // Methods are not parameters, and writes go to the parameters
+    params.value = 5;
+    assert.strictEqual(JSON.parse(JSON.stringify(params)).value, 5);
+    assert.ok(params instanceof TestParameters);
+  }
+
+  @test
+  async asynchronousCallbacksReleaseTheirFormerRun() {
+    const params = new TestParameters().load({ permissions: [], random: true, value: 1 });
+    const events: string[] = [];
+    const returned = params.with(async current => {
+      const value = current.value;
+      await new Promise(resolve => setImmediate(resolve));
+      events.push(`open ${value}`);
+      return async () => {
+        events.push(`close ${value}`);
+      };
+    });
+    assert.ok(returned instanceof Promise);
+    assert.strictEqual(await returned, params);
+    let computed = 0;
+    params.with(current => {
+      computed += current.value;
+      return () => {
+        events.push("undo");
+      };
+    });
+    // The synchronous ones run while the values are loaded, the other ones are awaited
+    const updated = params.update({ value: 2 }, { value: [] });
+    assert.strictEqual(computed, 3);
+    assert.deepStrictEqual(events, ["open 1", "undo"]);
+    await updated;
+    assert.deepStrictEqual(events, ["open 1", "undo", "close 1", "open 2"]);
+    // Each kind on its own, and nothing for a parameter that no callback read
+    assert.strictEqual(Parameters.notify(params, ["random"], true), undefined);
+    assert.strictEqual(Parameters.notify(params, ["value"], false), undefined);
+    assert.strictEqual(computed, 5);
+    // The error of a callback is the one of the change, once the other callbacks are done
+    params.with(async current => {
+      if (current.value === 3) throw new Error("refused");
+    });
+    await assert.rejects(async () => params.update({ value: 3 }, { value: [] }), /refused/);
+    assert.strictEqual(events.at(-1), "open 3");
+    // A callback that fails on its first run is not kept: its owner registers it again
+    let runs = 0;
+    const first = params.with(async current => {
+      runs++;
+      if (current.value === 3) throw new Error("not started");
+    });
+    await assert.rejects(first, /not started/);
+    await params.update({ value: 4 }, { value: [] });
+    assert.strictEqual(runs, 1);
+    // The callbacks of an init() that failed are forgotten, and what they created is released
+    const count = Parameters.watching(params);
+    let released = 0;
+    params.with(current => {
+      void current.random;
+      return () => {
+        released++;
+      };
+    });
+    await Parameters.forget(params, count);
+    assert.strictEqual(Parameters.watching(params), count);
+    assert.strictEqual(released, 1);
+    params.update({ random: false }, { random: [] });
+    assert.strictEqual(released, 1);
+  }
+
+  @test
   serviceParameters() {
     let patch = 0;
     const perms = new TestParameters().load({

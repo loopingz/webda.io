@@ -6,7 +6,7 @@ import { UnpackedConfiguration } from "../application/iconfiguration.js";
 import { useApplication } from "../application/hooks.js";
 import { BinaryService } from "../services/binary.service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
-import { JSONUtils } from "@webda/utils";
+import { JSONUtils, State } from "@webda/utils";
 import { MemoryRepository, Model, useRepository } from "@webda/models";
 import { MemoryStore } from "../stores/memory.service.js";
 import { Core } from "./core.js";
@@ -311,7 +311,7 @@ class CoreTest extends WebdaInternalTest {
   }
 
   @test
-  registerBeansSkipsMissingAndConfiguredOnes() {
+  async registerBeansSkipsMissingAndConfiguredOnes() {
     const core: any = this.webda;
     const application: any = core.application;
     const beans = application.beans;
@@ -343,8 +343,9 @@ class CoreTest extends WebdaInternalTest {
         type: "WebdaTest/Unfiltered"
       });
       assert.strictEqual(core.moddas.Unfiltered, Unfiltered);
-      // Its configuration can be updated like any other service
-      this.webda.updateConfiguration({ services: { Unfiltered: { custom: "value" } } });
+      // Its configuration can be updated like any other service, while the application runs
+      State.getStateStatus(core).state = "ready";
+      await this.webda.updateConfiguration({ services: { Unfiltered: { custom: "value" } } });
       assert.strictEqual(core.configuration.Unfiltered.custom, "value");
       assert.strictEqual(core.configuration.Unfiltered.type, "WebdaTest/Unfiltered");
     } finally {

@@ -1,21 +1,31 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { getParameterChanges } from "@webda/core/lib/test/index.js";
-import { SyncService } from "./server/sync.service.js";
+import { vi } from "vitest";
+import { changeParameters, getStartReads } from "@webda/core/lib/test/index.js";
+import { SyncTest } from "../test/fixture.js";
 
 @suite
-class OfflineParameterChangesTest {
+class OfflineParameterChangesTest extends SyncTest {
   /**
-   * What keeps its value until the next start, and what is applied with a warning. The others follow a change of the
-   * configuration: a new parameter goes there, or in getLiveParameters() once a test shows that it does
+   * A parameter that a service starts to read outside a `parameters.with()` callback has to be listed here, or to be
+   * read in one
    */
   @test
   whatDoesNotFollowAChange() {
-    const services: [string, any, string[], string[]][] = [
-      ["Webda/SyncService", SyncService, [], ["models", "resyncInterval"]]
-    ];
-    for (const [type, clazz, restart, warned] of services) {
-      assert.deepStrictEqual(getParameterChanges(type, clazz), { restart, warned }, type);
+    assert.deepStrictEqual(getStartReads("sync"), ["models"]);
+  }
+
+  @test
+  async aNewRetentionPrunes() {
+    const prune = vi.spyOn(this.sync as any, "prune");
+    try {
+      assert.deepStrictEqual(await changeParameters({ sync: { retention: "2h" } }), []);
+      assert.deepStrictEqual(prune.mock.calls, [["2h"]]);
+      assert.deepStrictEqual(await changeParameters({ sync: { retention: "2h", pageSize: 10 } }), []);
+      assert.strictEqual(prune.mock.calls.length, 1);
+    } finally {
+      prune.mockRestore();
+      await changeParameters({});
     }
   }
 }

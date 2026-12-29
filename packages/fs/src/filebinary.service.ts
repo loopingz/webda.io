@@ -206,23 +206,21 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
   }
 
   /**
-   * The files are in it
    * @override
    */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "folder"];
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(params => this.createFolder(params.folder));
+    return this;
   }
 
   /**
-   * Create the storage folder if needed
+   * Create the storage folder, and its missing parents, if it does not exist
+   * @param folder - the storage folder
    */
-  computeParameters() {
-    super.computeParameters();
-    if (this.parameters.folder && !this.parameters.folder.endsWith("/")) {
-      this.parameters.folder += "/";
-    }
-    if (!fs.existsSync(this.parameters.folder)) {
-      fs.mkdirSync(this.parameters.folder, { recursive: true });
+  createFolder(folder: string): void {
+    if (!fs.existsSync(folder)) {
+      fs.mkdirSync(folder, { recursive: true });
     }
   }
 
@@ -367,10 +365,9 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     if (postfix !== undefined && (typeof postfix !== "string" || !/^(?!\.{1,2}$)[^/\\\0]+$/.test(postfix))) {
       throw new WebdaError.BadRequest("Invalid binary path");
     }
-    if (postfix === undefined) {
-      return this.parameters.folder + hash;
-    }
-    return this.parameters.folder + hash + "/" + postfix;
+    const { folder } = this.parameters;
+    const root = folder.endsWith("/") ? folder : `${folder}/`;
+    return postfix === undefined ? root + hash : `${root}${hash}/${postfix}`;
   }
 
   /**

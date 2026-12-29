@@ -64,11 +64,14 @@ export function loadAzureParameters<T extends AzureServiceParameters>(params: T)
 
 /**
  * Select a service principal when all three credential fields are nonempty, otherwise use Azure's default chain. Constructing the credential performs no network I/O. Secrets are unwrapped only for the SDK constructor and clear-text values produce SecretString's value-free warning. The input and process environment are unchanged.
+ *
+ * Only the identity fields are read: a `parameters.with()` callback building a client follows them, and not every parameter of its service.
  * @param params - Raw configuration parameters
  * @returns The azure credential result
  */
 export function getAzureCredential(params: AzureServiceParameters = {}): TokenCredential {
-  const resolved = loadAzureParameters({ ...params });
+  const { tenantId, clientId, clientSecret } = params;
+  const resolved = loadAzureParameters<AzureServiceParameters>({ tenantId, clientId, clientSecret });
   const secret =
     resolved.clientSecret === undefined ? undefined : SecretString.from(resolved.clientSecret, "clientSecret");
   if (resolved.tenantId && resolved.clientId && secret) {

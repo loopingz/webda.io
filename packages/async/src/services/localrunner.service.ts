@@ -60,13 +60,6 @@ export interface ProcessAction {
  */
 export default class LocalRunner<T extends LocalRunnerParameters = LocalRunnerParameters> extends Runner<T> {
   /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "args", "autoStatus", "command", "options"];
-  }
-
-  /**
    * Spawn the process
    * @param command - the command
    * @param args - the arguments

@@ -157,6 +157,32 @@ class KubernetesOperatorTest extends WebdaApplicationTest {
     return operator;
   }
 
+  /**
+   * A parameter that the service reads when it starts is read in a `parameters.with()` callback, or is listed here: its
+   * change is applied with a warning
+   */
+  @test
+  async whatIsOnlyReadAtTheStart() {
+    const operator = await this.operator({ autoStart: true, leaderElection: true });
+    assert.deepStrictEqual(ServiceParameters.getStartReads(operator.getParameters() as any).sort(), [
+      "autoStart",
+      "concurrency",
+      "config",
+      "context",
+      "finalizer",
+      "leaderElection",
+      "leaseDuration",
+      "leaseName",
+      "leaseNamespace",
+      "leaseRetryPeriod",
+      "maxBackoff",
+      "maxRetries",
+      "models",
+      "resyncPeriod",
+      "timeout"
+    ]);
+  }
+
   @test
   async startsAgainAfterAFailedStart() {
     let failures = 1;

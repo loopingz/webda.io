@@ -71,27 +71,26 @@ class FileBackedMapTest {
   }
 
   @test
-  computeParametersCreatesFolder() {
+  createFolderCreatesFolder() {
     const newDir = path.join(this.tmpDir, "subfolder");
     assert.ok(!fs.existsSync(newDir));
     const store = createFileStore(newDir);
-    // computeParameters is called in resolve, but we call directly
-    store.computeParameters();
+    store.createFolder(store.getParameters().folder);
     assert.ok(fs.existsSync(newDir));
   }
 
   @test
-  computeParametersCreatesMissingParents() {
+  createFolderCreatesMissingParents() {
     const folder = path.join(this.tmpDir, "data", "keys");
     const store = new FileStore("nestedFileStore", new FileStoreParameters().load({ folder }));
-    store.computeParameters();
+    store.createFolder(store.getParameters().folder);
     assert.ok(fs.existsSync(folder));
   }
 
   @test
-  computeParametersExistingFolder() {
+  createFolderExistingFolder() {
     // Should not throw if folder already exists
-    this.store.computeParameters();
+    this.store.createFolder(this.store.getParameters().folder);
     assert.ok(fs.existsSync(this.tmpDir));
   }
 
@@ -190,7 +189,7 @@ class FileBackedMapTest {
       const storage = (this.store.getRepository(MockModel) as any).repository.storage;
       const folder = path.join(this.tmpDir, "store");
       fs.mkdirSync(folder);
-      const map = new (storage.constructor as any)(folder);
+      const map = new (storage.constructor as any)({ folder });
       // A file next to the store folder, and one in a sub-folder of it
       const outside = path.join(this.tmpDir, "outside.json");
       fs.writeFileSync(outside, '{"secret":true}');
@@ -293,8 +292,7 @@ class FileBackedMapTest {
       // clear on non-existent folder doesn't throw
       storage.clear();
 
-      // computeParameters creates the missing folder
-      store.computeParameters();
+      store.createFolder(store.getParameters().folder);
       assert.ok(fs.existsSync(nonExistentDir));
     });
   }

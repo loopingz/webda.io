@@ -134,20 +134,6 @@ class ResourceService<T extends ResourceServiceParameters = ResourceServiceParam
   fileOnly: boolean;
 
   /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [
-      ...super.getLiveParameters(),
-      "allowHiddenFiles",
-      "cacheControl",
-      "index",
-      "indexCacheControl",
-      "indexFallback"
-    ];
-  }
-
-  /**
    * Resolve resource folder
    * @returns the result
    */

@@ -81,34 +81,25 @@ export default class SQSQueue<T = any, K extends SQSQueueParameters = SQSQueuePa
   sqs: SQS;
 
   /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [
-      ...super.getLiveParameters(),
-      "credentials",
-      "endpoint",
-      "MessageGroupId",
-      "queue",
-      "region",
-      "WaitTimeSeconds"
-    ];
-  }
-
-  /**
    * Create the SQS client
    * @returns this
    */
   async init(): Promise<this> {
     await super.init();
-    this.sqs = new SQS(getAWSClientConfig(this.parameters));
+    this.parameters.with(params => {
+      const client = new SQS(getAWSClientConfig(params));
+      this.sqs = client;
+      return () => client.destroy();
+    });
     return this;
   }
 
-  /** @override */
-  computeParameters(): void {
-    super.computeParameters();
-    if (this.sqs) this.sqs = new SQS(getAWSClientConfig(this.parameters));
+  /**
+   * @override
+   */
+  async stop(): Promise<void> {
+    this.sqs?.destroy();
+    await super.stop();
   }
 
   /**

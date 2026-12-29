@@ -148,21 +148,19 @@ export default class ElasticSearchService<
   protected indexes: { [key: string]: IndexInfo } = {};
 
   /**
-   * The client and the listeners of the indexes are created with them
-   * @override
-   */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "client", "indexes"];
-  }
-
-  /**
    * Create the ElasticSearch client
    * @override
    * @returns this
    */
   resolve(): this {
     super.resolve();
-    this._client = new Client(SecretString.unwrap(this.parameters.client));
+    this.parameters.with(params => {
+      const client = new Client(SecretString.unwrap(params.client));
+      this._client = client;
+      return () => {
+        client.close().catch(err => this.log("WARN", "Cannot close the former ElasticSearch client", err));
+      };
+    });
     return this;
   }
 
@@ -173,7 +171,7 @@ export default class ElasticSearchService<
    */
   async init(): Promise<this> {
     await super.init();
-    this.setupIndexes();
+    this.parameters.with(params => this.setupIndexes(params.indexes));
     return this;
   }
 
@@ -199,12 +197,13 @@ export default class ElasticSearchService<
 
   /**
    * Resolve the indexed models and listen to their repositories events
+   * @param indexes - the indexes to maintain, by name
    */
-  protected setupIndexes() {
+  protected setupIndexes(indexes: T["indexes"]): void {
     this.removeListeners();
-    this.log("DEBUG", "Indexes", this.parameters.indexes);
-    for (const name in this.parameters.indexes) {
-      const params = this.parameters.indexes[name];
+    this.log("DEBUG", "Indexes", indexes);
+    for (const name in indexes) {
+      const params = indexes[name];
       let model: ModelClass;
       try {
         model = <ModelClass>(<unknown>useModel(params.model));

@@ -108,35 +108,23 @@ export class CaptchaService<T extends CaptchaServiceParameters = CaptchaServiceP
   }
 
   /**
-   * @override
+   * Build the provider of the configuration
+   * @returns this
    */
-  getLiveParameters(): string[] {
-    return [
-      ...super.getLiveParameters(),
-      "expectedAction",
-      "format",
-      "maxTokenLength",
-      "minScore",
-      "provider",
-      "secret",
-      "siteKey",
-      "timeoutMs",
-      "tokenBodyFields",
-      "tokenHeader",
-      "tokenQueryParam",
-      "verifyUrl"
-    ];
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(params => this.useConfiguredProvider(params));
+    return this;
   }
 
   /**
    * Build the provider of the configuration, in place of the former one
-   * @override
+   * @param params - the parameters
    */
-  computeParameters(): void {
-    super.computeParameters();
-    const provider = this.createConfiguredProvider();
+  protected useConfiguredProvider(params: T): void {
+    const provider = this.createConfiguredProvider(params);
     const former = this.configured;
-    const name = this.parameters.provider;
+    const name = params.provider;
     this.configured = provider && { name, provider };
     const replaced = former !== undefined && this.providers.get(former.name) !== former.provider;
     if (former && !replaced) {
@@ -150,14 +138,15 @@ export class CaptchaService<T extends CaptchaServiceParameters = CaptchaServiceP
 
   /**
    * Create the provider configured in parameters when `secret` (or custom `verifyUrl`) is present
+   * @param params - the parameters
    * @returns the provider, undefined when the parameters do not define one
    */
-  protected createConfiguredProvider(): CaptchaProvider | undefined {
-    const { provider, siteKey, verifyUrl, format, minScore, timeoutMs } = this.parameters;
-    if (!this.parameters.secret) {
+  protected createConfiguredProvider(params: T = this.parameters): CaptchaProvider | undefined {
+    const { provider, siteKey, verifyUrl, format, minScore, timeoutMs } = params;
+    if (!params.secret) {
       return undefined;
     }
-    const secret = SecretString.from(this.parameters.secret, `${this.getName()}.secret`);
+    const secret = SecretString.from(params.secret, `${this.getName()}.secret`);
     switch (provider) {
       case "google":
         return new GoogleRecaptchaProvider(secret, { verifyUrl, defaultMinScore: minScore, timeoutMs });

@@ -504,28 +504,6 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
   /**
    * @override
    */
-  getLiveParameters(): string[] {
-    return [
-      ...super.getLiveParameters(),
-      "allowStoredSystem",
-      "concurrency",
-      "leaseDuration",
-      "maxBufferedSignals",
-      "maxContextSize",
-      "maxDepth",
-      "maxDescendants",
-      "maxSignalPayload",
-      "maxSteps",
-      "signalTtl",
-      "stopTimeout",
-      "storedWorkflowRole",
-      "sweepInterval"
-    ];
-  }
-
-  /**
-   * @override
-   */
   resolve(): this {
     super.resolve();
     // The configured service serves the WorkflowInstance actions

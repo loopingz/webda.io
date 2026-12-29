@@ -14,9 +14,15 @@ class AWSParametersTest {
   @test
   plainCredentials() {
     const params = { region: "us-east-1", credentials: { accessKeyId: "KEY", secretAccessKey: "SECRET" } };
-    // Nothing to unwrap: the parameters are used as is
-    assert.strictEqual(getAWSClientConfig(params), params);
-    assert.strictEqual(getAWSClientConfig({ region: "us-east-1" }).region, "us-east-1");
+    // Nothing to unwrap: the credentials are used as is
+    assert.deepStrictEqual(getAWSClientConfig(params), params);
+    assert.strictEqual(getAWSClientConfig(params).credentials, params.credentials);
+    assert.deepStrictEqual(getAWSClientConfig({ region: "us-east-1" }), { region: "us-east-1" });
+    // Any option of the SDK can be given, without what is not a value
+    assert.deepStrictEqual(
+      getAWSClientConfig(<any>{ endpoint: "http://localhost:4566", maxAttempts: 2, region: undefined, load: () => {} }),
+      { endpoint: "http://localhost:4566", maxAttempts: 2 }
+    );
   }
 
   @test

@@ -135,24 +135,12 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
   /**
    * @override
    */
-  getLiveParameters(): string[] {
-    return [
-      ...super.getLiveParameters(),
-      "hostHeader",
-      "lambdaRequestHeader",
-      "requestLimit",
-      "schemeHeader",
-      "trustedProxies",
-      "waitForEmptyEventLoop"
-    ];
-  }
-
-  /**
-   * @override
-   */
-  computeParameters(): void {
-    super.computeParameters();
-    this.isProxyTrusted = createSubnetChecker(this.parameters.trustedProxies);
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(({ trustedProxies }) => {
+      this.isProxyTrusted = createSubnetChecker(trustedProxies);
+    });
+    return this;
   }
 
   /**
@@ -161,16 +149,18 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
    */
   async init(): Promise<this> {
     await super.init();
-    const services = useCore().getServices();
-    const jobs = Object.keys(services)
-      .filter(name => services[name] instanceof AsyncJobService)
-      .map(name => `${name}.${LAMBDA_JOB_METHOD}`);
-    if (this.parameters.allowedLaunchServices === undefined && jobs.length > 0) {
-      this.log(
-        "WARN",
-        `This function refuses the jobs of a LambdaCaller, of this application or of another one. If it runs some, set "allowedLaunchServices": ${JSON.stringify(jobs)} on the service "${this.getName()}", else set it to []`
-      );
-    }
+    this.parameters.with(({ allowedLaunchServices }) => {
+      const services = useCore().getServices();
+      const jobs = Object.keys(services)
+        .filter(name => services[name] instanceof AsyncJobService)
+        .map(name => `${name}.${LAMBDA_JOB_METHOD}`);
+      if (allowedLaunchServices === undefined && jobs.length > 0) {
+        this.log(
+          "WARN",
+          `This function refuses the jobs of a LambdaCaller, of this application or of another one. If it runs some, set "allowedLaunchServices": ${JSON.stringify(jobs)} on the service "${this.getName()}", else set it to []`
+        );
+      }
+    });
     return this;
   }
 

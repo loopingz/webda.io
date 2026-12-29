@@ -227,28 +227,14 @@ export class AuditService extends Service<AuditServiceParameters> {
   }
 
   /**
-   * Parse `readPermission`
-   * @override
-   */
-  computeParameters(): void {
-    super.computeParameters();
-    const { readPermission } = this.parameters;
-    this.readPermissionQuery = readPermission ? new QueryValidator(readPermission) : undefined;
-  }
-
-  /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "level", "operations", "readPermission"];
-  }
-
-  /**
    * Subscribe to operation success and failure events for audit logging
    * @returns this for chaining
    */
   resolve(): this {
     super.resolve();
+    this.parameters.with(({ readPermission }) => {
+      this.readPermissionQuery = readPermission ? new QueryValidator(readPermission) : undefined;
+    });
     this.unsubscribe();
     this.unsubscribers.push(
       useCoreEvents("Webda.OperationFailure", async evt => {

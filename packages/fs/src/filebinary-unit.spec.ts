@@ -293,19 +293,19 @@ class FileBinaryUnitTest {
   }
 
   @test
-  computeParametersCreatesFolder() {
+  createFolderCreatesFolder() {
     const newDir = path.join(this.tmpDir, "new", "nested", "folder");
     const binary = createFileBinary(newDir);
     rmrf(newDir);
     assert.ok(!fs.existsSync(newDir));
-    binary.computeParameters();
+    binary.createFolder(binary.getParameters().folder);
     assert.ok(fs.existsSync(newDir));
   }
 
   @test
-  computeParametersExistingFolder() {
+  createFolderExistingFolder() {
     // Should not throw if folder already exists
-    this.binary.computeParameters();
+    this.binary.createFolder(this.binary.getParameters().folder);
     assert.ok(fs.existsSync(this.binary.getParameters().folder));
   }
 

@@ -18,19 +18,17 @@ export class MemoryLoggerService<
   workoutLogger: MemoryLogger;
 
   /**
-   * The logger is created with them
-   * @override
-   */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "logLevel", "limit"];
-  }
-
-  /**
    * Resolve dependencies and create the underlying MemoryLogger
    * @returns the result
    */
   resolve() {
-    this.workoutLogger = new MemoryLogger(useWorkerOutput(), this.parameters.logLevel, this.parameters.limit);
+    this.parameters.with(params => {
+      const logger = new MemoryLogger(useWorkerOutput(), params.logLevel, params.limit);
+      const kept = this.workoutLogger?.getMessages() ?? [];
+      logger.getMessages().push(...(params.limit > 0 ? kept.slice(-params.limit) : kept));
+      this.workoutLogger = logger;
+      return () => logger.close();
+    });
     return super.resolve();
   }
 }

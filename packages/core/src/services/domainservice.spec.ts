@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { WebdaApplicationTest } from "../test/index.js";
+import { getStartReads, WebdaApplicationTest } from "../test/index.js";
 import bcrypt from "bcryptjs";
 import {
   DomainServiceParameters,
@@ -59,6 +59,11 @@ class DomainServiceTest extends WebdaApplicationTest {
     core.getBeans = () => {};
     core.registerBeans = () => {};
     return core;
+  }
+
+  @test
+  theOperationsAreRegisteredWithTheParametersOfTheStart() {
+    assert.deepStrictEqual(getStartReads("DomainService"), ["models", "operationNaming", "operations", "queryMethod"]);
   }
 
   @test

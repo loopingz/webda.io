@@ -11,6 +11,11 @@ import { MigrationAlreadyRunning } from "./migration.js";
 import { MigrationStore } from "./migrationstore.service.js";
 import { Store } from "./store.js";
 import { ClusterService } from "../services/cluster.service.js";
+import { changeParameters, getStartReads } from "../test/parameterchanges.js";
+import { useCore } from "../core/hooks.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 class MockClusterService extends ClusterService {
   leader: boolean = false;
@@ -443,7 +448,7 @@ class MigrationStoreTest extends WebdaApplicationTest {
     } as any);
     (node2 as any).sourceStore = source;
     (node2 as any).targetStore = target;
-    node2.computeParameters();
+    (node2 as any).computeModels();
     await node2.init();
 
     // Before leader election, neither node has run the migration
@@ -595,5 +600,80 @@ class MigrationStoreTest extends WebdaApplicationTest {
     targetUserRepo.upsert = origUpsert;
     const recoveredStatus = await migration.runMigration({ batchSize: 2, force: true });
     assert.strictEqual(recoveredStatus.state, "COMPLETED");
+  }
+}
+
+@suite
+class StoreParametersChangeTest extends WebdaApplicationTest {
+  dir = mkdtempSync(join(tmpdir(), "webda-stores-"));
+
+  /** @override */
+  getTestConfiguration(): any {
+    const typeCheck = { enabled: false };
+    return {
+      parameters: { ignoreBeans: true },
+      services: {
+        Source: { type: "Webda/MemoryStore", models: ["Webda/User"], typeCheck },
+        Target: {
+          type: "Webda/MemoryStore",
+          models: ["Webda/User"],
+          typeCheck,
+          persistence: { path: join(this.dir, "target"), delay: 0 }
+        },
+        Migrating: { type: "Webda/MigrationStore", source: "Source", target: "Target", autoStart: false }
+      }
+    };
+  }
+
+  /** @override */
+  async afterEach() {
+    await super.afterEach();
+    rmSync(this.dir, { recursive: true, force: true });
+  }
+
+  @test
+  async parametersReadOnlyAtTheStart() {
+    // What a store owns and reads from is given to the models and to the other services once
+    const store = ["models", "persistence", "strict", "typeCheck"];
+    assert.deepStrictEqual(getStartReads("Source"), store);
+    assert.deepStrictEqual(getStartReads("Target"), store);
+    assert.deepStrictEqual(getStartReads("Migrating"), [
+      "aggregationFallback",
+      "autoStart",
+      "explicitModels",
+      "maxGroups",
+      "models",
+      "source",
+      "strict",
+      "target",
+      "typeCheck"
+    ]);
+
+    const migration = useCore().getServices()["Migrating"] as unknown as MigrationStore;
+    assert.deepStrictEqual(
+      await changeParameters({
+        Source: { slowQueryThreshold: 5 },
+        Migrating: { batchSize: 3 }
+      }),
+      []
+    );
+    assert.strictEqual(migration.getParameters().batchSize, 3);
+    assert.deepStrictEqual(
+      await changeParameters({
+        Source: { models: ["Webda/Ident"] },
+        Migrating: { source: "Target", target: "Source" }
+      }),
+      [
+        "WARN Source may only use the new value of models once the application restarts: it read it at its start, " +
+          "outside a parameters.with() callback",
+        "WARN Migrating may only use the new value of source, target once the application restarts: it read it at " +
+          "its start, outside a parameters.with() callback"
+      ]
+    );
+    assert.strictEqual(migration.sourceStore.getName(), "Source");
+    assert.deepStrictEqual(
+      migration.sourceStore.getModels().map(model => model.name),
+      ["User"]
+    );
   }
 }

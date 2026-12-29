@@ -261,15 +261,15 @@ class TotpTest extends AuthTest {
       const { ctx, secret } = await enrolled();
       const ahead = () => hotp(secret, totpStep() + 5);
       await rejectsWith(() => verify(ctx, ahead()), InvalidMfaCode);
-      assert.deepStrictEqual(changeParameters({ totpService: { window: 6 } }), []);
+      assert.deepStrictEqual(await changeParameters({ totpService: { window: 6 } }), []);
       assert.strictEqual(((await verify(ctx, ahead())) as any).status, "ok");
       const throttle = { failedBeforeDelay: 1, lockout: 900000 };
-      assert.deepStrictEqual(changeParameters({ totpService: { throttle } }), []);
+      assert.deepStrictEqual(await changeParameters({ totpService: { throttle } }), []);
       const other = await enrolled();
       await rejectsWith(() => verify(other.ctx, "999999"), InvalidMfaCode);
       await rejectsWith(() => verify(other.ctx, "999999"), Throttled);
     } finally {
-      changeParameters({});
+      await changeParameters({});
     }
   }
 

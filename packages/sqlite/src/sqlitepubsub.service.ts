@@ -185,11 +185,73 @@ export default class SQLitePubSubService<
   }
 
   /**
-   * The database is opened with them
    * @override
    */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "database", "persistence", "busyTimeout", "pragmas"];
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(params => {
+      const { pollInterval } = params;
+      if (this.timer) {
+        clearInterval(this.timer);
+        this.timer = setInterval(() => this.poll(false), pollInterval);
+      }
+    });
+    return this;
+  }
+
+  /**
+   * Open the database of the parameters and prepare the table
+   * @param params - the parameters, read to be followed
+   * @returns what closes it
+   */
+  protected async connect(params: K): Promise<() => void> {
+    const { table, autoCreateTable } = params;
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table!)) {
+      throw new Error(`Invalid table name "${table}" — must match /^[a-zA-Z_][a-zA-Z0-9_]*$/`);
+    }
+    const handle = await acquireDatabase(params, this.getName());
+    this.handle = handle;
+    try {
+      if (autoCreateTable) {
+        // AUTOINCREMENT: a monotonic cursor, never reused after the purge
+        await this.client.query(
+          `CREATE TABLE IF NOT EXISTS ${table} (id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL)`
+        );
+        await this.client.query(`CREATE INDEX IF NOT EXISTS ${table}_channel_idx ON ${table} (channel, id)`);
+      }
+      // The identifiers of another database or table are not the ones the subscribers have read up to
+      if (this.subscribers.size) {
+        const cursor = this.lastId();
+        this.subscribers.forEach(sub => (sub.cursor = cursor));
+      }
+      this.dataVersion = undefined;
+    } catch (err) {
+      this.disconnect();
+      throw err;
+    }
+    handle.events.on("changed", this.onChanged);
+    handle.events.on("released", this.onReleased);
+    return () => this.disconnect();
+  }
+
+  /**
+   * Release the database: it closes when no other service uses it
+   */
+  protected disconnect(): void {
+    if (this.handle) {
+      this.handle.events.off("changed", this.onChanged);
+      this.handle.events.off("released", this.onReleased);
+      releaseDatabase(this.handle);
+      this.handle = undefined;
+    }
+  }
+
+  /**
+   * Identifier of the last message of the table
+   * @returns the identifier, 0 for an empty table
+   */
+  protected lastId(): number {
+    return Number(this.client.db.prepare(`SELECT COALESCE(MAX(id), 0) AS id FROM ${this.table}`).get()!.id);
   }
 
   /**
@@ -198,19 +260,7 @@ export default class SQLitePubSubService<
    */
   async init(): Promise<this> {
     await super.init();
-    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(this.table)) {
-      throw new Error(`Invalid table name "${this.table}" — must match /^[a-zA-Z_][a-zA-Z0-9_]*$/`);
-    }
-    this.handle = await acquireDatabase(this.parameters, this.getName());
-    if (this.parameters.autoCreateTable) {
-      // AUTOINCREMENT: a monotonic cursor, never reused after the purge
-      await this.client.query(
-        `CREATE TABLE IF NOT EXISTS ${this.table} (id INTEGER PRIMARY KEY AUTOINCREMENT, channel TEXT NOT NULL, payload TEXT NOT NULL, created_at INTEGER NOT NULL)`
-      );
-      await this.client.query(`CREATE INDEX IF NOT EXISTS ${this.table}_channel_idx ON ${this.table} (channel, id)`);
-    }
-    this.handle.events.on("changed", this.onChanged);
-    this.handle.events.on("released", this.onReleased);
+    await this.parameters.with(params => this.connect(params));
     return this;
   }
 
@@ -257,7 +307,7 @@ export default class SQLitePubSubService<
     onBind?: () => void
   ): CancelablePromise {
     // Like LISTEN: only the messages published after the subscription
-    const cursor = Number(this.client.db.prepare(`SELECT COALESCE(MAX(id), 0) AS id FROM ${this.table}`).get()!.id);
+    const cursor = this.lastId();
     const entry: Subscriber<T> = { callback, proto: eventPrototype, cursor };
     this.subscribers.add(entry);
     this.timer ??= setInterval(() => this.poll(false), this.parameters.pollInterval);
@@ -368,12 +418,7 @@ export default class SQLitePubSubService<
       clearInterval(this.timer);
       this.timer = undefined;
     }
-    if (this.handle) {
-      this.handle.events.off("changed", this.onChanged);
-      this.handle.events.off("released", this.onReleased);
-      releaseDatabase(this.handle);
-      this.handle = undefined;
-    }
+    this.disconnect();
     await super.stop();
   }
 }

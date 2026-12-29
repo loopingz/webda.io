@@ -11,7 +11,7 @@ import {
   WebdaError
 } from "@webda/core";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
-import { changeParameters } from "@webda/core/lib/test/index.js";
+import { changeParameters, getStartReads } from "@webda/core/lib/test/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -223,7 +223,7 @@ class McpHttpTest extends McpFixtureTest {
     const { client } = await this.client();
     const echo = () => client.callTool({ name: "Fixture.Echo", arguments: { text: "a".repeat(100) } });
     try {
-      assert.deepStrictEqual(changeParameters({ Mcp: { allowedOrigins: [origin] } }), []);
+      assert.deepStrictEqual(await changeParameters({ Mcp: { allowedOrigins: [origin] } }), []);
       const opened = await post(INIT);
       assert.strictEqual(opened.status, 200);
       await opened.text();
@@ -231,21 +231,79 @@ class McpHttpTest extends McpFixtureTest {
       const listed = await post(list);
       assert.strictEqual(listed.status, 200);
       await listed.text();
-      changeParameters({ Mcp: { allowedOrigins: ["https://other.example"] } });
+      await changeParameters({ Mcp: { allowedOrigins: ["https://other.example"] } });
       assert.strictEqual((await post(list)).status, 403);
-      changeParameters({ Mcp: { allowedOrigins: [origin] } });
+      await changeParameters({ Mcp: { allowedOrigins: [origin] } });
       assert.strictEqual((await post(list)).status, 200);
       // The limit of the answers too
       const accepted = JSON.stringify(await echo());
       assert.ok(accepted.includes("a".repeat(100)), accepted);
-      assert.deepStrictEqual(changeParameters({ Mcp: { maxOutputBytes: 50 } }), []);
+      assert.deepStrictEqual(await changeParameters({ Mcp: { maxOutputBytes: 50 } }), []);
       const limited = JSON.stringify(await echo());
       assert.ok(!limited.includes("a".repeat(100)), limited);
     } finally {
-      changeParameters({});
+      await changeParameters({});
       router._requestCORSFilters.splice(router._requestCORSFilters.indexOf(filter), 1);
       await client.close();
     }
+  }
+
+  /**
+   * A parameter that the service reads when it starts is read in a `parameters.with()` callback, or is listed here: its
+   * change is applied with a warning
+   */
+  @test
+  whatIsOnlyReadAtTheStart() {
+    // The route and the resources are registered once, the authenticator is resolved once and knows the route
+    assert.deepStrictEqual(getStartReads("Mcp"), ["authenticator", "openapi", "resources", "url"]);
+  }
+
+  @test
+  async theDelaysFollowTheConfiguration() {
+    const mcp: any = useService("Mcp" as any);
+    const { client } = await this.client();
+    const start = (address: string, signal = new AbortController().signal) =>
+      mcp.calls.start({}, { address }, "Test.Run", signal);
+    const ends: (() => void)[] = [];
+    try {
+      await client.listTools();
+      assert.strictEqual(await mcp.sessions.evictIdle(), 0);
+      assert.ok(mcp.sessions.all().length > 0);
+      assert.deepStrictEqual(
+        await changeParameters({ Mcp: { sessionTimeout: -1, abandonDelay: 0.01, maxAnonymousCalls: 1 } }),
+        []
+      );
+      await mcp.sessions.evictIdle();
+      assert.strictEqual(mcp.sessions.all().length, 0);
+      // An operation that goes on without its client leaves its place to the others after the new delay
+      const left = new AbortController();
+      ends.push(start("10.0.0.1", left.signal));
+      assert.throws(() => start("10.0.0.2"), WebdaError.TooManyRequests);
+      left.abort();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      ends.push(start("10.0.0.2"));
+    } finally {
+      ends.forEach(end => end());
+      await changeParameters({});
+      await client.close().catch(() => {});
+    }
+  }
+
+  @test
+  async anOperationExcludedByAChangeIsNotATool() {
+    const { client } = await this.client();
+    const tools = async () => (await client.listTools()).tools.map(tool => tool.name);
+    try {
+      assert.ok((await tools()).includes("Fixture.Echo"));
+      assert.deepStrictEqual(await changeParameters({ Mcp: { operations: ["*", "!Fixture.Echo"] } }), []);
+      assert.ok(!(await tools()).includes("Fixture.Echo"));
+      const refused: any = await client.callTool({ name: "Fixture.Echo", arguments: { text: "a" } }).catch(err => err);
+      assert.ok(refused instanceof Error || refused.isError, JSON.stringify(refused));
+    } finally {
+      await changeParameters({});
+      await client.close();
+    }
+    assert.ok((useService("Mcp" as any) as any).tools.get("Fixture.Echo"));
   }
 
   @test
@@ -266,12 +324,12 @@ class McpHttpTest extends McpFixtureTest {
       for (const known of [true, false]) {
         if (!known) mcp.requestOrigin = () => undefined;
         mcp.isHostAllowed = () => true;
-        changeParameters({ Mcp: { allowedOrigins: [foreign] } });
+        await changeParameters({ Mcp: { allowedOrigins: [foreign] } });
         const opened = await post(INIT, { origin: foreign });
         assert.strictEqual(opened.status, 200);
         const session = { "mcp-session-id": opened.headers.get("mcp-session-id")! };
         assert.strictEqual((await post(list, { ...session, origin: foreign })).status, 200);
-        changeParameters({});
+        await changeParameters({});
         assert.strictEqual((await post(list, { ...session, origin: foreign })).status, 403, `open, ${known}`);
         assert.strictEqual((await post(INIT, { origin: foreign })).status, 403, `new, ${known}`);
         assert.strictEqual((await post(list, session)).status, 200);
@@ -280,7 +338,7 @@ class McpHttpTest extends McpFixtureTest {
     } finally {
       delete mcp.requestOrigin;
       delete mcp.isHostAllowed;
-      changeParameters({});
+      await changeParameters({});
       router._requestCORSFilters.splice(router._requestCORSFilters.indexOf(filter), 1);
     }
   }
@@ -1015,7 +1073,6 @@ class McpHttpTest extends McpFixtureTest {
         assert.throws(() => start({ userId: "alice" }), WebdaError.TooManyRequests);
         start({ address: "10.0.0.1" });
         assert.throws(() => start({ address: "10.0.0.2" }), WebdaError.TooManyRequests);
-        assert.ok(service.getStartParameters().includes("authenticator"));
       })
       .finally(() => service.stop());
   }

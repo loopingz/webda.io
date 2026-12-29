@@ -90,31 +90,18 @@ export class SmsMfaService extends SecondFactorService<SmsMfaParameters> {
   protected sender: SmsSender;
 
   /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [
-      ...super.getLiveParameters(),
-      "app",
-      "digits",
-      "message",
-      "recoveryCodes",
-      "resendDelay",
-      "throttle",
-      "ttl"
-    ];
-  }
-
-  /**
    * Resolve the SMS sender service
    * @returns this
    */
   override resolve(): this {
     super.resolve();
-    this.sender = useDynamicService<SmsSender>(this.parameters.sender);
-    if (!this.sender) {
-      throw new Error(`${this.getName()} requires an SMS sender service named "${this.parameters.sender}"`);
-    }
+    this.parameters.with(({ sender }) => {
+      const service = useDynamicService<SmsSender>(sender);
+      if (!service) {
+        throw new Error(`${this.getName()} requires an SMS sender service named "${sender}"`);
+      }
+      this.sender = service;
+    });
     return this;
   }
 

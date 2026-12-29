@@ -92,20 +92,20 @@ class OIDCIssuerTest extends OIDCTest {
     const issuer = Object.entries(useCore().getServices()).find(([, service]) => service === useOIDCIssuer())![0];
     try {
       assert.deepStrictEqual(await algorithms(), ["RS256", "RS256", "RS256"]);
-      const messages = changeParameters(crypto("RS512"));
+      const messages = await changeParameters(crypto("RS512"));
       assert.match(
         messages.join(),
         /^ERROR The new parameters of CryptoService are refused.*differs from the CryptoService jwt.algorithm RS512$/
       );
       assert.deepStrictEqual(await algorithms(), ["RS256", "RS256", "RS256"]);
-      assert.deepStrictEqual(changeParameters(crypto("RS256")), []);
+      assert.deepStrictEqual(await changeParameters(crypto("RS256")), []);
       // The CryptoService names no algorithm: the issuer chooses the one of its tokens
-      assert.deepStrictEqual(changeParameters({ [issuer]: { algorithm: "RS384" } }), []);
+      assert.deepStrictEqual(await changeParameters({ [issuer]: { algorithm: "RS384" } }), []);
       assert.deepStrictEqual(await algorithms(), ["RS384", "RS384", "RS384"]);
-      assert.deepStrictEqual(changeParameters({ ...crypto("RS512"), [issuer]: { algorithm: "RS512" } }), []);
+      assert.deepStrictEqual(await changeParameters({ ...crypto("RS512"), [issuer]: { algorithm: "RS512" } }), []);
       assert.deepStrictEqual(await algorithms(), ["RS512", "RS512", "RS512"]);
     } finally {
-      changeParameters({});
+      await changeParameters({});
     }
     assert.deepStrictEqual(await algorithms(), ["RS256", "RS256", "RS256"]);
   }

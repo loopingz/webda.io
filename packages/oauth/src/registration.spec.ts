@@ -346,9 +346,9 @@ class RegistrationTest extends OAuthTest {
 
   @test
   async theServerFollowsTheConfiguration() {
-    const change = (OAuthServer: any) =>
+    const change = async (OAuthServer: any) =>
       assert.deepStrictEqual(
-        changeParameters({ OAuthServer }).filter(message => !/not a registered operation/.test(message)),
+        (await changeParameters({ OAuthServer })).filter(message => !/not a registered operation/.test(message)),
         []
       );
     const metadata = async () => (await this.get(await this.browser(), "/.well-known/oauth-authorization-server")).body;
@@ -366,7 +366,7 @@ class RegistrationTest extends OAuthTest {
       assert.strictEqual((await this.register(registration)).status, 201);
       assert.strictEqual(await authorize("http://127.0.0.1:1234/callback"), 302);
       assert.strictEqual(await authorize(allowed), 400);
-      change({ registration: false, issuer: "https://auth.example.com", scopesSupported: ["Task.List"] });
+      await change({ registration: false, issuer: "https://auth.example.com", scopesSupported: ["Task.List"] });
       const after = await metadata();
       assert.strictEqual(after.issuer, "https://auth.example.com");
       assert.deepStrictEqual(after.scopes_supported.includes("Task.List"), true);
@@ -374,18 +374,18 @@ class RegistrationTest extends OAuthTest {
       assert.ok(before.registration_endpoint && !after.registration_endpoint);
       assert.notStrictEqual((await this.register(registration)).status, 201);
       // The addresses of a client
-      change({ clients: { app: { redirect_uris: [allowed] } }, devicePollInterval: 17, accessTtl: 120 });
+      await change({ clients: { app: { redirect_uris: [allowed] } }, devicePollInterval: 17, accessTtl: 120 });
       assert.strictEqual(await authorize(allowed), 302);
       assert.strictEqual((await device()).interval, 17);
-      change({ accessTtl: 120 });
+      await change({ accessTtl: 120 });
       assert.strictEqual(await authorize(allowed), 400);
       assert.strictEqual(((await this.fullTokens({ scope: "Task.*" })) as any).expires_in, 120);
       useService<any>("OAuthServer").registrationRequests.clear();
-      change({ registrationRateLimit: 1 });
+      await change({ registrationRateLimit: 1 });
       assert.strictEqual((await this.register(registration, "192.0.2.1")).status, 201);
       assert.strictEqual((await this.register(registration, "192.0.2.1")).status, 429);
     } finally {
-      changeParameters({});
+      await changeParameters({});
     }
   }
 

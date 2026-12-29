@@ -334,74 +334,30 @@ export class Mailer<T extends MailerParameters = MailerParameters> extends Abstr
   protected templatesSource?: MailerTemplates;
 
   /**
-   * Create or refresh the nodemailer transport from the current service parameters
+   * Create the nodemailer transport
+   * @param params - the service parameters
+   * @returns what closes this transport
    */
-  protected createTransporter(): void {
+  protected createTransporter(params: T = this.parameters): () => void {
     // Service parameters carry the nodemailer transport options (SMTP, SES, ...) next to the Mailer settings
     // Encrypted values (auth.pass, SES credentials...) are unwrapped to plain strings for nodemailer
-    this._transporter = nodemailer.createTransport(
-      <nodemailer.TransportOptions>SecretString.unwrap({ ...this.parameters })
-    );
+    const transporter = nodemailer.createTransport(<nodemailer.TransportOptions>SecretString.unwrap({ ...params }));
+    this._transporter = transporter;
+    return () => transporter.close();
   }
 
   /**
-   * Create the transport again, and resolve the templates again, once the service started
+   * Resolve the templates again when their parameters change
    * @override
    */
-  computeParameters(): void {
-    super.computeParameters();
-    this.templatesSource = undefined;
-    if (this._transporter !== undefined) {
-      this.createTransporter();
-    }
-  }
-
-  /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [
-      ...super.getLiveParameters(),
-      "args",
-      "auth",
-      "authMethod",
-      "buffer",
-      "connectionTimeout",
-      "dkim",
-      "dnsTimeout",
-      "emailTemplateOptions",
-      "greetingTimeout",
-      "host",
-      "ignoreTLS",
-      "jsonTransport",
-      "localAddress",
-      "maxConnections",
-      "maxMessages",
-      "name",
-      "newline",
-      "opportunisticTLS",
-      "path",
-      "pool",
-      "port",
-      "proxy",
-      "rateDelta",
-      "rateLimit",
-      "requireTLS",
-      "secure",
-      "sender",
-      "sendmail",
-      "service",
-      "SES",
-      "skipEncoding",
-      "socketTimeout",
-      "streamTransport",
-      "templates",
-      "templatesEngine",
-      "templateService",
-      "tls",
-      "transport",
-      "url"
-    ];
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(params => {
+      // Read to run again when one of them changes: the source is resolved with them at the next mail
+      void [params.templates, params.templatesEngine, params.templateService];
+      this.templatesSource = undefined;
+    });
+    return this;
   }
 
   /**
@@ -414,8 +370,17 @@ export class Mailer<T extends MailerParameters = MailerParameters> extends Abstr
     // email-templates@13 `juiceSettings` default: only TABLE gets width/height attributes from CSS
     // juice reads `tableElements` from its module object, it cannot be set per call
     juice.tableElements = <any>["TABLE"];
-    this.createTransporter();
+    this.parameters.with(params => this.createTransporter(params));
     return this;
+  }
+
+  /**
+   * Close the nodemailer transport
+   * @override
+   */
+  async stop(): Promise<void> {
+    this._transporter?.close?.();
+    await super.stop();
   }
 
   /**

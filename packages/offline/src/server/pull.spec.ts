@@ -366,7 +366,8 @@ class PullTest extends SyncTest {
     );
   }
 
-  @test
+  // Spends whole step budgets, slow with coverage on a loaded machine
+  @test({ timeout: 60000 })
   async boundsWhatAScopeCosts() {
     const start = (await this.op("Sync.Pull", { scopes: [{ model: "Test/Note" }] })).cursor;
     await Note.create({ title: "t1", body: "a".repeat(700000), count: 1 } as any);

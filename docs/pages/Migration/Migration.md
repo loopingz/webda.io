@@ -1345,21 +1345,42 @@ await runAsSystem(async () => {
 
 ## Configuration changed while the application runs
 
-`reinit()` does not exist anymore. After a change, a service gets its new parameters and its `computeParameters()` is called
-again: move there what your `reinit()` computed, see
-[Configuration changes](../Modules/core/Lifecycle.md#configuration-changes). A change that needs a restart is always
-reported:
+`reinit()` does not exist anymore, and `computeParameters()` is deprecated. After a change, a service gets its new
+parameters, and each callback that it gave to `this.parameters.with()` runs again when a parameter that it read changed:
+move there what your `reinit()` or your `computeParameters()` computed, see
+[Configuration changes](../Modules/core/Lifecycle.md#configuration-changes).
 
-- the parameters of a connection (address and credentials of a database or of a message broker), of a listening server
-  (port, certificates), the models of a store and the `operations` of a transport (REST, gRPC, MCP) keep their former value:
-  `The new value of operations of RESTService is only used once the application restarts`. **An operation that you exclude is
-  still served until then**;
-- any other parameter that the service does not declare as followed gets its new value, and may keep an effect of the former
-  one: `PrometheusService may only use the new value of portNumber once the application restarts`.
+```typescript
+resolve(): this {
+  super.resolve();
+  this.parameters.with(params => {
+    this.allowed = params.allowed.map(pattern => new RegExp(pattern));
+  });
+  return this;
+}
+```
 
-The parameters without warning are followed: the lists of trusted addresses, the limits of the HTTP server, the client and
-CAPTCHA secrets, the permission to read the audit log. **Declare the ones of your own services** in `getLiveParameters()`: without
-it, each change of them is reported.
+- A `computeParameters()` override still runs, as a `with()` callback: when the service is resolved, and when a parameter
+  that it read changes.
+- What connects goes in an asynchronous callback, awaited in `init()`, that returns the function closing the connection.
+  The HTTP server follows its port and its certificates this way.
+- `Core.updateConfiguration()` returns a promise: await it.
+- A list in the new configuration replaces the list of the application configuration.
+- Changes are applied one after the other, and a change that comes once `Core.stop()` is called is ignored.
+- `@Inject("params:name", "Default")` reads the parameter `name`: it read a parameter named `params:name`, which no
+  configuration sets, and always used the default.
+
+A new value is always applied. A change that may need a restart is reported: the service read the parameter at its start,
+outside a `with()` callback, and may still use what it built from the former value.
+
+```
+RESTService may only use the new value of operations once the application restarts: it read it at its start, outside a parameters.with() callback: an operation that it excludes is still served until then
+```
+
+The services of the framework give this warning for what they register once: the models of a store, the `operations` and
+the `url` of a transport, the names of the metrics. **An operation that you exclude is still served until the restart.**
+For your own services, see [Parameters read at the start](../Modules/core/Lifecycle.md#parameters-read-at-the-start) to
+remove the warning.
 
 A configuration that a service refuses does not replace its former parameters, and an error is logged. The same holds for a
 change that contradicts another service, such as a `jwt.algorithm` of the CryptoService that is not the one of the

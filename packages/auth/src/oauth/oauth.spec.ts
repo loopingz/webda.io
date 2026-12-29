@@ -346,13 +346,16 @@ class OAuthProviderTest extends AuthTest {
 
   @test
   aChangeIsCheckedAsTheStart() {
-    this.fake.computeParameters();
-    this.fake.getParameters().authorized_uris = ["not a url"];
-    assert.throws(() => this.fake.computeParameters(), /authorized_uris entries must be absolute/);
-    const live = this.fake.getLiveParameters();
-    assert.ok(live.includes("client_secret") && live.includes("authorized_uris"));
-    // Its routes are created with it
-    assert.ok(!live.includes("url"));
+    const params: any = this.fake.getParameters();
+    const { authorized_uris, client_id } = params;
+    const change = (values: any) =>
+      params.update(values, Object.fromEntries(Object.keys(values).map(name => [name, true])));
+    try {
+      assert.throws(() => change({ authorized_uris: ["not a url"] }), /authorized_uris entries must be absolute/);
+      assert.throws(() => change({ authorized_uris, client_id: "" }), /requires the 'client_id' parameter/);
+    } finally {
+      change({ authorized_uris, client_id });
+    }
   }
 
   @test

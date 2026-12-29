@@ -1,4 +1,4 @@
-import { changeParameters } from "@webda/core/lib/test/index.js";
+import { changeParameters, getStartReads } from "@webda/core/lib/test/index.js";
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import { createHash } from "node:crypto";
@@ -194,16 +194,16 @@ class GoogleAuthTest extends AuthTest {
       assert.deepStrictEqual(await secrets("c1"), ["web-secret"]);
       assert.strictEqual(await login("c2"), "ok");
       const google = { client_secret: "rotated", hostedDomain: "corp.com" };
-      assert.deepStrictEqual(changeParameters({ google }), []);
+      assert.deepStrictEqual(await changeParameters({ google }), []);
       assert.deepStrictEqual(await secrets("c3.corp"), ["rotated"]);
       assert.notStrictEqual(await login("c4"), "ok");
       assert.strictEqual(await login("c5.corp"), "ok");
       // It cannot be removed
-      const messages = changeParameters({ google: { client_secret: "" } });
+      const messages = await changeParameters({ google: { client_secret: "" } });
       assert.match(messages.join(), /^ERROR google refuses its new parameters.*client_secret/);
       assert.deepStrictEqual(await secrets("c6.corp"), ["rotated"]);
     } finally {
-      changeParameters({});
+      await changeParameters({});
     }
   }
 
@@ -599,18 +599,22 @@ class GoogleAuthTest extends AuthTest {
   @test
   async aChangeOfTheClientApplies() {
     const service: any = this.google;
-    const { client_id } = service.getParameters();
     const verifier = service.verifier;
     try {
-      service.getParameters().client_id = IOS;
-      service.computeParameters();
+      assert.deepStrictEqual(await changeParameters({ google: { client_id: IOS } }), []);
       assert.notStrictEqual(service.verifier, verifier);
       assert.strictEqual(service.verifier._clientId, IOS);
-      service.getParameters().client_id = "";
-      assert.throws(() => service.computeParameters(), /requires the 'client_id' parameter/);
+      const refused = await changeParameters({ google: { client_id: "" } });
+      assert.match(refused.join(), /requires the 'client_id' parameter/);
+      assert.strictEqual(service.verifier._clientId, IOS);
     } finally {
-      service.getParameters().client_id = client_id;
-      service.verifier = verifier;
+      await changeParameters({});
     }
+    assert.strictEqual(service.verifier._clientId, WEB);
+  }
+
+  @test
+  whatIsOnlyReadAtTheStart() {
+    assert.deepStrictEqual(getStartReads("google"), ["url"]);
   }
 }

@@ -77,51 +77,39 @@ export class FeatureFlagsService extends Service<FeatureFlagsServiceParameters> 
   protected registeredMappings: { pattern: string; flag: string }[] = [];
 
   /**
-   * Compile conditions and register operation pattern mappings from current parameters
+   * Compile conditions and register operation pattern mappings
+   *
+   * A condition that does not compile throws before anything is replaced.
+   * @param params - the parameters to compile, the current ones by default
    */
-  recompile(): void {
-    this.compiledConditions.clear();
-    for (const [name, def] of Object.entries(this.parameters.flags || {})) {
+  recompile(params: FeatureFlagsServiceParameters = this.parameters): void {
+    const compiled = new Map<string, QueryValidator>();
+    for (const [name, def] of Object.entries(params.flags || {})) {
       if (typeof def === "object" && def !== null && def.condition) {
-        // Will throw if condition does not compile
-        this.compiledConditions.set(name, new QueryValidator(def.condition));
+        compiled.set(name, new QueryValidator(def.condition));
       }
     }
-    // Update operation pattern mappings
+    this.compiledConditions = compiled;
     for (const mapping of this.registeredMappings) {
       unregisterOperationFeatureFlag(mapping.pattern, mapping.flag);
     }
     this.registeredMappings = [];
-    for (const [pattern, flag] of Object.entries(this.parameters.operations || {})) {
+    for (const [pattern, flag] of Object.entries(params.operations || {})) {
       registerOperationFeatureFlag(pattern, flag);
       this.registeredMappings.push({ pattern, flag });
     }
   }
 
   /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "defaultValue", "flags", "operations"];
-  }
-
-  /**
-   * Resolve service dependencies and register provider
+   * Compile the flags, again when they change, and register the provider: a change with a condition that does not
+   * compile is refused
    * @returns this
    */
   resolve(): this {
     super.resolve();
+    this.parameters.with(params => this.recompile(params));
     registerFeatureFlagProvider(this, 0);
     return this;
-  }
-
-  /**
-   * Compile the flags again when they change: a condition that does not compile keeps the former flags
-   * @override
-   */
-  computeParameters(): void {
-    super.computeParameters();
-    this.recompile();
   }
 
   /**

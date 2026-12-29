@@ -51,10 +51,10 @@ class FileQueueUnitTest {
   }
 
   @test
-  computeParametersCreatesMissingParents() {
+  createFolderCreatesMissingParents() {
     const folder = path.join(this.tmpDir, "data", "queue");
     const queue = new FileQueue("nestedFileQueue", new FileQueueParameters().load({ folder }));
-    queue.computeParameters();
+    queue.createFolder(queue.getParameters().folder);
     assert.ok(fs.existsSync(folder));
   }
 
@@ -152,19 +152,19 @@ class FileQueueUnitTest {
   }
 
   @test
-  computeParametersCreatesFolder() {
+  createFolderCreatesFolder() {
     const newDir = path.join(this.tmpDir, "newqueue");
     const params = new FileQueueParameters().load({ folder: newDir });
     const queue = new FileQueue("testQueue2", params);
     assert.ok(!fs.existsSync(newDir));
-    queue.computeParameters();
+    queue.createFolder(queue.getParameters().folder);
     assert.ok(fs.existsSync(newDir));
   }
 
   @test
-  computeParametersExistingFolder() {
+  createFolderExistingFolder() {
     // Should not throw if folder already exists
-    this.queue.computeParameters();
+    this.queue.createFolder(this.queue.getParameters().folder);
     assert.ok(fs.existsSync(this.tmpDir));
   }
 
@@ -172,15 +172,6 @@ class FileQueueUnitTest {
   defaultExpire() {
     const params = new FileQueueParameters().load({ folder: this.tmpDir });
     assert.strictEqual(params.expireMs, 30000);
-  }
-
-  @test
-  expireStaysTheSameWhenTheParametersChange() {
-    const params = new FileQueueParameters().load({ folder: this.tmpDir, expire: 10 });
-    const queue = new FileQueue("again", params);
-    queue.computeParameters();
-    queue.computeParameters();
-    assert.strictEqual(params.expireMs, 10000);
   }
 
   @test

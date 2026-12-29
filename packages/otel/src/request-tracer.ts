@@ -17,13 +17,7 @@ import {
   trace
 } from "@opentelemetry/api";
 import * as tracing from "@opentelemetry/sdk-trace";
-import {
-  type RequestTraceHandle,
-  type RequestTracer,
-  type TracedRequest,
-  createSubnetChecker,
-  useCoreEvents
-} from "@webda/core";
+import { type RequestTraceHandle, type RequestTracer, type TracedRequest, useCoreEvents } from "@webda/core";
 import type { OtelService } from "./otel.service.js";
 
 /**
@@ -161,10 +155,6 @@ export class OtelRequestTracer implements RequestTracer {
    */
   protected tracer = trace.getTracer("@webda/otel");
   /**
-   * Whether to is trusted source
-   */
-  protected isTrustedSource: (ip: string) => boolean;
-  /**
    * HTTP duration
    */
   protected httpDuration: Histogram;
@@ -178,18 +168,10 @@ export class OtelRequestTracer implements RequestTracer {
   protected unsubscribe: () => void;
 
   /**
-   * Read `trustedTraceSources`
-   */
-  refreshTrustedSources(): void {
-    this.isTrustedSource = createSubnetChecker(this.service.getParameters().trustedTraceSources ?? []);
-  }
-
-  /**
    * Create a new OtelRequestTracer instance
    * @param service - the service holding the configuration and verifying the tokens
    */
   constructor(protected service: OtelService) {
-    this.refreshTrustedSources();
     const meter = metrics.getMeter("@webda/otel");
     this.httpDuration = meter.createHistogram("http.server.request.duration", {
       description: "Duration of HTTP server requests",
@@ -228,7 +210,7 @@ export class OtelRequestTracer implements RequestTracer {
    * @returns the mode, with the token session id for `token`
    */
   async decide(request: TracedRequest): Promise<{ mode: "trusted" | "token" | "ignore"; sid?: string }> {
-    if (request.clientIp && this.isTrustedSource(request.clientIp)) {
+    if (request.clientIp && this.service.isTrustedSource(request.clientIp)) {
       return { mode: "trusted" };
     }
     const header = request.headers?.[TRACE_TOKEN_HEADER];

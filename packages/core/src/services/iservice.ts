@@ -68,7 +68,9 @@ export abstract class AbstractService<
   constructor(name: string, params: T | JSONed<T>) {
     super();
     this.name = name;
-    this.parameters = (this.constructor as typeof AbstractService).createConfiguration?.(params) || params;
+    const parameters = (this.constructor as typeof AbstractService).createConfiguration?.(params) || params;
+    // What the service reads before it has started is recorded: see Parameters.getStartReads()
+    this.parameters = ServiceParameters.tracked(parameters);
   }
 
   /**
@@ -129,12 +131,9 @@ export abstract class AbstractService<
   /**
    * Check the parameters, and compute the attributes that derive from them
    *
-   * Called when the service is resolved, then each time the configuration service changes its parameters: it must give
-   * the same result when it is called again. When it throws, the application does not start; later, the service keeps
-   * its former parameters and the error is logged.
-   *
-   * What depends on another service, or cannot be computed synchronously, is refreshed on the
-   * `Webda.Configuration.Applied` core event.
+   * Called when the service is resolved, as a `this.parameters.with()` callback: it runs again when one of the
+   * parameters that it read changes.
+   * @deprecated use `this.parameters.with()` in `resolve()` or in `init()`
    */
   computeParameters(): void {
     // Can be overriden by subclasses if needed
@@ -149,30 +148,6 @@ export abstract class AbstractService<
    */
   checkDependencies(): void {
     // Can be overriden by subclasses if needed
-  }
-
-  /**
-   * Names of the parameters that are only read when the service starts, such as the ones of a connection
-   *
-   * The configuration service does not change them while the application runs: the service keeps the former values, and a
-   * warning says that they wait for the next start.
-   * @returns the names, none by default
-   */
-  getStartParameters(): string[] {
-    return [];
-  }
-
-  /**
-   * Names of the parameters whose new value is used as soon as the configuration service changes them: the ones that are
-   * read each time they are needed, or by {@link computeParameters}
-   *
-   * The change of a parameter that is neither here nor in {@link getStartParameters} is applied, with a warning: what the
-   * service did with the former value at its start may last until the next one. A name that is forgotten is then
-   * reported, not ignored.
-   * @returns the names, none by default
-   */
-  getLiveParameters(): string[] {
-    return [];
   }
 
   /**

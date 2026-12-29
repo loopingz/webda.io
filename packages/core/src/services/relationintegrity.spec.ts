@@ -1,7 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { EventRepository, MemoryRepository, registerRepository, useRepository, UuidModel } from "@webda/models";
-import { WebdaApplicationTest } from "../test/index.js";
+import { changeParameters, getStartReads, WebdaApplicationTest } from "../test/index.js";
 import { TestApplication } from "../test/objects.js";
 import { useApplication } from "../application/hooks.js";
 import { useCore } from "../core/hooks.js";
@@ -757,5 +757,23 @@ class RelationIntegrityDisabledTest extends WebdaApplicationTest {
     await RiProject.create({ uuid: "p1", company: "c1" } as any);
     await useRepository(RiCompany).delete("c1");
     assert.strictEqual(await exists(RiProject, "p1"), true);
+  }
+
+  @test
+  async thePoliciesAreAppliedOnceEnabled() {
+    assert.deepStrictEqual(getStartReads("RelationIntegrity"), []);
+    const cascades = async (uuid: string) => {
+      await RiCompany.create({ uuid } as any);
+      await RiProject.create({ uuid: `p-${uuid}`, company: uuid } as any);
+      await useRepository(RiCompany).delete(uuid);
+      return !(await exists(RiProject, `p-${uuid}`));
+    };
+    try {
+      assert.deepStrictEqual(await changeParameters({ RelationIntegrity: { enabled: true } }), []);
+      assert.strictEqual(await cascades("c2"), true);
+    } finally {
+      await changeParameters({});
+    }
+    assert.strictEqual(await cascades("c3"), false);
   }
 }

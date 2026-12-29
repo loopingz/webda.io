@@ -688,21 +688,6 @@ export class CookieSessionManager<
   /**
    * @override
    */
-  getLiveParameters(): string[] {
-    return [
-      ...super.getLiveParameters(),
-      "connectionCheckInterval",
-      "connectionGrace",
-      "cookie",
-      "jwt",
-      "maxLifetime",
-      "renewAfter"
-    ];
-  }
-
-  /**
-   * @override
-   */
   async init(): Promise<this> {
     await super.init();
     // A subclass can set its session model at any time of its own init()

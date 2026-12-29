@@ -16,7 +16,10 @@ class McpSessionManagerTest {
   async touchesAndEvictsIdleSessions() {
     let now = 1000;
     const closed: string[] = [];
-    const manager = new McpSessionManager(500, () => now);
+    const manager = new McpSessionManager(
+      () => 500,
+      () => now
+    );
     manager.add(entry("a", closed));
     manager.add(entry("b", closed));
     now = 1400;
@@ -35,7 +38,10 @@ class McpSessionManagerTest {
   async evictsTheLeastRecentlyUsedSession() {
     let now = 1000;
     const closed: string[] = [];
-    const manager = new McpSessionManager(10_000, () => now);
+    const manager = new McpSessionManager(
+      () => 10_000,
+      () => now
+    );
     manager.add(entry("a", closed));
     now = 1100;
     manager.add(entry("b", closed));
@@ -56,7 +62,7 @@ class McpSessionManagerTest {
   @test
   async closesAll() {
     const closed: string[] = [];
-    const manager = new McpSessionManager(500);
+    const manager = new McpSessionManager(() => 500);
     manager.add(entry("a", closed));
     await manager.closeAll();
     assert.strictEqual(manager.all().length, 0);
@@ -67,7 +73,10 @@ class McpSessionManagerTest {
   async protectsAuthenticatedSessionsFromAnonymousEviction() {
     let now = 1000;
     const closed: string[] = [];
-    const manager = new McpSessionManager(10_000, () => now);
+    const manager = new McpSessionManager(
+      () => 10_000,
+      () => now
+    );
     manager.add(entry("auth-1", closed));
     assert.strictEqual(await manager.evictOldest(false), undefined);
     assert.strictEqual(manager.all().length, 1);
@@ -83,7 +92,7 @@ class McpSessionManagerTest {
 
   @test
   async logsWarningWhenClosingSessionFails() {
-    const manager = new McpSessionManager(500);
+    const manager = new McpSessionManager(() => 500);
     manager.add({
       id: "broken",
       lastSeen: 1000,

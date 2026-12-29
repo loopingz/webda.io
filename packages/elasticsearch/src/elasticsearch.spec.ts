@@ -280,7 +280,7 @@ class ElasticSearchTest extends ElasticSearchBaseTest {
     await repo.create({ uuid: "1", timestamp: "2019-01-01T00:00:00.000Z" });
     await repo.create({ uuid: "2", timestamp: "1983-10-28T01:45:00.000Z" });
     await useRepository(this.SimpleUser).create({ uuid: "simple1" });
-    this.service["setupIndexes"]();
+    this.service["setupIndexes"](this.service.getParameters().indexes);
     assert.ok(!(await this.service.exists("users", "1")));
     await this.service.reindex("users");
     await this.service.reindex("simpleusers");

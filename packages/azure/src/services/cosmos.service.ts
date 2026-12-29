@@ -7,6 +7,7 @@ import {
   ModelClass,
   Repository,
   SecretString,
+  ServiceParameters,
   Store,
   ModelNotFoundError,
   StoreNotFoundError,
@@ -156,25 +157,43 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
    * @param model - Model class or model identifier
    * @param pks - Primary key field names
    * @param container - Lazy Cosmos container accessor
-   * @param partitionKey - Cosmos partition key path
+   * @param partitionKey - Cosmos partition key path, or what gives the current one
    * @param separator - Composite primary key separator
    */
   constructor(
     model: T,
     pks: string[],
     protected container: () => Container,
-    protected partitionKey = "/id",
+    partitionKey: string | (() => string) = "/id",
     separator?: string
   ) {
     super(model, pks, separator);
+    this.partitionKeySource = typeof partitionKey === "function" ? partitionKey : () => partitionKey;
+    void this.partitionKey;
+  }
+
+  /** What gives the partition key path: the container of the store can change while the application runs */
+  protected partitionKeySource: () => string;
+  /** The last partition key path that was checked */
+  private checkedPartitionKey?: string;
+
+  /**
+   * Cosmos partition key path of the container that is used now
+   * @returns the path, checked against the primary key
+   */
+  protected get partitionKey(): string {
+    const partitionKey = this.partitionKeySource();
+    if (partitionKey === this.checkedPartitionKey) return partitionKey;
     if (
       partitionKey !== "/id" &&
       (!/^\/[a-zA-Z]\w*$/.test(partitionKey) ||
-        !pks.includes(partitionKey.slice(1)) ||
+        !this.pks.includes(partitionKey.slice(1)) ||
         ["value", "__type", "constructor", "prototype"].includes(partitionKey.slice(1)))
     ) {
       throw new WebdaError.BadRequest("A custom Cosmos partition key must name a top-level primary key field");
     }
+    this.checkedPartitionKey = partitionKey;
+    return partitionKey;
   }
 
   /**
@@ -671,44 +690,41 @@ export class CosmosStore extends Store<CosmosStoreParameters> implements AzureCo
   protected client!: CosmosClient;
 
   /**
-   * The client is created with them
-   * @override
-   */
-  getStartParameters(): string[] {
-    return [
-      ...super.getStartParameters(),
-      "endpoint",
-      "key",
-      "database",
-      "container",
-      "partitionKey",
-      "tenantId",
-      "clientId",
-      "clientSecret"
-    ];
-  }
-
-  /**
    * Perform init.
    * @override
    */
   async init(): Promise<this> {
-    const p = this.parameters;
-    this.client = new CosmosClient({
+    await this.parameters.with(params => this.connect(params));
+    await super.init();
+    return this;
+  }
+
+  /**
+   * Create the client, with the database and the container when `createIfNotExists` is set
+   * @param p - Raw configuration parameters
+   * @returns what disposes the client
+   */
+  protected async connect(p: CosmosStoreParameters): Promise<() => void> {
+    const client = new CosmosClient({
       endpoint: p.endpoint,
       ...(p.key !== undefined ? { key: SecretString.from(p.key, "key") } : { aadCredentials: getAzureCredential(p) })
     });
-    if (p.createIfNotExists) {
-      await this.client.databases.createIfNotExists({ id: p.database });
-      await this.client
-        .database(p.database)
-        .containers.createIfNotExists(
-          { id: p.container, partitionKey: { paths: [p.partitionKey] } },
-          { offerThroughput: p.throughput }
-        );
+    try {
+      if (p.createIfNotExists) {
+        await client.databases.createIfNotExists({ id: p.database });
+        await client
+          .database(p.database)
+          .containers.createIfNotExists(
+            { id: p.container, partitionKey: { paths: [p.partitionKey] } },
+            { offerThroughput: p.throughput }
+          );
+      }
+    } catch (error) {
+      client.dispose();
+      throw error;
     }
-    await super.init();
-    return this;
+    this.client = client;
+    return () => client.dispose();
   }
 
   /**
@@ -718,12 +734,16 @@ export class CosmosStore extends Store<CosmosStoreParameters> implements AzureCo
   @InstanceCache()
   getRepository<T extends ModelClass>(model: T): Repository<T> {
     const meta = useModelMetadata(model);
-    const repository = new CosmosRepository(
-      model,
-      meta.PrimaryKey,
-      () => this.client.database(this.parameters.database).container(this.parameters.container),
-      this.parameters.partitionKey,
-      meta.PrimaryKeySeparator
+    // The repository checks the partition key that it is given, and reads it again for each item
+    const repository = ServiceParameters.untracked(
+      () =>
+        new CosmosRepository(
+          model,
+          meta.PrimaryKey,
+          () => this.client.database(this.parameters.database).container(this.parameters.container),
+          () => this.parameters.partitionKey,
+          meta.PrimaryKeySeparator
+        )
     );
     return new EventRepository(
       model,

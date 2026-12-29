@@ -19,6 +19,7 @@ import { runWithInstanceStorage } from "../core/instancestorage.js";
 import { FatalInitError } from "../errors/errors.js";
 import { SecretString } from "../services/cryptoservice.service.js";
 import { WebdaApplicationTest } from "../test/application.js";
+import { changeParameters, getStartReads } from "../test/parameterchanges.js";
 import { decodePersistedEntry, encodePersistedEntry, MemoryStore, MemoryStoreParameters } from "./memory.service.js";
 
 /**
@@ -636,6 +637,43 @@ class PersistenceStartTest extends WebdaApplicationTest {
       writeFileSync(path, written);
       assert.strictEqual(await this.run(secret, { k2: '{"uuid":"k2"}' }), undefined);
       assert.match(open(readFileSync(path), "secret"), /k\t\{"uuid":"k"\}[^]*k2\t/);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  @test
+  async aChangedPersistenceKeepsTheOpenedFile() {
+    const dir = mkdtempSync(join(tmpdir(), "webda-change-"));
+    const path = join(dir, "data");
+    this.persistence = { path, delay: 0, key: "secret" };
+    const warning =
+      "WARN Data may only use the new value of persistence once the application restarts: " +
+      "it read it at its start, outside a parameters.with() callback";
+    try {
+      await runWithInstanceStorage({}, async () => {
+        const core = await this.buildWebda();
+        try {
+          await core.init();
+          const store = core.getService("Data" as any) as unknown as MemoryStore;
+          assert.ok(getStartReads("Data").includes("persistence"));
+          store.storage.set("k", '{"uuid":"k"}');
+          const moved = { path: `${path}.moved`, delay: 0, key: "other", compressionLevel: 0 };
+          assert.deepStrictEqual(await changeParameters({ Data: { persistence: moved } }), [warning]);
+          assert.strictEqual(store.getParameters().persistence.path, moved.path);
+          await store.persist();
+          assert.strictEqual(existsSync(moved.path), false);
+          assert.match(open(readFileSync(path), "secret"), /k\t\{"uuid":"k"\}/);
+          // Without persistence in the configuration, the opened file is still written when the store stops
+          assert.deepStrictEqual(await changeParameters({ Data: { persistence: null } }), [warning]);
+          assert.strictEqual(store.getParameters().persistence, null);
+          store.storage.set("k2", '{"uuid":"k2"}');
+        } finally {
+          await core.stop();
+        }
+      });
+      assert.match(open(readFileSync(path), "secret"), /k\t\{"uuid":"k"\}[^]*k2\t/);
+      assert.deepStrictEqual(readdirSync(dir).sort(), ["data", "data.other"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

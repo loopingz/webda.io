@@ -68,21 +68,6 @@ export class OperationIdTransport<
     // Nothing to expose per operation
   }
 
-  /**
-   * `operations` is read at each request
-   * @override
-   */
-  getStartParameters(): string[] {
-    return super.getStartParameters().filter(name => name !== "operations");
-  }
-
-  /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "cli", "operations", "streamKeepAliveInterval"];
-  }
-
   /** @override */
   resolve(): this {
     super.resolve();

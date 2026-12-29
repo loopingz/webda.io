@@ -240,29 +240,6 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
   protected sweepTimer?: ReturnType<typeof setInterval>;
 
   /**
-   * @override
-   */
-  getLiveParameters(): string[] {
-    return [
-      ...super.getLiveParameters(),
-      "accessTtl",
-      "refreshGrace",
-      "refreshReuseInterval",
-      "refreshTtl",
-      "revocationCacheTtl",
-      "revocationCheck"
-    ];
-  }
-
-  /**
-   * @override
-   */
-  computeParameters(): void {
-    super.computeParameters();
-    this.longestAccessTtl = Math.max(this.longestAccessTtl, this.parameters.accessTtl);
-  }
-
-  /**
    * Enforce the bearer token scope on every operation. The authorizer is never unregistered, even on stop: a scoped
    * bearer must stay restricted while the service drains or reloads (fail closed). It does nothing for sessions
    * without scopes
@@ -270,21 +247,26 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
    */
   resolve(): this {
     super.resolve();
+    this.parameters.with(({ accessTtl }) => {
+      this.longestAccessTtl = Math.max(this.longestAccessTtl, accessTtl);
+    });
     registerOperationAuthorizer(scopeAuthorizer);
     return this;
   }
 
   /**
-   * Purge expired denylist entries now and then periodically
+   * Purge expired denylist entries now and then once per `accessTtl`
    * @override
    */
   async init(): Promise<this> {
     await super.init();
     const sweep = () => this.sweepRevoked().catch(err => this.log("WARN", "Revocation sweep failed", err));
     await sweep();
-    clearInterval(this.sweepTimer);
-    this.sweepTimer = setInterval(sweep, this.parameters.accessTtl * 1000);
-    this.sweepTimer.unref();
+    this.parameters.with(({ accessTtl }) => {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = setInterval(sweep, accessTtl * 1000);
+      this.sweepTimer.unref();
+    });
     return this;
   }
 

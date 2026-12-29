@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { ClientCertificateFilter, ClientCertificateFilterParameters } from "./clientcertificatefilter.service.js";
 import { HttpContext } from "../contexts/httpcontext.js";
-import { WebdaInternalSimpleTest } from "../test/index.js";
+import { WebdaInternalSimpleTest, changeParameters, getStartReads } from "../test/index.js";
 import type { UnpackedConfiguration } from "../application/iconfiguration.js";
 import { useService } from "../core/hooks.js";
 import { useRouter } from "../rest/hooks.js";
@@ -92,5 +92,25 @@ class ClientCertificateFilterShortTypeTest extends WebdaInternalSimpleTest {
     assert.strictEqual(await useRouter().checkRequest(ctx), false);
     ctx.getHttpContext().setClientCertificate({ subject: { CN: "alice" }, verified: true } as any);
     assert.strictEqual(await useRouter().checkRequest(ctx), true);
+  }
+
+  @test
+  async thePathsFollowTheConfiguration() {
+    assert.deepStrictEqual(getStartReads("shortFilter"), []);
+    const allowed = async (path: string) => {
+      const ctx = await this.newContext();
+      ctx.setHttpContext(new HttpContext("api.example.com", "GET", path));
+      ctx.getHttpContext().setClientCertificate({ subject: { CN: "alice" }, verified: true } as any);
+      return useRouter().checkRequest(ctx);
+    };
+    try {
+      assert.deepStrictEqual(await changeParameters({ shortFilter: { paths: ["^/internal/"] } }), []);
+      assert.deepStrictEqual([await allowed("/internal/jobs"), await allowed("/public")], [true, false]);
+      assert.match((await changeParameters({ shortFilter: { paths: ["("] } })).join(), /shortFilter refuses/);
+      assert.deepStrictEqual([await allowed("/internal/jobs"), await allowed("/public")], [true, false]);
+    } finally {
+      await changeParameters({});
+    }
+    assert.strictEqual(await allowed("/public"), true);
   }
 }

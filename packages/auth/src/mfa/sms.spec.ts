@@ -255,7 +255,7 @@ class SmsMfaTest extends AuthTest {
 
   @test
   async theLimitsFollowTheConfiguration() {
-    const change = (smsService: any) => assert.deepStrictEqual(changeParameters({ smsService }), []);
+    const change = async (smsService: any) => assert.deepStrictEqual(await changeParameters({ smsService }), []);
     const challenge = (ctx: any) => this.op("User.Mfa.Challenge", { method: "sms" }, ctx);
     const verify = (ctx: any, value: string) => this.op("User.Mfa.Verify", { method: "sms", code: value }, ctx);
     const wrong = () => (this.lastCode() === "123456" ? "654321" : "123456");
@@ -264,15 +264,15 @@ class SmsMfaTest extends AuthTest {
       await this.op("Auth.Logout", {}, ctx);
       await this.op("Auth.Email.Login", { email, password }, ctx);
       await challenge(ctx);
-      change({ resendDelay: "60s" });
+      await change({ resendDelay: "60s" });
       await rejectsWith(() => challenge(ctx), Throttled);
-      change({ resendDelay: 0, ttl: 60, throttle: { failedBeforeDelay: 1, lockout: 1000 } });
+      await change({ resendDelay: 0, ttl: 60, throttle: { failedBeforeDelay: 1, lockout: 1000 } });
       await challenge(ctx);
       this.elapse(61000);
       await rejectsWith(() => verify(ctx, this.lastCode()), InvalidMfaCode);
       await rejectsWith(() => verify(ctx, wrong()), Throttled);
     } finally {
-      changeParameters({});
+      await changeParameters({});
     }
   }
 

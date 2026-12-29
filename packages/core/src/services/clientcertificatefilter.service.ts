@@ -47,16 +47,15 @@ export class ClientCertificateFilter<T extends ClientCertificateFilterParameters
   protected patterns?: RegExp[];
 
   /**
+   * Compile `paths`: a change with an invalid expression is refused
    * @override
    */
-  getLiveParameters(): string[] {
-    return [...super.getLiveParameters(), "paths"];
-  }
-
-  /** @override */
-  computeParameters(): void {
-    super.computeParameters();
-    this.patterns = this.parameters.paths?.map(p => new RegExp(p));
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(({ paths }) => {
+      this.patterns = paths?.map(p => new RegExp(p));
+    });
+    return this;
   }
 
   /**

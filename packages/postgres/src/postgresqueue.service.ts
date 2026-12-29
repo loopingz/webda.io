@@ -141,13 +141,25 @@ export default class PostgresQueueService<
   protected client?: pg.Pool;
   /**
    * True when {@link client} is a shared pool acquired from the registry.
-   * Drives the matching {@link releasePool} call in {@link stop}.
    */
   protected ownsPool = false;
+  /**
+   * Closes {@link client}, or releases the shared pool it is
+   */
+  protected disconnect?: () => Promise<void>;
   /**
    * LISTEN connection, opened by the first {@link consume} when `notify` is enabled
    */
   protected listener?: PostgresListener;
+  /**
+   * What the LISTEN connection is opened with
+   */
+  protected listenerSettings: {
+    server: K["postgresqlServer"];
+    channel: string;
+    reconnectDelay: number;
+    heartbeatInterval?: number;
+  };
   /**
    * Resolved once the LISTEN connection is opened (or failed to): the first receive waits for it
    */
@@ -188,11 +200,47 @@ export default class PostgresQueueService<
   }
 
   /**
-   * The connection is opened with them
-   * @override
+   * Connect to the server of the parameters and prepare the table
+   * @param params - the parameters, read to be followed
+   * @returns what closes the connection
    */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "postgresqlServer", "usePool"];
+  protected async connect(params: K): Promise<() => Promise<void>> {
+    const { table, autoCreateTable } = params;
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(table!)) {
+      throw new Error(`Invalid table name "${table}" — must match /^[a-zA-Z_][a-zA-Z0-9_]*$/`);
+    }
+    const server = params.postgresqlServer as PoolConfig;
+    const shared = params.usePool === true;
+    const client = shared ? acquirePool(server) : await connectSingleConnectionPool(server);
+    let released = false;
+    const disconnect = async () => {
+      if (released) return;
+      released = true;
+      if (this.client === client) {
+        this.client = undefined;
+        this.ownsPool = false;
+        this.disconnect = undefined;
+      }
+      if (shared) {
+        await releasePool(server);
+      } else {
+        await client.end().catch(() => {
+          /* already ended */
+        });
+      }
+    };
+    this.client = client;
+    this.ownsPool = shared;
+    this.disconnect = disconnect;
+    try {
+      if (autoCreateTable) {
+        await this.ensureTable();
+      }
+    } catch (err) {
+      await disconnect();
+      throw err;
+    }
+    return disconnect;
   }
 
   /**
@@ -201,18 +249,26 @@ export default class PostgresQueueService<
    */
   async init(): Promise<this> {
     await super.init();
-    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(this.table)) {
-      throw new Error(`Invalid table name "${this.table}" — must match /^[a-zA-Z_][a-zA-Z0-9_]*$/`);
-    }
-    if (this.parameters.usePool) {
-      this.client = acquirePool(this.parameters.postgresqlServer as PoolConfig);
-      this.ownsPool = true;
-    } else {
-      this.client = await connectSingleConnectionPool(this.parameters.postgresqlServer as PoolConfig);
-    }
-    if (this.parameters.autoCreateTable) {
-      await this.ensureTable();
-    }
+    await this.parameters.with(params => this.connect(params));
+    await this.parameters.with(async params => {
+      this.listenerSettings = {
+        server: params.postgresqlServer,
+        channel: params.table!.toLowerCase(),
+        reconnectDelay: params.reconnectDelay!,
+        heartbeatInterval: params.heartbeatInterval
+      };
+      const listener = this.listener;
+      if (listener) {
+        this.listener = undefined;
+        this.listening = undefined;
+        await listener.stop();
+        if (this.consumers > 0) {
+          this.listen();
+          // The notifications sent meanwhile are lost
+          this.wakeUp(true);
+        }
+      }
+    });
     return this;
   }
 
@@ -351,10 +407,11 @@ export default class PostgresQueueService<
    */
   protected listen(): void {
     if (this.listening) return;
-    const listener = new PostgresListener(this.parameters.postgresqlServer, this.channel, {
+    const { server, channel, reconnectDelay, heartbeatInterval } = this.listenerSettings;
+    const listener = new PostgresListener(server, channel, {
       name: "PostgresQueue",
-      reconnectDelay: this.parameters.reconnectDelay!,
-      heartbeatInterval: this.parameters.heartbeatInterval,
+      reconnectDelay,
+      heartbeatInterval,
       onNotification: () => {
         this.notifications++;
         this.wakeUp(true);
@@ -472,27 +529,8 @@ export default class PostgresQueueService<
    * @override
    */
   async retryInit(): Promise<this> {
-    await this.releaseClient();
+    await this.disconnect?.();
     return this.init();
-  }
-
-  /**
-   * Release the connection, or the shared pool
-   */
-  protected async releaseClient(): Promise<void> {
-    if (this.client) {
-      const client = this.client;
-      const owned = this.ownsPool;
-      this.client = undefined;
-      this.ownsPool = false;
-      if (owned) {
-        await releasePool(this.parameters.postgresqlServer as PoolConfig);
-      } else {
-        await client.end().catch(() => {
-          /* already ended */
-        });
-      }
-    }
   }
 
   /**
@@ -507,7 +545,7 @@ export default class PostgresQueueService<
       this.listening = undefined;
       await listener.stop();
     }
-    await this.releaseClient();
+    await this.disconnect?.();
     await super.stop();
   }
 }

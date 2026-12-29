@@ -30,13 +30,13 @@ class DebugConfigurationChangeTest extends WebdaApplicationTest {
     await service.startDebugServer(0);
     try {
       assert.strictEqual(await captured(), "/orders?tracking=ABC123");
-      assert.deepStrictEqual(changeParameters({ Debug: { redaction: { keys: ["tracking"] } } }), []);
+      assert.deepStrictEqual(await changeParameters({ Debug: { redaction: { keys: ["tracking"] } } }), []);
       const url = await captured();
       assert.ok(!url.includes("ABC123"), url);
-      changeParameters({});
+      await changeParameters({});
       assert.strictEqual(await captured(), "/orders?tracking=ABC123");
     } finally {
-      changeParameters({});
+      await changeParameters({});
       await service.stop();
     }
   }

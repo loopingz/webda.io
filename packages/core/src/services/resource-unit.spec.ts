@@ -1,3 +1,4 @@
+import { ServiceParameters } from "./serviceparameters.js";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { vi } from "vitest";
@@ -50,6 +51,8 @@ class ResourceUnitTest {
       svc.addRoute = (url: string, _methods: string[], handler: any) => (routes[url] = handler);
       svc.resolve();
       await svc.init();
+      // Its routes are registered once
+      assert.deepStrictEqual(ServiceParameters.getStartReads(svc.getParameters()).sort(), ["rootRedirect", "url"]);
       // index.html loads app.js relatively: from /d it would resolve to /app.js
       let location: string | undefined;
       const ctx: any = {

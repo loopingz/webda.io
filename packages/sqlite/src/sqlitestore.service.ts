@@ -141,19 +141,38 @@ export class SQLiteStore<K extends SQLiteStoreParameters = SQLiteStoreParameters
   }
 
   /**
-   * The database is opened with them
-   * @override
+   * Open the database of the parameters and prepare its tables
+   * @param params - the parameters, read to be followed
+   * @returns what closes it
    */
-  getStartParameters(): string[] {
-    return [...super.getStartParameters(), "database", "persistence", "busyTimeout", "pragmas"];
+  protected async connect(params: K): Promise<() => void> {
+    this.handle = await acquireDatabase(params, this.getName());
+    // Another database does not have the tables created in the former one
+    this.tablesReady.clear();
+    try {
+      await this.checkTable();
+    } catch (err) {
+      this.disconnect();
+      throw err;
+    }
+    return () => this.disconnect();
+  }
+
+  /**
+   * Release the database: it closes when no other service uses it
+   */
+  protected disconnect(): void {
+    if (this.handle) {
+      releaseDatabase(this.handle);
+      this.handle = undefined;
+    }
   }
 
   /**
    * @override
    */
   async init(): Promise<this> {
-    this.handle = await acquireDatabase(this.parameters, this.getName());
-    await this.checkTable();
+    await this.parameters.with(params => this.connect(params));
     await super.init();
     return this;
   }
@@ -162,10 +181,7 @@ export class SQLiteStore<K extends SQLiteStoreParameters = SQLiteStoreParameters
    * @override
    */
   async stop(): Promise<void> {
-    if (this.handle) {
-      releaseDatabase(this.handle);
-      this.handle = undefined;
-    }
+    this.disconnect();
     await super.stop();
   }
 

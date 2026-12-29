@@ -175,7 +175,9 @@ export class AzureKeyVault extends Service<AzureKeyVaultParameters> implements C
    */
   async init(): Promise<this> {
     await super.init();
-    this.client = new SecretClient(this.parameters.vaultUrl, getAzureCredential(this.parameters));
+    this.parameters.with(params => {
+      this.client = new SecretClient(params.vaultUrl, getAzureCredential(params));
+    });
     return this;
   }
 

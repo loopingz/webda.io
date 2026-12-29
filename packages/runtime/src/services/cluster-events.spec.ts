@@ -1,7 +1,7 @@
 import { describe, it, vi } from "vitest";
 import * as assert from "assert";
 import { EventEmitter } from "events";
-import { ClusterService } from "./cluster.service.js";
+import { ClusterService, ClusterServiceParameters } from "./cluster.service.js";
 
 const core = vi.hoisted(() => ({ services: {} as any }));
 vi.mock("@webda/core", async original => ({
@@ -26,7 +26,7 @@ describe("ClusterService events", () => {
     };
     const service: any = Object.create(ClusterService.prototype);
     service.initMetrics = () => {};
-    service.parameters = {};
+    service.parameters = new ClusterServiceParameters().load({});
     const sent: any[] = [];
     service.sendMessage = async (message: any) => sent.push(`${message.emitter}.${message.event}`);
     await service.init();

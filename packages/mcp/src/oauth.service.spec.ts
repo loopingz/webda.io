@@ -19,6 +19,7 @@ import {
   useService
 } from "@webda/core";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
+import { changeParameters, getStartReads } from "@webda/core/lib/test/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { FIXTURE_SERVICES, fixtureGate, McpFixtureTest, registerFixture } from "../test/fixture.js";
@@ -169,6 +170,16 @@ class McpOAuthBase extends McpFixtureTest {
 
 @suite
 class McpOAuthTest extends McpOAuthBase {
+  /**
+   * A parameter that the service reads when it starts is read in a `parameters.with()` callback, or is listed here: its
+   * change is applied with a warning
+   */
+  @test
+  whatIsOnlyReadAtTheStart() {
+    // The metadata routes are registered once
+    assert.deepStrictEqual(getStartReads("McpAuth"), ["openapi", "resourceMetadataPath", "url"]);
+  }
+
   @test
   async challengeWithoutToken() {
     const base = await this.base();
@@ -576,6 +587,9 @@ class McpOAuthTest extends McpOAuthBase {
       assert.ok(names.includes("Fixture.Echo"));
       assert.ok(names.includes("Fixture.Version"), names.join(" "));
       assert.ok(!names.includes("Fixture.Secret"), names.join(" "));
+      // An open session follows the configuration
+      mcp.getParameters().listOutOfScopeTools = false;
+      assert.ok(!(await client.listTools()).tools.some(t => t.name === "Fixture.Version"));
       await client.close();
     } finally {
       mcp.getParameters().listOutOfScopeTools = false;
@@ -840,5 +854,19 @@ class McpOAuthPublicUrlTest extends McpOAuthBase {
     const base = await this.base();
     const meta = await (await fetch(`${base}/.well-known/oauth-protected-resource`)).json();
     assert.strictEqual(meta.resource, "https://mcp.example/mcp");
+  }
+
+  @test
+  async theAudienceFollowsThePublicUrl() {
+    const audience = () => listProtectedResources().find(r => r.path === "/mcp")?.uri;
+    const resource = async () =>
+      (await (await fetch(`${await this.base()}/.well-known/oauth-protected-resource`)).json()).resource;
+    try {
+      assert.deepStrictEqual(await changeParameters({ McpAuth: { publicUrl: "https://moved.example" } }), []);
+      assert.deepStrictEqual([audience(), await resource()], Array(2).fill("https://moved.example/mcp"));
+    } finally {
+      await changeParameters({});
+    }
+    assert.deepStrictEqual([audience(), await resource()], Array(2).fill("https://mcp.example/mcp"));
   }
 }

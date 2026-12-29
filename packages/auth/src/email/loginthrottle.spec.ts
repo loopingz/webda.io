@@ -1,5 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
+import { changeParameters } from "@webda/core/lib/test/index.js";
 import { AttemptLedger, Ident, Password, PasswordBusy, runAsSystem, useCrypto, usePasswordHashing } from "@webda/core";
 import { EmailTest } from "../test/emailtest.js";
 import { LoginAttempts } from "./loginattempts.model.js";
@@ -118,6 +119,31 @@ class LoginThrottleTest extends EmailTest {
     await this.logins(3, EMAIL, "198.51.100.%");
     assert.strictEqual(await this.login(EMAIL, PASSWORD, "198.51.100.200"), 429);
     assert.strictEqual(await this.login(EMAIL, PASSWORD, "192.0.2.10"), 200);
+  }
+
+  @test
+  async theThrottleAndTheHashesFollowTheConfiguration() {
+    const fixed = { resendDelay: 0, lockout: 900000, delay: 900000 };
+    const change = async (failedBeforeDelay: number, cost: number) =>
+      assert.deepStrictEqual(
+        await changeParameters({ emailAuth: { throttle: { ...fixed, failedBeforeDelay }, hashing: { cost } } }),
+        []
+      );
+    try {
+      await change(3, 10);
+      await this.register();
+      assert.match(JSON.stringify(await this.storedUser()), /\$scrypt\$ln=10,/);
+      assert.deepStrictEqual(await this.logins(4, EMAIL, "198.51.100.1"), [403, 403, 403, 429]);
+      EMAIL = `owner${accounts++}@x.com`;
+      await change(1, 11);
+      await this.register();
+      assert.match(JSON.stringify(await this.storedUser()), /\$scrypt\$ln=11,/);
+      assert.deepStrictEqual(await this.logins(2, EMAIL, "198.51.100.2"), [403, 429]);
+      await change(3, 11);
+      assert.deepStrictEqual(await this.logins(4, EMAIL, "198.51.100.3"), [403, 403, 403, 429]);
+    } finally {
+      await changeParameters({});
+    }
   }
 
   @test

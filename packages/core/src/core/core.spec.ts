@@ -6,8 +6,9 @@ import { UnpackedConfiguration } from "../application/iconfiguration.js";
 import { useApplication } from "../application/hooks.js";
 import { BinaryService } from "../services/binary.service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
-import { JSONUtils } from "@webda/utils";
-import { MemoryRepository, Model } from "@webda/models";
+import { JSONUtils, State } from "@webda/utils";
+import { MemoryRepository, Model, useRepository } from "@webda/models";
+import { MemoryStore } from "../stores/memory.service.js";
 import { Core } from "./core.js";
 import { useInstanceStorage } from "./instancestorage.js";
 
@@ -289,28 +290,37 @@ class CoreTest extends WebdaInternalTest {
 
   @test
   getModelStorePicksTheClosestStore() {
-    const scored = (score: number): any => ({ handleModel: () => score });
+    const scored = (score: number): any =>
+      Object.assign(Object.create(MemoryStore.prototype), { handleModel: () => score });
     const closest = scored(1);
     const exact = scored(0);
     const stores: any = { far: scored(3), unrelated: scored(-1), closest, farther: scored(2) };
-    const stub = this.stub(useApplication(), "getImplementations").callsFake(() => stores);
+    const services: any = this.webda.getServices();
+    class Listed extends Model {}
+    // Before the stores that list it, the registry serves the model
+    assert.strictEqual(this.webda.getModelStore(Listed as any), this.webda.getService("Registry"));
     try {
+      Object.assign(services, stores);
       // The lowest positive score wins, a store not handling the model is ignored
-      assert.strictEqual(this.webda.getModelStore(class Closest extends Model {} as any), closest);
-      // An exact match stops the search
-      stores.exact = exact;
-      assert.strictEqual(this.webda.getModelStore(class Exact extends Model {} as any), exact);
+      assert.strictEqual(this.webda.getModelStore(Listed as any), closest);
+      services.exact = exact;
+      assert.strictEqual(this.webda.getModelStore(Listed as any), exact);
     } finally {
-      stub.restore();
+      [...Object.keys(stores), "exact"].forEach(name => delete services[name]);
     }
   }
 
   @test
-  registerBeansSkipsMissingAndConfiguredOnes() {
+  async registerBeansSkipsMissingAndConfiguredOnes() {
     const core: any = this.webda;
     const application: any = core.application;
     const beans = application.beans;
     const configuration = core.configuration;
+    const { applicationConfiguration } = core;
+    core.applicationConfiguration = {
+      ...applicationConfiguration,
+      parameters: { ...applicationConfiguration.parameters, ignoreBeans: false }
+    };
     class Unfiltered {}
     try {
       // An application without beans
@@ -333,12 +343,14 @@ class CoreTest extends WebdaInternalTest {
         type: "WebdaTest/Unfiltered"
       });
       assert.strictEqual(core.moddas.Unfiltered, Unfiltered);
-      // Its configuration can be updated like any other service
-      this.webda.updateConfiguration({ services: { Unfiltered: { custom: "value" } } });
+      // Its configuration can be updated like any other service, while the application runs
+      State.getStateStatus(core).state = "ready";
+      await this.webda.updateConfiguration({ services: { Unfiltered: { custom: "value" } } });
       assert.strictEqual(core.configuration.Unfiltered.custom, "value");
       assert.strictEqual(core.configuration.Unfiltered.type, "WebdaTest/Unfiltered");
     } finally {
       application.beans = beans;
+      core.applicationConfiguration = applicationConfiguration;
       delete core.moddas.Unfiltered;
       core.configuration = configuration;
     }
@@ -551,27 +563,11 @@ class AdditionalCoreDirectoryCoverageTest extends WebdaInternalTest {
     registerInteruptableProcess(proc);
 
     // 3. hooks.ts useModelRepository
-    assert.ok(useModelRepository("Webda/User"));
+    assert.strictEqual(useModelRepository("Webda/User"), useRepository(User));
 
     // 4. core.ts getModelStore(instance), getModelStore(undefined), getModelStoreCached scores, getApiUrl, getLocales, slow initService, stop with interruptables, deserialize
     assert.ok(this.webda.getModelStore(new User()));
     assert.throws(() => this.webda.getModelStore(undefined as any), /Model not found/);
-
-    const app = useApplication();
-    const origGetImpl = app.getImplementations.bind(app);
-    try {
-      const storeScore2: any = { handleModel: () => 2 };
-      const storeScore1: any = { handleModel: () => 1 };
-      const storeScore0: any = { handleModel: () => 0 };
-      app.getImplementations = () => ({ s2: storeScore2, s1: storeScore1 }) as any;
-      class DummyModel1 {}
-      assert.strictEqual((this.webda as any).getModelStoreCached(DummyModel1), storeScore1);
-      app.getImplementations = () => ({ s0: storeScore0 }) as any;
-      class DummyModel0 {}
-      assert.strictEqual((this.webda as any).getModelStoreCached(DummyModel0), storeScore0);
-    } finally {
-      app.getImplementations = origGetImpl;
-    }
 
     // The application parameters, not a key of the services configuration
     const applicationConfiguration = this.webda.applicationConfiguration;

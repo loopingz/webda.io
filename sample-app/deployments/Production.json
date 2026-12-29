@@ -2,10 +2,7 @@
   "$schema": "../.webda/deployment.schema.json",
   "uuid": "Production",
   "parameters": {
-    "website": {
-      "path": "./wui",
-      "url": "prod.webda-demo.com"
-    },
+    "website": "https://prod.webda-demo.com",
     "requestLimit": "1mb",
     "region": "eu-west-1",
     "accessKeyId": "PROD_KEY",
@@ -38,9 +35,7 @@
       },
       "Certificates": {
         "sampleapp.webda.io": {
-          "alt": [
-            "*.sampleapp.webda.io"
-          ]
+          "alt": ["*.sampleapp.webda.io"]
         }
       },
       "Lambda": {

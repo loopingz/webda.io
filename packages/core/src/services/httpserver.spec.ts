@@ -9,7 +9,7 @@ import * as nodeOs from "node:os";
 import * as nodePath from "node:path";
 import { once } from "node:events";
 import { PassThrough, Readable, Writable } from "node:stream";
-import { WebdaApplicationTest } from "../test/index.js";
+import { changeParameters, getStartReads, type TestApplication, WebdaApplicationTest } from "../test/index.js";
 import { HttpServer, HttpServerParameters } from "./httpserver.service.js";
 import { InsufficientScope } from "./scopeauthorizer.js";
 import { ServiceParameters } from "./serviceparameters.js";
@@ -29,6 +29,7 @@ import { Context } from "../contexts/icontext.js";
 import { Service } from "./service.js";
 import * as WebdaError from "../errors/errors.js";
 import { useRouter } from "../rest/hooks.js";
+import { useCore } from "../core/hooks.js";
 import { UnknownStoredTypeError } from "@webda/models";
 import { CancelablePromise } from "@webda/utils";
 import * as http2 from "node:http2";
@@ -3583,5 +3584,71 @@ class HttpServerTest extends WebdaApplicationTest {
     } finally {
       await server.stop();
     }
+  }
+}
+
+@suite
+class HttpServerConfigurationTest extends WebdaApplicationTest {
+  getTestConfiguration(): any {
+    return { parameters: { ignoreBeans: true }, services: { Web: { type: "Webda/HttpServer", port: 0 } } };
+  }
+
+  async tweakApp(app: TestApplication): Promise<void> {
+    await super.tweakApp(app);
+    app.addModda("Webda/HttpServer", HttpServer);
+  }
+
+  @test
+  async theServerListensAgainWhenItsSocketChanges() {
+    const web = useCore().getService<HttpServer>("Web");
+    const status = (protocol: typeof http | typeof https) =>
+      new Promise<number>((resolve, reject) => {
+        const { port } = web.address() as net.AddressInfo;
+        protocol
+          .get({ hostname: "127.0.0.1", port, path: "/nowhere", rejectUnauthorized: false, agent: false }, res => {
+            res.resume();
+            resolve(res.statusCode!);
+          })
+          .on("error", reject);
+      });
+    assert.deepStrictEqual(getStartReads("Web"), []);
+    await web.start("127.0.0.1");
+    try {
+      const plain = web.server as http.Server;
+      assert.strictEqual(await status(http), 404);
+      // A limit is given to the server that listens
+      assert.deepStrictEqual(await changeParameters({ Web: { maxConnections: 12 } }), []);
+      assert.strictEqual(web.server, plain);
+      assert.strictEqual(plain.maxConnections, 12);
+
+      const tls = { key: certs.server.key, cert: certs.server.cert };
+      assert.deepStrictEqual(await changeParameters({ Web: tls }), []);
+      const secure = web.server;
+      assert.notStrictEqual(secure, plain);
+      assert.deepStrictEqual([plain.listening, secure.listening], [false, true]);
+      assert.strictEqual(await status(https), 404);
+
+      // A certificate that cannot be read is refused: the server listens again with the former one
+      const messages = await changeParameters({ Web: { ...tls, cert: "/nowhere/cert.pem" } });
+      assert.match(messages.join(), /Web refuses its new parameters and keeps the former ones/);
+      assert.strictEqual(secure.listening, false);
+      assert.strictEqual(await status(https), 404);
+
+      const free = net.createServer().listen(0, "127.0.0.1");
+      await once(free, "listening");
+      const { port } = free.address() as net.AddressInfo;
+      await new Promise(resolve => free.close(resolve));
+      assert.deepStrictEqual(await changeParameters({ Web: { port } }), []);
+      assert.strictEqual((web.address() as net.AddressInfo).port, port);
+      assert.strictEqual(await status(http), 404);
+    } finally {
+      await web.stop();
+    }
+    // Stopped, it does not listen again
+    const stopped = web.server;
+    await changeParameters({ Web: { h2c: true } });
+    assert.strictEqual(web.server, stopped);
+    assert.strictEqual(stopped.listening, false);
+    await changeParameters({});
   }
 }

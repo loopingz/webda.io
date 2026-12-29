@@ -23,27 +23,34 @@ export class FileLoggerService<
    * @returns the result
    */
   resolve() {
-    if (this.parameters.file === undefined) {
-      throw new Error("You must specify a file to log into");
-    }
-    this.workoutLogger = new FileLogger(
-      useWorkerOutput(),
-      this.parameters.logLevel,
-      this.parameters.file,
-      this.parameters.sizeLimit,
-      this.parameters.format,
-      this.getMode()
-    );
+    this.parameters.with(params => {
+      if (params.file === undefined) {
+        throw new Error("You must specify a file to log into");
+      }
+      const logger = new FileLogger(
+        useWorkerOutput(),
+        params.logLevel,
+        params.file,
+        params.sizeLimit,
+        params.format,
+        this.getMode(params.mode)
+      );
+      this.workoutLogger = logger;
+      return () => {
+        logger.close();
+        logger.outputStream?.close();
+      };
+    });
     return super.resolve();
   }
 
   /**
    * Get the permissions of the files
+   * @param mode - the parameter
    * @returns the mode, undefined for the default one
    * @throws Error if the parameter is not octal digits
    */
-  protected getMode(): number | undefined {
-    const { mode } = this.parameters;
+  protected getMode(mode: T["mode"]): number | undefined {
     if (mode === undefined) {
       return undefined;
     }

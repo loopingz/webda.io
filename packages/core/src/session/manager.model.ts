@@ -10,7 +10,8 @@ import { Duration, getUuid } from "@webda/utils";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { getSessionCredential, Session, type SessionCredential, setSessionCredential } from "./session.js";
 import { rememberUser } from "./user.js";
-import { useCertificateResolver, useService, useUserResolver } from "../core/hooks.js";
+import { useCertificateResolver, useCore, useService, useUserResolver } from "../core/hooks.js";
+import { useCoreEvents } from "../events/events.js";
 import type { IUser } from "../models/types.js";
 import { runAsSystem } from "../contexts/execution.js";
 import { isNotFound, SessionNotEnded } from "../errors/errors.js";
@@ -658,8 +659,8 @@ export class CookieSessionParameters extends ServiceParameters {
 /**
  * SessionManager that store info in a cookie
  *
- * If SessionStore service exists, only uuid is in the cookie
- * the rest of data is stored within the session store
+ * The cookie is signed, not encrypted: its holder can read everything the session contains. With {@link sessionModel}
+ * the cookie only names a record that holds the session.
  *
  * @WebdaModda
  */
@@ -673,7 +674,9 @@ export class CookieSessionManager<
   cryptoService: CryptoService;
 
   /**
-   * Session model
+   * Repository of the records that hold the sessions, set by a subclass: without it the cookie holds the session
+   *
+   * No parameter sets it, and no service is used for its name.
    */
   sessionModel: Repository<ModelClass<SessionModel>>;
 
@@ -681,6 +684,38 @@ export class CookieSessionManager<
    * What each request loaded: a save compares it with the session to end the one that was replaced
    */
   protected loaded = new WeakMap<object, LoadedSession>();
+
+  /**
+   * @override
+   */
+  async init(): Promise<this> {
+    await super.init();
+    // A subclass can set its session model at any time of its own init()
+    useCoreEvents("Webda.Init.Services", () => this.checkSessionStore(), true);
+    return this;
+  }
+
+  /**
+   * Warn when the configuration has a session store: Webda 3 kept the sessions in it, here they stay in the cookie
+   */
+  protected checkSessionStore(): void {
+    if (this.sessionModel) return;
+    const { services = {}, parameters = {} } = useCore().applicationConfiguration ?? {};
+    const found = [
+      ...Object.keys(services)
+        .filter(name => /^sessionstore$/i.test(name))
+        .map(name => `the service ${name}`),
+      ...("sessionStore" in parameters ? ["the parameter sessionStore"] : []),
+      ...(services[this.getName()]?.sessionStore ? [`the parameter sessionStore of ${this.getName()}`] : [])
+    ];
+    if (found.length === 0) return;
+    this.log(
+      "WARN",
+      `The sessions are not kept in a store: ${found.join(" and ")} has no effect on them. The cookie holds the whole ` +
+        "session, signed but readable by its user. To keep it on the server, set `sessionModel` in a class that " +
+        "extends CookieSessionManager"
+    );
+  }
 
   /**
    * @override

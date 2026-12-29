@@ -438,6 +438,23 @@ const KEYS_PATCH_ATTEMPTS = 5;
  */
 const REENCRYPTION_PASSES = 5;
 /**
+ * Parameters that checking, loading, creating, rotating and retiring the keys read
+ */
+const KEYS_PARAMETERS = [
+  "asymetricOptions",
+  "asymetricType",
+  "autoCreate",
+  "autoRotate",
+  "keyActiveLifespan",
+  "keyLifespan",
+  "keysEncrypter",
+  "keysFile",
+  "keysMigration",
+  "keysRefresh",
+  "retireWithoutReencryption",
+  "symetricKeyLength"
+] as const;
+/**
  * Times a value changed by another write is read again
  */
 const REENCRYPTION_ATTEMPTS = 3;
@@ -838,6 +855,11 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   protected keysFileBroken: boolean = false;
 
   /**
+   * Whether {@link useKeysParameters} follows the parameters: `init()` can run again
+   */
+  protected followsKeysParameters: boolean = false;
+
+  /**
    * @override
    */
   async init(): Promise<this> {
@@ -845,26 +867,55 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     CryptoService.encrypters["self"] = this;
     this.starting = true;
     try {
-      await this.orFatal(async () => this.checkKeysWrapper());
-      if (this.isKeysMigration()) {
-        this.log("WARN", `keysMigration (${KEYS_MIGRATION_ENV}) is on: turn it off once the keys are wrapped`);
-      }
-      // Load keys
-      if (this.parameters.keysFile) {
-        // Fail now rather than with "No keys" at first use
-        await this.orFatal(() => this.refreshKeysFile());
-        this.warnRotationDue();
-        return this;
-      }
-      this.nextRefresh = this.now() + this.parameters.keysRefresh * 1000;
-      if ((await this.orFatal(() => this.load())) && this.current) {
-        await this.orFatal(() => this.wrapStoredKeys());
-        await this.maintainKeys();
-      } else if (this.parameters.autoCreate) {
-        await this.createFirstKey();
+      if (this.followsKeysParameters) {
+        await this.useKeysParameters(this.parameters);
+      } else {
+        this.followsKeysParameters = true;
+        await this.parameters.with(params => this.useKeysParameters(params));
       }
     } finally {
       this.starting = false;
+    }
+    return this;
+  }
+
+  /**
+   * Check the wrapper of the keys, then load, wrap, create, rotate and retire the keys
+   *
+   * It runs at start, where a failure is fatal, and again when one of {@link KEYS_PARAMETERS} changes: the change is
+   * refused when the wrapper does not protect the keys, when no stored key can be used with it or when the keys file
+   * cannot be read.
+   * @param params - the parameters
+   */
+  protected async useKeysParameters(params: CryptoServiceParameters): Promise<void> {
+    // The steps below read them on the service after an await, where a read is not seen
+    KEYS_PARAMETERS.forEach(name => params[name]);
+    await this.orFatal(async () => this.checkKeysWrapper());
+    if (this.isKeysMigration()) {
+      this.log("WARN", `keysMigration (${KEYS_MIGRATION_ENV}) is on: turn it off once the keys are wrapped`);
+    }
+    if (!this.starting) {
+      // What was accepted or logged with the former parameters is decided again
+      this.unwrapped.clear();
+      this.nextUntrustedLog = 0;
+      this.keysFileSignature = undefined;
+    }
+    if (params.keysFile) {
+      const broken = this.starting || this.keysFileBroken;
+      // Fail now rather than with "No keys" at first use
+      await this.orFatal(() => this.refreshKeysFile());
+      if (this.keysFileBroken && !broken) {
+        throw new Error(`keysFile ${this.getKeysFile()} cannot be used`);
+      }
+      this.warnRotationDue();
+      return;
+    }
+    this.nextRefresh = this.now() + params.keysRefresh * 1000;
+    if ((await this.orFatal(() => this.load())) && this.current) {
+      await this.orFatal(() => this.wrapStoredKeys());
+      await this.maintainKeys();
+    } else if (params.autoCreate && (this.starting || !this.hasKey(this.current))) {
+      await this.createFirstKey();
     }
     if (!this.getKeysWrapper() && !useCore().isDebug()) {
       this.log(
@@ -872,7 +923,6 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
         `The keys are stored in clear in the registry: set keysEncrypter or ${KEYS_SECRET_ENV}, or read them from a keysFile`
       );
     }
-    return this;
   }
 
   /**

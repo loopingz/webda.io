@@ -1,10 +1,7 @@
 {
   "$schema": "../.webda/deployment.schema.json",
   "parameters": {
-    "website": {
-      "path": "./wui",
-      "url": "prod.webda-demo.com"
-    },
+    "website": "https://prod.webda-demo.com",
     "requestLimit": "1mb",
     "region": "eu-west-1",
     "accessKeyId": "PROD_KEY",

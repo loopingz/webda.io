@@ -36,6 +36,10 @@ export interface CallLimits {
    * For all the anonymous callers
    */
   anonymous: number;
+  /**
+   * Milliseconds after which an operation that goes on without its client only counts for its caller
+   */
+  abandonDelay: number;
 }
 
 /**
@@ -81,13 +85,9 @@ export class RunningCalls {
 
   /**
    * Create a new RunningCalls instance
-   * @param limits - how many calls can run at the same time
-   * @param abandonDelay - milliseconds after which an operation that goes on without its client only counts for its caller
+   * @param limits - how many calls can run at the same time, read at each call
    */
-  constructor(
-    private readonly limits: CallLimits,
-    private readonly abandonDelay: number
-  ) {}
+  constructor(private readonly limits: CallLimits) {}
 
   /**
    * Number of places taken
@@ -148,7 +148,7 @@ export class RunningCalls {
       timer = setTimeout(() => {
         useLog("WARN", `MCP call of ${operationId} was stopped, but its operation still runs`);
         release(shared);
-      }, this.abandonDelay);
+      }, this.limits.abandonDelay);
       timer.unref();
     };
     if (signal.aborted) abandon();

@@ -5,6 +5,9 @@ import { Queue } from "../index.js";
 import { MemoryQueue, MemoryQueueParameters } from "./memoryqueue.service.js";
 import { QueueTest } from "./queue.spec.js";
 import { CancelablePromise } from "@webda/utils";
+import { WebdaApplicationTest } from "../test/application.js";
+import { changeParameters, getStartReads } from "../test/parameterchanges.js";
+import { useCore } from "../core/hooks.js";
 
 class Title {
   title: string;
@@ -405,5 +408,34 @@ class MemoryQueueTest extends QueueTest {
     assert.deepStrictEqual(order.extra, { a: 1 });
     assert.deepStrictEqual(this.queue.unserialize("null", Order), new Order());
     assert.deepStrictEqual(this.queue.unserialize('{"id":1}'), { id: 1 });
+  }
+}
+
+@suite
+class MemoryQueueParametersChangeTest extends WebdaApplicationTest {
+  /** @override */
+  getTestConfiguration(): any {
+    return {
+      parameters: { ignoreBeans: true },
+      services: { Queue: { type: "Webda/MemoryQueue", workerDelayer: { type: "exponential", interval: 3 } } }
+    };
+  }
+
+  @test
+  async delayersFollowTheirParameters() {
+    const queue: any = useCore().getServices()["Queue"];
+    assert.deepStrictEqual(getStartReads("Queue"), []);
+    assert.strictEqual(queue.delayer(2), 6);
+    assert.deepStrictEqual(
+      await changeParameters({
+        Queue: { workerDelayer: { type: "exponential", interval: 7 }, idleDelayer: { type: "linear", interval: 11 } }
+      }),
+      []
+    );
+    assert.strictEqual(queue.delayer(2), 14);
+    assert.strictEqual(queue.getIdleDelay(2), 11);
+    assert.deepStrictEqual(await changeParameters({}), []);
+    assert.strictEqual(queue.delayer(2), 6);
+    assert.strictEqual(queue.getIdleDelay(1), 50);
   }
 }

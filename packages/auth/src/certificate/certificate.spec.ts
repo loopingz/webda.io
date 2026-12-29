@@ -16,6 +16,7 @@ import {
   useService,
   WebdaError
 } from "@webda/core";
+import { changeParameters } from "@webda/core/lib/test/index.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import {
   createCertificate,
@@ -738,22 +739,57 @@ class CertificateProviderTest extends AuthTest {
     assert.strictEqual(useCertificateResolver(), this.provider);
   }
 
+  @test
+  aChangeOfTheAuthoritiesApplies() {
+    const provider: any = this.provider;
+    const params = provider.getParameters();
+    const { authorities, roles, allowedSubjects } = params;
+    const change = (values: any) =>
+      params.update(values, Object.fromEntries(Object.keys(values).map(name => [name, true])));
+    const known = () => provider.cache.set("known", { value: { userId: "u" } }).get("known");
+    try {
+      known();
+      change({ authorities: { ours: this.pki.files.ours } });
+      assert.strictEqual(provider.cache.get("known"), undefined);
+      assert.strictEqual(provider.authorities.filter((authority: any) => authority.alias === "ours").length, 1);
+      assert.throws(() => change({ authorities: { ours: "/does/not/exist.pem" } }), /cannot read the CA/);
+      change({ authorities });
+      // What a certificate gives is not kept from the former parameters
+      known();
+      change({ roles: { "O=Webda": ["admin"] } });
+      assert.strictEqual(provider.cache.get("known"), undefined);
+      known();
+      assert.throws(() => change({ allowedSubjects: ["("] }), /is not a regular expression/);
+    } finally {
+      change({ authorities, roles, allowedSubjects });
+    }
+  }
+
   // The last one: the application it starts takes the models of the suite with its own stores
   @test
   async aNameOfSeveralAuthoritiesStopsTheApplication() {
     const { files } = this.pki;
-    const start = async (authorities?: any) => {
+    const start = async (
+      authorities?: any,
+      clientCa: string[] = [files.ours, files.partner],
+      run: () => void | Promise<void> = () => {}
+    ) => {
       const configuration = this.getTestConfiguration.bind(this);
       this.getTestConfiguration = () => {
         const config: any = configuration();
         Object.assign(config.services.CertificateProvider, { identityField: "san.email", authorities });
-        config.services.HttpServer = { type: "Webda/HttpServer", clientCa: [files.ours, files.partner] };
+        config.services.HttpServer = { type: "Webda/HttpServer", ...(clientCa.length ? { clientCa } : {}) };
         return config;
       };
       try {
         await runWithInstanceStorage({}, async () => {
           const core = await this.buildWebda();
-          await core.init().finally(() => core.stop());
+          try {
+            await core.init();
+            await run();
+          } finally {
+            await core.stop();
+          }
         });
       } finally {
         this.getTestConfiguration = configuration;
@@ -761,6 +797,18 @@ class CertificateProviderTest extends AuthTest {
     };
     await assert.rejects(() => start(), WebdaError.FatalInitError);
     await start({ ours: files.ours, partner: files.partner });
+    // A proxy that is trusted after the start is reported, once
+    const messages: string[][] = [];
+    await start(undefined, [], async () => {
+      for (const clientCertHeader of ["x-client-cert", "x-other-cert"]) {
+        messages.push(await changeParameters({ HttpServer: { clientCertHeader } }));
+      }
+    });
+    assert.match(messages[0].join(), /^WARN .*The CAs trusted by the proxy are not known/);
+    assert.deepStrictEqual(
+      messages[1].filter(message => !message.startsWith("WARN HttpServer may only use")),
+      []
+    );
     // The other application removed its own
     registerCertificateResolver(this.provider);
   }

@@ -7,7 +7,7 @@ import { networksOf, RunningCalls, type Caller } from "./calls.js";
 
 @suite
 class RunningCallsTest {
-  calls = new RunningCalls({ session: 3, caller: 4, anonymous: 6 }, 1000);
+  calls = new RunningCalls({ session: 3, caller: 4, anonymous: 6, abandonDelay: 1000 });
 
   /**
    * Start a call of a new session
@@ -22,7 +22,7 @@ class RunningCallsTest {
 
   @test
   aCallerHasOnlyAShare() {
-    const calls = (this.calls = new RunningCalls({ session: 3, caller: 4, anonymous: 6 }, 1000));
+    const calls = (this.calls = new RunningCalls({ session: 3, caller: 4, anonymous: 6, abandonDelay: 1000 }));
     const network = ["2001:db8::1", "2001:db8:0:0:1::2", "2001:db8::ffff", "2001:db8::3"];
     const ends = network.map(address => this.start({ address }));
     assert.throws(() => this.start({ address: "2001:DB8::9" }), WebdaError.TooManyRequests);
@@ -74,7 +74,7 @@ class RunningCallsTest {
 
   @test
   anOperationThatGoesOnCountsForItsCaller() {
-    this.calls = new RunningCalls({ session: 3, caller: 2, anonymous: 3 }, 1000);
+    this.calls = new RunningCalls({ session: 3, caller: 2, anonymous: 3, abandonDelay: 1000 });
     this.withClock(warnings => {
       const session = {};
       const address = "10.0.0.1";
@@ -109,7 +109,7 @@ class RunningCallsTest {
 
   @test
   aSiteHasLessThanAllThePlaces() {
-    this.calls = new RunningCalls({ session: 3, caller: 25, anonymous: 100 }, 1000);
+    this.calls = new RunningCalls({ session: 3, caller: 25, anonymous: 100, abandonDelay: 1000 });
     let running = 0;
     for (let network = 0; network < 8; network++) {
       for (let i = 0; i < 25; i++) {
@@ -127,7 +127,7 @@ class RunningCallsTest {
 
   @test
   theRefusedNetworksAreLogged() {
-    this.calls = new RunningCalls({ session: 3, caller: 1, anonymous: 2 }, 1000);
+    this.calls = new RunningCalls({ session: 3, caller: 1, anonymous: 2, abandonDelay: 1000 });
     this.withClock(warnings => {
       const address = "10.0.0.1";
       this.start({ address });

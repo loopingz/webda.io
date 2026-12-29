@@ -205,7 +205,9 @@ export class RelationIntegrity<T extends RelationIntegrityParameters = RelationI
    */
   async init(): Promise<this> {
     await super.init();
-    this.hookRepositories();
+    this.parameters.with(({ enabled }) => {
+      if (enabled) this.hookRepositories();
+    });
     return this;
   }
 
@@ -239,8 +241,12 @@ export class RelationIntegrity<T extends RelationIntegrityParameters = RelationI
       }
       const identifiers = new Set([identifier]);
       this.hooked.set(repository, identifiers);
-      repository.on("Delete", (evt: any) => this.beforeDelete(identifiers, repository, evt.object_id));
-      repository.on("Deleted", (evt: any) => this.afterDelete(identifiers, repository, evt.object_id));
+      repository.on("Delete", (evt: any) =>
+        this.parameters.enabled ? this.beforeDelete(identifiers, repository, evt.object_id) : undefined
+      );
+      repository.on("Deleted", (evt: any) =>
+        this.parameters.enabled ? this.afterDelete(identifiers, repository, evt.object_id) : undefined
+      );
     }
   }
 

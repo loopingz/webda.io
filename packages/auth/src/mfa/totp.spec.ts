@@ -12,6 +12,7 @@ import {
   useService,
   WebdaError
 } from "@webda/core";
+import { changeParameters } from "@webda/core/lib/test/index.js";
 import type { TestApplication } from "@webda/core/lib/test/objects.js";
 import { AuthTest } from "../test/authtest.js";
 import { addStubProviders, stubProvidersConfig } from "../test/stubprovider.js";
@@ -243,6 +244,33 @@ class TotpTest extends AuthTest {
 
     // Replay of same code is rejected with identical 401 InvalidMfaCode
     await rejectsWith(() => this.op("User.Mfa.Verify", { method: "totp", code: validCode }, ctx), InvalidMfaCode);
+  }
+
+  @test
+  async theThrottleAndTheWindowFollowTheConfiguration() {
+    const verify = (ctx: any, code: string) => this.op("User.Mfa.Verify", { method: "totp", code }, ctx);
+    const enrolled = async () => {
+      const { ctx, email, password } = await this.registerUser();
+      const { secret }: any = await this.op("User.Mfa.Enroll", { method: "totp" }, ctx);
+      await this.op("User.Mfa.Confirm", { method: "totp", code: hotp(secret, totpStep()) }, ctx);
+      await this.op("Auth.Logout", {}, ctx);
+      await this.op("Auth.Email.Login", { email, password }, ctx);
+      return { ctx, secret };
+    };
+    try {
+      const { ctx, secret } = await enrolled();
+      const ahead = () => hotp(secret, totpStep() + 5);
+      await rejectsWith(() => verify(ctx, ahead()), InvalidMfaCode);
+      assert.deepStrictEqual(await changeParameters({ totpService: { window: 6 } }), []);
+      assert.strictEqual(((await verify(ctx, ahead())) as any).status, "ok");
+      const throttle = { failedBeforeDelay: 1, lockout: 900000 };
+      assert.deepStrictEqual(await changeParameters({ totpService: { throttle } }), []);
+      const other = await enrolled();
+      await rejectsWith(() => verify(other.ctx, "999999"), InvalidMfaCode);
+      await rejectsWith(() => verify(other.ctx, "999999"), Throttled);
+    } finally {
+      await changeParameters({});
+    }
   }
 
   @test

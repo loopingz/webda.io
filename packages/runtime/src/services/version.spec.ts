@@ -2,6 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import { installConfigurationFactories, useApplication, useRouter } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
+import { getStartReads } from "@webda/core/lib/test/index.js";
 import { VersionService, VersionServiceParameters } from "./version.service.js";
 
 @suite
@@ -25,6 +26,15 @@ class VersionTest extends WebdaApplicationTest {
   async beforeAll(): Promise<void> {
     await super.beforeAll();
     useRouter().remapRoutes();
+  }
+
+  /**
+   * A parameter that the service reads when it starts is read in a `parameters.with()` callback, or is listed here: its
+   * change is applied with a warning
+   */
+  @test
+  whatIsOnlyReadAtTheStart() {
+    assert.deepStrictEqual(getStartReads("Forced"), ["url"]);
   }
 
   @test

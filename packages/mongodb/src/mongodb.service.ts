@@ -16,7 +16,8 @@ import {
   keyToken,
   readPageToken,
   UpdateConditionFailError,
-  useModelMetadata
+  useModelMetadata,
+  ServiceParameters
 } from "@webda/core";
 import type {
   CountResult,
@@ -979,30 +980,56 @@ export class MongoStore<K extends MongoParameters = MongoParameters> extends Sto
 
   /**
    * Connect to MongoDB if not already connected
+   * @param params - the parameters of the connection
    * @returns the collection
    */
-  async _connect(): Promise<Collection<Document>> {
+  async _connect(params?: MongoParameters): Promise<Collection<Document>> {
+    // Read even when the connection is there: the callback that follows them may come after a first statement. A
+    // statement that comes before it uses the parameters of the moment, which the callback follows
+    const { mongoUrl, options, database, databaseOptions, collection } =
+      params ??
+      ServiceParameters.untracked(() => {
+        const { mongoUrl, options, database, databaseOptions, collection } = this.parameters;
+        return { mongoUrl, options, database, databaseOptions, collection };
+      });
     this._connectPromise ??= (async () => {
-      const client = new MongoClient(
-        SecretString.unwrap(this.parameters.mongoUrl) as string,
-        SecretString.unwrap(this.parameters.options)
-      );
+      const client = new MongoClient(SecretString.unwrap(mongoUrl) as string, SecretString.unwrap(options));
       // Kept before it connects, and again after: stop() may have run meanwhile, and runs again after a late init()
       this._client = client;
       await client.connect();
       this._client = client;
-      this._db = client.db(this.parameters.database, this.parameters.databaseOptions);
-      this._collection = this._db.collection(this.parameters.collection);
+      this._db = client.db(database, databaseOptions);
+      this._collection = this._db.collection(collection);
       return this._collection;
     })();
     return this._connectPromise;
   }
 
   /**
+   * Close the connection: the next statement opens one with the current parameters
+   */
+  protected async disconnect(): Promise<void> {
+    const client = this._client;
+    this._connectPromise = undefined;
+    this._client = undefined;
+    this._db = undefined;
+    this._collection = undefined;
+    await client?.close();
+  }
+
+  /**
    * @override
    */
   async init(): Promise<this> {
-    await this._connect();
+    await this.parameters.with(async params => {
+      try {
+        await this._connect(params);
+      } catch (err) {
+        await this.disconnect();
+        throw err;
+      }
+      return () => this.disconnect();
+    });
     return super.init();
   }
 
@@ -1010,12 +1037,7 @@ export class MongoStore<K extends MongoParameters = MongoParameters> extends Sto
    * @override
    */
   async stop(): Promise<void> {
-    const client = this._client;
-    this._connectPromise = undefined;
-    this._client = undefined;
-    this._db = undefined;
-    this._collection = undefined;
-    await client?.close();
+    await this.disconnect();
     await super.stop();
   }
 
@@ -1045,7 +1067,9 @@ export class MongoStore<K extends MongoParameters = MongoParameters> extends Sto
    * @override
    */
   getRawTables(): RawTable[] {
-    return [{ name: this.parameters.collection, root: this.getTableRoot(), models: this.getServedModels() }];
+    // Listed for each scan: it is never the collection of the start
+    const name = ServiceParameters.untracked(() => this.parameters.collection);
+    return [{ name, root: this.getTableRoot(), models: this.getServedModels() }];
   }
 
   /**

@@ -7,7 +7,8 @@ import * as http from "node:http";
 import * as http2 from "node:http2";
 import { connect, type AddressInfo, type Socket } from "node:net";
 import { useApplication } from "../application/hooks.js";
-import { useContext } from "../contexts/execution.js";
+import { runWithContext, useContext } from "../contexts/execution.js";
+import { HttpContext } from "../contexts/httpcontext.js";
 import { SimpleOperationContext } from "../contexts/simplecontext.js";
 import { WebContext } from "../contexts/webcontext.js";
 import { useService } from "../core/hooks.js";
@@ -15,9 +16,10 @@ import { useInstanceStorage } from "../core/instancestorage.js";
 import { callOperation, registerOperation } from "../core/operations.js";
 import { registerSchema } from "../schemas/hooks.js";
 import type { TestApplication } from "../test/index.js";
-import { WebdaApplicationTest } from "../test/index.js";
+import { changeParameters, getStartReads, WebdaApplicationTest } from "../test/index.js";
 import { HttpServer, HttpServerParameters } from "./httpserver.service.js";
-import { BinaryService } from "./binary.service.js";
+import { WEBDA_STORAGE } from "@webda/models";
+import { BinariesImpl, BinaryService } from "./binary.service.js";
 import { Service } from "./service.js";
 import { ServiceParameters } from "./serviceparameters.js";
 
@@ -382,6 +384,49 @@ class RequestBodyTest extends WebdaApplicationTest {
       assert.strictEqual(answer.status, status, `${size}: ${answer.body}`);
     }
     assert.deepStrictEqual(calls, [100]);
+  }
+
+  @test
+  theServerAndTheTransportsReadFewParametersOnlyAtTheirStart() {
+    assert.deepStrictEqual(getStartReads("HttpServer"), []);
+    assert.deepStrictEqual(getStartReads("RESTService"), ["exposeOpenAPI", "operations"]);
+    assert.deepStrictEqual(getStartReads("ById"), ["openapi", "url"]);
+  }
+
+  @test
+  async theLimitsFollowTheConfiguration() {
+    const status = async (path: string, size: number) =>
+      (await this.send({ path, body: "a".repeat(size), headers: { "content-type": "text/plain" } })).status;
+    const upload: any = useService("Upload" as any);
+    const attribute = "files";
+    const instance: any = { getUUID: () => "u", patch: async () => {}, [attribute]: [{ hash: "a" }] };
+    const collection: any = new BinariesImpl();
+    collection.push({ hash: "a" });
+    collection[WEBDA_STORAGE] = { service: upload, __parent__: { instance, attribute } };
+    const challenge = () =>
+      runWithContext(new WebContext(new HttpContext("test.webda.io", "PUT", "/")), () =>
+        collection.attachChallenge({ hash: "0c", challenge: "0d", name: "x", mimetype: "a/b", size: 100 })
+      );
+    upload.putRedirectUrl = async () => ({ url: "https://signed.example/up" });
+    try {
+      assert.strictEqual(await status("/upload/one", LIMIT), 204);
+      assert.strictEqual(await status("/files/one", MAX_FILE), 204);
+      await challenge();
+      assert.deepStrictEqual(
+        await changeParameters({ HttpServer: { requestLimit: 10 }, Upload: { maxFileSize: 20, maxUploadSize: 99 } }),
+        []
+      );
+      assert.deepStrictEqual([await status("/upload/one", 11), await status("/upload/one", 10)], [413, 204]);
+      assert.deepStrictEqual([await status("/files/one", 21), await status("/files/one", 20)], [413, 204]);
+      await assert.rejects(challenge, /File too big/);
+      upload.checkBinariesCount(instance, attribute, 1);
+      assert.deepStrictEqual(await changeParameters({ Upload: { maxBinaries: 1 } }), []);
+      await assert.rejects(challenge, /holds at most 1/);
+      assert.strictEqual(await status("/files/one", MAX_FILE), 204);
+    } finally {
+      delete upload.putRedirectUrl;
+      await changeParameters({});
+    }
   }
 
   @test

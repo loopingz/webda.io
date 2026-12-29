@@ -82,7 +82,28 @@ export function getDeploymentFile(appPath: string, name: string): string {
  * @returns the deployment definition
  */
 export function loadDeployment(appPath: string, name: string): Deployment {
-  return FileUtils.load(getDeploymentFile(appPath, name)) || {};
+  const file = getDeploymentFile(appPath, name);
+  const deployment = FileUtils.load(file) || {};
+  checkServiceDeclarations(deployment.services, file);
+  return deployment;
+}
+
+/**
+ * Refuse a service declared by something else than an object, such as `false` or a YAML key without value
+ * @param services - the services of a configuration
+ * @param file - where they come from, for the message
+ * @throws CodeError INVALID_SERVICE with the name of the service and the file
+ */
+export function checkServiceDeclarations(services: Record<string, any> | undefined, file: string): void {
+  for (const [name, service] of Object.entries(services ?? {})) {
+    if (service === null || typeof service !== "object" || Array.isArray(service)) {
+      throw new WebdaError.CodeError(
+        "INVALID_SERVICE",
+        `The service ${name} of ${file} is ${JSON.stringify(service)}, it must be an object. ` +
+          `Remove it from the configuration that declares it if it must not run`
+      );
+    }
+  }
 }
 
 /**

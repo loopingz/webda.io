@@ -29,6 +29,7 @@ import {
   type OperationAuthorizer
 } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
+import { changeParameters, getStartReads } from "@webda/core/lib/test/index.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
 import { getQueryLimits, PrependCondition, setQueryLimits } from "@webda/ql";
@@ -1206,6 +1207,68 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     }
   }
 
+  /**
+   * A parameter that the service reads when it starts is read in a `parameters.with()` callback, or is listed here: its
+   * change is applied with a warning
+   */
+  @test
+  whatIsOnlyReadAtTheStart() {
+    // The schema is generated once
+    assert.deepStrictEqual(getStartReads("GraphQL"), [
+      "exposeMe",
+      "exposeOperations",
+      "globalSubscription",
+      "models",
+      "nameTransfomer",
+      "operationNaming",
+      "operations",
+      "queryMethod",
+      "url",
+      "userModel"
+    ]);
+  }
+
+  @test
+  async anExclusionByAChangeIsReported() {
+    const warning = (names: string, more = "") =>
+      `WARN GraphQL may only use the new value of ${names} once the application restarts: ` +
+      `it read it at its start, outside a parameters.with() callback${more}`;
+    try {
+      assert.deepStrictEqual(await changeParameters({ GraphQL: { operations: ["*", "!Person.Get"] } }), [
+        warning("operations", ": an operation that it excludes is still served until then")
+      ]);
+      await changeParameters({});
+      assert.deepStrictEqual(await changeParameters({ GraphQL: { exposeOperations: ["*", "!Person.Get"] } }), [
+        warning("exposeOperations", ": an operation that it excludes is still served until then")
+      ]);
+    } finally {
+      await changeParameters({});
+    }
+  }
+
+  @test
+  async theLimitsFollowTheConfiguration() {
+    const query = `{ a: Me { name } b: Me { name } c: Me { name } }`;
+    const codes = async (text = query) => (await this.gql(text, "test")).errors?.map((e: any) => e.extensions?.code);
+    const refused = async (limits: any, text?: string) => {
+      assert.deepStrictEqual(await changeParameters({ GraphQL: { limits } }), []);
+      return (await this.gql(text ?? query, "test")).errors?.[0].message;
+    };
+    try {
+      await Person.ref("test").create({ name: "test" } as any);
+      assert.strictEqual(await codes(), undefined);
+      assert.deepStrictEqual(await changeParameters({ GraphQL: { maxOperationsPerRequest: 2 } }), []);
+      assert.deepStrictEqual(await codes(), ["TOO_MANY_OPERATIONS"]);
+      assert.match(await refused({ depth: 1 }), /nested deeper than the limit of 1/);
+      assert.match(await refused({ responseSize: 10 }), /larger than the limit of 10 bytes/);
+      await assert.rejects(() => refused({ requestSize: 10 }), /Request oversized/);
+      await changeParameters({});
+      assert.strictEqual(await codes(), undefined);
+    } finally {
+      await changeParameters({});
+    }
+  }
+
   @test
   async aggregateFieldsCountAsOperations() {
     await Teacher.ref("t1").create({ name: "teacher" } as any);
@@ -1643,7 +1706,7 @@ class GraphQLServiceTest extends WebdaApplicationTest {
   @test
   async introspectionFollowsGraphiQL() {
     // Outside of the debug mode nobody reads the schema, and the errors do not name its fields
-    assert.strictEqual(this.service.parameters.introspection, false);
+    assert.strictEqual((this.service as any).isIntrospectionAllowed(), false);
     let result = await this.gql(`{ __schema { types { name } } }`);
     assert.strictEqual(result.data, undefined);
     assert.match(result.errors[0].message, /introspection has been disabled/);
@@ -1651,6 +1714,13 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     assert.strictEqual(result.errors[0].message, 'Cannot query field "Teachr" on type "Query".');
     assert.strictEqual((await this.gql(`{ __typename }`)).data.__typename, "Query");
     // A WebSocket message is limited like a request body
+    assert.strictEqual(this.service.wss.options.maxPayload, 1024 * 1024);
+    try {
+      assert.deepStrictEqual(await changeParameters({ GraphQL: { limits: { messageSize: 2048 } } }), []);
+      assert.strictEqual(this.service.wss.options.maxPayload, 2048);
+    } finally {
+      await changeParameters({});
+    }
     assert.strictEqual(this.service.wss.options.maxPayload, 1024 * 1024);
     assert.strictEqual(GraphQLService.createConfiguration({ limits: { depth: 5 } }).limits.depth, 5);
     assert.strictEqual(GraphQLService.createConfiguration({}).limits.fields, 1000);

@@ -24,6 +24,11 @@ vi.mock("@webda/core", async () => {
       Object.assign(this, params);
       return this;
     }
+
+    with(callback: (params: this) => void) {
+      callback(this);
+      return this;
+    }
   }
 
   class MockOperationsTransportParameters extends MockServiceParameters {
@@ -572,7 +577,7 @@ class GrpcServiceBuildRpcMapTest {
       }
     };
 
-    (service as any).buildRpcMap();
+    (service as any).buildRpcMap(service.getOperations(), "webda");
 
     assert.strictEqual((service as any).rpcToOperation.size, 2);
     assert.strictEqual((service as any).rpcToOperation.get("/webda.PostService/Create"), "Post.Create");
@@ -591,7 +596,7 @@ class GrpcServiceBuildRpcMapTest {
       someNumber: 42
     };
 
-    (service as any).buildRpcMap();
+    (service as any).buildRpcMap(service.getOperations(), "webda");
 
     assert.strictEqual((service as any).rpcToOperation.size, 0);
   }
@@ -606,7 +611,7 @@ class GrpcServiceBuildRpcMapTest {
       someObj: { requestSerialize: () => Buffer.alloc(0) } // no path
     };
 
-    (service as any).buildRpcMap();
+    (service as any).buildRpcMap(service.getOperations(), "webda");
 
     assert.strictEqual((service as any).rpcToOperation.size, 0);
   }
@@ -624,7 +629,7 @@ class GrpcServiceBuildRpcMapTest {
       }
     };
 
-    (service as any).buildRpcMap();
+    (service as any).buildRpcMap(service.getOperations(), "webda");
 
     // Post.Create is not in mockOperations, so it should not be mapped
     assert.strictEqual((service as any).rpcToOperation.size, 0);
@@ -638,7 +643,7 @@ class GrpcServiceBuildRpcMapTest {
     (service as any).definitions = undefined;
 
     // Should not throw
-    (service as any).buildRpcMap();
+    (service as any).buildRpcMap(service.getOperations(), "webda");
 
     assert.strictEqual((service as any).rpcToOperation.size, 0);
   }
@@ -655,7 +660,7 @@ class GrpcServiceBuildRpcMapTest {
       }
     };
 
-    (service as any).buildRpcMap();
+    (service as any).buildRpcMap(service.getOperations(), "webda");
 
     assert.strictEqual((service as any).rpcToOperation.size, 0);
   }

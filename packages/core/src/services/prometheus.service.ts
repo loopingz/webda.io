@@ -4,6 +4,7 @@ import { collectDefaultMetrics, Counter, Gauge, Histogram, register } from "prom
 import { Service } from "./service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { useCoreEvents } from "../events/events.js";
+import { useDynamicService } from "../core/hooks.js";
 import { WebContext } from "../contexts/webcontext.js";
 import { createSubnetChecker, normalizeIp } from "./subnetchecker.js";
 import * as WebdaError from "../errors/errors.js";
@@ -199,15 +200,16 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
   protected unsubscribe: (() => void)[] = [];
 
   /**
-   * Matcher of the allowed networks, with the list it was built from
+   * Matcher of the allowed networks
    */
-  private networks?: { subnets: string[]; check: (ip: string) => boolean };
+  private isAllowedNetwork: (ip: string) => boolean;
 
   /**
    * @override
    */
   initMetrics(): void {
-    if (this.parameters.includeRequestMetrics) {
+    // observeRequests() creates them when a change asks for them: this is not what the service keeps from its start
+    if (ServiceParameters.untracked(() => this.parameters.includeRequestMetrics)) {
       this.metrics = {
         http_request_total:
           <Counter>register.getSingleMetric(`${this.parameters.prefix}http_request_total`) ||
@@ -265,27 +267,24 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
   }
 
   /**
-   * Get the matcher of the allowed networks, built again only when a configuration update gives another list
+   * Build the matcher of the allowed networks
    *
-   * @returns a function telling if an address is in `allowedSubnets`
+   * @param subnets - the networks
+   * @returns a function telling if an address is in one of them
    * @throws Error when a network is invalid
    */
-  protected getNetworkChecker(): (ip: string) => boolean {
-    const subnets = this.parameters.allowedSubnets!;
-    if (this.networks?.subnets !== subnets) {
-      for (const network of subnets) {
-        try {
-          createSubnetChecker([network]);
-        } catch (err) {
-          throw new Error(
-            `${this.getName()}: allowedSubnets has an invalid network "${network}": use a CIDR or an IP address`,
-            { cause: err }
-          );
-        }
+  protected createNetworkChecker(subnets: string[]): (ip: string) => boolean {
+    for (const network of subnets) {
+      try {
+        createSubnetChecker([network]);
+      } catch (err) {
+        throw new Error(
+          `${this.getName()}: allowedSubnets has an invalid network "${network}": use a CIDR or an IP address`,
+          { cause: err }
+        );
       }
-      this.networks = { subnets, check: createSubnetChecker(subnets) };
     }
-    return this.networks!.check;
+    return createSubnetChecker(subnets);
   }
 
   /**
@@ -297,7 +296,7 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
    */
   isScraperAllowed(clientIp: string | undefined, authorization?: string): boolean {
     const { token } = this.parameters;
-    if (!clientIp || !this.getNetworkChecker()(normalizeIp(clientIp))) {
+    if (!clientIp || !this.isAllowedNetwork(normalizeIp(clientIp))) {
       return false;
     }
     if (!token) {
@@ -369,49 +368,91 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
    */
   resolve() {
     super.resolve();
-    // Before the port opens: an invalid network must stop the application, not fail each scrape
-    this.getNetworkChecker();
-    this.parameters.with(parameters => {
-      register.setDefaultLabels(parameters.labels);
-      if (!parameters.portNumber) {
-        this.addRoute(parameters.url || "/metrics", ["GET"], this.serveMetrics);
-      } else {
-        this.log("INFO", `Listening for prometheus scraper on ${parameters.bind || ""}:${parameters.portNumber}`);
-        // Close previous server if any
-        this.http?.close();
-        this.http = http
-          .createServer((req, res) => this.serveDedicated(req, res))
-          .listen(parameters.portNumber, parameters.bind);
+    this.parameters.with(({ labels }) => register.setDefaultLabels(labels));
+    this.parameters.with(({ allowedSubnets }) => {
+      this.isAllowedNetwork = this.createNetworkChecker(allowedSubnets!);
+    });
+    this.parameters.with(parameters => this.observeRequests(parameters));
+    return this;
+  }
+
+  /**
+   * Serve the metrics
+   * @returns this
+   */
+  async init(): Promise<this> {
+    await super.init();
+    await this.parameters.with(parameters => this.expose(parameters));
+    return this;
+  }
+
+  /**
+   * Serve the metrics on the dedicated port, or on a route of the application
+   * @param parameters - the service parameters
+   * @returns what stops serving them
+   */
+  protected async expose(parameters: T): Promise<() => void> {
+    const { portNumber, bind } = parameters;
+    const url = parameters.url || "/metrics";
+    if (!portNumber) {
+      this.addRoute(url, ["GET"], this.serveMetrics);
+      return () => {
+        const router = useDynamicService<any>("Router");
+        (router?.getRoutes()[router.getFinalUrl(url)] ?? [])
+          .filter((route: { executor: string }) => route.executor === this.getName())
+          .forEach((route: object) => router.removeRoute(url, route));
+      };
+    }
+    this.log("INFO", `Listening for prometheus scraper on ${bind || ""}:${portNumber}`);
+    const server = http.createServer((req, res) => this.serveDedicated(req, res));
+    await new Promise<void>((resolve, reject) => {
+      server.once("error", reject).listen(portNumber, bind, resolve);
+    });
+    this.http = server;
+    return () => {
+      server.close();
+      server.closeAllConnections();
+      if (this.http === server) this.http = undefined;
+    };
+  }
+
+  /**
+   * Record the requests, when the parameters ask for it
+   * @param parameters - the service parameters
+   */
+  protected observeRequests(parameters: T): void {
+    const { includeRequestMetrics, url } = parameters;
+    this.unsubscribe.splice(0).forEach(off => off());
+    // Only register on events if we need to get metrics
+    if (!includeRequestMetrics) {
+      return;
+    }
+    if (!this.metrics?.http_request_total) {
+      this.initMetrics();
+    }
+    const on: typeof useCoreEvents = (event, listener) => {
+      const off = useCoreEvents(event, listener);
+      this.unsubscribe.push(off);
+      return off;
+    };
+    on("Webda.Request", ({ context }) => {
+      if (context.getHttpContext().getRelativeUri() === url || !hasResult(<WebContext>context)) {
+        return;
       }
-      this.unsubscribe.splice(0).forEach(off => off());
-      // Only register on events if we need to get metrics
-      if (parameters.includeRequestMetrics) {
-        const on: typeof useCoreEvents = (event, listener) => {
-          const off = useCoreEvents(event, listener);
-          this.unsubscribe.push(off);
-          return off;
-        };
-        on("Webda.Request", ({ context }) => {
-          if (context.getHttpContext().getRelativeUri() === parameters.url || !hasResult(<WebContext>context)) {
-            return;
-          }
-          this.metrics.http_request_in_flight.inc();
-          context.setExtension("prometheus", <PrometheusExtension>{
-            timer: this.metrics.http_request_duration_milliseconds.startTimer()
-          });
-        });
-        // The label is the template the router matched, never the path the client sent: the number of series
-        // stays the number of routes
-        on("Webda.UpdateContextRoute", ({ context, route }) => {
-          const extension = context.getExtension<PrometheusExtension>("prometheus");
-          if (extension) {
-            extension.route = route;
-          }
-        });
-        on("Webda.Result", ({ context }) => this.recordRequest(<WebContext>context));
+      this.metrics.http_request_in_flight.inc();
+      context.setExtension("prometheus", <PrometheusExtension>{
+        timer: this.metrics.http_request_duration_milliseconds.startTimer()
+      });
+    });
+    // The label is the template the router matched, never the path the client sent: the number of series
+    // stays the number of routes
+    on("Webda.UpdateContextRoute", ({ context, route }) => {
+      const extension = context.getExtension<PrometheusExtension>("prometheus");
+      if (extension) {
+        extension.route = route;
       }
     });
-    return this;
+    on("Webda.Result", ({ context }) => this.recordRequest(<WebContext>context));
   }
 
   /**

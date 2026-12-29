@@ -1,7 +1,8 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { useCore, useService } from "./hooks.js";
+import { useService } from "./hooks.js";
 import { WebdaApplicationTest } from "../test/application.js";
+import { changeParameters, getStartReads } from "../test/parameterchanges.js";
 
 const LISTS = ["REST", "Operations", "Audit"];
 
@@ -39,11 +40,24 @@ class OperationExclusionsTest extends WebdaApplicationTest {
   }
 
   @test
-  aNewConfigurationReplacesTheExclusions() {
+  async aNewConfigurationReplacesTheExclusions() {
+    // Only the transport that created its routes from the list read it when it started
+    assert.ok(getStartReads("REST").includes("operations"));
+    assert.ok(!getStartReads("Operations").includes("operations"));
     const services = Object.fromEntries(LISTS.map(name => [name, { operations: ["!Audit.Actor"] }]));
-    (useCore() as any).updateConfiguration({ services });
+    const messages = await changeParameters(services);
+    assert.deepStrictEqual(
+      messages.filter(message => message.includes("once the application restarts")),
+      [
+        "WARN REST may only use the new value of operations once the application restarts: " +
+          "it read it at its start, outside a parameters.with() callback: " +
+          "an operation that it excludes is still served until then"
+      ]
+    );
     for (const name of LISTS) {
+      assert.deepStrictEqual((useService(name as any) as any).getParameters().operations, ["!Audit.Actor"], name);
       assert.strictEqual(this.isIncluded(name, "Audit.Actor"), false, name);
+      assert.strictEqual(this.isIncluded(name, "Audit.Query"), true, name);
     }
   }
 }

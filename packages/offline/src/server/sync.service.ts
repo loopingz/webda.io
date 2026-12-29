@@ -259,6 +259,23 @@ export class SyncService extends Service<SyncServiceParameters> {
   protected bulkWarned = new Set<string>();
 
   /**
+   * Refuse a resync interval that is too short
+   * @returns this
+   * @throws FatalInitError for an interval under the minimum
+   */
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(({ resyncInterval }) => {
+      if (parseDuration(resyncInterval) < MIN_RESYNC_INTERVAL) {
+        throw new WebdaError.FatalInitError(
+          `SyncService: resyncInterval must be at least ${MIN_RESYNC_INTERVAL / 60000}m`
+        );
+      }
+    });
+    return this;
+  }
+
+  /**
    * Check the configured models, then hook their repositories
    * @returns this
    * @throws FatalInitError for a model that cannot be synced: its snapshots would be served
@@ -266,11 +283,6 @@ export class SyncService extends Service<SyncServiceParameters> {
   async init(): Promise<this> {
     await super.init();
     this.unsubscribers.splice(0).forEach(unsubscribe => unsubscribe());
-    if (parseDuration(this.parameters.resyncInterval) < MIN_RESYNC_INTERVAL) {
-      throw new WebdaError.FatalInitError(
-        `SyncService: resyncInterval must be at least ${MIN_RESYNC_INTERVAL / 60000}m`
-      );
-    }
     for (const id of this.parameters.models) {
       let model: any;
       try {
@@ -292,17 +304,19 @@ export class SyncService extends Service<SyncServiceParameters> {
       if (typeof (model as any).prototype?.getTombstoneAttributes !== "function") {
         this.log(
           "WARN",
-          `${id} has no getTombstoneAttributes(): clients are not told when an object is deleted, they drop it when they resync, within ${this.parameters.resyncInterval}`
+          `${id} has no getTombstoneAttributes(): clients are not told when an object is deleted, they drop it when they resync, within ${ServiceParameters.untracked(() => this.parameters.resyncInterval)}`
         );
       }
       this.hook(id, useRepository(model));
     }
-    try {
-      await this.prune();
-    } catch (err) {
-      // Retention keeps working: the hourly prune retries, pulls compute their horizon from the clock
-      this.log("ERROR", "SyncService: startup prune failed", err);
-    }
+    await this.parameters.with(async ({ retention }) => {
+      try {
+        await this.prune(retention);
+      } catch (err) {
+        // Retention keeps working: the hourly prune retries, pulls compute their horizon from the clock
+        this.log("ERROR", "SyncService: startup prune failed", err);
+      }
+    });
     clearInterval(this.pruneTimer);
     this.pruneTimer = setInterval(() => this.prune().catch(err => this.log("ERROR", "Prune failed", err)), 3600000);
     this.pruneTimer.unref?.();
@@ -635,10 +649,11 @@ export class SyncService extends Service<SyncServiceParameters> {
   /**
    * Cursors below this seq may have missed pruned entries: computed from the clock, so every instance agrees
    * whichever of them pruned
+   * @param retention - the retention, the configured one by default
    * @returns the retention horizon
    */
-  protected horizon(): string {
-    return this.seqAt(Date.now() - parseDuration(this.parameters.retention));
+  protected horizon(retention: string = this.parameters.retention): string {
+    return this.seqAt(Date.now() - parseDuration(retention));
   }
 
   /**
@@ -693,9 +708,10 @@ export class SyncService extends Service<SyncServiceParameters> {
 
   /**
    * Delete the entries older than the retention
+   * @param retention - the retention, the configured one by default
    */
-  protected async prune(): Promise<void> {
-    await (useRepository(SyncChange) as any).deleteMany(escape(["DELETE WHERE seq < ", ""], [this.horizon()]));
+  protected async prune(retention?: string): Promise<void> {
+    await (useRepository(SyncChange) as any).deleteMany(escape(["DELETE WHERE seq < ", ""], [this.horizon(retention)]));
   }
 
   /**

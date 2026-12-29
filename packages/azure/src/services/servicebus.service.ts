@@ -190,20 +190,62 @@ export class ServiceBusQueue<T = any> extends Queue<T, ServiceBusQueueParameters
    */
   async init(): Promise<this> {
     await super.init();
-    const p = this.parameters;
-    if (
-      !Number.isInteger(p.maxMessages) ||
-      p.maxMessages < 1 ||
-      !Number.isInteger(p.maxPendingMessages) ||
-      p.maxPendingMessages < p.maxMessages
-    ) {
-      throw new WebdaError.BadRequest("Service Bus requires positive message limits");
-    }
-    ({ client: this.client, admin: this.admin } = createClients(p));
-    if (p.createIfNotExists && !(await this.admin.queueExists(p.queue))) await this.admin.createQueue(p.queue);
-    this.sender = this.client.createSender(p.queue);
-    this.receiver = this.client.createReceiver(p.queue, { receiveMode: "peekLock" });
+    this.parameters.with(p => {
+      if (
+        !Number.isInteger(p.maxMessages) ||
+        p.maxMessages < 1 ||
+        !Number.isInteger(p.maxPendingMessages) ||
+        p.maxPendingMessages < p.maxMessages
+      ) {
+        throw new WebdaError.BadRequest("Service Bus requires positive message limits");
+      }
+    });
+    await this.parameters.with(p => this.connect(p));
     return this;
+  }
+
+  /**
+   * Open the clients of the queue, and create it when `createIfNotExists` is set
+   * @param p - Raw configuration parameters
+   * @returns what closes them
+   */
+  protected async connect(p: ServiceBusQueueParameters): Promise<() => Promise<void>> {
+    const { client, admin } = createClients(p);
+    const { queue } = p;
+    try {
+      if (p.createIfNotExists && !(await admin.queueExists(queue))) await admin.createQueue(queue);
+    } catch (error) {
+      await client.close();
+      throw error;
+    }
+    const sender = client.createSender(queue);
+    const receiver = client.createReceiver(queue, { receiveMode: "peekLock" });
+    Object.assign(this, { client, admin, sender, receiver });
+    return () => this.disconnect({ client, sender, receiver });
+  }
+
+  /**
+   * Close a receiver, a sender and their client. The pending messages are locked by the receiver: they are forgotten
+   * @param connection - what to close
+   * @param connection.client - the client
+   * @param connection.sender - its sender
+   * @param connection.receiver - its receiver
+   */
+  protected async disconnect(connection: {
+    client?: ServiceBusClient;
+    sender?: ServiceBusSender;
+    receiver?: ServiceBusReceiver;
+  }): Promise<void> {
+    try {
+      await connection.receiver?.close();
+    } finally {
+      this.pending.clear();
+      try {
+        await connection.sender?.close();
+      } finally {
+        await connection.client?.close();
+      }
+    }
   }
 
   /**
@@ -277,16 +319,7 @@ export class ServiceBusQueue<T = any> extends Queue<T, ServiceBusQueueParameters
    * @override
    */
   async stop(): Promise<void> {
-    try {
-      await this.receiver?.close();
-    } finally {
-      this.pending.clear();
-      try {
-        await this.sender?.close();
-      } finally {
-        await this.client?.close();
-      }
-    }
+    await this.disconnect({ client: this.client, sender: this.sender, receiver: this.receiver });
     await super.stop();
   }
 
@@ -351,6 +384,10 @@ export class ServiceBusPubSub<T = any>
    * Consumers
    */
   protected consumers = new Set<CancelablePromise>();
+  /**
+   * What binds each consumer to the topic with the current client, and what unbinds it
+   */
+  protected bindings = new Map<CancelablePromise, { bind: () => void; unbind: () => Promise<void> }>();
 
   /**
    * Perform init.
@@ -358,11 +395,38 @@ export class ServiceBusPubSub<T = any>
    */
   async init(): Promise<this> {
     await super.init();
-    ({ client: this.client, admin: this.admin } = createClients(this.parameters));
-    if (this.parameters.createIfNotExists && !(await this.admin.topicExists(this.parameters.topic)))
-      await this.admin.createTopic(this.parameters.topic);
-    this.sender = this.client.createSender(this.parameters.topic);
+    await this.parameters.with(p => this.connect(p));
     return this;
+  }
+
+  /**
+   * Open the clients of the topic, create it when `createIfNotExists` is set, and bind the consumers to it
+   * @param p - Raw configuration parameters
+   * @returns what unbinds the consumers and closes the clients
+   */
+  protected async connect(p: ServiceBusPubSubParameters): Promise<() => Promise<void>> {
+    const { client, admin } = createClients(p);
+    const { topic } = p;
+    try {
+      if (p.createIfNotExists && !(await admin.topicExists(topic))) await admin.createTopic(topic);
+    } catch (error) {
+      await client.close();
+      throw error;
+    }
+    const sender = client.createSender(topic);
+    Object.assign(this, { client, admin, sender });
+    for (const binding of this.bindings.values()) binding.bind();
+    return async () => {
+      try {
+        await Promise.all([...this.bindings.values()].map(binding => binding.unbind()));
+      } finally {
+        try {
+          await sender.close();
+        } finally {
+          await client.close();
+        }
+      }
+    };
   }
 
   /**
@@ -390,6 +454,53 @@ export class ServiceBusPubSub<T = any>
    * @override
    */
   consume(callback: (event: T) => Promise<void>, proto?: new () => T, onBind?: () => void): CancelablePromise {
+    let subscription = this.subscribe(callback, proto, onBind);
+    let fail: (error: unknown) => void;
+    const watch = ({ binding, cleanup }: typeof subscription) =>
+      void binding.catch(async error => {
+        await cleanup().catch(() => {});
+        fail(error);
+      });
+    const unbind = async () => {
+      await subscription.binding.catch(() => {});
+      await subscription.cleanup();
+    };
+    const consumer = new CancelablePromise(
+      (_resolve, reject) => {
+        fail = reject;
+        watch(subscription);
+      },
+      () => {
+        this.bindings.delete(consumer);
+        return unbind();
+      }
+    );
+    this.consumers.add(consumer);
+    this.bindings.set(consumer, {
+      bind: () => watch((subscription = this.subscribe(callback, proto))),
+      unbind
+    });
+    // The consumer remains pending until cancellation or failure; observe its rejection during shutdown.
+    void consumer.catch(() => {
+      this.consumers.delete(consumer);
+      this.bindings.delete(consumer);
+    });
+    return consumer;
+  }
+
+  /**
+   * Receive the messages of the topic with the current client.
+   * @param callback - Message handler
+   * @param proto - Optional prototype for deserialization
+   * @param onBind - Called once the receiver is subscribed
+   * @returns The pending binding, and what closes its receiver and deletes its temporary subscription
+   */
+  protected subscribe(
+    callback: (event: T) => Promise<void>,
+    proto?: new () => T,
+    onBind?: () => void
+  ): { binding: Promise<void>; cleanup: () => Promise<void> } {
+    const { client, admin } = this;
     const topic = this.parameters.topic;
     const temporary = !this.parameters.subscription;
     const subscription = this.parameters.subscription ?? `webda-${randomUUID()}`;
@@ -401,18 +512,15 @@ export class ServiceBusPubSub<T = any>
         try {
           await receiver?.close();
         } finally {
-          if (created) await this.admin.deleteSubscription(topic, subscription);
+          if (created) await admin.deleteSubscription(topic, subscription);
         }
       })());
     const binding = (async () => {
-      if (
-        temporary ||
-        (this.parameters.createIfNotExists && !(await this.admin.subscriptionExists(topic, subscription)))
-      ) {
-        await this.admin.createSubscription(topic, subscription, temporary ? { autoDeleteOnIdle: "PT5M" } : {});
+      if (temporary || (this.parameters.createIfNotExists && !(await admin.subscriptionExists(topic, subscription)))) {
+        await admin.createSubscription(topic, subscription, temporary ? { autoDeleteOnIdle: "PT5M" } : {});
         created = temporary;
       }
-      receiver = this.client.createReceiver(topic, subscription, { receiveMode: "peekLock" });
+      receiver = client.createReceiver(topic, subscription, { receiveMode: "peekLock" });
       receiver.subscribe(
         {
           processMessage: async message => {
@@ -441,22 +549,7 @@ export class ServiceBusPubSub<T = any>
       );
       onBind?.();
     })();
-    const consumer = new CancelablePromise(
-      (_resolve, reject) => {
-        void binding.catch(async error => {
-          await cleanup().catch(() => {});
-          reject(error);
-        });
-      },
-      async () => {
-        await binding.catch(() => {});
-        await cleanup();
-      }
-    );
-    this.consumers.add(consumer);
-    // The consumer remains pending until cancellation or failure; observe its rejection during shutdown.
-    void consumer.catch(() => this.consumers.delete(consumer));
-    return consumer;
+    return { binding, cleanup };
   }
 
   /**

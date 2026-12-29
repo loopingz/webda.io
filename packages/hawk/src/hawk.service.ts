@@ -9,6 +9,7 @@ import {
   WebdaError,
   createModel,
   useCoreEvents,
+  useDynamicService,
   useModelInPlaceOf,
   useRegistry,
   useRepository
@@ -135,6 +136,18 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
    */
   protected sweepTimer?: ReturnType<typeof setInterval>;
   /**
+   * Clock skew the nonce cache was built for, in seconds
+   */
+  protected skew?: number;
+  /**
+   * Timestamps, in seconds, held to a smaller skew: the ones up to `until`, whose nonce was kept for `skew` only
+   */
+  protected narrowed?: { skew: number; until: number };
+  /**
+   * Removes the listeners of the keys
+   */
+  protected unsubscribeKeys?: () => void;
+  /**
    * Copy of the origins registry entry
    */
   protected origins?: { value: any; until: number };
@@ -183,6 +196,11 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
     const entry = createHash("sha256")
       .update(JSON.stringify([id, key, nonce, ts]))
       .digest("hex");
+    const seconds = Number(ts);
+    // Refused by the skew its nonce was kept for: the nonce may be forgotten
+    if (this.narrowed && seconds <= this.narrowed.until && seconds < Date.now() / 1000 - this.narrowed.skew) {
+      throw new Error("Stale timestamp");
+    }
     if (this.nonceModel) {
       // A create refuses an existing key: one instance wins. The margin over the replay window covers the
       // difference between the clocks of the instances
@@ -254,47 +272,94 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
    */
   resolve(): this {
     super.resolve();
-    this.nonces = new CacheStorage({
-      // A nonce can be replayed as long as its timestamp is within the skew, on either side of the server time
-      ttl: this.parameters.timestampSkewSec! * 2000,
-      maxSize: this.parameters.nonceCacheSize
+    this.parameters.with(params => this.useReplayWindow(params));
+    // Solution to get an CSRF token
+    this.parameters.with(({ redirectUrl }) => {
+      if (!redirectUrl) return;
+      const url = redirectUrl + "{?url}";
+      this.addRoute(url, ["GET"], this._redirect);
+      return () => {
+        const router = useDynamicService<any>("Router");
+        (router?.getRoutes()[router.getFinalUrl(url)] ?? [])
+          .filter((route: { executor: string }) => route.executor === this.getName())
+          .forEach((route: object) => router.removeRoute(url, route));
+      };
     });
     return this;
   }
 
   /**
-   * Add the Request listeners
-   * @returns this
+   * Build the nonce cache and the removal of the stored nonces for a clock skew
+   *
+   * The nonces already seen are kept, and a timestamp that the former skew refused stays refused when the skew grows:
+   * its nonce may be forgotten already.
+   * @param params - the parameters
+   * @param params.timestampSkewSec - the `timestampSkewSec` parameter
+   * @param params.nonceCacheSize - the `nonceCacheSize` parameter
+   * @throws FatalInitError when the skew or the size of the cache cannot protect from a replay
    */
-  async init(): Promise<this> {
-    await super.init();
-    this.unsubscribers.splice(0).forEach(unsubscribe => unsubscribe());
+  protected useReplayWindow({ timestampSkewSec: skew, nonceCacheSize }: T): void {
+    if (typeof skew !== "number" || !Number.isFinite(skew) || skew <= 0) {
+      throw new WebdaError.FatalInitError(`${this.getName()}: 'timestampSkewSec' must be a positive number of seconds`);
+    }
+    if (typeof nonceCacheSize !== "number" || !(nonceCacheSize >= 0)) {
+      throw new WebdaError.FatalInitError(`${this.getName()}: 'nonceCacheSize' must not be negative`);
+    }
+    const former = this.nonces;
+    const formerSkew = this.skew ?? skew;
+    // A nonce can be replayed as long as its timestamp is within the skew, on either side of the server time
+    this.nonces = new CacheStorage({ ttl: skew * 2000, maxSize: nonceCacheSize });
+    for (const [entry, seen] of [...(former ?? [])].slice(-nonceCacheSize)) {
+      this.nonces.set(entry, { ...seen, ttl: seen.ttl ?? formerSkew * 2000 });
+    }
+    if (skew > formerSkew) {
+      this.narrowed = {
+        skew: Math.min(formerSkew, this.narrowed?.skew ?? formerSkew),
+        until: Date.now() / 1000 + formerSkew
+      };
+    }
+    this.skew = skew;
+    this.scheduleSweep(skew);
+  }
+
+  /**
+   * Remove the expired nonces from the store at the pace of the clock skew
+   * @param skew - the clock skew, in seconds
+   */
+  protected scheduleSweep(skew: number): void {
     clearInterval(this.sweepTimer);
+    if (!this.nonceModel) return;
+    this.sweepTimer = setInterval(
+      () => this.sweepNonces().catch(err => this.log("WARN", "Hawk nonce sweep failed", err)),
+      skew * 3000
+    );
+    this.sweepTimer.unref();
+  }
+
+  /**
+   * Use the model of the API keys, and keep the origins registry in sync with its keys
+   * @param params - the parameters
+   * @param params.keyModel - the `keyModel` parameter
+   * @param params.dynamicSessionKey - the `dynamicSessionKey` parameter
+   * @returns what removes the listeners of the keys
+   * @throws FatalInitError without a model nor a dynamic session key
+   */
+  protected useKeys({ keyModel, dynamicSessionKey }: T): () => void {
+    let model: typeof ApiKey | undefined;
     try {
-      this.model = this.parameters.keyModel ? <any>useModelInPlaceOf(this.parameters.keyModel, ApiKey) : undefined;
-      this.nonceModel = this.parameters.nonceModel
-        ? useModelInPlaceOf(this.parameters.nonceModel, HawkNonce)
-        : undefined;
+      model = keyModel ? <any>useModelInPlaceOf(keyModel, ApiKey) : undefined;
     } catch (err) {
       throw new WebdaError.FatalInitError(`${this.getName()}: ${(err as Error).message}`, { cause: err });
     }
-    if (!this.model && !this.parameters.dynamicSessionKey) {
+    if (!model && !dynamicSessionKey) {
       throw new WebdaError.FatalInitError(
         `${this.getName()}: Model must exists or dynamic session key must be defined`
       );
     }
-    if (this.nonceModel) {
-      const sweep = () => this.sweepNonces().catch(err => this.log("WARN", "Hawk nonce sweep failed", err));
-      await sweep();
-      this.sweepTimer = setInterval(sweep, this.parameters.timestampSkewSec! * 3000);
-      this.sweepTimer.unref();
-    } else {
-      this.log("INFO", "Hawk nonces are kept in memory: set 'nonceModel' to reject a replay on another instance");
-    }
-    if (this.model) {
-      // Make sure origins exist
-      await this.getOrigins();
-      // Keep the origins registry in sync with the keys
+    this.model = model;
+    this.origins = undefined;
+    this.unsubscribeKeys = () => {};
+    if (model) {
       // The inherited model event marker is optional; describe the repository events used here explicitly.
       /**
        * Key event type definition
@@ -304,7 +369,7 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
        * Key listener type definition
        */
       type KeyListener = (event: { object_id?: any; object?: ApiKey }) => Promise<void>;
-      const repo = useRepository(this.model) as {
+      const repo = useRepository(model) as {
         on(event: KeyEvent, listener: KeyListener): void;
         off(event: KeyEvent, listener: KeyListener): void;
       };
@@ -322,18 +387,45 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
       repo.on("Updated", update);
       repo.on("Patched", update);
       repo.on("Deleted", remove);
-      this.unsubscribers.push(() => {
+      this.unsubscribeKeys = () => {
         repo.off("Created", update);
         repo.off("Updated", update);
         repo.off("Patched", update);
         repo.off("Deleted", remove);
-      });
+      };
+    }
+    return () => this.unsubscribeKeys?.();
+  }
+
+  /**
+   * Add the Request listeners
+   * @returns this
+   */
+  async init(): Promise<this> {
+    await super.init();
+    this.unsubscribers.splice(0).forEach(unsubscribe => unsubscribe());
+    try {
+      this.nonceModel = this.parameters.nonceModel
+        ? useModelInPlaceOf(this.parameters.nonceModel, HawkNonce)
+        : undefined;
+    } catch (err) {
+      throw new WebdaError.FatalInitError(`${this.getName()}: ${(err as Error).message}`, { cause: err });
+    }
+    // init() runs again after a failure: the keys are followed once
+    if (!this.unsubscribeKeys) {
+      this.parameters.with(params => this.useKeys(params));
+    }
+    if (this.nonceModel) {
+      await this.sweepNonces().catch(err => this.log("WARN", "Hawk nonce sweep failed", err));
+      this.scheduleSweep(this.skew!);
+    } else {
+      this.log("INFO", "Hawk nonces are kept in memory: set 'nonceModel' to reject a replay on another instance");
+    }
+    if (this.model) {
+      // Make sure origins exist
+      await this.getOrigins();
     }
 
-    // Solution to get an CSRF token
-    if (this.parameters.redirectUrl) {
-      this.addRoute(this.parameters.redirectUrl + "{?url}", ["GET"], this._redirect);
-    }
     // Manage hawk server signature
     this.unsubscribers.push(useCoreEvents("Webda.Result", ({ context }) => this.signResponse(<WebContext>context)));
     return this;
@@ -346,6 +438,8 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
     clearInterval(this.sweepTimer);
     this.unsubscribers.forEach(u => u());
     this.unsubscribers = [];
+    this.unsubscribeKeys?.();
+    this.unsubscribeKeys = undefined;
     await super.stop();
   }
 

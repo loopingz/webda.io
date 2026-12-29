@@ -120,13 +120,15 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
   abstract deleteMessage(id: string): Promise<void>;
 
   /**
-   * Create the delayer
-   * @returns this for chaining
+   * Create the delayers
+   * @override
    */
-  public resolve(): this {
+  resolve(): this {
     super.resolve();
-    this.delayer = WaitDelayerFactories.get(this.parameters.workerDelayer);
-    this.idleDelayer = WaitDelayerFactories.get(this.parameters.idleDelayer ?? DEFAULT_IDLE_DELAYER);
+    this.parameters.with(params => {
+      this.delayer = WaitDelayerFactories.get(params.workerDelayer);
+      this.idleDelayer = WaitDelayerFactories.get(params.idleDelayer ?? DEFAULT_IDLE_DELAYER);
+    });
     return this;
   }
 

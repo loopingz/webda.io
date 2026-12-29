@@ -265,7 +265,7 @@ class ConfigurationService<
       this.log("DEBUG", "Apply new configuration");
       this.serializedConfiguration = serializedConfig;
       this.configuration = newConfig;
-      useCore().updateConfiguration(await this.decryptConfiguration(newConfig, useCore()));
+      await useCore().updateConfiguration(await this.decryptConfiguration(newConfig, useCore()));
     }
     // If the ConfigurationProvider cannot trigger we check at interval
     if (this.interval) {
@@ -311,7 +311,7 @@ class ConfigurationService<
         // So you can have a configuration that is from file, then from a service
         // and the service configuration will be read from file too
         if (configuration) {
-          core.updateConfiguration(await this.decryptConfiguration(configuration, core));
+          await core.updateConfiguration(await this.decryptConfiguration(configuration, core));
         }
       }
       configuration = mergeConfigurations(configuration || {}, await service.getConfiguration(id));
@@ -319,7 +319,7 @@ class ConfigurationService<
     // Store the configuration
     this.serializedConfiguration = JSON.stringify(configuration);
     // Encrypted values (crypt:/scrypt:) are decrypted like in the application configuration
-    core.updateConfiguration(await this.decryptConfiguration(configuration, core));
+    await core.updateConfiguration(await this.decryptConfiguration(configuration, core));
   }
 
   /**

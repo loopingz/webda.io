@@ -91,7 +91,7 @@ class CoreConfigurationDecryptionTest extends WebdaApplicationTest {
   @test
   async secretChangesAreApplied() {
     const service = useDynamicService<any>("SampleService");
-    useCore().updateConfiguration({
+    await useCore().updateConfiguration({
       services: { SampleService: { secret: new SecretString("rotated", "b64") } }
     });
     assert.strictEqual(service.getParameters().secret.getValue(), "rotated");

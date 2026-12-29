@@ -72,16 +72,19 @@ export default class MultiNotificationService<T extends MultiNotificationParamet
   senders: NotificationService[];
 
   /**
+   * Find the senders, again when they change: a change that names an unknown service is refused
    * @override
    */
   resolve(): this {
     super.resolve();
-    this.senders = this.parameters.senders.map(s => {
-      const service = useDynamicService<NotificationService>(s);
-      if (!service) {
-        throw new Error(`Unknown service '${s}'`);
-      }
-      return service;
+    this.parameters.with(({ senders }) => {
+      this.senders = senders.map(s => {
+        const service = useDynamicService<NotificationService>(s);
+        if (!service) {
+          throw new Error(`Unknown service '${s}'`);
+        }
+        return service;
+      });
     });
     return this;
   }

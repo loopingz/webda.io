@@ -126,8 +126,19 @@ export class GoogleAuthentication<T extends GoogleParameters = GoogleParameters>
   /** @override */
   async init(): Promise<this> {
     await super.init();
-    this.verifier = new GoogleVerifier({ clientId: this.parameters.client_id, transporterOptions: TRANSPORT });
+    this.parameters.with(({ client_id }) => {
+      this.verifier = this.createVerifier(client_id);
+    });
     return this;
+  }
+
+  /**
+   * Create the client verifying the ID tokens
+   * @param clientId - the OAuth client of the application
+   * @returns the client
+   */
+  protected createVerifier(clientId: string): GoogleVerifier {
+    return new GoogleVerifier({ clientId, transporterOptions: TRANSPORT });
   }
 
   /**

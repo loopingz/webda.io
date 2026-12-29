@@ -129,12 +129,24 @@ export class LambdaCaller<T extends LambdaCallerParameters = LambdaCallerParamet
 
   /**
    * Create the Lambda client
-   * @returns this
+   * @override
    */
   resolve(): this {
     super.resolve();
-    this.client = new Lambda(getAWSClientConfig(this.parameters));
+    this.parameters.with(params => {
+      const client = new Lambda(getAWSClientConfig(params));
+      this.client = client;
+      return () => client.destroy();
+    });
     return this;
+  }
+
+  /**
+   * @override
+   */
+  async stop(): Promise<void> {
+    this.client?.destroy();
+    await super.stop();
   }
 
   /**

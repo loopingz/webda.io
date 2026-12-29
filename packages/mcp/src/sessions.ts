@@ -26,9 +26,14 @@ export interface McpSessionEntry {
    */
   lastSeen: number;
   /**
-   * Origin header values the session transport accepts (empty: any)
+   * Origin header values the session transport accepts, never empty: the transport would accept any. It holds this list,
+   * which is updated in place
    */
   allowedOrigins?: string[];
+  /**
+   * Origin of the endpoint for the client that created the session
+   */
+  origin?: string;
 }
 
 /**
@@ -42,11 +47,11 @@ export class McpSessionManager {
 
   /**
    * Create a new McpSessionManager instance
-   * @param timeoutMs - idle time before eviction
+   * @param getTimeout - idle time before eviction in milliseconds, read at each eviction
    * @param now - clock (injectable for tests)
    */
   constructor(
-    protected timeoutMs: number,
+    protected getTimeout: () => number,
     protected now: () => number = () => Date.now()
   ) {}
 
@@ -60,16 +65,20 @@ export class McpSessionManager {
   }
 
   /**
-   * Find a session and refresh its activity
+   * Find a session
    * @param id - session id
    * @returns the session or undefined
    */
   get(id: string): McpSessionEntry | undefined {
-    const entry = this.sessions.get(id);
-    if (entry) {
-      entry.lastSeen = this.now();
-    }
-    return entry;
+    return this.sessions.get(id);
+  }
+
+  /**
+   * Refresh the activity of a session, once a request is accepted
+   * @param entry - the session
+   */
+  touch(entry: McpSessionEntry): void {
+    entry.lastSeen = this.now();
   }
 
   /**
@@ -93,7 +102,7 @@ export class McpSessionManager {
    * @returns number of evicted sessions
    */
   async evictIdle(): Promise<number> {
-    const limit = this.now() - this.timeoutMs;
+    const limit = this.now() - this.getTimeout();
     const idle = this.all().filter(e => e.lastSeen < limit);
     for (const entry of idle) {
       await this.close(entry);

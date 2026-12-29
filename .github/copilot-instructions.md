@@ -194,8 +194,8 @@ export class MyModel extends CoreModel {
 ### Configuration Service Pattern
 Optional dynamic configuration loading:
 ```typescript
-// Enabled by setting parameters.configurationService
-this.configuration.parameters.configurationService = "MyConfigService";
+// Enabled by `application.configurationService` in webda.config.jsonc
+{ "application": { "configurationService": "MyConfigService" } }
 ```
 
 ### Error Handling

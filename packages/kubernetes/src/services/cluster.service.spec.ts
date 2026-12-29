@@ -1,3 +1,4 @@
+import { ServiceParameters } from "@webda/core";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { FakeApiServer } from "../../test/apiserver.js";
@@ -43,6 +44,26 @@ class KubernetesClusterServiceTest {
    */
   lease(): any {
     return this.api.resources.get("coordination.k8s.io/leases/default/webda-leader");
+  }
+
+  /**
+   * A parameter that the service reads when it starts is read in a `parameters.with()` callback, or is listed here: its
+   * change is applied with a warning
+   */
+  @test
+  async whatIsOnlyReadAtTheStart() {
+    const service = this.instance("a").resolve();
+    await service.init();
+    assert.deepStrictEqual(ServiceParameters.getStartReads(service.getParameters() as any).sort(), [
+      "config",
+      "context",
+      "instanceId",
+      "leaseDuration",
+      "leaseName",
+      "namespace",
+      "renewInterval",
+      "timeout"
+    ]);
   }
 
   @test

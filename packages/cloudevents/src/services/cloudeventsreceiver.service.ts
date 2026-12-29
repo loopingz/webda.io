@@ -311,20 +311,23 @@ export class CloudEventsReceiver<
   }
 
   /**
+   * Check that a sender is trusted, and resolve the filters
+   *
    * @override
    */
   resolve(): this {
     super.resolve();
-    const { bearerToken, requireAuthentication, allowedUsers, allowAnonymous } = this.parameters;
-    if (!bearerToken && !requireAuthentication && !allowedUsers && !allowAnonymous) {
-      throw new Error(
-        `${this.getName()}: no sender is trusted. Set 'bearerToken', 'requireAuthentication' or 'allowedUsers', ` +
-          `or 'allowAnonymous: true' when only the trusted sender can reach the route`
-      );
-    }
-    this.filter = this.parameters.filters?.length
-      ? FiltersHelper.get({ all: this.parameters.filters as Filter[] })
-      : undefined;
+    this.parameters.with(({ bearerToken, requireAuthentication, allowedUsers, allowAnonymous }) => {
+      if (!bearerToken && !requireAuthentication && !allowedUsers && !allowAnonymous) {
+        throw new Error(
+          `${this.getName()}: no sender is trusted. Set 'bearerToken', 'requireAuthentication' or 'allowedUsers', ` +
+            `or 'allowAnonymous: true' when only the trusted sender can reach the route`
+        );
+      }
+    });
+    this.parameters.with(({ filters }) => {
+      this.filter = filters?.length ? FiltersHelper.get({ all: filters as Filter[] }) : undefined;
+    });
     return this;
   }
 

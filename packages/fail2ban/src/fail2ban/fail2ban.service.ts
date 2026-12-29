@@ -247,6 +247,10 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   protected captchaFailedClients: Set<string> = new Set();
   /** Unsubscribe callbacks for core events */
   protected unsubscribers: Array<() => void> = [];
+  /** Removes the listeners of the authentication failures */
+  protected stopListening?: () => void;
+  /** Whether a change of `authenticationFailureEvents` is followed: init() can run again */
+  protected followsAuthenticationFailures = false;
   /** Registered OperationAuthorizer callback */
   protected operationAuthorizer?: OperationAuthorizer;
   /** Operations already evaluated or stopped by a ban, per context: a call counts once, whatever refuses it */
@@ -268,7 +272,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
     this.storage ??= new (this.parameters.banStorage === "store" ? StoreFail2BanStorage : CacheFail2BanStorage)(
       this.parameters.maxCacheEntries
     );
-    this.compilePatterns();
+    this.parameters.with(params => this.compilePatterns(params));
     return this;
   }
 
@@ -308,18 +312,37 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
         this.onOperationFailure(context, operationId, error)
       )
     );
+    if (this.followsAuthenticationFailures) {
+      this.listenToAuthenticationFailures(this.parameters);
+    } else {
+      this.parameters.with(params => this.listenToAuthenticationFailures(params));
+      this.followsAuthenticationFailures = true;
+    }
+    return this;
+  }
+
+  /**
+   * Count the failures that the other services emit under the configured event names, in place of the former names
+   * @param params - the parameters
+   * @param params.authenticationFailureEvents - the `authenticationFailureEvents` parameter
+   */
+  protected listenToAuthenticationFailures({ authenticationFailureEvents }: T): void {
+    this.stopListening?.();
+    // Destroyed: a change of the configuration does not make it count again
+    if (!this.operationAuthorizer) return;
+    const listeners: Array<() => void> = [];
+    this.stopListening = () => listeners.splice(0).forEach(off => off());
     const onAuthenticationFailure = (event: { context?: OperationContext }) =>
       this.reportAuthenticationFailure(event?.context);
     for (const service of Object.values(useCore().getServices()) as any[]) {
       if (service === this || typeof service?.on !== "function") {
         continue;
       }
-      for (const name of this.parameters.authenticationFailureEvents) {
+      for (const name of authenticationFailureEvents) {
         service.on(name, onAuthenticationFailure);
-        this.unsubscribers.push(() => service.off(name, onAuthenticationFailure));
+        listeners.push(() => service.off(name, onAuthenticationFailure));
       }
     }
-    return this;
   }
 
   /**
@@ -363,6 +386,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
       off();
     }
     this.unsubscribers = [];
+    this.stopListening?.();
   }
 
   /**
@@ -390,29 +414,31 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
 
   /**
    * Compile configured path and operation regular expressions
+   * @param params - the parameters
+   * @throws SyntaxError when one is not a regular expression: nothing is replaced
    */
-  protected compilePatterns(): void {
-    this.rulePaths.clear();
-    this.ruleOperations.clear();
-    for (const rule of this.parameters.rules) {
+  protected compilePatterns(params: T): void {
+    const rulePaths = new Map<string, RegExp[]>();
+    const ruleOperations = new Map<string, RegExp[]>();
+    for (const rule of params.rules) {
       if (rule.match.paths?.length) {
-        this.rulePaths.set(
+        rulePaths.set(
           rule.id,
           rule.match.paths.map(p => new RegExp(p))
         );
       }
       if (rule.match.operations?.length) {
-        this.ruleOperations.set(
+        ruleOperations.set(
           rule.id,
           rule.match.operations.map(o => new RegExp(o))
         );
       }
     }
-    this.ignorePatterns = this.parameters.ignorePaths.map(p => new RegExp(p));
-    this.ignoreOperationPatterns = this.parameters.ignoreOperations.map(o => new RegExp(o));
-    this.captchaPatterns = this.parameters.requireCaptchaPaths.map(p => new RegExp(p));
-    this.captchaOperationPatterns = this.parameters.requireCaptchaOperations.map(o => new RegExp(o));
-    const networks = this.parameters.allowIps.filter(entry => {
+    const ignorePatterns = params.ignorePaths.map(p => new RegExp(p));
+    const ignoreOperationPatterns = params.ignoreOperations.map(o => new RegExp(o));
+    const captchaPatterns = params.requireCaptchaPaths.map(p => new RegExp(p));
+    const captchaOperationPatterns = params.requireCaptchaOperations.map(o => new RegExp(o));
+    const networks = params.allowIps.filter(entry => {
       const [address, prefix, ...rest] = entry.trim().split("/");
       const family = isIP(address);
       const valid =
@@ -425,6 +451,14 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
       return valid;
     });
     this.allowedIp = createSubnetChecker(networks);
+    Object.assign(this, {
+      rulePaths,
+      ruleOperations,
+      ignorePatterns,
+      ignoreOperationPatterns,
+      captchaPatterns,
+      captchaOperationPatterns
+    });
   }
 
   /**

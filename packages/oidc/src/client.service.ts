@@ -100,18 +100,22 @@ export class OIDCClient<T extends OIDCClientParameters = OIDCClientParameters> e
    */
   resolve(): this {
     super.resolve();
-    this.source = this.createSource();
-    this.tokens.clear();
-    this.pending.clear();
+    this.parameters.with(params => {
+      this.source = this.createSource(params);
+      this.tokens.clear();
+      this.pending.clear();
+    });
     return this;
   }
 
   /**
    * Create source
+   * @param params - the parameters
    * @returns the configured token source
+   * @throws OIDCConfigurationError when the parameters name no source
    */
-  protected createSource(): TokenSource {
-    const { source, tokenFile, issuerService, requestTimeout } = this.parameters;
+  protected createSource(params: T = this.parameters): TokenSource {
+    const { source, tokenFile, issuerService, requestTimeout } = params;
     switch (source) {
       case "self":
         return new SelfSignedTokenSource(() => {
@@ -147,10 +151,12 @@ export class OIDCClient<T extends OIDCClientParameters = OIDCClientParameters> e
     }
     let pending = this.pending.get(audience);
     if (!pending) {
-      pending = this.source
+      const { source } = this;
+      pending = source
         .getToken(audience)
         .then(token => {
-          this.tokens.set(audience, token);
+          // The source was replaced meanwhile: its token is not kept
+          if (source === this.source) this.tokens.set(audience, token);
           return token;
         })
         .finally(() => this.pending.delete(audience));

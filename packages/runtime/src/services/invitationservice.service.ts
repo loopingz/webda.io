@@ -604,12 +604,11 @@ export class InvitationService<
    */
   async init(): Promise<this> {
     await super.init();
-    if (
-      this.parameters.notification &&
-      !(await this.notificationService.hasNotification(this.parameters.notification))
-    ) {
-      throw new Error(`Email template should exist`);
-    }
+    await this.parameters.with(async ({ notification }) => {
+      if (notification && !(await this.notificationService.hasNotification(notification))) {
+        throw new Error(`Email template should exist`);
+      }
+    });
     return this;
   }
 

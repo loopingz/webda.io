@@ -243,7 +243,7 @@ class StoreFieldsMigrationTest extends WebdaApplicationTest {
       // Without models the store claims nothing
       store.getParameters().models = undefined;
       (store as any)._modelsHierarchy = {};
-      store.computeParameters();
+      (store as any).computeModels();
       assert.deepStrictEqual((store as any)._modelsHierarchy, {});
     } finally {
       for (const id of ["BareSub", "LeafSub", "NullSub", "HierarchyParent"]) delete models[`WebdaTest/${id}`];
@@ -555,7 +555,7 @@ class StoreAggregationTest extends WebdaApplicationTest {
       Store.computeStores();
     }
 
-    // 4. computeParameters with string Subclasses (known and unknown) and model without Metadata
+    // 4. computeModels with string Subclasses (known and unknown) and model without Metadata
     class NoMetaModel extends UuidModel {
       static Metadata: any = undefined;
     }
@@ -573,7 +573,7 @@ class StoreAggregationTest extends WebdaApplicationTest {
         models: ["WebdaTest/NoMetaModel", "WebdaTest/ParentWithStringSubs"],
         strict: false
       } as any);
-      s.computeParameters();
+      (s as any).computeModels();
     } finally {
       delete models["WebdaTest/NoMetaModel"];
       delete models["WebdaTest/ParentWithStringSubs"];

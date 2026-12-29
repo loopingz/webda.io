@@ -13,6 +13,7 @@ import {
   useService
 } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
+import { changeParameters, getStartReads } from "@webda/core/lib/test/index.js";
 import { ClusterMessage, ClusterService, ClusterServiceParameters } from "./cluster.service.js";
 
 /**
@@ -824,6 +825,37 @@ class ClusterSignatureTest extends ClusterTest {
     assert.deepStrictEqual(await this.logged(() => this.cluster.handleMessage(this.complete(wrong))), [["WARN", text]]);
   }
 
+  /**
+   * A parameter that the service reads when it starts is read in a `parameters.with()` callback, or is listed here: its
+   * change is applied with a warning
+   */
+  @test
+  whatIsOnlyReadAtTheStart() {
+    // The pub/sub is injected once
+    assert.deepStrictEqual(getStartReads("Cluster"), ["pubsub", "url"]);
+  }
+
+  @test
+  async whoIsHeardFollowsTheConfiguration() {
+    const heard = async (message: any) => (await this.updates(() => this.cluster.handleMessage(message))).length === 1;
+    const plain = (id: string) => this.complete(update(id));
+    const old = (id: string) => this.sign({ ...update(id), time: this.time - 20000 });
+    try {
+      assert.ok(!(await heard(plain("p1"))));
+      assert.ok(await heard(await old("o1")));
+      assert.deepStrictEqual(await changeParameters({ Cluster: { acceptUnsigned: true, messageWindow: 10000 } }), [
+        "WARN [Cluster] acceptUnsigned: whoever can publish on the pub/sub is trusted. Remove it once every instance signs its messages"
+      ]);
+      assert.ok(await heard(plain("p2")));
+      assert.ok(!(await heard(await old("o2"))));
+      assert.deepStrictEqual(await changeParameters({ Cluster: { acceptUnsigned: false } }), []);
+      assert.ok(!(await heard(plain("p3"))));
+      assert.ok(await heard(await old("o3")));
+    } finally {
+      await changeParameters({});
+    }
+  }
+
   @test
   async aCircularEventIsSent() {
     const data: any = { id: "circular" };
@@ -972,6 +1004,22 @@ class ClusterSignatureTest extends ClusterTest {
 class ClusterServiceStopTest extends ClusterTest {
   members() {
     return { Cluster: { type: "Webda/ClusterService", keepAlive: 10 } };
+  }
+
+  @test
+  async theKeepAliveFollowsTheConfiguration() {
+    const keepAlives = () => this.pubSub.sent.filter(m => m.event === "ClusterService.MemberKeepAlive").length;
+    await until(() => keepAlives() > 1);
+    try {
+      assert.deepStrictEqual(await changeParameters({ Cluster: { keepAlive: 100000 } }), []);
+      const count = keepAlives();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      assert.strictEqual(keepAlives(), count);
+    } finally {
+      await changeParameters({});
+    }
+    const count = keepAlives();
+    await until(() => keepAlives() > count + 1);
   }
 
   @test

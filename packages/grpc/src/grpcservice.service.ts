@@ -23,7 +23,8 @@ import {
   useCore,
   useInstanceStorage,
   useRouter,
-  whileSessionLives
+  whileSessionLives,
+  ServiceParameters
 } from "@webda/core";
 import { useLog } from "@webda/workout";
 import * as protoLoader from "@grpc/proto-loader";
@@ -246,6 +247,14 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
   }
 
   /**
+   * @override
+   */
+  protected initTransport(): void {
+    // What is served follows the parameters afterwards: these operations are not kept from the start
+    ServiceParameters.untracked(() => super.initTransport());
+  }
+
+  /**
    * Get the operations gRPC serves: the filtered ones, without those kept out of the transports (`hidden`) or of
    * this one (`grpc: false`)
    *
@@ -320,9 +329,10 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
    * Load the .proto file and map its RPC methods to operations (also callable after registering operations late)
    */
   loadDefinitions(): void {
-    const protoFile = this.parameters.protoFile;
+    const { protoFile, packageName } = this.parameters;
+    const operations = this.getOperations();
     if (!existsSync(protoFile)) {
-      useLog("WARN", `Proto file not found: ${this.parameters.protoFile}. Run 'webdac build' to generate it.`);
+      useLog("WARN", `Proto file not found: ${protoFile}. Run 'webdac build' to generate it.`);
       return;
     }
     try {
@@ -336,11 +346,8 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
       });
       this.rpcToOperation.clear();
       this.rpcMethods.clear();
-      this.buildRpcMap();
-      useLog(
-        "INFO",
-        `Loaded gRPC definitions from ${this.parameters.protoFile} — ${this.rpcToOperation.size} RPC methods mapped`
-      );
+      this.buildRpcMap(operations, packageName);
+      useLog("INFO", `Loaded gRPC definitions from ${protoFile} — ${this.rpcToOperation.size} RPC methods mapped`);
     } catch (err: any) {
       useLog("WARN", `Failed to load proto file: ${err.message}`);
     }
@@ -353,7 +360,7 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
   async init(): Promise<this> {
     await super.init();
 
-    this.loadDefinitions();
+    this.parameters.with(() => this.loadDefinitions());
 
     // Plug the gRPC dispatcher into every HttpServer instance in the app.
     // Serving both REST (HTTP/1.1 or TLS+ALPN) and plaintext gRPC (h2c) means
@@ -398,12 +405,11 @@ export class GrpcService<T extends GrpcServiceParameters = GrpcServiceParameters
 
   /**
    * Build the mapping from gRPC path → operation ID using the loaded proto definitions.
+   * @param operations - the operations gRPC serves
+   * @param pkg - the package of the proto file
    */
-  private buildRpcMap(): void {
+  private buildRpcMap(operations: Record<string, OperationDefinition>, pkg: string): void {
     if (!this.definitions) return;
-
-    const operations = this.getOperations();
-    const pkg = this.parameters.packageName;
 
     // `protoLoader.loadSync` returns a flat map where service entries are plain
     // objects keyed by method name (each method has a `.path`), mixed with

@@ -1,3 +1,4 @@
+import { changeParameters, getStartReads } from "@webda/core/lib/test/index.js";
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import { createHash } from "node:crypto";
@@ -175,6 +176,35 @@ class GoogleAuthTest extends AuthTest {
     assert.deepStrictEqual(params.audiences, []);
     assert.strictEqual(this.google.providerName, "google");
     assert.deepStrictEqual(this.google.getPublicInfo(), { name: "google", type: "oauth", startUrl: "/auth/google" });
+  }
+
+  @test
+  async theSecretAndTheDomainFollowTheConfiguration() {
+    const secrets = async (code: string) => {
+      const ctx = await this.ctx();
+      const url = await this.start(ctx);
+      this.getToken.mockClear();
+      await this.route(ctx, "callback", { code, state: url.searchParams.get("state") });
+      this.nonce = undefined;
+      return this.getToken.mock.contexts.map((client: any) => client._clientSecret);
+    };
+    const login = async (name: string) =>
+      (await this.op<any>("Auth.Google.Token", { token: idt(name) }).catch(err => ({ status: err.code }))).status;
+    try {
+      assert.deepStrictEqual(await secrets("c1"), ["web-secret"]);
+      assert.strictEqual(await login("c2"), "ok");
+      const google = { client_secret: "rotated", hostedDomain: "corp.com" };
+      assert.deepStrictEqual(await changeParameters({ google }), []);
+      assert.deepStrictEqual(await secrets("c3.corp"), ["rotated"]);
+      assert.notStrictEqual(await login("c4"), "ok");
+      assert.strictEqual(await login("c5.corp"), "ok");
+      // It cannot be removed
+      const messages = await changeParameters({ google: { client_secret: "" } });
+      assert.match(messages.join(), /^ERROR google refuses its new parameters.*client_secret/);
+      assert.deepStrictEqual(await secrets("c6.corp"), ["rotated"]);
+    } finally {
+      await changeParameters({});
+    }
   }
 
   @test
@@ -564,5 +594,27 @@ class GoogleAuthTest extends AuthTest {
     const ctx = await this.ctx();
     const url = await this.start(ctx);
     assert.strictEqual(await this.route(ctx, "callback", { code: "u12", state: url.searchParams.get("state") }), OK);
+  }
+
+  @test
+  async aChangeOfTheClientApplies() {
+    const service: any = this.google;
+    const verifier = service.verifier;
+    try {
+      assert.deepStrictEqual(await changeParameters({ google: { client_id: IOS } }), []);
+      assert.notStrictEqual(service.verifier, verifier);
+      assert.strictEqual(service.verifier._clientId, IOS);
+      const refused = await changeParameters({ google: { client_id: "" } });
+      assert.match(refused.join(), /requires the 'client_id' parameter/);
+      assert.strictEqual(service.verifier._clientId, IOS);
+    } finally {
+      await changeParameters({});
+    }
+    assert.strictEqual(service.verifier._clientId, WEB);
+  }
+
+  @test
+  whatIsOnlyReadAtTheStart() {
+    assert.deepStrictEqual(getStartReads("google"), ["url"]);
   }
 }

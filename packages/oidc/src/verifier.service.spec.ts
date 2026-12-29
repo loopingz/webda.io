@@ -782,4 +782,24 @@ class OIDCVerifierTest extends OIDCTest {
       await verifier.stop();
     }
   }
+
+  @test
+  async aChangeOfTheTrustedIssuersApplies() {
+    const token = await this.idp.sign();
+    await this.verifier.verify(token);
+    const calls = this.idp.calls.length;
+    const trusted = { issuer: ISSUER, namespace: "idp", claims: { sub: "app:*" } };
+    const other = { issuer: "https://other.example.com", namespace: "other", claims: { sub: "app:*" } };
+    const change = (trustedIssuers: any[]) =>
+      this.verifier.getParameters().update({ trustedIssuers }, { trustedIssuers: true });
+    change([trusted, other]);
+    // The keys of an issuer that did not change are not asked again
+    await this.verifier.verify(token);
+    assert.strictEqual(this.idp.calls.length, calls);
+    change([other]);
+    assert.strictEqual(await this.verifier.verify(token), undefined);
+    // A refused configuration does not trust an issuer again
+    assert.throws(() => change([trusted, { issuer: "https://a.example.com" }]), OIDCConfigurationError);
+    assert.strictEqual(await this.verifier.verify(token), undefined);
+  }
 }

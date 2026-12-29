@@ -82,6 +82,9 @@ const MAX_WAITING_REQUESTS = 100;
  */
 const SERVER_LIMITS = ["headersTimeout", "keepAliveTimeout", "maxConnections", "maxRequestsPerSocket"] as const;
 
+/** Parameters that are limits of the Node.js server */
+type ServerLimits = Pick<HttpServerParameters, "requestTimeout" | "connectionTimeout" | (typeof SERVER_LIMITS)[number]>;
+
 /** Parameters for the HTTP server including request limits, timeouts, TLS, and proxy settings */
 export class HttpServerParameters extends ServiceParameters {
   /**
@@ -835,137 +838,212 @@ export class HttpServer<
   }
 
   /**
-   * Start the HTTP server
+   * Limits that Node.js gave to the server: they are back when the configuration does not set them anymore
+   */
+  private nodeLimits?: { server: Server; requestTimeout: number; limits: Record<string, number | undefined> };
+  /**
+   * Limits of the parameters, for the server that listens and for the next one
+   */
+  private limits: ServerLimits;
+  /**
+   * Whether {@link followParameters} registered its callbacks
+   */
+  private followed = false;
+  /**
+   * Whether {@link start} registered the callback that listens again
+   */
+  private listenFollowed = false;
+  /**
+   * Where {@link start} was asked to listen, until the server is closed
+   */
+  private endpoint?: { bind?: string; port?: number };
+
+  /**
+   * Give the limits of the parameters to the Node.js server
+   * @param server - the server
+   * @param params - the server parameters
+   */
+  private applyLimits(server: Server, params: ServerLimits): void {
+    if (this.nodeLimits?.server !== server) {
+      const { requestTimeout } = server;
+      const limits = Object.fromEntries(SERVER_LIMITS.map(limit => [limit, server[limit]]));
+      this.nodeLimits = { server, requestTimeout, limits };
+    }
+    const { requestTimeout, limits } = this.nodeLimits;
+    // Node.js has its own limit for HTTP/1 requests, 5 minutes: it must not be shorter than the configured one
+    const bodyTimeout = getBodyTimeout(params.requestTimeout);
+    server.requestTimeout = bodyTimeout === 0 || bodyTimeout > requestTimeout ? bodyTimeout : requestTimeout;
+    for (const limit of SERVER_LIMITS) {
+      const value = params[limit] ?? limits[limit];
+      if (server[limit] !== value) {
+        server[limit] = value!;
+      }
+    }
+    // Node.js applies it to the HTTP/1 connections and to the HTTP/2 sessions
+    server.timeout = params.connectionTimeout;
+  }
+
+  /**
+   * Follow the parameters that are not the ones of the listening socket: the trusted proxies, and the limits, given to
+   * the server when it listens already
+   */
+  protected followParameters(): void {
+    if (this.followed) return;
+    this.followed = true;
+    this.parameters.with(params => {
+      this.subnetChecker = createSubnetChecker(params.trustedProxies);
+    });
+    this.parameters.with(params => {
+      this.limits = {
+        requestTimeout: params.requestTimeout,
+        connectionTimeout: params.connectionTimeout,
+        ...Object.fromEntries(SERVER_LIMITS.map(limit => [limit, params[limit]]))
+      };
+      if (this.server) this.applyLimits(this.server as Server, this.limits);
+    });
+  }
+
+  /** @override */
+  resolve(): this {
+    super.resolve();
+    this.followParameters();
+    return this;
+  }
+
+  /**
+   * Start the HTTP server: it listens again, on a new server, when a parameter of its socket or of its TLS options changes
    * @param bind - the bind address
    * @param port - the port number
    * @returns a promise resolved once the server listens
    */
   async start(bind?: string, port?: number): Promise<void> {
-    this.parameters.with(params => {
-      // `??`, not `||`: port 0 asks the OS for a free port
-      const listenPort = this.getListenPort(port);
-      useLog("INFO", `Starting HTTP server on ${bind ?? "0.0.0.0"}:${listenPort}`);
-      this.draining = false;
+    this.endpoint = { bind, port };
+    if (this.listenFollowed) {
+      await this.listen(this.parameters);
+      return;
+    }
+    this.listenFollowed = true;
+    this.followParameters();
+    this.parameters.with(params => installProcessErrorHandlers(params.onUnhandledRejection, this));
+    await this.parameters.with(params => this.listen(params));
+  }
 
-      installProcessErrorHandlers(params.onUnhandledRejection, this);
+  /**
+   * Replace the server by one that listens with these parameters, unless the service is stopped
+   * @param params - the server parameters
+   * @returns a promise resolved once the server listens
+   */
+  protected async listen(params: HttpServerParameters): Promise<void> {
+    if (!this.endpoint) return;
+    const { bind, port } = this.endpoint;
+    // `??`, not `||`: port 0 asks the OS for a free port
+    const listenPort = this.getListenPort(port ?? params.port);
+    useLog("INFO", `Starting HTTP server on ${bind ?? "0.0.0.0"}:${listenPort}`);
+    this.draining = false;
 
-      if (this.server) {
-        this.server.close();
+    if (this.server) {
+      // The requests in flight are answered, then their connections end
+      this.server.close();
+      (this.server as Server).closeIdleConnections?.();
+      this.sessions.forEach(session => session.close());
+      this.redirectServer?.closeAllConnections();
+      this.redirectServer = undefined;
+    }
+    this.isHttp2 = false;
+
+    // Auto-generate a dev self-signed cert when autoTls is on and nothing is
+    // already configured — gives the port HTTP/2 via ALPN for free.
+    let { key, cert } = params;
+    if (params.autoTls && !(key && cert)) {
+      ({ key, cert } = this.ensureDevTlsCert());
+    }
+
+    const { lastResponses } = this;
+    const limitUpgrade = (socket: Socket) => this.limitUpgrade(socket);
+    /**
+     * Whether a request can take its connection over: not before the answers that the connection has to send first, nor
+     * once it is closing. It is then handled as any other request.
+     * @param req - the incoming message
+     * @returns true to emit the upgrade
+     */
+    const shouldUpgradeCallback = function shouldUpgrade(this: Server, req: IncomingMessage): boolean {
+      // Offered by clients that prefer HTTP/2: no listener serves it, and they accept an HTTP/1.1 answer
+      if (req.headers.upgrade?.toLowerCase() === "h2c") {
+        return false;
       }
-
-      // Auto-generate a dev self-signed cert when autoTls is on and nothing is
-      // already configured — gives the port HTTP/2 via ALPN for free.
-      if (params.autoTls && !(params.key && params.cert)) {
-        const { key, cert } = this.ensureDevTlsCert();
-        params.key = key;
-        params.cert = cert;
+      const previous = lastResponses.get(req.socket);
+      const isFree = !previous || (previous.writableFinished && req.socket.writable);
+      const upgrade = isFree && this.listenerCount("upgrade") > 0;
+      if (upgrade) {
+        // Node.js removes its own listener on an upgrade: without one, a client that resets the connection while the
+        // request is checked raises an uncaught exception
+        req.socket.on("error", err => useLog("DEBUG", "Connection error during or after an upgrade", err));
+        limitUpgrade(req.socket);
       }
+      return upgrade;
+    };
 
-      const { lastResponses } = this;
-      const limitUpgrade = (socket: Socket) => this.limitUpgrade(socket);
-      /**
-       * Whether a request can take its connection over: not before the answers that the connection has to send first, nor
-       * once it is closing. It is then handled as any other request.
-       * @param req - the incoming message
-       * @returns true to emit the upgrade
-       */
-      const shouldUpgradeCallback = function shouldUpgrade(this: Server, req: IncomingMessage): boolean {
-        // Offered by clients that prefer HTTP/2: no listener serves it, and they accept an HTTP/1.1 answer
-        if (req.headers.upgrade?.toLowerCase() === "h2c") {
-          return false;
-        }
-        const previous = lastResponses.get(req.socket);
-        const isFree = !previous || (previous.writableFinished && req.socket.writable);
-        const upgrade = isFree && this.listenerCount("upgrade") > 0;
-        if (upgrade) {
-          // Node.js removes its own listener on an upgrade: without one, a client that resets the connection while the
-          // request is checked raises an uncaught exception
-          req.socket.on("error", err => useLog("DEBUG", "Connection error during or after an upgrade", err));
-          limitUpgrade(req.socket);
-        }
-        return upgrade;
+    // Create server based on configuration. The same HttpServer class runs
+    // in three modes — one instance per mode, one port per instance. Mix
+    // modes by configuring multiple HttpServer services (e.g. a TLS one
+    // for REST/GraphQL and a second h2c one for gRPC without TLS).
+    if (key && cert) {
+      // TLS — HTTP/2 via ALPN with HTTP/1.1 fallback (or plain HTTPS).
+      const tlsOptions = {
+        key: readFileSync(key),
+        cert: readFileSync(cert),
+        allowHTTP1: true,
+        settings: { maxConcurrentStreams: params.maxConcurrentStreams },
+        shouldUpgradeCallback,
+        ...this.getClientAuthOptions(params)
       };
-
-      // Create server based on configuration. The same HttpServer class runs
-      // in three modes — one instance per mode, one port per instance. Mix
-      // modes by configuring multiple HttpServer services (e.g. a TLS one
-      // for REST/GraphQL and a second h2c one for gRPC without TLS).
-      if (params.key && params.cert) {
-        // TLS — HTTP/2 via ALPN with HTTP/1.1 fallback (or plain HTTPS).
-        const tlsOptions = {
-          key: readFileSync(params.key),
-          cert: readFileSync(params.cert),
-          allowHTTP1: true,
-          settings: { maxConcurrentStreams: params.maxConcurrentStreams },
-          shouldUpgradeCallback,
-          ...this.getClientAuthOptions(params)
-        };
-        this.tlsOptions = tlsOptions;
-        let tlsServer: Server | Http2SecureServer;
-        if (params.http2 !== false) {
-          this.isHttp2 = true;
-          tlsServer = createSecureServer(tlsOptions, (req, res) => {
-            if (req.headers[":authority"]) {
-              req.headers.host = req.headers[":authority"] as string;
-            }
-            this.onRequest(req as any, res as any);
-          });
-        } else {
-          tlsServer = createHttpsServer(tlsOptions, (req, res) => this.onRequest(req, res));
-        }
-        this.watchClientCrl(tlsServer, params);
-        this.redirectPlainHttp(tlsServer);
-        this.server = tlsServer;
-      } else if (params.clientCa || params.clientCrl || (params.clientAuth ?? "none") !== "none") {
-        throw new Error("clientCa/clientCrl/clientAuth require TLS: set key and cert (or autoTls)");
-      } else if (params.h2c) {
-        // Prior-knowledge HTTP/2 cleartext — for gRPC clients without TLS.
+      this.tlsOptions = tlsOptions;
+      let tlsServer: Server | Http2SecureServer;
+      if (params.http2 !== false) {
         this.isHttp2 = true;
-        this.server = createHttp2Server(
-          { settings: { maxConcurrentStreams: params.maxConcurrentStreams } },
-          (req, res) => this.onRequest(req as any, res as any)
-        );
+        tlsServer = createSecureServer(tlsOptions, (req, res) => {
+          if (req.headers[":authority"]) {
+            req.headers.host = req.headers[":authority"] as string;
+          }
+          this.onRequest(req as any, res as any);
+        });
       } else {
-        // Plain HTTP/1.1
-        this.server = createServer({ shouldUpgradeCallback }, (req, res) => this.onRequest(req, res));
+        tlsServer = createHttpsServer(tlsOptions, (req, res) => this.onRequest(req, res));
       }
+      this.watchClientCrl(tlsServer, params);
+      this.redirectPlainHttp(tlsServer);
+      this.server = tlsServer;
+    } else if (params.clientCa || params.clientCrl || (params.clientAuth ?? "none") !== "none") {
+      throw new Error("clientCa/clientCrl/clientAuth require TLS: set key and cert (or autoTls)");
+    } else if (params.h2c) {
+      // Prior-knowledge HTTP/2 cleartext — for gRPC clients without TLS.
+      this.isHttp2 = true;
+      this.server = createHttp2Server({ settings: { maxConcurrentStreams: params.maxConcurrentStreams } }, (req, res) =>
+        this.onRequest(req as any, res as any)
+      );
+    } else {
+      // Plain HTTP/1.1
+      this.server = createServer({ shouldUpgradeCallback }, (req, res) => this.onRequest(req, res));
+    }
 
-      // Node.js has its own limit for HTTP/1 requests, 5 minutes: it must not be shorter than the configured one
-      const bodyTimeout = getBodyTimeout(params.requestTimeout);
-      const http1 = this.server as Server;
-      if (bodyTimeout === 0 || bodyTimeout > http1.requestTimeout) {
-        http1.requestTimeout = bodyTimeout;
-      }
-      for (const limit of SERVER_LIMITS) {
-        if (params[limit] !== undefined) {
-          http1[limit] = params[limit];
-        }
-      }
-      // Node.js applies it to the HTTP/1 connections and to the HTTP/2 sessions
-      http1.timeout = params.connectionTimeout;
+    this.applyLimits(this.server as Server, this.limits);
 
-      if (this.isHttp2) {
-        this.trackSessions(this.server as Http2Server);
-      }
+    if (this.isHttp2) {
+      this.trackSessions(this.server as Http2Server);
+    }
 
-      // Ensure routes are mapped before accepting requests
-      useRouter().remapRoutes();
-      this.server.listen(listenPort, bind);
-      if (params.key && params.cert) {
-        useLog("INFO", `Serving https://${bind ?? "localhost"}:${listenPort} (http:// redirects to https)`);
-      }
+    // Ensure routes are mapped before accepting requests
+    useRouter().remapRoutes();
+    this.server.listen(listenPort, bind);
+    if (key && cert) {
+      useLog("INFO", `Serving https://${bind ?? "localhost"}:${listenPort} (http:// redirects to https)`);
+    }
 
-      // Emit on both channels: core event for decoupled listeners (gRPC
-      // interceptor, graphql ws handler) and the service-level event for
-      // anyone still listening via `this.on(...)`.
-      this.emit("Webda.Init.Http" as any, this.server as any);
-      emitCoreEvent("Webda.Init.Http" as any, this.server as any);
-    });
-
-    // Set up trusted proxy checker
-    this.parameters.with(params => {
-      this.subnetChecker = createSubnetChecker(params.trustedProxies);
-    });
+    // Emit on both channels: core event for decoupled listeners (gRPC
+    // interceptor, graphql ws handler) and the service-level event for
+    // anyone still listening via `this.on(...)`.
+    this.emit("Webda.Init.Http" as any, this.server as any);
+    emitCoreEvent("Webda.Init.Http" as any, this.server as any);
 
     const server = this.server;
     if (!server.listening) {
@@ -1269,6 +1347,7 @@ export class HttpServer<
    * @returns a promise resolved once the server is closed
    */
   protected async closeServer(): Promise<void> {
+    this.endpoint = undefined;
     this.draining = true;
     // Its connections never reach `server`: close them too (clients keep them alive)
     this.redirectServer?.closeAllConnections();

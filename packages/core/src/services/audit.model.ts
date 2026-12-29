@@ -192,7 +192,7 @@ export class AuditService extends Service<AuditServiceParameters> {
   protected entries: AuditEntry[] = [];
 
   /**
-   * Parsed readPermission
+   * Parsed readPermission, undefined without it: nobody has the permission
    */
   protected readPermissionQuery?: QueryValidator;
 
@@ -232,6 +232,9 @@ export class AuditService extends Service<AuditServiceParameters> {
    */
   resolve(): this {
     super.resolve();
+    this.parameters.with(({ readPermission }) => {
+      this.readPermissionQuery = readPermission ? new QueryValidator(readPermission) : undefined;
+    });
     this.unsubscribe();
     this.unsubscribers.push(
       useCoreEvents("Webda.OperationFailure", async evt => {
@@ -363,11 +366,7 @@ export class AuditService extends Service<AuditServiceParameters> {
    * @returns true if the session matches readPermission
    */
   hasReadPermission(context: OperationContext): boolean {
-    if (!this.parameters.readPermission) {
-      return false;
-    }
-    this.readPermissionQuery ??= new QueryValidator(this.parameters.readPermission);
-    return this.readPermissionQuery.eval(authenticatedSession(context.getSession()));
+    return this.readPermissionQuery?.eval(authenticatedSession(context.getSession())) ?? false;
   }
 
   /**

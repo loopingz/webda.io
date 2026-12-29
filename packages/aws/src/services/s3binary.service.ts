@@ -245,43 +245,68 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
   private sweepTimer?: ReturnType<typeof setInterval>;
 
   /**
+   * Create the S3 client
+   * @override
+   */
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(params => {
+      this._s3Config = { ...getAWSClientConfig(params), forcePathStyle: params.forcePathStyle };
+      const client = new S3(this._s3Config);
+      this._s3 = client;
+      return () => {
+        client.destroy();
+        this.destroyContentClients();
+      };
+    });
+    this.parameters.with(params => {
+      // A content client keeps the credentials of its profile: reading them here runs the teardown when they change
+      void params.credentialProfiles;
+      return () => this.destroyContentClients();
+    });
+    return this;
+  }
+
+  /**
    * Start sweeping the stale pending uploads every `pendingTimeout / 4`
    * @override
    * @returns this
    */
   async init(): Promise<this> {
     await super.init();
-    clearInterval(this.sweepTimer);
-    this.sweepTimer = setInterval(
-      () => {
-        this.sweepPending().catch(err => this.log("WARN", "Cannot sweep pending uploads", err));
-      },
-      // setInterval delays are 32-bit signed integers
-      Math.min((this.parameters.pendingTimeout * 1000) / 4, 2 ** 31 - 1)
-    );
-    this.sweepTimer.unref?.();
+    this.parameters.with(({ pendingTimeout }) => {
+      clearInterval(this.sweepTimer);
+      const timer = setInterval(
+        () => {
+          this.sweepPending().catch(err => this.log("WARN", "Cannot sweep pending uploads", err));
+        },
+        // setInterval delays are 32-bit signed integers
+        Math.min((pendingTimeout * 1000) / 4, 2 ** 31 - 1)
+      );
+      timer.unref?.();
+      this.sweepTimer = timer;
+      return () => clearInterval(timer);
+    });
     return this;
   }
 
-  /** Release URL-selected clients when the service stops. */
-  async stop(): Promise<void> {
-    clearInterval(this.sweepTimer);
-    this.sweepTimer = undefined;
+  /**
+   * Destroy the URL-selected clients
+   */
+  private destroyContentClients(): void {
     for (const client of this.contentClients.values()) {
       client.destroy();
     }
     this.contentClients.clear();
-    await super.stop();
   }
 
-  /**
-   * Create the S3 client
-   * @override
-   */
-  computeParameters() {
-    super.computeParameters();
-    this._s3Config = getAWSClientConfig(this.parameters);
-    this._s3 = new S3(this._s3Config);
+  /** Release the clients when the service stops. */
+  async stop(): Promise<void> {
+    clearInterval(this.sweepTimer);
+    this.sweepTimer = undefined;
+    this.destroyContentClients();
+    this._s3?.destroy();
+    await super.stop();
   }
 
   /**

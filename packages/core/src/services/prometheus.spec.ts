@@ -6,6 +6,7 @@ import { WebdaApplicationTest } from "../test/application.js";
 import { HttpContext } from "../contexts/httpcontext.js";
 import { UnpackedConfiguration } from "../application/iconfiguration.js";
 import { WebdaInternalTest } from "../test/internal.js";
+import { changeParameters, getStartReads } from "../test/parameterchanges.js";
 import { emitCoreEvent } from "../events/events.js";
 import { useRouter } from "../rest/hooks.js";
 import { register } from "prom-client";
@@ -183,15 +184,56 @@ class BoundedLabelsPrometheusTest extends WebdaInternalTest {
   @test
   async aParameterChangeDoesNotCountRequestsTwice() {
     const service = this.webda.getService<PrometheusService>("PrometheusService");
-    service.resolve();
-    await serve("DELETE", "/once");
-    const metrics = await scrape(service, "127.0.0.1");
-    assert.match(metrics, /http_request_total\{handler="unmatched",method="DELETE",statuscode="404",env="test"\} 1\n/);
-    await service.stop();
-    await serve("DELETE", "/stopped");
-    const requests = (text: string) => text.split("\n").filter(l => l.startsWith("http_request_total"));
-    assert.deepStrictEqual(requests(await scrape(service, "127.0.0.1")), requests(metrics));
-    service.resolve();
+    const base = { url: "", partitionHistogram: true };
+    try {
+      // The listeners of the requests are registered again with the new URL
+      assert.deepStrictEqual(await changeParameters({ PrometheusService: { ...base, url: "/stats" } }), []);
+      assert.strictEqual(service["unsubscribe"].length, 3);
+      await serve("DELETE", "/once");
+      const metrics = await scrape(service, "127.0.0.1");
+      assert.match(
+        metrics,
+        /http_request_total\{handler="unmatched",method="DELETE",statuscode="404",env="test"\} 1\n/
+      );
+      assert.deepStrictEqual(
+        await changeParameters({ PrometheusService: { ...base, includeRequestMetrics: false } }),
+        []
+      );
+      await serve("DELETE", "/unobserved");
+      const requests = (text: string) => text.split("\n").filter(l => l.startsWith("http_request_total"));
+      assert.deepStrictEqual(requests(await scrape(service, "127.0.0.1")), requests(metrics));
+    } finally {
+      await changeParameters({});
+    }
+  }
+
+  @test
+  async theRouteAndTheDedicatedPortFollowTheParameters() {
+    const service = this.webda.getService<PrometheusService>("PrometheusService");
+    const served = (url: string) => useRouter().getRoutes()[url]?.length ?? 0;
+    // The names of the metrics are given once
+    assert.deepStrictEqual(getStartReads("PrometheusService"), ["includeNodeMetrics", "labels", "prefix"]);
+    assert.deepStrictEqual([served("/metrics"), served("/stats")], [1, 0]);
+    try {
+      assert.deepStrictEqual(await changeParameters({ PrometheusService: { url: "/stats" } }), []);
+      assert.deepStrictEqual([served("/metrics"), served("/stats")], [0, 1]);
+      const moved = { portNumber: 21802, bind: "127.0.0.1" };
+      assert.deepStrictEqual(await changeParameters({ PrometheusService: moved }), []);
+      assert.deepStrictEqual([served("/metrics"), served("/stats")], [0, 0]);
+      const first = service.http!;
+      assert.strictEqual((await fetch("http://127.0.0.1:21802/metrics")).status, 200);
+      assert.deepStrictEqual(await changeParameters({ PrometheusService: { ...moved, portNumber: 21803 } }), []);
+      assert.strictEqual(first.listening, false);
+      assert.strictEqual((await fetch("http://127.0.0.1:21803/metrics")).status, 200);
+      // A port that cannot be listened on is refused: the former one is served again
+      const messages = await changeParameters({ PrometheusService: { ...moved, portNumber: 70000 } });
+      assert.match(messages.join(), /PrometheusService refuses its new parameters and keeps the former ones/);
+      assert.strictEqual((await fetch("http://127.0.0.1:21803/metrics")).status, 200);
+    } finally {
+      await changeParameters({});
+    }
+    assert.strictEqual(service.http, undefined);
+    assert.deepStrictEqual([served("/metrics"), served("/stats")], [1, 0]);
   }
 
   @test
@@ -252,15 +294,26 @@ class AllowedNetworksPrometheusTest extends WebdaInternalTest {
   }
 
   @test
-  async theNetworksAreParsedOnce() {
+  async theNetworksFollowTheParameters() {
     const service: any = this.webda.getService<PrometheusService>("PrometheusService");
-    const checker = service.getNetworkChecker();
+    const base = { includeNodeMetrics: false };
+    const checker = service.isAllowedNetwork;
     service.isScraperAllowed("203.0.113.9");
-    assert.strictEqual(service.getNetworkChecker(), checker);
-    // A configuration update gives another list
-    service.getParameters().load({ allowedSubnets: ["10.0.0.0/8"] });
-    assert.ok(service.isScraperAllowed("10.1.1.1"));
-    assert.ok(!service.isScraperAllowed("203.0.113.9"));
+    assert.strictEqual(service.isAllowedNetwork, checker);
+    try {
+      assert.deepStrictEqual(
+        await changeParameters({ PrometheusService: { ...base, allowedSubnets: ["10.0.0.0/8"] } }),
+        []
+      );
+      assert.ok(service.isScraperAllowed("10.1.1.1"));
+      assert.ok(!service.isScraperAllowed("203.0.113.9"));
+      // An invalid network is refused: the former ones are kept
+      const messages = await changeParameters({ PrometheusService: { ...base, allowedSubnets: ["10.0.0.0/99"] } });
+      assert.match(messages.join(), /PrometheusService refuses/);
+      assert.ok(service.isScraperAllowed("10.1.1.1"));
+    } finally {
+      await changeParameters({});
+    }
   }
 
   @test
@@ -370,8 +423,13 @@ class TokenPrometheusTest extends WebdaInternalTest {
       register.metrics = metrics;
     }
 
-    service.getParameters().allowedSubnets = ["10.0.0.0/8"];
-    assert.strictEqual((await fetch(url, { headers: { authorization } })).status, 403);
+    try {
+      await changeParameters({ PrometheusService: { allowedSubnets: ["10.0.0.0/8"] } });
+      assert.strictEqual((await fetch(url, { headers: { authorization } })).status, 403);
+      assert.strictEqual(service.http!.listening, true);
+    } finally {
+      await changeParameters({});
+    }
   }
 
   @test

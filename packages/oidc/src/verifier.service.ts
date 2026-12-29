@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   type BearerTokenResolver,
   Context,
@@ -365,17 +366,44 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
    */
   protected issuers = new Map<string, IssuerState>();
   /**
+   * Cache and timeout of the key sets
+   */
+  protected keySetOptions: { cacheMaxAge: number; timeoutDuration: number };
+  /**
    * `oidc_verify_total{issuer,result}`
    */
   protected verifyCounter: Counter<string>;
 
   /**
-   * Validate the configuration and register as a Bearer resolver
+   * Register as a Bearer resolver
    * @returns this
    */
   resolve(): this {
     super.resolve();
-    const { audience, trustedIssuers, maxTokenAge } = this.parameters;
+    this.parameters.with(params => this.useTrustedIssuers(params));
+    this.parameters.with(({ jwksCacheTtl, requestTimeout }) => {
+      this.keySetOptions = { cacheMaxAge: jwksCacheTtl * 1000, timeoutDuration: requestTimeout };
+      // A key set keeps the options it was created with
+      for (const state of this.issuers.values()) state.keys = undefined;
+    });
+    this.verifyCounter = useMetric(Counter, {
+      name: "oidc_verify_total",
+      help: "OIDC token verifications",
+      labelNames: ["issuer", "result"]
+    });
+    registerBearerResolver(this);
+    return this;
+  }
+
+  /**
+   * Validate the configuration of the trusted issuers, and trust them in place of the former ones
+   * @param params - the parameters
+   * @param params.audience - the `audience` parameter
+   * @param params.trustedIssuers - the `trustedIssuers` parameter
+   * @param params.maxTokenAge - the `maxTokenAge` parameter
+   * @throws OIDCConfigurationError when an issuer is not valid: the former ones stay
+   */
+  protected useTrustedIssuers({ audience, trustedIssuers, maxTokenAge }: T): void {
     const issuers = new Map<string, IssuerState>();
     const namespaces = new Set<string | undefined>();
     for (const trusted of trustedIssuers) {
@@ -460,18 +488,16 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
           `same subject is the same local user. Set the same userSpace on each if they share their users`
       );
     }
+    for (const [issuer, state] of issuers) {
+      const former = this.issuers.get(issuer);
+      // Its keys are already known
+      if (former && isDeepStrictEqual(former.config, state.config)) issuers.set(issuer, former);
+    }
     this.issuers = issuers;
     // Fail closed: the scope of a user token is enforced even without a TokenService
     if ([...issuers.values()].some(state => state.config.session === "user")) {
       registerOperationAuthorizer(scopeAuthorizer);
     }
-    this.verifyCounter = useMetric(Counter, {
-      name: "oidc_verify_total",
-      help: "OIDC token verifications",
-      labelNames: ["issuer", "result"]
-    });
-    registerBearerResolver(this);
-    return this;
   }
 
   /**
@@ -830,9 +856,8 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
    */
   protected createKeySet(state: IssuerState, url: string): jose.JWTVerifyGetKey {
     return jose.createRemoteJWKSet(new URL(url), {
-      cacheMaxAge: this.parameters.jwksCacheTtl * 1000,
+      ...this.keySetOptions,
       cooldownDuration: DISCOVERY_RETRY,
-      timeoutDuration: this.parameters.requestTimeout,
       [jose.customFetch]: (target: string, init: RequestInit) => this.fetchKeys(state, target, init)
     });
   }

@@ -63,9 +63,9 @@ export class TemplateService<T extends TemplateServiceParameters = TemplateServi
    */
   protected renderer: TemplateRenderer;
   /**
-   * Configuring
+   * Configuration of the engines that have options
    */
-  protected configuring: Promise<void>[] = [];
+  protected configuring: Promise<unknown> = Promise.resolve();
 
   /**
    * Register a template engine, usable from every TemplateService
@@ -107,23 +107,24 @@ export class TemplateService<T extends TemplateServiceParameters = TemplateServi
    */
   resolve(): this {
     super.resolve();
-    this.configuring = [];
-    const options = this.parameters.engines ?? {};
-    for (const name of listTemplateEngines()) {
-      const engine = getTemplateEngine(name)!;
-      if (name in options && engine.configure) {
-        // Started here, awaited in init()
-        const configuring = Promise.resolve()
-          .then(() => engine.configure!(options[name]))
-          .catch(err => {
-            this.log("ERROR", `Engine '${name}' configuration failed`, err);
-            throw err;
-          });
-        // Not an unhandled rejection if init() is never called, init() still fails on the original promise
-        configuring.catch(() => {});
-        this.configuring.push(configuring);
-      }
-    }
+    // Started here, awaited in init()
+    this.configuring = this.parameters.with(async ({ engines }) => {
+      const options = engines ?? {};
+      await Promise.all(
+        listTemplateEngines()
+          .filter(name => name in options && getTemplateEngine(name)!.configure)
+          .map(async name => {
+            try {
+              await getTemplateEngine(name)!.configure!(options[name]);
+            } catch (err) {
+              this.log("ERROR", `Engine '${name}' configuration failed`, err);
+              throw err;
+            }
+          })
+      );
+    });
+    // Not an unhandled rejection if init() is never called, init() still fails on the original promise
+    this.configuring.catch(() => {});
     return this;
   }
 
@@ -134,21 +135,23 @@ export class TemplateService<T extends TemplateServiceParameters = TemplateServi
   async init(): Promise<this> {
     await super.init();
     // A failing engine configuration fails the init
-    await Promise.all(this.configuring);
-    for (const folder of this.parameters.folders!) {
-      const isDir = await stat(resolve(process.cwd(), folder)).then(
-        s => s.isDirectory(),
-        () => false
-      );
-      if (!isDir) {
-        this.log("WARN", `Template folder '${folder}' does not exist`);
+    await this.configuring;
+    await this.parameters.with(async ({ folders, engine, cache }) => {
+      for (const folder of folders!) {
+        const isDir = await stat(resolve(process.cwd(), folder)).then(
+          s => s.isDirectory(),
+          () => false
+        );
+        if (!isDir) {
+          this.log("WARN", `Template folder '${folder}' does not exist`);
+        }
       }
-    }
-    this.renderer = new TemplateRenderer({
-      folders: this.parameters.folders!,
-      engine: this.parameters.engine,
-      cache: this.parameters.cache !== false && !useCore().isDebug(),
-      defaultLocale: () => useCore().getLocales()?.[0]
+      this.renderer = new TemplateRenderer({
+        folders: folders!,
+        engine,
+        cache: cache !== false && !useCore().isDebug(),
+        defaultLocale: () => useCore().getLocales()?.[0]
+      });
     });
     return this;
   }

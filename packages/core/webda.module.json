@@ -2922,7 +2922,7 @@
                 "type": "array"
               }
             ],
-            "description": "Origins allowed to call the API from a browser (CORS), matched on the request `Origin` header\n\nExact origins (`https://ui.example.com`, `http://localhost:5173`), `https://*.example.com` for the\nsubdomains, or `\"*\"` for any origin. Other CORS filters (services with the `cors-filter` capability) can\nallow more origins.\n\n{@link CorsOriginFilter}"
+            "description": "Origins allowed to call the API from a browser (CORS), matched on the request `Origin` header\n\nExact origins (`https://ui.example.com`, `http://localhost:5173`), `https://*.example.com` for the\nsubdomains, or `\"*\"` for any origin. `{ \"url\": \"https://ui.example.com\" }` is the same as its url. Other CORS filters (services with the `cors-filter` capability) can\nallow more origins.\n\n{@link CorsOriginFilter}"
           },
           "openapi": {
             "type": "object",
@@ -4014,6 +4014,9 @@
         "expiresAt": {
           "type": "number"
         },
+        "accessExpiresAt": {
+          "type": "number"
+        },
         "rotatedAt": {
           "type": "number"
         },
@@ -4097,6 +4100,10 @@
           },
           "description": "Stored refresh token (only its SHA-256 hash)",
           "properties": {
+            "accessExpiresAt": {
+              "description": "Expiry of the access token issued with it, ms since epoch: a revocation lasts until it at least",
+              "type": "number"
+            },
             "accessTtl": {
               "description": "Access token lifetime of the family (s), when it overrides the TokenService one",
               "type": "number"
@@ -4260,6 +4267,10 @@
           },
           "description": "Stored refresh token (only its SHA-256 hash)",
           "properties": {
+            "accessExpiresAt": {
+              "description": "Expiry of the access token issued with it, ms since epoch: a revocation lasts until it at least",
+              "type": "number"
+            },
             "accessTtl": {
               "description": "Access token lifetime of the family (s), when it overrides the TokenService one",
               "type": "number"
@@ -4423,6 +4434,10 @@
           },
           "description": "Stored refresh token (only its SHA-256 hash)",
           "properties": {
+            "accessExpiresAt": {
+              "description": "Expiry of the access token issued with it, ms since epoch: a revocation lasts until it at least",
+              "type": "number"
+            },
             "accessTtl": {
               "description": "Access token lifetime of the family (s), when it overrides the TokenService one",
               "type": "number"

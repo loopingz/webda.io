@@ -119,21 +119,58 @@ export default class AMQPPubSubService<
   }
 
   /**
+   * Subscriptions: they leave the connection that is closed and are made again on the next one
+   */
+  protected consumers = new Set<{ attach: () => void; detach: () => Promise<void> }>();
+
+  /**
    * @override
    * @returns this service
    */
   async init(): Promise<this> {
     await super.init();
-    this.conn = await amqplib.connect(SecretString.unwrap(this.parameters.url) as string);
-    this.channel = await this.conn.createChannel();
-    const params = { ...this.parameters.exchange };
-    delete params.type;
-    this.exchange = await this.getChannel().assertExchange(
-      this.parameters.channel,
-      this.parameters.exchange?.type || "fanout",
-      params
-    );
+    await this.parameters.with(params => this.connect(params));
     return this;
+  }
+
+  /**
+   * Open the connection, declare the exchange and subscribe the consumers again
+   * @param params - the service parameters
+   * @returns what closes this connection, once its consumers are done
+   */
+  protected async connect(params: K): Promise<() => Promise<void>> {
+    const conn = await amqplib.connect(SecretString.unwrap(params.url) as string);
+    try {
+      const channel = await conn.createChannel();
+      const { type, ...options } = params.exchange ?? {};
+      this.exchange = await channel.assertExchange(params.channel, type || "fanout", options);
+      this.channel = channel;
+    } catch (err) {
+      await conn.close().catch(() => {
+        /* already closed */
+      });
+      throw err;
+    }
+    this.conn = conn;
+    this.consumers.forEach(consumer => consumer.attach());
+    return async () => {
+      await Promise.all([...this.consumers].map(consumer => consumer.detach()));
+      await this.disconnect();
+    };
+  }
+
+  /**
+   * Close the AMQP connection
+   */
+  protected async disconnect(): Promise<void> {
+    if (this.conn) {
+      const conn = this.conn;
+      this.conn = undefined;
+      this.channel = undefined;
+      await conn.close().catch(() => {
+        /* already closed */
+      });
+    }
   }
 
   /**
@@ -150,14 +187,7 @@ export default class AMQPPubSubService<
    * @override
    */
   async stop(): Promise<void> {
-    if (this.conn) {
-      const conn = this.conn;
-      this.conn = undefined;
-      this.channel = undefined;
-      await conn.close().catch(() => {
-        /* already closed */
-      });
-    }
+    await this.disconnect();
     await super.stop();
   }
 
@@ -182,41 +212,71 @@ export default class AMQPPubSubService<
     eventPrototype?: { new (): T },
     onBind?: () => void
   ): CancelablePromise {
-    let consumerTag: string;
+    let channel: amqplib.Channel | undefined;
+    let consumerTag: string | undefined;
+    let fail: (reason: unknown) => void;
+    const processing = new Set<Promise<void>>();
+    const process = async (ch: amqplib.Channel, msg: amqplib.ConsumeMessage) => {
+      this.metrics.messages_received.inc();
+      const end = this.metrics.processing_duration.startTimer();
+      try {
+        await callback(this.unserialize(msg.content.toString() || "", eventPrototype));
+        ch.ack(msg);
+      } catch (err) {
+        this.metrics.errors.inc();
+        this.log("ERROR", `Message ${msg.properties?.messageId}`, err);
+        ch.nack(msg, false, false);
+      } finally {
+        end();
+      }
+    };
+    const subscribe = async () => {
+      // Acknowledgements go to the channel that delivered the message
+      const ch = this.getChannel();
+      const queue = await ch.assertQueue(this.parameters.subscription, {
+        exclusive: true,
+        durable: false,
+        autoDelete: true
+      });
+      await ch.bindQueue(queue.queue, this.parameters.channel, "*");
+      const reply = await ch.consume(queue.queue, msg => {
+        if (msg === null) {
+          fail("Cancelled by server");
+          return;
+        }
+        const work = process(ch, msg);
+        processing.add(work);
+        work.finally(() => processing.delete(work));
+      });
+      channel = ch;
+      consumerTag = reply.consumerTag;
+    };
+    const unsubscribe = async () => {
+      const ch = channel;
+      channel = undefined;
+      if (ch && consumerTag) {
+        await ch.cancel(consumerTag);
+      }
+      await Promise.allSettled(processing);
+    };
+    const consumer = {
+      attach: () => {
+        subscribe().catch(err => fail(err));
+      },
+      detach: unsubscribe
+    };
     return new CancelablePromise(
-      async (_resolve, reject) => {
-        const queue = await this.getChannel().assertQueue(this.parameters.subscription, {
-          exclusive: true,
-          durable: false,
-          autoDelete: true
-        });
-        await this.getChannel().bindQueue(queue.queue, this.parameters.channel, "*");
-        consumerTag = (
-          await this.getChannel().consume(queue.queue, async msg => {
-            if (msg === null) {
-              reject("Cancelled by server");
-              return;
-            }
-            this.metrics.messages_received.inc();
-            const end = this.metrics.processing_duration.startTimer();
-            try {
-              await callback(this.unserialize(msg?.content.toString() || "", eventPrototype));
-              this.getChannel().ack(msg);
-            } catch (err) {
-              this.metrics.errors.inc();
-              this.log("ERROR", `Message ${msg?.properties?.messageId}`, err);
-              this.getChannel().nack(msg, false, false);
-            } finally {
-              end();
-            }
-          })
-        ).consumerTag;
-        onBind?.();
+      (_resolve, reject) => {
+        fail = reason => {
+          this.consumers.delete(consumer);
+          reject(reason);
+        };
+        this.consumers.add(consumer);
+        subscribe().then(() => onBind?.(), fail);
       },
       async () => {
-        if (consumerTag) {
-          await this.channel?.cancel(consumerTag);
-        }
+        this.consumers.delete(consumer);
+        await unsubscribe();
       }
     );
   }

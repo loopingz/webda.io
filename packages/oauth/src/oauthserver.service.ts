@@ -36,9 +36,11 @@ import {
   useContext,
   useCrypto,
   useCore,
+  useDynamicService,
   useService,
   type WebContext,
-  WebdaError
+  WebdaError,
+  ServiceParameters
 } from "@webda/core";
 import { countAttempts, recordAttempt } from "./attempts.js";
 import { OAuthError } from "./errors.js";
@@ -374,47 +376,104 @@ export class OAuthServer<T extends OAuthServerParameters = OAuthServerParameters
   registrationRequests: Map<string, number[]> = new Map();
 
   /** @override */
+  checkDependencies(): void {
+    super.checkDependencies();
+    this.checkRemoteResources();
+  }
+
+  /** @override */
   resolve(): this {
     super.resolve();
-    if (!this.parameters.loginUrl) {
-      throw new WebdaError.CodeError("OAUTH_LOGIN_URL", "OAuthServer requires the 'loginUrl' parameter");
-    }
-    this.checkRemoteResources();
-    this.clients = new ClientRegistry(this.parameters);
-    const url = this.parameters.url;
-    this.addRoute("/.well-known/oauth-authorization-server", ["GET"], this.metadata, { hidden: true });
-    this.addRoute(`${url}/authorize{?${AUTHORIZE_PARAMS.map(p => `${p}?`).join(",")}}`, ["GET"], this.authorize, {
-      hidden: true
+    this.parameters.with(({ loginUrl }) => {
+      if (!loginUrl) {
+        throw new WebdaError.CodeError("OAUTH_LOGIN_URL", "OAuthServer requires the 'loginUrl' parameter");
+      }
     });
-    this.addRoute(`${url}/token`, ["POST"], this.token, { hidden: true });
-    this.addRoute(`${url}/revoke`, ["POST"], this.revoke, { hidden: true });
-    this.addRoute(`${url}/device_authorization`, ["POST"], this.deviceAuthorization, { hidden: true });
-    this.addRoute(`${url}/register`, ["POST"], this.register, { hidden: true });
-    this.addRoute(`${url}/consent`, ["GET"], this.consentPage, { hidden: true });
-    this.addRoute(`${url}/device{?user_code?}`, ["GET"], this.devicePage, { hidden: true });
-    this.addRoute(`${url}/done{?status?,error?}`, ["GET"], this.resultPage, { hidden: true });
-    // The browser operations are hidden from the transports: served here, below the pending cookie path
-    for (const [method, path, operationId] of BROWSER_OPERATIONS) {
-      this.addRoute(`${url}${path}`, [method], (ctx: WebContext) => this.browserOperation(ctx, operationId), {
-        hidden: true
-      });
-    }
+    this.parameters.with(({ issuer }) => {
+      if (!issuer) {
+        this.log("WARN", `${this.getName()}: 'issuer' is not set, only the requests to a loopback host are answered`);
+      }
+    });
+    // The callback below gives the registry its limit, now and after a change
+    this.clients = ServiceParameters.untracked(() => new ClientRegistry(this.parameters));
+    this.parameters.with(({ clientMetadataMaxRequests }) => this.clients.setMaxRequests(clientMetadataMaxRequests));
+    // Its address does not depend on the url of the server
+    ServiceParameters.untracked(() =>
+      this.addRoute("/.well-known/oauth-authorization-server", ["GET"], this.metadata, { hidden: true })
+    );
+    this.parameters.with(params => this.serve(params));
     return this;
+  }
+
+  /**
+   * Serve the endpoints and the pages below the url of the server
+   * @param params - the parameters
+   * @param params.url - the `url` parameter
+   * @returns what stops serving them
+   */
+  protected serve({ url }: T): () => void {
+    const routes: [string, HttpMethodType, (ctx: WebContext) => Promise<unknown>][] = [
+      [`${url}/authorize{?${AUTHORIZE_PARAMS.map(p => `${p}?`).join(",")}}`, "GET", this.authorize],
+      [`${url}/token`, "POST", this.token],
+      [`${url}/revoke`, "POST", this.revoke],
+      [`${url}/device_authorization`, "POST", this.deviceAuthorization],
+      [`${url}/register`, "POST", this.register],
+      [`${url}/consent`, "GET", this.consentPage],
+      [`${url}/device{?user_code?}`, "GET", this.devicePage],
+      [`${url}/done{?status?,error?}`, "GET", this.resultPage],
+      // The browser operations are hidden from the transports: served here, below the pending cookie path
+      ...BROWSER_OPERATIONS.map(
+        ([method, path, operationId]) =>
+          [`${url}${path}`, method, (ctx: WebContext) => this.browserOperation(ctx, operationId)] as (typeof routes)[0]
+      )
+    ];
+    for (const [route, method, executer] of routes) {
+      this.addRoute(route, [method], executer, { hidden: true });
+    }
+    return () => {
+      const router = useDynamicService<any>("Router");
+      for (const [route] of routes) {
+        (router?.getRoutes()[router.getFinalUrl(route)] ?? [])
+          .filter((info: { executor: string }) => info.executor === this.getName())
+          .forEach((info: object) => router.removeRoute(route, info));
+      }
+    };
   }
 
   /** @override */
   async init(): Promise<this> {
     await super.init();
-    if (!this.parameters.issuer) {
-      this.log("WARN", `${this.getName()}: 'issuer' is not set, only the requests to a loopback host are answered`);
-    }
-    this.tokenService().keepUserRevocations(Math.max(this.parameters.codeTtl, this.parameters.deviceCodeTtl));
-    const sweep = () => this.sweep().catch(err => this.log("WARN", "OAuth sweep failed", err));
-    await sweep();
-    clearInterval(this.sweepTimer);
-    this.sweepTimer = setInterval(sweep, this.parameters.codeTtl * 10 * 1000);
-    this.sweepTimer.unref();
+    // At the start, and again when a lifetime that the sweep reads changes
+    await this.parameters.with(async () => {
+      await this.sweep().catch(err => this.log("WARN", "OAuth sweep failed", err));
+    }, true);
+    this.parameters.with(params => this.useLifetimes(params));
     return this;
+  }
+
+  /**
+   * Keep the revocations of the users as long as a code lives, and sweep the expired records at its pace
+   * @param params - the parameters
+   * @param params.codeTtl - the `codeTtl` parameter
+   * @param params.deviceCodeTtl - the `deviceCodeTtl` parameter
+   * @throws FatalInitError when a lifetime is not a duration
+   */
+  protected useLifetimes({ codeTtl, deviceCodeTtl }: T): void {
+    for (const [name, value] of Object.entries({ codeTtl, deviceCodeTtl })) {
+      if (!(typeof value === "number" && value > 0 && Number.isFinite(value))) {
+        throw new WebdaError.FatalInitError(
+          `Invalid OAuth ${name} ${JSON.stringify(value)}: a positive number of seconds`
+        );
+      }
+    }
+    this.tokenService().keepUserRevocations(Math.max(codeTtl, deviceCodeTtl));
+    // init() can run again: one timer whatever the number of runs
+    clearInterval(this.sweepTimer);
+    this.sweepTimer = setInterval(
+      () => this.sweep().catch(err => this.log("WARN", "OAuth sweep failed", err)),
+      codeTtl * 10 * 1000
+    );
+    this.sweepTimer.unref();
   }
 
   /**

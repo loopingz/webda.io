@@ -3,6 +3,7 @@ import * as assert from "assert";
 import { createHash } from "node:crypto";
 import { DebugSmsSender, MFA, runAsSystem, useApplication, useService, WebdaError } from "@webda/core";
 import { WEBDA_STORAGE } from "@webda/models";
+import { changeParameters } from "@webda/core/lib/test/index.js";
 import type { TestApplication } from "@webda/core/lib/test/objects.js";
 import { AuthTest } from "../test/authtest.js";
 import { Authentication } from "../authentication.service.js";
@@ -249,6 +250,29 @@ class SmsMfaTest extends AuthTest {
       assert.strictEqual(this.sender.sent.length, 2);
     } finally {
       this.sms.parameters.resendDelay = resendDelay;
+    }
+  }
+
+  @test
+  async theLimitsFollowTheConfiguration() {
+    const change = async (smsService: any) => assert.deepStrictEqual(await changeParameters({ smsService }), []);
+    const challenge = (ctx: any) => this.op("User.Mfa.Challenge", { method: "sms" }, ctx);
+    const verify = (ctx: any, value: string) => this.op("User.Mfa.Verify", { method: "sms", code: value }, ctx);
+    const wrong = () => (this.lastCode() === "123456" ? "654321" : "123456");
+    try {
+      const { ctx, email, password } = await this.enrolledUser();
+      await this.op("Auth.Logout", {}, ctx);
+      await this.op("Auth.Email.Login", { email, password }, ctx);
+      await challenge(ctx);
+      await change({ resendDelay: "60s" });
+      await rejectsWith(() => challenge(ctx), Throttled);
+      await change({ resendDelay: 0, ttl: 60, throttle: { failedBeforeDelay: 1, lockout: 1000 } });
+      await challenge(ctx);
+      this.elapse(61000);
+      await rejectsWith(() => verify(ctx, this.lastCode()), InvalidMfaCode);
+      await rejectsWith(() => verify(ctx, wrong()), Throttled);
+    } finally {
+      await changeParameters({});
     }
   }
 

@@ -298,9 +298,9 @@ class OperationRulesTest extends WebdaApplicationTest {
     const { error, logs } = await this.start(
       { Flags: { type: "Webda/FeatureFlags", operations: { "Task.Get": "beta" } } },
       [],
-      core => {
+      async core => {
         Guard.rules = [getScopeRule("The scope", ["Nope.*"])];
-        (core as any).updateConfiguration({ services: { Flags: { operations: { "Task.Query": "beta" } } } });
+        await (core as any).updateConfiguration({ services: { Flags: { operations: { "Task.Query": "beta" } } } });
       }
     );
     assert.strictEqual(error, undefined);

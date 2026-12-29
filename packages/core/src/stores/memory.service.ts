@@ -396,6 +396,18 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    * Whether the store holds what its persistence file holds: until then, a save would replace the file by less
    */
   private loaded: boolean = false;
+  /**
+   * Persistence settings of the file that the store opened: a change of the configuration does not move its content
+   */
+  private opened?: MemoryStoreParameters["persistence"];
+
+  /**
+   * Persistence settings in use: the ones the store started with, the configured ones before it starts
+   * @returns the settings
+   */
+  private get persistence(): MemoryStoreParameters["persistence"] {
+    return this.opened ?? this.parameters.persistence;
+  }
 
   /**
    * Encryption key of the persistence file, the same in every version
@@ -409,7 +421,7 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
   /**
    * Persist inmemory storage to file
    *
-   * Called every this.parameters.persistence.delay ms
+   * Called every `persistence.delay` ms
    *
    * The file holds one line per entry (see {@link encodePersistedEntry}) and an end line, compressed and encrypted as
    * configured. Earlier versions read it. It is only readable by its owner.
@@ -427,10 +439,10 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
     if (!this.loaded) {
       throw new WebdaError.CodeError(
         "PERSISTENCE_NOT_LOADED",
-        `${this.getName()} did not load its persistence file ${this.parameters.persistence.path}: nothing is written`
+        `${this.getName()} did not load its persistence file ${this.persistence.path}: nothing is written`
       );
     }
-    const { cipher, compressionLevel, path: targetPath } = this.parameters.persistence;
+    const { cipher, compressionLevel, path: targetPath } = this.persistence;
     const stages: any[] = [new PersistenceWriter(this.storage, this.secret ? persistenceHmac(this.secret) : undefined)];
     if (compressionLevel > 0) {
       stages.push(createGzip({ level: compressionLevel }));
@@ -464,7 +476,7 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    * application.
    */
   async load(): Promise<void> {
-    const { path } = this.parameters.persistence;
+    const { path } = this.persistence;
     const data = new Map<string, string>();
     let reader: PersistenceReader;
     try {
@@ -504,7 +516,7 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    * @returns the reader, with what it found
    */
   private async readPersistence(data: Map<string, string>, secret?: string): Promise<PersistenceReader> {
-    const { path, cipher } = this.parameters.persistence;
+    const { path, cipher } = this.persistence;
     const reader = new PersistenceReader(data, secret ? persistenceHmac(secret) : undefined);
     const fh = await open(path, "r");
     try {
@@ -545,7 +557,7 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
     let content = head.subarray(start, bytesRead);
     if (secret) {
       const decipher = crypto.createDecipheriv(
-        this.parameters.persistence.cipher,
+        this.persistence.cipher,
         this.encryptionKey(secret),
         head.subarray(0, 16)
       );
@@ -561,7 +573,7 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
   private hasPersistenceFile(): boolean {
     try {
       // On Windows a folder can be opened, and has the size of an empty file
-      if (!statSync(this.parameters.persistence.path).isFile()) {
+      if (!statSync(this.persistence.path).isFile()) {
         throw Object.assign(new Error("not a regular file"), { syscall: "stat" });
       }
       return true;
@@ -578,7 +590,7 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    * @returns the path of the copy
    */
   private async keepCopy(): Promise<string> {
-    const { path } = this.parameters.persistence;
+    const { path } = this.persistence;
     const content = new Uint8Array(await readFile(path));
     const copy = `${path}.${crypto.createHash("sha256").update(content).digest("hex").substring(0, 12)}.bak`;
     // Named after its content: writing it again changes nothing
@@ -591,8 +603,9 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    */
   async init(): Promise<this> {
     if (this.parameters.persistence) {
-      const { keyEnv, path } = this.parameters.persistence;
-      const key = keyEnv ? process.env[keyEnv] : <string>SecretString.unwrap(this.parameters.persistence.key);
+      this.opened = { ...this.parameters.persistence };
+      const { keyEnv, path } = this.opened;
+      const key = keyEnv ? process.env[keyEnv] : <string>SecretString.unwrap(this.opened.key);
       if (keyEnv && !key) {
         throw new WebdaError.FatalInitError(
           `${this.getName()} persistence is encrypted with the key of the ${keyEnv} environment variable: set it`,
@@ -631,20 +644,20 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    */
   setPersistence() {
     // Set a proxy if we need to delay the persistence
-    if (this.parameters.persistence.delay > 0) {
+    if (this.persistence.delay > 0) {
       // CustomMap
       this.storage.persistence = () => {
         const timeout = async () => {
           // If we are already persisting, wait for it to finish
           if (this.persistencePromise) {
-            this.persistenceTimeout ??= setTimeout(timeout, this.parameters.persistence.delay);
+            this.persistenceTimeout ??= setTimeout(timeout, this.persistence.delay);
             return;
           }
           this.persistencePromise = this.persist();
           await this.persistencePromise;
           this.persistencePromise = null;
         };
-        this.persistenceTimeout ??= setTimeout(timeout, this.parameters.persistence.delay);
+        this.persistenceTimeout ??= setTimeout(timeout, this.persistence.delay);
       };
       const originalSet = this.storage.set;
       this.storage.set = (key: string, object: string) => {

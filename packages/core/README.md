@@ -118,7 +118,7 @@ The hooks pattern provides access to framework singletons from any point in the 
 | `useDynamicService(name)` | `Service` | Get a service by arbitrary name |
 | `useModel(name)` | `ModelDefinition` | Get a model class with metadata |
 | `useModelId(object)` | `string` | Get the model identifier for an instance |
-| `useModelStore(name)` | `IStore` | Get the store assigned to a model |
+| `useModelStore(name)` | `IStore` | Get the store that serves a model |
 | `useModelRepository(name)` | `Repository` | Get the repository for a model |
 | `useContext()` | `Context` | Get the current request context |
 | `useCurrentUser()` | `User` | Get the authenticated user |

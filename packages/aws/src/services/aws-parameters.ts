@@ -53,13 +53,19 @@ export function loadAWSParameters<T extends AWSServiceParameters>(params: T): T 
  * they are replaced by their plain value in a shallow copy, the parameters
  * themselves keep the masked secrets.
  *
+ * Every parameter is given, so that any option of the AWS SDK can be set in the configuration of the service. A
+ * `parameters.with()` callback that builds its client from them therefore runs again for any parameter that changes.
+ *
  * @param params - the service parameters
  * @returns the client configuration
  */
 export function getAWSClientConfig<T extends AWSServiceParameters>(params: T): any {
-  const credentials = params.credentials;
-  if (!credentials || !Object.values(credentials).some(v => v instanceof SecretString)) {
-    return params;
+  const config: any = Object.fromEntries(
+    Object.entries(params).filter(([, value]) => value !== undefined && typeof value !== "function")
+  );
+  const credentials = config.credentials;
+  if (credentials && Object.values(credentials).some(v => v instanceof SecretString)) {
+    config.credentials = SecretString.unwrap({ ...credentials });
   }
-  return { ...params, credentials: SecretString.unwrap({ ...credentials }) };
+  return config;
 }

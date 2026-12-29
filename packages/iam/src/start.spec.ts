@@ -1,8 +1,10 @@
 import { suite, test } from "@webda/test";
 import { callOperation, Core, runWithInstanceStorage, Service, SimpleOperationContext, WebdaError } from "@webda/core";
+import { changeParameters, getStartReads } from "@webda/core/lib/test/index.js";
 import type { TestApplication } from "@webda/core/lib/test/objects.js";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import * as assert from "assert";
+import { vi } from "vitest";
 import { IAMTest } from "../test/fixture.js";
 import { IAMPolicy } from "./iampolicy.model.js";
 import { IAMPolicyAttachment } from "./iampolicyattachment.model.js";
@@ -333,5 +335,64 @@ class IAMStartTest extends IAMTest {
     } finally {
       Seeder.policies = [];
     }
+  }
+
+  @test
+  async aChangeOfTheConfiguredPoliciesApplies() {
+    const attachments = { "app:internal/orders": ["Policy"] };
+    const policies = (effect: string) => [{ name: "Policy", statements: statement(effect) }];
+    const { error } = await this.start({ policies: policies("allow"), attachments }, async service => {
+      const engine = service.engine;
+      const change = (IAM: any) => changeParameters({ IAM: { policies: policies("deny"), attachments, ...IAM } });
+      assert.deepStrictEqual(await change({}), []);
+      await vi.waitFor(() => assert.ok(service.engine !== engine), { timeout: 10000 });
+      assert.strictEqual(service.configRows[0][2], "deny");
+      const rows = service.configRows;
+      // What the start refuses, a change does not bring
+      for (const [refused, reason] of <[any, RegExp][]>[
+        [{ scope: ["not a pattern"] }, /Invalid scope pattern/],
+        [{ policies: policies("deny"), attachments: { "app:orders": ["Policy"] } }, /app:orders to Policy denies/]
+      ]) {
+        const [message, ...others] = await change(refused);
+        assert.match(message, /ERROR IAM refuses its new parameters and keeps the former ones/);
+        assert.match(message, reason);
+        assert.deepStrictEqual(others, []);
+        assert.deepStrictEqual(service.configRows, rows);
+        assert.deepStrictEqual(service.getParameters().scope, ["*"]);
+        assert.deepStrictEqual(service.getParameters().attachments, attachments);
+      }
+    });
+    assert.strictEqual(error, undefined);
+  }
+
+  @test
+  async theTimersFollowTheConfiguration() {
+    const { error } = await this.start({}, async service => {
+      // Nothing is left to the warning of a read at the start
+      assert.deepStrictEqual(getStartReads("IAM"), []);
+      assert.strictEqual(service.intervalTimer, undefined);
+      const check = service.checkTimer;
+      const cleared = vi.spyOn(globalThis, "clearInterval");
+      const set = vi.spyOn(globalThis, "setInterval");
+      try {
+        assert.deepStrictEqual(await changeParameters({ IAM: { reloadInterval: 120, versionInterval: 30 } }), []);
+        assert.ok(cleared.mock.calls.some(([timer]) => timer === check));
+        assert.deepStrictEqual(set.mock.calls.map(([, delay]) => delay).sort(), [120000, 30000]);
+        assert.notStrictEqual(service.checkTimer, check);
+        const reload = service.intervalTimer;
+        // Not checked anymore: the former timers are released, none is set
+        assert.deepStrictEqual(await changeParameters({ IAM: { reloadInterval: 0, versionInterval: 0 } }), []);
+        assert.ok(cleared.mock.calls.some(([timer]) => timer === reload));
+        assert.strictEqual(service.intervalTimer, undefined);
+        assert.strictEqual(service.checkTimer, undefined);
+        // A stopped service sets none
+        await service.stop();
+        service.getParameters().update({ versionInterval: 30 }, { versionInterval: true });
+        assert.strictEqual(service.checkTimer, undefined);
+      } finally {
+        vi.restoreAllMocks();
+      }
+    });
+    assert.strictEqual(error, undefined);
   }
 }

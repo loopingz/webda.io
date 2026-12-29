@@ -3,6 +3,9 @@ import * as assert from "assert";
 import { Service } from "./service.js";
 import { User } from "../models/user.model.js";
 import { WebdaApplicationTest } from "../test/application.js";
+import { changeParameters, getStartReads } from "../test/parameterchanges.js";
+import type { TestApplication } from "../test/objects.js";
+import { useCore } from "../core/hooks.js";
 import {
   MultiNotificationParameters,
   MultiNotificationService,
@@ -85,5 +88,43 @@ class NotificationServiceTest extends WebdaApplicationTest {
   async exception() {
     this.service.getParameters().senders.push("unknown");
     assert.throws(() => this.service.resolve(), /Unknown service 'unknown'/);
+  }
+}
+
+@suite
+class NotificationConfigurationTest extends WebdaApplicationTest {
+  getTestConfiguration() {
+    return {
+      parameters: { ignoreBeans: true },
+      services: {
+        notifA: { type: "Webda/FakeNotification" },
+        notifB: { type: "Webda/FakeNotification" },
+        notif: { type: "Webda/MultiNotificationService", senders: ["notifA"] }
+      }
+    };
+  }
+
+  async tweakApp(app: TestApplication): Promise<void> {
+    app.addModda("Webda/FakeNotification", FakeNotification);
+  }
+
+  @test
+  async theSendersFollowTheConfiguration() {
+    const services: any = useCore().getServices();
+    const { notif, notifA, notifB } = services;
+    assert.deepStrictEqual(getStartReads("notif"), []);
+    assert.deepStrictEqual(notif.senders, [notifA]);
+    try {
+      assert.deepStrictEqual(await changeParameters({ notif: { senders: ["notifB"] } }), []);
+      assert.deepStrictEqual(notif.senders, [notifB]);
+      assert.match((await changeParameters({ notif: { senders: ["unknown"] } })).join(), /notif refuses/);
+      assert.deepStrictEqual(notif.senders, [notifB]);
+      assert.deepStrictEqual(notif.getParameters().senders, ["notifB"]);
+      assert.deepStrictEqual(await changeParameters({ notif: { senders: ["notifB", "notifA"] } }), []);
+      assert.deepStrictEqual(notif.senders, [notifB, notifA]);
+    } finally {
+      await changeParameters({});
+    }
+    assert.deepStrictEqual(notif.senders, [notifA]);
   }
 }

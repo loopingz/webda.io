@@ -19,6 +19,7 @@ import {
 } from "./cryptoservice.service.js";
 import { getMachineId } from "../core/hooks.js";
 import { WebdaApplicationTest } from "../test/application.js";
+import { changeParameters, getStartReads } from "../test/parameterchanges.js";
 import { useRegistry } from "../models/registry.model.js";
 import { CryptoServiceParameters } from "./icryptoservice.js";
 import { useApplication } from "../application/hooks.js";
@@ -912,5 +913,71 @@ class CryptoConfigurationTest {
 
     // 5. none encrypter needsUpgrade (line 1698)
     assert.strictEqual(CryptoService.getEncrypter("none").needsUpgrade?.("x"), false);
+  }
+}
+
+/**
+ * The keys of a running CryptoService follow its parameters
+ */
+@suite
+class CryptoServiceParametersChangeTest extends WebdaApplicationTest {
+  getTestConfiguration() {
+    return {
+      parameters: { ignoreBeans: true },
+      services: { CryptoService: { type: "Webda/CryptoService", keysEncrypter: "test" } }
+    };
+  }
+
+  @test
+  async theKeysFollowTheConfiguration() {
+    const crypto: any = useCrypto();
+    // The address of its routes
+    assert.deepStrictEqual(getStartReads("CryptoService"), ["url"]);
+    const first: string = crypto.current;
+    const stored = async () => (await useRegistry().get<any>("keys"))[`key_${first}`];
+    const encrypted = await crypto.encrypt({ test: "plop" });
+    const readable = async () => (await crypto.decrypt(encrypted)).test === "plop";
+    const dir = mkdtempSync(join(tmpdir(), "webda-crypto-change-"));
+    const file = join(dir, "keys.json");
+    const change = async (CryptoService: any) => (await changeParameters({ CryptoService })).join("\n");
+    try {
+      assert.ok((await stored()).wrapped.startsWith("test:"));
+      assert.doesNotMatch(await change({ keysRefresh: 5 }), /refuses|restarts/);
+      assert.ok(crypto.nextRefresh <= Date.now() + 5000);
+
+      // A wrapper that does not protect the keys
+      assert.match(await change({ keysEncrypter: "self" }), /CryptoService refuses.*keysEncrypter cannot be 'self'/);
+      assert.strictEqual(crypto.getParameters().keysEncrypter, "test");
+
+      // A wrapper that did not wrap the stored keys: accepting them needs a start with keysMigration
+      for (const keysMigration of [undefined, "true", first]) {
+        assert.match(
+          await change({ keysEncrypter: "failing", keysMigration }),
+          /CryptoService refuses.*No stored key can be used/
+        );
+        assert.strictEqual(crypto.getParameters().keysEncrypter, "test");
+        assert.strictEqual(crypto.current, first);
+        assert.ok(await readable());
+      }
+
+      assert.match(await change({ keysFile: file }), /CryptoService refuses.*cannot be used/);
+      assert.strictEqual(crypto.getParameters().keysFile, undefined);
+      assert.strictEqual(crypto.current, first);
+      assert.ok(await readable());
+
+      writeFileSync(file, JSON.stringify({ current: "k1", key_k1: newKeySet() }));
+      assert.doesNotMatch(await change({ keysFile: file }), /refuses|restarts/);
+      assert.strictEqual(crypto.current, "k1");
+      assert.deepStrictEqual(Object.keys(crypto.keys), ["k1"]);
+      assert.strictEqual((await crypto.encrypt({ test: "file" })).split(".")[1], "k1");
+
+      // Back to the registry, without its wrapper: said, as at start
+      assert.match(await change({ keysEncrypter: null }), /WARN .*The keys are stored in clear in the registry/);
+      assert.strictEqual(crypto.current, first);
+      assert.ok(await readable());
+    } finally {
+      await changeParameters({});
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 }

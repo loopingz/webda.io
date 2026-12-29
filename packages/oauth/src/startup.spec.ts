@@ -1,6 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { Core, runWithInstanceStorage, WebdaError } from "@webda/core";
+import { Core, runWithInstanceStorage, useService, WebdaError } from "@webda/core";
+import { changeParameters } from "@webda/core/lib/test/index.js";
 import { OAuthTest } from "./test/oauthtest.js";
 
 /** What the configuration of the server may not contain */
@@ -82,5 +83,21 @@ class StartupTest extends OAuthTest {
     // What the server sets itself
     await refused({ id: "other" }, /id can only be "app"/);
     await refused({ registered: false }, /unknown attribute registered:/);
+  }
+
+  @test
+  async aChangeWithoutLoginUrlIsRefused() {
+    const server: any = useService("OAuthServer" as any);
+    const { loginUrl } = server.getParameters();
+    try {
+      const [message, ...others] = (await changeParameters({ OAuthServer: { loginUrl: "" } })).filter(
+        message => !/not a registered operation/.test(message)
+      );
+      assert.match(message, /ERROR OAuthServer refuses its new parameters.*requires the 'loginUrl' parameter/);
+      assert.deepStrictEqual(others, []);
+      assert.strictEqual(server.getParameters().loginUrl, loginUrl);
+    } finally {
+      await changeParameters({});
+    }
   }
 }

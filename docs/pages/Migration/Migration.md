@@ -263,6 +263,40 @@ What changes with it:
 - `InvitationService` refuses to start when its `attribute`, or its `mapAttribute` on the user, can be set by a client,
   and when its pending invitations can be read by one: see [Invitations](#invitations).
 
+## Hooks of the models
+
+Webda 3 called methods of a model when it was read, checked or written. Webda 4 never calls them: a model that still
+declares one compiles, and an attribute it hid, a write it refused or a value it filled no longer is. The build and the
+start of the application now warn about each one, a method or an attribute that is a function
+(`validate = async () => {}`), with the model and what replaces it. Replace the ones that protect something before you
+deploy:
+
+| Webda 3                             | Webda 4                                                                                                                                          |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `attributePermission(..., "WRITE")` | static [`getProtectedAttributes(context)`](../Modules/models/Permissions.md#per-caller-field-rules): it knows the caller, not the object         |
+| `attributePermission(..., "READ")`  | [`toDTO()`](../Modules/models/Permissions.md#exposing-fields-conditionally--dto-pattern), or `@serverOnly` for an attribute that no client reads |
+| `validate()`                        | the schema, `canAct()`, or a listener of `Create`, `Update` and `Patch`: the write is refused when it throws                                     |
+| `checkAct()`                        | `canAct()`: it answers `true`, or why the action is refused, instead of throwing                                                                 |
+| `_onSave()`, `_onSaved()`           | listeners of `Create` and `Created`; `prepareCreate(context)` when a client creates the object                                                   |
+| `_onUpdate()`, `_onUpdated()`       | listeners of `Update` and `Patch`, of `Updated` and `Patched`                                                                                    |
+| `_onDelete()`, `_onDeleted()`       | listeners of `Delete` and `Deleted`                                                                                                              |
+| `_onGet()`                          | nothing is called when an object is read; `toDTO()` for what a client reads                                                                      |
+| `toStoredJSON()`                    | `@serverOnly` for what clients must not read, or a serializer for another stored form                                                            |
+
+The listeners are the ones of the repository: `useRepository(Note).on("Create", async ({ object }) => { ... })`, see
+[Events](../Modules/core/Events.md#repository-events). A listener on a model does not receive the events of a subclass
+that has its own repository.
+
+Two methods that remain do less: `load(data)` assigns every attribute, those starting with `_` included, and
+`toJSON()` returns every attribute. Neither applies a permission: do not give them the input of a client, nor send
+their result to one.
+
+`AsyncAction.checkAct()`, which refuses a report that does not come from the job, is named `requireAct()`: change the code
+that calls it, and write a rule of your own in `canAct()`.
+
+An operation (`@Action`, `@Operation`) named like a former hook is called and not reported. Rename another method of
+yours that has one of these names, such as a `validate()` that your code calls itself, to remove the warning.
+
 ## `ref.get()` on a missing object
 
 Webda 3 returned `undefined` from `Model.ref(key).get()` and `link.get()` when the object did not exist. Webda 4
@@ -385,14 +419,48 @@ See [Query filtering](../Modules/models/Permissions.md#query-filtering).
 
 ## Unknown model in the `models` of a store
 
-The application does not start when an entry of the `models` of a store (or of the older `model` and
-`additionalModels`) names no model: a removed model, a wrong namespace, or a pattern such as `MyApp/*`, which stores have
+The application does not start when an entry of the `models` of a store names no model: a removed model, a wrong namespace, or a pattern such as `MyApp/*`, which stores have
 never supported. So does the model of a module that is not loaded: applications with different modules that share one
 configuration need their own `models`, in a deployment for example. The entry was ignored, and the objects were written in the default store. The error names the store and
 the entries: write the identifier of each model.
 
 Before you correct an entry in production, look for the objects already written in the default store: once the entry
 is right, the application reads the configured store only. Move them there first.
+
+The older `model` and `additionalModels` are not read at all, see
+[Settings without effect](#settings-without-effect).
+
+## Settings without effect
+
+These settings of Webda 3 are not read anymore. One warning at the start lists the ones of the configuration, with the
+service and what replaces them; the application starts:
+
+| Setting | Replacement |
+|---|---|
+| `model`, `additionalModels` and `defaultModel` of a store | `models`, the list of the identifiers of the models |
+| `modelAliases` of a store | the `@WebdaAlias` tag of the model for its former identifiers |
+| `forceModel` of a store | `strict` to refuse the other models, or the `@WebdaAlias` tag |
+| `imports` | `$import` |
+| `parameters.defaultStore`, `application.defaultStore` | `models` of that store, or name it `Registry`: this one stores the models that no store lists |
+| `parameters.configurationService` | `application.configurationService` |
+
+A store without `models` serves no model: its objects are read from the default store and written there. Correct the
+configuration before the first start in production.
+
+When two stores have the same model in their `models`, a warning names the one that serves it. It was the first one in
+Webda 3, it is the last one now: keep the model in one store only.
+
+## Services that are not an object
+
+A service whose value is `false` or `null`, or a YAML key without value, stops the start: the error names the service and
+the file. A deployment cannot remove a service this way: declare the service in the deployments that need it.
+
+## `ignoreBeans`
+
+`ignoreBeans` was read without effect: every bean started. The beans it names do not start anymore, `true` stops all of
+them, and the start logs their names. The list takes the names with their namespace or without; the start fails when the
+value is neither a boolean nor a list of names. Before you upgrade, check that it does not name a bean the application
+needs, such as one that filters the requests. A bean that is also declared in `services` still runs.
 
 ## Thrown HTTP statuses
 
@@ -1206,6 +1274,16 @@ What to check:
 - A request filter that authenticates a signature or a key of its own calls
   `context.setExtension("explicitCredentials", true)` to keep its callers out of the check.
 
+## The `website` parameter
+
+Webda 3 compared `website` with the host the request was sent to, so `"website": { "url": "app.example.com" }` accepted the
+pages of **every** site on that host. Webda 4 compares it with the `Origin` header, which names the page:
+
+- write origins with their scheme: `"https://app.example.com"`, not `"app.example.com"`;
+- the object is read as its `url`, with the same rule. It was ignored without a word by the first versions of Webda 4;
+- an entry that is not an origin is ignored with a warning: no page of that site can call the API;
+- the pages served by the API itself need no entry. List the other sites that call it.
+
 ## Linking an identity and Google addresses
 
 See [linking](../Security/Authentication.md#link-parameter). What changes for an application:
@@ -1265,6 +1343,49 @@ await runAsSystem(async () => {
   its owner exists the next time it is used: delete the keys of the users deleted before.
 - `RefreshToken` and `ApiKey` have a new optional attribute `hadUser`; a SQL table that stores the objects as JSON needs no change.
 
+## Configuration changed while the application runs
+
+`reinit()` does not exist anymore, and `computeParameters()` is deprecated. After a change, a service gets its new
+parameters, and each callback that it gave to `this.parameters.with()` runs again when a parameter that it read changed:
+move there what your `reinit()` or your `computeParameters()` computed, see
+[Configuration changes](../Modules/core/Lifecycle.md#configuration-changes).
+
+```typescript
+resolve(): this {
+  super.resolve();
+  this.parameters.with(params => {
+    this.allowed = params.allowed.map(pattern => new RegExp(pattern));
+  });
+  return this;
+}
+```
+
+- A `computeParameters()` override still runs, as a `with()` callback: when the service is resolved, and when a parameter
+  that it read changes.
+- What connects goes in an asynchronous callback, awaited in `init()`, that returns the function closing the connection.
+  The HTTP server follows its port and its certificates this way.
+- `Core.updateConfiguration()` returns a promise: await it.
+- A list in the new configuration replaces the list of the application configuration.
+- Changes are applied one after the other, and a change that comes once `Core.stop()` is called is ignored.
+- `@Inject("params:name", "Default")` reads the parameter `name`: it read a parameter named `params:name`, which no
+  configuration sets, and always used the default.
+
+A new value is always applied. A change that may need a restart is reported: the service read the parameter at its start,
+outside a `with()` callback, and may still use what it built from the former value.
+
+```
+RESTService may only use the new value of operations once the application restarts: it read it at its start, outside a parameters.with() callback: an operation that it excludes is still served until then
+```
+
+The services of the framework give this warning for what they register once: the models of a store, the `operations` and
+the `url` of a transport, the names of the metrics. **An operation that you exclude is still served until the restart.**
+For your own services, see [Parameters read at the start](../Modules/core/Lifecycle.md#parameters-read-at-the-start) to
+remove the warning.
+
+A configuration that a service refuses does not replace its former parameters, and an error is logged. The same holds for a
+change that contradicts another service, such as a `jwt.algorithm` of the CryptoService that is not the one of the
+`OIDCIssuer`.
+
 ## Session cookies expire and can be ended
 
 The session cookie used to be valid for ever: the 7 days of `cookie.maxAge` were not applied, and a logout only
@@ -1290,6 +1411,15 @@ What to check: the `RevokedAccess` model needs a store (it already holds the rev
 now live as long as a session can (`maxLifetime`). A logout that cannot be recorded there answers a 5xx error. A
 client that kept a session cookie after a logout to use it again gets an anonymous session. `jwt.expiresIn` of the
 session manager is no longer read: the lifetime is `cookie.maxAge`.
+
+## The `SessionStore` service
+
+Webda 3 kept the sessions in the service named `SessionStore` when there was one, and the cookie only had their
+identifier. Webda 4 does not look for this service: the whole session is in the cookie, which is signed but **not
+encrypted**, so its user can read what your code stores in it. The application warns when it starts with such a service or a
+`sessionStore` parameter. To keep the sessions on the server, use a [session
+model](../Security/CookieConfiguration.md#session-model) and remove the former setting; otherwise check that the session
+holds nothing its user must not read. The sessions of the former store are not read: the users log in again.
 
 ## GraphQL limits, introspection and errors
 
@@ -2205,6 +2335,7 @@ For existing resources with such fields in their `spec`:
    never reconciled. Save each of these objects once, else their fields are read as absent, with only a warning in the log:
    `for await (const object of repository.iterate("")) await object.save()`. For a resource never reconciled, do it before
    the operator starts.
+
 3. Remove the parameter when nothing is left to copy, for every model and in each namespace: each operator only counts the
    resources of its models, in its namespace. The deprecated fields can then be removed from the `spec`.
 
@@ -2255,7 +2386,7 @@ new file has a dedicated account, `webda` unless `--serviceAccount` names anothe
 **What is already applied keeps the former rights until you remove it.** For an existing deployment, without interruption:
 
 1. Export under another name, `webda kubernetes rbac export --serviceAccount my-app --serviceAccountNamespace <namespace>
-   --name my-app`, and apply the file. It creates the account. Give it the rights that you had added yourself to `default`: the file
+--name my-app`, and apply the file. It creates the account. Give it the rights that you had added yourself to `default`: the file
    has the ones of the stores, operators and `KubernetesClusterService`, not the `create` and `delete` on
    `jobs`, and the `create` on `secrets`, of a `KubeRunner`.
 2. Set `serviceAccountName: my-app` on the pods of the application, its CronJobs included

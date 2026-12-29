@@ -103,7 +103,8 @@ A bean receives the global `parameters` of the configuration. To set its own par
 }
 ```
 
-Set `"ignoreBeans": true` (or a list of bean names) in `parameters` to keep beans from starting.
+Set `"ignoreBeans": true` (or a list of bean names, `"ReportService"` or `"MyApp/ReportService"`) in `parameters` to keep
+beans from starting. The ones declared under `services` still run.
 
 ## Lifecycle
 

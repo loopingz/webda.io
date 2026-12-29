@@ -125,6 +125,18 @@ function escapeSubject(dn: string): string {
 /** Alias of a CA */
 const ALIAS = /^[A-Za-z0-9._-]*$/;
 
+/** Parameters that decide what a certificate resolves to */
+const RESOLUTION_PARAMETERS = [
+  "allowedIssuers",
+  "allowedSubjects",
+  "authorities",
+  "autoRegister",
+  "cacheTtl",
+  "identityField",
+  "mode",
+  "roles"
+] as const;
+
 /**
  * Between the alias and the name in an ident uid: a "%" of a name is always encoded as "%25", so no name has it
  */
@@ -203,6 +215,8 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
   protected authorities: Authority[] = [];
   /** Whether a name alone does not tell the CA: there are several of them, or `authorities` */
   protected severalAuthorities = false;
+  /** Whether the unknown CAs of a proxy were reported */
+  protected warnedAuthorities = false;
   /** Issuers of the certificates of a known CA, by fingerprint */
   protected origins = new Map<string, CertificateOrigin>();
   /** Listeners to remove on stop */
@@ -213,14 +227,16 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
   /** @override */
   resolve(): this {
     super.resolve();
-    this.parameters.allowedSubjects?.forEach(pattern => {
-      this.subjectPattern(pattern);
-      if (!SUBJECT_START.test(pattern)) {
-        this.log(
-          "WARN",
-          `allowedSubjects "${pattern}" does not start with an attribute (such as "O=Webda, .*" or ".*, CN=alice"): it may accept more subjects than expected`
-        );
-      }
+    this.parameters.with(({ allowedSubjects }) => {
+      allowedSubjects?.forEach(pattern => {
+        this.subjectPattern(pattern);
+        if (!SUBJECT_START.test(pattern)) {
+          this.log(
+            "WARN",
+            `allowedSubjects "${pattern}" does not start with an attribute (such as "O=Webda, .*" or ".*, CN=alice"): it may accept more subjects than expected`
+          );
+        }
+      });
     });
     registerCertificateResolver(this);
     return this;
@@ -233,7 +249,13 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
   async init(): Promise<this> {
     await super.init();
     this.unsubscribers.splice(0).forEach(unsubscribe => unsubscribe());
-    this.loadAuthorities();
+    this.warnedAuthorities = false;
+    this.parameters.with(params => {
+      this.loadAuthorities(params);
+      // A certificate was resolved with the former values of each of them
+      RESOLUTION_PARAMETERS.forEach(name => params[name]);
+      this.cache.clear();
+    });
     const auth = useAuthentication();
     if (auth) {
       // An unlinked certificate stops authenticating at once on this instance (after cacheTtl on the others)
@@ -257,12 +279,54 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
   }
 
   /**
+   * An HTTP server can be told to trust a proxy after the start
+   * @override
+   */
+  checkDependencies(): void {
+    super.checkDependencies();
+    if (this.getState() === "running") {
+      this.warnUnknownAuthorities();
+    }
+  }
+
+  /**
+   * Get the HTTP servers that verify certificates
+   * @returns the servers
+   */
+  protected getCertificateServers(): CertificateServer[] {
+    return Object.values<any>(useCore().getServices()).filter(
+      (service): service is CertificateServer => typeof service?.getClientAuthorities === "function"
+    );
+  }
+
+  /**
+   * Warn, once, when a proxy verifies the certificates and nothing tells its CAs apart
+   */
+  protected warnUnknownAuthorities(): void {
+    const { identityField, allowedIssuers = [] } = this.parameters;
+    const byName = identityField !== "fingerprint256" || allowedIssuers.some(issuer => !toFingerprint(issuer));
+    const unknown =
+      !this.severalAuthorities &&
+      byName &&
+      this.getCertificateServers().some(server => server.getParameters().clientCertHeader);
+    if (unknown && !this.warnedAuthorities) {
+      this.log(
+        "WARN",
+        "The CAs trusted by the proxy are not known: if it trusts several, name each one in authorities, or two " +
+          "certificates of the same name are the same user"
+      );
+    }
+    this.warnedAuthorities = unknown;
+  }
+
+  /**
    * Read the CAs of `authorities` and of the HTTP servers, and check that a name cannot be the one of two CAs
+   * @param params - the parameters
    * @throws FatalInitError when a CA has no alias although `identityField` is a name, when a file cannot be read, or
    * when a name of `allowedIssuers` is not the one of a single CA
    */
-  protected loadAuthorities(): void {
-    const { authorities = {}, identityField, allowedIssuers = [] } = this.parameters;
+  protected loadAuthorities(params: T = this.parameters): void {
+    const { authorities = {}, identityField, allowedIssuers = [] } = params;
     const fail = (message: string) => {
       throw new WebdaError.FatalInitError(`${this.getName()}: ${message}`);
     };
@@ -291,11 +355,8 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
         }
       }
     }
-    const servers = Object.values<any>(useCore().getServices()).filter(
-      (service): service is CertificateServer => typeof service?.getClientAuthorities === "function"
-    );
     const trusted: Authority[] = [];
-    for (const server of servers) {
+    for (const server of this.getCertificateServers()) {
       try {
         for (const certificate of server.getClientAuthorities()) {
           const id = getAuthorityId(certificate);
@@ -311,15 +372,8 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
     this.authorities = [...named, ...trusted];
     this.severalAuthorities = named.length > 0 || new Set(roots.map(({ id }) => id)).size > 1;
     const isName = identityField !== "fingerprint256";
+    this.warnUnknownAuthorities();
     if (!this.severalAuthorities) {
-      const names = allowedIssuers.filter(issuer => !toFingerprint(issuer));
-      if ((isName || names.length) && servers.some(server => server.getParameters().clientCertHeader)) {
-        this.log(
-          "WARN",
-          "The CAs trusted by the proxy are not known: if it trusts several, name each one in authorities, or two " +
-            "certificates of the same name are the same user"
-        );
-      }
       return;
     }
     const unnamed = isName ? roots.find(({ alias }) => alias === undefined) : undefined;

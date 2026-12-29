@@ -86,8 +86,20 @@ export default class SQSQueue<T = any, K extends SQSQueueParameters = SQSQueuePa
    */
   async init(): Promise<this> {
     await super.init();
-    this.sqs = new SQS(getAWSClientConfig(this.parameters));
+    this.parameters.with(params => {
+      const client = new SQS(getAWSClientConfig(params));
+      this.sqs = client;
+      return () => client.destroy();
+    });
     return this;
+  }
+
+  /**
+   * @override
+   */
+  async stop(): Promise<void> {
+    this.sqs?.destroy();
+    await super.stop();
   }
 
   /**

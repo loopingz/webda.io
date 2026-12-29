@@ -395,8 +395,29 @@ export abstract class OAuthProvider<
   /** @override */
   async init(): Promise<this> {
     await super.init();
+    this.parameters.with(params => this.checkParameters(params));
     const name = `${this.constructor.name} '${this.getName()}'`;
-    const params = this.parameters;
+    this.parameters.with(({ redirect_uri }) => {
+      if (!redirect_uri) {
+        this.log(
+          "WARN",
+          `The parameter 'redirect_uri' of ${name} is not set, only the logins on a loopback host are started`
+        );
+      }
+    });
+    if (!useDynamicService("Authentication")) {
+      throw new WebdaError.FatalInitError(`${name} requires the Authentication service`);
+    }
+    return this;
+  }
+
+  /**
+   * Check what a login needs
+   * @param params - the parameters
+   * @throws FatalInitError when a parameter is missing or not valid
+   */
+  protected checkParameters(params: T): void {
+    const name = `${this.constructor.name} '${this.getName()}'`;
     if (!params.client_id) {
       throw new WebdaError.FatalInitError(`${name} requires the 'client_id' parameter`);
     }
@@ -406,15 +427,6 @@ export abstract class OAuthProvider<
     if (!params.redirects?.failure) {
       throw new WebdaError.FatalInitError(`${name} requires the 'redirects.failure' parameter`);
     }
-    if (!useDynamicService("Authentication")) {
-      throw new WebdaError.FatalInitError(`${name} requires the Authentication service`);
-    }
-    if (!params.redirect_uri) {
-      this.log(
-        "WARN",
-        `The parameter 'redirect_uri' of ${name} is not set, only the logins on a loopback host are started`
-      );
-    }
     for (const uri of params.authorized_uris ?? []) {
       if (!parseHttpUrl(uri)) {
         throw new WebdaError.FatalInitError(
@@ -422,7 +434,6 @@ export abstract class OAuthProvider<
         );
       }
     }
-    return this;
   }
 
   /**

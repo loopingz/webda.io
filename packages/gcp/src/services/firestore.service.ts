@@ -993,9 +993,9 @@ export default class FireStore<K extends FireStoreParameters = FireStoreParamete
    * Create the Firestore client
    * @override
    */
-  computeParameters(): void {
-    super.computeParameters();
+  resolve(): this {
     this.firestore ??= new Firestore({ ignoreUndefinedProperties: true });
+    return super.resolve();
   }
 
   /**

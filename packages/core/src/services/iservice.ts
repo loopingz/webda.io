@@ -68,7 +68,9 @@ export abstract class AbstractService<
   constructor(name: string, params: T | JSONed<T>) {
     super();
     this.name = name;
-    this.parameters = (this.constructor as typeof AbstractService).createConfiguration?.(params) || params;
+    const parameters = (this.constructor as typeof AbstractService).createConfiguration?.(params) || params;
+    // What the service reads before it has started is recorded: see Parameters.getStartReads()
+    this.parameters = ServiceParameters.tracked(parameters);
   }
 
   /**
@@ -124,6 +126,28 @@ export abstract class AbstractService<
    */
   async retryInit(): Promise<this> {
     return this.init();
+  }
+
+  /**
+   * Check the parameters, and compute the attributes that derive from them
+   *
+   * Called when the service is resolved, as a `this.parameters.with()` callback: it runs again when one of the
+   * parameters that it read changes.
+   * @deprecated use `this.parameters.with()` in `resolve()` or in `init()`
+   */
+  computeParameters(): void {
+    // Can be overriden by subclasses if needed
+  }
+
+  /**
+   * Check the parameters against the ones of other services, such as an algorithm that both must share
+   *
+   * Called by `init()`, then after each change of the configuration, once every service has its new parameters: the
+   * change can be the one of another service. When it throws, the application does not start; later, the change that
+   * makes it throw is refused and the services keep their former parameters. It must be synchronous and repeatable.
+   */
+  checkDependencies(): void {
+    // Can be overriden by subclasses if needed
   }
 
   /**

@@ -495,6 +495,15 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
         useLog("TRACE", `${useModelId(model)} fallback to Registry store`);
         currentStore = registry;
       }
+      const listing = stores.filter(
+        store => store.handleModel(model) === 0 && !(store._migratedBy && stores.includes(store._migratedBy))
+      );
+      if (listing.length > 1) {
+        Store.warnOnce(
+          `${useModelId(model)} is in the \`models\` of ${listing.map(store => store.getName()).join(", ")}: ` +
+            `${currentStore.getName()} serves it, keep it in one store only`
+        );
+      }
       modelStores.set(useModelId(model), currentStore);
       if (!storeModels.has(currentStore)) storeModels.set(currentStore, []);
       storeModels.get(currentStore)!.push(model);
@@ -536,17 +545,25 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
     for (const [store, storedModels] of storeModels) {
       for (const collision of store.checkKeys(storedModels)) {
         const message = `Store ${store.getName()}: ${collision.models.join(", ")} share the keyspace "${collision.keyspace}" with natural primary keys: an object cannot be created under a key another model uses ("Already exists"). Route them to separate stores.`;
-        if (Store.loggedKeyCollisions.has(message)) continue;
-        Store.loggedKeyCollisions.add(message);
-        useLog("WARN", message);
+        Store.warnOnce(message);
       }
     }
   }
 
   /**
-   * Key collision warnings already logged: `computeStores` runs on each store init
+   * Warnings already logged: `computeStores` runs on each store init
    */
-  private static loggedKeyCollisions = new Set<string>();
+  private static loggedWarnings = new Set<string>();
+
+  /**
+   * Log a warning of {@link computeStores} the first time only
+   * @param message - the warning
+   */
+  private static warnOnce(message: string): void {
+    if (Store.loggedWarnings.has(message)) return;
+    Store.loggedWarnings.add(message);
+    useLog("WARN", message);
+  }
 
   /**
    * Retrieve the Models and build the models hierarchy map.
@@ -557,9 +574,7 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
    * — preserving the pre-migration fallback behaviour for test-only stores.
    * @throws FatalInitError when an entry names no model of the application
    */
-  computeParameters(): void {
-    super.computeParameters();
-
+  protected computeModels(): void {
     const ids = this.parameters.models ?? [];
     // Empty / default RegistryEntry → leave hierarchy empty (preserves test-only / fallback behaviour).
     const isOnlyDefault = ids.length === 1 && ids[0] === "Webda/RegistryEntry";
@@ -628,6 +643,16 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
           `identifier of each model, patterns are not supported`
       );
     }
+  }
+
+  /**
+   * @override
+   */
+  resolve(): this {
+    super.resolve();
+    // The repositories are given to the models once: another store would not have the objects already written
+    this.computeModels();
+    return this;
   }
 
   /**

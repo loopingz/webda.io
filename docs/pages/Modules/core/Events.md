@@ -34,7 +34,8 @@ Available Core events:
 | `Webda.Result` | `{ context }` | After each request handler |
 | `Webda.404` | `{ context }` | No route matched |
 | `Webda.OperationSuccess` | `{ context }` | Operation completed successfully, after its transaction committed ([lifecycle](../../Concepts/Operations.md#operation-lifecycle-and-transactions)) |
-| `Webda.Configuration.Applied` | `{ configuration, delta }` | Configuration hot-reload applied |
+| `Webda.Configuration.Applying` | `{ configuration, delta }` | The configuration changed, the services still have their former parameters |
+| `Webda.Configuration.Applied` | `{ configuration, delta }` | The services have their new parameters ([configuration change](./Lifecycle.md#configuration-changes)) |
 
 ## Repository events
 

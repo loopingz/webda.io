@@ -95,34 +95,41 @@ export class AzureMonitorLogger extends Service<AzureMonitorLoggerParameters> {
    */
   async init(): Promise<this> {
     await super.init();
-    const p = this.parameters;
-    if (
-      !p.endpoint ||
-      !p.ruleId ||
-      !p.streamName ||
-      !Number.isInteger(p.batchSize) ||
-      p.batchSize < 1 ||
-      !Number.isInteger(p.maxBufferedLogs) ||
-      p.maxBufferedLogs < p.batchSize ||
-      p.flushInterval < 1
-    ) {
-      throw new WebdaError.BadRequest(
-        "Azure Monitor requires endpoint, ruleId, streamName and positive buffer settings"
-      );
-    }
+    this.parameters.with(p => {
+      if (
+        !p.endpoint ||
+        !p.ruleId ||
+        !p.streamName ||
+        !Number.isInteger(p.batchSize) ||
+        p.batchSize < 1 ||
+        !Number.isInteger(p.maxBufferedLogs) ||
+        p.maxBufferedLogs < p.batchSize ||
+        p.flushInterval < 1
+      ) {
+        throw new WebdaError.BadRequest(
+          "Azure Monitor requires endpoint, ruleId, streamName and positive buffer settings"
+        );
+      }
+    });
     this.removeListeners();
-    this.client = new LogsIngestionClient(p.endpoint, getAzureCredential(p));
+    this.parameters.with(p => {
+      this.client = new LogsIngestionClient(p.endpoint, getAzureCredential(p));
+    });
     this.messageListener = message => {
-      if (message.type === "log" && message.log && LogFilter(message.log.level, p.logLevel)) {
+      if (message.type === "log" && message.log && LogFilter(message.log.level, this.parameters.logLevel)) {
         this._log(message.log.level, ...message.log.args);
       }
     };
     useWorkerOutput().on("message", this.messageListener);
     this.resultListenerOff = useCoreEvents("Webda.Result", () => this.sendLogs());
-    this.timer = setInterval(() => {
-      void this.sendLogs();
-    }, p.flushInterval);
-    this.timer.unref();
+    this.parameters.with(({ flushInterval }) => {
+      const timer = setInterval(() => {
+        void this.sendLogs();
+      }, flushInterval);
+      timer.unref();
+      this.timer = timer;
+      return () => clearInterval(timer);
+    });
     return this;
   }
 

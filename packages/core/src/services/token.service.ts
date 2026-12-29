@@ -234,6 +234,8 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
   protected revocationMisses = new Map<string, number>();
   /** Shortest life of a `user:` denylist entry (s), see {@link TokenService.keepUserRevocations} */
   protected userRevocationTtl = 0;
+  /** Longest `accessTtl` since the start (s): the tokens issued before a change keep their life */
+  protected longestAccessTtl = 0;
   /** Periodic sweep of the expired denylist entries */
   protected sweepTimer?: ReturnType<typeof setInterval>;
 
@@ -245,21 +247,26 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
    */
   resolve(): this {
     super.resolve();
+    this.parameters.with(({ accessTtl }) => {
+      this.longestAccessTtl = Math.max(this.longestAccessTtl, accessTtl);
+    });
     registerOperationAuthorizer(scopeAuthorizer);
     return this;
   }
 
   /**
-   * Purge expired denylist entries now and then periodically
+   * Purge expired denylist entries now and then once per `accessTtl`
    * @override
    */
   async init(): Promise<this> {
     await super.init();
     const sweep = () => this.sweepRevoked().catch(err => this.log("WARN", "Revocation sweep failed", err));
     await sweep();
-    clearInterval(this.sweepTimer);
-    this.sweepTimer = setInterval(sweep, this.parameters.accessTtl * 1000);
-    this.sweepTimer.unref();
+    this.parameters.with(({ accessTtl }) => {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = setInterval(sweep, accessTtl * 1000);
+      this.sweepTimer.unref();
+    });
     return this;
   }
 
@@ -334,6 +341,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
       hadUser: session.hadUser,
       mfaVerifications: session.mfaVerifications,
       family,
+      accessExpiresAt: now + accessTtl * 1000,
       expiresAt: Date.now() + (options.refreshTtl ?? this.parameters.refreshTtl) * 1000,
       clientId: options.clientId,
       scope,
@@ -357,6 +365,8 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
       mfaAt: session.mfaAt,
       mfaVerifications: session.mfaVerifications,
       authAt: session.authAt,
+      // Of the stored expiry: writing the record may have taken time
+      iat: Math.floor(now / 1000),
       iatMs: Date.now(),
       ...(session.hadUser ? { usr: true } : {}),
       ...(scope !== undefined ? { scope } : {}),
@@ -574,12 +584,16 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
    * Perform denylist
    * @param key - denylist key
    * @param notBefore - for user entries, tokens issued before are rejected (ms)
-   * @param accessTtl - longest lifetime (s) of what the entry rejects, at least the `accessTtl` parameter and the
-   * lifetime of a session of the session manager
+   * @param accessTtl - longest lifetime (s) of what the entry rejects, at least the longest `accessTtl` parameter since
+   * the start and the lifetime of a session of the session manager
    */
   protected async denylist(key: string, notBefore?: number, accessTtl: number = 0): Promise<void> {
     const sessionTtl = useService("SessionManager").getSessionTtl();
-    await this.writeDenylist(key, notBefore, Math.max(accessTtl, this.parameters.accessTtl, sessionTtl));
+    await this.writeDenylist(
+      key,
+      notBefore,
+      Math.max(accessTtl, this.longestAccessTtl, this.parameters.accessTtl, sessionTtl)
+    );
   }
 
   /**
@@ -809,6 +823,15 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
   }
 
   /**
+   * How long a revocation must last for the access token issued with a refresh token
+   * @param token - the stored refresh token
+   * @returns seconds: its lifetime when the family sets one, and until its expiry when it is known
+   */
+  protected accessTtlOf(token: RefreshToken): number {
+    return Math.max(token.accessTtl ?? 0, ((token.accessExpiresAt ?? 0) - Date.now()) / 1000);
+  }
+
+  /**
    * Revoke family
    * @param family - family to revoke
    */
@@ -816,7 +839,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
     let accessTtl = 0;
     // Revoked records too: their access tokens may outlive the default lifetime
     for await (const token of RefreshToken.iterate("family = ?", [family])) {
-      accessTtl = Math.max(accessTtl, token.accessTtl ?? 0);
+      accessTtl = Math.max(accessTtl, this.accessTtlOf(token));
       if (!token.revokedAt) await token.ref().patch({ revokedAt: Date.now() } as any);
     }
     await this.denylist(`fam:${family}`, undefined, accessTtl);
@@ -831,7 +854,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
     // Written before the tokens are read too: one stored meanwhile is refused by the check that follows its issue
     await this.denylist(`user:${userId}`, Date.now(), accessTtl);
     for await (const token of RefreshToken.iterate("userId = ? AND revokedAt IS NULL", [userId])) {
-      accessTtl = Math.max(accessTtl, token.accessTtl ?? 0);
+      accessTtl = Math.max(accessTtl, this.accessTtlOf(token));
       await token.ref().patch({ revokedAt: Date.now() } as any);
     }
     await this.denylist(`user:${userId}`, Date.now(), accessTtl);

@@ -1,7 +1,17 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { HttpContext, registerOperation, useApplication, useCoreEvents, useService, WebContext } from "@webda/core";
+import {
+  HttpContext,
+  registerOperation,
+  useApplication,
+  useCoreEvents,
+  useRouter,
+  useService,
+  WebContext,
+  WebdaError
+} from "@webda/core";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
+import { changeParameters, getStartReads } from "@webda/core/lib/test/index.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
@@ -14,7 +24,7 @@ import {
   McpFixtureTest,
   registerFixture
 } from "../test/fixture.js";
-import { McpService } from "./mcpservice.service.js";
+import { McpService, McpServiceParameters } from "./mcpservice.service.js";
 import { toRequest, writeResponse } from "./bridge.js";
 import { EventEmitter, once } from "node:events";
 import { request } from "node:http";
@@ -192,6 +202,171 @@ class McpHttpTest extends McpFixtureTest {
       body: JSON.stringify(INIT)
     });
     assert.strictEqual(res.status, 403);
+  }
+
+  @test
+  async anOpenSessionFollowsTheConfiguration() {
+    const origin = "https://app.example";
+    const url = await this.url();
+    let id: string | null = null;
+    const post = (body: any) =>
+      fetch(url, {
+        method: "POST",
+        headers: { ...HEADERS, origin, ...(id ? { "mcp-session-id": id } : {}) },
+        body: JSON.stringify(body)
+      });
+    const list = { jsonrpc: "2.0", id: 2, method: "tools/list" };
+    // The router lets the origins through: the MCP service checks them itself
+    const filter = { checkRequest: async () => true };
+    const router: any = useRouter();
+    router.registerCORSFilter(filter);
+    const { client } = await this.client();
+    const echo = () => client.callTool({ name: "Fixture.Echo", arguments: { text: "a".repeat(100) } });
+    try {
+      assert.deepStrictEqual(await changeParameters({ Mcp: { allowedOrigins: [origin] } }), []);
+      const opened = await post(INIT);
+      assert.strictEqual(opened.status, 200);
+      await opened.text();
+      id = opened.headers.get("mcp-session-id");
+      const listed = await post(list);
+      assert.strictEqual(listed.status, 200);
+      await listed.text();
+      await changeParameters({ Mcp: { allowedOrigins: ["https://other.example"] } });
+      assert.strictEqual((await post(list)).status, 403);
+      await changeParameters({ Mcp: { allowedOrigins: [origin] } });
+      assert.strictEqual((await post(list)).status, 200);
+      // The limit of the answers too
+      const accepted = JSON.stringify(await echo());
+      assert.ok(accepted.includes("a".repeat(100)), accepted);
+      assert.deepStrictEqual(await changeParameters({ Mcp: { maxOutputBytes: 50 } }), []);
+      const limited = JSON.stringify(await echo());
+      assert.ok(!limited.includes("a".repeat(100)), limited);
+    } finally {
+      await changeParameters({});
+      router._requestCORSFilters.splice(router._requestCORSFilters.indexOf(filter), 1);
+      await client.close();
+    }
+  }
+
+  /**
+   * A parameter that the service reads when it starts is read in a `parameters.with()` callback, or is listed here: its
+   * change is applied with a warning
+   */
+  @test
+  whatIsOnlyReadAtTheStart() {
+    // The route and the resources are registered once, the authenticator is resolved once and knows the route
+    assert.deepStrictEqual(getStartReads("Mcp"), ["authenticator", "openapi", "resources", "url"]);
+  }
+
+  @test
+  async theDelaysFollowTheConfiguration() {
+    const mcp: any = useService("Mcp" as any);
+    const { client } = await this.client();
+    const start = (address: string, signal = new AbortController().signal) =>
+      mcp.calls.start({}, { address }, "Test.Run", signal);
+    const ends: (() => void)[] = [];
+    try {
+      await client.listTools();
+      assert.strictEqual(await mcp.sessions.evictIdle(), 0);
+      assert.ok(mcp.sessions.all().length > 0);
+      assert.deepStrictEqual(
+        await changeParameters({ Mcp: { sessionTimeout: -1, abandonDelay: 0.01, maxAnonymousCalls: 1 } }),
+        []
+      );
+      await mcp.sessions.evictIdle();
+      assert.strictEqual(mcp.sessions.all().length, 0);
+      // An operation that goes on without its client leaves its place to the others after the new delay
+      const left = new AbortController();
+      ends.push(start("10.0.0.1", left.signal));
+      assert.throws(() => start("10.0.0.2"), WebdaError.TooManyRequests);
+      left.abort();
+      await new Promise(resolve => setTimeout(resolve, 100));
+      ends.push(start("10.0.0.2"));
+    } finally {
+      ends.forEach(end => end());
+      await changeParameters({});
+      await client.close().catch(() => {});
+    }
+  }
+
+  @test
+  async anOperationExcludedByAChangeIsNotATool() {
+    const { client } = await this.client();
+    const tools = async () => (await client.listTools()).tools.map(tool => tool.name);
+    try {
+      assert.ok((await tools()).includes("Fixture.Echo"));
+      assert.deepStrictEqual(await changeParameters({ Mcp: { operations: ["*", "!Fixture.Echo"] } }), []);
+      assert.ok(!(await tools()).includes("Fixture.Echo"));
+      const refused: any = await client.callTool({ name: "Fixture.Echo", arguments: { text: "a" } }).catch(err => err);
+      assert.ok(refused instanceof Error || refused.isError, JSON.stringify(refused));
+    } finally {
+      await changeParameters({});
+      await client.close();
+    }
+    assert.ok((useService("Mcp" as any) as any).tools.get("Fixture.Echo"));
+  }
+
+  @test
+  async withoutAllowedOriginAnOriginIsRefused() {
+    const foreign = "https://app.example";
+    const url = await this.url();
+    const mcp: any = useService("Mcp" as any);
+    const list = { jsonrpc: "2.0", id: 2, method: "tools/list" };
+    const post = async (body: any, headers: Record<string, string> = {}) => {
+      const res = await fetch(url, { method: "POST", headers: { ...HEADERS, ...headers }, body: JSON.stringify(body) });
+      await res.text();
+      return res;
+    };
+    const filter = { checkRequest: async () => true };
+    const router: any = useRouter();
+    router.registerCORSFilter(filter);
+    try {
+      for (const known of [true, false]) {
+        if (!known) mcp.requestOrigin = () => undefined;
+        mcp.isHostAllowed = () => true;
+        await changeParameters({ Mcp: { allowedOrigins: [foreign] } });
+        const opened = await post(INIT, { origin: foreign });
+        assert.strictEqual(opened.status, 200);
+        const session = { "mcp-session-id": opened.headers.get("mcp-session-id")! };
+        assert.strictEqual((await post(list, { ...session, origin: foreign })).status, 200);
+        await changeParameters({});
+        assert.strictEqual((await post(list, { ...session, origin: foreign })).status, 403, `open, ${known}`);
+        assert.strictEqual((await post(INIT, { origin: foreign })).status, 403, `new, ${known}`);
+        assert.strictEqual((await post(list, session)).status, 200);
+        assert.strictEqual((await post(INIT)).status, 200);
+      }
+    } finally {
+      delete mcp.requestOrigin;
+      delete mcp.isHostAllowed;
+      await changeParameters({});
+      router._requestCORSFilters.splice(router._requestCORSFilters.indexOf(filter), 1);
+    }
+  }
+
+  @test
+  async aRefusedRequestIsNotAnActivity() {
+    // Not the client of the SDK: it opens a stream by itself, which is an activity
+    const opened = await fetch(await this.url(), {
+      method: "POST",
+      headers: { ...HEADERS, "x-test-user": "alice" },
+      body: JSON.stringify(INIT)
+    });
+    await opened.text();
+    const id = opened.headers.get("mcp-session-id")!;
+    const entry = (useService("Mcp" as any) as any).sessions.get(id);
+    const send = async (headers: Record<string, string>) => {
+      entry.lastSeen = 1;
+      const res = await fetch(await this.url(), {
+        method: "POST",
+        headers: { ...HEADERS, "mcp-session-id": id, "x-test-user": "alice", ...headers },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })
+      });
+      await res.text();
+      return [res.status, entry.lastSeen > 1];
+    };
+    assert.deepStrictEqual(await send({ "x-test-user": "bob" }), [403, false]);
+    assert.deepStrictEqual(await send({ "mcp-protocol-version": "1999-01-01" }), [400, false]);
+    assert.deepStrictEqual(await send({}), [200, true]);
   }
 
   @test
@@ -881,5 +1056,24 @@ class McpHttpTest extends McpFixtureTest {
     } finally {
       delete auth.bindResource;
     }
+  }
+
+  @test
+  aChangeOfTheLimitsApplies() {
+    const service: any = new McpService("Limits", new McpServiceParameters().load({ url: false, maxCallerCalls: 1 }));
+    const start = (caller: any) => service.calls.start({}, caller, "Test.Run", new AbortController().signal);
+    return service
+      .resolve()
+      .init()
+      .then(() => {
+        start({ userId: "alice" });
+        assert.throws(() => start({ userId: "alice" }), WebdaError.TooManyRequests);
+        service.getParameters().load({ url: false, maxSessionCalls: 5, maxCallerCalls: 2, maxAnonymousCalls: 1 });
+        start({ userId: "alice" });
+        assert.throws(() => start({ userId: "alice" }), WebdaError.TooManyRequests);
+        start({ address: "10.0.0.1" });
+        assert.throws(() => start({ address: "10.0.0.2" }), WebdaError.TooManyRequests);
+      })
+      .finally(() => service.stop());
   }
 }

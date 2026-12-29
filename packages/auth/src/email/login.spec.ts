@@ -551,4 +551,38 @@ class EmailLoginTest extends EmailTest {
       [{ name: "email", type: "password" }]
     );
   }
+
+  @test
+  async aChangeOfThePolicyApplies() {
+    const provider: any = this.email;
+    const { password } = provider.getParameters();
+    const change = (value: any) => provider.getParameters().update({ password: value }, { password: true });
+    const register = (email: string) => this.op("Auth.Email.Register", { email, password: "longenough" });
+    try {
+      change({ ...password, policy: "^.{20,}$" });
+      await assert.rejects(() => register("policy1@x.com"));
+      assert.throws(() => change({ ...password, policy: "(" }), SyntaxError);
+      await assert.rejects(() => register("policy2@x.com"));
+    } finally {
+      change(password);
+    }
+    await register("policy3@x.com");
+  }
+
+  @test
+  async aChangeOfTheThrottleAppliesToThePasswordChange() {
+    const provider: any = this.email;
+    const { throttle } = provider.getParameters();
+    const set = (value: any) => provider.getParameters().update({ throttle: value }, { throttle: true });
+    const user = (await this.op<any>("Auth.Email.Register", { email: "limit@x.com", password: "longenough" })).user;
+    const load = () => this.auth.getUserModel().ref(user.uuid).get() as Promise<any>;
+    const change = async () => (await load()).password.change("not this one", "another-pass");
+    try {
+      set({ ...throttle, failedBeforeDelay: 1 });
+      await assert.rejects(change, { code: "FORBIDDEN" });
+      await assert.rejects(change, (err: any) => err.getResponseCode() === 429);
+    } finally {
+      set(throttle);
+    }
+  }
 }

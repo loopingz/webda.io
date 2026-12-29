@@ -8,6 +8,7 @@ import {
   type UnpackedConfiguration
 } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
+import { changeParameters, getStartReads } from "@webda/core/lib/test/index.js";
 import type { TestApplication } from "@webda/core/lib/test/objects.js";
 import * as assert from "assert";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
@@ -133,24 +134,48 @@ class MailerTest extends MailerTestBase {
     assert.strictEqual(this.mailer.parameters.host, "smtp.loopingz-infra.svc.cluster.local");
     assert.strictEqual(this.mailer.parameters.port, 25);
     assert.strictEqual(this.mailer.parameters.secure, false);
-    useCore().updateConfiguration({
-      services: {
-        TrueMailer: {
-          host: "127.0.0.1",
-          port: 2525,
-          secure: false,
-          sender: "noreply@webda.io"
-        }
-      }
-    });
+    const former = nodemailer.createTransport({ jsonTransport: true });
+    const closed = sinon.spy(former, "close");
+    this.mailer._transporter = former;
+    assert.deepStrictEqual(
+      await changeParameters({
+        TrueMailer: { host: "127.0.0.1", port: 2525, secure: false, sender: "noreply@webda.io" }
+      }),
+      []
+    );
     assert.strictEqual(this.mailer.parameters.host, "127.0.0.1");
     assert.strictEqual(this.mailer.parameters.port, 2525);
     assert.strictEqual(this.mailer.parameters.sender, "noreply@webda.io");
     assert.strictEqual(this.mailer._transporter.options.host, "127.0.0.1");
     assert.strictEqual(this.mailer._transporter.options.port, 2525);
     assert.strictEqual(this.mailer._transporter.options.secure, false);
-    this.mailer.parameters.load();
-    assert.strictEqual(this.mailer._transporter.options.host, "127.0.0.1");
+    const second = this.mailer._transporter;
+    const secondClosed = sinon.spy(second, "close");
+    // A transport option that was not configured at the start
+    assert.deepStrictEqual(
+      await changeParameters({ TrueMailer: { host: "127.0.0.1", port: 2525, name: "mx.webda.io" } }),
+      []
+    );
+    assert.notStrictEqual(this.mailer._transporter, second);
+    assert.strictEqual(secondClosed.callCount, 1);
+    assert.strictEqual(this.mailer._transporter.options.name, "mx.webda.io");
+    assert.strictEqual(closed.callCount, 0);
+    assert.deepStrictEqual(await changeParameters({}), []);
+    assert.strictEqual(this.mailer._transporter.options.host, "smtp.loopingz-infra.svc.cluster.local");
+    assert.strictEqual(this.mailer._transporter.options.name, undefined);
+    // Not before the start
+    const stopped: any = new Mailer("Stopped", new MailerParameters().load({})).resolve();
+    assert.strictEqual(stopped._transporter, undefined);
+  }
+
+  @test
+  async templatesFollowTheirParameters() {
+    assert.deepStrictEqual(getStartReads("TrueMailer"), []);
+    assert.strictEqual(this.mailer.getTemplates().folder, "test/templates");
+    assert.deepStrictEqual(await changeParameters({ TrueMailer: { templates: "test/other" } }), []);
+    assert.strictEqual(this.mailer.getTemplates().folder, "test/other");
+    assert.deepStrictEqual(await changeParameters({}), []);
+    assert.strictEqual(this.mailer.getTemplates().folder, "test/templates");
   }
 
   @test
@@ -188,14 +213,19 @@ class MailerTest extends MailerTestBase {
 
   @test
   async knownTemplateOnSend() {
-    await this.mailer.send({
-      template: "PASSPORT_EMAIL_RECOVERY"
-    });
+    this.mailer.parameters.sender = "noreply@webda.io";
+    try {
+      await this.mailer.send({
+        template: "PASSPORT_EMAIL_RECOVERY"
+      });
+    } finally {
+      this.mailer.parameters.sender = undefined;
+    }
     assert.notStrictEqual(this.lastOptions, undefined);
     assert.notStrictEqual(this.lastOptions.subject, undefined);
     assert.notStrictEqual(this.lastOptions.html, undefined);
     assert.notStrictEqual(this.lastOptions.text, undefined);
-    assert.deepStrictEqual(this.lastOptions.from, { address: this.mailer.parameters.sender });
+    assert.deepStrictEqual(this.lastOptions.from, { address: "noreply@webda.io" });
   }
 
   @test

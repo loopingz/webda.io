@@ -50,10 +50,10 @@ Add `Webda/FeatureFlags` to your `webda.config.json` or `webda.config.jsonc`:
 
 ### Hot Reload
 
-Because `Webda/FeatureFlags` subscribes to the `Webda.Configuration.Applied` event, flags can be toggled and conditions recompiled at runtime without restarting the application:
+`Webda/FeatureFlags` compiles its flags in a `parameters.with()` callback ([configuration changes](./Lifecycle.md#configuration-changes)): flags can be toggled and conditions recompiled at runtime without restarting the application. A change with a condition that does not compile is refused.
 
 ```ts
-useCore().updateConfiguration({
+await useCore().updateConfiguration({
   services: {
     featureFlags: {
       flags: {

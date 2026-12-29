@@ -46,10 +46,15 @@ export class ClientCertificateFilter<T extends ClientCertificateFilterParameters
   /** Compiled `paths` */
   protected patterns?: RegExp[];
 
-  /** @override */
+  /**
+   * Compile `paths`: a change with an invalid expression is refused
+   * @override
+   */
   resolve(): this {
     super.resolve();
-    this.patterns = this.parameters.paths?.map(p => new RegExp(p));
+    this.parameters.with(({ paths }) => {
+      this.patterns = paths?.map(p => new RegExp(p));
+    });
     return this;
   }
 

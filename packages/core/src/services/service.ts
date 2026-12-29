@@ -14,6 +14,7 @@ import { useDynamicService, useService } from "../core/hooks.js";
 import { registerOperation } from "../core/operations.js";
 import type { ServiceName, ServicesMap } from "../core/hooks.js";
 import { mergeConfigurations } from "../application/configurationmerge.js";
+import { FatalInitError } from "../errors/errors.js";
 import { useApplication } from "../application/hooks.js";
 import { AbstractService } from "../core/icore.js";
 import { useLogger } from "../loggers/hooks.js";
@@ -68,7 +69,7 @@ class Injector {
       }
     } else {
       this.value = defaultValue;
-      this.parameter = parameterOrName;
+      this.parameter = parameterOrName.startsWith("params:") ? parameterOrName.substring(7) : parameterOrName;
     }
   }
 
@@ -191,14 +192,6 @@ abstract class Service<
   }
 
   /**
-   * Used to compute or derivate input parameter to attribute
-   * @deprecated
-   */
-  computeParameters(): void {
-    // Can be overriden by subclasses if needed
-  }
-
-  /**
    * Get the service parameters
    * @returns the result
    */
@@ -235,7 +228,12 @@ abstract class Service<
     Injector.resolveAll(this);
 
     // We wait for all services to be created before calling computeParameters
-    this.computeParameters();
+    const parameters: unknown = this.parameters;
+    if (ServiceParameters.is(parameters)) {
+      parameters.with(() => this.computeParameters(), true);
+    } else {
+      this.computeParameters();
+    }
 
     this.loadCapabilities();
     this.initOperations();
@@ -515,7 +513,13 @@ abstract class Service<
    */
   @ServiceState({ start: "initializing", end: "running" })
   async init(): Promise<this> {
-    // Can be overriden by subclasses if needed
+    try {
+      // It runs again at each change: what it reads is not only read at the start
+      ServiceParameters.untracked(() => this.checkDependencies());
+    } catch (err) {
+      if (err instanceof FatalInitError) throw err;
+      throw new FatalInitError(err.message, { cause: err, code: err.code });
+    }
     return this;
   }
 

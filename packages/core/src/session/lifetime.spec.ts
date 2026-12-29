@@ -6,12 +6,15 @@ import { Session } from "./session.js";
 import { CookieOptions, cookiePurpose } from "./cookie.js";
 import { CookieSessionParameters, SessionManager, SessionModel } from "./manager.model.js";
 import { WebdaApplicationTest } from "../test/application.js";
-import { registerUserResolver, useService } from "../core/hooks.js";
+import { registerUserResolver, useCore, useService } from "../core/hooks.js";
+import { emitCoreEvent } from "../events/events.js";
+import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { useCrypto } from "../services/cryptoservice.service.js";
 import { HttpContext } from "../contexts/httpcontext.js";
 import { WebContext } from "../contexts/webcontext.js";
 import { RevokedAccess } from "../models/revokedaccess.model.js";
 import { runWithContext } from "../contexts/execution.js";
+import { changeParameters, getStartReads } from "../test/parameterchanges.js";
 
 const DAY = 86400000;
 
@@ -197,6 +200,36 @@ class SessionLifetimeTest extends WebdaApplicationTest {
     assert.strictEqual(this.manager().getSessionTtl(), 30 * 86400);
     this.manager().getParameters().cookie = new CookieOptions({ maxAge: "60d" });
     assert.strictEqual(this.manager().getSessionTtl(), 60 * 86400);
+  }
+
+  @test
+  async theCookieFollowsTheConfiguration() {
+    const login = () => this.request(undefined, s => s.login("u1", "a@b.c:email"));
+    const change = async (cookie: any, extra: any = {}) =>
+      assert.deepStrictEqual(
+        await changeParameters({ SessionManager: { cookie: { name: "webda", ...cookie }, ...extra } }),
+        []
+      );
+    assert.deepStrictEqual(getStartReads("SessionManager"), []);
+    try {
+      const { cookie } = await login();
+      await change({ maxAge: "1h", sameSite: "strict" });
+      const { header } = await login();
+      assert.ok(header.includes("Max-Age=3600") && header.includes("SameSite=Strict"), header);
+      assert.strictEqual((await this.load(cookie)).userId, "u1");
+      // A cookie written before the change does not last more than the new life
+      this.elapse(2 * 3600 * 1000);
+      assert.strictEqual((await this.load(cookie)).userId, undefined);
+      await change({ maxAge: "7d" }, { maxLifetime: "1h" });
+      assert.strictEqual((await this.load(cookie)).userId, undefined);
+      // Another name: the former cookie is not read anymore
+      await change({ maxAge: "7d" }, { maxLifetime: "30d" });
+      assert.strictEqual((await this.load(cookie)).userId, "u1");
+      await change({ maxAge: "7d", name: "other" }, { maxLifetime: "30d" });
+      assert.strictEqual((await this.load(cookie)).userId, undefined);
+    } finally {
+      await changeParameters({});
+    }
   }
 
   @test
@@ -673,6 +706,52 @@ class SessionLifetimeTest extends WebdaApplicationTest {
       assert.strictEqual(other.hadUser, undefined);
     } finally {
       registerUserResolver(undefined);
+    }
+  }
+
+  @test
+  async sessionStoreWithoutEffect() {
+    const core: any = useCore();
+    const configuration = core.applicationConfiguration;
+    const start = async (update: any) => {
+      core.applicationConfiguration = {
+        ...configuration,
+        services: { ...configuration.services, ...update.services },
+        parameters: { ...configuration.parameters, ...update.parameters }
+      };
+      const logger = new MemoryLogger(useWorkerOutput(), "WARN");
+      try {
+        await this.manager().init();
+        await emitCoreEvent("Webda.Init.Services", {} as any);
+        // The manager of an earlier application of this process can listen too
+        const messages = logger.getLogs().map(({ log }) => log!.args.join(" "));
+        return [...new Set(messages.filter(message => message.includes("sessions are not kept in a store")))];
+      } finally {
+        logger.close();
+        core.applicationConfiguration = configuration;
+      }
+    };
+    assert.deepStrictEqual(await start({}), []);
+    const [service, ...others] = await start({ services: { SessionStore: { type: "Webda/MemoryStore" } } });
+    assert.match(service, /the service SessionStore has no effect.*readable by its user.*`sessionModel`/);
+    assert.deepStrictEqual(others, []);
+    const both = await start({
+      services: { sessionStore: {}, SessionManager: { ...configuration.services.SessionManager, sessionStore: "s" } },
+      parameters: { sessionStore: "s" }
+    });
+    assert.match(
+      both.join(),
+      /service sessionStore and the parameter sessionStore and the parameter sessionStore of SessionManager has/
+    );
+    // The records are used
+    this.useSessionModel();
+    assert.deepStrictEqual(await start({ services: { SessionStore: {} } }), []);
+    core.applicationConfiguration = undefined;
+    this.manager().sessionModel = undefined;
+    try {
+      assert.doesNotThrow(() => this.manager().checkSessionStore());
+    } finally {
+      core.applicationConfiguration = configuration;
     }
   }
 

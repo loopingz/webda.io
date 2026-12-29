@@ -2,6 +2,7 @@ import uriTemplates from "uri-templates";
 import { HttpMethodType } from "../contexts/httpcontext.js";
 import type { IRouter, RequestFilter, CORSFilter, RouteInfo } from "./irest.js";
 
+import { Parameters } from "../application/parameters.js";
 import { mergeConfigurations } from "../application/configurationmerge.js";
 import { useApplication, useModelId } from "../application/hooks.js";
 import { Command } from "../services/command.js";
@@ -200,7 +201,7 @@ export class RouterParameters extends ServiceParameters {
    * Origins allowed to call the API from a browser (CORS), matched on the request `Origin` header
    *
    * Exact origins (`https://ui.example.com`, `http://localhost:5173`), `https://*.example.com` for the
-   * subdomains, or `"*"` for any origin. Other CORS filters (services with the `cors-filter` capability) can
+   * subdomains, or `"*"` for any origin. `{ "url": "https://ui.example.com" }` is the same as its url. Other CORS filters (services with the `cors-filter` capability) can
    * allow more origins.
    *
    * {@link CorsOriginFilter}
@@ -224,8 +225,12 @@ export class RouterParameters extends ServiceParameters {
    */
   override load(params: any = {}): this {
     super.load(params);
-    if (typeof this.website === "string") {
-      this.website = [this.website];
+    if (this.website) {
+      // Webda 3 also accepted `{ url }`: its url is an origin like the others, the filter reports one without scheme
+      this.website = [].concat(this.website as any).map((entry: any) => {
+        if (typeof entry !== "object" || entry === null) return entry;
+        return typeof entry.url === "string" ? entry.url : JSON.stringify(entry);
+      });
     }
     if (typeof this.csrfOrigins === "string") {
       this.csrfOrigins = [this.csrfOrigins];
@@ -291,6 +296,10 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
    */
   protected csrfOrigins: CorsOriginFilter = new CorsOriginFilter([]);
   /**
+   * Filter of the `website` parameter, without it when it is not set
+   */
+  private _websiteFilter?: CorsOriginFilter;
+  /**
    * Request headers a browser is allowed to send cross-origin (`Access-Control-Allow-Headers`)
    */
   private _corsAllowedHeaders: string[] = ["Content-Type", "Authorization", "X-Requested-With"];
@@ -319,15 +328,6 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
   resolve() {
     // Register as the instance router
     useInstanceStorage().router = this;
-    if (this.parameters.aliases) {
-      for (const [key, val] of Object.entries(this.parameters.aliases)) {
-        this.aliases[key] = val as RouteAliasDefinition;
-      }
-    }
-    if (this.parameters.website?.length) {
-      this.registerCORSFilter(new CorsOriginFilter([].concat(this.parameters.website)));
-    }
-    this.csrfOrigins = new CorsOriginFilter(this.parameters.csrfOrigins ?? []);
     // Discover routes + filters once every service is resolved and initialized
     useCoreEvents("Webda.Init.Services", services => {
       const list = Object.values(services) as unknown as Service[];
@@ -338,7 +338,20 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
     useCoreEvents("Webda.Init", () => {
       this.remapRoutes();
     });
-    return super.resolve();
+    super.resolve();
+    this.parameters.with(({ website, csrfOrigins }) => {
+      this.csrfOrigins = new CorsOriginFilter(csrfOrigins ?? []);
+      this._requestCORSFilters = this._requestCORSFilters.filter(filter => filter !== this._websiteFilter);
+      this._websiteFilter = website?.length ? new CorsOriginFilter(website) : undefined;
+      if (this._websiteFilter) this.registerCORSFilter(this._websiteFilter);
+    });
+    this.parameters.with(params => {
+      const aliases = (params.aliases ?? {}) as Record<string, RouteAliasDefinition>;
+      Object.assign(this.aliases, aliases);
+      if (this.getState() === "running") this.remapRoutes();
+      return () => Object.keys(aliases).forEach(url => delete this.aliases[url]);
+    });
+    return this;
   }
 
   /**
@@ -1678,7 +1691,8 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
             useLog("WARN", `@Route on ${service.getName()} references non-method ${route.executor}`);
             continue;
           }
-          const finalUrl = (service as any).getUrl(path, route.methods);
+          // The route keeps this address: a change of what gives it is not followed
+          const finalUrl = Parameters.captured(() => (service as any).getUrl(path, route.methods));
           if (!finalUrl) continue;
           this.addRouteToRouter(finalUrl, {
             _method: executor.bind(service),

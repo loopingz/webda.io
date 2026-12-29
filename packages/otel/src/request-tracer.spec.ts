@@ -660,15 +660,6 @@ class RequestTracerTest extends WebdaApplicationTest {
   }
 
   @test
-  async unloadedParametersTrustNobody() {
-    // Parameters not loaded through OtelServiceParameters.load: no trustedTraceSources at all
-    const tracer = new OtelRequestTracer(<any>{ getParameters: () => ({}) });
-    assert.deepStrictEqual(await tracer.decide({ protocol: "http", path: "/", headers: {}, clientIp: "10.0.0.1" }), {
-      mode: "ignore"
-    });
-  }
-
-  @test
   @timeout(30000)
   async unknownMethodAndEmptyPath() {
     this.createOtel();

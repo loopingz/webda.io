@@ -9,7 +9,8 @@ import {
   type RequestHeaders,
   useService,
   watchSession,
-  WebContext
+  WebContext,
+  ServiceParameters
 } from "@webda/core";
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { AsyncResource } from "node:async_hooks";
@@ -299,6 +300,14 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
   }
 
   /**
+   * @override
+   */
+  protected initTransport(): void {
+    // What is served follows the parameters afterwards: these operations are not kept from the start
+    ServiceParameters.untracked(() => super.initTransport());
+  }
+
+  /**
    * Build registries, mount the HTTP route and start session eviction
    * @returns this
    */
@@ -316,16 +325,41 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
       ? new ResourceRegistry(this.parameters.resources.models)
       : undefined;
     await this.sessions?.closeAll();
-    this.sessions = new McpSessionManager(this.parameters.sessionTimeout * 1000);
-    this.calls = new RunningCalls(
-      {
-        session: this.parameters.maxSessionCalls,
-        caller: this.parameters.maxCallerCalls,
-        anonymous: this.parameters.maxAnonymousCalls
+    this.sessions = new McpSessionManager(() => this.parameters.sessionTimeout * 1000);
+    const { parameters } = this;
+    this.calls = new RunningCalls({
+      // Read at each call: they follow the configuration
+      /**
+       * Limit of a session
+       * @returns the number of calls
+       */
+      get session() {
+        return parameters.maxSessionCalls;
       },
-      this.parameters.abandonDelay * 1000
-    );
-    this.refreshRegistries();
+      /**
+       * Limit of a user, or of an address
+       * @returns the number of calls
+       */
+      get caller() {
+        return parameters.maxCallerCalls;
+      },
+      /**
+       * Limit of all the calls without user
+       * @returns the number of calls
+       */
+      get anonymous() {
+        return parameters.maxAnonymousCalls;
+      },
+      /**
+       * Time left to an operation that goes on without its client
+       * @returns the milliseconds
+       */
+      get abandonDelay() {
+        return parameters.abandonDelay * 1000;
+      }
+    });
+    // The tools and the resources follow the operations of the parameters, open sessions are told
+    this.parameters.with(() => this.checkForChanges());
     if (this.parameters.url !== false) {
       this.addRoute(this.parameters.url, ["GET", "POST", "DELETE"], this.handleHttp, { hidden: true } as any);
     }
@@ -377,6 +411,7 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
     getConnection?: (extra: { authInfo?: AuthInfo }) => McpConnection | undefined
   ): Server {
     const mcpSession = {};
+    const { parameters } = this;
     const pkg = useApplication().getPackageDescription?.() || ({} as any);
     return createMcpServer({
       info: {
@@ -385,15 +420,28 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
       },
       tools: this.tools,
       resources: this.resourceRegistry,
-      maxOutputBytes: this.parameters.maxOutputBytes,
+      // Read at each request: an open session follows the configuration
+      /**
+       * Limit of an answer
+       * @returns the number of bytes
+       */
+      get maxOutputBytes() {
+        return parameters.maxOutputBytes;
+      },
+      /**
+       * Whether the tools out of the scope of the token are listed
+       * @returns true to list them
+       */
+      get listOutOfScopeTools() {
+        return parameters.listOutOfScopeTools;
+      },
       getSession,
       getRequest,
       getSignal: extra => getConnection?.(extra)?.left,
       getCaller: getConnection,
       onCancel: extra => getConnection?.(extra)?.cancel(),
       startCall: (caller, operationId, signal) => this.calls.start(mcpSession, caller, operationId, signal),
-      beforeRequest: () => this.checkForChanges(),
-      listOutOfScopeTools: this.parameters.listOutOfScopeTools
+      beforeRequest: () => this.checkForChanges()
     });
   }
 
@@ -427,7 +475,7 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
     }
     const http = ctx.getHttpContext();
     const origin = http.getUniqueHeader("origin");
-    if (origin && entry.allowedOrigins?.length && !entry.allowedOrigins.includes(origin)) {
+    if (origin && entry.allowedOrigins && !entry.allowedOrigins.includes(origin)) {
       return false;
     }
     const version = http.getHeaders()["mcp-protocol-version"];
@@ -576,6 +624,7 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
       entry = await this.createHttpSession(ctx, userId, origin);
     }
     this.checkForChanges();
+    entry.allowedOrigins!.splice(0, Infinity, ...this.getAllowedOrigins(entry.origin));
     if (await this.challengeOutOfScope(ctx, entry, session, parsedBody)) {
       return;
     }
@@ -612,6 +661,7 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
           authInfo
         }
       );
+      if (response.ok) this.sessions.touch(entry);
       // Sessions cannot be resumed: an answer has nowhere to go once this connection is closed. A stream has the
       // notifications of the MCP session, and is open until the client leaves
       const onLeave = isStream ? undefined : () => left.abort();
@@ -620,6 +670,17 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
       stop();
       deliver!();
     }
+  }
+
+  /**
+   * Get the origins that a session accepts
+   * @param origin - the origin of the endpoint for the client of the session
+   * @returns this origin, and the ones of `allowedOrigins`: never an empty list
+   */
+  protected getAllowedOrigins(origin?: string): string[] {
+    const origins = [...(origin ? [origin] : []), ...this.parameters.allowedOrigins];
+    // The SDK reads an empty list as any origin: no Origin header has an empty value
+    return origins.length ? origins : [""];
   }
 
   /**
@@ -635,7 +696,7 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
     requestOrigin: URL | undefined = this.requestOrigin(ctx)
   ): Promise<McpSessionEntry> {
     const origin = requestOrigin?.origin;
-    const allowedOrigins = [...(origin ? [origin] : []), ...this.parameters.allowedOrigins];
+    const allowedOrigins = this.getAllowedOrigins(origin);
     const transport = new WebStandardStreamableHTTPServerTransport({
       sessionIdGenerator: () => randomUUID(),
       enableDnsRebindingProtection: true,
@@ -650,6 +711,7 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
       id: "",
       userId,
       lastSeen: Date.now(),
+      origin,
       allowedOrigins,
       transport,
       server: this.createServer(

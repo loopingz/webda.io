@@ -1,7 +1,13 @@
 import { suite, test } from "@webda/test";
 import { useRedactor, WorkerOutput } from "@webda/workout";
 import * as assert from "assert";
+import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { WebdaTest } from "../test/core.js";
+import { WebdaApplicationTest } from "../test/application.js";
+import { changeParameters, getStartReads } from "../test/parameterchanges.js";
+import { useCore } from "../core/hooks.js";
 import { Logger } from "./ilogger.js";
 import { FileLoggerService } from "./file.service.js";
 import { ConsoleLoggerService } from "./console.service.js";
@@ -268,5 +274,95 @@ class LogContextTest {
     } finally {
       setLogContext(console);
     }
+  }
+}
+
+@suite
+class LoggerParametersChangeTest extends WebdaApplicationTest {
+  dir = mkdtempSync(join(tmpdir(), "webda-loggers-"));
+
+  /** @override */
+  getTestConfiguration(): any {
+    return {
+      parameters: { ignoreBeans: true },
+      services: {
+        Console: { type: "Webda/ConsoleLogger", logLevel: "ERROR" },
+        Memory: { type: "Webda/MemoryLogger", logLevel: "INFO" },
+        File: { type: "Webda/FileLogger", logLevel: "INFO", file: join(this.dir, "first.log") }
+      }
+    };
+  }
+
+  /** @override */
+  async afterEach() {
+    await super.afterEach();
+    rmSync(this.dir, { recursive: true, force: true });
+  }
+
+  /**
+   * @param name - the logger service
+   * @returns its workout logger
+   */
+  logger(name: string): any {
+    return (useCore().getServices()[name] as any).workoutLogger;
+  }
+
+  /**
+   * @param logger - a workout logger
+   * @returns whether it still receives the messages
+   */
+  listens(logger: any): boolean {
+    return logger.output.listeners("message").includes(logger.listener);
+  }
+
+  @test
+  async loggersAreCreatedAgainWithTheirNewParameters() {
+    for (const name of ["Console", "Memory", "File"]) {
+      assert.deepStrictEqual(getStartReads(name), [], name);
+    }
+
+    const console = this.logger("Console");
+    assert.deepStrictEqual(await changeParameters({ Console: { logLevel: "WARN", format: "%(l)s" } }), []);
+    assert.notStrictEqual(this.logger("Console"), console);
+    assert.strictEqual(this.logger("Console").level(), "WARN");
+    assert.strictEqual(this.logger("Console").format, "%(l)s");
+    assert.ok(this.listens(this.logger("Console")) && !this.listens(console));
+
+    const memory = this.logger("Memory");
+    console.output.log("INFO", "one");
+    console.output.log("INFO", "two");
+    assert.deepStrictEqual(await changeParameters({ Memory: { logLevel: "DEBUG", limit: 1 } }), []);
+    assert.notStrictEqual(this.logger("Memory"), memory);
+    assert.ok(this.listens(this.logger("Memory")) && !this.listens(memory));
+    assert.deepStrictEqual(
+      this.logger("Memory")
+        .getLogs()
+        .map(({ log }) => log.args[0]),
+      ["two"]
+    );
+    console.output.log("DEBUG", "three");
+    assert.strictEqual(this.logger("Memory").getLogs()[0].log.args[0], "three");
+
+    const file = this.logger("File");
+    const second = join(this.dir, "second.log");
+    console.output.log("INFO", "in the first file");
+    const stream = file.outputStream;
+    assert.deepStrictEqual(await changeParameters({ File: { logLevel: "INFO", file: second, mode: "640" } }), []);
+    assert.ok(this.listens(this.logger("File")) && !this.listens(file));
+    assert.strictEqual(this.logger("File").mode, 0o640);
+    console.output.log("INFO", "in the second file");
+    await new Promise(resolve => this.logger("File").outputStream.write("", resolve));
+    assert.ok(stream.closed || stream.destroyed || stream.writableEnded);
+    assert.match(readFileSync(second, "utf8"), /in the second file/);
+    assert.doesNotMatch(readFileSync(join(this.dir, "first.log"), "utf8"), /in the second file/);
+
+    // A value that the logger cannot be created with is refused: it keeps writing to its file
+    const refused = await changeParameters({
+      File: { logLevel: "INFO", file: join(this.dir, "third.log"), mode: "rw" }
+    });
+    assert.match(refused.join(), /'mode' must be three octal digits/);
+    assert.strictEqual(this.logger("File").filepath, second);
+    assert.ok(this.listens(this.logger("File")));
+    assert.ok(!existsSync(join(this.dir, "third.log")));
   }
 }

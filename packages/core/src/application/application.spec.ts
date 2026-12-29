@@ -710,7 +710,7 @@ class ApplicationDefaultOutputTest {
   }
 
   @test
-  async ignoredBeansAreNotRegistered() {
+  async ignoredBeansKeepTheirDefinition() {
     const beans = { "Beans/One": { Import: "./one.js" }, "Beans/Two": { Import: "./two.js" } };
     const load = async (ignoreBeans: any) => {
       const app: any = new Application({
@@ -725,8 +725,9 @@ class ApplicationDefaultOutputTest {
       return Object.keys(app.baseConfiguration.cachedModules.beans);
     };
     assert.deepStrictEqual(await load(undefined), ["Beans/One", "Beans/Two"]);
-    assert.deepStrictEqual(await load(["Beans/One"]), ["Beans/Two"]);
-    assert.deepStrictEqual(await load(true), []);
+    // A service of the configuration can have their type: Core does not start the others
+    assert.deepStrictEqual(await load(["Beans/One"]), ["Beans/One", "Beans/Two"]);
+    assert.deepStrictEqual(await load(true), ["Beans/One", "Beans/Two"]);
   }
 
   @test

@@ -345,6 +345,20 @@ class OAuthProviderTest extends AuthTest {
   }
 
   @test
+  aChangeIsCheckedAsTheStart() {
+    const params: any = this.fake.getParameters();
+    const { authorized_uris, client_id } = params;
+    const change = (values: any) =>
+      params.update(values, Object.fromEntries(Object.keys(values).map(name => [name, true])));
+    try {
+      assert.throws(() => change({ authorized_uris: ["not a url"] }), /authorized_uris entries must be absolute/);
+      assert.throws(() => change({ authorized_uris, client_id: "" }), /requires the 'client_id' parameter/);
+    } finally {
+      change({ authorized_uris, client_id });
+    }
+  }
+
+  @test
   async loginWithoutAllowList() {
     this.fake.getParameters().authorized_uris = [];
     const browser = await this.browser();

@@ -3,7 +3,7 @@ import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import { HttpContext, OperationContext, WebdaError, emitCoreEvent, listOperationAuthorizers } from "@webda/core";
 import * as assert from "node:assert";
 import { CaptchaService } from "../captcha/captcha.service.js";
-import { Fail2BanService } from "./fail2ban.service.js";
+import { Fail2BanService, Fail2BanServiceParameters } from "./fail2ban.service.js";
 import { CacheFail2BanStorage } from "./types.js";
 
 @suite
@@ -640,5 +640,19 @@ class Fail2BanTest extends WebdaApplicationTest {
     } finally {
       f2b.destroy();
     }
+  }
+
+  @test
+  aChangeOfTheRulesApplies() {
+    const rule = (path: string) => ({ id: "r", scope: "ip", match: { paths: [path] }, maxAttempts: 1, windowMs: 1000 });
+    const service: any = new Fail2BanService("Changed", new Fail2BanServiceParameters().load({ rules: [rule("^/a")] }));
+    const patterns = () => JSON.stringify([...service.rulePaths], (_, v) => (v instanceof RegExp ? v.source : v));
+    service.resolve();
+    assert.ok(patterns().includes("a"));
+    service.getParameters().update({ rules: [rule("^/changed")] }, { rules: true });
+    assert.ok(patterns().includes("changed"));
+    // A pattern that is not one refuses the change
+    assert.throws(() => service.getParameters().update({ ignorePaths: ["("] }, { ignorePaths: true }), SyntaxError);
+    assert.ok(patterns().includes("changed"));
   }
 }

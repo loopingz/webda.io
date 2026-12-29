@@ -41,6 +41,13 @@ The method `checkRequest(context: Context) : Promise<boolean>` is called, you ca
 
 The method can throw an exception to stop the process and return to the client an error.
 
+## The `website` parameter
+
+`website` lists the origins whose pages may call the API and read its answers: `"https://ui.example.com"`, or a list of
+them, `"https://*.example.com"` for the subdomains and `"*"` for any origin. The object `{ "url": "https://ui.example.com" }`
+is the same as its `url`. An entry that is not an origin (a host without its scheme, a path, another object) is ignored:
+the application logs a warning that names it, and the pages of that site cannot call the API.
+
 ## Requests sent by another site
 
 A browser adds the session cookie and the client certificate to a request by itself, whichever page asked for it. The

@@ -227,7 +227,7 @@ export default class AsyncAction extends CoreModel {
     if (!(context instanceof WebContext)) {
       throw new Error("Only WebContext can call this action");
     }
-    await this.checkAct(context, "status");
+    await this.requireAct(context, "status");
     const body = await context.getRequestBody();
     if (!body || typeof body !== "object" || Array.isArray(body)) {
       throw new WebdaError.BadRequest("A status report is an object");
@@ -407,7 +407,7 @@ export default class AsyncAction extends CoreModel {
    * @param context - the operation context
    * @param action - the action
    */
-  async checkAct(context: IOperationContext, action: string): Promise<void> {
+  async requireAct(context: IOperationContext, action: string): Promise<void> {
     const result = await this.canAct(context, action);
     if (result !== true) {
       throw new WebdaError.Forbidden(typeof result === "string" ? result : "Forbidden");

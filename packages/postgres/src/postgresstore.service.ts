@@ -114,9 +114,12 @@ export class PostgresStore<K extends PostgresParameters = PostgresParameters>
   client: pg.Pool;
   /**
    * True when {@link client} is a shared pool acquired from the registry.
-   * Tracked so {@link stop} only releases pools it took a refcount on.
    */
   protected ownsPool = false;
+  /**
+   * Closes {@link client}, or releases the shared pool it is
+   */
+  protected disconnect?: () => Promise<void>;
 
   /**
    * @override
@@ -197,11 +200,13 @@ export class PostgresStore<K extends PostgresParameters = PostgresParameters>
 
   /**
    * Get the isolation level of the transactions, checked: it is written in the BEGIN statement
+   * @param level - the level to check, the configured one by default
    * @returns the isolation level of the transactions, checked: it is written in the BEGIN statement
    * @throws WebdaError.CodeError for an unknown level
    */
-  protected getIsolationLevel(): PostgresIsolationLevel {
-    const level = this.parameters.transactionIsolation ?? "READ COMMITTED";
+  protected getIsolationLevel(
+    level: PostgresIsolationLevel = this.parameters.transactionIsolation ?? "READ COMMITTED"
+  ): PostgresIsolationLevel {
     if (!ISOLATION_LEVELS.includes(level)) {
       throw new WebdaError.CodeError(
         "POSTGRES_INVALID_PARAMETER",
@@ -212,20 +217,56 @@ export class PostgresStore<K extends PostgresParameters = PostgresParameters>
   }
 
   /**
+   * Connect to the server of the parameters and prepare the tables
+   * @param params - the parameters, read to be followed
+   * @returns what closes the connection
+   */
+  protected async connect(params: K): Promise<() => Promise<void>> {
+    const server = params.postgresqlServer as PoolConfig;
+    const shared = params.usePool === true;
+    const client = shared ? acquirePool(server) : await connectSingleConnectionPool(server);
+    let released = false;
+    const disconnect = async () => {
+      if (released) return;
+      released = true;
+      if (this.client === client) {
+        this.client = undefined as any;
+        this.ownsPool = false;
+        this.disconnect = undefined;
+      }
+      if (shared) {
+        await releasePool(server);
+      } else {
+        await client.end().catch(() => {
+          /* already ended */
+        });
+      }
+    };
+    this.client = client;
+    this.ownsPool = shared;
+    this.disconnect = disconnect;
+    // Another database does not have the tables created in the former one
+    this.tablesReady.clear();
+    try {
+      await this.checkTable();
+    } catch (err) {
+      await disconnect();
+      throw err;
+    }
+    return disconnect;
+  }
+
+  /**
    * @override
    */
   async init(): Promise<this> {
-    this.getIsolationLevel();
+    this.parameters.with(params => {
+      this.getIsolationLevel(params.transactionIsolation);
+    });
     if (this.parameters.transaction === "operation") {
       this.checkTransactionSupport();
     }
-    if (this.parameters.usePool) {
-      this.client = acquirePool(this.parameters.postgresqlServer as PoolConfig);
-      this.ownsPool = true;
-    } else {
-      this.client = await connectSingleConnectionPool(this.parameters.postgresqlServer as PoolConfig);
-    }
-    await this.checkTable();
+    await this.parameters.with(params => this.connect(params));
     await super.init();
     return this;
   }
@@ -234,15 +275,7 @@ export class PostgresStore<K extends PostgresParameters = PostgresParameters>
    * @override
    */
   async stop(): Promise<void> {
-    if (this.ownsPool) {
-      this.ownsPool = false;
-      await releasePool(this.parameters.postgresqlServer as PoolConfig);
-    } else if (this.client) {
-      await this.client.end().catch(() => {
-        /* already ended */
-      });
-    }
-    this.client = undefined as any;
+    await this.disconnect?.();
     await super.stop();
   }
 

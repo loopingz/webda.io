@@ -17,8 +17,6 @@ function createFileQueue(folder: string, opts: Record<string, any> = {}): FileQu
   if (!fs.existsSync(folder)) {
     fs.mkdirSync(folder, { recursive: true });
   }
-  // Apply defaults (expire conversion to ms)
-  params.default();
   return queue;
 }
 
@@ -53,10 +51,10 @@ class FileQueueUnitTest {
   }
 
   @test
-  computeParametersCreatesMissingParents() {
+  createFolderCreatesMissingParents() {
     const folder = path.join(this.tmpDir, "data", "queue");
     const queue = new FileQueue("nestedFileQueue", new FileQueueParameters().load({ folder }));
-    queue.computeParameters();
+    queue.createFolder(queue.getParameters().folder);
     assert.ok(fs.existsSync(folder));
   }
 
@@ -125,8 +123,8 @@ class FileQueueUnitTest {
   async lockExpiresAfterTimeout() {
     // Create queue with very short expire (0.1 seconds = 100ms)
     const shortQueue = createFileQueue(this.tmpDir, { expire: 0.001 });
-    // Override expire to be very small in ms
-    shortQueue.getParameters().expire = 1;
+    // Override expire to be very small
+    shortQueue.getParameters().expire = 0.001;
 
     await shortQueue.sendMessage({ test: "expire" });
     const msg1 = await shortQueue.receiveMessage();
@@ -154,36 +152,32 @@ class FileQueueUnitTest {
   }
 
   @test
-  computeParametersCreatesFolder() {
+  createFolderCreatesFolder() {
     const newDir = path.join(this.tmpDir, "newqueue");
     const params = new FileQueueParameters().load({ folder: newDir });
     const queue = new FileQueue("testQueue2", params);
     assert.ok(!fs.existsSync(newDir));
-    queue.computeParameters();
+    queue.createFolder(queue.getParameters().folder);
     assert.ok(fs.existsSync(newDir));
   }
 
   @test
-  computeParametersExistingFolder() {
+  createFolderExistingFolder() {
     // Should not throw if folder already exists
-    this.queue.computeParameters();
+    this.queue.createFolder(this.queue.getParameters().folder);
     assert.ok(fs.existsSync(this.tmpDir));
   }
 
   @test
   defaultExpire() {
     const params = new FileQueueParameters().load({ folder: this.tmpDir });
-    params.default();
-    // Default expire is 30 seconds, converted to ms = 30000
-    assert.strictEqual(params.expire, 30000);
+    assert.strictEqual(params.expireMs, 30000);
   }
 
   @test
   customExpire() {
     const params = new FileQueueParameters().load({ folder: this.tmpDir, expire: 10 });
-    params.default();
-    // 10 seconds converted to ms = 10000
-    assert.strictEqual(params.expire, 10000);
+    assert.strictEqual(params.expireMs, 10000);
   }
 
   @test
@@ -241,8 +235,7 @@ class FileQueueUnitTest {
   async unsetWaitParametersUseDefaults() {
     // Parameters built without load(): expire defaults to 30s
     const raw = new FileQueueParameters();
-    raw.default();
-    assert.strictEqual(raw.expire, 30000);
+    assert.strictEqual(raw.expireMs, 30000);
     // Timeout and poll interval removed after load: the receiver still waits and is woken up by a send
     const queue = createFileQueue(this.tmpDir);
     queue.getParameters().timeout = undefined;

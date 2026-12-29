@@ -129,12 +129,6 @@ export type UnpackedConfiguration = {
      */
     ignoreBeans?: boolean | string[];
     /**
-     * Define the default store
-     *
-     * @default "Registry"
-     */
-    defaultStore?: string;
-    /**
      * Read from the configuration service before init
      *
      * @default "ConfigurationService"

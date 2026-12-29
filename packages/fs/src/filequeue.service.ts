@@ -46,10 +46,12 @@ export class FileQueueParameters extends QueueParameters {
     return this;
   }
 
-  /** Set default expiration to 30 seconds and convert to milliseconds. */
-  default() {
-    this.expire = this.expire ?? 30;
-    this.expire *= 1000;
+  /**
+   * Expiration in milliseconds
+   * @returns `expire`, 30 seconds without it
+   */
+  get expireMs(): number {
+    return (this.expire ?? 30) * 1000;
   }
 }
 
@@ -65,13 +67,21 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
   protected waiters = new Set<() => void>();
 
   /**
-   * Create the storage folder if does not exist
+   * @override
    */
-  computeParameters() {
-    super.computeParameters();
-    this.parameters.default?.();
-    if (!fs.existsSync(this.parameters.folder)) {
-      fs.mkdirSync(this.parameters.folder, { recursive: true });
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(params => this.createFolder(params.folder));
+    return this;
+  }
+
+  /**
+   * Create the storage folder, and its missing parents, if it does not exist
+   * @param folder - the storage folder
+   */
+  createFolder(folder: string): void {
+    if (!fs.existsSync(folder)) {
+      fs.mkdirSync(folder, { recursive: true });
     }
   }
 
@@ -156,7 +166,7 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
         locks.add(entry);
       }
     }
-    const expireBefore = Date.now() - this.parameters.expire;
+    const expireBefore = Date.now() - this.parameters.expireMs;
     let oldestPath: string | undefined;
     let oldestUid: string | undefined;
     let oldestBirthtime = Infinity;

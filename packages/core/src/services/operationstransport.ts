@@ -93,9 +93,10 @@ export abstract class OperationsTransport<
    */
   getOperations(): Record<string, OperationDefinition> {
     const all = useInstanceStorage().operations;
+    const isIncluded = createOperationFilter(this.parameters.operations);
     const filtered: Record<string, OperationDefinition> = {};
     for (const [id, op] of Object.entries(all)) {
-      if (this.parameters.isIncluded(id)) {
+      if (isIncluded(id)) {
         filtered[id] = op;
       }
     }

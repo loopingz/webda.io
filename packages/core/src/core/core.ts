@@ -1,5 +1,6 @@
 import { WorkerLogLevel } from "@webda/workout";
-import { mergeConfigurations } from "../application/configurationmerge.js";
+import { overrideConfiguration } from "../application/configurationmerge.js";
+import { Parameters } from "../application/parameters.js";
 import type { Application } from "../application/application.js";
 import { UnpackedApplication } from "../application/unpackedapplication.js";
 import { Configuration } from "../application/iconfiguration.js";
@@ -19,6 +20,8 @@ import { getFeatureFlagRules } from "../services/featureflags.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import { useApplication, useModel, useModelId } from "../application/hooks.js";
 import { checkModelRestrictions, warnUnbuiltReplacements } from "../models/restrict.js";
+import { warnFormerModelHooks } from "../application/formerhooks.js";
+import { warnFormerSettings } from "../application/formersettings.js";
 import { Modda } from "../services/iservice.js";
 import type { Service } from "../services/service.js";
 import { InstanceCache } from "../cache/cache.js";
@@ -53,6 +56,15 @@ function fingerprintSecrets(value: any): any {
     return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fingerprintSecrets(v)]));
   }
   return value;
+}
+
+/**
+ * Whether a service computed its parameters
+ * @param service - the service
+ * @returns false for a service that is only created
+ */
+function isResolved(service: AbstractService): boolean {
+  return service.getState() !== "initial";
 }
 
 /**
@@ -168,6 +180,15 @@ export class Core implements ICore {
    * Application parameters with the latest dynamic updates (see updateConfiguration)
    */
   protected applicationParameters?: Configuration["parameters"];
+  /**
+   * The change of configuration that is being applied, see {@link updateConfiguration}
+   */
+  protected configurationUpdate?: Promise<void>;
+  /**
+   * Names of the parameters that the last change gave another value, by service name: the ones of the configuration,
+   * and the ones that their class derives from them
+   */
+  protected changedParameters: Record<string, string[]> = {};
   /**
    * Last error of the services that could not be created, by service name
    */
@@ -300,8 +321,7 @@ export class Core implements ICore {
   }
 
   /**
-   * Get the store assigned to this model
-   * @param model - the model to use
+   * Get the store that serves a model: the one that lists it or its closest ancestor, the `Registry` otherwise
    * @param modelOrConstructor - the model or its constructor
    * @returns the result
    */
@@ -317,36 +337,7 @@ export class Core implements ICore {
     if (!model) {
       throw new WebdaError.CodeError("MODEL_NOT_FOUND", "Model not found");
     }
-    return this.getModelStoreCached(model);
-  }
-
-  /**
-   * Get the model store for a specific model
-   * Leverage the Process cache
-   *
-   * @param model - the model to use
-   * @returns the result
-   */
-  @InstanceCache()
-  private getModelStoreCached<T extends Model>(model: ModelClass<T>): Store {
-    // @ts-ignore
-    const stores: { [key: string]: Store } = useApplication().getImplementations(Store);
-    let actualScore: number;
-
-    let actualStore: Store = this.getService(
-      this.applicationConfiguration?.application?.configurationService || "Registry"
-    );
-    for (const store in stores) {
-      const score = stores[store].handleModel(model);
-      // As 0 mean exact match we stop there
-      if (score === 0) {
-        return <Store>stores[store];
-      } else if (score > 0 && (actualScore === undefined || actualScore > score)) {
-        actualScore = score;
-        actualStore = stores[store];
-      }
-    }
-    return <Store>actualStore;
+    return Store.storeOf(model as unknown as ModelClass) as Store;
   }
 
   /**
@@ -447,10 +438,13 @@ export class Core implements ICore {
       this.log("DEBUG", `Optional service ${service} is not configured`);
       return;
     }
+    const parameters: any = this.services[service]?.parameters;
+    const watching = Parameters.watching(parameters);
     try {
       this.log("TRACE", "Initializing service", service);
       const start = Date.now();
       await this.services[service].init();
+      Parameters.started(parameters);
       const duration = Date.now() - start;
       if (duration > 1000) {
         this.log("WARN", `Service ${service} initialization took ${duration}ms`);
@@ -459,6 +453,8 @@ export class Core implements ICore {
       }
       delete this.initErrors[service];
     } catch (err) {
+      // The next init() adds its parameters.with() callbacks again
+      await Parameters.forget(parameters, watching);
       this.initErrors[service] = err;
       this.log("ERROR", "Init service " + service + " failed: " + err.message);
       this.log("TRACE", err.stack);
@@ -494,8 +490,11 @@ export class Core implements ICore {
     for (const name of [...critical, ...accessory]) {
       if (this.stopRequested) return;
       const service = this.services[name];
+      const parameters: any = service.parameters;
+      const watching = Parameters.watching(parameters);
       try {
         await service.retryInit();
+        Parameters.started(parameters);
         this.checkFilters([service]);
         delete this.initErrors[name];
         recovered = true;
@@ -503,6 +502,7 @@ export class Core implements ICore {
         // Its subscribers started without it
         if (service instanceof PubSubService) await service.messagesMissed();
       } catch (err) {
+        await Parameters.forget(parameters, watching);
         this.initErrors[name] = err;
         this.log("WARN", `Service ${name} still fails: ${err.message}`);
       }
@@ -561,6 +561,13 @@ export class Core implements ICore {
     const models = Object.values(useApplication<Application>().getModels());
     checkModelRestrictions(models);
     warnUnbuiltReplacements(models);
+    warnFormerModelHooks(models);
+    warnFormerSettings(
+      this.applicationConfiguration,
+      (name, key) =>
+        (this.moddas[name] as any)?.prototype instanceof Store &&
+        !this.application.getSchema(this.configuration[name].type)?.properties?.[key]
+    );
     // Decrypt the configuration secrets before any service reads them
     await this.decryptConfiguration();
     this.refuseMaskedSecrets();
@@ -877,9 +884,39 @@ export class Core implements ICore {
 
   /**
    * Update the configuration with new values
+   *
+   * Each service whose configuration changed gets its new parameters, and its `parameters.with()` callbacks that read
+   * one of them run again. A service whose callback throws, or that makes the `checkDependencies()` of a service
+   * throw, keeps its former parameters. The callbacks that return a promise run last and are awaited. Changes are
+   * applied one after the other, and a change that comes once the application stops is ignored.
+   * @param updates - the updates to apply
+   * @returns once the change is applied
+   */
+  updateConfiguration(updates: any): Promise<void> {
+    // One change at a time: the next one is compared with what this one leaves
+    const former = this.configurationUpdate;
+    const update = former ? former.then(() => this.applyConfiguration(updates)) : this.applyConfiguration(updates);
+    const done = update.then(
+      () => {},
+      () => {}
+    );
+    this.configurationUpdate = done;
+    done.then(() => {
+      if (this.configurationUpdate === done) this.configurationUpdate = undefined;
+    });
+    return update;
+  }
+
+  /**
+   * Apply new values of the configuration, see {@link updateConfiguration}
    * @param updates - the updates to apply
    */
-  updateConfiguration(updates: any) {
+  protected async applyConfiguration(updates: any): Promise<void> {
+    // A service that stops does not build again what it releases
+    if (["stopping", "stopped"].includes(State.getCurrentState(this))) {
+      this.log("DEBUG", "Configuration change ignored: the application is stopping");
+      return;
+    }
     updates.services ??= {};
     updates.parameters ??= {};
     const configuration = this.applicationConfiguration;
@@ -890,29 +927,28 @@ export class Core implements ICore {
         this.log("WARN", `Cannot update configuration for unknown service ${key}`);
         continue;
       }
+      if (updates.services[key] === null || typeof updates.services[key] !== "object") {
+        this.log("ERROR", `The new configuration of ${key} is ${updates.services[key]} and not an object: ignored`);
+        delete updates.services[key];
+        continue;
+      }
       if (updates.services[key].type && updates.services[key].type !== this.configuration[key].type) {
         delete updates.services[key];
         this.log("WARN", `Cannot update type for service ${key}`);
         continue;
       }
       newConfiguration[key] = (this.moddas[key]?.filterParameters || (p => p))(
-        mergeConfigurations(configuration.parameters, updates.parameters, configuration[key], updates.services[key])
+        this.mergeServiceConfiguration(key, updates)
       );
     }
     for (const key in this.configuration) {
       newConfiguration[key] = (this.moddas[key]?.filterParameters || (p => p))(
-        mergeConfigurations(
-          configuration.parameters || {},
-          updates.parameters || {},
-          configuration.services[key] || {},
-          updates.services[key] || {}
-        )
+        this.mergeServiceConfiguration(key, updates)
       );
       newConfiguration[key].type = this.configuration[key].type;
     }
-    Object.freeze(newConfiguration);
     // Kept even when no service changes: an application without services still reads them
-    this.applicationParameters = mergeConfigurations(configuration.parameters || {}, updates.parameters);
+    this.applicationParameters = overrideConfiguration(configuration.parameters || {}, updates.parameters);
     // Secrets are compared through a fingerprint: their value is not enumerable
     const delta = jsondiffpatch.diff(fingerprintSecrets(this.configuration), fingerprintSecrets(newConfiguration));
     if (!delta) {
@@ -920,12 +956,52 @@ export class Core implements ICore {
       return;
     }
     emitCoreEvent("Webda.Configuration.Applying", { configuration: newConfiguration, delta });
+    // A service that already fails does not refuse the change
+    const failing = this.getFailedDependencies();
+    const applied = new Map<string, () => void>();
+    const refused: string[] = [];
     for (const service in this.services) {
       if (delta[service]) {
         this.log("DEBUG", `Updating ${service} due to configuration change`);
-        this.services[service]?.parameters.load(newConfiguration[service]);
+        const restore = this.applyParameters(service, newConfiguration[service]);
+        if (restore) {
+          applied.set(service, restore);
+        } else {
+          refused.push(service);
+        }
       }
     }
+    refused.push(...this.restoreDependencies(applied, newConfiguration, failing));
+    // What connects, or waits for another reason, runs once the change is accepted
+    const connecting = [...applied.keys()]
+      .map(name => ({ name, pending: this.notifyParameters(name, this.changedParameters[name] ?? [], true) }))
+      .filter(({ pending }) => pending);
+    if (connecting.length) {
+      const results = await Promise.allSettled(connecting.map(({ pending }) => pending));
+      for (const [index, result] of results.entries()) {
+        if (result.status === "fulfilled") continue;
+        const { name } = connecting[index];
+        this.log("ERROR", `${name} refuses its new parameters and keeps the former ones: ${result.reason?.message}`);
+        applied.get(name)!();
+        applied.delete(name);
+        refused.push(name);
+        await this.reconnectFormer(name);
+      }
+      if (results.some(result => result.status === "rejected")) {
+        // A service that went back can contradict one that kept its new parameters
+        const restored = this.restoreDependencies(applied, newConfiguration, failing);
+        refused.push(...restored);
+        for (const name of restored) await this.reconnectFormer(name);
+      }
+    }
+    for (const service of refused) {
+      newConfiguration[service] = this.configuration[service];
+      delete delta[service];
+    }
+    for (const service of applied.keys()) {
+      this.warnStartReads(service, this.changedParameters[service] ?? []);
+    }
+    Object.freeze(newConfiguration);
     // Update the configuration
     this.configuration = newConfiguration;
     emitCoreEvent("Webda.Configuration.Applied", { configuration: newConfiguration, delta });
@@ -964,12 +1040,204 @@ export class Core implements ICore {
   }
 
   /**
+   * Build the configuration of a service from the one of the application and from new values
+   *
+   * As when the application starts, a value of the service replaces the application parameter of the same name. A list
+   * of the new values replaces the one of the application: a change can shorten it.
+   * @param name - the service name
+   * @param updates - the new values, for the application parameters and for the services
+   * @returns the configuration of the service
+   */
+  protected mergeServiceConfiguration(name: string, updates: any): Record<string, any> {
+    const configuration = this.applicationConfiguration;
+    return {
+      ...overrideConfiguration(configuration.parameters || {}, updates.parameters || {}),
+      ...overrideConfiguration(configuration.services[name] || {}, updates.services[name] || {})
+    };
+  }
+
+  /**
+   * Warn about the parameters that changed and that their service read while it started, without a
+   * `parameters.with()` callback to follow them
+   * @param name - the service name
+   * @param changed - the names of its parameters that changed
+   */
+  protected warnStartReads(name: string, changed: string[]): void {
+    const reads = Parameters.getStartReads(this.services[name]?.parameters);
+    const unfollowed = changed.filter(parameter => reads.includes(parameter));
+    if (unfollowed.length > 0) {
+      this.log(
+        "WARN",
+        `${name} may only use the new value of ${unfollowed.join(", ")} once the application restarts: ` +
+          "it read it at its start, outside a parameters.with() callback" +
+          (unfollowed.some(parameter => ["operations", "exposeOperations"].includes(parameter))
+            ? ": an operation that it excludes is still served until then"
+            : "")
+      );
+    }
+  }
+
+  /**
+   * Run again the asynchronous `parameters.with()` callbacks of a service that got its former parameters back
+   * @param name - the service name
+   */
+  protected async reconnectFormer(name: string): Promise<void> {
+    try {
+      await this.notifyParameters(name, this.changedParameters[name] ?? [], true);
+    } catch (err) {
+      this.log("ERROR", `${name} cannot use its former parameters`, err);
+    }
+  }
+
+  /**
+   * Run again the `parameters.with()` callbacks of a service that read a parameter that changed
+   * @param name - the service name
+   * @param changed - the names of its parameters that changed
+   * @param asynchronous - the callbacks that returned a promise, or the other ones
+   * @returns a promise when asynchronous callbacks ran
+   */
+  protected notifyParameters(name: string, changed: string[], asynchronous: boolean): Promise<void> | undefined {
+    return Parameters.notify(this.services[name]?.parameters, changed, asynchronous);
+  }
+
+  /**
+   * Give a service its new parameters, and have it compute what derives from them
+   * @param name - the service name
+   * @param values - its new configuration
+   * @returns what gives it back the former ones, undefined when the service refuses the new ones: it keeps the former
+   */
+  protected applyParameters(name: string, values: Record<string, any>): (() => void) | undefined {
+    const service = this.services[name];
+    if (!service) return () => {};
+    const parameters: any = service.parameters;
+    const former = this.configuration[name];
+    // What load() derives from a configuration, without what the service wrote since its start
+    const derive = (configuration: Record<string, any>): Record<string, any> => {
+      try {
+        const loaded = new parameters.constructor().load(configuration);
+        return fingerprintSecrets({ ...(loaded.toJSON?.() ?? loaded) });
+      } catch {
+        return {};
+      }
+    };
+    let changed: string[] = [];
+    // A class of parameters that does not extend Parameters only has load()
+    const restore = parameters.snapshot?.() ?? (() => parameters.load(former));
+    const compute = () => {
+      if (Parameters.is(parameters)) {
+        Parameters.notify(parameters, changed, false);
+      } else if (isResolved(service)) {
+        service.computeParameters();
+      }
+    };
+    const giveBack = () => {
+      restore();
+      try {
+        // What was computed derives from the new ones
+        compute();
+      } catch (err) {
+        this.log("ERROR", `${name} cannot use its former parameters`, err);
+      }
+    };
+    try {
+      const before = derive(former);
+      const after = derive(values);
+      const configured = (key: string) => key in former || key in values;
+      changed = [...new Set([...Object.keys(former), ...Object.keys(values), ...Object.keys(after)])].filter(key =>
+        configured(key)
+          ? jsondiffpatch.diff(fingerprintSecrets(former[key]), fingerprintSecrets(values[key])) !== undefined
+          : jsondiffpatch.diff(before[key], after[key]) !== undefined
+      );
+      // What is not configured anymore, and what load() derives again from the new values
+      parameters.unset?.(changed.filter(key => !(key in values)));
+      parameters.load(values);
+      this.changedParameters[name] = changed;
+      compute();
+      return giveBack;
+    } catch (err) {
+      this.log("ERROR", `${name} refuses its new parameters and keeps the former ones: ${err.message}`);
+      giveBack();
+      return undefined;
+    }
+  }
+
+  /**
+   * Services whose parameters do not agree with the ones of the others
+   * @returns why, by service name
+   */
+  protected getFailedDependencies(): Map<string, string> {
+    const failed = new Map<string, string>();
+    for (const [name, service] of Object.entries(this.services)) {
+      if (!service || !isResolved(service)) continue;
+      try {
+        service.checkDependencies();
+      } catch (err) {
+        failed.set(name, err.message);
+      }
+    }
+    return failed;
+  }
+
+  /**
+   * Give back their former parameters to the services whose change makes another one fail: to the one that is enough
+   * when there is one, to all of them otherwise
+   * @param applied - the services that changed, with what restores each one; the ones restored are removed
+   * @param newConfiguration - the new configuration of the services
+   * @param failing - the services that failed before the change
+   * @returns the names of the services restored
+   */
+  protected restoreDependencies(
+    applied: Map<string, () => void>,
+    newConfiguration: Record<string, any>,
+    failing: Map<string, string>
+  ): string[] {
+    const getReasons = () => [...this.getFailedDependencies()].filter(([name]) => !failing.has(name));
+    const reasons = getReasons();
+    if (!reasons.length) return [];
+    const changed = [...applied.keys()];
+    const enough = changed.find(name => {
+      applied.get(name)!();
+      if (!getReasons().length) return true;
+      const restore = this.applyParameters(name, newConfiguration[name]);
+      if (restore) applied.set(name, restore);
+      return false;
+    });
+    if (!enough) changed.forEach(name => applied.get(name)!());
+    const restored = enough ? [enough] : changed;
+    restored.forEach(name => applied.delete(name));
+    this.log(
+      "ERROR",
+      `The new parameters of ${restored.join(", ")} are refused, the former ones are kept: ` +
+        reasons.map(([, message]) => message).join(", ")
+    );
+    return restored;
+  }
+
+  /**
    * Declare application beans as services if not already configured.
    * The services themselves are created along with the configured ones.
+   * The ones of `ignoreBeans` are not declared: `true` for all of them, or a list of names, with their namespace or not.
    * Tests can disable by overriding registerBeans().
    */
   registerBeans() {
     const appBeans = (this.application as any).beans || {};
+    const { parameters, application } = this.applicationConfiguration;
+    const ignoreBeans: unknown = parameters?.ignoreBeans ?? application?.ignoreBeans ?? false;
+    const isList = Array.isArray(ignoreBeans) && ignoreBeans.every(name => typeof name === "string");
+    if (typeof ignoreBeans !== "boolean" && !isList) {
+      // Starting the beans that it wanted to keep out would be silent
+      throw new WebdaError.CodeError(
+        "IGNORE_BEANS_INVALID",
+        `ignoreBeans must be a boolean or a list of names, not ${JSON.stringify(ignoreBeans)}`
+      );
+    }
+    const names: string[] = isList ? ignoreBeans : [];
+    const isNamed = (name: string, bean: string) => name === bean || name === bean.split("/").pop();
+    const unknown = names.filter(name => !Object.keys(appBeans).some(bean => isNamed(name, bean)));
+    if (unknown.length) {
+      this.log("WARN", `ignoreBeans names no bean of the application: ${unknown.join(", ")}`);
+    }
+    const ignored: string[] = [];
     for (const beanName in appBeans) {
       const beanClass = appBeans[beanName];
       if (!beanClass) continue;
@@ -977,6 +1245,10 @@ export class Core implements ICore {
       if (Object.values(this.moddas).includes(beanClass)) continue;
       const serviceName = beanName.split("/").pop();
       if (this.configuration[serviceName]) continue;
+      if (ignoreBeans === true || names.some(name => isNamed(name, beanName))) {
+        ignored.push(beanName);
+        continue;
+      }
       this.moddas[serviceName] = beanClass;
       const filtered = (beanClass.filterParameters || (p => p))({
         ...this.applicationConfiguration.parameters
@@ -984,6 +1256,9 @@ export class Core implements ICore {
       filtered.type = beanName;
       // Configuration can be frozen once updated by the configuration service
       this.configuration = { ...this.configuration, [serviceName]: Object.freeze(filtered) };
+    }
+    if (ignored.length) {
+      this.log("INFO", `Beans not started because of ignoreBeans: ${ignored.join(", ")}`);
     }
   }
 

@@ -412,36 +412,38 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    */
   resolve(): this {
     super.resolve();
-    const { heartbeatInterval, heartbeatTimeout } = this.parameters;
-    if (!(heartbeatInterval > 0 && heartbeatTimeout >= MIN_HEARTBEATS * heartbeatInterval)) {
-      throw new Error(`"heartbeatTimeout" must be at least ${MIN_HEARTBEATS} times "heartbeatInterval"`);
-    }
-    this.model = useModelInPlaceOf<any>(this.parameters.asyncActionModel, AsyncWebdaAction);
-    this.queue = this.parameters.queue
-      ? useDynamicService<Queue<AsyncActionQueueItem>>(this.parameters.queue)
-      : undefined;
-    if (!this.queue && !this.parameters.localLaunch) {
-      throw new Error(`AsyncService requires a valid queue. '${this.parameters.queue}' is invalid`);
-    }
-    // Get all runners
-    this.runners = this.parameters.runners
-      .map(n => {
-        const res = useDynamicService<Runner>(n);
-        if (res === undefined) {
-          this.log("WARN", `Runner ${n} does not exist`);
-        }
-        return res;
-      })
-      .filter((r): r is Runner => r !== undefined);
-
-    for (const runner of this.runners) {
-      if (runner.runsInWorker === Runner.prototype.runsInWorker) {
-        this.log(
-          "WARN",
-          `The runner ${runner.getName()} does not define runsInWorker(): its jobs are considered to outlive the worker`
-        );
+    this.parameters.with(({ heartbeatInterval, heartbeatTimeout }) => {
+      if (!(heartbeatInterval > 0 && heartbeatTimeout >= MIN_HEARTBEATS * heartbeatInterval)) {
+        throw new Error(`"heartbeatTimeout" must be at least ${MIN_HEARTBEATS} times "heartbeatInterval"`);
       }
-    }
+    });
+    this.model = useModelInPlaceOf<any>(this.parameters.asyncActionModel, AsyncWebdaAction);
+    const queue = this.parameters.queue;
+    this.queue = queue ? useDynamicService<Queue<AsyncActionQueueItem>>(queue) : undefined;
+    this.parameters.with(({ localLaunch }) => {
+      if (!this.queue && !localLaunch) {
+        throw new Error(`AsyncService requires a valid queue. '${queue}' is invalid`);
+      }
+    });
+    this.parameters.with(({ runners }) => {
+      this.runners = runners
+        .map(n => {
+          const res = useDynamicService<Runner>(n);
+          if (res === undefined) {
+            this.log("WARN", `Runner ${n} does not exist`);
+          }
+          return res;
+        })
+        .filter((r): r is Runner => r !== undefined);
+      for (const runner of this.runners) {
+        if (runner.runsInWorker === Runner.prototype.runsInWorker) {
+          this.log(
+            "WARN",
+            `The runner ${runner.getName()} does not define runsInWorker(): its jobs are considered to outlive the worker`
+          );
+        }
+      }
+    });
 
     // Add route for operations launch
     if (this.parameters.asyncOperationDefinition) {

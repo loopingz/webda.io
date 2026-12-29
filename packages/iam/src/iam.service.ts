@@ -377,19 +377,60 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
   protected stopped = false;
 
   /**
-   * Validate and compile the configuration, register the authorizer
+   * Validate and compile the configuration, then build the engine again if it is loaded
+   * @param params - the parameters
+   * @param params.scope - the `scope` parameter
+   * @param params.policies - the `policies` parameter
+   * @param params.attachments - the `attachments` parameter
+   * @throws PolicyCompileError for a scope or a policy that is not valid
+   * @throws FatalInitError when a loaded engine would deny something to an application named without its namespace
+   */
+  protected useConfiguration({ scope, policies, attachments }: T): void {
+    const invalid = scope.find(pattern => typeof pattern !== "string" || !OPERATION_PATTERN.test(pattern));
+    if (invalid !== undefined) {
+      throw new PolicyCompileError(`Invalid scope pattern ${JSON.stringify(invalid)}`);
+    }
+    const rows = compilePolicies(policies);
+    // At the start, the build checks it once the issuers are known
+    if (this.engine) this.checkConfiguredDenies(rows, attachments);
+    this.configRows = rows;
+    this.configNames = new Set(policies.map(policy => policy.name));
+    if (this.engine) void this.reload();
+  }
+
+  /**
+   * Set the timers of the periodic rebuild and of the version checks, in place of the former ones
+   * @param params - the parameters
+   * @param params.reloadInterval - the `reloadInterval` parameter
+   * @param params.versionInterval - the `versionInterval` parameter
+   */
+  protected schedule({ reloadInterval, versionInterval }: T): void {
+    clearInterval(this.intervalTimer);
+    clearInterval(this.checkTimer);
+    this.intervalTimer = this.checkTimer = undefined;
+    // Not before init(), nor once stopped
+    if (!this.watching || this.stopped) return;
+    if (reloadInterval > 0) {
+      this.intervalTimer = setInterval(async () => {
+        await this.publishPending();
+        await this.reload();
+      }, reloadInterval * 1000);
+      this.intervalTimer.unref?.();
+    }
+    if (versionInterval > 0) {
+      this.checkTimer = setInterval(() => this.check(), versionInterval * 1000);
+      this.checkTimer.unref?.();
+    }
+  }
+
+  /**
+   * Register the authorizer
    * @returns this
    */
   resolve(): this {
     super.resolve();
-    const invalid = this.parameters.scope.find(
-      pattern => typeof pattern !== "string" || !OPERATION_PATTERN.test(pattern)
-    );
-    if (invalid !== undefined) {
-      throw new PolicyCompileError(`Invalid scope pattern ${JSON.stringify(invalid)}`);
-    }
-    this.configRows = compilePolicies(this.parameters.policies);
-    this.configNames = new Set(this.parameters.policies.map(policy => policy.name));
+    this.parameters.with(params => this.useConfiguration(params));
+    this.parameters.with(params => this.schedule(params));
     if (!this.authorizer) {
       this.authorizer = Object.assign(
         (
@@ -474,23 +515,14 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
         this.unsubscribers.push(() => repository.off(event, listener));
       }
     }
-    if (this.parameters.reloadInterval > 0) {
-      this.intervalTimer = setInterval(async () => {
-        await this.publishPending();
-        await this.reload();
-      }, this.parameters.reloadInterval * 1000);
-      this.intervalTimer.unref?.();
-    }
+    // A parameters.with() callback sets them again after a change
+    ServiceParameters.untracked(() => this.schedule(this.parameters));
     if (this.watching) {
       const onChanged = ({ emitterId }: IAMEvents["PoliciesChanged"]) => {
         if (emitterId) this.scheduleReload();
       };
       this.on("PoliciesChanged", onChanged);
       this.unsubscribers.push(() => this.off("PoliciesChanged", onChanged));
-      if (this.parameters.versionInterval > 0) {
-        this.checkTimer = setInterval(() => this.check(), this.parameters.versionInterval * 1000);
-        this.checkTimer.unref?.();
-      }
       this.checkRegistry();
     }
     const generation = ++this.generation;
@@ -973,11 +1005,15 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
    * Check that the configuration denies nothing to an application named without the namespace of its issuer: the `deny`
    * may not apply to it any more
    * @param rows - the compiled policies
+   * @param attachments - the attachments of the configuration
    * @throws FatalInitError when it does: the application does not start, and a rebuild keeps the previous policies
    */
-  protected checkConfiguredDenies(rows: PolicyRow[]): void {
+  protected checkConfiguredDenies(
+    rows: PolicyRow[],
+    attachments: T["attachments"] = ServiceParameters.untracked(() => this.parameters.attachments)
+  ): void {
     const namespaces = getApplicationNamespaces();
-    const former = attachmentsFromConfig(this.parameters.attachments).find(
+    const former = attachmentsFromConfig(attachments).find(
       a => isFormerPrincipal(a.principal, namespaces) && formerDenies([a], rows).rows.length > 0
     );
     if (former) {
@@ -1003,7 +1039,9 @@ export class IAMService<T extends IAMServiceParameters = IAMServiceParameters> e
     const policies: PolicyDocument[] = [];
     let stored = false;
     const faults: Error[] = [];
-    const attachments: PolicyAttachment[] = attachmentsFromConfig(this.parameters.attachments);
+    const attachments: PolicyAttachment[] = attachmentsFromConfig(
+      ServiceParameters.untracked(() => this.parameters.attachments)
+    );
     for await (const policy of this.getPolicyRepository(IAMPolicy).iterate("")) {
       stored = true;
       const { name, description, statements } = policy;

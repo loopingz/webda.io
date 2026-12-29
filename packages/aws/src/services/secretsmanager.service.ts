@@ -56,9 +56,22 @@ export default class AWSSecretsManager<T extends AWSSecretsManagerParameters = A
    * Create the AWS client
    * @override
    */
-  computeParameters() {
-    super.computeParameters();
-    this._client = new SecretsManager(getAWSClientConfig(this.parameters));
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(params => {
+      const client = new SecretsManager(getAWSClientConfig(params));
+      this._client = client;
+      return () => client.destroy();
+    });
+    return this;
+  }
+
+  /**
+   * @override
+   */
+  async stop(): Promise<void> {
+    this._client?.destroy();
+    await super.stop();
   }
 
   /**

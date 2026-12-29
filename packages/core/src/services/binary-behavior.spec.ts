@@ -1,3 +1,4 @@
+import { ServiceParameters } from "./serviceparameters.js";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import * as sinon from "sinon";
@@ -3033,6 +3034,14 @@ class BinaryCascadeTest extends WebdaApplicationTest {
       uuid: "a",
       photos: files.map(hash => ({ hash, size: 1, mimetype: "t", name: hash }))
     });
+  }
+
+  @test
+  async onlyTheModelsAreReadAtStart() {
+    const svc = this.makeService();
+    svc.resolve();
+    await svc.init();
+    assert.deepStrictEqual(ServiceParameters.getStartReads(svc.getParameters()), ["models"]);
   }
 
   @test

@@ -276,6 +276,15 @@ export class ClientRegistry {
   }
 
   /**
+   * Change the number of documents read at the same time: the requests in progress keep their place
+   * @param max - number of requests for the unknown clients, and for the known ones
+   */
+  setMaxRequests(max: number): void {
+    this.unknownPlaces.resize(max);
+    this.knownPlaces.resize(max);
+  }
+
+  /**
    * Whether a client_id is the address of a metadata document, and not one the server assigned or lists
    * @param clientId - client_id
    * @returns true when only a document can describe the client

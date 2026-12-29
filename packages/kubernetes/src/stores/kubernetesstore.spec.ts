@@ -186,6 +186,34 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     return this.api.resources.get(`${GROUP}/items/default/${name}`);
   }
 
+  /**
+   * A parameter that the service reads when it starts is read in a `parameters.with()` callback, or is listed here: its
+   * change is applied with a warning
+   */
+  @test
+  whatIsOnlyReadAtTheStart() {
+    assert.deepStrictEqual(ServiceParameters.getStartReads(this.store.getParameters() as any).sort(), [
+      "aggregationFallback",
+      "config",
+      "context",
+      "group",
+      "installCrds",
+      "labelFields",
+      "maxGroups",
+      "maxRetries",
+      "models",
+      "namespace",
+      "scope",
+      "serverFieldsFromSpec",
+      "statusFields",
+      "strict",
+      "timeout",
+      "typeCheck",
+      "version",
+      "watch"
+    ]);
+  }
+
   @test
   async compositeKeyNames() {
     const resources = new CustomResources(getKubernetesApiClient({ config: this.config }, k8s.CustomObjectsApi), {

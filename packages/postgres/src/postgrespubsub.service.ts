@@ -118,6 +118,10 @@ export default class PostgresPubSubService<
    */
   protected publishPool?: pg.Pool;
   /**
+   * The server {@link publishPool} is acquired for, and released with
+   */
+  protected publishServer?: PoolConfig;
+  /**
    * Local callback registrations. Notifications dispatch to all of them.
    */
   protected callbacks: Set<Subscriber<T>> = new Set();
@@ -136,23 +140,33 @@ export default class PostgresPubSubService<
    */
   async init(): Promise<this> {
     await super.init();
-    await this.connect();
+    let reconnection = false;
+    await this.parameters.with(async params => {
+      await this.connect(params);
+      // PostgreSQL kept no message while the listener was replaced
+      if (reconnection) void this.messagesMissed();
+      reconnection = true;
+      return () => this.disconnect();
+    });
     return this;
   }
 
   /**
    * Open the LISTEN connection, reconnecting on disconnects.
+   * @param params - the parameters, read to be followed
    */
-  protected async connect(): Promise<void> {
-    const listener = new PostgresListener(this.parameters.postgresqlServer, this.channel(), {
+  protected async connect(params: K): Promise<void> {
+    const server = params.postgresqlServer;
+    const listener = new PostgresListener(server, params.channel ?? this.getName().toLowerCase(), {
       name: "PostgresPubSub",
-      reconnectDelay: this.parameters.reconnectDelay!,
-      heartbeatInterval: this.parameters.heartbeatInterval,
+      reconnectDelay: params.reconnectDelay!,
+      heartbeatInterval: params.heartbeatInterval,
       onNotification: payload => this.dispatch(payload),
       onReconnect: () => void this.messagesMissed()
     });
     // Kept before it connects: a stop meanwhile closes it, and it reconnects by itself after a failure
     this.listener = listener;
+    this.publishServer = server as PoolConfig;
     await listener.connect();
   }
 
@@ -164,17 +178,21 @@ export default class PostgresPubSubService<
    * @returns this service
    */
   async retryInit(): Promise<this> {
-    await this.stopListener();
+    await this.disconnect();
     return this.init();
   }
 
   /**
-   * Close the LISTEN connection
+   * Close the LISTEN connection and release the pool of the publications
    */
-  protected async stopListener(): Promise<void> {
+  protected async disconnect(): Promise<void> {
     const listener = this.listener;
     this.listener = undefined;
     await listener?.stop();
+    if (this.publishPool) {
+      this.publishPool = undefined;
+      await releasePool(this.publishServer);
+    }
   }
 
   /**
@@ -233,7 +251,7 @@ export default class PostgresPubSubService<
     // pools are reference-counted in the registry, so multiple postgres
     // services pointing at the same database share connections.
     if (!this.publishPool) {
-      this.publishPool = acquirePool(this.parameters.postgresqlServer as PoolConfig);
+      this.publishPool = acquirePool(this.publishServer);
     }
     await this.publish(this.publishPool, payload);
   }
@@ -303,11 +321,7 @@ export default class PostgresPubSubService<
    */
   async stop(): Promise<void> {
     this.callbacks.clear();
-    await this.stopListener();
-    if (this.publishPool) {
-      this.publishPool = undefined;
-      await releasePool(this.parameters.postgresqlServer as PoolConfig);
-    }
+    await this.disconnect();
     await super.stop();
   }
 }

@@ -261,11 +261,11 @@ class DynamoDBTest extends WebdaAwsTest {
     );
     // Another error of the database is not a refused write
     const failing: any = this.sharedRepository("Test/Failing");
-    failing.client = {
+    failing.getClient = () => ({
       delete: async () => {
         throw new Error("Unavailable");
       }
-    };
+    });
     await assert.rejects(() => failing.delete("x"), /Unavailable/);
     await assert.rejects(() => failing.discardRow("x", null), /Unavailable/);
     // Many subclasses: a condition takes 100 types at most

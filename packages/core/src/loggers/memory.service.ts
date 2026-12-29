@@ -22,7 +22,13 @@ export class MemoryLoggerService<
    * @returns the result
    */
   resolve() {
-    this.workoutLogger = new MemoryLogger(useWorkerOutput(), this.parameters.logLevel, this.parameters.limit);
+    this.parameters.with(params => {
+      const logger = new MemoryLogger(useWorkerOutput(), params.logLevel, params.limit);
+      const kept = this.workoutLogger?.getMessages() ?? [];
+      logger.getMessages().push(...(params.limit > 0 ? kept.slice(-params.limit) : kept));
+      this.workoutLogger = logger;
+      return () => logger.close();
+    });
     return super.resolve();
   }
 }

@@ -1061,7 +1061,11 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   resolve() {
     super.resolve();
     // Set-up ws server
-    this.wss = new WebSocketServer({ noServer: true, maxPayload: this.parameters.limits.messageSize });
+    const wss = (this.wss = new WebSocketServer({ noServer: true }));
+    // Read by the server at each upgrade
+    this.parameters.with(({ limits }) => {
+      wss.options.maxPayload = limits.messageSize;
+    });
     // The HTTP server events fire outside the instance storage: re-enter it
     const storage = useInstanceStorage();
     useCoreEvents("Webda.Init.Http" as any, (http: any) => {
@@ -2376,13 +2380,26 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   }
 
   /**
+   * Whether the GraphiQL page and the schema are served: in debug mode when the parameter is not set
+   * @returns true to serve them
+   */
+  protected isGraphiQLExposed(): boolean {
+    return this.parameters.exposeGraphiQL ?? useCore().isDebug();
+  }
+
+  /**
+   * Whether a client may introspect the schema: when GraphiQL is served, unless the parameter is set
+   * @returns true to answer introspection queries
+   */
+  protected isIntrospectionAllowed(): boolean {
+    return this.parameters.introspection ?? this.isGraphiQLExposed();
+  }
+
+  /**
    * @override
    */
   async init(): Promise<this> {
     await super.init();
-    // If not define then fallback to debug mode
-    this.parameters.exposeGraphiQL ??= useCore().isDebug();
-    this.parameters.introspection ??= this.parameters.exposeGraphiQL;
     this.app = useApplication();
     // Generate GraphQL schema and its HTTP and WebSocket handlers
     this.generateSchema();
@@ -2453,7 +2470,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     const prepare = (request: { query?: unknown; variables?: unknown; operationName?: unknown }) =>
       prepareRequest(this.schema, request, {
         limits: this.parameters.limits,
-        introspection: this.parameters.introspection === true,
+        introspection: this.isIntrospectionAllowed(),
         relationPage: this.parameters.maxOperationsPerRequest
       });
     this.handler = createHandler({
@@ -2532,7 +2549,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   @Route(".", ["GET"], { hidden: true })
   async schemaRoute(ctx: WebContext<any>) {
     const httpContext = ctx.getHttpContext();
-    if (!this.parameters.exposeGraphiQL) {
+    if (!this.isGraphiQLExposed()) {
       throw new WebdaError.NotFound("GraphiQL not exposed");
     }
     if (httpContext.getHeader("X-GraphiQL-Schema") === "true") {

@@ -15,6 +15,7 @@ import {
   WebdaError
 } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
+import { getStartReads } from "@webda/core/lib/test/index.js";
 import { ProxyParameters, ProxyService, resolveBackendUrl } from "./proxy.service.js";
 
 /**
@@ -373,6 +374,15 @@ class ProxyServiceTest extends WebdaApplicationTest {
     const answer = await request(path);
     assert.ok(this.seen.length - before <= 1);
     return { ...answer, backend: this.seen[before] };
+  }
+
+  /**
+   * A parameter that the service reads when it starts is read in a `parameters.with()` callback, or is listed here: its
+   * change is applied with a warning
+   */
+  @test
+  whatIsOnlyReadAtTheStart() {
+    assert.deepStrictEqual(getStartReads("Proxy"), ["url"]);
   }
 
   @test

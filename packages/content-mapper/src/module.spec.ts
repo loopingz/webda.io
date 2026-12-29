@@ -473,6 +473,33 @@ describe("module model aliases", () => {
     }
   });
 
+  it("reports the methods of a model that only Webda 3 called", () => {
+    const dir = join(here, "..", "test", "hooks-fixture");
+    const session = openSession(join(dir, "tsconfig.json"), dir);
+    try {
+      const { warnings } = generateWebdaModule(session.ctx, {
+        appPath: dir,
+        rootDir: join(dir, "src"),
+        outDir: join(dir, "lib"),
+        namespace: "Hooks"
+      });
+      const hooks = warnings.filter(warning => warning.includes("hook of Webda 3"));
+      expect(hooks.every(warning => /note\.model\.ts: /.test(warning))).toBe(true);
+      expect(hooks.map(warning => warning.replace(/^.*note\.model\.ts: /, "")).sort()).toEqual([
+        "Child._onDeleted() is a hook of Webda 3 that is never called. Use a listener of Deleted",
+        "Note._onSave() is a hook of Webda 3 that is never called. " +
+          "Use a listener of Create, or prepareCreate(context) when a client creates the object",
+        "Note.attributePermission() is a hook of Webda 3 that is never called. " +
+          "Use getProtectedAttributes(context) for the writes and toDTO() for the reads",
+        "Note.checkAct() is a hook of Webda 3 that is never called. Use canAct()",
+        "Note.validate() is a hook of Webda 3 that is never called. " +
+          "Use the schema, canAct(), or a listener of Create, Update and Patch that throws"
+      ]);
+    } finally {
+      session.dispose();
+    }
+  });
+
   it("collects every @WebdaAlias, completes the namespace and refuses an alias naming another model", () => {
     const dir = join(here, "..", "test", "alias-fixture");
     const session = openSession(join(dir, "tsconfig.json"), dir);

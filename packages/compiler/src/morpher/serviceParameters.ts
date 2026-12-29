@@ -128,8 +128,10 @@ export function migrateServiceParameters(sourceFile: SourceFile): void {
       continue;
     }
     const text = sourceFile.getFullText();
-    const indent = text.slice(0, method.getStart(true)).match(/[ \t]*$/)?.[0].length ?? 0;
-    const following = text.slice(method.getEnd()).match(/^[ \t]*\n([ \t]*\n)?/)?.[0].length ?? 0;
+    const before = text.slice(0, method.getStart(true));
+    const after = text.slice(method.getEnd());
+    const indent = before.length - before.replace(/[ \t]*$/, "").length;
+    const following = after.length - after.replace(/^[ \t]*\n([ \t]*\n)?/, "").length;
     edits.push({ start: method.getStart(true) - indent, end: method.getEnd() + following, text: "" });
 
     for (const call of cls.getDescendantsOfKind(SyntaxKind.CallExpression)) {

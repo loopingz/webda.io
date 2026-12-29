@@ -46,7 +46,7 @@ The relationships between models can be:
 - **ModelLinksSimpleArray**: Define a n:1 or n:m link from current model (the ids are defined within an array)
 - **ModelLinksArray**: Define a n:1 or n:m link from current model (an array of objects containing the id of the target and additional properties)
 - **ModelRelated**: Define a subcollection accessible via query
-- **ModelsMapped**: Define a collection that is synchronized by `ModelMapper`
+- **ModelsMapped**: Define a read-only collection of copies of the models that link to this one, filled by a relational store or kept by a mapper
 
 These relations will be compiled with additional behavior.
 Getter/setter will be added for you at compile time, the source code would also be updated by the build.

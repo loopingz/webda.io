@@ -1242,6 +1242,11 @@
             "description": "API group of the custom resources, e.g. `myapp.example.com`",
             "type": "string"
           },
+          "groupReads": {
+            "default": true,
+            "description": "Read with one request the links and references to the models of this store that are resolved in the same tick\n\nSet to false to read each of them on its own, as `repository.get()` does.",
+            "type": "boolean"
+          },
           "installCrds": {
             "default": false,
             "description": "Create or update the CustomResourceDefinitions at init, needs the rights on\n`customresourcedefinitions.apiextensions.k8s.io`: whoever has them can change the definitions of the cluster, prefer\n`webda kubernetes crd install` with a service account of its own",

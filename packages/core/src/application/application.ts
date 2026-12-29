@@ -105,6 +105,8 @@ export function installConfigurationFactories(
   // A parameters class that does not extend Parameters handles its defaults itself
   const withDefaults = (parameters: ServiceParameters) => parameters.setDefaults?.(defaults, templates) ?? parameters;
   defineOwnStatic(target, "filterParameters", filterParameters, (params: any = {}) => params);
+  // What the configuration of the service is checked against: a subclass without schema of its own is not checked
+  defineOwnStatic(target, "parametersSchema", schema, undefined);
   defineOwnStatic(
     target,
     "createConfiguration",

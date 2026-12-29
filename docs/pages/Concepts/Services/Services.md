@@ -148,6 +148,19 @@ Service Mailer (Webda/Mailer) ignores 'prot': not a parameter of this service
 
 The global `parameters` of the configuration are given to every service, so they are not checked.
 
+### Values that the schema refuses
+
+The parameters of a service, the global ones included, are checked against its schema at the start and at each change
+of the configuration. A value of another type, one that is not among the accepted ones, or a required parameter that is
+missing gives a warning:
+
+```
+Service Mailer (Webda/Mailer) has parameters that its schema refuses: 'port' must be number
+```
+
+The service still starts with the value: what it does with it is its own decision. A parameter set to `null`, a value
+holding a `${...}` placeholder and the name of a configured service are not checked.
+
 ### In a test
 
 The defaults come from the schema written by `webdac build` in `webda.module.json`. `new MailerParameters().load({})`

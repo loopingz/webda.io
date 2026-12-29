@@ -76,9 +76,20 @@ class OauthParameterChangesTest extends OAuthTest {
       assert.notStrictEqual(server.sweepTimer, sweepTimer);
       // What is not a number of places or a duration is refused
       for (const OAuthServer of [{ clientMetadataMaxRequests: 0 }, { codeTtl: 0 }, { deviceCodeTtl: "10m" }]) {
-        const [message, ...others] = (await changeParameters({ OAuthServer })).filter(known);
+        const messages = (await changeParameters({ OAuthServer })).filter(known);
+        const message = messages.find(text => text.startsWith("ERROR")) ?? "";
+        const others = messages.filter(text => text !== message);
         assert.match(message, /ERROR OAuthServer refuses its new parameters and keeps the former ones: Invalid OAuth/);
-        assert.deepStrictEqual(others, []);
+        // The schema reports the value of another type, before the server refuses it
+        assert.deepStrictEqual(
+          others,
+          typeof OAuthServer.deviceCodeTtl === "string"
+            ? [
+                "WARN Service OAuthServer (Webda/OAuthServer) has parameters that its schema refuses: " +
+                  "'deviceCodeTtl' must be number"
+              ]
+            : []
+        );
         assert.deepStrictEqual(places(), [1, 1]);
         assert.strictEqual(server.getParameters().codeTtl, 30);
         assert.strictEqual(server.getParameters().deviceCodeTtl, 900);

@@ -2419,6 +2419,17 @@ the application uses the Kubernetes API. Before you deploy:
 - `deploy` warns for the variables of `env` that look like secrets: use `secretKeyRef`, and change the ones that were
   readable in the Service.
 
+## Names used by the `hydrate` option
+
+The links of a model can be loaded with it ([Loading the linked models](../Modules/models/Relationships.md#loading-the-linked-models)).
+Two names are now taken:
+
+- A named parameter of `Model.query()` / `Model.iterate()` called `hydrate` no longer compiles when given as an object
+  literal: `Task.query("status = :hydrate", { hydrate: "open" })`. Rename the placeholder.
+- A list of links with data on each item (`ModelLinksArray<T, { loaded: boolean }>`) whose data has a `loaded` field
+  keeps its value at run time, but its type no longer matches: `loaded` is the model that the option loaded. Rename the
+  field.
+
 ## Node.js
 
 Webda 4 requires the latest security release of Node.js 24 or 26. See [Node.js support](./NodeJS.md) for the reasons

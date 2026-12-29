@@ -233,6 +233,7 @@ class HydrateTest {
     assert.ok(task.owner instanceof ModelLink);
     assert.strictEqual(task.owner.getPrimaryKey(), "u1");
     assert.strictEqual(JSON.parse(JSON.stringify(task)).owner, "u1");
+    assert.strictEqual((task.toDTO() as any).owner, "u1");
     // Nothing more was read
     assert.deepStrictEqual(this.reads.users, { get: 0, getMany: 1, keys: 1 });
     assert.deepStrictEqual(this.reads.customers, { get: 0, getMany: 1, keys: 1 });

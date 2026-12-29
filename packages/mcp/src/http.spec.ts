@@ -249,6 +249,69 @@ class McpHttpTest extends McpFixtureTest {
   }
 
   @test
+  async withoutAllowedOriginAnOriginIsRefused() {
+    const foreign = "https://app.example";
+    const url = await this.url();
+    const mcp: any = useService("Mcp" as any);
+    const list = { jsonrpc: "2.0", id: 2, method: "tools/list" };
+    const post = async (body: any, headers: Record<string, string> = {}) => {
+      const res = await fetch(url, { method: "POST", headers: { ...HEADERS, ...headers }, body: JSON.stringify(body) });
+      await res.text();
+      return res;
+    };
+    const filter = { checkRequest: async () => true };
+    const router: any = useRouter();
+    router.registerCORSFilter(filter);
+    try {
+      for (const known of [true, false]) {
+        if (!known) mcp.requestOrigin = () => undefined;
+        mcp.isHostAllowed = () => true;
+        changeParameters({ Mcp: { allowedOrigins: [foreign] } });
+        const opened = await post(INIT, { origin: foreign });
+        assert.strictEqual(opened.status, 200);
+        const session = { "mcp-session-id": opened.headers.get("mcp-session-id")! };
+        assert.strictEqual((await post(list, { ...session, origin: foreign })).status, 200);
+        changeParameters({});
+        assert.strictEqual((await post(list, { ...session, origin: foreign })).status, 403, `open, ${known}`);
+        assert.strictEqual((await post(INIT, { origin: foreign })).status, 403, `new, ${known}`);
+        assert.strictEqual((await post(list, session)).status, 200);
+        assert.strictEqual((await post(INIT)).status, 200);
+      }
+    } finally {
+      delete mcp.requestOrigin;
+      delete mcp.isHostAllowed;
+      changeParameters({});
+      router._requestCORSFilters.splice(router._requestCORSFilters.indexOf(filter), 1);
+    }
+  }
+
+  @test
+  async aRefusedRequestIsNotAnActivity() {
+    // Not the client of the SDK: it opens a stream by itself, which is an activity
+    const opened = await fetch(await this.url(), {
+      method: "POST",
+      headers: { ...HEADERS, "x-test-user": "alice" },
+      body: JSON.stringify(INIT)
+    });
+    await opened.text();
+    const id = opened.headers.get("mcp-session-id")!;
+    const entry = (useService("Mcp" as any) as any).sessions.get(id);
+    const send = async (headers: Record<string, string>) => {
+      entry.lastSeen = 1;
+      const res = await fetch(await this.url(), {
+        method: "POST",
+        headers: { ...HEADERS, "mcp-session-id": id, "x-test-user": "alice", ...headers },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" })
+      });
+      await res.text();
+      return [res.status, entry.lastSeen > 1];
+    };
+    assert.deepStrictEqual(await send({ "x-test-user": "bob" }), [403, false]);
+    assert.deepStrictEqual(await send({ "mcp-protocol-version": "1999-01-01" }), [400, false]);
+    assert.deepStrictEqual(await send({}), [200, true]);
+  }
+
+  @test
   async deleteEndsTheSession() {
     const { transport } = await this.client();
     const id = transport.sessionId;

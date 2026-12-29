@@ -20,7 +20,8 @@ class McpSessionManagerTest {
     manager.add(entry("a", closed));
     manager.add(entry("b", closed));
     now = 1400;
-    assert.ok(manager.get("a")); // touch a
+    manager.touch(manager.get("a")!);
+    assert.ok(manager.get("b")); // Finding a session is not an activity
     now = 1600;
     assert.strictEqual(await manager.evictIdle(), 1);
     assert.deepStrictEqual(
@@ -41,7 +42,7 @@ class McpSessionManagerTest {
     now = 1200;
     manager.add(entry("c", closed));
     now = 1300;
-    assert.ok(manager.get("a")); // a is now the most recently used
+    manager.touch(manager.get("a")!); // a is now the most recently used
     assert.strictEqual(await manager.evictOldest(), "b");
     assert.deepStrictEqual(
       manager.all().map(e => e.id),

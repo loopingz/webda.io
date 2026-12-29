@@ -26,7 +26,8 @@ export interface McpSessionEntry {
    */
   lastSeen: number;
   /**
-   * Origin header values the session transport accepts (empty: any). The transport holds this list: it is updated in place
+   * Origin header values the session transport accepts, never empty: the transport would accept any. It holds this list,
+   * which is updated in place
    */
   allowedOrigins?: string[];
   /**
@@ -64,16 +65,20 @@ export class McpSessionManager {
   }
 
   /**
-   * Find a session and refresh its activity
+   * Find a session
    * @param id - session id
    * @returns the session or undefined
    */
   get(id: string): McpSessionEntry | undefined {
-    const entry = this.sessions.get(id);
-    if (entry) {
-      entry.lastSeen = this.now();
-    }
-    return entry;
+    return this.sessions.get(id);
+  }
+
+  /**
+   * Refresh the activity of a session, once a request is accepted
+   * @param entry - the session
+   */
+  touch(entry: McpSessionEntry): void {
+    entry.lastSeen = this.now();
   }
 
   /**

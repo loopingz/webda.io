@@ -489,7 +489,7 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
     }
     const http = ctx.getHttpContext();
     const origin = http.getUniqueHeader("origin");
-    if (origin && entry.allowedOrigins?.length && !entry.allowedOrigins.includes(origin)) {
+    if (origin && entry.allowedOrigins && !entry.allowedOrigins.includes(origin)) {
       return false;
     }
     const version = http.getHeaders()["mcp-protocol-version"];
@@ -675,6 +675,7 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
           authInfo
         }
       );
+      if (response.ok) this.sessions.touch(entry);
       // Sessions cannot be resumed: an answer has nowhere to go once this connection is closed. A stream has the
       // notifications of the MCP session, and is open until the client leaves
       const onLeave = isStream ? undefined : () => left.abort();
@@ -688,10 +689,12 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
   /**
    * Get the origins that a session accepts
    * @param origin - the origin of the endpoint for the client of the session
-   * @returns this origin, and the ones of `allowedOrigins`
+   * @returns this origin, and the ones of `allowedOrigins`: never an empty list
    */
   protected getAllowedOrigins(origin?: string): string[] {
-    return [...(origin ? [origin] : []), ...this.parameters.allowedOrigins];
+    const origins = [...(origin ? [origin] : []), ...this.parameters.allowedOrigins];
+    // The SDK reads an empty list as any origin: no Origin header has an empty value
+    return origins.length ? origins : [""];
   }
 
   /**

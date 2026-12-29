@@ -555,6 +555,7 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
     defaultHeaders: http.OutgoingHttpHeaders = undefined
   ) {
     super(stream);
+    this.setExtension("transport", "http");
     this.setHttpContext(httpContext);
     // Cache-Control: "Gotta Cache 'em all: bending the rules of web cache exploitation"
     // https://defcon.org/html/defcon-32/dc-32-speakers.html

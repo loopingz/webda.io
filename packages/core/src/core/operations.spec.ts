@@ -1296,6 +1296,63 @@ class CallOperationReturnValueTest extends WebdaApplicationTest {
   }
 
   @test
+  async listenersOfTheOperationEventsAreAwaited() {
+    registerOperation("ReturnSvc.Awaited", {
+      service: "ReturnSvc",
+      method: "getString",
+      input: "void",
+      output: "void"
+    } as any);
+    const events: string[] = [];
+    const later = (name: string) => async () => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      events.push(name);
+    };
+    let refusal: Error | undefined;
+    const offs = [
+      useCoreEvents("Webda.BeforeOperation", later("before")),
+      useCoreEvents("Webda.BeforeOperation", async () => {
+        if (refusal) throw refusal;
+      }),
+      useCoreEvents("Webda.BeforeOperation", () => {
+        events.push("before, not async");
+      }),
+      useCoreEvents("Webda.OperationSuccess", async evt => {
+        await later("success")();
+        assert.ok(evt.duration >= 5, `duration ${evt.duration}`);
+        assert.deepStrictEqual(evt.arguments, []);
+        throw new Error("a listener that fails changes nothing");
+      }),
+      useCoreEvents("Webda.OperationFailure", async evt => {
+        await later("failure")();
+        assert.strictEqual(evt.error, refusal);
+        assert.strictEqual(evt.arguments, undefined, "refused before the arguments");
+        assert.strictEqual(typeof evt.duration, "number");
+      })
+    ];
+    try {
+      const ctx = useSystem();
+      assert.strictEqual(ctx.getTransport(), "internal");
+      await callOperation(ctx, "ReturnSvc.Awaited");
+      assert.deepStrictEqual(events, ["before, not async", "before", "success"]);
+      assert.strictEqual(ctx.getOutput(), "hello world");
+
+      // A listener of BeforeOperation refuses the call with what it throws, once the others are done
+      events.length = 0;
+      refusal = new WebdaError.Forbidden("not now");
+      const refused = useSystem();
+      await assert.rejects(
+        () => callOperation(refused, "ReturnSvc.Awaited"),
+        (err: any) => err === refusal
+      );
+      assert.deepStrictEqual(events, ["before, not async", "before", "failure"]);
+      assert.strictEqual(refused.getOutput(), undefined);
+    } finally {
+      offs.forEach(off => off());
+    }
+  }
+
+  @test
   async systemCallValidatesInput() {
     const schema = { type: "object", properties: { amount: { type: "number" } }, required: ["amount"] };
     useApplication<Application>().getSchemas()["system.input.schema"] = schema;

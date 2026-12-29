@@ -1,4 +1,4 @@
-import { useCoreEvents } from "../events/events.js";
+import { useCoreEvents, type CoreEvents } from "../events/events.js";
 import { Service } from "../services/service.js";
 import { ServiceParameters } from "./serviceparameters.js";
 import { CoreModel } from "../models/coremodel.model.js";
@@ -41,7 +41,7 @@ export class AuditEntry extends CoreModel {
    */
   error?: string;
   /**
-   * User ID
+   * User ID, `system` for a call that ran as the system (a cron, a command, code elevated with `runAsSystem`)
    */
   userId?: string;
   /**
@@ -56,7 +56,28 @@ export class AuditEntry extends CoreModel {
    * Timestamp
    */
   timestamp: Date;
+
+  /**
+   * How the call came in (`http`, `graphql`, `grpc`, `mcp`, `cli`, `cron`, `async`...), `internal` for a call made by
+   * code
+   */
+  transport?: string;
+
+  /**
+   * How long the call took, in milliseconds
+   */
+  duration?: number;
+
+  /**
+   * The arguments of the call, their secrets masked: recorded with the `recordInput` parameter
+   */
+  input?: unknown[];
 }
+
+/**
+ * What an operation event tells of a call, beside its operation, user, error and subject
+ */
+export type AuditCallDetails = Pick<AuditEntry, "transport" | "duration" | "input">;
 
 /**
  * Whether a successful operation ends the life of its subject
@@ -89,6 +110,13 @@ export class AuditServiceParameters extends ServiceParameters {
    * @default "all"
    */
   level?: "all" | "write" | "failure";
+
+  /**
+   * Record the arguments of each call in its entry, their secrets masked (`input`). Off by default: an input can be
+   * large, and holds what the caller sent
+   * @default false
+   */
+  recordInput?: boolean;
 
   /**
    * WebdaQL query evaluated against the session, required for global (`Audit.Query`)
@@ -165,9 +193,9 @@ const AUDIT_SCHEMAS: Record<string, JSONSchema7> = {
  * @WebdaModda AuditService
  *
  * Service that listens to operation success/failure events and records audit entries.
- * Entries are kept in memory (accessible via getEntries()) and saved through the
- * AuditEntry repository (the store the AuditEntry model is mapped to, the default
- * store otherwise).
+ * Entries are saved through the AuditEntry repository (the store the AuditEntry model is
+ * mapped to, the default store otherwise), before the caller gets its answer: `callOperation`
+ * waits for the listeners of its events.
  *
  * With `exposeReadOperations: true` it also registers the read operations
  * `Audit.Subject` (history of an object), `Audit.Actor` (activity of a user) and
@@ -175,11 +203,6 @@ const AUDIT_SCHEMAS: Record<string, JSONSchema7> = {
  * `readPermission` parameter.
  */
 export class AuditService extends Service<AuditServiceParameters> {
-  /**
-   * In-memory log of audit entries
-   */
-  protected entries: AuditEntry[] = [];
-
   /**
    * Parsed readPermission, undefined without it: nobody has the permission
    */
@@ -226,14 +249,8 @@ export class AuditService extends Service<AuditServiceParameters> {
     });
     this.unsubscribe();
     this.unsubscribers.push(
-      useCoreEvents("Webda.OperationFailure", async evt => {
-        if (evt.dryRun) return;
-        await this.addAuditEntry(evt.operationId, evt.context.getCurrentUserId(), evt.error, evt.subject);
-      }),
-      useCoreEvents("Webda.OperationSuccess", async evt => {
-        if (evt.dryRun) return;
-        await this.addAuditEntry(evt.operationId, evt.context.getCurrentUserId(), undefined, evt.subject);
-      })
+      useCoreEvents("Webda.OperationFailure", evt => this.onOperation(evt, evt.error)),
+      useCoreEvents("Webda.OperationSuccess", evt => this.onOperation(evt))
     );
     if (this.parameters.exposeReadOperations) {
       this.registerReadOperations();
@@ -242,11 +259,18 @@ export class AuditService extends Service<AuditServiceParameters> {
   }
 
   /**
-   * Get all in-memory audit entries
-   * @returns the list of audit entries
+   * Record the end of an operation, unless it ran in dry mode
+   * @param evt - the event of the operation
+   * @param error - the error of a failed operation
    */
-  getEntries(): AuditEntry[] {
-    return this.entries;
+  protected async onOperation(evt: CoreEvents["Webda.OperationSuccess"], error?: Error): Promise<void> {
+    if (evt.dryRun) return;
+    const { context } = evt;
+    await this.addAuditEntry(evt.operationId, context.getCurrentUserId(), error, evt.subject, {
+      transport: context.getTransport(),
+      duration: evt.duration,
+      input: this.parameters.recordInput ? evt.arguments : undefined
+    });
   }
 
   /**
@@ -279,8 +303,15 @@ export class AuditService extends Service<AuditServiceParameters> {
    * @param userId - the user identifier (may be undefined for anonymous)
    * @param err - the error if the operation failed
    * @param subject - the object the operation targeted, if any
+   * @param details - how the call came in and how long it took
    */
-  async addAuditEntry(operationId: string, userId?: string, err?: Error, subject?: OperationSubject): Promise<void> {
+  async addAuditEntry(
+    operationId: string,
+    userId?: string,
+    err?: Error,
+    subject?: OperationSubject,
+    details: AuditCallDetails = {}
+  ): Promise<void> {
     const success = err === undefined;
     // The delete of an object ends the history of its key: it is recorded whatever the level
     const closes = success && subject !== undefined && closesSubject(operationId);
@@ -288,6 +319,7 @@ export class AuditService extends Service<AuditServiceParameters> {
       return;
     }
     const entry = new AuditEntry();
+    Object.assign(entry, details);
     entry.operationId = operationId;
     entry.success = success;
     entry.userId = userId;
@@ -297,7 +329,6 @@ export class AuditService extends Service<AuditServiceParameters> {
     if (err) {
       entry.error = err.message;
     }
-    this.entries.push(entry);
     await entry.save();
   }
 

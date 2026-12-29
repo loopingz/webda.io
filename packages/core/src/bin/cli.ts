@@ -1559,6 +1559,7 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
         if (listOperations()[call.id]) {
           // As a REST request: the parameters identify the object or the query, the input is the body
           const ctx = useSystem(call.input);
+          ctx.setExtension("transport", "cli");
           ctx.setParameters(call.parameters);
           const executeCall = async () => {
             await callOperation(ctx, call.id);

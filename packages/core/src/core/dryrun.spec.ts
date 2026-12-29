@@ -1,7 +1,7 @@
 import { useInstanceStorage } from "./instancestorage.js";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { WebdaApplicationTest } from "../test/index.js";
+import { WebdaApplicationTest, auditEntries, clearAuditEntries } from "../test/index.js";
 import { TestApplication } from "../test/objects.js";
 import { Service } from "../services/service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
@@ -107,6 +107,7 @@ class DryRunTest extends WebdaApplicationTest {
   audits: AuditService[] = [];
 
   async afterEach(): Promise<void> {
+    await clearAuditEntries();
     for (const audit of this.audits.splice(0)) {
       await audit.stop();
     }
@@ -618,6 +619,6 @@ class DryRunTest extends WebdaApplicationTest {
     assert.strictEqual(this.targetService.called["deleteUser"], undefined);
 
     // No audit entry was recorded
-    assert.strictEqual(audit.getEntries().length, 0);
+    assert.strictEqual((await auditEntries()).length, 0);
   }
 }

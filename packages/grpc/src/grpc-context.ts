@@ -45,6 +45,7 @@ export class GrpcOperationContext extends StreamingOperationContext {
     private readonly response: ServerResponse
   ) {
     super(httpContext);
+    this.setExtension("transport", "grpc");
   }
 
   /**

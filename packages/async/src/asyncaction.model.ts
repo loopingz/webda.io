@@ -602,6 +602,7 @@ export function getActionOperationContext(context: any, system: boolean = false)
   const input = context?.input;
   // A stored system action (a cron) runs as the system again
   const ctx = system ? new GlobalOperationContext() : new SimpleOperationContext();
+  ctx.setExtension("transport", "async");
   if (!system) {
     const session = new Session();
     if (context?.session && typeof context.session === "object") {

@@ -388,6 +388,15 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
   }
 
   /**
+   * How the call came in: what its transport set as the `transport` extension (`http`, `graphql`, `grpc`, `mcp`,
+   * `cli`, `cron`, `async`...), `internal` for a call made by code
+   * @returns the name of the transport
+   */
+  getTransport(): string {
+    return this.getExtension("transport") ?? "internal";
+  }
+
+  /**
    * Get the current user id from session
    *
    * A session waiting for its second factor (`mfa: "pending"`) is not logged: it has no current user. Code that needs

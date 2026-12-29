@@ -20,7 +20,7 @@ import { excerpt } from "../errors/excerpt.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import { useApplication, useModel, useParameters } from "../application/hooks.js";
 import { useDynamicService, useModelMetadata, useService } from "./hooks.js";
-import { emitCoreEvent, waitCoreEvent } from "../events/events.js";
+import { askCoreEvent, emitCoreEvent, waitCoreEvent } from "../events/events.js";
 import { isGeneratorFunction } from "node:util/types";
 import { AnyMethod } from "@webda/decorators";
 import type { Service } from "../services/service.js";
@@ -1590,8 +1590,16 @@ async function executeOperation(
   const operations = useInstanceStorage().operations;
   useLog("DEBUG", "Call operation", operationId);
   let callArgs: any[] = [];
+  let resolvedArgs: unknown[] | undefined;
+  let maskedArgs: unknown[] | undefined;
+  // Masked when a listener reads them: most calls have none that does
+  const masked = () => (maskedArgs ??= resolvedArgs && maskArguments(resolvedArgs));
+  const withArguments = <E extends object>(event: E): E & { arguments?: unknown[] } =>
+    Object.defineProperty(event, "arguments", { get: masked, enumerable: true });
   let result: any;
   let instance: any;
+  const started = performance.now();
+  const duration = () => Math.round(performance.now() - started);
   // The one of the outermost operation: a transport watches the call it started
   let renewed = false;
   // A nested operation declares its own subject; restore the caller's after
@@ -1628,10 +1636,7 @@ async function executeOperation(
         await transaction.enlist(participant);
       }
     }
-    await Promise.all([
-      emitCoreEvent("Webda.BeforeOperation", { context, operationId, dryRun: isDry || undefined })
-      //emitCoreEvent(`${operationId}.Before`, <any>context.getExtension("event") || {})
-    ]);
+    await askCoreEvent("Webda.BeforeOperation", { context, operationId, dryRun: isDry || undefined });
 
     // Resolve arguments from context using the operation's input schema
     const args = await resolveArguments(context, operations[operationId]);
@@ -1640,25 +1645,25 @@ async function executeOperation(
     // methods that still use the context-based calling convention. A method whose schema lists no parameter is
     // called without arguments, so a cache keyed on its arguments can hit
     callArgs = args.length > 0 || describesParameters(operations[operationId]) ? args : [context];
+    resolvedArgs = args;
 
     const opDef = operations[operationId];
     const dryRunMode = opDef.dryRun ?? (isReadOnlyOperation(operationId, opDef) ? "execute" : "skip");
 
     if (isDry && dryRunMode === "skip") {
       await authorizeDryRun(context, opDef, callArgs);
-      const maskedArgs = maskArguments(args);
-      useLog("INFO", `DRY RUN ${operationId}`, ...maskedArgs);
+      useLog("INFO", `DRY RUN ${operationId}`, ...masked());
       const subject = subjectOf(context, operationId, callArgs);
       await emitCoreEvent("Webda.OperationDryRun", {
         context,
         operationId,
-        arguments: maskedArgs,
+        arguments: masked(),
         subject
       });
       const dryResult: DryRunResult = {
         dryRun: true,
         operationId,
-        arguments: maskedArgs,
+        arguments: masked(),
         ...(subject ? { subject } : {})
       };
       const streaming = getOperationStreaming(opDef);
@@ -1668,14 +1673,16 @@ async function executeOperation(
       context.write(dryResult);
       // Nothing was written, the transaction still has to end: commit it like a normal call
       await transaction?.commit();
-      await Promise.all([
-        emitCoreEvent("Webda.OperationSuccess", {
+      await waitCoreEvent(
+        "Webda.OperationSuccess",
+        withArguments({
           context,
           operationId,
+          duration: duration(),
           subject,
           dryRun: true
         })
-      ]);
+      );
       return;
     }
 
@@ -1722,29 +1729,31 @@ async function executeOperation(
     // Commit before the success listeners run: they only ever see committed data
     await transaction?.commit();
 
-    await Promise.all([
-      emitCoreEvent("Webda.OperationSuccess", {
+    await waitCoreEvent(
+      "Webda.OperationSuccess",
+      withArguments({
         context,
         operationId,
+        duration: duration(),
         subject: subjectOf(context, operationId, callArgs, result),
         dryRun: isDry || undefined
       })
-      //emitCoreEvent(operationId, <any>context.getExtension("event") || {})
-    ]);
+    );
   } catch (err) {
     // Roll back before the failure listeners run; a rollback error is logged and never hides the original error
     await transaction?.rollback(err);
     if (!context.getExtension("operationDisabled")) {
-      await Promise.all([
-        emitCoreEvent("Webda.OperationFailure", {
+      await waitCoreEvent(
+        "Webda.OperationFailure",
+        withArguments({
           context,
           operationId,
           error: err,
+          duration: duration(),
           subject: subjectOf(context, operationId, callArgs),
           dryRun: isDry || undefined
         })
-        //emitCoreEvent(`${operationId}.Failure`, <any>context.getExtension("event") || {})
-      ]);
+      );
     }
     throw err;
   } finally {

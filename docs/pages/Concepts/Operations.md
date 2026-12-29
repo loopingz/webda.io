@@ -452,10 +452,16 @@ with one repetition without limit: `^[a-zA-Z0-9_]+$`, `^\d{4}-\d{2}$`.
    (`permissionQuery` is not supported: `webdac build` fails on an operation that has it, and so does the start of the
    application for one that an older build let through. Use `permission`)
 2. **Transaction begin**: every registered transaction participant is begun
-3. `Webda.BeforeOperation`
+3. `Webda.BeforeOperation`: every listener is awaited, and one that throws refuses the call with its error
 4. The method; a streamed result is fully written to the client before the next step
 5. **Transaction commit**, participants in registration order
 6. `Webda.OperationSuccess`: audit and IAM listeners only ever see committed data
+
+The listeners of `Webda.OperationSuccess` and `Webda.OperationFailure` are awaited before the caller gets its answer,
+never longer than one second: an audit entry is stored when the answer leaves. What they throw is logged and changes
+nothing for the caller. Both events carry the `duration` of the call in milliseconds and its `arguments`, their secrets
+masked; `context.getTransport()` tells how the call came in (`http`, `websocket`, `graphql`, `grpc`, `mcp`, `cli`,
+`cron`, `async`, `workflow`, or `internal` for a call made by code).
 
 On any failure (a check, `begin`, the method, the stream or a `commit`), the participants not committed yet are
 **rolled back** and then `Webda.OperationFailure` is emitted; the original error is rethrown. An error thrown by a

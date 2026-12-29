@@ -1,7 +1,7 @@
 import { fingerprint, unreadable } from "./fingerprint.js";
 import { WEBDA_STORAGE } from "./storable.js";
 import { rawOf, recordChanges } from "./tracking.js";
-import { assignAll, withStoredForm } from "./critical.js";
+import { assignAll } from "./critical.js";
 
 /** A condition on the write of an object */
 export interface WriteCondition {

@@ -43,6 +43,7 @@ import {
   type Section
 } from "./module-discovery.ts";
 import { compileFlows, formatFlowError } from "./flows/compile.ts";
+import { criticalMembers } from "./generators/critical.ts";
 import type { CompiledFlow } from "./flows/types.ts";
 import type { AnalysisContext } from "./plan.ts";
 import { classPropertiesInTs6Order, ts6PropertyOrder } from "./property-order.ts";
@@ -358,6 +359,11 @@ export interface WebdaModuleJson {
    * Flows compiled from the `.flow.ts` files, by flow id (`<Class>.<Method>`): present only when there is one
    */
   flows?: Record<string, CompiledFlow>;
+  /**
+   * The `@critical` attributes of the models and behaviors, with the classes declaring each: present only when there
+   * is one. The `no-critical-read` rule of `@webda/eslint-plugin` reads it.
+   */
+  critical?: Record<string, string[]>;
 }
 
 /** A Webda class declared in a file that does not follow the naming convention. */
@@ -601,6 +607,69 @@ function isStaticMember(node: Node): boolean {
   return ((node as any).modifiers ?? []).some((modifier: Node) => modifier.kind === SyntaxKind.StaticKeyword);
 }
 
+/** The declarations a `@critical` tag can be written on */
+const DOCUMENTED: ((node: Node) => boolean)[] = [
+  is.isPropertyDeclaration,
+  is.isPropertySignatureDeclaration,
+  is.isMethodDeclaration,
+  is.isMethodSignatureDeclaration,
+  is.isGetAccessorDeclaration,
+  is.isSetAccessorDeclaration,
+  is.isClassDeclaration,
+  is.isInterfaceDeclaration,
+  is.isTypeAliasDeclaration,
+  is.isFunctionDeclaration,
+  is.isVariableStatement,
+  is.isEnumDeclaration
+];
+
+/**
+ * The `@critical` attributes of the models and behaviors, and the tags found anywhere else: only an attribute of a
+ * model or of a behavior is kept out of what is serialized.
+ * @param ctx - analysis context
+ * @param owners - the model and behavior classes
+ * @returns the classes declaring each attribute, and one error per misplaced tag
+ */
+function criticalAttributesOf(
+  ctx: AnalysisContext,
+  owners: ClassDeclaration[]
+): { critical: Record<string, string[]>; errors: string[] } {
+  const critical: Record<string, string[]> = {};
+  const errors: string[] = [];
+  const allowed = new Set<Node>();
+  for (const declaration of owners) {
+    const sf: SourceFile = (declaration as any).getSourceFile();
+    for (const member of criticalMembers(ctx, sf, declaration)) {
+      allowed.add(member);
+      (critical[member.name.text] ??= []).push(declaration.name?.text ?? "class");
+    }
+  }
+  /**
+   * Report the tags of a node and of what it holds.
+   * @param sf - its file
+   * @param node - the node
+   */
+  const visit = (sf: SourceFile, node: Node): void => {
+    // What holds a documentation comment of its own: the tags of a declaration are also the ones of its parts
+    const documented = DOCUMENTED.some(isKind => isKind(node));
+    if (documented && !allowed.has(node) && findTag(node, "critical")) {
+      const name = [(node.parent as any)?.name?.text, (node as any).name?.text].filter(Boolean).join(".");
+      errors.push(
+        `${sf.fileName}: @critical is on ${name || "a declaration"}: it is only for an attribute of a model or of a behavior`
+      );
+    }
+    node.forEachChild(child => {
+      visit(sf, child);
+    });
+  };
+  for (const sf of ctx.sourceFiles) {
+    if (sf.fileName.endsWith(".spec.ts") || !sf.text.includes("@critical")) continue;
+    sf.statements.forEach(statement => visit(sf, statement));
+  }
+  for (const classes of Object.values(critical)) classes.sort();
+  return { critical: sortObject(critical), errors };
+}
+
 /**
  * The attributes of a model or a behavior named like the server-managed ones of Webda 3 (`_name` read-only,
  * `__name` server-only) that do not state it: the name of an attribute means nothing, so `__name` would be sent to
@@ -624,7 +693,7 @@ function visibilityWarnings(declaration: ClassDeclaration, fileName: string, mod
     if (has(SyntaxKind.StaticKeyword) || has(SyntaxKind.PrivateKeyword) || has(SyntaxKind.ProtectedKeyword)) {
       continue;
     }
-    if (findTag(member, "serverOnly") || findTag(member, "SchemaIgnore")) continue;
+    if (findTag(member, "serverOnly") || findTag(member, "critical") || findTag(member, "SchemaIgnore")) continue;
     if (name.startsWith("__")) {
       warnings.push(
         `${fileName}: ${className}.${name} is sent to clients, the \`__\` prefix does not make it server-only. ` +
@@ -2839,6 +2908,13 @@ export function generateWebdaModule(ctx: AnalysisContext, options: ModuleOptions
   }
 
   errors.push(...permissionQueryErrors(ctx), ...owners.unreadVisibilityErrors(options.appPath));
+
+  const secrets = criticalAttributesOf(ctx, [
+    ...models.map(({ declaration }) => declaration),
+    ...behaviorClasses(ctx).map(({ declaration }) => declaration)
+  ]);
+  if (Object.keys(secrets.critical).length) module.critical = secrets.critical;
+  errors.push(...secrets.errors);
 
   // Flows: a forbidden construct fails the build, as it is a diagnostic in the editor
   const flows = compileFlows(ctx);

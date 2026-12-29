@@ -30,6 +30,8 @@ export const Annotations = {
     "readOnly",
     "writeOnly",
     "serverOnly",
+    // A credential or key material: implies `serverOnly`
+    "critical",
     // The dates Webda sets on a model: on creation, on every write
     "createdAt",
     "updatedAt",

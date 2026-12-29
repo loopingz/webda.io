@@ -647,9 +647,13 @@ export class SchemaConverter {
       const outcome = this.property(propertyType, propSchema, propPath, location, depth + 1);
       applyDocs(propSchema, prop, this.checker, this.project);
       if (propSchema.$ref && propSchema.additionalProperties !== undefined) this.inlineReference(propSchema);
-      if ((this.mode.startsWith("dto-") || this.classShape) && this.keptByParent(prop.name, declaration)) {
-        propSchema.serverOnly = true;
+      if (this.mode.startsWith("dto-") || this.classShape) {
+        const kept = this.keptByParent(prop.name, declaration);
+        if (kept) propSchema.serverOnly = true;
+        if (kept === "critical") propSchema.critical = true;
       }
+      // `@critical` implies `@serverOnly`
+      if (propSchema.critical === true) propSchema.serverOnly = true;
       // `@serverOnly`: the property is stored, and is neither sent nor accepted
       const hidden = propSchema.serverOnly === true && !this.keepServerOnly;
       if (outcome.decision === "skip" || propSchema.SchemaIgnore === true || hidden) {
@@ -711,17 +715,19 @@ export class SchemaConverter {
    * `toDTO()` removes it, even when the class declares it again without `@serverOnly`.
    * @param name - the attribute
    * @param declaration - its declaration
-   * @returns true when a parent class marks it
+   * @returns the tag a parent class marks it with (`critical` implies `serverOnly`), undefined without one
    */
-  private keptByParent(name: string, declaration: Node | undefined): boolean {
+  private keptByParent(name: string, declaration: Node | undefined): "serverOnly" | "critical" | undefined {
     let owner = declaration?.parent;
     while (owner && is.isClassDeclaration(owner)) {
       const parent: Type | undefined = this.checker.getBaseTypes(this.checker.getTypeAtLocation(owner) as any)[0];
       const inherited = parent && this.checker.getPropertyOfType(parent, name);
-      if (inherited?.getJsDocTags(this.checker).some(tag => tag.name === "serverOnly")) return true;
+      const tags = inherited?.getJsDocTags(this.checker).map(tag => tag.name) ?? [];
+      if (tags.includes("critical")) return "critical";
+      if (tags.includes("serverOnly")) return "serverOnly";
       owner = this.declarationOf(inherited)?.parent;
     }
-    return false;
+    return undefined;
   }
 
   /**

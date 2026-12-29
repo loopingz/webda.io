@@ -52,6 +52,8 @@ export class Credential {
   _changedAt?: number;
   /** @serverOnly */
   __stated?: string;
+  /** @critical */
+  __key?: string;
 }
 
 export class NotAModel {

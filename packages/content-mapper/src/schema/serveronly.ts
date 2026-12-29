@@ -60,7 +60,7 @@ function children(node: SchemaNode): { keyword: string; key?: string | number; s
  *
  * The result is a schema too: `properties`, `items`, `additionalProperties`, `anyOf`/`oneOf`/`allOf` and
  * `$ref` keep their meaning, so a value is walked along it like along the full schema. A `serverOnly` property
- * is reduced to its marker, and a definition is kept when it holds one, directly or through another definition:
+ * is reduced to its marker (with `critical` for a `@critical` one), and a definition is kept when it holds one, directly or through another definition:
  * a type referencing itself keeps its reference.
  * @param schema - the schema of the declared shape, converted with its `@serverOnly` properties
  * @returns the reduced schema, undefined when nothing is `@serverOnly`
@@ -98,7 +98,8 @@ export function pruneServerOnly(schema: JSONSchema7): JSONSchema7 | undefined {
    * @returns the reduced node, undefined when it holds no server-only property
    */
   const prune = (node: SchemaNode): SchemaNode | undefined => {
-    if (node.serverOnly === true) return { serverOnly: true };
+    if (node.serverOnly === true)
+      return node.critical === true ? { serverOnly: true, critical: true } : { serverOnly: true };
     if (!holds(node)) return undefined;
     const reduced: SchemaNode = {};
     if (definitionName(node.$ref, definitions) !== undefined) reduced.$ref = node.$ref;

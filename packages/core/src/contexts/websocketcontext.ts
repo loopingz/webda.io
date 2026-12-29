@@ -35,6 +35,7 @@ export class WebSocketOperationContext extends StreamingOperationContext {
     session?: Session
   ) {
     super(httpContext);
+    this.setExtension("transport", "websocket");
     if (session) this.session = session;
   }
 

@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { toPublicChunk } from "../contexts/streamingcontext.js";
 import { WebdaApplicationTest } from "../test/application.js";
-import { TestApplication } from "../test/objects.js";
+import { TestApplication, auditEntries } from "../test/objects.js";
 import { User } from "./user.model.js";
 import { MAX_DEVICES, UserKeys, UserKeysParameters, assertB64u, checkPublicJwk } from "./userkeys.model.js";
 import { callOperation, listOperations } from "../core/operations.js";
@@ -391,7 +391,7 @@ class UserKeysTest extends WebdaApplicationTest {
     await this.op(alice, alice, "GetEscrow", { kind: "password" });
     await assert.rejects(() => this.op(bob, alice, "GetEscrow", { kind: "password" }));
     await assert.rejects(() => this.op(alice, alice, "GetEscrow", { kind: "recovery" }), WebdaError.NotFound);
-    const entries = audit.getEntries().filter(e => e.operationId === "User.Keys.GetEscrow");
+    const entries = (await auditEntries()).filter(e => e.operationId === "User.Keys.GetEscrow");
     assert.deepStrictEqual(
       entries.map(e => [e.userId, e.success, e.subjectKey]),
       [
@@ -400,7 +400,7 @@ class UserKeysTest extends WebdaApplicationTest {
         [alice, false, alice]
       ]
     );
-    assert.ok(audit.getEntries().some(e => e.operationId === "User.Keys.Setup" && e.success));
+    assert.ok((await auditEntries()).some(e => e.operationId === "User.Keys.Setup" && e.success));
   }
 
   @test

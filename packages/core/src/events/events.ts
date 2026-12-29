@@ -51,18 +51,34 @@ export type CoreEvents = {
      */
     route?: string;
   };
+  /**
+   * An operation ended without error, its transaction committed. `callOperation` waits for the listeners, never longer
+   * than one second: what they throw is logged and changes nothing for the caller
+   */
   "Webda.OperationSuccess": {
     context: OperationContext;
     operationId: string;
+    /** How long the call took, in milliseconds, from its checks to its result */
+    duration: number;
+    /** The arguments the method was called with, their secrets masked */
+    arguments?: unknown[];
     /** Object the operation targeted, when it has one */
     subject?: OperationSubject;
     /** Whether the call ran in dry mode */
     dryRun?: boolean;
   };
+  /**
+   * An operation failed or was refused, its transaction rolled back. `callOperation` waits for the listeners as it
+   * does for `Webda.OperationSuccess`
+   */
   "Webda.OperationFailure": {
     context: OperationContext;
     operationId: string;
     error: Error;
+    /** How long the call took, in milliseconds, until it failed */
+    duration: number;
+    /** The arguments the method was called with, their secrets masked: none when the call failed before them */
+    arguments?: unknown[];
     /** Object the operation targeted, when it has one */
     subject?: OperationSubject;
     /** Whether the call ran in dry mode */
@@ -84,6 +100,10 @@ export type CoreEvents = {
     operationId: string;
     flag: string;
   };
+  /**
+   * An operation is about to run: the caller is authorized, the input is not read yet. `callOperation` waits for every
+   * listener, and a listener that throws refuses the call with its error
+   */
   "Webda.BeforeOperation": {
     context: OperationContext;
     operationId: string;
@@ -147,6 +167,23 @@ export async function waitCoreEvent<K extends keyof CoreEvents>(
   });
   await Promise.race([Promise.all(pending), late]);
   clearTimeout(timer);
+}
+
+/**
+ * Emit a core event and wait for every listener, whatever the time they take: the first error of a listener is thrown,
+ * once all of them are done
+ * @param event - the event name
+ * @param data - the data to process
+ * @throws what a listener threw
+ */
+export async function askCoreEvent<K extends keyof CoreEvents>(event: K, data: CoreEvents[K]): Promise<void> {
+  const results = await Promise.allSettled(
+    emitter.listeners(event).map(async listener => (listener as (d: CoreEvents[K]) => unknown)(data))
+  );
+  const refused = results.find(result => result.status === "rejected");
+  if (refused) {
+    throw refused.reason;
+  }
 }
 
 /**

@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import { MemoryRepository, registerRepository, UuidModel } from "@webda/models";
 import * as assert from "assert";
 import { escape } from "@webda/ql";
-import { WebdaApplicationTest } from "../test/index.js";
+import { WebdaApplicationTest, auditEntries, clearAuditEntries } from "../test/index.js";
 import { TestApplication } from "../test/objects.js";
 import { OperationContext } from "../contexts/operationcontext.js";
 import { Service } from "./service.js";
@@ -13,7 +13,7 @@ import * as WebdaError from "../errors/errors.js";
 import { registerUserResolver } from "../core/hooks.js";
 import { useInstanceStorage } from "../core/instancestorage.js";
 import { runWithContext } from "../contexts/execution.js";
-import { emitCoreEvent } from "../events/events.js";
+import { waitCoreEvent } from "../events/events.js";
 import { Restrict } from "../models/restrict.js";
 import { AuditEntry, AuditService, AuditServiceParameters } from "./audit.model.js";
 
@@ -98,6 +98,7 @@ class AuditReadTest extends WebdaApplicationTest {
   audits: AuditService[] = [];
 
   async afterEach(): Promise<void> {
+    await clearAuditEntries();
     for (const audit of this.audits.splice(0)) {
       await audit.stop();
     }
@@ -235,7 +236,7 @@ class AuditReadTest extends WebdaApplicationTest {
     const ctx = new JsonOpContext();
     ctx.setParameters({ uuid: this.unique("u") });
     await callOperation(ctx, "AuditRec.Touch");
-    assert.strictEqual(audit.getEntries().length, 0);
+    assert.strictEqual((await auditEntries()).length, 0);
   }
 
   @test
@@ -246,7 +247,7 @@ class AuditReadTest extends WebdaApplicationTest {
     const ctx = new JsonOpContext();
     ctx.setParameters({ uuid: this.unique("u") });
     await callOperation(ctx, "AuditRec.Touch");
-    assert.strictEqual(audit.getEntries().length, 1);
+    assert.strictEqual((await auditEntries()).length, 1);
   }
 
   @test
@@ -263,11 +264,11 @@ class AuditReadTest extends WebdaApplicationTest {
     ko.setParameters({ uuid: failKey });
     await assert.rejects(() => callOperation(ko, "AuditRec.Fail"), /touch failed/);
 
-    const touched = audit.getEntries().find(e => e.subjectKey === okKey);
+    const touched = (await auditEntries()).find(e => e.subjectKey === okKey);
     assert.ok(touched, "the successful operation is recorded with its subject");
     assert.strictEqual(touched.subjectModel, "Webda/User");
     assert.strictEqual(touched.success, true);
-    const failed = audit.getEntries().find(e => e.subjectKey === failKey);
+    const failed = (await auditEntries()).find(e => e.subjectKey === failKey);
     assert.ok(failed, "the failed operation is recorded with its subject");
     assert.strictEqual(failed.success, false);
     assert.strictEqual(failed.error, "touch failed");
@@ -349,16 +350,16 @@ class AuditReadTest extends WebdaApplicationTest {
   async deleteOfASubjectIsRecordedAtEveryLevel() {
     const audit = await this.setupAudit({ level: "failure", operations: ["*", "!Skipped.Delete"] });
     const subject = { model: "Webda/User", key: this.unique("gone") };
-    const recorded = () => audit.getEntries().map(e => e.operationId);
+    const recorded = async () => (await auditEntries()).map(e => e.operationId);
     await audit.addAuditEntry("User.Delete", "u", undefined, subject);
     // Not a delete, no subject, excluded: the level and the filter decide
     await audit.addAuditEntry("User.Patch", "u", undefined, subject);
     await audit.addAuditEntry("Jobs.Delete", "u", undefined, undefined);
     await audit.addAuditEntry("Skipped.Delete", "u", undefined, subject);
     await audit.addAuditEntry("User.Delete", "u", new Error("refused"), subject);
-    assert.deepStrictEqual(recorded(), ["User.Delete", "User.Delete"]);
+    assert.deepStrictEqual(await recorded(), ["User.Delete", "User.Delete"]);
     assert.deepStrictEqual(
-      audit.getEntries().map(e => e.success),
+      (await auditEntries()).map(e => e.success),
       [true, false]
     );
   }
@@ -701,19 +702,19 @@ class AuditReadTest extends WebdaApplicationTest {
   async dryRunFailuresAreNotRecorded() {
     const audit = await this.setupAudit();
     const context = new JsonOpContext();
-    await emitCoreEvent("Webda.OperationFailure", {
+    await waitCoreEvent("Webda.OperationFailure", {
       context,
       operationId: "AuditRec.Fail",
       error: new Error("refused"),
       dryRun: true
     } as any);
-    assert.strictEqual(audit.getEntries().length, 0);
-    await emitCoreEvent("Webda.OperationFailure", {
+    assert.strictEqual((await auditEntries()).length, 0);
+    await waitCoreEvent("Webda.OperationFailure", {
       context,
       operationId: "AuditRec.Fail",
       error: new Error("refused")
     } as any);
-    assert.strictEqual(audit.getEntries().length, 1);
+    assert.strictEqual((await auditEntries()).length, 1);
     // Parameters built without their defaults audit everything
     (audit as any).parameters.level = undefined;
     assert.strictEqual(audit.shouldAudit("AuditRec.Get", true), true);

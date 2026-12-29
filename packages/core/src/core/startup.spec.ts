@@ -723,7 +723,7 @@ class StartupTest extends WebdaApplicationTest {
         core.retryDelay = 60000;
         await core.init();
         assert.ok(core.getService("Audit").isCritical());
-        registerOperation("Accessories.Ping", { service: "Audit", method: "getEntries" } as any);
+        registerOperation("Accessories.Ping", { service: "Audit", method: "getOperationRules" } as any);
         const call = () => {
           const context = new OperationContext();
           return runWithContext(context, () => callOperation(context, "Accessories.Ping"));

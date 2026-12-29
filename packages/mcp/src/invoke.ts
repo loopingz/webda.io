@@ -259,6 +259,7 @@ export async function runOperation(
     throw new CancelledError();
   }
   const ctx = new McpOperationContext();
+  ctx.setExtension("transport", "mcp");
   await ctx.init();
   ctx.setSession(options.session);
   ctx.setInput(Buffer.from(JSON.stringify(options.input ?? {})));

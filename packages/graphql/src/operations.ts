@@ -159,6 +159,7 @@ export class GraphQLOperationContext extends StreamingOperationContext {
     private readonly transform: (chunk: unknown, context: WebContext) => unknown = publicCopy
   ) {
     super(parent.getHttpContext?.() ?? new HttpContext("localhost", "POST", "/graphql"));
+    this.setExtension("transport", "graphql");
     shareQueryBudget(this, parent);
     shareMarkdownBudget(this, parent);
     this.setSession(parent.getSession() ?? new Session());

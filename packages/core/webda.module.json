@@ -87,6 +87,11 @@
             "example": "roles CONTAINS 'admin'",
             "type": "string"
           },
+          "recordInput": {
+            "default": false,
+            "description": "Record the arguments of each call in its entry, their secrets masked (`input`). Off by default: an input can be\nlarge, and holds what the caller sent",
+            "type": "boolean"
+          },
           "type": {
             "description": "Type of the service",
             "type": "string"
@@ -3231,6 +3236,18 @@
         "timestamp": {
           "type": "Date"
         },
+        "transport": {
+          "type": "string"
+        },
+        "duration": {
+          "type": "number"
+        },
+        "input": {
+          "type": "Array",
+          "typeParameters": [
+            "unknown"
+          ]
+        },
         "uuid": {
           "type": "string"
         }
@@ -3241,9 +3258,18 @@
           "additionalProperties": false,
           "description": "Represents a single audit log entry",
           "properties": {
+            "duration": {
+              "description": "How long the call took, in milliseconds",
+              "type": "number"
+            },
             "error": {
               "description": "Error",
               "type": "string"
+            },
+            "input": {
+              "description": "The arguments of the call, their secrets masked: recorded with the `recordInput` parameter",
+              "items": {},
+              "type": "array"
             },
             "operationId": {
               "description": "Operation ID",
@@ -3267,8 +3293,12 @@
               "format": "date-time",
               "type": "string"
             },
+            "transport": {
+              "description": "How the call came in (`http`, `graphql`, `grpc`, `mcp`, `cli`, `cron`, `async`...), `internal` for a call made by\ncode",
+              "type": "string"
+            },
             "userId": {
-              "description": "User ID",
+              "description": "User ID, `system` for a call that ran as the system (a cron, a command, code elevated with `runAsSystem`)",
               "type": "string"
             },
             "uuid": {
@@ -3290,9 +3320,18 @@
           "additionalProperties": false,
           "description": "Represents a single audit log entry",
           "properties": {
+            "duration": {
+              "description": "How long the call took, in milliseconds",
+              "type": "number"
+            },
             "error": {
               "description": "Error",
               "type": "string"
+            },
+            "input": {
+              "description": "The arguments of the call, their secrets masked: recorded with the `recordInput` parameter",
+              "items": {},
+              "type": "array"
             },
             "operationId": {
               "description": "Operation ID",
@@ -3316,8 +3355,12 @@
               "format": "date-time",
               "type": "string"
             },
+            "transport": {
+              "description": "How the call came in (`http`, `graphql`, `grpc`, `mcp`, `cli`, `cron`, `async`...), `internal` for a call made by\ncode",
+              "type": "string"
+            },
             "userId": {
-              "description": "User ID",
+              "description": "User ID, `system` for a call that ran as the system (a cron, a command, code elevated with `runAsSystem`)",
               "type": "string"
             },
             "uuid": {
@@ -3339,9 +3382,18 @@
           "additionalProperties": false,
           "description": "Represents a single audit log entry",
           "properties": {
+            "duration": {
+              "description": "How long the call took, in milliseconds",
+              "type": "number"
+            },
             "error": {
               "description": "Error",
               "type": "string"
+            },
+            "input": {
+              "description": "The arguments of the call, their secrets masked: recorded with the `recordInput` parameter",
+              "items": {},
+              "type": "array"
             },
             "operationId": {
               "description": "Operation ID",
@@ -3365,8 +3417,12 @@
               "format": "date-time",
               "type": "string"
             },
+            "transport": {
+              "description": "How the call came in (`http`, `graphql`, `grpc`, `mcp`, `cli`, `cron`, `async`...), `internal` for a call made by\ncode",
+              "type": "string"
+            },
             "userId": {
-              "description": "User ID",
+              "description": "User ID, `system` for a call that ran as the system (a cron, a command, code elevated with `runAsSystem`)",
               "type": "string"
             },
             "uuid": {

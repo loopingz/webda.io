@@ -320,7 +320,9 @@ class CronService extends Service {
    */
   static async execute(cron: CronDefinition, rethrow: boolean = false): Promise<void> {
     try {
-      await callOperation(useSystem(cron.input), cron.operationId);
+      const context = useSystem(cron.input);
+      context.setExtension("transport", "cron");
+      await callOperation(context, cron.operationId);
     } catch (err) {
       useLog("ERROR", `Cron ${cron.cron} of operation ${cron.operationId} failed`, err);
       if (rethrow) {

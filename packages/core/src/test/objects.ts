@@ -1,3 +1,4 @@
+import { AuditEntry } from "../services/audit.model.js";
 import { Query } from "@webda/ql";
 import { OwnerModel } from "../models/ownermodel.model.js";
 import { Store, StoreFindResult, StoreParameters } from "../stores/store.js";
@@ -566,5 +567,26 @@ export class TestApplication extends UnpackedApplication {
       return module;
     }
     return super.loadWebdaModule(moduleFile);
+  }
+}
+
+/**
+ * The audit entries that are stored, in the order they were recorded
+ * @returns the entries
+ */
+export async function auditEntries(): Promise<AuditEntry[]> {
+  const entries: AuditEntry[] = [];
+  for await (const entry of AuditEntry.iterate("")) {
+    entries.push(entry as AuditEntry);
+  }
+  return entries.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
+}
+
+/**
+ * Delete the audit entries that are stored: the tests of a suite share their store
+ */
+export async function clearAuditEntries(): Promise<void> {
+  for (const entry of await auditEntries()) {
+    await AuditEntry.getRepository().delete(entry.getPrimaryKey());
   }
 }

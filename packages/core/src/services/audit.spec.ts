@@ -1,10 +1,17 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { WebdaApplicationTest, changeParameters, getStartReads } from "../test/index.js";
+import {
+  WebdaApplicationTest,
+  changeParameters,
+  getStartReads,
+  auditEntries,
+  clearAuditEntries
+} from "../test/index.js";
 import { TestApplication } from "../test/objects.js";
 import { AuditEntry, AuditService, AuditServiceParameters } from "./audit.model.js";
 import { callOperation, registerOperation } from "../core/operations.js";
 import { OperationContext } from "../contexts/operationcontext.js";
+import { useSystem } from "../contexts/globaloperationcontext.js";
 import { Service } from "./service.js";
 import { useApplication } from "../application/hooks.js";
 import { useCore } from "../core/hooks.js";
@@ -65,6 +72,7 @@ class AuditServiceTest extends WebdaApplicationTest {
   audits: AuditService[] = [];
 
   async afterEach(): Promise<void> {
+    await clearAuditEntries();
     for (const audit of this.audits.splice(0)) {
       await audit.stop();
     }
@@ -143,7 +151,7 @@ class AuditServiceTest extends WebdaApplicationTest {
 
     await this.runOp("Audit.Create");
 
-    const entries = audit.getEntries();
+    const entries = await auditEntries();
     assert.strictEqual(entries.length, 1);
     assert.ok(entries[0] instanceof AuditEntry, "entry should be an AuditEntry model instance");
     assert.strictEqual(entries[0].operationId, "Audit.Create");
@@ -153,13 +161,43 @@ class AuditServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async recordsHowTheCallCameIn() {
+    this.registerTestOps();
+    await this.setupAudit();
+    await this.runOp("Audit.Create");
+    const system = useSystem();
+    system.setExtension("transport", "cron");
+    await callOperation(system, "Audit.Create");
+
+    const [byCode, byCron] = await auditEntries();
+    assert.deepStrictEqual(
+      [byCode.transport, byCode.userId, byCode.input, typeof byCode.duration],
+      ["internal", undefined, undefined, "number"]
+    );
+    assert.deepStrictEqual([byCron.transport, byCron.userId], ["cron", "system"]);
+  }
+
+  @test
+  async recordsTheInputWhenAsked() {
+    this.registerTestOps();
+    await this.setupAudit({ recordInput: true });
+    await this.runOp("Audit.Create");
+    await this.runOp("Audit.Fail", true);
+    const entries = await auditEntries();
+    assert.deepStrictEqual(
+      entries.map(entry => entry.input),
+      [[], []]
+    );
+  }
+
+  @test
   async capturesOperationFailure() {
     this.registerTestOps();
     const audit = await this.setupAudit();
 
     await this.runOp("Audit.Fail", true);
 
-    const entries = audit.getEntries();
+    const entries = await auditEntries();
     assert.strictEqual(entries.length, 1);
     assert.strictEqual(entries[0].operationId, "Audit.Fail");
     assert.strictEqual(entries[0].success, false);
@@ -174,7 +212,7 @@ class AuditServiceTest extends WebdaApplicationTest {
     await this.runOp("Audit.Create");
     await this.runOp("Other.Create");
 
-    const entries = audit.getEntries();
+    const entries = await auditEntries();
     assert.strictEqual(entries.length, 1, "should only capture Audit.* operations");
     assert.strictEqual(entries[0].operationId, "Audit.Create");
   }
@@ -187,7 +225,7 @@ class AuditServiceTest extends WebdaApplicationTest {
     await this.runOp("Audit.Get");
     await this.runOp("Audit.Create");
 
-    const entries = audit.getEntries();
+    const entries = await auditEntries();
     assert.strictEqual(entries.length, 1, "should only capture write operations");
     assert.strictEqual(entries[0].operationId, "Audit.Create");
   }
@@ -202,7 +240,7 @@ class AuditServiceTest extends WebdaApplicationTest {
     // Failure — SHOULD be captured
     await this.runOp("Audit.Fail", true);
 
-    const entries = audit.getEntries();
+    const entries = await auditEntries();
     assert.strictEqual(entries.length, 1, "should only capture failed operations");
     assert.strictEqual(entries[0].operationId, "Audit.Fail");
     assert.strictEqual(entries[0].success, false);
@@ -216,7 +254,7 @@ class AuditServiceTest extends WebdaApplicationTest {
     await this.runOp("Audit.Create");
     await this.runOp("Other.Create");
 
-    const entries = audit.getEntries();
+    const entries = await auditEntries();
     const ids = entries.map(e => e.operationId);
     assert.ok(ids.includes("Audit.Create"), "Audit.Create should be captured");
     assert.ok(!ids.includes("Other.Create"), "Other.Create should be excluded");
@@ -313,9 +351,6 @@ class AuditServiceTest extends WebdaApplicationTest {
 
       await this.runOp("Audit.Create");
 
-      // The in-memory list should also have it
-      const entries = audit.getEntries();
-      assert.strictEqual(entries.length, 1);
       // The save should have been called
       assert.strictEqual(savedEntries.length, 1);
       assert.strictEqual(savedEntries[0].operationId, "Audit.Create");

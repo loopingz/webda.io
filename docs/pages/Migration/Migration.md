@@ -2560,6 +2560,20 @@ the application uses the Kubernetes API. Before you deploy:
 - `deploy` warns for the variables of `env` that look like secrets: use `secretKeyRef`, and change the ones that were
   readable in the Service.
 
+## Listeners of the operation events
+
+`callOperation` now waits for the listeners of its events:
+
+- `Webda.BeforeOperation`: every listener is awaited, whatever the time it takes, and one that throws refuses the call
+  with its error. A listener that threw to report something of its own, and counted on the error being logged only,
+  now fails the operation: catch it in the listener.
+- `Webda.OperationSuccess` and `Webda.OperationFailure`: the listeners are awaited for one second at most before the
+  caller is answered. A listener that takes longer goes on alone, with a warning.
+
+The `AuditService` no longer keeps its entries in memory: `getEntries()` is removed, read them through the
+`AuditEntry` model. An entry also has the `transport` and the `duration` of the call, and its `input` when the service
+has `recordInput: true`.
+
 ## Names used by the `hydrate` option
 
 The links of a model can be loaded with it ([Loading the linked models](../Modules/models/Relationships.md#loading-the-linked-models)).

@@ -1682,6 +1682,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
    */
   protected launcherContext(launcher: WorkflowLauncher, input: any): SimpleOperationContext {
     const ctx = new SimpleOperationContext();
+    ctx.setExtension("transport", "workflow");
     const session = new Session();
     if (launcher?.userId) {
       session.login(launcher.userId, launcher.identId ?? "");

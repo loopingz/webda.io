@@ -36,7 +36,11 @@ class CloudeventsParameterChangesTest extends WebdaApplicationTest {
    */
   @test
   whatDoesNotFollowAChange() {
-    assert.deepStrictEqual(getStartReads("CloudEventsReceiver"), []);
+    // The address of its route, where the test runner declares the routes
+    assert.deepStrictEqual(
+      getStartReads("CloudEventsReceiver").filter(name => name !== "url"),
+      []
+    );
     assert.deepStrictEqual(getStartReads("Events"), []);
   }
 

@@ -26,6 +26,7 @@ import { TypeIndexedMap } from "./typeindexedmap.js";
 
 import { ModelNotFoundError, ReservedKeyError } from "../errors.js";
 import { withStoredAttributes } from "../protectedwrites.js";
+import { withStoredForm } from "../critical.js";
 import { isReservedKey, SECOND_KEY } from "./secondkey.js";
 export { TypeIndexedMap } from "./typeindexedmap.js";
 
@@ -447,9 +448,9 @@ export class MemoryRepository<
   serialize(item: InstanceType<T>): string {
     const typeIdentifier = this.declaredType(item) ?? (item as any)?.constructor?.Metadata?.Identifier;
     if (!typeIdentifier) {
-      return serialize(item);
+      return withStoredForm(() => serialize(item));
     }
-    const raw = serializeRaw(item);
+    const raw = withStoredForm(() => serializeRaw(item));
     // serializeRaw returns either { value, $serializer } for objects with
     // metadata, or just the raw value for primitives. Models always come back
     // in the former shape; stamp __type at the envelope level (sibling of

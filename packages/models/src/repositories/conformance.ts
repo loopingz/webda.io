@@ -9,6 +9,7 @@ import { registerRepository } from "./hooks.js";
 import { UuidModel } from "../model.model.js";
 import { markChanged, saveWhen } from "../protectedwrites.js";
 import { WEBDA_STORAGE } from "../storable.js";
+import { defineCritical } from "../critical.js";
 
 /**
  * Options of {@link checkCreateWithoutPrimaryKey}
@@ -1798,5 +1799,99 @@ export async function checkProtectedWrites(create: (model: any) => AbstractRepos
   // Without condition, the object is stored again, whole
   await stale.save();
   await check("a deleted object should be stored whole", { note: "f", _balance: 6, _rights: {}, _since: 2000 });
+  await repo.delete(uuid);
+}
+
+/**
+ * Check that a store persists the critical attributes of a model and of the behaviors it holds, whatever writes them,
+ * and that the objects it returns still hide them
+ * @param create - creates the repository of the store for the model
+ */
+export async function checkCriticalAttributes(create: (model: any) => AbstractRepository<any>): Promise<void> {
+  /** Held by the model, as a behavior is */
+  class Credential {
+    /** Its secret */
+    declare __hash?: string;
+    /** When it changed */
+    changedAt?: number;
+
+    static {
+      defineCritical(this, ["__hash"]);
+    }
+
+    /**
+     * What a behavior returns
+     * @returns its attributes
+     */
+    toJSON(): any {
+      return { ...this };
+    }
+  }
+  /** Has a secret of its own */
+  class Vault extends UuidModel {
+    /** Not a secret */
+    note?: string;
+    /** Its secret */
+    declare __token?: string;
+    /** Its credential */
+    credential?: Credential;
+
+    static {
+      defineCritical(this, ["__token"]);
+    }
+
+    /**
+     * What the compiler writes for a model holding a behavior
+     * @param data - what is read
+     */
+    __hydrateBehaviors(data?: any): void {
+      const value = data?.credential ?? this.credential;
+      this.credential = value instanceof Credential ? value : Object.assign(new Credential(), value);
+    }
+  }
+  Vault.registerSerializer();
+  (Vault as any).Metadata = { Identifier: "Test/CriticalVault", Subclasses: [], Schemas: {} };
+  const repo = new EventRepository<any>(Vault as any, ["uuid"], create(Vault));
+  registerRepository(Vault as any, repo as any);
+  const uuid = "critical-vault";
+  const check = async (message: string, token: string, hash: string, note: string) => {
+    const loaded: any = await repo.get(uuid);
+    assert.deepStrictEqual(
+      { token: loaded.__token, hash: loaded.credential?.__hash, note: loaded.note },
+      { token, hash, note },
+      message
+    );
+    const text = JSON.stringify([loaded, { ...loaded }, { ...loaded.credential }, Object.keys(loaded)]);
+    assert.ok(!text.includes(token) && !text.includes(hash), `${message}: a loaded object should hide them`);
+    return loaded;
+  };
+  const credential = (hash: string) => Object.assign(new Credential(), { __hash: hash, changedAt: 1 });
+
+  const object: any = new Vault().load({ uuid, note: "a", __token: "token1", credential: credential("hash1") } as any);
+  await object.save();
+  let loaded: any = await check("a saved object should be stored with them", "token1", "hash1", "a");
+
+  loaded.__token = "token2";
+  loaded.credential.__hash = "hash2";
+  await repo.update(loaded);
+  loaded = await check("an update should write them", "token2", "hash2", "a");
+
+  await repo.patch(uuid, { credential: credential("hash3") } as any);
+  await check("a patch with a behavior should write its secret", "token2", "hash3", "a");
+  await repo.patch(uuid, { __token: "token3" } as any);
+  await check("a patch should write a secret", "token3", "hash3", "a");
+  await repo.setAttribute(uuid, "__token" as any, "token4" as any);
+  loaded = await check("setAttribute should write a secret", "token4", "hash3", "a");
+
+  await loaded.patch({ note: "b" });
+  await check("the patch of something else should keep them", "token4", "hash3", "b");
+  loaded = await repo.get(uuid);
+  loaded.note = "c";
+  await loaded.save();
+  await check("the save of a loaded object should keep them", "token4", "hash3", "c");
+
+  await repo.delete(uuid);
+  await repo.create({ uuid, note: "d", __token: "token5", credential: { __hash: "hash5", changedAt: 1 } } as any);
+  await check("a creation from data should store them", "token5", "hash5", "d");
   await repo.delete(uuid);
 }

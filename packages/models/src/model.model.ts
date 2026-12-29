@@ -18,6 +18,7 @@ import { LoadParameters } from "./types.js";
 import { RepositoryStorageClassMixIn } from "./repositories/hooks.js";
 import { isStored, protectedPatch, rememberProtected, writeConditionOf } from "./protectedwrites.js";
 import { convertToPublicForm, setDefaultDTO, toJSONData } from "./dto.js";
+import { copyCritical, criticalAttributes, isStoredForm } from "./critical.js";
 
 /**
  * Make all properties optional except those in K.
@@ -73,6 +74,9 @@ export type ModelEvents<T = any> = {
  * `ModelLinksSimpleArray`, ...) as its `toJSON()` — the primary key(s) — which
  * is what the generated setter accepts back on load and what queries compare
  * against.
+ *
+ * The critical attributes of the model are only written while a store reads its
+ * stored form (`withStoredForm`).
  */
 export class ModelSerializer extends ObjectSerializer {
   /**
@@ -89,6 +93,9 @@ export class ModelSerializer extends ObjectSerializer {
     const fields: Record<string, any> = {};
     for (const key in obj) {
       fields[key] = obj[key];
+    }
+    if (isStoredForm()) {
+      copyCritical(fields, obj);
     }
     for (const key of Object.keys(storage)) {
       const value = obj[key];
@@ -343,6 +350,9 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
     const repo = this.getRepository();
     const data = await repo.get(this.getPrimaryKey());
     Object.assign(this, data);
+    for (const name of criticalAttributes(this)) {
+      (this as any)[name] = (data as any)[name];
+    }
     return rememberProtected(this);
   }
 

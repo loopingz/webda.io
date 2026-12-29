@@ -1,0 +1,129 @@
+/**
+ * Critical attributes (`@critical` on an attribute of a model or of a behavior): credentials and key material
+ *
+ * A critical attribute never travels with its object. It is kept in a property that is not enumerable, so that
+ * `JSON.stringify`, a spread, `Object.keys`, `for...in` and what a logger prints leave it out, while the code that
+ * names it still reads it. Only a store reads the full form, with {@link withStoredForm}.
+ */
+
+/** The critical attributes of the classes, by prototype: the ones of the parent classes first */
+const declared = new WeakMap<object, readonly string[]>();
+
+/** How many {@link withStoredForm} are running: they are synchronous, so they only nest */
+let storedForms = 0;
+
+/**
+ * Read the stored form of objects: while `read` runs, the `toJSON()` of an object includes its critical attributes
+ *
+ * For the stores only, around what turns an object, or a patch holding objects, into what they persist. `read` is
+ * synchronous: the stored form is never what is serialized by code that runs meanwhile.
+ * @param read - serializes the objects (`JSON.stringify`, `toJSON()`, a serializer)
+ * @returns what `read` returns
+ */
+export function withStoredForm<T>(read: () => T): T {
+  storedForms++;
+  try {
+    return read();
+  } finally {
+    storedForms--;
+  }
+}
+
+/**
+ * Whether a stored form is being read, see {@link withStoredForm}
+ * @returns true inside `withStoredForm`
+ */
+export function isStoredForm(): boolean {
+  return storedForms > 0;
+}
+
+/**
+ * The critical attributes of an object: the ones its class declares and the ones it inherits
+ * @param object - a model, a behavior, or anything else
+ * @returns their names, none for an object without critical attribute
+ */
+export function criticalAttributes(object: unknown): readonly string[] {
+  if (object === null || typeof object !== "object") {
+    return [];
+  }
+  for (let prototype = Object.getPrototypeOf(object); prototype; prototype = Object.getPrototypeOf(prototype)) {
+    const names = declared.get(prototype);
+    if (names) {
+      return names;
+    }
+  }
+  return [];
+}
+
+/**
+ * Copy the critical attributes of an object onto another one: a spread or `Object.assign` leaves them behind
+ *
+ * They stay hidden on an object of the same class, and are ordinary attributes of a plain object.
+ * @param target - the object that receives them
+ * @param source - the object that holds them
+ * @param names - the attributes, the critical ones of `source` by default
+ * @returns the target
+ */
+export function copyCritical<T extends object>(target: T, source: any, names = criticalAttributes(source)): T {
+  for (const name of names) {
+    const value = source[name];
+    if (value !== undefined) {
+      (target as any)[name] = value;
+    }
+  }
+  return target;
+}
+
+/**
+ * Declare the critical attributes of a class. The compiler calls it for a class with `@critical` attributes; a class
+ * that is not compiled by Webda calls it in a `static` block, and declares the attributes with `declare`: a field
+ * would be defined on each object, enumerable.
+ *
+ * Each attribute becomes an accessor of the prototype whose setter defines the value on the object, not enumerable.
+ * `toJSON()` adds the attributes that have a value to what the class returns while a stored form is read.
+ * @param type - the class
+ * @param type.prototype - its prototype
+ * @param names - the attributes it declares
+ */
+export function defineCritical(type: { prototype: any }, names: readonly string[]): void {
+  const { prototype } = type;
+  const all = [...new Set([...criticalAttributes(prototype), ...(declared.get(prototype) ?? []), ...names])];
+  declared.set(prototype, all);
+  for (const name of names) {
+    Object.defineProperty(prototype, name, {
+      configurable: true,
+      enumerable: false,
+      /**
+       * Without value until the attribute is set on the object
+       * @returns undefined
+       */
+      get(): undefined {
+        return undefined;
+      },
+      /**
+       * Define the attribute on the object, where an assignment keeps it not enumerable
+       * @param value - its value
+       */
+      set(value: unknown) {
+        Object.defineProperty(this, name, { value, writable: true, configurable: true, enumerable: false });
+      }
+    });
+  }
+  const toJSON: (() => any) | undefined = prototype.toJSON;
+  Object.defineProperty(prototype, "toJSON", {
+    configurable: true,
+    writable: true,
+    enumerable: false,
+    /**
+     * The JSON form of the object, with its critical attributes for a store
+     * @returns what the class returns, completed while a stored form is read
+     */
+    value: function toJSONWithCritical(this: any): any {
+      const json = toJSON ? toJSON.call(this) : this;
+      if (storedForms === 0 || json === null || typeof json !== "object" || Array.isArray(json)) {
+        return json;
+      }
+      return copyCritical(json === this ? { ...this } : json, this, all);
+    }
+  });
+}

@@ -128,7 +128,7 @@ export function migrateServiceParameters(sourceFile: SourceFile): void {
       continue;
     }
     const text = sourceFile.getFullText();
-    const indent = text.slice(0, method.getStart(true)).match(/[ \t]*$/)[0].length;
+    const indent = text.slice(0, method.getStart(true)).match(/[ \t]*$/)?.[0].length ?? 0;
     const following = text.slice(method.getEnd()).match(/^[ \t]*\n([ \t]*\n)?/)?.[0].length ?? 0;
     edits.push({ start: method.getStart(true) - indent, end: method.getEnd() + following, text: "" });
 

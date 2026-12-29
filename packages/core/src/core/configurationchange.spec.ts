@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { MemoryLogger, useRedactor, useWorkerOutput } from "@webda/workout";
+import { useRedactor, useWorkerOutput } from "@webda/workout";
 import { WebdaApplicationTest } from "../test/application.js";
 import { useCore, useService } from "./hooks.js";
 import { useCoreEvents } from "../events/events.js";

@@ -639,6 +639,14 @@ export class SchemaConverter {
       }
       if (declaration && isMethodLike(declaration)) continue;
 
+      // Before its type is converted: the type of an ignored property adds no definition
+      const tags: JSONSchema7 = {};
+      applyDocs(tags, prop, this.checker, this.project);
+      if (tags.SchemaIgnore === true) {
+        never.push(prop.name);
+        continue;
+      }
+
       const propertyType = this.readableType(prop, declaration, location);
       if (!propertyType) continue;
 

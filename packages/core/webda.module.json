@@ -574,15 +574,6 @@
             },
             "type": "object"
           },
-          "jwt$header": {
-            "additionalProperties": false,
-            "properties": {
-              "typ": {
-                "type": "string"
-              }
-            },
-            "type": "object"
-          },
           "jwt$secretOrPublicKey#3": {
             "additionalProperties": false,
             "properties": {
@@ -841,15 +832,6 @@
                   "spki",
                   "pkcs1"
                 ],
-                "type": "string"
-              }
-            },
-            "type": "object"
-          },
-          "jwt$header": {
-            "additionalProperties": false,
-            "properties": {
-              "typ": {
                 "type": "string"
               }
             },

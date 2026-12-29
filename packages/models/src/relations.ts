@@ -256,6 +256,7 @@ export class ModelRef<T extends Storable> {
    * The model loaded for this reference by the `hydrate` option, without reading the store
    * @returns the model, or null when it does not exist
    * @throws when the reference was not hydrated
+   * @SchemaIgnore
    */
   get loaded(): T | null {
     return loadedOf<T>(this[RelationLoaded]);
@@ -642,6 +643,7 @@ export class ModelLink<T extends Storable> implements ModelLinker {
    * The model loaded for this link by the `hydrate` option, without reading the store
    * @returns the linked model instance, or null when the link points to nothing or to an object that does not exist
    * @throws when the link was not hydrated, or was set since
+   * @SchemaIgnore
    */
   get loaded(): T | null {
     return loadedOf<T>(this[RelationLoaded]);

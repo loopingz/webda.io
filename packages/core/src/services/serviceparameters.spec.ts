@@ -12,6 +12,11 @@ import {
 import { ServiceParameters } from "./serviceparameters.js";
 import { HttpServerParameters } from "./httpserver.service.js";
 import * as assert from "assert";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { vi } from "vitest";
+import { useSchemaDefaults } from "../test/objects.js";
 
 class TestParameters extends ServiceParameters {
   permissions: string[] = [];
@@ -313,6 +318,44 @@ class ServiceParametersTest {
     registerParametersDefaultsByName("NamedParameters", { properties: { size: { default: 1 } } });
     registerParametersDefaultsByName("NamedParameters", { properties: { size: { default: 1 } } });
     assert.strictEqual(new NamedParameters().load({}).size, 1);
+    // From the module of a package
+    class ModuleParameters extends ServiceParameters {
+      size?: number;
+    }
+    class BeanParameters extends ServiceParameters {
+      size?: number;
+    }
+    const folder = mkdtempSync(join(tmpdir(), "webda-defaults-"));
+    try {
+      const Schema = { properties: { size: { default: 3 } } };
+      writeFileSync(
+        join(folder, "webda.module.json"),
+        JSON.stringify({
+          moddas: {
+            "Test/Module": { Configuration: "lib/module:ModuleParameters", Schema },
+            "Test/Plain": { Configuration: "lib/plain:ServiceParameters", Schema },
+            "Test/NoSchema": { Configuration: "lib/none:NamedParameters" },
+            "Test/NoParameters": {}
+          }
+        })
+      );
+      useSchemaDefaults(folder);
+      assert.strictEqual(new ModuleParameters().load({}).size, 3);
+      assert.strictEqual((new ServiceParameters().load({}) as any).size, undefined);
+      writeFileSync(
+        join(folder, "webda.module.json"),
+        JSON.stringify({ beans: { "Test/Bean": { Configuration: "lib/bean:BeanParameters", Schema } } })
+      );
+      const cwd = vi.spyOn(process, "cwd").mockReturnValue(folder);
+      try {
+        useSchemaDefaults();
+      } finally {
+        cwd.mockRestore();
+      }
+      assert.strictEqual(new BeanParameters().load({}).size, 3);
+    } finally {
+      rmSync(folder, { recursive: true, force: true });
+    }
     // Two classes of this name with different defaults: none is applied
     registerParametersDefaultsByName("NamedParameters", { properties: { size: { default: 2 } } });
     assert.strictEqual(new NamedParameters().load({}).size, undefined);

@@ -21,7 +21,8 @@ import {
   WebdaApplicationTest,
   checkAccountWrites,
   checkProtectedWrites,
-  checkCriticalAttributes
+  checkCriticalAttributes,
+  useSchemaDefaults
 } from "@webda/core/lib/test";
 import {
   EventRepository,
@@ -38,6 +39,8 @@ import {
   SimpleUser
 } from "@webda/core";
 import { MongoParameters, MongoRepository, MongoStore, likeToMongoRegex, mapExpression } from "./mongodb.service.js";
+
+useSchemaDefaults();
 
 /** A model without metadata */
 class Row {

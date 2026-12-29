@@ -148,28 +148,31 @@ class CoreTest extends WebdaInternalTest {
         .filter(c => c.args[0] === "WARN")
         .map(c => c.args[1]);
     try {
-      core.moddas = { Typo: Target, Clean: Target, Untyped: undefined };
+      core.moddas = { Typo: Target, Clean: Target, Untyped: undefined, Named: Target };
       core.applicationConfiguration = {
         // Given to every service: a service that does not use them is not a mistake
         parameters: { region: "eu", url: "/global" },
         services: {
           Typo: { type: "Test/Target", url: "/a", ulr: "/b", prot: 1, unset: undefined },
           Clean: { type: "Test/Target" },
-          Untyped: { type: "Test/Unknown", anything: true }
+          Untyped: { type: "Test/Unknown", anything: true },
+          // Its name is its type
+          Named: { ulr: "/e" }
         }
       };
       core.computeServicesConfiguration();
       assert.deepStrictEqual(core.configuration.Typo, { type: "Test/Target", url: "/a" });
       assert.deepStrictEqual(core.configuration.Clean, { type: "Test/Target", url: "/global" });
       assert.deepStrictEqual(warnings(), [
-        "Service Typo (Test/Target) ignores 'ulr', 'prot': not a parameter of this service"
+        "Service Typo (Test/Target) ignores 'ulr', 'prot': not a parameter of this service",
+        "Service Named (Named) ignores 'ulr': not a parameter of this service"
       ]);
       // Computed again once the configuration is decrypted: reported once
       core.computeServicesConfiguration();
-      assert.strictEqual(warnings().length, 1);
+      assert.strictEqual(warnings().length, 2);
       // A reload reports what it adds
       this.webda.updateConfiguration({ services: { Typo: { ulr: "/c", urll: "/d" } } });
-      assert.deepStrictEqual(warnings().slice(1), [
+      assert.deepStrictEqual(warnings().slice(2), [
         "Service Typo (Test/Target) ignores 'urll': not a parameter of this service"
       ]);
     } finally {

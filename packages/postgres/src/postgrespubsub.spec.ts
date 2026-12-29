@@ -1,6 +1,9 @@
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import { PostgresPubSubService, PostgresPubSubParameters } from "./postgrespubsub.service.js";
+import { useSchemaDefaults } from "@webda/core/lib/test";
+
+useSchemaDefaults();
 
 const params = {
   postgresqlServer: {

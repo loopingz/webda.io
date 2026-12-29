@@ -286,12 +286,12 @@ export class Core implements ICore {
    * @param filtered - its parameters, without what its schema does not know
    */
   protected reportUnknownParameters(key: string, own: any, filtered: any) {
-    const unknown = Object.keys(own ?? {}).filter(
+    const unknown = Object.keys(own).filter(
       name => own[name] !== undefined && !(name in filtered) && !this.reportedUnknownParameters.has(`${key}.${name}`)
     );
     if (!unknown.length) return;
     unknown.forEach(name => this.reportedUnknownParameters.add(`${key}.${name}`));
-    const type = own.type ?? this.configuration?.[key]?.type ?? key;
+    const type = own.type ?? this.configuration[key]?.type ?? key;
     this.log(
       "WARN",
       `Service ${key} (${type}) ignores ${unknown.map(name => `'${name}'`).join(", ")}: not a parameter of this service`

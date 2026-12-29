@@ -2733,6 +2733,50 @@
       "Configuration": "lib/services/relationintegrity.service:RelationIntegrityParameters",
       "operations": {}
     },
+    "Webda/RequestProfiler": {
+      "Import": "lib/services/requestprofiler.service:RequestProfiler",
+      "Schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "Parameters of the {@link RequestProfiler}",
+        "properties": {
+          "folder": {
+            "default": "./profiles",
+            "description": "The folder the profiles are written to, one `<id>.cpuprofile` per profiled request",
+            "type": "string"
+          },
+          "header": {
+            "default": "x-webda-profile",
+            "description": "The request header that asks for a profile",
+            "type": "string"
+          },
+          "maxDuration": {
+            "default": 30000,
+            "description": "How long a profile lasts at most, in milliseconds: a request that does not end before (a stream) is profiled\nuntil then",
+            "type": "number"
+          },
+          "token": {
+            "description": "What the header must hold for the request to be profiled. Without it nothing is profiled: a profile slows the\nprocess down and shows what every request runs",
+            "type": "string"
+          },
+          "type": {
+            "description": "Type of the service",
+            "type": "string"
+          },
+          "openapi": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object",
+        "title": "RequestProfiler"
+      },
+      "Configuration": "lib/services/requestprofiler.service:RequestProfilerParameters",
+      "operations": {}
+    },
     "Webda/ResourceService": {
       "Import": "lib/services/resource.service:ResourceService",
       "Schema": {

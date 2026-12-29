@@ -187,6 +187,7 @@ export * from "./models/refreshtoken.model.js";
 export * from "./models/revokedaccess.model.js";
 export * from "./services/serviceparameters.js";
 export * from "./services/cron.service.js";
+export * from "./services/requestprofiler.service.js";
 export * from "./services/command.js";
 export * from "./services/servicecommands.js";
 export * from "./services/icryptoservice.js";

@@ -62,21 +62,25 @@ jobs:
       matrix:
         # Pull requests and pushes test the latest Node, the daily and on demand runs the older ones
         node: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["24"]' || '["26"]') }}
-    name: Build with NodeJS v${{ matrix.node }}
+        # One job per group of packages, each with the services that its packages need: the list of the packages of a
+        # shard is in scripts/run-affected-tests.mjs
+        shard: [core, data, cloud, others]
+    name: Test ${{ matrix.shard }} with NodeJS v${{ matrix.node }}
     env:
       FORCE_COLOR: 1
       TEST_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before }}
 
     services:
+      # A service whose image is empty is not started
       localstack:
-        image: localstack/localstack:3.6.0 # Cannot use latest until we get an OSS license
+        image: ${{ matrix.shard == 'cloud' && 'localstack/localstack:3.6.0' || '' }} # Cannot use latest until we get an OSS license
         ports:
           - 4566:4566
         env:
           SERVICES: s3,sts,sqs,dynamodb,secretsmanager,logs
 
       mongodb:
-        image: mongo
+        image: ${{ matrix.shard == 'data' && 'mongo' || '' }}
         ports:
           - 37017:27017
         env:
@@ -84,7 +88,7 @@ jobs:
           MONGO_INITDB_ROOT_PASSWORD: webda.io
 
       amqp:
-        image: rabbitmq
+        image: ${{ matrix.shard == 'data' && 'rabbitmq' || '' }}
         ports:
           - 5672:5672
 
@@ -101,6 +105,7 @@ jobs:
           node-version: ${{ matrix.node }}
 
       - uses: fsouza/fake-gcs-action@f8e805c9cef6056421b73390d078b2fb467b989c # v0.4.2
+        if: matrix.shard == 'cloud'
         with:
           version: "1.56.1"
           backend: memory
@@ -111,15 +116,18 @@ jobs:
 
       # The Firestore emulator requires a Java 25+ JRE
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        if: matrix.shard == 'cloud'
         with:
           distribution: temurin
           java-version: "25"
 
       - uses: "google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db" # v3.0.1
+        if: matrix.shard == 'cloud'
         with:
           install_components: "beta,cloud-firestore-emulator,pubsub-emulator"
 
       - name: Configure sysctl limits
+        if: matrix.shard == 'data'
         run: |
           sudo swapoff -a
           sudo sysctl -w vm.swappiness=1
@@ -127,6 +135,7 @@ jobs:
           sudo sysctl -w vm.max_map_count=262144
 
       - name: "Start GCP emulators"
+        if: matrix.shard == 'cloud'
         run: |
           gcloud --quiet beta emulators pubsub start --host-port=127.0.0.1:8085 > /tmp/pubsub-emulator.log 2>&1 &
           gcloud --quiet emulators firestore start --host-port=127.0.0.1:8289 > /tmp/firestore-emulator.log 2>&1 &
@@ -140,6 +149,7 @@ jobs:
           echo "GCP emulators are up"
 
       - name: Runs Elasticsearch
+        if: matrix.shard == 'data'
         uses: elastic/elastic-github-actions/elasticsearch@98431b45a60cbb6ace481778827bc8e11f12fd65 # master, no version is tagged
         with:
           stack-version: 9.6.0 # Match the @elastic/elasticsearch client major version
@@ -147,6 +157,7 @@ jobs:
           wait: 0
 
       - name: Setup postgresql
+        if: matrix.shard == 'data'
         uses: Softwarepark/postgresql-action@92b6750bf30f39d64489c77d38a1675dfb4a8bc0 # v2
         with:
           postgresql version: "19" # See https://hub.docker.com/_/postgres for available versions
@@ -156,33 +167,66 @@ jobs:
           postgresql init scripts: packages/postgres/test/sql
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: matrix.shard == 'others'
 
       - name: Install dependencies
         run: pnpm install
 
+      # What the build writes only depends on these trees: a job that is run again, and a commit that changes none of
+      # them, take it from the cache
+      - name: Identify the sources of the build
+        id: sources
+        run: echo "key=$(git rev-parse HEAD:packages HEAD:sample-app HEAD:sample-apps HEAD:package.json HEAD:pnpm-lock.yaml | sha256sum | cut -c1-40)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the build
+        id: build-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build-output.tar
+          key: build-${{ runner.os }}-node${{ matrix.node }}-${{ steps.sources.outputs.key }}
+
+      - name: Use the restored build
+        if: steps.build-cache.outputs.cache-hit == 'true'
+        run: tar -xf build-output.tar && rm build-output.tar
+
       - name: Build
+        if: steps.build-cache.outputs.cache-hit != 'true'
         run: pnpm run build # Build is required as we use sample-app for some tests
         env:
           NODE_OPTIONS: "--max-old-space-size=4096"
 
-      - name: Run tests
-        # The daily and on demand full runs are serial to avoid contention in event-loop latency tests.
-        # Pull requests and pushes use the affected-package selector.
+      # Every file that the build wrote, before the tests write theirs. One shard saves it: they all build the same
+      - name: Pack the build
+        if: steps.build-cache.outputs.cache-hit != 'true' && matrix.shard == 'core'
         run: |
-          if [ "${{ github.event_name }}" = "schedule" ] || [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            pnpm --no-bail -r --workspace-concurrency=1 run test
-          else
-            node scripts/run-affected-tests.mjs test "$TEST_BASE_SHA"
-          fi
+          git ls-files --others -z -- packages sample-app sample-apps | grep -zv '/node_modules/' | tar --null -T - -cf build-output.tar
+
+      - name: Save the build
+        if: steps.build-cache.outputs.cache-hit != 'true' && matrix.shard == 'core'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build-output.tar
+          key: build-${{ runner.os }}-node${{ matrix.node }}-${{ steps.sources.outputs.key }}
+
+      - name: Remove the packed build
+        if: always()
+        run: rm -f build-output.tar
+
+      - name: Run tests
+        # The daily and on demand full runs have no base commit: every package of the shard, one at a time, to avoid
+        # contention in event-loop latency tests. Pull requests and pushes use the affected-package selector.
+        run: node scripts/run-affected-tests.mjs test "$TEST_BASE_SHA" --shard=${{ matrix.shard }}
         env:
           NODE_OPTIONS: "--max-old-space-size=6144"
+          # The daily and on demand runs sample more projects in the compiler tests
+          EXPOSE_STRIDE: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '97' || '' }}
           GCS_API_ENDPOINT: http://storage.gcs.127.0.0.1.nip.io:4443
           PUBSUB_EMULATOR_HOST: 127.0.0.1:8085
           FIRESTORE_EMULATOR_HOST: 127.0.0.1:8289
           GOOGLE_APPLICATION_CREDENTIALS: /home/runner/work/webda.io/webda.io/packages/gcp/webda-test.json
 
       - name: Test app templates
-        run: node scripts/run-affected-tests.mjs test:templates "$TEST_BASE_SHA"
+        run: node scripts/run-affected-tests.mjs test:templates "$TEST_BASE_SHA" --shard=${{ matrix.shard }}
         env:
           NODE_OPTIONS: "--max-old-space-size=4096"
           WEBDA_MONGO_URL: mongodb://root:webda.io@localhost:37017
@@ -193,20 +237,31 @@ jobs:
           PGDATABASE: webda.io
 
       - name: Show GCP emulator logs
-        if: failure()
+        if: failure() && matrix.shard == 'cloud'
         run: cat /tmp/pubsub-emulator.log /tmp/firestore-emulator.log || true
 
       - name: Check with mocha
-        run: node scripts/run-affected-tests.mjs test:mocha "$TEST_BASE_SHA"
+        run: node scripts/run-affected-tests.mjs test:mocha "$TEST_BASE_SHA" --shard=${{ matrix.shard }}
 
       - name: Check with jest
-        run: node scripts/run-affected-tests.mjs test:jest "$TEST_BASE_SHA"
+        run: node scripts/run-affected-tests.mjs test:jest "$TEST_BASE_SHA" --shard=${{ matrix.shard }}
 
       - name: Check with bun
-        run: node scripts/run-affected-tests.mjs test:bun "$TEST_BASE_SHA"
+        run: node scripts/run-affected-tests.mjs test:bun "$TEST_BASE_SHA" --shard=${{ matrix.shard }}
 
       - name: CodeCov
         if: github.event_name == 'pull_request' || ((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && matrix.node == '24')
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+          flags: ${{ matrix.shard }}
+
+  # The check that the branch protection requires: it keeps the name that the single test job had
+  tests:
+    name: Build with NodeJS v${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '24' || '26' }}
+    runs-on: ubuntu-latest
+    needs: test
+    if: always()
+    steps:
+      - name: Every shard passed
+        run: test "${{ needs.test.result }}" = "success"

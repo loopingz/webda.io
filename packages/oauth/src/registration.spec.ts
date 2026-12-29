@@ -366,7 +366,7 @@ class RegistrationTest extends OAuthTest {
       assert.strictEqual((await this.register(registration)).status, 201);
       assert.strictEqual(await authorize("http://127.0.0.1:1234/callback"), 302);
       assert.strictEqual(await authorize(allowed), 400);
-      await change({ registration: false, issuer: "https://auth.example.com", scopesSupported: ["Task.List"] });
+      await change({ registration: "off", issuer: "https://auth.example.com", scopesSupported: ["Task.List"] });
       const after = await metadata();
       assert.strictEqual(after.issuer, "https://auth.example.com");
       assert.deepStrictEqual(after.scopes_supported.includes("Task.List"), true);

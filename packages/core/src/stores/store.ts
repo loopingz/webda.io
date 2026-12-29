@@ -498,6 +498,7 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
     const registry = useCore().getService<Store>("Registry");
     const modelStores = new Map<string, Store>();
     const storeModels = new Map<Store, ModelClass[]>();
+    stores.forEach(store => store.linkReaders.clear());
     // Check each available models
     for (const model of models) {
       // Model can be null?
@@ -531,8 +532,9 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
       repository.configureMonitoring?.(currentStore.getQueryMonitorOptions());
       registerRepository(model, repository as any);
       // A model may register a wrapper of the repository: the links read through it
-      for (const reader of [repository, useRepository(model)]) {
-        setReadGrouping(reader as any, currentStore.parameters.groupReads !== false);
+      for (const reader of [repository, useRepository(model)] as Repository<any>[]) {
+        currentStore.linkReaders.add(reader);
+        setReadGrouping(reader, currentStore.groupReads);
       }
       useLog("DEBUG", `${useModelId(model)} using store ${currentStore.getName()}`);
     }
@@ -672,8 +674,22 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
     super.resolve();
     // The repositories are given to the models once: another store would not have the objects already written
     this.computeModels();
+    this.parameters.with(({ groupReads }) => {
+      this.groupReads = groupReads !== false;
+      this.linkReaders.forEach(reader => setReadGrouping(reader, this.groupReads));
+    });
     return this;
   }
+
+  /**
+   * Whether the links to the models of this store are read together, see `StoreParameters.groupReads`
+   */
+  protected groupReads: boolean = true;
+
+  /**
+   * The repositories the links to the models of this store are read through
+   */
+  protected linkReaders = new Set<Repository<any>>();
 
   /**
    * Query monitor options applied to the repositories of this store

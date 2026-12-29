@@ -17,7 +17,7 @@ import {
 } from "../index.js";
 import { registerRepository, UuidModel } from "@webda/models";
 import { WebdaApplicationTest } from "../test/application.js";
-import { checkConditionalWrites, checkModelIsolation, checkSecondKeys } from "../test/index.js";
+import { changeParameters, checkConditionalWrites, checkModelIsolation, checkSecondKeys } from "../test/index.js";
 
 /**
  * MemoryStore model wiring and the Webda 3 → 4 types migration
@@ -140,17 +140,20 @@ class MemoryStoreModelsTest extends WebdaApplicationTest {
         ["g1", "g2", "g4"],
         ["g3", "g4"]
       ]);
-      store.getParameters().groupReads = false;
-      Store.computeStores();
+      // Turned off, and on again, while the application runs
+      assert.deepStrictEqual(await changeParameters({ [store.getName()]: { groupReads: false } }), []);
       assert.deepStrictEqual(await read("g1", "g2", "g3"), ["g1", "g2", "g3"]);
       assert.deepStrictEqual(reads, []);
-      assert.strictEqual(new StoreParameters().load({ groupReads: false }).groupReads, false);
-    } finally {
-      store.getParameters().groupReads = undefined;
       Store.computeStores();
+      await read("g1", "g2");
+      assert.deepStrictEqual(reads, []);
+      assert.deepStrictEqual(await changeParameters({}), []);
+      await read("g1", "g2");
+      assert.deepStrictEqual(reads.splice(0), [["g1", "g2"]]);
+    } finally {
+      await changeParameters({});
       repository.getMany = getMany;
     }
-    assert.deepStrictEqual(await read("g1", "g2"), ["g1", "g2"]);
   }
 
   /**

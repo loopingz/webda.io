@@ -196,15 +196,16 @@ class GraphQLSubscriptionCloseTest extends WebdaApplicationTest {
   async aSourceThatFailsClosesTheOthers() {
     const connection = await Connection.open(this.port);
     await this.subscribe(connection, "failing");
-    const { get } = this.repository as any;
-    (this.repository as any).get = async () => {
+    const { get, getMany } = this.repository as any;
+    // The sources read the object together
+    (this.repository as any).get = (this.repository as any).getMany = async () => {
       throw new Error("Store unavailable");
     };
     try {
       await this.repository.emit("Updated" as any, { object_id: "p1" } as any);
       await until(() => this.listeners() === 0, `${this.listeners()} listeners left`);
     } finally {
-      (this.repository as any).get = get;
+      Object.assign(this.repository, { get, getMany });
     }
     // The server still answers
     const other = await Connection.open(this.port);

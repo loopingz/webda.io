@@ -119,7 +119,7 @@ key is refused, rejects alone with the error it had before. A read alone in its 
 Reads are grouped per repository, and only between callers of the same execution context and of the same
 transaction. `repository.get(key)` itself is never grouped.
 
-A store turns the grouping off with `groupReads`:
+A store turns the grouping off with `groupReads`, which follows a change of the configuration:
 
 ```jsonc
 {

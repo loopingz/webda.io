@@ -627,6 +627,8 @@ class WorkflowServiceTest extends WorkflowTestBase {
       new WorkflowServiceParameters().load({ pollInterval: 100000, stopTimeout: 10 })
     );
     await worker["poll"]();
+    // The task is started: it reaches its operation once it has read its instance
+    await new Promise(resolve => setImmediate(resolve));
     assert.strictEqual(this.ops.calls.slow, 1);
     await worker.stop();
     assert.strictEqual(this.ops.signals[0].aborted, true);

@@ -50,6 +50,8 @@ class EventRepositoryTest extends RepositoryTest {
     getMissingKeyThrowsModelNotFound: {},
     getManyKeepsTheOrderOfTheKeys: {},
     getByGroupsReadsEachKeyOnce: {},
+    getByGroupsBuildsAnObjectPerKeyAsked: {},
+    getByGroupsReadsAloneAKeyWithTwoEntries: {},
     createWithoutPrimaryKey: {
       Create: 3,
       Created: 3

@@ -313,6 +313,33 @@ Where a missing object is an expected case (create on first use, optional parent
 `null` instead of throwing. Where the object must exist, drop the check: the `404` is already the answer. See
 [Missing keys](../Concepts/Stores/Repositories.md#missing-keys).
 
+## Links read together
+
+The `get()` of the links and references (`Model.ref(key)`) to one model that are asked in the same tick is now one
+`getMany` of its repository instead of one `get` each, see
+[Reading several keys](../Concepts/Stores/Repositories.md#reading-several-keys). The results and the errors are the
+same. What can differ:
+
+- A read starts once the pending promises are settled, not inside the call to `get()`.
+- A test that counts or replaces `repository.get` sees `repository.getMany` for the reads asked together. A read
+  alone is still a `get`.
+- `"groupReads": false` in the parameters of a store keeps one read per link.
+
+`getMany` is now a member of every repository:
+
+- A repository that does not extend `AbstractRepository` has to implement `getMany(keys)`: the objects in the order of
+  the keys, `undefined` for a missing one, two objects for a key given twice.
+- `getMany` of the SQL and MongoDB stores answered the record of another model stored under an asked key. It is now
+  `undefined`, as `get()` throws.
+- A store package calling the protected `getByGroups(keys, load)` passes what builds an object from a record:
+  `getByGroups(keys, load, build, { identify, size, copy })`, where `load` answers the records.
+
+`OneToMany<T, Owner, "attribute">` over a list of links (`ManyToMany`, `ModelLinksSimpleArray`) queries
+`attribute CONTAINS '<key>'`. It queried `attribute = '<key>'`, which matched nothing, or was refused by a relational
+store.
+
+`ModelsMapped` is exported by `@webda/models`: remove the declaration an application wrote for it.
+
 ## Records of another model
 
 Every operation of a repository is confined to the records of its model and of its subclasses. When several models

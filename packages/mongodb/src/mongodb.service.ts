@@ -441,10 +441,18 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
 
   /** @override */
   async getMany(primaryKeys: any[]): Promise<any[]> {
-    return this.getByGroups(primaryKeys, async keys => {
-      const docs = await (await this.getCollection()).find({ _id: { $in: <any[]>keys } }).toArray();
-      return new Map(docs.map(doc => [String(doc._id), this.fromDocument(doc)]));
-    });
+    const classFilter = this.getClassFilter(true);
+    return this.getByGroups(
+      primaryKeys,
+      async keys => {
+        const filter = { _id: { $in: <any[]>keys }, ...(classFilter ? { $and: [classFilter] } : {}) };
+        const docs = await (await this.getCollection()).find(filter).toArray();
+        return new Map(docs.map(doc => [String(doc._id), doc]));
+      },
+      doc => this.fromDocument(doc),
+      // structuredClone loses the BSON types
+      { copy: doc => BSON.deserialize(BSON.serialize(doc)) as typeof doc }
+    );
   }
 
   /** @override */

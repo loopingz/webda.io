@@ -1633,6 +1633,11 @@
             "description": "Endpoint",
             "type": "string"
           },
+          "groupReads": {
+            "default": true,
+            "description": "Read with one request the links and references to the models of this store that are resolved in the same tick\n\nSet to false to read each of them on its own, as `repository.get()` does.",
+            "type": "boolean"
+          },
           "key": {
             "description": "Key",
             "type": "string",

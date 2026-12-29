@@ -419,17 +419,20 @@ class DomainServiceHardeningTest extends WebdaApplicationTest {
   @test
   async theLinksOfAnInputAreBounded() {
     const repository: any = HdNote.getRepository();
-    const get = repository.get;
+    const { get, getMany } = repository;
     let reads = 0;
     let running = 0;
     let most = 0;
-    repository.get = async (key: any) => {
-      reads++;
-      most = Math.max(most, ++running);
+    const counted = async <T>(keys: number, read: () => Promise<T>): Promise<T> => {
+      reads += keys;
+      most = Math.max(most, (running += keys));
       await new Promise(resolve => setImmediate(resolve));
-      running--;
-      return get.call(repository, key);
+      running -= keys;
+      return read();
     };
+    repository.get = (key: any) => counted(1, () => get.call(repository, key));
+    // The targets checked together are read together
+    repository.getMany = (keys: any[]) => counted(keys.length, () => getMany.call(repository, keys));
     const parameters: any = useParameters();
     try {
       const pins = Array.from({ length: 50 }, (_, i) => `n${i}`);
@@ -459,6 +462,7 @@ class DomainServiceHardeningTest extends WebdaApplicationTest {
     } finally {
       delete parameters.maxInputLinks;
       repository.get = get;
+      repository.getMany = getMany;
     }
   }
 

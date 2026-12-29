@@ -114,9 +114,22 @@ describe("SQLiteDialect query translation", () => {
 });
 
 describe("SQLiteDialect writes", () => {
+  it("writes the paths of a patch with json_set and removes its undefined keys", () => {
+    const args: any[] = [];
+    const expression = new SQLiteDialect().patchDocument(
+      "data",
+      { n: 3, "meta.deep.x": { y: 1 }, "meta.old": undefined, gone: undefined },
+      args
+    );
+    expect(expression).toBe("json_remove(json_set(json_set(data, '$.n', json(?1)), ?2, json(?3)), ?4, ?5)");
+    expect(args).toEqual(["3", '$."meta"."deep"."x"', '{"y":1}', '$."gone"', '$."meta"."old"']);
+    expect(() => new SQLiteDialect().patchDocument("data", { 'a."b': 1 }, [])).toThrow(/Invalid path/);
+    expect(new SQLiteDialect().patchDocument("data", {}, [])).toBe("data");
+  });
+
   it("patches top-level keys with json_set and keeps the stored type", async () => {
     const { repo, last } = recorder();
-    await repo.patch("a", { n: 3, tags: ["x"], gone: null, skipped: undefined });
+    await repo.patch("a", { n: 3, tags: ["x"], gone: null });
     const merge = "json_set(data, '$.n', json(?1), '$.tags', json(?2), '$.gone', json(?3))";
     expect(last().q).toBe(
       `UPDATE items SET data = CASE WHEN json_type(data, '$.__type') IS NOT NULL THEN json_set((${merge}), '$.__type', COALESCE(json(?5) ->> NULLIF(lower(data ->> '$.__type'), ''), data ->> '$.__type')) ELSE ${merge} END WHERE uuid=?4`

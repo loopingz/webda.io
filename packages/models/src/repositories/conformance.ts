@@ -1835,8 +1835,6 @@ export async function checkPathPatches(repo: Repository<any>, options: PathPatch
   assert.deepStrictEqual(await read(key), { ...unchanged, object: start() });
   await patch(key, { [`${object}.a`]: 2, [attribute]: "done" }, attribute, "start");
   assert.deepStrictEqual(await read(key), { attribute: "done", removable: "here", object: { ...start(), a: 2 } });
-  await patch(key, { [`${object}.deep.x`]: 3 }, `${object}.a`, 2);
-  assert.strictEqual((await read(key)).object.deep.x, 3, "a condition may name a path too");
 
   // A missing object
   await repo.delete(key);

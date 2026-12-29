@@ -8,7 +8,7 @@ import {
   runWithContext,
   User
 } from "@webda/core";
-import { UuidModel } from "@webda/models";
+import { forUpdate, UuidModel } from "@webda/models";
 import { WebdaApplicationTest } from "@webda/core/lib/test";
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
@@ -385,7 +385,7 @@ const sequences: Record<string, (run: Run) => Promise<unknown>> = {
     await Object.assign(object, { note: "3" }).save();
   },
   queried: async ({ repo, special }) =>
-    Object.assign((await repo.query("name = 'a'")).results[0] as any, special).save(),
+    Object.assign(forUpdate((await repo.query("name = 'a'")).results[0] as any), special).save(),
   refreshed: async ({ load, special }) => {
     const object = Object.assign(await load(), special, { other: "o" });
     await object.refresh();
@@ -503,7 +503,7 @@ class RecordsOfMainTest extends WebdaApplicationTest {
                 asUser = reader;
                 const object = await repo.get(repo.getPrimaryKey(key));
                 asUser = writer;
-                return object;
+                return forUpdate(object);
               },
               put: input => ((asUser = writer), this.request("modelUpdate", model, key, input)),
               patch: input => ((asUser = writer), this.request("modelPatch", model, key, input))

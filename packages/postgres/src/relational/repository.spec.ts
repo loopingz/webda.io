@@ -9,6 +9,7 @@ import {
 import {
   checkAggregation,
   checkConditionalWrites,
+  checkPathPatches,
   checkCount,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
@@ -854,6 +855,7 @@ export class RelationalRepositoryTest extends WebdaApplicationTest {
       counter: "views",
       collection: "files"
     });
+    await checkPathPatches(repo, { attribute: "title", removable: "day", object: "meta" });
     // Collections held by a junction table
     for (const uuid of ["t1", "t2", "t3"]) await this.insert("rel_tag", { uuid, label: uuid, __type: "Rel/Tag" });
     await repo.create({ uuid: "tagged", title: "start", tags: ["t1", "t2"] });
@@ -1123,7 +1125,7 @@ export class RelationalRepositoryTest extends WebdaApplicationTest {
   async patchRoundTripsItsData() {
     const repo = this.repo(RelPost);
     await repo.create({ uuid: "p1", title: "T", views: 1, meta: { a: 1 } });
-    // Undefined values are not patched, dates serialize, an enumerable __type is never trusted
+    // Undefined values remove their attribute, dates serialize, an enumerable __type is never trusted
     await repo.patch("p1", {
       views: undefined,
       title: "T2",
@@ -1131,7 +1133,7 @@ export class RelationalRepositoryTest extends WebdaApplicationTest {
       __type: "Rel/Dog"
     } as any);
     const post: any = await repo.get("p1");
-    assert.strictEqual(post.views, 1);
+    assert.strictEqual(post.views ?? undefined, undefined);
     assert.strictEqual(post.title, "T2");
     assert.strictEqual(post._lastUpdate, "2024-05-06T07:08:09.123Z");
     assert.ok(post instanceof RelPost);

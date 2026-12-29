@@ -1,10 +1,12 @@
 import {
+  applyPath,
   copyClientInput,
   InvalidKeyError,
   isUnsafeKey,
   MemoryRepository,
   ModelNotFoundError,
   StoreNotFoundError,
+  splitPatch,
   UpdateConditionFailError,
   withStoredAttributes
 } from "@webda/core";
@@ -112,8 +114,10 @@ class PlainMemoryRepository<T extends ModelClass> extends MemoryRepository<T> {
    */
   async patch(primaryKey: any, data: any): Promise<void> {
     const item: any = this.getSync(primaryKey);
-    if (typeof item.load === "function") item.load(withStoredAttributes(item, data));
-    else Object.assign(item, data);
+    const { attributes, paths } = splitPatch(data);
+    if (typeof item.load === "function") item.load(withStoredAttributes(item, attributes));
+    else Object.assign(item, attributes);
+    paths.forEach(([path, value]) => applyPath(item, path, value));
     this.storage.set(this.getPrimaryKey(primaryKey).toString(), this.serializeOver(item));
   }
 }

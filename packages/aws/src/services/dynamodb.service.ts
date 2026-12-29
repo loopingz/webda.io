@@ -22,7 +22,10 @@ import {
   UpdateConditionFailError,
   useModel,
   useModelMetadata,
-  WebdaError
+  WebdaError,
+  foldPaths,
+  hasPaths,
+  readPatch
 } from "@webda/core";
 import type { MigratableStore, ModelClass, RawPage, RawPatch, RawTable, Repository } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
@@ -727,8 +730,13 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
     await this.writeAt(primaryKey, async located => {
       const key = this.getKey(located);
-      const object = cleanObject(data);
+      // An update expression does not create the maps missing on the way of a path: a path is written with its whole
+      // attribute, as read
+      const folded = hasPaths(data ?? {}) ? foldPaths(data, await this.get(located)) : (data ?? {});
+      const { attributes, removed } = readPatch(folded);
+      const object = cleanObject(attributes);
       const sets: string[] = [];
+      const removes: string[] = [];
       const ExpressionAttributeValues = {};
       const ExpressionAttributeNames = { "#k": KEY_ATTRIBUTE };
       let i = 1;
@@ -746,11 +754,21 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
         ExpressionAttributeNames[`#a${i}`] = attr;
         i++;
       }
+      for (const attr of removed) {
+        if (attr === KEY_ATTRIBUTE || attr === TYPE_ATTRIBUTE || this.pks.includes(attr)) continue;
+        removes.push(`#a${i}`);
+        ExpressionAttributeNames[`#a${i}`] = attr;
+        i++;
+      }
+      const expression = [
+        ...(sets.length ? ["SET " + sets.join(", ")] : []),
+        ...(removes.length ? ["REMOVE " + removes.join(", ")] : [])
+      ].join(" ");
       const params: any = {
         TableName: this.table,
         Key: { [KEY_ATTRIBUTE]: key },
         // Nothing to write: the condition is still checked
-        ...(sets.length ? { UpdateExpression: "SET " + sets.join(", ") } : {}),
+        ...(expression ? { UpdateExpression: expression } : {}),
         ConditionExpression: "attribute_exists(#k)",
         // An empty one is refused
         ...(sets.length ? { ExpressionAttributeValues } : {}),

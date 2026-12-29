@@ -15,6 +15,7 @@ import {
   checkAggregation,
   checkCount,
   checkConditionalWrites,
+  checkPathPatches,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
   checkCompareAndSet,
@@ -244,6 +245,12 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
     await checkProtectedWrites(
       model => new PostgresRepository<any>(model, ["uuid"], this.store!.getClient(), "smoke_idents") as any
     );
+  }
+
+  @test
+  async pathPatches() {
+    const repo = new PostgresRepository<any>(Row as any, ["uuid"], this.store!.getClient(), "smoke_idents");
+    await checkPathPatches(repo as any, { data: index => ({ uuid: `path${index}` }) });
   }
 
   @test

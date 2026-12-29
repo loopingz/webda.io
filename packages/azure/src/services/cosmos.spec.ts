@@ -11,6 +11,7 @@ import {
 import {
   checkCompareAndSet,
   checkConditionalWrites,
+  checkPathPatches,
   checkProtectedWrites,
   checkCreateWithoutPrimaryKey,
   checkFormerKeys,
@@ -165,6 +166,13 @@ class CosmosTest extends AzureTest {
     const store = useDynamicService<CosmosStore>("Cosmos");
     const container = () => store["client"].database(store.parameters.database).container(store.parameters.container);
     await checkProtectedWrites(model => new CosmosRepository(model, ["uuid"], container) as any);
+  }
+
+  @test async pathPatches() {
+    const store = useDynamicService<CosmosStore>("Cosmos");
+    await checkPathPatches(store.getRepository(useModel("WebdaTest/Task")), {
+      data: index => ({ uuid: `path${index}`, name: "paths" })
+    });
   }
 
   @test async conditionalWrites() {

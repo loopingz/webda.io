@@ -1,5 +1,5 @@
 import type { JSONType, SQLDialect, UpdatedAt } from "@webda/sql";
-import { sqlString, sqlValue } from "@webda/sql";
+import { readPatch, sqlString, sqlValue } from "@webda/sql";
 import * as WebdaQL from "@webda/ql";
 import { LIKE_FUNCTION } from "./connection.js";
 
@@ -199,6 +199,32 @@ export class SQLiteDialect implements SQLDialect {
       pairs.push(`'$.${key}', json(?${args.length})`);
     }
     return pairs.length ? `json_set(${json}, ${pairs.join(", ")})` : json;
+  }
+
+  /**
+   * `json_set` creates the objects missing on the way of a path. The paths are bound: their keys are any string
+   * without a double quote, which a JSON1 path cannot escape
+   * @override
+   */
+  patchDocument(json: string, patch: Record<string, any>, args: any[]): string {
+    const { attributes, removed, paths } = readPatch(patch ?? {});
+    const bind = (path: string[]) => {
+      if (path.some(key => key.includes('"'))) throw new Error(`Invalid path: ${path.join(".")}`);
+      args.push(`$.${path.map(key => `"${key}"`).join(".")}`);
+      return `?${args.length}`;
+    };
+    let expression = this.shallowMerge(json, attributes, args);
+    const written = paths.filter(({ value }) => value !== undefined);
+    if (written.length) {
+      const pairs = written.map(({ path, value }) => {
+        const bound = bind(path);
+        args.push(JSON.stringify(value));
+        return `${bound}, json(?${args.length})`;
+      });
+      expression = `json_set(${expression}, ${pairs.join(", ")})`;
+    }
+    const gone = [...removed.map(key => [key]), ...paths.filter(({ value }) => value === undefined).map(p => p.path)];
+    return gone.length ? `json_remove(${expression}, ${gone.map(bind).join(", ")})` : expression;
   }
 
   /** @override */

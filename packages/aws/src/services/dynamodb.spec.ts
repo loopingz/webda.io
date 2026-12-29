@@ -18,6 +18,7 @@ import {
 import {
   checkCompareAndSet,
   checkConditionalWrites,
+  checkPathPatches,
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
   checkFormerKeys,
@@ -214,6 +215,11 @@ class DynamoDBTest extends WebdaAwsTest {
     await checkProtectedWrites(
       model => new DynamoRepository(model, ["uuid"], (<any>this.store)._client, "webda-test-users") as any
     );
+  }
+
+  @test
+  async pathPatches() {
+    await checkPathPatches(this.sharedRepository("Test/Paths"), { data: index => ({ uuid: `path${index}` }) });
   }
 
   @test

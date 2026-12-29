@@ -8,6 +8,7 @@ import * as WebdaQL from "@webda/ql";
 import {
   checkAggregation,
   checkConditionalWrites,
+  checkPathPatches,
   checkProtectedWrites,
   checkCount,
   checkCreateWithoutPrimaryKey,
@@ -298,6 +299,14 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
   async protectedWrites() {
     for (const options of [{}, { statusFields: ["_balance", "_rights"], labelFields: ["note"] }]) {
       await checkProtectedWrites(model => this.repository(model, options) as any);
+      this.api.resources.clear();
+    }
+  }
+
+  @test
+  async pathPatches() {
+    for (const options of [{}, { statusFields: ["meta"], labelFields: ["note"] }]) {
+      await checkPathPatches(this.repository(Item, options) as any, { data: index => ({ uuid: `path${index}` }) });
       this.api.resources.clear();
     }
   }

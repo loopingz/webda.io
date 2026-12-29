@@ -6,6 +6,7 @@ import { Long, MongoClient, ObjectId } from "mongodb";
 import {
   checkAggregation,
   checkConditionalWrites,
+  checkPathPatches,
   checkCount,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
@@ -574,6 +575,11 @@ export class MongoStoreTest extends WebdaApplicationTest {
   @test
   async protectedWrites() {
     await checkProtectedWrites(model => new MongoRepository(model, ["uuid"], () => this.store._connect()) as any);
+  }
+
+  @test
+  async pathPatches() {
+    await checkPathPatches(this.repo as any, { data: index => ({ uuid: `path${index}` }) });
   }
 
   @test

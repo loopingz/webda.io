@@ -30,6 +30,7 @@ class TagDialect implements SQLDialect {
     args.push(JSON.stringify(patch));
     return `MERGE(${j}, ?${args.length})`;
   };
+  patchDocument = (j: string, patch: any, args: any[]) => this.shallowMerge(j, patch, args);
   removeKey = (a: string, args: any[]) => {
     args.push(a);
     return `REMOVE(?${args.length})`;

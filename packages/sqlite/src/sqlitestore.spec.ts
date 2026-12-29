@@ -17,6 +17,7 @@ import {
   checkCompareAndSet,
   checkCount,
   checkConditionalWrites,
+  checkPathPatches,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
@@ -228,6 +229,11 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
   @test
   async protectedWrites() {
     await checkProtectedWrites(model => this.repo(model) as any);
+  }
+
+  @test
+  async pathPatches() {
+    await checkPathPatches(this.repo() as any, { data: index => ({ uuid: `path${index}` }) });
   }
 
   @test

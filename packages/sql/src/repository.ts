@@ -582,7 +582,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
       const key = this.getPrimaryKey(located).toString();
       const d = this.dialect;
       const args: any[] = [];
-      const merged = d.shallowMerge("data", this.withoutType(data ?? {}), args);
+      const merged = d.patchDocument("data", this.withoutType(data ?? {}), args);
       const row = this.rowCondition(located, args);
       // A legacy form of the stored type is written as the current identifier
       args.push(JSON.stringify(this.legacyTypeMap()));

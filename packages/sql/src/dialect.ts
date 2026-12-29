@@ -1,5 +1,9 @@
 import { WebdaError } from "@webda/core";
 
+// What a dialect needs to read the patch it applies
+export { readPatch } from "@webda/models";
+export type { PatchWrites } from "@webda/models";
+
 /** Database connection metadata */
 export interface SQLDatabase {
   /**
@@ -249,6 +253,15 @@ export interface SQLDialect {
    * @returns the expression
    */
   shallowMerge(json: string, patch: Record<string, any>, args: any[]): string;
+  /**
+   * The JSON value with a patch applied: its attributes replaced, the nested values named by its paths written with
+   * the objects missing on their way, the keys with an undefined value removed; binds what it needs
+   * @param json - a JSON value expression
+   * @param patch - the patch, its nested values keyed by dotted paths
+   * @param args - the statement parameters
+   * @returns the expression
+   */
+  patchDocument(json: string, patch: Record<string, any>, args: any[]): string;
   /**
    * `data` without the top-level attribute; binds what it needs
    * @param attribute - the attribute

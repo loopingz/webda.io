@@ -9,6 +9,7 @@ import {
 import {
   checkAggregation,
   checkConditionalWrites,
+  checkPathPatches,
   checkCount,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
@@ -898,6 +899,11 @@ export class SQLiteRelationalRepositoryTest extends WebdaApplicationTest {
   }
 
   @test
+  async pathPatches() {
+    await checkPathPatches(this.repo(RelPost) as any, { attribute: "title", removable: "day", object: "meta" });
+  }
+
+  @test
   async conditionalWrites() {
     await checkConditionalWrites(this.repo(RelPost) as any, {
       attribute: "title",
@@ -1199,7 +1205,7 @@ export class SQLiteRelationalRepositoryTest extends WebdaApplicationTest {
   async patchRoundTripsItsData() {
     const repo = this.repo(RelPost);
     await repo.create({ uuid: "p1", title: "T", views: 1, meta: { a: 1 } });
-    // Undefined values are not patched, dates serialize, an enumerable __type is never trusted
+    // Undefined values remove their attribute, dates serialize, an enumerable __type is never trusted
     await repo.patch("p1", {
       views: undefined,
       title: "T2",
@@ -1207,7 +1213,7 @@ export class SQLiteRelationalRepositoryTest extends WebdaApplicationTest {
       __type: "Rel/Dog"
     } as any);
     const post: any = await repo.get("p1");
-    assert.strictEqual(post.views, 1);
+    assert.strictEqual(post.views ?? undefined, undefined);
     assert.strictEqual(post.title, "T2");
     assert.strictEqual(post._lastUpdate, "2024-05-06T07:08:09.123Z");
     assert.ok(post instanceof RelPost);

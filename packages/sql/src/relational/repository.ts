@@ -6,7 +6,7 @@ import {
   useApplication
 } from "@webda/core";
 import type { ModelClass } from "@webda/core";
-import { decodePrimaryKey, encodePrimaryKey, keyToken } from "@webda/models";
+import { decodePrimaryKey, encodePrimaryKey, foldPaths, hasPaths, keyToken, readPatch } from "@webda/models";
 import * as WebdaQL from "@webda/ql";
 import { KEY_COLUMN, referenceIdentifier } from "@webda/sql-schema";
 import type {
@@ -1128,9 +1128,13 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
 
   /** @override */
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
-    // The same JSON round trip as create and update: relation instances serialize through their toJSON, undefined
-    // values are not patched
-    const json: Record<string, unknown> = JSON.parse(JSON.stringify(data ?? {}));
+    // A column holds a whole attribute: a path is written with the rest of its attribute, as read
+    const folded = hasPaths(data ?? {}) ? foldPaths(data, await this.get(primaryKey)) : (data ?? {});
+    const { attributes, removed } = readPatch(folded);
+    // The same JSON round trip as create and update: relation instances serialize through their toJSON, the undefined
+    // values of an object of a class are not patched
+    const json: Record<string, unknown> = JSON.parse(JSON.stringify(attributes));
+    for (const name of removed) json[name] = null;
     // An enumerable `__type` of plain data is never trusted
     delete json.__type;
     const keyValues = this.getPrimaryKey(primaryKey, true) as Record<string, unknown>;

@@ -1,4 +1,4 @@
-import { FieldValue } from "@google-cloud/firestore";
+import { FieldPath, FieldValue } from "@google-cloud/firestore";
 import { checkFormerKeys, JoinedKeyRecord } from "@webda/core/lib/test";
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
@@ -40,7 +40,14 @@ function fakeFirestore(documents: Map<string, any>): any {
         get: (ref: any) => ref.get(),
         set: (ref: any, data: any, { merge }: any = {}) =>
           documents.set(ref.id, merge ? { ...documents.get(ref.id), ...data } : data),
-        update: (ref: any, values: any) => apply(ref.id, values),
+        // Called with an object, or with fields and their values in turn
+        update: (ref: any, values: any, ...more: any[]) => {
+          if (!(values instanceof FieldPath)) return apply(ref.id, values);
+          const pairs = [values, ...more];
+          const fields: any = {};
+          for (let i = 0; i < pairs.length; i += 2) fields[pairs[i].segments.join(".")] = pairs[i + 1];
+          return apply(ref.id, fields);
+        },
         delete: (ref: any) => documents.delete(ref.id)
       })
   };

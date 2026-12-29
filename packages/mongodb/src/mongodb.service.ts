@@ -17,7 +17,9 @@ import {
   readPageToken,
   UpdateConditionFailError,
   useModelMetadata,
-  ServiceParameters
+  ServiceParameters,
+  foldPaths,
+  readPatch
 } from "@webda/core";
 import type {
   CountResult,
@@ -490,17 +492,29 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
   async patch(primaryKey: any, data: any, conditionField?: any, condition?: any): Promise<void> {
     await this.writeAt(primaryKey, async located => {
       const key = this.getPrimaryKey(located).toString();
-      const $set = JSON.parse(JSON.stringify(data));
+      // A field path cannot hold a key starting with `$`: such a path is written with its whole attribute, as read
+      const named = Object.keys(data ?? {}).some(
+        name => name.includes(".") && name.split(".").some(k => k.startsWith("$"))
+      )
+        ? foldPaths(data, await this.get(located))
+        : (data ?? {});
+      const { attributes, removed, paths } = readPatch(named);
+      const $set = JSON.parse(JSON.stringify(attributes));
       delete $set._id;
       delete $set.__type;
+      const gone = removed.filter(name => name !== "_id" && name !== "__type");
       // One atomic pipeline: the fields are merged at the top level and a legacy type gets its current identifier.
-      // `$literal` keeps `$`-prefixed values as data.
+      // `$literal` keeps `$`-prefixed values as data, and replaces the object a path names instead of merging it.
+      const stages: any[] = [{ $replaceWith: { $mergeObjects: ["$$ROOT", { $literal: $set }] } }];
+      for (const { path, value } of paths) {
+        if (value === undefined) gone.push(path.join("."));
+        else stages.push({ $set: { [path.join(".")]: { $literal: JSON.parse(JSON.stringify(value)) } } });
+      }
+      if (gone.length) stages.push({ $unset: gone });
+      stages.push({ $set: { __type: this.keptTypeExpression() } });
       const res = await (
         await this.getCollection()
-      ).updateOne(this.getFilter(located, conditionField, condition), [
-        { $replaceWith: { $mergeObjects: ["$$ROOT", { $literal: $set }] } },
-        { $set: { __type: this.keptTypeExpression() } }
-      ]);
+      ).updateOne(this.getFilter(located, conditionField, condition), stages);
       if (res.matchedCount === 0) {
         throw new UpdateConditionFailError(key as any, conditionField as string, condition);
       }

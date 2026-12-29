@@ -1,6 +1,6 @@
 import type { JSONType, SQLClient, SQLDialect, UpdatedAt } from "@webda/sql";
 import pg from "pg";
-import { sqlString, sqlValue } from "@webda/sql";
+import { readPatch, sqlString, sqlValue } from "@webda/sql";
 import * as WebdaQL from "@webda/ql";
 import { parseQualifiedName, quoteIdent } from "./identifiers.js";
 
@@ -149,6 +149,44 @@ export class PostgresDialect implements SQLDialect {
   shallowMerge(json: string, patch: Record<string, any>, args: any[]): string {
     args.push(JSON.stringify(patch));
     return `${json} || $${args.length}::jsonb`;
+  }
+
+  /**
+   * `jsonb_set` only creates the last key of a path: the objects missing on the way are set first, shortest path
+   * first, from the stored document
+   * @override
+   */
+  patchDocument(json: string, patch: Record<string, any>, args: any[]): string {
+    const { attributes, removed, paths } = readPatch(patch ?? {});
+    const bind = (path: string[]) => {
+      args.push(path);
+      return `$${args.length}::text[]`;
+    };
+    const written = paths.filter(({ value }) => value !== undefined);
+    const parents = new Map<string, string[]>();
+    for (const { path } of written) {
+      for (let depth = 1; depth < path.length; depth++) {
+        const parent = path.slice(0, depth);
+        parents.set(JSON.stringify(parent), parent);
+      }
+    }
+    let expression = json;
+    for (const parent of [...parents.values()].sort((a, b) => a.length - b.length)) {
+      const bound = bind(parent);
+      const stored = `${json} #> ${bound}`;
+      expression = `jsonb_set(${expression}, ${bound}, CASE WHEN jsonb_typeof(${stored}) = 'object' THEN ${stored} ELSE '{}'::jsonb END)`;
+    }
+    expression = `(${this.shallowMerge(expression, attributes, args)})`;
+    for (const { path, value } of written) {
+      const bound = bind(path);
+      args.push(JSON.stringify(value));
+      expression = `jsonb_set(${expression}, ${bound}, $${args.length}::jsonb)`;
+    }
+    const gone = [...removed.map(key => [key]), ...paths.filter(({ value }) => value === undefined).map(p => p.path)];
+    for (const path of gone) {
+      expression = `(${expression} #- ${bind(path)})`;
+    }
+    return expression;
   }
 
   /** @override */

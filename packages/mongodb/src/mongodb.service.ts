@@ -19,7 +19,8 @@ import {
   useModelMetadata,
   ServiceParameters,
   foldPaths,
-  readPatch
+  readPatch,
+  withStoredForm
 } from "@webda/core";
 import type {
   CountResult,
@@ -353,7 +354,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     key: string,
     fallbackType: string | null | undefined = (this.model as any).Metadata?.Identifier
   ): any {
-    const doc = JSON.parse(JSON.stringify(item));
+    const doc = withStoredForm(() => JSON.parse(JSON.stringify(item)));
     doc._id = key;
     // An enumerable `__type` key of plain data is never trusted
     delete doc.__type;
@@ -499,10 +500,18 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
 
   /** @override */
   async getMany(primaryKeys: any[]): Promise<any[]> {
-    return this.getByGroups(primaryKeys, async keys => {
-      const docs = await (await this.getCollection()).find({ _id: { $in: <any[]>keys } }).toArray();
-      return new Map(docs.map(doc => [String(doc._id), this.fromDocument(doc)]));
-    });
+    const classFilter = this.getClassFilter(true);
+    return this.getByGroups(
+      primaryKeys,
+      async keys => {
+        const filter = { _id: { $in: <any[]>keys }, ...(classFilter ? { $and: [classFilter] } : {}) };
+        const docs = await (await this.getCollection()).find(filter).toArray();
+        return new Map(docs.map(doc => [String(doc._id), doc]));
+      },
+      doc => this.fromDocument(doc),
+      // structuredClone loses the BSON types
+      { copy: doc => BSON.deserialize(BSON.serialize(doc)) as typeof doc }
+    );
   }
 
   /** @override */
@@ -555,7 +564,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
         ? foldPaths(data, await this.get(located))
         : (data ?? {});
       const { attributes, removed, paths } = readPatch(named);
-      const $set = JSON.parse(JSON.stringify(attributes));
+      const $set = withStoredForm(() => JSON.parse(JSON.stringify(attributes)));
       delete $set._id;
       delete $set.__type;
       const gone = removed.filter(name => name !== "_id" && name !== "__type");
@@ -564,7 +573,9 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
       const stages: any[] = [{ $replaceWith: { $mergeObjects: ["$$ROOT", { $literal: $set }] } }];
       if (gone.length) stages.push({ $unset: gone });
       for (const { path, value } of paths) {
-        stages.push(pathStage(path, value === undefined ? undefined : JSON.parse(JSON.stringify(value))));
+        stages.push(
+          pathStage(path, value === undefined ? undefined : withStoredForm(() => JSON.parse(JSON.stringify(value))))
+        );
       }
       stages.push({ $set: { __type: this.keptTypeExpression() } });
       const res = await (
@@ -717,7 +728,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
       if (!/^[A-Za-z0-9_]+$/.test(prop)) {
         throw new Error("Invalid collection property name");
       }
-      const value = JSON.parse(JSON.stringify(item));
+      const value = withStoredForm(() => JSON.parse(JSON.stringify(item)));
       let params: any;
       if (index === undefined) {
         params = this.withUpdateDate({ $push: { [prop]: value } });

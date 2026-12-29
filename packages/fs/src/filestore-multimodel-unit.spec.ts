@@ -8,6 +8,7 @@ import {
   checkConditionalWrites,
   checkPathPatches,
   checkProtectedWrites,
+  checkCriticalAttributes,
   WebdaApplicationTest
 } from "@webda/core/lib/test";
 
@@ -61,6 +62,12 @@ class FileStoreMultiModelTest extends WebdaApplicationTest {
       removable: "locale",
       object: "profile"
     });
+  }
+
+  @test
+  async criticalAttributes() {
+    const files = (User.getRepository() as any).repository.storage;
+    await checkCriticalAttributes(model => new MemoryRepository(model, ["uuid"], undefined, files) as any);
   }
 
   @test

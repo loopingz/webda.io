@@ -6,6 +6,7 @@ import { toPublicChunk } from "../contexts/streamingcontext.js";
 import { EncryptedField } from "./encrypted.model.js";
 import { Ident } from "./ident.model.js";
 import { vi } from "vitest";
+import { withStoredForm } from "@webda/models";
 
 const SECRET = { access_token: "plain-access-value", refresh_token: "plain-refresh-value", expiry_date: 42 };
 
@@ -86,8 +87,9 @@ class EncryptedFieldTest extends WebdaApplicationTest {
     const loaded = await Ident.ref(key).get();
     assert.ok(loaded.tokens instanceof EncryptedField);
     assert.deepStrictEqual(await loaded.tokens.get(), SECRET);
-    // The ciphertext never reaches a public output
-    assert.ok(JSON.stringify(loaded).includes(loaded.tokens.__ciphertext));
+    // The ciphertext never leaves with the object
+    assert.ok(withStoredForm(() => JSON.stringify(loaded)).includes(loaded.tokens.__ciphertext));
+    assert.ok(!JSON.stringify(loaded).includes(loaded.tokens.__ciphertext));
     assert.ok(!JSON.stringify(toPublicChunk(loaded)).includes(loaded.tokens.__ciphertext));
     // An ident built from plain data hydrates the behavior
     const copy = new Ident({ ...key, tokens: { __ciphertext: loaded.tokens.__ciphertext } } as any);

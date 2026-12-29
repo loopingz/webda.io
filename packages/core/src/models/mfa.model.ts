@@ -1,7 +1,7 @@
 import { Parameters } from "../application/parameters.js";
 import { useBehaviorParameters } from "../application/modelconfiguration.js";
 import crypto from "node:crypto";
-import { forUpdate, markChanged, saveWhen } from "@webda/models";
+import { ASSIGN_ALL, assignAll, forUpdate, markChanged, saveWhen } from "@webda/models";
 import { operationIdSegment } from "@webda/utils";
 import type { Session } from "../session/session.js";
 import { EncryptedField } from "./encrypted.model.js";
@@ -285,7 +285,7 @@ export class MFA {
 
   /**
    * SHA-256 hashes of unused recovery codes, never output
-   * @serverOnly
+   * @critical
    */
   __recoveryCodes?: string[];
 
@@ -301,9 +301,30 @@ export class MFA {
    */
   constructor(data?: any) {
     if (data) {
-      Object.assign(this, data);
+      assignAll(this, data);
     }
     this.bindEncryptedFields();
+  }
+
+  /**
+   * Take stored data, or the attributes of another MFA: what hydrates this behavior on its owner
+   *
+   * The data of the factors are EncryptedField at once: left as stored, their ciphertext would be part of every
+   * copy and of the JSON form of the owner until something reads the factor.
+   * @param source - stored data or another MFA
+   * @returns this
+   */
+  [ASSIGN_ALL](source: unknown): this {
+    assignAll(this, source);
+    // The entries of the source are left as given, and a factor without data is not given one: nothing is added to
+    // what is stored
+    this.factors = Object.fromEntries(
+      Object.entries(this.factors ?? {}).map(([method, entry]) => [
+        method,
+        entry?.data === undefined ? entry : this.encryptedData({ ...entry }, method)
+      ])
+    );
+    return this;
   }
 
   /**
@@ -329,7 +350,7 @@ export class MFA {
    */
   private encryptedData<T>(entry: FactorEntry<T>, method: string): FactorEntry<T> {
     if (!(entry.data instanceof EncryptedField)) {
-      entry.data = Object.assign(new EncryptedField<T>(), entry.data);
+      entry.data = assignAll(new EncryptedField<T>(), entry.data);
     }
     entry.data.bind(() => {
       const parent = (this as any).parent;
@@ -662,7 +683,7 @@ export class MFA {
       }
       const { instance, attribute } = (this as any).parent;
       const { factors, __recoveryCodes, __revision } = (await runAsSystem(() => instance.ref().get()))[attribute];
-      Object.assign(this, { factors, __recoveryCodes, __revision });
+      this[ASSIGN_ALL]({ factors, __recoveryCodes, __revision });
       ready();
       if (!(await check())) {
         throw new InvalidMfaCode();

@@ -8,7 +8,7 @@ import { SealedFormatError } from "../errors/sealed.js";
 import { b64u, fingerprint, type EscrowBlob, type KeyringBlob, type PublicKeyEntry } from "../sealed/index.js";
 import type { JsonWebKey } from "../sealed/encoding.js";
 import { countAttempt } from "../utils/throttle.js";
-import { markWritten } from "@webda/models";
+import { assignAll, markWritten } from "@webda/models";
 import { writeRevised } from "./revisedbehavior.js";
 import { Action } from "./decorator.js";
 
@@ -278,7 +278,7 @@ function checkEscrows(escrows: Escrows, kid: string): Escrows {
  * recovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.
  *
  * Actions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, "keys.<action>")` (the user
- * only, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the
+ * only, for `User`). `__keyring` and `__escrows` are `@critical`: `getEscrow` is the only way out of an escrow, to the
  * owner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events
  * (`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be
  * known to have succeeded: every fetch counts and nothing resets the counter, past `escrowAttempts` one fetch is
@@ -303,13 +303,13 @@ export class UserKeys {
 
   /**
    * Encrypted keyring
-   * @serverOnly
+   * @critical
    */
   __keyring?: KeyringBlob;
 
   /**
    * Escrows of the keyring key by kind
-   * @serverOnly
+   * @critical
    */
   __escrows?: Escrows;
 
@@ -318,7 +318,7 @@ export class UserKeys {
 
   /**
    * Keys archived with the account they were set up on, only served by the application itself
-   * @serverOnly
+   * @critical
    */
   __archives?: ArchivedKeys[];
 
@@ -334,7 +334,7 @@ export class UserKeys {
    */
   constructor(data?: any) {
     if (data) {
-      Object.assign(this, data);
+      assignAll(this, data);
     }
     this.publicKeys ??= [];
     this.devices ??= [];

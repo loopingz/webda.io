@@ -27,6 +27,7 @@ import { TypeIndexedMap } from "./typeindexedmap.js";
 import { ModelNotFoundError, ReservedKeyError } from "../errors.js";
 import { withStoredAttributes } from "../protectedwrites.js";
 import { applyPath, splitPatch } from "../paths.js";
+import { assignAll, withStoredForm } from "../critical.js";
 import { isReservedKey, SECOND_KEY } from "./secondkey.js";
 export { TypeIndexedMap } from "./typeindexedmap.js";
 
@@ -344,7 +345,7 @@ export class MemoryRepository<
       if (typeof (next as any).load === "function") {
         (next as any).load(fields);
       } else {
-        Object.assign(next, fields);
+        assignAll(next, fields);
       }
     }
     this.storage.set(this.storageKey(data), this.serializeOver(next, item));
@@ -450,9 +451,9 @@ export class MemoryRepository<
   serialize(item: InstanceType<T>): string {
     const typeIdentifier = this.declaredType(item) ?? (item as any)?.constructor?.Metadata?.Identifier;
     if (!typeIdentifier) {
-      return serialize(item);
+      return withStoredForm(() => serialize(item));
     }
-    const raw = serializeRaw(item);
+    const raw = withStoredForm(() => serializeRaw(item));
     // serializeRaw returns either { value, $serializer } for objects with
     // metadata, or just the raw value for primitives. Models always come back
     // in the former shape; stamp __type at the envelope level (sibling of
@@ -604,7 +605,7 @@ export class MemoryRepository<
     if (typeof instance.load === "function") {
       instance.load(data);
     } else {
-      Object.assign(instance, data);
+      assignAll(instance, data);
     }
     return instance;
   }

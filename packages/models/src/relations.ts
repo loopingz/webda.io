@@ -22,7 +22,18 @@ import type {
 import { forUpdate, markLoaded } from "./tracking.js";
 import type { Repository } from "./repositories/repository.js";
 import { useRepository } from "./repositories/hooks.js";
+import { groupedGet } from "./repositories/groupedreads.js";
 import { ModelNotFoundError } from "./errors.js";
+import {
+  forgetLoaded,
+  type HydrateOptions,
+  type HydratePath,
+  linkToken,
+  type LinkTarget,
+  loadedOf,
+  RelationTargets,
+  resolveLink
+} from "./hydrate.js";
 import * as WebdaQL from "@webda/ql";
 import type { QueryParameters, WebdaQLString } from "@webda/ql";
 
@@ -40,6 +51,8 @@ export const RelationData = Symbol("RelationData");
 export const RelationModel = Symbol("RelationModel");
 /** Symbol key holding the type of custom attributes on a ModelLinksArray. */
 export const RelationAttributes = Symbol("RelationAttributes");
+/** Symbol key holding the identity under which a link keeps the model that was loaded for it. */
+export const RelationLoaded = Symbol("RelationLoaded");
 /**
  * Assign non symbol properties from source to target
  * @param target - the destination object
@@ -68,6 +81,11 @@ async function nullIfNotFound<T>(read: Promise<T>): Promise<T | null> {
 }
 
 /**
+ * The kinds of link, as the model metadata records them, that store a list of keys
+ */
+const LIST_LINKS = ["LINKS_SIMPLE_ARRAY", "LINKS_ARRAY"];
+
+/**
  * A reference to a model
  */
 export class ModelRef<T extends Storable> {
@@ -80,6 +98,10 @@ export class ModelRef<T extends Storable> {
    * [relation repository]
    */
   [RelationRepository]?: Repository<ModelClass<T>>;
+  /**
+   * [relation loaded]
+   */
+  readonly [RelationLoaded]: symbol = linkToken();
 
   /**
    * Create a new model reference
@@ -203,10 +225,18 @@ export class ModelRef<T extends Storable> {
    *
    * The model is read-only: its attributes cannot be assigned and it has no `save()`. Its `forUpdate()` gives its
    * editable form, see {@link getForUpdate}.
+   *
+   * An item of a list of links that was hydrated answers with what was loaded, without reading the store.
+   * Otherwise the references and links of one model read in the same tick are read with one `getMany` of its repository.
+   * @param options - `hydrate` loads links of the model with it
    * @returns the resolved model instance
    */
-  get(): Promise<ReadOnly<T>> {
-    return this.getRepository().get(this.getKey()).then(markLoaded) as Promise<unknown> as Promise<ReadOnly<T>>;
+  get<P extends HydratePath<T>>(options?: HydrateOptions<T, P>): Promise<ReadOnly<T>> {
+    const repository = this.getRepository();
+    const key = this.getKey();
+    return resolveLink(this[RelationLoaded], key, () => groupedGet(repository, key) as Promise<T>, options).then(
+      markLoaded
+    ) as Promise<unknown> as Promise<ReadOnly<T>>;
   }
 
   /**
@@ -223,15 +253,40 @@ export class ModelRef<T extends Storable> {
   }
 
   /**
+   * The model loaded for this reference by the `hydrate` option, without reading the store
+   * @returns the model, or null when it does not exist
+   * @throws when the reference was not hydrated
+   */
+  get loaded(): T | null {
+    return loadedOf<T>(this[RelationLoaded]);
+  }
+
+  /**
+   * An item of a list of links exposes its own data as properties, and that data may have a `loaded` field
+   */
+  set loaded(value: any) {
+    Object.defineProperty(this, "loaded", { value, writable: true, enumerable: true, configurable: true });
+  }
+
+  /**
+   * The target of this reference, for the `hydrate` option
+   * @returns the target
+   */
+  [RelationTargets](): LinkTarget[] {
+    return [{ token: this[RelationLoaded], key: this[RelationKey], repository: () => this.getRepository() }];
+  }
+
+  /**
    * Get the model referenced by the key, or `null` when it does not exist
    *
    * `get()` rejects with a `ModelNotFoundError` on a missing key: use this one when a missing object is an
    * expected case (create on first use, optional parent). It reads the object once, where `exists()` then
    * `get()` reads it twice. Any other failure is still thrown.
+   * @param options - `hydrate` loads links of the model with it
    * @returns the resolved model instance, or null
    */
-  getOrNull(): Promise<ReadOnly<T> | null> {
-    return nullIfNotFound(this.get());
+  getOrNull<P extends HydratePath<T>>(options?: HydrateOptions<T, P>): Promise<ReadOnly<T> | null> {
+    return nullIfNotFound(this.get(options));
   }
 
   /**
@@ -425,10 +480,18 @@ export class ModelRelated<
     private attribute: K = "" as K
   ) {
     this.repoSource = useRepository(targetClass) as Repository<any>;
+    const links: { attribute: string; type: string }[] = (targetClass as any).Metadata?.Relations?.links ?? [];
+    this.list = links.some(link => link.attribute === attribute && LIST_LINKS.includes(link.type));
   }
 
   /**
-   * Build a WebdaQL query string that filters related objects by this model's primary key.
+   * Whether the attribute of the related model is a list of links: it then holds the key, where a single link is it
+   */
+  private list: boolean;
+
+  /**
+   * Build a WebdaQL query string that filters related objects by this model's primary key: the ones whose link is
+   * the key, or whose list of links contains it.
    * @param query - optional additional query filter
    * @returns the constructed query string
    */
@@ -436,7 +499,7 @@ export class ModelRelated<
     // escape() makes keys containing quotes or backslashes round-trip through the parser
     return WebdaQL.PrependCondition(
       query as string,
-      WebdaQL.escape([`${this.attribute} = `, ""], [String(this.object.getPrimaryKey())])
+      WebdaQL.escape([`${this.attribute} ${this.list ? "CONTAINS" : "="} `, ""], [String(this.object.getPrimaryKey())])
     ) as WebdaQLString<T>;
   }
 
@@ -521,6 +584,10 @@ export class ModelLink<T extends Storable> implements ModelLinker {
    * [relation model]
    */
   readonly [RelationModel]: ModelClass<T>;
+  /**
+   * [relation loaded]
+   */
+  readonly [RelationLoaded]: symbol = linkToken();
 
   /** Create a new ModelLink
    * @param model - the model class to link to
@@ -536,26 +603,58 @@ export class ModelLink<T extends Storable> implements ModelLinker {
 
   /**
    * Resolve the link and fetch the target model from the repository
+   *
+   * A link that was hydrated answers with what was loaded, without reading the store, until it is set again.
+   * Otherwise the links and references of one model read in the same tick are read with one `getMany` of its repository.
+   * @param options - `hydrate` loads links of the target with it
    * @returns the linked model instance
    */
-  async get(): Promise<ReadOnly<T>> {
-    if (!this[RelationKey]) {
+  async get<P extends HydratePath<T>>(options?: HydrateOptions<T, P>): Promise<ReadOnly<T>> {
+    const key = this[RelationKey];
+    if (!key) {
       throw new Error("Relation key is not initialized");
     }
-    return markLoaded(await useRepository(this[RelationModel]).get(this[RelationKey])) as unknown as ReadOnly<T>;
+    return markLoaded(
+      await resolveLink(
+        this[RelationLoaded],
+        key,
+        async () => (await groupedGet(useRepository(this[RelationModel]), key)) as T,
+        options
+      )
+    ) as unknown as ReadOnly<T>;
   }
 
   /**
    * Resolve the link, or `null` when it points to nothing or to an object that does not exist
    *
    * `get()` rejects in both cases. Any other failure is still thrown.
+   * @param options - `hydrate` loads links of the target with it
    * @returns the linked model instance, or null
    */
-  async getOrNull(): Promise<ReadOnly<T> | null> {
+  async getOrNull<P extends HydratePath<T>>(options?: HydrateOptions<T, P>): Promise<ReadOnly<T> | null> {
     if (!this[RelationKey]) {
       return null;
     }
-    return nullIfNotFound(this.get());
+    return nullIfNotFound(this.get(options));
+  }
+
+  /**
+   * The model loaded for this link by the `hydrate` option, without reading the store
+   * @returns the linked model instance, or null when the link points to nothing or to an object that does not exist
+   * @throws when the link was not hydrated, or was set since
+   */
+  get loaded(): T | null {
+    return loadedOf<T>(this[RelationLoaded]);
+  }
+
+  /**
+   * The target of this link, for the `hydrate` option
+   * @returns the target
+   */
+  [RelationTargets](): LinkTarget[] {
+    return [
+      { token: this[RelationLoaded], key: this[RelationKey], repository: () => useRepository(this[RelationModel]) }
+    ];
   }
 
   /**
@@ -565,6 +664,7 @@ export class ModelLink<T extends Storable> implements ModelLinker {
    * @WebdaAutoSetter
    */
   set(id: PrimaryKeyType<T> | T | string): this {
+    forgetLoaded(this[RelationLoaded]);
     this[RelationKey] = isStorable(id)
       ? id.getPrimaryKey()
       : typeof id === "string"
@@ -912,6 +1012,14 @@ export class ModelLinksSimpleArray<T extends Storable> implements ModelLinker {
    */
   toJSON(): PrimaryKeyType<T>[] {
     return this.items.map(m => m.getPrimaryKey());
+  }
+
+  /**
+   * The targets of the items, for the `hydrate` option
+   * @returns the targets
+   */
+  [RelationTargets](): LinkTarget[] {
+    return this.items.flatMap(item => item[RelationTargets]());
   }
 
   /**
@@ -1293,6 +1401,14 @@ export class ModelLinksArray<T extends Storable, K extends object> implements Mo
   }
 
   /**
+   * The targets of the items, for the `hydrate` option
+   * @returns the targets
+   */
+  [RelationTargets](): LinkTarget[] {
+    return this.items.flatMap(item => item[RelationTargets]());
+  }
+
+  /**
    * Make the collection iterable (for...of loops)
    * @returns an iterator over the items
    */
@@ -1343,6 +1459,36 @@ export class ModelRefCustomMap<T extends Storable, K> extends ModelRefCustom<T, 
     return this[RelationData] || {};
   }
 }
+
+/**
+ * One item of a {@link ModelsMapped}: the copied attributes of a model, and its `uuid`
+ */
+export type ModelMapped<T extends Storable, L extends keyof T> = Readonly<Omit<Pick<T, L>, "uuid"> & { uuid: string }>;
+
+/**
+ * Copies of the models that link to this one: for each of them, the attributes `L` and its `uuid`
+ *
+ * `T` is the model that links, `K` its link to this model (a single link or a list of links) and `L` the attributes
+ * to copy. The list is read-only: a relational store fills it on read, a mapper service keeps it on the other stores.
+ * `@CascadeDelete` on the attribute deletes the mapped models with this one.
+ *
+ * ```ts
+ * class Company extends UuidModel {
+ *   staff: ModelsMapped<Member, "employer", "name" | "role">;
+ * }
+ * class Member extends UuidModel {
+ *   name: string;
+ *   role: string;
+ *   employer: ModelLink<Company>;
+ * }
+ * company.staff; // [{ uuid: "m1", name: "Ada", role: "cto" }, ...]
+ * ```
+ */
+export type ModelsMapped<
+  T extends Storable,
+  K extends Extract<FilterAttributes<T, ModelLinker>, string>,
+  L extends Extract<keyof T, string>
+> = readonly ModelMapped<T, L>[];
 
 /** Alias for a many-to-one relation (foreign key link). */
 export type ManyToOne<T extends Storable> = ModelLink<T>;

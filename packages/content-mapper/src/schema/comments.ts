@@ -19,7 +19,7 @@ export interface DocumentationComment {
 const QUOTED = /```[^]*?(?:```|$)|`[^`\n]*`?|\{@link(?:code|plain)?\b[^}]*\}?/g;
 
 /** The tags deciding who sees an attribute, or writes it. */
-const VISIBILITY_TAG = /@(serverOnly|readOnly|readonly|SchemaIgnore)(?![\w$-])/g;
+const VISIBILITY_TAG = /@(serverOnly|critical|readOnly|readonly|SchemaIgnore)(?![\w$-])/g;
 
 /** A word of a declaration: a modifier or a name. */
 const WORD = /[\w$]+/y;

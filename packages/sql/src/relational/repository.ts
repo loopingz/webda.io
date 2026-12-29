@@ -3,7 +3,8 @@ import {
   StoreNotFoundError,
   UpdateConditionFailError,
   WebdaError,
-  useApplication
+  useApplication,
+  withStoredForm
 } from "@webda/core";
 import type { ModelClass } from "@webda/core";
 import { decodePrimaryKey, encodePrimaryKey, foldPaths, hasPaths, keyToken, readPatch } from "@webda/models";
@@ -680,6 +681,15 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
    * @returns the model instances, their junction and filled `ModelsMapped` attributes set
    */
   protected async toInstances(rows: Record<string, unknown>[]): Promise<InstanceType<T>[]> {
+    return (await this.toRecords(rows)).map(record => this.fromJSON(record));
+  }
+
+  /**
+   * Convert rows to the data of their objects
+   * @param rows - rows of the table
+   * @returns what {@link fromJSON} loads, the junction and filled `ModelsMapped` attributes set
+   */
+  protected async toRecords(rows: Record<string, unknown>[]): Promise<any[]> {
     const junctions = await this.loadJunctions(rows);
     const mapped = new Map<string, Map<string, Record<string, unknown>[]>>();
     if (rows.length) {
@@ -707,7 +717,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
           .join("\u0000");
         json[attribute] = mapped.get(attribute)!.get(key) ?? [];
       }
-      return this.fromJSON(json);
+      return json;
     });
   }
 
@@ -819,10 +829,10 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
         `SELECT ${this.selectList()} FROM ${this.q(this.table)} WHERE ${conditions}`,
         args
       );
-      const objects = await this.toInstances(rows);
-      return new Map(objects.map(object => [identify(object), object]));
+      const records = await this.toRecords(rows);
+      return new Map(records.map(record => [identify(record), record]));
     };
-    return this.getByGroups(primaryKeys, load, identify);
+    return this.getByGroups(primaryKeys, load, record => this.fromJSON(record), { identify });
   }
 
   /** @override */
@@ -1175,7 +1185,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     const { attributes, removed } = readPatch(data);
     // The same JSON round trip as create and update: relation instances serialize through their toJSON, the undefined
     // values of an object of a class are not patched
-    const json: Record<string, unknown> = JSON.parse(JSON.stringify(attributes));
+    const json: Record<string, unknown> = this.toStoredData(attributes);
     for (const name of removed) json[name] = null;
     // An enumerable `__type` of plain data is never trusted
     delete json.__type;
@@ -1454,7 +1464,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     }
     const column = target.column.name;
     // The item is bound as a parameter: inlining it would break (and inject) on any quote
-    const args: unknown[] = [JSON.stringify(item)];
+    const args: unknown[] = [withStoredForm(() => JSON.stringify(item))];
     const sets = [`${this.q(column)} = ${this.sql.columnJsonSetItem(column, 1, index)}`, ...this.lastUpdateSet(args)];
     let q = `UPDATE ${this.q(this.table)} SET ${sets.join(", ")} WHERE ${this.pkCondition(primaryKey, args)}`;
     q += this.getItemCondition(key, index, itemWriteConditionField, itemWriteCondition, args, {

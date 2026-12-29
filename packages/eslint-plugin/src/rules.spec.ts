@@ -1,4 +1,7 @@
-import { RuleTester } from "eslint";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { Linter, RuleTester } from "eslint";
 import tseslint from "typescript-eslint";
 import { describe, expect, it } from "vitest";
 import plugin from "./index.js";
@@ -221,6 +224,8 @@ describe("@webda/eslint-plugin rules", () => {
         _creationDate: Date;
         /** @updatedAt */
         _lastUpdate: Date;
+        /** @critical */
+        __key: string;
         /**
          * Password hash
          * @serverOnly
@@ -410,6 +415,154 @@ describe("@webda/eslint-plugin rules", () => {
         errors: [{ messageId: "preferWebdaError" }]
       }
     ]
+  });
+
+  const attributes = { __hash: ["Password"], __secretKey: ["AsyncAction"] };
+  tester.run("no-critical-read", plugin.rules["no-critical-read"], {
+    valid: [
+      // The class that declares the attribute, through `this` or not
+      {
+        filename: "src/models/password.model.ts",
+        options: [{ attributes }],
+        code: `class Password {
+          verify(other: Password) { return this.__hash === other.__hash; }
+          copy(other: any) { const { __hash } = other; return (this as any).__hash ?? __hash; }
+        }`
+      },
+      // A subclass, by the name of the class it extends, and any class through `this`
+      {
+        filename: "src/models/strong.model.ts",
+        options: [{ attributes }],
+        code: `class Strong extends Password { same(other: Strong) { return other.__hash === this.__hash; } }
+        class Held { read() { const { __hash } = this; return __hash ?? this["__hash"]; } }`
+      },
+      // A write is not a read, and neither is the key of an object
+      {
+        filename: "src/services/jobs.service.ts",
+        options: [{ attributes }],
+        code: `action.__secretKey = getUuid(); delete action.__secretKey; const item = { __secretKey: secret };`
+      },
+      // Another attribute, a test, and a project without critical attribute
+      { filename: "src/services/app.service.ts", options: [{ attributes }], code: `user.password.changedAt;` },
+      // A name that is only known when the code runs
+      {
+        filename: "src/services/app.service.ts",
+        options: [{ attributes }],
+        code: `user.password[name]; const { [name]: value } = action;`
+      },
+      { filename: "src/services/app.service.spec.ts", options: [{ attributes }], code: `user.password.__hash;` },
+      { filename: "src/services/app.service.ts", code: `user.password.__hash;` }
+    ],
+    invalid: [
+      {
+        filename: "src/services/app.service.ts",
+        options: [{ attributes }],
+        code: `const hash = user.password.__hash;`,
+        errors: [
+          {
+            message:
+              "__hash is a critical attribute of Password: use a method of Password, or disable this rule with a reason"
+          }
+        ]
+      },
+      {
+        filename: "src/services/app.service.ts",
+        options: [{ attributes }],
+        code: `class AppService extends Service {
+          read(user: any, action: any) {
+            const { __secretKey, type } = action;
+            return [(user.password as any)?.__hash, user.password["__hash"], __secretKey, type];
+          }
+        }`,
+        errors: [{ messageId: "criticalRead" }, { messageId: "criticalRead" }, { messageId: "criticalRead" }]
+      },
+      // Read and written
+      {
+        filename: "src/services/app.service.ts",
+        options: [{ attributes }],
+        code: `action.__secretKey += "x"; function leak({ __hash }: any) { return __hash; }`,
+        errors: [{ messageId: "criticalRead" }, { messageId: "criticalRead" }]
+      }
+    ]
+  });
+
+  it("no-critical-read reads the critical attributes of the project and of its dependencies", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "webda-critical-")));
+    const write = (file: string, content: unknown) => {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), JSON.stringify(content));
+    };
+    // One of its dependencies is not installed, and another one has a package.json that cannot be read
+    write("package.json", {
+      name: "app",
+      dependencies: { "@test/auth": "1.0.0", plain: "1.0.0", missing: "1.0.0", broken: "1.0.0" }
+    });
+    write("node_modules/broken/webda.module.json", {
+      critical: { __broken: ["Broken"], __list: "Broken", __names: [1] }
+    });
+    mkdirSync(join(root, "node_modules/broken"), { recursive: true });
+    writeFileSync(join(root, "node_modules/broken/package.json"), "{");
+    write("webda.module.json", { critical: { __apiKey: ["Account"] } });
+    // A Webda module, which depends on another one
+    write("node_modules/@test/auth/package.json", { name: "@test/auth", dependencies: { "@test/core": "1.0.0" } });
+    write("node_modules/@test/auth/webda.module.json", { models: {} });
+    write("node_modules/@test/core/package.json", { name: "@test/core", dependencies: { "@test/auth": "1.0.0" } });
+    write("node_modules/@test/core/webda.module.json", {
+      critical: { __hash: ["Password"], __apiKey: ["Client", "Account"] }
+    });
+    // Not a Webda module: not read
+    write("node_modules/plain/package.json", { name: "plain", dependencies: { hidden: "1.0.0" } });
+    write("node_modules/hidden/package.json", { name: "hidden" });
+    write("node_modules/hidden/webda.module.json", { critical: { __hidden: ["Hidden"] } });
+    try {
+      const linter = new Linter({ cwd: root });
+      const lint = (code: string, file: string) =>
+        linter
+          .verify(
+            code,
+            {
+              files: ["**/*.ts"],
+              languageOptions: { parser: tseslint.parser as any },
+              plugins: { webda: plugin },
+              rules: { "webda/no-critical-read": "error" }
+            },
+            join(root, file)
+          )
+          .map(({ message }) => message);
+      expect(lint(`a.__apiKey; b.__hash; c.__hidden;`, "src/services/app.service.ts")).toEqual([
+        "__apiKey is a critical attribute of Account and Client: use a method of Account or Client, or disable this rule with a reason",
+        "__hash is a critical attribute of Password: use a method of Password, or disable this rule with a reason"
+      ]);
+      expect(
+        lint(
+          `// eslint-disable-next-line webda/no-critical-read -- moved as it is\nconst raw = a.__apiKey;`,
+          "src/services/app.service.ts"
+        )
+      ).toEqual([]);
+      // What a module records wrongly is left out
+      expect(lint(`a.__broken; b.__list; c.__names;`, "src/services/app.service.ts")).toEqual([
+        "__broken is a critical attribute of Broken: use a method of Broken, or disable this rule with a reason"
+      ]);
+      // A file that belongs to no package
+      const nowhere = realpathSync(mkdtempSync(join(tmpdir(), "webda-nowhere-")));
+      try {
+        const messages = new Linter({ cwd: nowhere }).verify(
+          `a.__apiKey;`,
+          {
+            files: ["**/*.ts"],
+            languageOptions: { parser: tseslint.parser as any },
+            plugins: { webda: plugin },
+            rules: { "webda/no-critical-read": "error" }
+          },
+          join(nowhere, "a.ts")
+        );
+        expect(messages).toEqual([]);
+      } finally {
+        rmSync(nowhere, { recursive: true, force: true });
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   it("utils handle edge cases gracefully", () => {

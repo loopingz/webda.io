@@ -977,6 +977,22 @@ function listText(list: unknown[], budget: EvaluationBudget): string {
 }
 
 /**
+ * The list a value is stored as
+ * @param value - an array, or an object that serializes as one (a list of links)
+ * @returns the list, undefined when the value is not one
+ */
+function listOf(value: any): unknown[] | undefined {
+  if (Array.isArray(value)) {
+    return value;
+  }
+  if (value !== null && typeof value === "object" && typeof value.toJSON === "function") {
+    const stored = value.toJSON();
+    return Array.isArray(stored) ? stored : undefined;
+  }
+  return undefined;
+}
+
+/**
  * Primitive a stored object compares as in JavaScript
  * @param value - the object
  * @param budget - the steps left
@@ -1137,12 +1153,14 @@ export class ComparisonExpression<T extends ComparisonOperator = ComparisonOpera
         return likeMatch(String(left), this.value as string, budget);
       case "IN":
         return (this.value as value[]).includes(left);
-      case "CONTAINS":
-        if (Array.isArray(left)) {
-          budget.spend(left.length);
-          return left.includes(this.value);
+      case "CONTAINS": {
+        const list = listOf(left);
+        if (list) {
+          budget.spend(list.length);
+          return list.includes(this.value);
         }
         return false;
+      }
       case "IS NULL":
         return false;
       case "IS NOT NULL":

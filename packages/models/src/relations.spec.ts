@@ -7,7 +7,9 @@ import {
   ModelRefCustomMap,
   JunctionLink,
   ModelRef,
-  ModelParent
+  ModelParent,
+  type ModelMapped,
+  type ModelsMapped
 } from "./relations";
 import { MemoryRepository } from "./repositories/memory";
 import { suite, test } from "@webda/test";
@@ -338,6 +340,72 @@ class RelationsTest {
     for await (const item of related.iterate("")) {
       items.push(item);
     }
+  }
+
+  /**
+   * The reverse side of a list of links: the models whose list holds the key
+   */
+  @test
+  async modelRelatedOverAListOfLinks() {
+    class Tagged extends TestLinkedModel {
+      static Metadata: any = {
+        Relations: {
+          parent: { attribute: "parent", model: "Test/Simple" },
+          links: [{ attribute: "tags", model: "Test/Simple", type: "LINKS_SIMPLE_ARRAY" }]
+        }
+      };
+    }
+    Tagged.registerSerializer();
+    registerRepository(TestSimpleModel, new MemoryRepository<typeof TestSimpleModel>(TestSimpleModel, ["uuid"]));
+    const repo = new MemoryRepository<typeof Tagged>(Tagged, ["uuid"]);
+    registerRepository(Tagged, repo);
+    const tag = new TestSimpleModel({ uuid: "it's", name: "tag" });
+    await repo.create({ uuid: "first", title: "first", parent: "p1", tags: ["it's", "other"] } as any);
+    await repo.create({ uuid: "second", title: "second", parent: "it's", tags: ["other"] } as any);
+    await repo.create({ uuid: "third", title: "third", parent: "p1", tags: ["other", "it's"] } as any);
+
+    const tagged = new ModelRelated<Tagged, TestSimpleModel, any>(Tagged, tag, "tags");
+    assert.strictEqual(tagged.getQuery(), `tags CONTAINS "it's"`);
+    assert.deepStrictEqual((await tagged.query()).results.map(item => item.uuid).sort(), ["first", "third"]);
+    assert.deepStrictEqual(
+      (await tagged.query("title = ?" as any, ["third"])).results.map(item => item.uuid),
+      ["third"]
+    );
+    const found: string[] = [];
+    for await (const item of tagged.iterate("" as any)) found.push(item.uuid);
+    assert.deepStrictEqual(found.sort(), ["first", "third"]);
+    // A single link is still compared
+    const children = new ModelRelated<Tagged, TestSimpleModel, any>(Tagged, tag, "parent");
+    assert.strictEqual(children.getQuery(), `parent = "it's"`);
+    assert.deepStrictEqual(
+      (await children.query()).results.map(item => item.uuid),
+      ["second"]
+    );
+  }
+
+  /**
+   * A mapped list holds the copied attributes and the uuid of each model, and is read-only
+   */
+  @test
+  modelsMappedType() {
+    class Staff extends UuidModel {
+      name: string;
+      role: string;
+      employer: ModelLink<TestSimpleModel>;
+    }
+    const staff: ModelsMapped<Staff, "employer", "name" | "uuid"> = [{ uuid: "s1", name: "Ada" }];
+    const item: ModelMapped<Staff, "name"> = staff[0];
+    assert.deepStrictEqual([item.uuid, item.name], ["s1", "Ada"]);
+    // @ts-expect-error - an attribute that is not copied
+    assert.strictEqual(item.role, undefined);
+    const add = () => {
+      // @ts-expect-error - the list is kept by the store
+      staff.push({ uuid: "s2", name: "Bob" });
+    };
+    assert.ok(add);
+    // @ts-expect-error - "name" is not a link of Staff
+    const wrong: ModelsMapped<Staff, "name", "name"> = [];
+    assert.deepStrictEqual(wrong, []);
   }
 
   @test

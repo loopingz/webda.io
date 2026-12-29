@@ -28,6 +28,7 @@ import type {
 import { ModelTypeResolver, useTypeResolver, WEBDA3_ROOT_IDENTIFIER } from "../types-resolver.js";
 import { SECOND_KEY, secondKey, secondKeyPrefix } from "./secondkey.js";
 import { isServerOnlyPath, serverOnlySchemas } from "../visibility.js";
+import { assignAll, spreadAll, withStoredForm } from "../critical.js";
 import { getTimestamps } from "../timestamps.js";
 import { assertKeyLength, assertKeyValue, UnknownStoredTypeError } from "../errors.js";
 import { scanBudget } from "./scanbudget.js";
@@ -396,7 +397,7 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     if (!data || !Object.prototype.propertyIsEnumerable.call(data, "__type")) {
       return data;
     }
-    const { __type, ...fields } = data as any;
+    const { __type, ...fields } = spreadAll(data) as any;
     return fields;
   }
 
@@ -534,7 +535,7 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     }
     let input: any = this.withoutType(data);
     if (input && this.pks.some(k => k in input && (input[k] === undefined || input[k] === null))) {
-      input = { ...input };
+      input = spreadAll(input);
       for (const k of this.pks) {
         if (input[k] === undefined || input[k] === null) {
           delete input[k];
@@ -548,7 +549,7 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     if (typeof (item as any).load === "function") {
       (item as any).load(input);
     } else {
-      Object.assign(item as any, input);
+      assignAll(item as any, input);
     }
     return item;
   }
@@ -909,7 +910,7 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
   /** @override */
   excludePrimaryKey(object: any): any {
     const pkFields = (object.PrimaryKey || this.pks || []) as Array<keyof T>;
-    const result = { ...object };
+    const result = spreadAll(object);
     for (const field of pkFields) {
       delete result[field];
     }
@@ -1315,7 +1316,8 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
         for (const { field } of parsed.assignments!) {
           const top = field.split(".")[0];
           // A deep copy of the current value, so the nested assignments keep its other fields
-          patch[top] ??= current?.[top] === undefined ? undefined : JSON.parse(JSON.stringify(current[top]));
+          patch[top] ??=
+            current?.[top] === undefined ? undefined : withStoredForm(() => JSON.parse(JSON.stringify(current[top])));
         }
       }
       if (await this.writeIfPresent(key, () => this.patch(key, this.applyAssignments(patch, parsed.assignments!)))) {
@@ -1605,33 +1607,40 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
    * @override
    */
   async getMany(primaryKeys: PrimaryKeyType<InstanceType<T>>[]): Promise<(Helpers<InstanceType<T>> | undefined)[]> {
-    return readOneByOne(primaryKeys, async primaryKey => {
-      try {
-        return await this.get(primaryKey);
-      } catch (err) {
-        if (err instanceof ModelNotFoundError) return undefined;
-        throw err;
-      }
-    });
+    return readOneByOne(primaryKeys, primaryKey => this.getOrUndefined(primaryKey));
   }
 
   /**
-   * Read objects by groups of {@link GET_MANY_SIZE} keys
+   * Read objects by groups of keys, with one request of the store per group
+   *
+   * A key with two possible storage entries (see {@link locate}) is read on its own.
    * @param primaryKeys - the primary keys
-   * @param load - reads the objects of a group, given as stored keys and as primary keys, by the text of their key
-   * @param identify - text of a key: the stored key by default
+   * @param load - reads the records of a group, given as stored keys and as primary keys, by the text of their key:
+   *   only the records {@link get} would find
+   * @param build - builds an object from a record
+   * @param options - `identify` gives the text of a key (the stored key by default), `size` the most keys of a
+   *   request ({@link GET_MANY_SIZE} by default), `copy` a second record for a key given twice (`structuredClone` by
+   *   default)
+   * @param options.identify - text of a key
+   * @param options.size - most keys of a request
+   * @param options.copy - copies a record
    * @returns the objects in the order of the keys, undefined for the ones that do not exist
    */
-  protected async getByGroups(
+  protected async getByGroups<R>(
     primaryKeys: PrimaryKeyType<InstanceType<T>>[],
-    load: (keys: string[], primaryKeys: any[]) => Promise<Map<string, any>>,
-    identify: (primaryKey: any) => string = primaryKey => this.getPrimaryKey(primaryKey).toString()
+    load: (keys: string[], primaryKeys: any[]) => Promise<Map<string, R>>,
+    build: (record: R) => any,
+    options: { identify?: (primaryKey: any) => string; size?: number; copy?: (record: R) => R } = {}
   ): Promise<(Helpers<InstanceType<T>> | undefined)[]> {
-    const keys = primaryKeys.map(identify);
-    const unique = [...new Map(keys.map((key, i) => [key, primaryKeys[i]]))];
-    const groups: Promise<Map<string, any>>[] = [];
-    for (let i = 0; i < unique.length; i += GET_MANY_SIZE) {
-      const group = unique.slice(i, i + GET_MANY_SIZE);
+    const identify = options.identify ?? (primaryKey => this.getPrimaryKey(primaryKey).toString());
+    const size = options.size ?? GET_MANY_SIZE;
+    const copy = options.copy ?? structuredClone;
+    const alone = (primaryKey: any) => this.formerKeys && this.formerUID(this.getPrimaryKey(primaryKey)) !== undefined;
+    const keys = primaryKeys.map(primaryKey => (alone(primaryKey) ? undefined : identify(primaryKey)));
+    const unique = [...new Map(keys.flatMap((key, i) => (key === undefined ? [] : [[key, primaryKeys[i]]])))];
+    const groups: Promise<Map<string, R>>[] = [];
+    for (let i = 0; i < unique.length; i += size) {
+      const group = unique.slice(i, i + size);
       groups.push(
         load(
           group.map(([key]) => key),
@@ -1639,8 +1648,39 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
         )
       );
     }
-    const found = await Promise.all(groups);
-    return keys.map(key => found.find(group => group.has(key))?.get(key));
+    const single = readOneByOne(
+      primaryKeys.filter((_, i) => keys[i] === undefined),
+      primaryKey => this.getOrUndefined(primaryKey)
+    );
+    const [found, singles] = await Promise.all([Promise.all(groups), single]);
+    const built = new Set<string>();
+    return keys.map(key => {
+      if (key === undefined) {
+        return singles.shift();
+      }
+      const record = found.find(group => group.has(key))?.get(key);
+      if (record === undefined) {
+        return undefined;
+      }
+      // Each caller gets its own object, as from two reads
+      const again = built.has(key);
+      built.add(key);
+      return build(again ? copy(record) : record);
+    });
+  }
+
+  /**
+   * {@link get} answering undefined for an object that does not exist
+   * @param primaryKey - the primary key
+   * @returns the object, undefined when it does not exist
+   */
+  protected async getOrUndefined(primaryKey: PrimaryKeyType<InstanceType<T>>): Promise<any> {
+    try {
+      return await this.get(primaryKey);
+    } catch (err) {
+      if (err instanceof ModelNotFoundError) return undefined;
+      throw err;
+    }
   }
 
   abstract create(data: Helpers<InstanceType<T>>, save?: boolean): Promise<InstanceType<T>>;

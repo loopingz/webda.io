@@ -13,6 +13,7 @@
  */
 import { accessorsGenerator, type AccessorOptions } from "./generators/accessors.ts";
 import { behaviorsGenerator } from "./generators/behaviors.ts";
+import { criticalGenerator } from "./generators/critical.ts";
 import { flowsGenerator } from "./generators/flows.ts";
 import { qlValidatorGenerator } from "./generators/qlvalidator.ts";
 import type { Generator } from "./plan.ts";
@@ -33,6 +34,8 @@ export function defaultGenerators(options: DefaultGeneratorOptions = {}): Genera
     accessorsGenerator({ accessorsForAll: options.accessorsForAll, storageModule: options.storageModule }),
     behaviorsGenerator({ storageModule: options.storageModule }),
     qlValidatorGenerator({ qlModule: options.qlModule }),
-    flowsGenerator()
+    flowsGenerator(),
+    // Last: what it adds to a class comes after the `toJSON()` the others generate
+    criticalGenerator({ storageModule: options.storageModule })
   ];
 }

@@ -116,7 +116,7 @@ export function annotatePrefixedAttributes(sourceFile: SourceFile): void {
       const scope = property.getScope();
       if (scope === Scope.Private || scope === Scope.Protected) continue;
       const tags = property.getJsDocs().flatMap(doc => doc.getTags().map(tag => tag.getTagName()));
-      if (tags.includes("serverOnly") || tags.includes("SchemaIgnore")) continue;
+      if (["serverOnly", "critical", "SchemaIgnore"].some(tag => tags.includes(tag))) continue;
       if (name.startsWith("__")) {
         edits.push(tagEdit(property, "serverOnly"));
       } else if (

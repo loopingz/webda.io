@@ -31,7 +31,8 @@ import {
   OwnJoinedKeyRecord,
   WebdaApplicationTest,
   checkAccountWrites,
-  checkProtectedWrites
+  checkProtectedWrites,
+  checkCriticalAttributes
 } from "@webda/core/lib/test";
 import { AndExpression, escape, parse, PrependCondition, WebdaQLError } from "@webda/ql";
 import { SQLRepository } from "@webda/sql";
@@ -254,6 +255,11 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
       [backslash]: { c: 4 },
       "new\nline": 3
     });
+  }
+
+  @test
+  async criticalAttributes() {
+    await checkCriticalAttributes(model => this.repo(model) as any);
   }
 
   @test

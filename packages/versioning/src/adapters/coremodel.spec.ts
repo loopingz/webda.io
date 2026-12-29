@@ -17,7 +17,7 @@
  */
 import { expect } from "vitest";
 import { suite, test } from "@webda/test";
-import { UuidModel } from "@webda/models";
+import { defineCritical, UuidModel } from "@webda/models";
 
 import { CoreModelAdapter } from "./coremodel.js";
 
@@ -96,6 +96,57 @@ class CoreModelAdapterTest {
     expect(r.merged.title).toBe("t ours");
     expect(r.merged.description).toBe("theirs");
     expect(r.merged.done).toBe(false);
+  }
+
+  @test({ name: "a patched or merged model keeps its critical attributes, and a delta never holds them" })
+  criticalAttributesAreKept() {
+    /** Held by the model, as a behavior is */
+    class Credential {
+      declare __hash?: string;
+      changedAt?: number;
+
+      static {
+        defineCritical(this, ["__hash"]);
+      }
+
+      toJSON(): any {
+        return { ...this };
+      }
+    }
+    /** Has a secret of its own */
+    class Vault extends UuidModel {
+      note?: string;
+      declare __token?: string;
+      credential?: Credential;
+
+      static {
+        defineCritical(this, ["__token"]);
+      }
+
+      __hydrateBehaviors(data?: any): void {
+        const value = data?.credential ?? this.credential;
+        this.credential = value instanceof Credential ? value : Object.assign(new Credential(), value);
+      }
+    }
+    const vault = (note: string, token: string, hash: string) =>
+      new Vault().load({
+        uuid: "00000000-0000-0000-0000-000000000006",
+        note,
+        __token: token,
+        credential: Object.assign(new Credential(), { __hash: hash, changedAt: 1 })
+      } as any);
+    const before = vault("a", "token1", "hash1");
+    const after = vault("b", "token2", "hash2");
+
+    const delta = CoreModelAdapter.diff(before, after);
+    expect(JSON.stringify(delta)).not.toMatch(/token|hash/);
+    const patched = CoreModelAdapter.patch(before, delta);
+    expect([patched.note, patched.__token, patched.credential.__hash]).toEqual(["b", "token1", "hash1"]);
+    expect(patched.credential).not.toBe(before.credential);
+    expect(JSON.stringify(patched)).not.toMatch(/token|hash/);
+
+    const { merged } = CoreModelAdapter.merge3(before, vault("a", "token3", "hash3"), after);
+    expect([merged.note, merged.__token, merged.credential.__hash]).toEqual(["b", "token3", "hash3"]);
   }
 
   @test({ name: "3-way merge detects conflicts when both sides change the same field differently" })

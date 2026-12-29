@@ -1,6 +1,7 @@
 import { fingerprint, unreadable } from "./fingerprint.js";
 import { WEBDA_STORAGE } from "./storable.js";
 import { rawOf, recordChanges } from "./tracking.js";
+import { assignAll, withStoredForm } from "./critical.js";
 
 /** A condition on the write of an object */
 export interface WriteCondition {
@@ -184,7 +185,9 @@ export function withStoredAttributes<T>(item: any, data: T): T {
   if (!leftOut) {
     // `load()` would take one without value as an input
     const missing = protectedAttributes(item).filter(name => !(name in patch) && item[name] !== undefined);
-    return missing.length ? { ...patch, ...Object.fromEntries(missing.map(name => [name, item[name]])) } : data;
+    return missing.length
+      ? assignAll({} as any, patch, Object.fromEntries(missing.map(name => [name, item[name]])))
+      : data;
   }
   const stored = item[WEBDA_STORAGE] ?? {};
   for (const name of leftOut.filter(name => item[name] !== undefined)) {

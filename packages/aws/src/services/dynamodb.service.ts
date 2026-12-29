@@ -6,6 +6,7 @@ import {
   ScanCommandOutput
 } from "@aws-sdk/client-dynamodb";
 import { DynamoDBDocument } from "@aws-sdk/lib-dynamodb";
+import { setTimeout as sleep } from "node:timers/promises";
 import {
   Command,
   RawRowNotFound,
@@ -25,6 +26,7 @@ import {
   WebdaError,
   applyPath,
   readPatch,
+  withStoredForm,
   writesOn
 } from "@webda/core";
 import type { MigratableStore, ModelClass, PathWrite, RawPage, RawPatch, RawTable, Repository } from "@webda/core";
@@ -182,12 +184,22 @@ function serializeDate(date: Date): string {
 /**
  * Clean an object to store in DynamoDB
  *
- * Dates are converted to ISO strings, empty strings and undefined values are removed
+ * Dates are converted to ISO strings, empty strings and undefined values are removed. It is the stored form of the
+ * object: its critical attributes are part of it.
  *
  * @param object - the value to clean
  * @returns the cleaned value
  */
 export function cleanObject(object: any): any {
+  return withStoredForm(() => cleanValue(object));
+}
+
+/**
+ * Clean a value and what it holds, see {@link cleanObject}
+ * @param object - the value to clean
+ * @returns the cleaned value
+ */
+function cleanValue(object: any): any {
   if (object === null || typeof object !== "object") return object;
   if (object instanceof Date) {
     return serializeDate(object);
@@ -195,7 +207,7 @@ export function cleanObject(object: any): any {
   if (typeof object.toJSON === "function" && !Array.isArray(object)) {
     const json = object.toJSON();
     if (json !== object) {
-      return cleanObject(json);
+      return cleanValue(json);
     }
   }
   const res: any = Array.isArray(object) ? [] : {};
@@ -203,7 +215,7 @@ export function cleanObject(object: any): any {
     if (object[i] === "" || object[i] === undefined || typeof object[i] === "function") {
       continue;
     }
-    res[i] = cleanObject(object[i]);
+    res[i] = cleanValue(object[i]);
   }
   return res;
 }
@@ -242,6 +254,19 @@ export function itemWrites(patch: object): PathWrite[] {
   }
   return writes;
 }
+
+/**
+ * Most keys DynamoDB reads with one `BatchGetItem`
+ */
+const BATCH_GET_SIZE = 100;
+/**
+ * Requests made for the keys DynamoDB leaves unprocessed, before giving up
+ */
+const BATCH_GET_ATTEMPTS = 8;
+/**
+ * Delay in ms before asking again for unprocessed keys, doubled each time
+ */
+const BATCH_GET_DELAY = 25;
 
 /**
  * The `__type` stored in an item
@@ -628,6 +653,39 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   /** @override */
   protected async readEntry(located: any): Promise<any> {
     return this.readItem(located, true);
+  }
+
+  /**
+   * One `BatchGetItem` per 100 keys
+   * @override
+   */
+  async getMany(primaryKeys: any[]): Promise<any[]> {
+    return this.getByGroups(
+      primaryKeys,
+      async keys => {
+        const found = new Map<string, any>();
+        let pending: Record<string, any>[] = keys.map(key => ({ [KEY_ATTRIBUTE]: key }));
+        for (let attempt = 0; pending.length; attempt++) {
+          if (attempt === BATCH_GET_ATTEMPTS) {
+            throw new Error(`DynamoDB left ${pending.length} keys of '${this.table}' unread`);
+          }
+          if (attempt) {
+            await sleep(BATCH_GET_DELAY * 2 ** (attempt - 1));
+          }
+          const res = await this.client.batchGet({ RequestItems: { [this.table]: { Keys: pending } } });
+          for (const item of res.Responses?.[this.table] ?? []) {
+            if (this.reachesRow(storedType(item))) {
+              found.set(item[KEY_ATTRIBUTE], item);
+            }
+          }
+          // A throttled table answers a part of the keys
+          pending = res.UnprocessedKeys?.[this.table]?.Keys ?? [];
+        }
+        return found;
+      },
+      item => this.fromItem(item),
+      { size: BATCH_GET_SIZE }
+    );
   }
 
   /**

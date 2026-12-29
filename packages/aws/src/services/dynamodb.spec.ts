@@ -28,7 +28,8 @@ import {
   checkStoredTypes,
   checkTimestamps,
   checkAccountWrites,
-  checkProtectedWrites
+  checkProtectedWrites,
+  checkCriticalAttributes
 } from "@webda/core/lib/test/index.js";
 import * as WebdaQL from "@webda/ql";
 import { suite, test } from "@webda/test";
@@ -220,6 +221,13 @@ class DynamoDBTest extends WebdaAwsTest {
   @test
   async pathPatches() {
     await checkPathPatches(this.sharedRepository("Test/Paths"), { data: index => ({ uuid: `path${index}` }) });
+  }
+
+  @test
+  async criticalAttributes() {
+    await checkCriticalAttributes(
+      model => new DynamoRepository(model, ["uuid"], (<any>this.store)._client, "webda-test-users") as any
+    );
   }
 
   @test

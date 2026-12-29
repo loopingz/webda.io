@@ -120,17 +120,70 @@ export class RepositoryTest {
         primaryKeys.map(key => repo.getPrimaryKey(key).toString()),
         keys
       );
-      return new Map(keys.filter(key => key !== stored(5)).map(key => [key, `object ${key}`]));
+      return new Map(keys.filter(key => key !== stored(5)).map(key => [key, { key }]));
     };
+    const build = (record: { key: string }) => `object ${record.key}`;
     // The last two are asked twice
     const asked = [...Array.from({ length: GET_MANY_SIZE + 10 }, (_, i) => i), 3, 5];
     assert.deepStrictEqual(
-      await repo.getByGroups(asked.map(id), load),
+      await repo.getByGroups(asked.map(id), load, build),
       asked.map(i => (i === 5 ? undefined : `object ${stored(i)}`))
     );
     assert.deepStrictEqual(
       read.map(keys => keys.length),
       [GET_MANY_SIZE, 10]
+    );
+    read.length = 0;
+    await repo.getByGroups(asked.map(id), load, build, { size: 25 });
+    assert.deepStrictEqual(
+      read.map(keys => keys.length),
+      [25, 25, 25, 25, 10]
+    );
+  }
+
+  @test
+  async getByGroupsBuildsAnObjectPerKeyAsked() {
+    const repo: any = new MemoryRepository(SubClassModel, ["uuid"]);
+    const load = async (keys: string[]) => new Map(keys.map(key => [key, { key, nested: { list: [key] } }]));
+    const [first, other, second] = await repo.getByGroups(["a", "b", "a"], load, (record: any) => record);
+    assert.notStrictEqual(first, second);
+    assert.deepStrictEqual(first, second);
+    first.nested.list.push("changed");
+    assert.deepStrictEqual(
+      second.nested.list,
+      ["a"],
+      "the object of a caller should not change with the one of another"
+    );
+    assert.strictEqual(other.key, "b");
+    const copies: string[] = [];
+    const copy = (record: any) => (copies.push(record.key), { ...record });
+    await repo.getByGroups(["a", "b", "a", "a"], load, (record: any) => record, { copy });
+    assert.deepStrictEqual(copies, ["a", "a"]);
+  }
+
+  @test
+  async getByGroupsReadsAloneAKeyWithTwoEntries() {
+    const repo: any = new MemoryRepository(TestModel, ["id", "name"]);
+    await repo.create({ id: 1, name: "plain" });
+    await repo.create({ id: 2, name: "with_separator" });
+    const loaded: string[][] = [];
+    const load = async (keys: string[]) => {
+      loaded.push(keys);
+      return new Map(keys.map(key => [key, { name: "loaded" }]));
+    };
+    const objects = await repo.getByGroups(
+      [
+        { id: 2, name: "with_separator" },
+        { id: 1, name: "plain" },
+        { id: 3, name: "missing_one" }
+      ],
+      load,
+      (record: any) => record
+    );
+    assert.deepStrictEqual(loaded, [[repo.getPrimaryKey({ id: 1, name: "plain" }).toString()]]);
+    assert.deepStrictEqual(
+      objects.map((object: any) => object?.name),
+      ["with_separator", "loaded", undefined]
     );
   }
 

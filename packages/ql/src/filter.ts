@@ -14,6 +14,13 @@ import type { WebdaQLString } from "./webdaql-string.js";
  * Primitive type definition
  */
 type Primitive = string | number | boolean | bigint | symbol | null | undefined;
+/**
+ * A reference to another object, as a link of a model is: it is compared by the key of its target, so the paths stop
+ * at it
+ *
+ * Without it the model a hydrated link holds would be followed, endlessly when a model links to itself.
+ */
+type Reference = { getPrimaryKey(): any; get(...args: any[]): Promise<any> };
 // Kept local: @webda/models has its own public PropertyPaths, this one only types the JSON filter
 /**
  * Property paths type definition
@@ -21,7 +28,7 @@ type Primitive = string | number | boolean | bigint | symbol | null | undefined;
 type PropertyPaths<T extends object> = {
   [K in Extract<keyof T, string>]: T[K] extends Function
     ? never
-    : NonNullable<T[K]> extends Primitive | Date | RegExp | Array<any> | Map<any, any> | Set<any>
+    : NonNullable<T[K]> extends Primitive | Date | RegExp | Array<any> | Map<any, any> | Set<any> | Reference
       ? K
       : NonNullable<T[K]> extends object
         ? K | `${K}.${PropertyPaths<NonNullable<T[K]>>}`

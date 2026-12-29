@@ -1,3 +1,5 @@
+import { withStoredForm } from "./critical.js";
+
 let count = 0;
 
 /**
@@ -15,14 +17,18 @@ export function unreadable(): string {
  */
 export function fingerprint(value: unknown): string {
   try {
-    return `${JSON.stringify(value, function rawFields(this: any, key: string, json: any): unknown {
-      const raw = this[key];
-      if (typeof raw === "bigint") return `${raw}n`;
-      if (raw instanceof Map || raw instanceof Set) return [...raw];
-      // The fields that the `toJSON()` of a nested object may leave out
-      const fields = json !== raw && raw && !ArrayBuffer.isView(raw) ? Object.keys(raw) : [];
-      return fields.length ? { json, fields: { ...raw } } : json;
-    })}`;
+    // The stored form: a credential that changes is a change
+    return withStoredForm(
+      () =>
+        `${JSON.stringify(value, function rawFields(this: any, key: string, json: any): unknown {
+          const raw = this[key];
+          if (typeof raw === "bigint") return `${raw}n`;
+          if (raw instanceof Map || raw instanceof Set) return [...raw];
+          // The fields that the `toJSON()` of a nested object may leave out
+          const fields = json !== raw && raw && !ArrayBuffer.isView(raw) ? Object.keys(raw) : [];
+          return fields.length ? { json, fields: { ...raw } } : json;
+        })}`
+    );
   } catch {
     return unreadable();
   }

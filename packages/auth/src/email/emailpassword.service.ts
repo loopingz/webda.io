@@ -742,13 +742,13 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     if (!credential.needsUpgrade()) {
       return;
     }
-    const verified = credential.__hash;
+    const verified = credential.fingerprint();
     try {
       await credential.upgrade(password, caller);
       // The password may have been changed while the new hash was computed, or be changed right now: the old one must
       // not come back
       const current = await user.ref().get();
-      if ((current.password as Password).__hash === verified) {
+      if ((current.password as Password).fingerprint() === verified) {
         await user
           .ref()
           .patch({ password: credential } as any, "__credentialChangedAt" as any, current.__credentialChangedAt);
@@ -962,7 +962,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     await auth.emit("Authentication.PasswordCreate", {
       context: ctx,
       user,
-      password: (user as any).password.__hash
+      password: (user as any).password.fingerprint()
     } as any);
     await auth.emit("Authentication.Register", {
       context: ctx,
@@ -1503,7 +1503,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       await auth.emit("Authentication.PasswordUpdate", {
         context: useContext(),
         user,
-        password: (user as any).password.__hash
+        password: (user as any).password.fingerprint()
       } as any);
     });
   }
@@ -1557,7 +1557,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     await auth.emit("Authentication.PasswordUpdate", {
       context: ctx,
       user,
-      password: (user as any).password.__hash
+      password: (user as any).password.fingerprint()
     } as any);
   }
 

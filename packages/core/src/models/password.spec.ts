@@ -15,7 +15,7 @@ import {
 import { Throttled } from "../errors/mfa.js";
 import { User } from "./user.model.js";
 import { WebdaApplicationTest } from "../test/application";
-import { MemoryRepository, registerRepository } from "@webda/models";
+import { MemoryRepository, registerRepository, withStoredForm } from "@webda/models";
 import * as WebdaError from "../errors/errors.js";
 
 @suite
@@ -85,9 +85,25 @@ class PasswordTest extends WebdaApplicationTest {
   }
 
   @test
-  async jsonKeepsHashButDtoDoesNot() {
+  async fingerprintFollowsTheHash() {
+    const password = new Password();
+    assert.strictEqual(password.fingerprint(), undefined);
+    password.setHash("$scrypt$first");
+    const first = password.fingerprint();
+    assert.strictEqual(first, Object.assign(new Password(), { __hash: "$scrypt$first" }).fingerprint());
+    assert.ok(!first.includes("first"));
+    password.setHash("$scrypt$second");
+    assert.notStrictEqual(password.fingerprint(), first);
+  }
+
+  @test
+  async onlyTheStoredFormHasTheHash() {
     const user = new User().load({ uuid: "u1", password: { __hash: "h", changedAt: 1 } } as any);
-    assert.strictEqual(JSON.parse(JSON.stringify(user)).password.__hash, "h");
+    assert.strictEqual(user.password.__hash, "h");
+    assert.strictEqual(withStoredForm(() => JSON.parse(JSON.stringify(user))).password.__hash, "h");
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(user)).password, { changedAt: 1 });
+    assert.deepStrictEqual({ ...user.password }.__hash, undefined);
+    assert.ok(!Object.keys(user.password).includes("__hash"));
     assert.strictEqual(user.toDTO().password.__hash, undefined);
   }
 

@@ -1,5 +1,6 @@
 import {
   DocumentReference,
+  DocumentSnapshot,
   FieldPath,
   FieldValue,
   Firestore,
@@ -23,6 +24,7 @@ import {
   UpdateConditionFailError,
   useModelMetadata,
   readPatch,
+  withStoredForm,
   writesOn
 } from "@webda/core";
 import type { MigratableStore, ModelClass, RawPage, RawPatch, RawTable, Repository } from "@webda/core";
@@ -133,23 +135,33 @@ export class FireStoreParameters extends StoreParameters {
  * Recursively convert a value to what Firestore can store
  *
  * Dates are kept as is (Firestore stores them as Timestamp), objects exposing a
- * `toJSON` (models, binaries) are serialized first, functions and undefined are dropped
+ * `toJSON` (models, binaries) are serialized first, functions and undefined are dropped. It is the stored form of the
+ * value: the critical attributes of the objects are part of it.
  *
  * @param value - the value to convert
  * @returns the Firestore compatible value
  */
 export function toFirestore(value: any): any {
+  return withStoredForm(() => toFirestoreValue(value));
+}
+
+/**
+ * Convert a value and what it holds, see {@link toFirestore}
+ * @param value - the value to convert
+ * @returns the Firestore compatible value
+ */
+function toFirestoreValue(value: any): any {
   if (value === undefined || value === null || value instanceof Date) {
     return value;
   }
   if (Array.isArray(value)) {
-    return value.map(v => toFirestore(v));
+    return value.map(v => toFirestoreValue(v));
   }
   if (typeof value === "object") {
     if (typeof value.toJSON === "function") {
       const json = value.toJSON();
       if (json !== value) {
-        return toFirestore(json);
+        return toFirestoreValue(json);
       }
     }
     const res: Record<string, any> = {};
@@ -157,7 +169,7 @@ export function toFirestore(value: any): any {
       if (value[key] === undefined || typeof value[key] === "function") {
         continue;
       }
-      res[key] = toFirestore(value[key]);
+      res[key] = toFirestoreValue(value[key]);
     }
     return res;
   }
@@ -480,6 +492,30 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
       }
       return this.fromFirestore(doc);
     });
+  }
+
+  /**
+   * One `getAll` per group of keys
+   * @override
+   */
+  async getMany(primaryKeys: any[]): Promise<any[]> {
+    return this.getByGroups(
+      primaryKeys,
+      async (keys, group) => {
+        const snapshots = await this.firestore.getAll(...group.map(primaryKey => this.getDocumentRef(primaryKey)));
+        const found = new Map<string, DocumentSnapshot>();
+        snapshots.forEach((snapshot, i) => {
+          const doc = snapshot.data();
+          if (doc && this.reachesRow(storedType(doc))) {
+            found.set(keys[i], snapshot);
+          }
+        });
+        return found;
+      },
+      snapshot => this.fromFirestore(snapshot.data()),
+      // A snapshot decodes its data again for each caller
+      { copy: snapshot => snapshot }
+    );
   }
 
   /** @override */

@@ -30,7 +30,8 @@ import {
   checkTimestamps,
   WebdaApplicationTest,
   checkAccountWrites,
-  checkProtectedWrites
+  checkProtectedWrites,
+  checkCriticalAttributes
 } from "@webda/core/lib/test";
 import {
   collect,
@@ -253,6 +254,13 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
   async pathPatches() {
     const repo = new PostgresRepository<any>(Row as any, ["uuid"], this.store!.getClient(), "smoke_idents");
     await checkPathPatches(repo as any, { data: index => ({ uuid: `path${index}` }) });
+  }
+
+  @test
+  async criticalAttributes() {
+    await checkCriticalAttributes(
+      model => new PostgresRepository<any>(model, ["uuid"], this.store!.getClient(), "smoke_idents") as any
+    );
   }
 
   @test
@@ -1300,7 +1308,10 @@ export class PostgresStoreResolveTableTest extends WebdaApplicationTest {
 
   @test
   async getRepositoryWrapsInEventRepository() {
-    const store = new PostgresStore("reposWrap", { models: ["Webda/OwnerModel"], table: "idents", strict: true });
+    const store = new PostgresStore(
+      "reposWrap",
+      new PostgresParameters().load({ models: ["Webda/OwnerModel"], table: "idents", strict: true })
+    );
     store.resolve();
     const repo = store.getRepository(useModel("Webda/OwnerModel"));
     assert.ok(repo instanceof EventRepository);
@@ -1308,7 +1319,10 @@ export class PostgresStoreResolveTableTest extends WebdaApplicationTest {
 
   @test
   async getRepositoriesReturnsUnwrappedPostgresRepositories() {
-    const store = new PostgresStore("reposUnwrap", { models: ["Webda/OwnerModel"], table: "idents", strict: true });
+    const store = new PostgresStore(
+      "reposUnwrap",
+      new PostgresParameters().load({ models: ["Webda/OwnerModel"], table: "idents", strict: true })
+    );
     store.resolve();
     const repos = store.getRepositories();
     assert.ok(repos.length >= 1);

@@ -1,6 +1,7 @@
 import type { ESLint, Linter } from "eslint";
 import modelActionDecorator from "./rules/model-action-decorator.js";
 import modelExtendsCoreModel from "./rules/model-extends-core-model.js";
+import noCriticalRead from "./rules/no-critical-read.js";
 import noLoadParameters from "./rules/no-load-parameters.js";
 import modelAttributeVisibility from "./rules/model-attribute-visibility.js";
 import noManualServiceInstantiation from "./rules/no-manual-service-instantiation.js";
@@ -22,6 +23,7 @@ export const rules = {
   "no-manual-service-instantiation": noManualServiceInstantiation,
   "no-service-constructor-di": noServiceConstructorDi,
   "no-load-parameters": noLoadParameters,
+  "no-critical-read": noCriticalRead,
   "model-attribute-visibility": modelAttributeVisibility,
   "service-bean-decorator": serviceBeanDecorator,
   "prefer-use-log": preferUseLog,
@@ -62,6 +64,7 @@ plugin.configs = {
       "webda/no-manual-service-instantiation": "error",
       "webda/no-service-constructor-di": "error",
       "webda/no-load-parameters": "warn",
+      "webda/no-critical-read": "error",
       "webda/model-attribute-visibility": "warn",
       "webda/service-bean-decorator": "warn",
       "webda/prefer-use-log": "warn",
@@ -81,6 +84,7 @@ plugin.configs = {
       "webda/no-manual-service-instantiation": "error",
       "webda/no-service-constructor-di": "error",
       "webda/no-load-parameters": "error",
+      "webda/no-critical-read": "error",
       "webda/model-attribute-visibility": "error",
       "webda/service-bean-decorator": "error",
       "webda/prefer-use-log": "error",

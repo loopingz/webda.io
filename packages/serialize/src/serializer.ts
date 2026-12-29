@@ -9,7 +9,7 @@ import NegativeZeroSerializer from "./builtin/negzero.js";
 import MapSerializer from "./builtin/map.js";
 import NaNSerializer from "./builtin/nan.js";
 import NullSerializer from "./builtin/null.js";
-import ObjectSerializer, { ObjectStringified } from "./builtin/object.js";
+import ObjectSerializer, { ObjectStringified, SERIALIZED_ATTRIBUTES } from "./builtin/object.js";
 import RegExpSerializer from "./builtin/regexp.js";
 import SetSerializer from "./builtin/set.js";
 import UndefinedSerializer from "./builtin/undefined.js";
@@ -1002,6 +1002,7 @@ export {
   ArraySerializer,
   ObjectSerializer,
   ObjectStringified,
+  SERIALIZED_ATTRIBUTES,
   NullSerializer,
   InfinitySerializer,
   NegativeInfinitySerializer,

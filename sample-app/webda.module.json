@@ -5287,13 +5287,13 @@
             "EncryptedField<TotpSecret>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@critical`: it is never part of what is serialized, outside of a store). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "type": "object"
             },
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@critical`: it is never part of what is serialized, outside of a store). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "type": "object"
             },
             "EscrowBlob": {
@@ -5639,7 +5639,7 @@
             "UserKeys": {
               "WebdaBehavior": "Webda/UserKeys",
               "additionalProperties": false,
-              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, past `escrowAttempts` one fetch is\nserved per `escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
+              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@critical`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, past `escrowAttempts` one fetch is\nserved per `escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
               "properties": {
                 "devices": {
                   "description": "Devices holding the keyring (metadata only)",
@@ -5907,7 +5907,7 @@
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@critical`: it is never part of what is serialized, outside of a store). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "type": "object"
             },
             "EscrowBlob": {
@@ -6181,7 +6181,7 @@
             "UserKeys": {
               "WebdaBehavior": "Webda/UserKeys",
               "additionalProperties": false,
-              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, past `escrowAttempts` one fetch is\nserved per `escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
+              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@critical`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, past `escrowAttempts` one fetch is\nserved per `escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
               "properties": {
                 "devices": {
                   "description": "Devices holding the keyring (metadata only)",
@@ -6360,9 +6360,10 @@
             "EncryptedField<TotpSecret>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@critical`: it is never part of what is serialized, outside of a store). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "properties": {
                 "__ciphertext": {
+                  "critical": true,
                   "description": "Encrypted value, never output",
                   "serverOnly": true,
                   "type": "string"
@@ -6373,9 +6374,10 @@
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
+              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@critical`: it is never part of what is serialized, outside of a store). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
               "properties": {
                 "__ciphertext": {
+                  "critical": true,
                   "description": "Encrypted value, never output",
                   "serverOnly": true,
                   "type": "string"
@@ -6579,6 +6581,7 @@
               "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`. A user model also declares\n`_mfaVerifiedAttempts: number = 0` and `_lastMfaVerifiedAttemptAt?: number`: see {@link MFA.counter}.",
               "properties": {
                 "__recoveryCodes": {
+                  "critical": true,
                   "description": "SHA-256 hashes of unused recovery codes, never output",
                   "items": {
                     "type": "string"
@@ -6636,7 +6639,8 @@
               "description": "Password credential of a user: hash and change timestamp\n\nHashes are scrypt (`$scrypt$ln=15,r=8,p=3$salt$key`), computed off the event loop, a bounded number at a time (see\n{@link PasswordHashing}). A bcrypt hash stored by an earlier version still verifies; {@link Password.upgrade}\nreplaces it at the next login.",
               "properties": {
                 "__hash": {
-                  "description": "scrypt hash (or bcrypt hash of an earlier version), never output",
+                  "critical": true,
+                  "description": "scrypt hash (or bcrypt hash of an earlier version): never output, and never part of what is serialized",
                   "serverOnly": true,
                   "type": "string"
                 },
@@ -6744,9 +6748,10 @@
             "UserKeys": {
               "WebdaBehavior": "Webda/UserKeys",
               "additionalProperties": false,
-              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@serverOnly`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, past `escrowAttempts` one fetch is\nserved per `escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
+              "description": "End-to-end encryption keys of a user (`User.keys`): public keys in clear, the encrypted keyring holding every\nprivate key and its escrows, and the devices holding the keyring\n\nThe private keys never reach the server in clear: the keyring (PKCS#8 keys by kid) is encrypted on the client with a\nrandom keyring key, itself wrapped by KEKs the server never sees (escrows: Argon2id/PBKDF2 of the password or of a\nrecovery code; devices: WebAuthn PRF, OS keystore or passcode, kept locally). See `src/sealed/` for the formats.\n\nActions, exposed as `User.Keys.<Action>`, are authorised by the owner `canAct(context, \"keys.<action>\")` (the user\nonly, for `User`). `__keyring` and `__escrows` are `@critical`: `getEscrow` is the only way out of an escrow, to the\nowner, throttled on the owner attempts `_escrowAttempts`/`_lastEscrowAttemptAt` and audited by the operation events\n(`Webda.OperationSuccess`/`Webda.OperationFailure`). Opening an escrow happens on the client, so a fetch cannot be\nknown to have succeeded: every fetch counts and nothing resets the counter, past `escrowAttempts` one fetch is\nserved per `escrowLockout`. `getKeyring` serves the encrypted keyring alone, unthrottled: it opens nothing without the keyring\nkey.\n\nEvery action requires a recent authentication (session `authAt` younger than `reauthMaxAge`) and, when the user has\nMFA enabled, a verified MFA login (session `mfa: \"verified\"`).\n\nOnly the `keys` attribute is written (a patch): a whole-document save would overwrite the attempts counter\nincremented concurrently by `getEscrow`.",
               "properties": {
                 "__archives": {
+                  "critical": true,
                   "description": "Keys archived with the account they were set up on, only served by the application itself",
                   "items": {
                     "$ref": "#/definitions/ArchivedKeys"
@@ -6756,11 +6761,13 @@
                 },
                 "__escrows": {
                   "$ref": "#/definitions/Partial%3CRecord%3C%22password%22%20%7C%20%22recovery%22%2C%20EscrowBlob%3E%3E",
+                  "critical": true,
                   "description": "Escrows of the keyring key by kind",
                   "serverOnly": true
                 },
                 "__keyring": {
                   "$ref": "#/definitions/KeyringBlob",
+                  "critical": true,
                   "description": "Encrypted keyring",
                   "serverOnly": true
                 },
@@ -7033,14 +7040,16 @@
             "EncryptedField<TotpSecret>": {
               "properties": {
                 "__ciphertext": {
-                  "serverOnly": true
+                  "serverOnly": true,
+                  "critical": true
                 }
               }
             },
             "EncryptedField<any>": {
               "properties": {
                 "__ciphertext": {
-                  "serverOnly": true
+                  "serverOnly": true,
+                  "critical": true
                 }
               }
             },
@@ -7054,7 +7063,8 @@
             "MFA": {
               "properties": {
                 "__recoveryCodes": {
-                  "serverOnly": true
+                  "serverOnly": true,
+                  "critical": true
                 },
                 "__revision": {
                   "serverOnly": true
@@ -7070,20 +7080,24 @@
             "Password": {
               "properties": {
                 "__hash": {
-                  "serverOnly": true
+                  "serverOnly": true,
+                  "critical": true
                 }
               }
             },
             "UserKeys": {
               "properties": {
                 "__archives": {
-                  "serverOnly": true
+                  "serverOnly": true,
+                  "critical": true
                 },
                 "__escrows": {
-                  "serverOnly": true
+                  "serverOnly": true,
+                  "critical": true
                 },
                 "__keyring": {
-                  "serverOnly": true
+                  "serverOnly": true,
+                  "critical": true
                 },
                 "__revision": {
                   "serverOnly": true

@@ -15,6 +15,7 @@ import {
   checkConditionalWrites,
   checkPathPatches,
   checkProtectedWrites,
+  checkCriticalAttributes,
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
   checkFormerKeys,
@@ -263,6 +264,13 @@ class FireStoreTest extends WebdaApplicationTest {
   @test
   async pathPatches() {
     await checkPathPatches(this.sharedRepository("Test/Paths"), { data: index => ({ uuid: `path${index}` }) });
+  }
+
+  @test
+  async criticalAttributes() {
+    await checkCriticalAttributes(
+      model => new FireStoreRepository(model, ["uuid"], this.store.firestore, this.collection) as any
+    );
   }
 
   @test

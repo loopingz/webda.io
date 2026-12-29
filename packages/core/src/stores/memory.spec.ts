@@ -4,6 +4,9 @@ import {
   Ident,
   MemoryStore,
   RevokedAccess,
+  runAsSystem,
+  runWithTransaction,
+  Store,
   StoreParameters,
   TokenService,
   TokenServiceParameters,
@@ -14,7 +17,13 @@ import {
 } from "../index.js";
 import { registerRepository, UuidModel } from "@webda/models";
 import { WebdaApplicationTest } from "../test/application.js";
-import { checkConditionalWrites, checkModelIsolation, checkPathPatches, checkSecondKeys } from "../test/index.js";
+import {
+  changeParameters,
+  checkConditionalWrites,
+  checkModelIsolation,
+  checkPathPatches,
+  checkSecondKeys
+} from "../test/index.js";
 
 /**
  * MemoryStore model wiring and the Webda 3 → 4 types migration
@@ -108,6 +117,49 @@ class MemoryStoreModelsTest extends WebdaApplicationTest {
     } finally {
       delete models["WebdaTest/SharedFirst"];
       delete models["WebdaTest/SharedSecond"];
+    }
+  }
+
+  /**
+   * The references read together are one read of the store, for the callers of one context and one transaction
+   */
+  @test
+  async groupedReads() {
+    const repository: any = User.getRepository();
+    const store: Store = repository._store;
+    for (const uuid of ["g1", "g2", "g3", "g4"]) await User.create({ uuid } as any);
+    const reads: string[][] = [];
+    const getMany = repository.getMany;
+    repository.getMany = (keys: string[]) => (reads.push([...keys]), getMany.call(repository, keys));
+    const read = async (...keys: string[]) =>
+      (await Promise.all(keys.map(key => User.ref(key).get()))).map(user => user.getUUID());
+    try {
+      assert.deepStrictEqual(await read("g1", "g2", "g3"), ["g1", "g2", "g3"]);
+      assert.deepStrictEqual(reads.splice(0), [["g1", "g2", "g3"]]);
+      // Two contexts, then two transactions
+      await Promise.all([read("g1", "g2"), runAsSystem(() => read("g3", "g4")), read("g3")]);
+      assert.deepStrictEqual(reads.splice(0), [
+        ["g1", "g2", "g3"],
+        ["g3", "g4"]
+      ]);
+      await Promise.all([read("g1", "g2"), runWithTransaction(() => read("g3", "g4"), []), read("g4")]);
+      assert.deepStrictEqual(reads.splice(0), [
+        ["g1", "g2", "g4"],
+        ["g3", "g4"]
+      ]);
+      // Turned off, and on again, while the application runs
+      assert.deepStrictEqual(await changeParameters({ [store.getName()]: { groupReads: false } }), []);
+      assert.deepStrictEqual(await read("g1", "g2", "g3"), ["g1", "g2", "g3"]);
+      assert.deepStrictEqual(reads, []);
+      Store.computeStores();
+      await read("g1", "g2");
+      assert.deepStrictEqual(reads, []);
+      assert.deepStrictEqual(await changeParameters({}), []);
+      await read("g1", "g2");
+      assert.deepStrictEqual(reads.splice(0), [["g1", "g2"]]);
+    } finally {
+      await changeParameters({});
+      repository.getMany = getMany;
     }
   }
 

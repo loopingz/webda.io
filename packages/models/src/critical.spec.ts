@@ -1,0 +1,275 @@
+import { suite, test } from "@webda/test";
+import * as assert from "assert";
+import { inspect } from "node:util";
+import { serialize } from "@webda/serialize";
+import { assignAll, carryCritical, criticalAttributes, defineCritical, spreadAll, withStoredForm } from "./critical.js";
+import { UuidModel } from "./model.model.js";
+import { checkCriticalAttributes } from "./repositories/conformance.js";
+import { MemoryRepository } from "./repositories/memory.js";
+import { WEBDA_STORAGE } from "./storable.js";
+
+/** A credential held by a model, as the compiler writes a behavior */
+class Credential {
+  declare __hash?: string;
+  changedAt?: number;
+
+  static {
+    defineCritical(this, ["__hash"]);
+  }
+
+  toJSON(): any {
+    return { ...this };
+  }
+}
+
+/** A model with a secret of its own, and a credential */
+class Account extends UuidModel {
+  name?: string;
+  declare __token?: string;
+  credential?: Credential;
+
+  static {
+    defineCritical(this, ["__token"]);
+  }
+
+  __hydrateBehaviors(data?: any): void {
+    const value = data?.credential ?? this.credential;
+    this.credential = value instanceof Credential ? value : Object.assign(new Credential(), value);
+  }
+}
+Account.registerSerializer();
+(Account as any).Metadata = { Identifier: "Test/CriticalAccount", Subclasses: [] };
+
+/** Declares nothing more */
+class SubAccount extends Account {
+  level?: number;
+}
+
+@suite
+class CriticalTest {
+  account(): Account {
+    return new Account().load({ name: "a", __token: "t0k3n", credential: { __hash: "h4sh", changedAt: 1 } } as any);
+  }
+
+  @test
+  neverTravelsWithItsObject() {
+    const account = this.account();
+    // Readable by name, by the code that asks for it
+    assert.strictEqual(account.__token, "t0k3n");
+    assert.strictEqual(account.credential.__hash, "h4sh");
+    for (const text of [JSON.stringify(account), inspect(account, { depth: 5 }), serialize(account)]) {
+      assert.ok(!text.includes("t0k3n") && !text.includes("h4sh"), text);
+    }
+    assert.deepStrictEqual(Object.keys(account.credential), ["changedAt"]);
+    assert.deepStrictEqual({ ...account.credential }, { changedAt: 1 });
+    assert.ok(!Object.keys(account).includes("__token"));
+    assert.ok(!("__token" in { ...account }));
+    const seen: string[] = [];
+    for (const key in account) seen.push(key);
+    assert.ok(!seen.includes("__token"));
+  }
+
+  @test
+  staysHiddenWhenItIsSetAgain() {
+    const credential = new Credential();
+    assert.strictEqual(credential.__hash, undefined);
+    credential.__hash = "first";
+    credential.__hash = "second";
+    Object.assign(credential, { __hash: "third" });
+    assert.strictEqual(credential.__hash, "third");
+    assert.deepStrictEqual(Object.keys(credential), []);
+    credential.__hash = undefined;
+    assert.strictEqual(credential.__hash, undefined);
+    assert.strictEqual(JSON.stringify(credential), "{}");
+  }
+
+  @test
+  theStoredFormHasIt() {
+    const account = this.account();
+    const stored = withStoredForm(() => JSON.parse(JSON.stringify(account)));
+    assert.strictEqual(stored.__token, "t0k3n");
+    assert.deepStrictEqual(stored.credential, { changedAt: 1, __hash: "h4sh" });
+    // Only while it is read
+    assert.ok(!JSON.stringify(account).includes("t0k3n"));
+    assert.throws(() =>
+      withStoredForm(() => {
+        throw new Error("failed");
+      })
+    );
+    assert.ok(!JSON.stringify(account).includes("t0k3n"));
+    // An attribute without value is not written
+    assert.deepStrictEqual(
+      withStoredForm(() => JSON.parse(JSON.stringify(new Credential()))),
+      {}
+    );
+  }
+
+  @test
+  subclassesKeepIt() {
+    const sub = new SubAccount().load({ __token: "t0k3n", level: 2 } as any);
+    assert.deepStrictEqual(criticalAttributes(sub), ["__token"]);
+    assert.deepStrictEqual(criticalAttributes(sub.credential), ["__hash"]);
+    assert.deepStrictEqual(criticalAttributes({}), []);
+    assert.deepStrictEqual(criticalAttributes(null), []);
+    assert.ok(!JSON.stringify(sub).includes("t0k3n"));
+    assert.strictEqual(withStoredForm(() => JSON.parse(JSON.stringify(sub))).__token, "t0k3n");
+
+    /** Declares another one, and its own stored form */
+    class Sealed extends Account {
+      declare __seal?: string;
+      static {
+        defineCritical(this, ["__seal"]);
+      }
+      toJSON(): any {
+        return { uuid: this.uuid, sealed: true };
+      }
+    }
+    const sealed = new Sealed().load({ __token: "t0k3n", __seal: "s34l" } as any);
+    assert.deepStrictEqual(criticalAttributes(sealed), ["__token", "__seal"]);
+    assert.deepStrictEqual(JSON.parse(JSON.stringify(sealed)), { uuid: sealed.uuid, sealed: true });
+    assert.deepStrictEqual(
+      withStoredForm(() => JSON.parse(JSON.stringify(sealed))),
+      { uuid: sealed.uuid, sealed: true, __token: "t0k3n", __seal: "s34l" }
+    );
+  }
+
+  @test
+  copiesCarryIt() {
+    const account = this.account();
+    // On an object of the class, hidden; on plain data, an attribute like another
+    const same = assignAll(new Account(), account);
+    assert.strictEqual(same.__token, "t0k3n");
+    assert.ok(!Object.keys(same).includes("__token"));
+    assert.strictEqual(spreadAll(account).__token, "t0k3n");
+    assert.strictEqual(assignAll(new Account(), { __token: "plain" }).__token, "plain");
+    // What the source never had is left as it is, what it cleared is cleared
+    const target = assignAll(new Account(), { __token: "kept" });
+    assert.strictEqual(assignAll(target, new Account()).__token, "kept");
+    const cleared = new Account();
+    cleared.__token = undefined;
+    assert.strictEqual(assignAll(target, cleared).__token, undefined);
+    assert.strictEqual(spreadAll(undefined), undefined);
+    assert.strictEqual(assignAll(target, undefined, null).__token, undefined);
+  }
+
+  @test
+  aRebuiltObjectTakesThemBack() {
+    const account = this.account();
+    (account as any).self = account;
+    const rebuilt = new Account().load(JSON.parse(JSON.stringify({ ...account, self: undefined })));
+    (rebuilt as any).self = rebuilt;
+    assert.strictEqual(rebuilt.__token, undefined);
+    assert.strictEqual(carryCritical(rebuilt, undefined).__token, undefined);
+    // A secret the original never had is not created
+    assert.ok(!Object.hasOwn(carryCritical(new Account(), new Account()), "__token"));
+    assert.strictEqual(carryCritical(rebuilt, account), rebuilt);
+    assert.deepStrictEqual([rebuilt.__token, rebuilt.credential.__hash], ["t0k3n", "h4sh"]);
+    // What the rebuilt object no longer holds is not created
+    const bare = new Account();
+    bare.credential = undefined;
+    assert.strictEqual(carryCritical(bare, account).credential, undefined);
+    assert.strictEqual(bare.__token, "t0k3n");
+  }
+
+  @test
+  aClassWithoutToJSONIsCompleted() {
+    /** Serialized as it is */
+    class Bare {
+      declare __key?: string;
+      name = "a";
+
+      static {
+        defineCritical(this, ["__key"]);
+      }
+    }
+    const bare = new Bare();
+    bare.__key = "k3y";
+    assert.strictEqual(JSON.stringify(bare), `{"name":"a"}`);
+    assert.strictEqual(
+      withStoredForm(() => JSON.stringify(bare)),
+      `{"name":"a","__key":"k3y"}`
+    );
+  }
+
+  @test
+  anObjectOfAnotherCopyOfTheClassIsCopied() {
+    /** The same class, loaded twice */
+    class Twin {
+      declare __hash?: string;
+      changedAt?: number;
+    }
+    // Not registered: what its critical attribute looks like for this copy of the module
+    const foreign = new Twin();
+    Object.defineProperty(foreign, "__hash", { value: "h4sh", enumerable: false });
+    foreign.changedAt = 2;
+    const copy: Credential = (Credential.prototype as any)[Symbol.for("webda.assignAll")].call(
+      new Credential(),
+      foreign
+    );
+    assert.deepStrictEqual([copy.__hash, copy.changedAt], ["h4sh", 2]);
+    assert.ok(!Object.keys(copy).includes("__hash"));
+  }
+
+  @test
+  loadingAnObjectCarriesIt() {
+    const account = this.account();
+    for (const copy of [new Account().load(account as any)]) {
+      assert.strictEqual(copy.__token, "t0k3n");
+      assert.strictEqual(copy.credential.__hash, "h4sh");
+      assert.ok(!JSON.stringify(copy).includes("t0k3n"));
+    }
+    /** A model with a deserializer */
+    class Dated extends Account {
+      since?: Date;
+
+      /** @override */
+      static getDeserializers(): any {
+        return { since: (value: any) => new Date(value), __token: (value: string) => value.toUpperCase() };
+      }
+    }
+    const dated = new Dated().load({ since: 0, __token: "first" } as any);
+    assert.strictEqual(dated.__token, "FIRST");
+    dated.__token = "second";
+    const copy = new Dated().load(dated as any);
+    assert.strictEqual(copy.__token, "SECOND");
+    assert.ok(copy.since instanceof Date && !Object.keys(copy).includes("__token"));
+  }
+
+  @test
+  aSecretWithoutValueIsStoredAsAnAttributeWithoutValue() {
+    // What a class field without value gives: the records are the ones written before the attribute was critical
+    const account = new Account().load({ name: "a", credential: { changedAt: 1 } } as any);
+    const stored = withStoredForm(() => serialize(account));
+    assert.deepStrictEqual(JSON.parse(stored).$serializer, {
+      __token: { type: "undefined" },
+      credential: { __hash: { type: "undefined" }, type: "object" },
+      type: "@webda/models/Account"
+    });
+    assert.ok(!serialize(account).includes("__token") && !serialize(account).includes("__hash"));
+    // With its accessors holding a value, a model is serialized from a copy of its attributes
+    (account as any)[WEBDA_STORAGE] = { held: 1 };
+    assert.deepStrictEqual(JSON.parse(withStoredForm(() => serialize(account))).$serializer.__token, {
+      type: "undefined"
+    });
+    account.__token = "t0k3n";
+    assert.strictEqual(JSON.parse(withStoredForm(() => serialize(account))).value.__token, "t0k3n");
+    assert.ok(!serialize(account).includes("t0k3n"));
+  }
+
+  @test
+  async refreshReadsIt() {
+    const repo = new MemoryRepository(Account, ["uuid"]);
+    (Account as any).getRepository = () => repo;
+    const account = await repo.create(this.account() as any);
+    const other = await repo.get(account.uuid);
+    other.__token = "changed";
+    await repo.update(other as any);
+    await account.refresh();
+    assert.strictEqual(account.__token, "changed");
+  }
+
+  @test
+  async memoryRepositoryStoresIt() {
+    await checkCriticalAttributes(model => new MemoryRepository(model, ["uuid"]));
+  }
+}

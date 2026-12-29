@@ -369,6 +369,33 @@ What changes with it:
 
 See [Reading and saving](../Modules/models/Lifecycle.md#reading-and-saving).
 
+## Links read together
+
+The `get()` of the links and references (`Model.ref(key)`) to one model that are asked in the same tick is now one
+`getMany` of its repository instead of one `get` each, see
+[Reading several keys](../Concepts/Stores/Repositories.md#reading-several-keys). The results and the errors are the
+same. What can differ:
+
+- A read starts once the pending promises are settled, not inside the call to `get()`.
+- A test that counts or replaces `repository.get` sees `repository.getMany` for the reads asked together. A read
+  alone is still a `get`.
+- `"groupReads": false` in the parameters of a store keeps one read per link.
+
+`getMany` is now a member of every repository:
+
+- A repository that does not extend `AbstractRepository` has to implement `getMany(keys)`: the objects in the order of
+  the keys, `undefined` for a missing one, two objects for a key given twice.
+- `getMany` of the SQL and MongoDB stores answered the record of another model stored under an asked key. It is now
+  `undefined`, as `get()` throws.
+- A store package calling the protected `getByGroups(keys, load)` passes what builds an object from a record:
+  `getByGroups(keys, load, build, { identify, size, copy })`, where `load` answers the records.
+
+`OneToMany<T, Owner, "attribute">` over a list of links (`ManyToMany`, `ModelLinksSimpleArray`) queries
+`attribute CONTAINS '<key>'`. It queried `attribute = '<key>'`, which matched nothing, or was refused by a relational
+store.
+
+`ModelsMapped` is exported by `@webda/models`: remove the declaration an application wrote for it.
+
 ## Records of another model
 
 Every operation of a repository is confined to the records of its model and of its subclasses. When several models
@@ -491,14 +518,14 @@ The older `model` and `additionalModels` are not read at all, see
 These settings of Webda 3 are not read anymore. One warning at the start lists the ones of the configuration, with the
 service and what replaces them; the application starts:
 
-| Setting | Replacement |
-|---|---|
-| `model`, `additionalModels` and `defaultModel` of a store | `models`, the list of the identifiers of the models |
-| `modelAliases` of a store | the `@WebdaAlias` tag of the model for its former identifiers |
-| `forceModel` of a store | `strict` to refuse the other models, or the `@WebdaAlias` tag |
-| `imports` | `$import` |
-| `parameters.defaultStore`, `application.defaultStore` | `models` of that store, or name it `Registry`: this one stores the models that no store lists |
-| `parameters.configurationService` | `application.configurationService` |
+| Setting                                                   | Replacement                                                                                   |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `model`, `additionalModels` and `defaultModel` of a store | `models`, the list of the identifiers of the models                                           |
+| `modelAliases` of a store                                 | the `@WebdaAlias` tag of the model for its former identifiers                                 |
+| `forceModel` of a store                                   | `strict` to refuse the other models, or the `@WebdaAlias` tag                                 |
+| `imports`                                                 | `$import`                                                                                     |
+| `parameters.defaultStore`, `application.defaultStore`     | `models` of that store, or name it `Registry`: this one stores the models that no store lists |
+| `parameters.configurationService`                         | `application.configurationService`                                                            |
 
 A store without `models` serves no model: its objects are read from the default store and written there. Correct the
 configuration before the first start in production.
@@ -657,6 +684,38 @@ The build also refuses, on the attributes of the models, of the behaviors and of
 An attribute that a parent class marks `@serverOnly` is not in the schemas of a subclass that declares it again without
 the tag, itself or the object holding it. The output schema listed it, while it was never sent. The input schema listed it
 too: a client sending it is now answered `400`, and one marked inside an object, which was stored, no longer is.
+
+## Critical attributes
+
+The password hash, the recovery codes, the keyring of a user, the ciphertext of an encrypted field and the secret of a
+job are [critical attributes](../Concepts/Models/Models.md#critical-attributes) (`@critical`): they do not follow their
+object anymore. They were `@serverOnly`: out of the APIs, and part of every other copy of the object.
+
+| Class            | Attributes                             |
+| ---------------- | -------------------------------------- |
+| `Password`       | `__hash`                               |
+| `MFA`            | `__recoveryCodes`                      |
+| `UserKeys`       | `__keyring`, `__escrows`, `__archives` |
+| `EncryptedField` | `__ciphertext`                         |
+| `AsyncAction`    | `__secretKey`                          |
+
+What changes:
+
+- `JSON.stringify(user)`, `user.toJSON()`, `{ ...user.password }`, `Object.keys()` and `Object.assign()` do not have
+  these attributes. Code that exported or copied users this way loses them **without an error**: an export of the
+  accounts made from the JSON form has no password. Read the attribute by name, or serialize inside
+  `withStoredForm(() => JSON.stringify(user))` of `@webda/core` when the stored form is what you want;
+- **a store of your own that serializes by itself must use `withStoredForm`**, or it stores the accounts without their
+  password: see [Stored form](../Concepts/Stores/Repositories.md#stored-form). The stores of Webda do it;
+- the `password` of the `Authentication.PasswordCreate` and `Authentication.PasswordUpdate` events is
+  `user.password.fingerprint()`, not the hash anymore. It still changes with the password; a listener that needs the
+  hash reads it from `user.password`, with the lint rule below disabled on the line;
+- the `webda/no-critical-read` ESLint rule, an error in the `recommended` configuration, reports a read of one of these
+  attributes outside of its class: `user.password.__hash` in a service. Use the methods of the class
+  (`password.verify()`, `password.hasPassword()`, `password.fingerprint()`, `action.isJobSecret()`), or disable the rule
+  on the line with a reason. It reads the `webda.module.json` files: build before linting;
+- a subclass of one of these classes that gives the attribute an initializer does not build: assign it in the
+  constructor.
 
 ## `_creationDate` and `_lastUpdate`
 
@@ -2474,6 +2533,17 @@ the application uses the Kubernetes API. Before you deploy:
 - Your own templates are not changed. Copy these settings in them, and quote the schedule of a CronJob.
 - `deploy` warns for the variables of `env` that look like secrets: use `secretKeyRef`, and change the ones that were
   readable in the Service.
+
+## Names used by the `hydrate` option
+
+The links of a model can be loaded with it ([Loading the linked models](../Modules/models/Relationships.md#loading-the-linked-models)).
+Two names are now taken:
+
+- A named parameter of `Model.query()` / `Model.iterate()` called `hydrate` no longer compiles when given as an object
+  literal: `Task.query("status = :hydrate", { hydrate: "open" })`. Rename the placeholder.
+- A list of links with data on each item (`ModelLinksArray<T, { loaded: boolean }>`) whose data has a `loaded` field
+  keeps its value at run time, but its type no longer matches: `loaded` is the model that the option loaded. Rename the
+  field.
 
 ## Node.js
 

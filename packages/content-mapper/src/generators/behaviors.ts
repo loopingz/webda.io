@@ -180,7 +180,18 @@ function renderHydrationBlock(property: string, behaviorClass: string, i: string
         `${i}      }`,
         `${i}    }`
       ]
-    : [`${i}    if (v !== undefined && v !== null) {`, `${i}      Object.assign(inst, v);`, `${i}    }`];
+    : [
+        `${i}    if (v !== undefined && v !== null) {`,
+        // What a class with critical attributes has: an object of another copy of the class holds them where
+        // Object.assign does not look
+        `${i}      const assign = (inst as any)[Symbol.for("webda.assignAll")];`,
+        `${i}      if (assign) {`,
+        `${i}        assign.call(inst, v);`,
+        `${i}      } else {`,
+        `${i}        Object.assign(inst, v);`,
+        `${i}      }`,
+        `${i}    }`
+      ];
   return [
     `${i}{`,
     `${i}  let v: any = this.${property};`,

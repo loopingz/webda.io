@@ -132,12 +132,12 @@ class LoginThrottleTest extends EmailTest {
     try {
       await change(3, 10);
       await this.register();
-      assert.match(JSON.stringify(await this.storedUser()), /\$scrypt\$ln=10,/);
+      assert.match((await this.storedUser()).password.__hash, /\$scrypt\$ln=10,/);
       assert.deepStrictEqual(await this.logins(4, EMAIL, "198.51.100.1"), [403, 403, 403, 429]);
       EMAIL = `owner${accounts++}@x.com`;
       await change(1, 11);
       await this.register();
-      assert.match(JSON.stringify(await this.storedUser()), /\$scrypt\$ln=11,/);
+      assert.match((await this.storedUser()).password.__hash, /\$scrypt\$ln=11,/);
       assert.deepStrictEqual(await this.logins(2, EMAIL, "198.51.100.2"), [403, 429]);
       await change(3, 11);
       assert.deepStrictEqual(await this.logins(4, EMAIL, "198.51.100.3"), [403, 403, 403, 429]);

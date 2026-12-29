@@ -179,9 +179,6 @@ export class MigrationStoreParameters extends StoreParameters {
     super.load(params);
     this.batchSize = Math.max(1, Math.floor(Number(params.batchSize ?? DEFAULT_MIGRATION_BATCH)));
     this.leaseDuration = Math.max(100, Math.floor(Number(params.leaseDuration ?? DEFAULT_MIGRATION_LEASE)));
-    this.autoStart ??= true;
-    this.verify ??= true;
-    this.statusRefreshInterval ??= 5000;
     return this;
   }
 }
@@ -595,11 +592,6 @@ export class MigrationStore<
 
   /** Keys deleted by live writes during active migration, keyed by model identifier */
   protected deletedKeys: Map<string, Set<string>> = new Map();
-
-  /**
-   * Parameters class for MigrationStore
-   */
-  static Parameters = MigrationStoreParameters;
 
   /**
    * Validate `source` and `target` stores, inherit their models when not explicitly provided,

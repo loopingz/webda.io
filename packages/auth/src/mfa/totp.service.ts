@@ -21,11 +21,6 @@ export class TotpParameters extends SecondFactorParameters {
  */
 export class TotpService extends SecondFactorService<TotpParameters> {
   /**
-   * Parameters
-   */
-  static Parameters = TotpParameters;
-
-  /**
    * Method
    */
   readonly method = "totp";

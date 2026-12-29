@@ -52,12 +52,7 @@ export class KnativeBrokerPubSubParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.namespace ??= "default";
-    this.broker ??= "default";
     this.brokerUrl ??= `http://broker-ingress.knative-eventing.svc.cluster.local/${this.namespace}/${this.broker}`;
-    this.headers ??= {};
-    this.timeout ??= 30000;
-    this.receiver ??= "CloudEventsReceiver";
     return this;
   }
 }

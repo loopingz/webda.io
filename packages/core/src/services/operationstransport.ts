@@ -60,17 +60,6 @@ export class OperationsTransportParameters extends ServiceParameters {
   operations?: string[];
 
   /**
-   * Load parameters and default the list
-   * @param params - the service parameters
-   * @returns this for chaining
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.operations ??= ["*"];
-    return this;
-  }
-
-  /**
    * Check if an operation is included by this transport
    * @param operationId - the operation identifier
    * @returns true if the operation is included

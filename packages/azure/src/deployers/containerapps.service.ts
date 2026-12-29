@@ -69,10 +69,6 @@ export class AzureContainerAppsDeployer
   implements Deployer
 {
   /**
-   * Parameters
-   */
-  static Parameters = AzureContainerAppsDeployerParameters;
-  /**
    * Image
    */
   protected image = "";

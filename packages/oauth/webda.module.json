@@ -103,6 +103,7 @@
             "type": "boolean"
           },
           "clientMetadataHosts": {
+            "default": [],
             "description": "Hosts allowed to serve Client ID Metadata Documents.\nEmpty (default): any public host is accepted. Non-empty: only these hosts are accepted, and they bypass the\nprivate address check (so internal hosts can be listed)",
             "items": {
               "type": "string"
@@ -269,7 +270,6 @@
           }
         },
         "required": [
-          "clientMetadataHosts",
           "clientRedirectSchemes",
           "clients",
           "loginUrl",

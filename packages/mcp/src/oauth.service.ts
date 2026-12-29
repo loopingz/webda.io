@@ -49,7 +49,6 @@ export class McpOAuthAuthenticatorParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.resourceMetadataPath ??= "/.well-known/oauth-protected-resource";
     if (this.publicUrl) {
       this.publicUrl = this.publicUrl.replace(/\/+$/, "");
     }

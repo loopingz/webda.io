@@ -92,6 +92,7 @@ export class ElasticSearchServiceParameters extends ServiceParameters {
   client: any;
   /**
    * Indexes to maintain, the key is the index name
+   * @default {}
    */
   indexes: { [key: string]: IndexParameter };
 
@@ -102,7 +103,6 @@ export class ElasticSearchServiceParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.indexes ??= {};
     // Ensure to default to monthly
     for (const index of Object.values(this.indexes)) {
       if (index.dateSplit) {

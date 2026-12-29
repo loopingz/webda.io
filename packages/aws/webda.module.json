@@ -929,6 +929,7 @@
             "additionalProperties": {
               "type": "string"
             },
+            "default": {},
             "description": "Per-model table name overrides, keyed by model identifier\n\nModels not listed use `table`",
             "type": "object"
           },
@@ -979,6 +980,7 @@
           },
           "globalIndexes": {
             "$ref": "#/definitions/DynamoGlobalIndexes",
+            "default": {},
             "description": "Additional global indexes"
           },
           "groupReads": {
@@ -1048,6 +1050,7 @@
           },
           "tables": {
             "$ref": "#/definitions/tables",
+            "default": {},
             "description": "Per-model table name overrides, keyed by model identifier\n\nModels not listed use `table`"
           },
           "type": {
@@ -1534,6 +1537,7 @@
             "type": "number"
           },
           "prefix": {
+            "default": "",
             "description": "Prefix",
             "type": "string"
           },

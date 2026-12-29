@@ -332,6 +332,59 @@ describe("@webda/eslint-plugin rules", () => {
     ]
   });
 
+  tester.run("prefer-default-tag", plugin.rules["prefer-default-tag"], {
+    valid: [
+      // Computed, templated or object defaults stay in load()
+      `class MyParameters extends ServiceParameters {
+        load(params: any = {}) {
+          super.load(params);
+          this.ttl ??= this.keepAlive * 2;
+          this.zip ??= "dist/\${package.version}.zip";
+          this.options ??= {};
+          this.level ??= process.env.LEVEL;
+          this.pattern ??= /a/;
+          if (this.x) { this.y ??= 1; }
+          this[name] ??= 1;
+          other.x ??= 1;
+          this.count = 30;
+          return this;
+        }
+      }`,
+      `class MyParameters extends ServiceParameters { static load() { this.x ??= 1; } }`,
+      `class MyParameters extends ServiceParameters { init() { this.x ??= 1; } }`,
+      `class Plain { load() { this.x ??= 1; } }`,
+      `class Other extends Service { load() { this.x ??= 1; } }`
+    ],
+    invalid: [
+      {
+        code: `class MyParameters extends ServiceParameters {
+          load(params: any = {}) {
+            super.load(params);
+            this.expire ??= 30;
+            this.url ??= "/route";
+            this.offset ??= -1;
+            this.enabled ??= false;
+            this.tags ??= ["a", "b"];
+            this.name ??= \`plain\`;
+            return this;
+          }
+        }`,
+        errors: [
+          { messageId: "preferDefaultTag", data: { name: "expire", value: "30" } },
+          { messageId: "preferDefaultTag", data: { name: "url", value: '"/route"' } },
+          { messageId: "preferDefaultTag" },
+          { messageId: "preferDefaultTag" },
+          { messageId: "preferDefaultTag" },
+          { messageId: "preferDefaultTag" }
+        ]
+      },
+      {
+        code: `class MyParameters extends core.StoreParameters { load() { this.x ??= null; return this; } }`,
+        errors: [{ messageId: "preferDefaultTag" }]
+      }
+    ]
+  });
+
   tester.run("no-service-constructor-di", plugin.rules["no-service-constructor-di"], {
     valid: [
       `class MyService extends Service {

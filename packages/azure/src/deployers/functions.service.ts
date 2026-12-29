@@ -54,11 +54,6 @@ export class AzureFunctionsDeployerParameters
  */
 export class AzureFunctionsDeployer extends AzureArmDeployer<AzureFunctionsDeployerParameters> implements Deployer {
   /**
-   * Parameters
-   */
-  static Parameters = AzureFunctionsDeployerParameters;
-
-  /**
    * Write the generated ARM template for review.
    * @param output - Optional template output path
    * @returns Generated ARM template

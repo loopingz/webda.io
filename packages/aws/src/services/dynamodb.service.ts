@@ -95,10 +95,12 @@ export class DynamoStoreParameters extends StoreParameters implements AWSService
    * Per-model table name overrides, keyed by model identifier
    *
    * Models not listed use `table`
+   * @default {}
    */
   tables?: { [modelIdentifier: string]: string };
   /**
    * Additional global indexes
+   * @default {}
    */
   globalIndexes?: DynamoGlobalIndexes;
   /**
@@ -125,8 +127,6 @@ export class DynamoStoreParameters extends StoreParameters implements AWSService
     if (this.table === undefined) {
       throw new WebdaError.CodeError("DYNAMODB_TABLE_PARAMETER_REQUIRED", "Need to define a table at least");
     }
-    this.globalIndexes ??= {};
-    this.tables ??= {};
     return this;
   }
 }

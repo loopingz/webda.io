@@ -107,18 +107,6 @@ export class AuditServiceParameters extends ServiceParameters {
   exposeReadOperations?: boolean;
 
   /**
-   * Load parameters and defaults
-   * @param params - the service parameters
-   * @returns this for chaining
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.level ??= "all";
-    this.operations ??= ["*"];
-    return this;
-  }
-
-  /**
    * Check if an operation is included by this configuration
    * @param operationId - the operation identifier
    * @returns true if the operation is included

@@ -3,6 +3,7 @@ import modelActionDecorator from "./rules/model-action-decorator.js";
 import modelExtendsCoreModel from "./rules/model-extends-core-model.js";
 import noCriticalRead from "./rules/no-critical-read.js";
 import noLoadParameters from "./rules/no-load-parameters.js";
+import preferDefaultTag from "./rules/prefer-default-tag.js";
 import modelAttributeVisibility from "./rules/model-attribute-visibility.js";
 import noManualServiceInstantiation from "./rules/no-manual-service-instantiation.js";
 import noServiceConstructorDi from "./rules/no-service-constructor-di.js";
@@ -23,6 +24,7 @@ export const rules = {
   "no-manual-service-instantiation": noManualServiceInstantiation,
   "no-service-constructor-di": noServiceConstructorDi,
   "no-load-parameters": noLoadParameters,
+  "prefer-default-tag": preferDefaultTag,
   "no-critical-read": noCriticalRead,
   "model-attribute-visibility": modelAttributeVisibility,
   "service-bean-decorator": serviceBeanDecorator,
@@ -64,6 +66,7 @@ plugin.configs = {
       "webda/no-manual-service-instantiation": "error",
       "webda/no-service-constructor-di": "error",
       "webda/no-load-parameters": "warn",
+      "webda/prefer-default-tag": "warn",
       "webda/no-critical-read": "error",
       "webda/model-attribute-visibility": "warn",
       "webda/service-bean-decorator": "warn",
@@ -84,6 +87,7 @@ plugin.configs = {
       "webda/no-manual-service-instantiation": "error",
       "webda/no-service-constructor-di": "error",
       "webda/no-load-parameters": "error",
+      "webda/prefer-default-tag": "error",
       "webda/no-critical-read": "error",
       "webda/model-attribute-visibility": "error",
       "webda/service-bean-decorator": "error",

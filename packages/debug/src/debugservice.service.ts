@@ -162,10 +162,6 @@ export class DebugServiceParameters extends ServiceParameters {
  * @WebdaModda
  */
 export class DebugService extends Service<DebugServiceParameters> {
-  /**
-   * Parameters
-   */
-  static Parameters = DebugServiceParameters;
   /** Ring buffer of recent HTTP requests */
   requestLog: RequestLog = new RequestLog();
   /** Ring buffer of application log entries */

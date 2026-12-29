@@ -57,6 +57,7 @@ export class CaptchaServiceParameters extends ServiceParameters {
   tokenHeader: string = "x-captcha-token";
   /**
    * JSON/form body field names checked for the CAPTCHA token
+   * @default ["captchaToken", "g-recaptcha-response", "cf-turnstile-response", "h-captcha-response"]
    */
   tokenBodyFields: string[] = ["captchaToken", "g-recaptcha-response", "cf-turnstile-response", "h-captcha-response"];
   /**
@@ -68,22 +69,6 @@ export class CaptchaServiceParameters extends ServiceParameters {
    * @default 10000
    */
   maxTokenLength: number = 10_000;
-
-  /**
-   * Load and apply defaults to parameters
-   * @param params - raw parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.provider ??= "google";
-    this.minScore ??= 0.5;
-    this.timeoutMs ??= 5000;
-    this.tokenHeader ??= "x-captcha-token";
-    this.maxTokenLength ??= 10_000;
-    this.tokenBodyFields ??= ["captchaToken", "g-recaptcha-response", "cf-turnstile-response", "h-captcha-response"];
-    return this;
-  }
 }
 
 /**
@@ -94,9 +79,6 @@ export class CaptchaServiceParameters extends ServiceParameters {
  */
 @Bean
 export class CaptchaService<T extends CaptchaServiceParameters = CaptchaServiceParameters> extends Service<T> {
-  /** Service parameters class */
-  static Parameters = CaptchaServiceParameters;
-
   /** Registered providers indexed by name */
   protected providers: Map<string, CaptchaProvider> = new Map();
   /** Provider built from the parameters, if any */

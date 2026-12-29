@@ -117,18 +117,6 @@ export class FireStoreParameters extends StoreParameters {
    * @default []
    */
   compoundIndexes!: FireStoreIndex[];
-
-  /**
-   * @override
-   * @param params - raw parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.compoundIndexes ??= [];
-    this.collections ??= {};
-    return this;
-  }
 }
 
 /**

@@ -103,14 +103,6 @@ export class PostgresQueueParameters extends QueueParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.table ??= "webda_queue";
-    this.visibilityTimeout ??= 30;
-    this.batchSize ??= 10;
-    this.usePool ??= true;
-    this.autoCreateTable ??= true;
-    this.notify ??= true;
-    this.waitTimeout ??= 20;
-    this.reconnectDelay ??= 500;
     this.heartbeatInterval ??= HEARTBEAT_INTERVAL;
     return this;
   }

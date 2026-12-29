@@ -32,7 +32,7 @@ export async function examples() {
     await item.delete();
   }
   useRepository(Note).on("Created", event => useLog("INFO", "Note created", event));
-  return { results, continuationToken, same };
+  return { count: results.length, continuationToken, same: same.results.length };
 }
 ```
 

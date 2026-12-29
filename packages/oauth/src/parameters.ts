@@ -229,6 +229,7 @@ export class OAuthServerParameters extends ServiceParameters {
    * Hosts allowed to serve Client ID Metadata Documents.
    * Empty (default): any public host is accepted. Non-empty: only these hosts are accepted, and they bypass the
    * private address check (so internal hosts can be listed)
+   * @default []
    */
   clientMetadataHosts: string[];
   /**
@@ -339,7 +340,6 @@ export class OAuthServerParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.url ??= "/oauth";
     this.clients = { ...(this.clients ?? {}) };
     const cli = Object.prototype.hasOwnProperty.call(this.clients, WEBDA_CLI_CLIENT_ID)
       ? this.clients[WEBDA_CLI_CLIENT_ID]
@@ -352,26 +352,7 @@ export class OAuthServerParameters extends ServiceParameters {
     }
     this.clientRedirectSchemes ??= [...CLIENT_REDIRECT_SCHEMES];
     validateSchemes(this.clientRedirectSchemes);
-    this.resources ??= [];
-    this.clientMetadataDocuments ??= true;
-    this.clientMetadataHosts ??= [];
-    this.clientMetadataTimeout ??= 5;
-    this.clientMetadataCacheTtl ??= 3600;
-    this.clientMetadataPorts ??= [443];
-    this.clientMetadataStaleTtl ??= 86400;
-    this.clientMetadataRateLimit ??= 20;
-    this.clientMetadataRateWindow ??= 600;
-    this.clientMetadataMaxRequests ??= 20;
     validateDocuments(this);
-    this.codeTtl ??= 60;
-    this.deviceCodeTtl ??= 600;
-    this.devicePollInterval ??= 5;
-    this.rememberConsent ??= true;
-    this.rememberConsentTtl ??= 90 * 24 * 3600;
-    this.registrationUnusedTtl ??= 86400;
-    this.registrationIdleTtl ??= 7776000;
-    this.registrationRateLimit ??= 20;
-    this.registrationRateWindow ??= 3600;
     return this;
   }
 }

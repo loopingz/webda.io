@@ -105,6 +105,7 @@ export class CryptoServiceParameters extends ServiceParameters {
    *
    * https://nodejs.org/api/crypto.html#cryptogeneratekeypairsynctype-options
    * https://nodejs.org/docs/latest-v14.x/api/crypto.html#crypto_crypto_generatekeypairsync_type_options
+   * @default "rsa"
    */
   asymetricType: "rsa" | "dsa" | "ec" | "ed25519" | "ed448" | "x25519" | "x448" | "dh";
   /**
@@ -172,15 +173,9 @@ export class CryptoServiceParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.autoRotate ??= 30;
-    this.keyLifespan ??= 720;
-    this.keysRefresh ??= 60;
-    this.symetricKeyLength ??= 256;
     if (!(this.symetricKeyLength >= 128)) {
       throw new Error("symetricKeyLength must be 128 bits at least");
     }
-    this.symetricCipher ??= "aes-256-ctr";
-    this.asymetricType ??= "rsa";
     this.asymetricOptions ??= {};
     this.asymetricOptions.modulusLength ??= 2048;
     this.asymetricOptions.privateKeyEncoding ??= {};

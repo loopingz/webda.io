@@ -160,10 +160,6 @@ export class ServiceBusQueueParameters extends QueueParameters implements Servic
  */
 export class ServiceBusQueue<T = any> extends Queue<T, ServiceBusQueueParameters> implements AzureContributor {
   /**
-   * Parameters
-   */
-  static Parameters = ServiceBusQueueParameters;
-  /**
    * Client
    */
   protected client!: ServiceBusClient;
@@ -364,10 +360,6 @@ export class ServiceBusPubSub<T = any>
   extends PubSubService<T, ServiceBusPubSubParameters>
   implements AzureContributor
 {
-  /**
-   * Parameters
-   */
-  static Parameters = ServiceBusPubSubParameters;
   /**
    * Client
    */

@@ -327,6 +327,51 @@ export function extractSchemaDefaults(schema?: JSONSchema7): {
   return { defaults, templates };
 }
 
+/** The literal and the templated defaults of a schema */
+type SchemaDefaults = { defaults?: Record<string, unknown>; templates?: Record<string, ParameterDefaultTemplate> };
+
+/**
+ * The defaults of the parameters classes, from the schema of the module that declares them
+ *
+ * Shared by every copy of this module in the process: a test loads this package both compiled and from its sources.
+ */
+const schemaDefaults: { classes: WeakMap<object, SchemaDefaults>; names: Map<string, SchemaDefaults | null> } = ((
+  globalThis as any
+)[Symbol.for("webda.parametersDefaults")] ??= { classes: new WeakMap(), names: new Map() });
+
+/**
+ * Give a parameters class the defaults of its schema: an object of this class, or of a subclass that has none of its
+ * own, then gets them from `load()` wherever it is created
+ * @param parametersClass - the parameters class
+ * @param schema - its JSON Schema
+ */
+export function registerParametersDefaults(parametersClass: object, schema?: JSONSchema7): void {
+  const found = extractSchemaDefaults(schema);
+  if (found.defaults || found.templates) {
+    schemaDefaults.classes.set(parametersClass, found);
+  } else {
+    schemaDefaults.classes.delete(parametersClass);
+  }
+}
+
+/**
+ * Give the defaults of a schema to every parameters class of this name
+ *
+ * For tests only: they load a class from its sources while the module declares the compiled one, so the class
+ * cannot be the key. A name declared with two different sets of defaults gets none.
+ * @param name - the name of the parameters class
+ * @param schema - its JSON Schema
+ */
+export function registerParametersDefaultsByName(name: string, schema?: JSONSchema7): void {
+  const found = extractSchemaDefaults(schema);
+  const known = schemaDefaults.names.get(name);
+  if (known === undefined) {
+    schemaDefaults.names.set(name, found);
+  } else if (JSON.stringify(known) !== JSON.stringify(found)) {
+    schemaDefaults.names.set(name, null);
+  }
+}
+
 /**
  * Typed configuration parameters shared by services, models and behaviors
  */
@@ -404,6 +449,16 @@ export class Parameters {
    */
   load(params: any = {}): this {
     Object.assign(this, params);
+    if (!this.defaults && !this.defaultTemplates) {
+      for (let type = this.constructor; type && type !== Function.prototype; type = Object.getPrototypeOf(type)) {
+        const found = schemaDefaults.classes.get(type) ?? schemaDefaults.names.get(type.name);
+        if (found) {
+          this.defaults = found.defaults;
+          this.defaultTemplates = found.templates;
+          break;
+        }
+      }
+    }
     for (const name in this.defaults) {
       if ((this as any)[name] === undefined) {
         const value = this.defaults[name];

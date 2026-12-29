@@ -7012,6 +7012,7 @@
             "description": "Define the map of models\n* indicates all models\n\nkey is a Store name\nthe string[] represent all valids attributes to store files in * indicates all attributes"
           },
           "prefix": {
+            "default": "",
             "description": "Prefix",
             "type": "string"
           },

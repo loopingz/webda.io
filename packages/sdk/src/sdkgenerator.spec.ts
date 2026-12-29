@@ -6,6 +6,9 @@ import { join } from "node:path";
 import { vi } from "vitest";
 import { SampleAppTest } from "../test/sample-app.js";
 import { DEFAULT_SHARED_IMPORTS, SdkGenerator } from "./sdkgenerator.service.js";
+import { useSchemaDefaults } from "@webda/core/lib/test/objects.js";
+
+useSchemaDefaults();
 
 @suite
 class SdkGeneratorTest extends SampleAppTest {

@@ -30,9 +30,9 @@ export class MyService extends Service<MyServiceParameters> {
 
 `ServiceParameters` base fields:
 
-| Field     | Type     | Description                         |
-| --------- | -------- | ----------------------------------- |
-| `type`    | `string` | Service type (set by the framework) |
+| Field  | Type     | Description                         |
+| ------ | -------- | ----------------------------------- |
+| `type` | `string` | Service type (set by the framework) |
 
 ## The `@Bean` decorator
 
@@ -77,11 +77,11 @@ export class OrderService extends Service {
 
 `@Inject` signature: `@Inject(name, defaultName?, optional?)`
 
-| Argument      | Description                                                        |
-| ------------- | ------------------------------------------------------------------ |
-| `name`        | Service name OR `"params:key"` to read from `this.parameters[key]` |
+| Argument      | Description                                                                                   |
+| ------------- | --------------------------------------------------------------------------------------------- |
+| `name`        | Service name OR `"params:key"` to read from `this.parameters[key]`                            |
 | `defaultName` | When set, `name` is a parameter key (without `params:`) and this is the fallback service name |
-| `optional`    | If `true`, silently set to `undefined` when not found              |
+| `optional`    | If `true`, silently set to `undefined` when not found                                         |
 
 ## The `@Route` decorator
 
@@ -154,19 +154,21 @@ Define your service's configuration shape by extending `ServiceParameters`:
 import { ServiceParameters } from "@webda/core";
 
 export class PublisherParameters extends ServiceParameters {
+  /**
+   * @default ["twitter"]
+   */
   platforms: ("linkedin" | "twitter")[];
+  /**
+   * @default 280
+   */
   maxPostLength?: number;
-
-  load(params: any = {}): this {
-    super.load(params);
-    this.platforms ??= ["twitter"];
-    this.maxPostLength ??= 280;
-    return this;
-  }
 }
+
+export class Publisher extends Service<PublisherParameters> {}
 ```
 
-The `load(params)` method is called during service construction. Use `??=` to set defaults.
+Defaults are `@default` tags, applied before the `load()` of the class: see
+[Parameters](../../Concepts/Services/Services.md#parameters).
 
 ## Accessing services at runtime
 

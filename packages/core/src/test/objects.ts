@@ -4,7 +4,14 @@ import { Store, StoreFindResult, StoreParameters } from "../stores/store.js";
 import { Service } from "../services/service.js";
 import { LegacyIdentFixture } from "./legacyident.fixture.model.js";
 import { UnpackedApplication } from "../application/unpackedapplication.js";
-import { CachedModule, Configuration, SectionEnum, UnpackedConfiguration } from "../application/iconfiguration.js";
+import {
+  CachedModule,
+  Configuration,
+  SectionEnum,
+  UnpackedConfiguration,
+  WebdaModule
+} from "../application/iconfiguration.js";
+import { registerParametersDefaultsByName } from "../application/parameters.js";
 import { WorkerOutput } from "@webda/workout";
 import { execSync } from "node:child_process";
 import path from "node:path";
@@ -416,6 +423,27 @@ export class TestIdent extends LegacyIdentFixture {
 }
 
 /**
+ * Give the defaults of the schemas of a module to the parameters classes it names, whichever copy a test loads
+ * @param module - the module
+ */
+function registerModuleDefaults(module?: Partial<CachedModule>): void {
+  for (const entry of [...Object.values<any>(module?.moddas ?? {}), ...Object.values<any>(module?.beans ?? {})]) {
+    const name = entry.Configuration?.split(":")[1];
+    // The base class is shared by every service without parameters of its own
+    if (name && name !== "ServiceParameters" && entry.Schema) registerParametersDefaultsByName(name, entry.Schema);
+  }
+}
+
+/**
+ * Give the parameters classes of a package the defaults of their schema, for a test that builds them without an
+ * application (`new MyParameters().load({})`)
+ * @param moduleFolder - the folder of the package, with its `webda.module.json`
+ */
+export function useSchemaDefaults(moduleFolder: string = process.cwd()): void {
+  registerModuleDefaults(FileUtils.load(path.join(moduleFolder, "webda.module.json")));
+}
+
+/**
  * TestApplication ensure we load the typescript sources instead of compiled version
  *
  * Test use ts-node so to share same prototypes we need to load from the sources
@@ -493,6 +521,18 @@ export class TestApplication extends UnpackedApplication {
   filterModule(filename: string): boolean {
     filename = filename.replace(/\\/g, "/");
     return !filename.includes("/sample-app") && !filename.includes("/sample-apps/");
+  }
+
+  /**
+   * Give the defaults of the schemas by class name too: a module names the compiled classes, and a test builds the
+   * parameters of the sources (`new MyParameters().load({})`)
+   * @override
+   * @param module - the module
+   * @param parent - the folder of the module
+   */
+  async loadModule(module: WebdaModule, parent: string = this.applicationPath) {
+    await super.loadModule(module, parent);
+    registerModuleDefaults(module);
   }
 
   /**

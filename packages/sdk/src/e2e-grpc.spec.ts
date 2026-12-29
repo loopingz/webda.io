@@ -22,6 +22,10 @@ import { GrpcTransport } from "./client/grpc/index.js";
 import { HttpTransport } from "./client/http.js";
 import { SdkModel } from "./client/model.js";
 import type { SdkGenerator } from "./sdkgenerator.service.js";
+import { useSchemaDefaults } from "@webda/core/lib/test/objects.js";
+
+// GrpcService is added to the application without the module of its package
+useSchemaDefaults(join(import.meta.dirname, "../../grpc"));
 
 const protoDir = mkdtempSync(join(tmpdir(), "webda-sdk-grpc-"));
 const protoFile = join(protoDir, "app.proto");

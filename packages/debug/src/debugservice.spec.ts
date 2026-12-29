@@ -177,7 +177,7 @@ function createTestWsServer(): Promise<{
 // ---------------------------------------------------------------------------
 
 // Dynamic import so mocks are set up first
-const { DebugService, isAllowedOrigin } = await import("./debugservice.service.js");
+const { DebugService, DebugServiceParameters, isAllowedOrigin } = await import("./debugservice.service.js");
 const { WS_PROTOCOL, WS_TOKEN_PREFIX } = await import("./security.js");
 
 /**
@@ -1809,7 +1809,7 @@ class DebugServiceCollectDetailsTest {
 
   @test
   async coversParametersResponseBodyThrowAndEndpoints() {
-    const params = new DebugService.Parameters();
+    const params = new DebugServiceParameters();
     assert.strictEqual(params.captureRequests, true);
 
     // Response body throwing is swallowed

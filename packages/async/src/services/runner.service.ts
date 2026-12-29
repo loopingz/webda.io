@@ -12,17 +12,6 @@ export class RunnerParameters extends ServiceParameters {
    * @default []
    */
   actions?: string[];
-
-  /**
-   * @override
-   * @param params - the input parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.actions ??= [];
-    return this;
-  }
 }
 
 /**

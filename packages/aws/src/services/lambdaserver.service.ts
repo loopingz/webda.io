@@ -99,17 +99,6 @@ export class LambdaServerParameters extends GatewayServerParameters {
    * `"unsafe-any-service"` lets whoever may invoke the function call any public method of any service.
    */
   allowedLaunchServices?: string[] | "unsafe-any-service";
-
-  /**
-   * @override
-   * @param params - raw parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.waitForEmptyEventLoop ??= false;
-    return this;
-  }
 }
 
 /**

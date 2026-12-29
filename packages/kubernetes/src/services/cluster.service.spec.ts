@@ -3,6 +3,9 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { FakeApiServer } from "../../test/apiserver.js";
 import { KubernetesClusterService, KubernetesClusterServiceParameters } from "./cluster.service.js";
+import { useSchemaDefaults } from "@webda/core/lib/test/objects.js";
+
+useSchemaDefaults();
 
 @suite
 class KubernetesClusterServiceTest {

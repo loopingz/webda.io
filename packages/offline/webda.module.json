@@ -26,6 +26,7 @@
             "type": "number"
           },
           "models": {
+            "default": [],
             "description": "Models clients can sync; each must implement `Syncable`",
             "items": {
               "type": "string"
@@ -72,7 +73,6 @@
           }
         },
         "required": [
-          "models",
           "type"
         ],
         "type": "object",

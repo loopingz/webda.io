@@ -52,6 +52,12 @@
             "type": "number"
           },
           "tokenBodyFields": {
+            "default": [
+              "captchaToken",
+              "g-recaptcha-response",
+              "cf-turnstile-response",
+              "h-captcha-response"
+            ],
             "description": "JSON/form body field names checked for the CAPTCHA token",
             "items": {
               "type": "string"
@@ -206,6 +212,7 @@
         "description": "Configuration parameters for {@link Fail2BanService}",
         "properties": {
           "allowIps": {
+            "default": [],
             "description": "IP addresses or CIDR ranges, IPv4 or IPv6, exempt from Fail2Ban (e.g. `[\"127.0.0.1\", \"10.0.0.0/8\", \"fd00::/8\"]`)",
             "items": {
               "type": "string"
@@ -213,6 +220,7 @@
             "type": "array"
           },
           "allowUsers": {
+            "default": [],
             "description": "Authenticated user IDs exempt from Fail2Ban",
             "items": {
               "type": "string"
@@ -249,6 +257,7 @@
             "type": "boolean"
           },
           "ignoreOperations": {
+            "default": [],
             "description": "Regular expressions of operation IDs ignored by Fail2Ban (e.g. `[\"^Health\\\\.\"]`)",
             "items": {
               "type": "string"
@@ -256,6 +265,7 @@
             "type": "array"
           },
           "ignorePaths": {
+            "default": [],
             "description": "Regular expressions of request paths ignored by Fail2Ban (e.g. `[\"^/health$\"]`)",
             "items": {
               "type": "string"
@@ -283,6 +293,7 @@
             "type": "string"
           },
           "requireCaptchaOperations": {
+            "default": [],
             "description": "Regular expressions of operation IDs that always require a valid CAPTCHA token",
             "items": {
               "type": "string"
@@ -290,6 +301,7 @@
             "type": "array"
           },
           "requireCaptchaPaths": {
+            "default": [],
             "description": "Regular expressions of request paths that always require a valid CAPTCHA token",
             "items": {
               "type": "string"

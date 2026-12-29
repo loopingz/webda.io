@@ -117,8 +117,7 @@
             "type": "array"
           },
           "requireAuthentication": {
-            "default": false,
-            "description": "Require the request to carry an authenticated Webda session\n\nAny signed-in user is then a sender: restrict it with `allowedUsers`.",
+            "description": "Require the request to carry an authenticated Webda session\n\nAny signed-in user is then a sender: restrict it with `allowedUsers`. Set when `allowedUsers` is.",
             "type": "boolean"
           },
           "strict": {

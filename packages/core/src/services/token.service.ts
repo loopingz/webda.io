@@ -206,22 +206,6 @@ export class TokenServiceParameters extends ServiceParameters {
    * @default 10
    */
   refreshReuseInterval: number;
-
-  /**
-   * Load operation
-   * @param params - raw parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.accessTtl ??= 900;
-    this.refreshTtl ??= 2592000;
-    this.revocationCheck ??= true;
-    this.revocationCacheTtl ??= 10;
-    this.refreshGrace ??= 86400;
-    this.refreshReuseInterval ??= 10;
-    return this;
-  }
 }
 
 /**

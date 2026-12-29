@@ -82,7 +82,6 @@ export class FileBinaryParameters extends CloudBinaryParameters {
     if (this.folder && !this.folder.endsWith("/")) {
       this.folder += "/";
     }
-    this.maxSize ??= 10 * 1024 * 1024;
     // Remove trailing /
     if (this.url && this.url.endsWith("/")) {
       this.url = this.url.substring(0, this.url.length - 1);

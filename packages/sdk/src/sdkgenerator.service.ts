@@ -58,8 +58,6 @@ export class SdkGeneratorParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.outDir ??= ".webda/sdk";
-    this.models ??= true;
     this.sharedImports ??= [...DEFAULT_SHARED_IMPORTS];
     return this;
   }

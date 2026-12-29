@@ -20,14 +20,11 @@ export class DigestParameters extends ReminderParameters {
 
 /** @WebdaModda */
 export class Reminder extends Service<ReminderParameters> {
-  static Parameters = ReminderParameters;
-
   async remind() {}
 }
 
 /** @WebdaModda */
 export class Digest extends Service<DigestParameters> {
-  static Parameters = DigestParameters;
 }
 
 /** @WebdaModda */
@@ -41,8 +38,6 @@ export class Custom extends Service<ReminderParameters> {
 
 /** @WebdaModda */
 export class Reloaded extends Service<ReminderParameters> {
-  static Parameters = ReminderParameters;
-
   reload(params: any) {
     this.parameters = this.loadParameters(params);
   }

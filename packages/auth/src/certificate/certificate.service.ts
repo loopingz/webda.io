@@ -85,20 +85,6 @@ export class CertificateProviderParameters extends ServiceParameters {
    * @default 5000
    */
   cacheTtl: number;
-
-  /**
-   * Load operation
-   * @param params - raw parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.mode ??= "login";
-    this.identityField ??= "fingerprint256";
-    this.autoRegister ??= false;
-    this.cacheTtl ??= 5000;
-    return this;
-  }
 }
 
 /** Maximum number of certificates kept in the resolution cache */
@@ -191,11 +177,6 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
   extends Service<T>
   implements AuthProvider, CertificateResolver
 {
-  /**
-   * Parameters
-   */
-  static Parameters = CertificateProviderParameters;
-
   /**
    * Provider name
    */

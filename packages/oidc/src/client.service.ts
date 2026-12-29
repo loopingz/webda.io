@@ -45,20 +45,6 @@ export class OIDCClientParameters extends ServiceParameters {
    * @default 5000
    */
   requestTimeout: number;
-
-  /**
-   * @override
-   * @param params - the input parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.source ??= "self";
-    this.issuerService ??= "OIDCIssuer";
-    this.refreshMargin ??= 60;
-    this.requestTimeout ??= 5000;
-    return this;
-  }
 }
 
 /**

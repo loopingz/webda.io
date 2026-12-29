@@ -127,10 +127,12 @@ export class IAMServiceParameters extends ServiceParameters {
   scope: string[];
   /**
    * Policies defined in configuration (read-only)
+   * @default []
    */
   policies: PolicyDocument[];
   /**
    * Principal to policy names
+   * @default {}
    */
   attachments: Record<string, string[]>;
   /**
@@ -160,23 +162,6 @@ export class IAMServiceParameters extends ServiceParameters {
    * @default 300
    */
   maxStale: number;
-
-  /**
-   * @override
-   * @param params - the input parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.scope ??= ["*"];
-    this.policies ??= [];
-    this.attachments ??= {};
-    this.reloadDelay ??= 100;
-    this.reloadInterval ??= 300;
-    this.versionInterval ??= 5;
-    this.maxStale ??= 300;
-    return this;
-  }
 }
 
 /**

@@ -161,10 +161,6 @@ CryptoService.registerEncrypter("azure", azureEncrypter);
  */
 export class AzureKeyVault extends Service<AzureKeyVaultParameters> implements ConfigurationProvider, AzureContributor {
   /**
-   * Parameters
-   */
-  static Parameters = AzureKeyVaultParameters;
-  /**
    * Client
    */
   protected client!: SecretClient;

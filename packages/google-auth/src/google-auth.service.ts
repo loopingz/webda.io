@@ -82,19 +82,6 @@ export class GoogleParameters extends OAuthProviderParameters {
    * See https://developers.google.com/identity/protocols/oauth2/openid-connect#authenticationuriparameters
    */
   auth_options?: Record<string, any>;
-
-  /**
-   * Load operation
-   * @param params - raw parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.access_type ??= "online";
-    this.scope ??= ["openid", "email", "profile"];
-    this.audiences ??= [];
-    return this;
-  }
 }
 
 /**
@@ -110,11 +97,6 @@ export class GoogleAuthentication<T extends GoogleParameters = GoogleParameters>
   T,
   GoogleAuthEvents
 > {
-  /**
-   * Parameters
-   */
-  static Parameters = GoogleParameters;
-
   /**
    * Provider name
    */

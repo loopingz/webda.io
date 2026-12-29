@@ -31,20 +31,6 @@ export class ReactEmailParameters extends ServiceParameters {
    * Source to compiled prefix map, for example `{ "emails/": "lib/emails/" }`
    */
   sourceMap?: Record<string, string>;
-
-  /**
-   * Load operation
-   * @param params - raw parameters
-   * @returns this with the defaults
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.source ??= "./emails";
-    this.output ??= "./templates";
-    this.pretty ??= true;
-    this.fixApostrophes ??= true;
-    return this;
-  }
 }
 
 /**

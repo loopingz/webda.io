@@ -133,11 +133,13 @@ export class PrometheusParameters extends ServiceParameters {
   token?: string;
   /**
    * Labels to add
+   * @default {}
    */
   labels?: { [key: string]: string };
 
   /**
    * Prefix to add to metrics
+   * @default ""
    */
   prefix?: string;
 
@@ -148,11 +150,6 @@ export class PrometheusParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.url ??= "/metrics";
-    this.labels ??= {};
-    this.includeNodeMetrics ??= true;
-    this.includeRequestMetrics ??= true;
-    this.prefix ??= "";
     this.allowedSubnets ??= PRIVATE_NETWORKS;
     if (typeof this.allowedSubnets === "string") {
       this.allowedSubnets = (<string>this.allowedSubnets)

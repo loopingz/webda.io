@@ -116,17 +116,6 @@ export class ServiceRunnerParameters extends RunnerParameters {
    * @default 5000
    */
   logSaveDelay!: number;
-
-  /**
-   * @override
-   * @param params - the input parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.logSaveDelay ??= 5000;
-    return this;
-  }
 }
 
 /**

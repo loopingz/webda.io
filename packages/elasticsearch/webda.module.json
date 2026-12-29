@@ -36,6 +36,7 @@
             "additionalProperties": {
               "$ref": "#/definitions/IndexParameter"
             },
+            "default": {},
             "description": "Indexes to maintain, the key is the index name",
             "type": "object"
           },
@@ -77,6 +78,7 @@
           },
           "indexes": {
             "$ref": "#/definitions/indexes",
+            "default": {},
             "description": "Indexes to maintain, the key is the index name"
           },
           "type": {
@@ -90,7 +92,6 @@
         },
         "required": [
           "client",
-          "indexes",
           "type"
         ],
         "type": "object",

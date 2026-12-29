@@ -94,10 +94,6 @@ export class ResourceServiceParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.url ??= "resources";
-    this.cacheControl ??= "public, max-age=31536000";
-    this.indexCacheControl ??= "no-cache, no-store, must-revalidate";
-    this.rootRedirect ??= false;
     if (!this.url.startsWith("/")) {
       this.url = "/" + this.url;
     }
@@ -108,9 +104,6 @@ export class ResourceServiceParameters extends ServiceParameters {
     if (!this.folder.endsWith("/")) {
       this.folder += "/";
     }
-    this.index ??= "index.html";
-    this.indexFallback ??= true;
-    this.allowHiddenFiles ??= false;
     return this;
   }
 }

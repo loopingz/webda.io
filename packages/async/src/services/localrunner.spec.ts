@@ -6,7 +6,7 @@ import { spy, stub } from "sinon";
 import { AsyncTest } from "../../test/fixture.js";
 import { AsyncAction } from "../asyncaction.model.js";
 import { LocalRunner, LocalRunnerParameters } from "./localrunner.service.js";
-import { Runner, RunnerParameters } from "./runner.service.js";
+import { Runner } from "./runner.service.js";
 
 /**
  * Runner without implementation
@@ -75,7 +75,7 @@ class LocalRunnerTest extends AsyncTest {
     assert.strictEqual(runner.handleType("plop"), true);
     assert.strictEqual(runner.handleType("plop2"), false);
     assert.strictEqual(runner.runsInWorker(), false);
-    const fake = new FakeRunner("fake", new RunnerParameters().load({}));
+    const fake = new FakeRunner("fake", new LocalRunnerParameters().load({}));
     assert.deepStrictEqual(fake.getParameters().actions, []);
     assert.strictEqual(fake.handleType("plop"), false);
     // Parameters set without going through load

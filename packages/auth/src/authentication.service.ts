@@ -135,22 +135,6 @@ export class AuthenticationParameters extends ServiceParameters {
    * @default 300
    */
   reauthMaxAge: number;
-
-  /**
-   * Load operation
-   * @param params - raw parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.userModel ??= "Webda/User";
-    this.identModel ??= "Webda/Ident";
-    this.linking ??= "verified";
-    this.registration ??= true;
-    this.compatibility ??= { v3: true };
-    this.reauthMaxAge ??= 300;
-    return this;
-  }
 }
 
 /**
@@ -161,11 +145,6 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
   extends Service<T, AuthenticationEvents>
   implements IAuthenticationService
 {
-  /**
-   * Parameters
-   */
-  static Parameters = AuthenticationParameters;
-
   /**
    * Metrics
    */

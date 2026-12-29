@@ -28,14 +28,6 @@ export class OperationIdTransportParameters extends OperationsTransportParameter
     /** Release download base URL; the CLI defaults to the official GitHub releases when omitted */
     download_url?: string;
   };
-
-  /** @override */
-  load(params: any = {}): this {
-    super.load(params);
-    this.url ??= "/operations";
-    this.streamKeepAliveInterval ??= 20000;
-    return this;
-  }
 }
 
 /**

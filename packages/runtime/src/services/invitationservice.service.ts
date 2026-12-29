@@ -351,17 +351,11 @@ export class InvitationParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.authenticationService ??= "Authentication";
     if (typeof this.mapFields === "string") {
       this.mapFields = (<string>this.mapFields).split(",");
     }
     this.pendingAttribute ??= `${this.attribute}Pending`;
     this.revisionAttribute ??= `${this.pendingAttribute}Revision`;
-    this.notificationFields ??= [];
-    this.maxInvitations ??= 50;
-    this.maxNotificationsPerAddress ??= 5;
-    this.maxNotificationsPerInviter ??= 100;
-    this.notificationWindow ??= 86400;
     if (!this.multiple) {
       throw new Error(
         "multiple=false is not supported by the InvitationService: remove it, and leave the other objects in a listener of Invitation.Accepted"

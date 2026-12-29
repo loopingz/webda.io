@@ -101,6 +101,7 @@
             "type": "number"
           },
           "prefix": {
+            "default": "",
             "description": "Prefix",
             "type": "string"
           },

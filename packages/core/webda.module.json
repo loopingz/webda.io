@@ -861,6 +861,7 @@
             "description": "Options for asymetric generation"
           },
           "asymetricType": {
+            "default": "rsa",
             "description": "Type of asymetric key\n\nhttps://nodejs.org/api/crypto.html#cryptogeneratekeypairsynctype-options\nhttps://nodejs.org/docs/latest-v14.x/api/crypto.html#crypto_crypto_generatekeypairsync_type_options",
             "enum": [
               "rsa",
@@ -958,7 +959,6 @@
           }
         },
         "required": [
-          "asymetricType",
           "type"
         ],
         "type": "object",
@@ -2416,6 +2416,7 @@
             "type": "boolean"
           },
           "senders": {
+            "default": [],
             "description": "Notification service that will send\nThe order of the array is important if multiple is false\nWhen multiple is `false` the first available NotificationService will\nbe used, otherwise every available NotificationService will be used",
             "items": {
               "enum": [
@@ -2438,7 +2439,6 @@
           }
         },
         "required": [
-          "senders",
           "type"
         ],
         "type": "object",
@@ -2523,6 +2523,7 @@
             "additionalProperties": {
               "type": "string"
             },
+            "default": {},
             "description": "Labels to add",
             "type": "object"
           }
@@ -2552,6 +2553,7 @@
           },
           "labels": {
             "$ref": "#/definitions/labels",
+            "default": {},
             "description": "Labels to add"
           },
           "partitionHistogram": {
@@ -2563,6 +2565,7 @@
             "type": "number"
           },
           "prefix": {
+            "default": "",
             "description": "Prefix to add to metrics",
             "type": "string"
           },

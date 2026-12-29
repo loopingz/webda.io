@@ -22,6 +22,7 @@ export class TemplateServiceParameters extends ServiceParameters {
   engine?: string;
   /**
    * Engine options, keyed by engine name, passed to the engine `configure`
+   * @default {}
    */
   engines?: Record<string, any>;
   /**
@@ -29,20 +30,6 @@ export class TemplateServiceParameters extends ServiceParameters {
    * @default true
    */
   cache?: boolean;
-
-  /**
-   * Apply the defaults
-   * @param params - raw parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.folders ??= ["./templates"];
-    this.engine ??= "mustache";
-    this.engines ??= {};
-    this.cache ??= true;
-    return this;
-  }
 }
 
 /**

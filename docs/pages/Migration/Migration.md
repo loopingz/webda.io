@@ -533,6 +533,32 @@ configuration before the first start in production.
 When two stores have the same model in their `models`, a warning names the one that serves it. It was the first one in
 Webda 3, it is the last one now: keep the model in one store only.
 
+## Parameters of the services
+
+One way declares the parameters of a service: an exported class extending `ServiceParameters`, given to `Service` as its
+type argument, with its defaults in `@default` tags. See [Parameters](../Concepts/Services/Services.md#parameters).
+
+| Before                                                 | Now                                                                              |
+| ------------------------------------------------------ | -------------------------------------------------------------------------------- |
+| `class MyParameters extends Service.Parameters`        | `class MyParameters extends ServiceParameters`: `Service.Parameters` is removed  |
+| `static Parameters = MyParameters;` on a service       | remove it, nothing read it: `class MyService extends Service<MyParameters>`      |
+| `this.port ??= 587;` in the `load()` of the parameters | `@default 587` on `port`; the `webda/prefer-default-tag` ESLint rule reports it  |
+| `port: number = 587;`                                  | `@default 587` on `port`: the default is then in the schema of the configuration |
+
+`static Parameters` stays the declaration of the parameters of a model or of a behavior.
+
+The start now warns about a key of a service that is not one of its parameters, a typo most often:
+`Service Mailer (Webda/Mailer) ignores 'prot': not a parameter of this service`. The key was already ignored. The global
+`parameters` are not checked, as they are given to every service.
+
+The services of the framework declare their literal defaults with `@default` only. A parameter set to `null` in the
+configuration keeps `null`: remove the key to get the default.
+
+The defaults come from the schema that `webdac build` writes in `webda.module.json`. A test that builds parameters itself
+(`new MyParameters().load({})`) gets them once its application is loaded (`WebdaApplicationTest`), or after
+`useSchemaDefaults()` (from `@webda/core/lib/test`) when it has no application. The parameters class shared by several
+services (an abstract one) has no schema, so no default: build the class of a service.
+
 ## Services that are not an object
 
 A service whose value is `false` or `null`, or a YAML key without value, stops the start: the error names the service and

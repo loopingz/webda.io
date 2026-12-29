@@ -220,7 +220,7 @@ class MemoryQueueTest extends QueueTest {
       [1, 2, 3, 4].map(n => queue.getIdleDelay(n)),
       [50, 100, 200, 400]
     );
-    assert.strictEqual(new MemoryQueueParameters().load().maxIdleDelay, undefined, "250ms is applied by consume");
+    assert.strictEqual(new MemoryQueueParameters().load().maxIdleDelay, 250);
     // 10, 20, 40 then capped at 40ms: about 3 + (400 - 70) / 40 receives
     const { calls } = await this.consumeFor(
       { idleDelayer: { type: "exponential", interval: 10 }, maxIdleDelay: 40 },

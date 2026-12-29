@@ -11,6 +11,11 @@ import { WorkflowInstance } from "./models/workflowinstance.model.js";
 import { WorkflowTask } from "./models/workflowtask.model.js";
 import { SignalTargetsTestBase } from "../test/targets.js";
 import { SQLiteStore, SQLiteStoreParameters } from "../test/sqlite.js";
+import { useSchemaDefaults } from "@webda/core/lib/test/objects.js";
+import { join } from "node:path";
+
+// SQLiteStore comes from the sources of its package, whose module is not loaded
+useSchemaDefaults(join(import.meta.dirname, "../../sqlite"));
 
 @suite
 class SQLTest extends SignalTargetsTestBase {

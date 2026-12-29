@@ -300,6 +300,7 @@
             "type": "boolean"
           },
           "options": {
+            "default": {},
             "description": "Additional options for Mongo connetion\n\nShould be typed with MongoClientOptions but not available due to bug in ts-json-schema-generator\nhttps://docs.mongodb.com/manual/reference/connection-string\n\nCan be encrypted with `webda config encrypt`",
             "x-webda-secret": [
               "auth.password",

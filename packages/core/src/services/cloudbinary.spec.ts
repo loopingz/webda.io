@@ -81,8 +81,6 @@ export class FakeCloudBinaryTest extends WebdaApplicationTest {
     service.getParameters().prefix = "prefix";
     assert.strictEqual(service._getKey("0a5b", "plop"), "prefix/0a5b/plop");
 
-    assert.strictEqual(new CloudBinaryParameters().load({}).prefix, "");
-
     sinon.stub(service, "deleteSuccess").resolves();
     const model = new CoreModel();
     registerRepository(CoreModel, new MemoryRepository(CoreModel, ["uuid"]));

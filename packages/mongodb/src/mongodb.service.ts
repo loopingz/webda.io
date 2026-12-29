@@ -55,6 +55,7 @@ export class MongoParameters extends StoreParameters {
    *
    * Can be encrypted with `webda config encrypt`
    * @secret auth.password,tlsCertificateKeyFilePassword
+   * @default {}
    */
   options?: any;
   /**
@@ -86,7 +87,6 @@ export class MongoParameters extends StoreParameters {
     if (this.mongoUrl === undefined) {
       throw new Error("An URL is required for MongoDB service");
     }
-    this.options ??= {};
     return this;
   }
 }

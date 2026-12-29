@@ -3,6 +3,9 @@ import * as assert from "assert";
 import { EventEmitter } from "events";
 import { HttpContext } from "@webda/core";
 import { createHttpHeader, ProxyParameters, ProxyService } from "./proxy.service.js";
+import { useSchemaDefaults } from "@webda/core/lib/test";
+
+useSchemaDefaults();
 
 /**
  * @param proxyHeaders - whether X-Forwarded-* headers are added

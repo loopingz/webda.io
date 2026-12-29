@@ -124,6 +124,7 @@
             "type": "string"
           },
           "runners": {
+            "default": [],
             "description": "Runners to use",
             "items": {
               "type": "string"
@@ -150,7 +151,6 @@
           }
         },
         "required": [
-          "runners",
           "type"
         ],
         "type": "object",

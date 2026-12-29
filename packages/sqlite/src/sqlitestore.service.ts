@@ -25,17 +25,6 @@ export class SQLiteStoreParameters extends SQLStoreParameters implements SQLiteC
    * Extra PRAGMAs run on open, e.g. { cache_size: -64000 }
    */
   pragmas?: Record<string, string | number>;
-
-  /**
-   * @override
-   * @param params - raw parameters
-   * @returns this
-   */
-  load(params: any): this {
-    super.load(params);
-    this.busyTimeout ??= 5000;
-    return this;
-  }
 }
 
 /**

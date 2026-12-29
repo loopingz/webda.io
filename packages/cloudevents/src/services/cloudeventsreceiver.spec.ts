@@ -19,6 +19,9 @@ import {
   CloudEventsReceiver,
   CloudEventsReceiverParameters
 } from "./cloudeventsreceiver.service.js";
+import { useSchemaDefaults } from "@webda/core/lib/test/objects.js";
+
+useSchemaDefaults();
 
 /**
  * A service declaring handlers with the decorator

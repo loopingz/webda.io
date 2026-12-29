@@ -29,6 +29,7 @@
           },
           "engines": {
             "$ref": "#/definitions/Record%3Cstring%2C%20any%3E",
+            "default": {},
             "description": "Engine options, keyed by engine name, passed to the engine `configure`"
           },
           "folders": {

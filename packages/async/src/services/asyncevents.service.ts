@@ -135,18 +135,6 @@ export class EventServiceParameters extends ServiceParameters {
    * @default false
    */
   sync!: boolean;
-
-  /**
-   * @override
-   * @param params - the input parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.queues ??= {};
-    this.sync ??= false;
-    return this;
-  }
 }
 
 /**

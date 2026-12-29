@@ -1,21 +1,16 @@
-import { Operation, Service, setOperationSubject, useLog } from "@webda/core";
+import { Operation, Service, ServiceParameters, setOperationSubject, useLog } from "@webda/core";
 import { Post } from "../models/Post.model.js";
 
 /**
  * Parameters for the Publisher service
  */
-export class PublisherParameters extends Service.Parameters {}
+export class PublisherParameters extends ServiceParameters {}
 
 /**
  * Publisher implementation
  * @WebdaModda
  */
 export class Publisher<T extends PublisherParameters = PublisherParameters> extends Service<T> {
-  /**
-   * Parameters
-   */
-  static Parameters = PublisherParameters;
-
   /**
    * Publish a message
    * @param message message to publish

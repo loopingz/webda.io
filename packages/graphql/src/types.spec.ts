@@ -29,6 +29,9 @@ import { AnyScalarType } from "./types/any.js";
 import { DateScalar } from "./types/date.js";
 import { restoreInputKeys, toGraphQLName } from "./names.js";
 import { GraphQLLong } from "./types/long.js";
+import { useSchemaDefaults } from "@webda/core/lib/test/objects.js";
+
+useSchemaDefaults();
 
 /**
  * @returns a service double with the converter state

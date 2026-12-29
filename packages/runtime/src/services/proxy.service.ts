@@ -313,9 +313,6 @@ export class ProxyParameters extends ServiceParameters {
     if (typeof this.backend === "string" && this.backend.endsWith("/")) {
       this.backend = this.backend.substring(0, this.backend.length - 1);
     }
-    this.proxyHeaders ??= true;
-    this.forwardCredentials ??= false;
-    this.timeout ??= 30000;
     return this;
   }
 }

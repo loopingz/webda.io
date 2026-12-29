@@ -11,18 +11,19 @@ A service lives in `src/services/<name>.service.ts` (the build fails on a servic
 `Service` and has a parameters class.
 
 ```typescript title="src/services/task.service.ts"
-import { Operation, Service, useLog } from "@webda/core";
+import { Operation, Service, ServiceParameters, useLog } from "@webda/core";
 import { Task } from "../models/Task.model.js";
 
 /**
  * Parameters of TaskService, set in webda.config.json
  */
-export class TaskServiceParameters extends Service.Parameters {
+export class TaskServiceParameters extends ServiceParameters {
   /**
    * Maximum number of tasks counted by the summary
    * @minimum 1
+   * @default 1000
    */
-  maxTasks: number = 1000;
+  maxTasks: number;
 }
 
 /**
@@ -31,8 +32,6 @@ export class TaskServiceParameters extends Service.Parameters {
  * @WebdaModda
  */
 export class TaskService<T extends TaskServiceParameters = TaskServiceParameters> extends Service<T> {
-  static Parameters = TaskServiceParameters;
-
   /**
    * Count the open and finished tasks of a project
    * @param project - project uuid
@@ -72,19 +71,18 @@ A service decorated with `@Bean` is a singleton of your application: it starts w
 come from a dependency.
 
 ```typescript title="src/services/report.service.ts"
-import { Bean, Operation, Service } from "@webda/core";
+import { Bean, Operation, Service, ServiceParameters } from "@webda/core";
 
-export class ReportServiceParameters extends Service.Parameters {
+export class ReportServiceParameters extends ServiceParameters {
   /**
    * Who receives the reports
+   * @default []
    */
-  recipients: string[] = [];
+  recipients: string[];
 }
 
 @Bean
 export class ReportService<T extends ReportServiceParameters = ReportServiceParameters> extends Service<T> {
-  static Parameters = ReportServiceParameters;
-
   @Operation()
   async daily(): Promise<string> {
     return `Sent to ${this.parameters.recipients.length} recipients`;
@@ -112,8 +110,6 @@ Webda creates the services; never instantiate one with `new`.
 
 ```typescript
 export class TaskService<T extends TaskServiceParameters = TaskServiceParameters> extends Service<T> {
-  static Parameters = TaskServiceParameters;
-
   /**
    * Validate the configuration; synchronous, called before init
    */

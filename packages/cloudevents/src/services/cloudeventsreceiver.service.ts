@@ -162,9 +162,7 @@ export class CloudEventsReceiverParameters extends ServiceParameters {
   /**
    * Require the request to carry an authenticated Webda session
    *
-   * Any signed-in user is then a sender: restrict it with `allowedUsers`.
-   *
-   * @default false
+   * Any signed-in user is then a sender: restrict it with `allowedUsers`. Set when `allowedUsers` is.
    */
   requireAuthentication?: boolean;
   /**
@@ -187,13 +185,7 @@ export class CloudEventsReceiverParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.url ??= "/cloudevents";
-    this.strict ??= false;
-    this.dedupe ??= false;
-    this.dedupeTtl ??= 3600000;
-    this.dedupeSize ??= 10000;
     this.requireAuthentication ??= !!this.allowedUsers;
-    this.allowAnonymous ??= false;
     return this;
   }
 }

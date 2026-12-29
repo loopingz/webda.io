@@ -58,22 +58,6 @@ export class SQLitePubSubParameters extends ServiceParameters implements SQLiteC
    * Extra PRAGMAs run on open
    */
   pragmas?: Record<string, string | number>;
-
-  /**
-   * @override
-   * @param params - the input parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.table ??= "webda_pubsub";
-    this.pollInterval ??= 100;
-    this.retention ??= 60;
-    this.batchSize ??= 100;
-    this.autoCreateTable ??= true;
-    this.busyTimeout ??= 5000;
-    return this;
-  }
 }
 
 /**

@@ -310,18 +310,9 @@ export class HttpServerParameters extends ServiceParameters {
   ): this {
     super.load(params);
     this.requestLimit ??= 10 * 1024 * 1024;
-    this.requestTimeout ??= 60000;
     this.trustedProxies = parseTrustedProxies(params.trustedProxies);
-    this.maxConcurrentStreams ??= 250;
     this.clientAuth ??= this.clientCa ? "optional" : "none";
-    this.clientCertHeaderFormat ??= "traefik";
     this.healthPath ??= process.env.WEBDA_HEALTH_PATH || undefined;
-    this.healthDetails ??= false;
-    this.shutdownGracePeriod ??= 10000;
-    this.connectionTimeout ??= 300000;
-    this.upgradeTimeout ??= 10000;
-    this.maxRequestsPerSocket ??= 10000;
-    this.onUnhandledRejection ??= "log";
     return this;
   }
 }

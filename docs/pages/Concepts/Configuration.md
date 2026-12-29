@@ -38,7 +38,8 @@ fully qualified model identifier and select each behavior by its attribute name:
 }
 ```
 
-Models and behaviors declare an exported parameter class through `static Parameters`:
+Models and behaviors declare an exported parameter class through `static Parameters` (a service does not: its
+parameters class is the type argument of `Service`, see [Services](./Services/Services.md#parameters)):
 
 ```typescript
 import { Parameters, User, useModelParameters } from "@webda/core";

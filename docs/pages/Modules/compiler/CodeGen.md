@@ -306,7 +306,7 @@ the parameters class of the service without argument, then calls its `load()` wi
 | Before | After |
 | --- | --- |
 | `constructor(params) { super(params); ... }` on a parameters class | `load(params): this { super.load(params); ...; return this; }` |
-| `loadParameters(params) { return new MyParameters(params); }` on a service | `static Parameters = MyParameters;` |
+| `loadParameters(params) { return new MyParameters(params); }` on a service | removed: the type argument of `Service<MyParameters>` names the class |
 
 A constructor or a `loadParameters()` that does anything else is reported and left alone. The module also reports:
 

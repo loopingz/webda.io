@@ -14,6 +14,10 @@ import { GraphQLTransport } from "./client/graphql/index.js";
 import { HttpTransport } from "./client/http.js";
 import { Link, SdkModel } from "./client/model.js";
 import type { SdkGenerator } from "./sdkgenerator.service.js";
+import { useSchemaDefaults } from "@webda/core/lib/test/objects.js";
+
+// GraphQLService is added to the application without the module of its package
+useSchemaDefaults(join(import.meta.dirname, "../../graphql"));
 
 /**
  * The generated SDK, driven through the `GraphQLService` of `sample-app`: queries and mutations over HTTP,

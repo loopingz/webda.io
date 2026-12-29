@@ -29,17 +29,6 @@ export class GCPQueueParameters extends QueueParameters {
    * @default "consumer"
    */
   mode?: "consumer" | "receiver";
-
-  /**
-   * @override
-   * @param params - the input parameters
-   * @returns this
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.mode ??= "consumer";
-    return this;
-  }
 }
 
 /**

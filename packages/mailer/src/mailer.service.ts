@@ -49,6 +49,7 @@ export class MailerParameters extends ServiceParameters {
   sender?: string;
   /**
    * Rendering options
+   * @default {}
    */
   emailTemplateOptions?: {
     /**
@@ -202,22 +203,6 @@ export class MailerParameters extends ServiceParameters {
    * Return a stream instead of sending the message
    */
   streamTransport?: boolean;
-
-  /**
-   * Load and apply defaults to the mailer parameters
-   *
-   * `templates` and `templatesEngine` stay undefined when not configured: being set is what makes the
-   * mailer use its own renderer instead of the TemplateService
-   *
-   * @param params - Raw parameters to load
-   * @returns this instance with defaults applied
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.templateService ??= "TemplateService";
-    this.emailTemplateOptions ??= {};
-    return this;
-  }
 }
 
 /**

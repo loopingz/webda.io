@@ -72,20 +72,6 @@ export class PostgresParameters extends SQLStoreParameters {
    * @default "READ COMMITTED"
    */
   transactionIsolation?: PostgresIsolationLevel;
-
-  /**
-   * @override
-   * @param params - raw parameters
-   * @returns this
-   */
-  load(params: any): this {
-    super.load(params);
-    this.usePool ??= false;
-    this.transactionIsolation ??= "READ COMMITTED";
-    this.viewPrefix ??= "";
-    this.views ??= [".*"];
-    return this;
-  }
 }
 
 /**

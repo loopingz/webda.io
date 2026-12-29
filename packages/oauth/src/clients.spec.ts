@@ -4,6 +4,9 @@ import { describe, it, expect, vi } from "vitest";
 import { ClientRegistry, isPrivateAddress, rateLimitKey } from "./clients.js";
 import { OAuthServerParameters, WEBDA_CLI_CLIENT } from "./parameters.js";
 import { OAuthError } from "./errors.js";
+import { useSchemaDefaults } from "@webda/core/lib/test/objects.js";
+
+useSchemaDefaults();
 
 const params = (p: any = {}) => new OAuthServerParameters().load({ loginUrl: "/login", ...p });
 

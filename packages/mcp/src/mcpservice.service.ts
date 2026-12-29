@@ -147,23 +147,10 @@ export class McpServiceParameters extends OperationsTransportParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.url ??= "/mcp";
-    this.resources ??= { models: ["*"] };
     if (this.resources) {
+      this.resources ??= { models: ["*"] };
       this.resources.models ??= ["*"];
     }
-    this.sessionTimeout ??= 1800;
-    this.allowedOrigins ??= [];
-    this.allowedHosts ??= ["localhost", "127.0.0.1", "::1"];
-    this.maxSessions ??= 1000;
-    this.maxOutputBytes ??= 1048576;
-    this.maxSessionCalls ??= 16;
-    this.maxCallerCalls ??= 25;
-    this.maxAnonymousCalls ??= 100;
-    this.abandonDelay ??= 30;
-    this.stdio ??= {};
-    this.listOutOfScopeTools ??= false;
-    this.forwardHeaders ??= [];
     return this;
   }
 }

@@ -1,6 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { OAuthServer } from "./oauthserver.service.js";
 import { OAuthServerParameters } from "./parameters.js";
+import { useSchemaDefaults } from "@webda/core/lib/test/objects.js";
+
+useSchemaDefaults();
 
 /**
  * @param params - the parameters of the server

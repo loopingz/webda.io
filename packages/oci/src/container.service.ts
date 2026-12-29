@@ -141,20 +141,11 @@ export class ContainerDeployerParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    this.baseImage ??= "node:26-slim";
     this.tags ??= ["${git.version}"];
-    this.workdir ??= "/app";
     this.entrypoint ??= ["node", `${this.workdir.replace(/\/+$/, "")}/node_modules/@webda/core/lib/bin/cli.js`];
-    this.cmd ??= ["serve", "--bind", "0.0.0.0"];
-    this.env ??= { NODE_ENV: "production" };
-    this.labels ??= {};
-    this.exposedPorts ??= ["18080/tcp"];
-    this.platforms ??= ["linux/amd64"];
     this.output ??= ".webda/oci/${deployer.name}";
     this.package ??= {};
     this.package.modules ??= {};
-    this.credentials ??= {};
-    this.insecureRegistries ??= [];
     return this;
   }
 }

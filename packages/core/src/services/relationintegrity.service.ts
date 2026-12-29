@@ -31,17 +31,6 @@ export class RelationIntegrityParameters extends ServiceParameters {
    * @default 10
    */
   concurrency?: number;
-
-  /**
-   * @override
-   */
-  load(params: any = {}): this {
-    super.load(params);
-    this.enabled ??= true;
-    this.maxDepth ??= 16;
-    this.concurrency ??= 10;
-    return this;
-  }
 }
 
 /**

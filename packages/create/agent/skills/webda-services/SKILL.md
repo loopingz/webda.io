@@ -14,14 +14,15 @@ Behaviour that is not about a single model: integrations, scheduled work, comput
 A service lives in `src/services/<name>.service.ts`, has a parameters class (the file must be named `*.service.ts`: the build fails on a service file without that suffix), and the `@WebdaModda` JSDoc tag so the compiler registers it. It is enabled in `webda.config.json` under `services`, where its parameters are set.
 
 ```ts
-import { Service, useLog } from "@webda/core";
+import { Service, ServiceParameters, useLog } from "@webda/core";
 
-export class ReminderServiceParameters extends Service.Parameters {
+export class ReminderServiceParameters extends ServiceParameters {
   /**
    * Hours before a reminder is sent
    * @minimum 1
+   * @default 24
    */
-  delayHours: number = 24;
+  delayHours: number;
 }
 
 /**
@@ -30,8 +31,6 @@ export class ReminderServiceParameters extends Service.Parameters {
  * @WebdaModda
  */
 export class ReminderService<T extends ReminderServiceParameters = ReminderServiceParameters> extends Service<T> {
-  static Parameters = ReminderServiceParameters;
-
   /**
    * Validate configuration; synchronous, called before init
    */

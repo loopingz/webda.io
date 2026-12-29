@@ -207,12 +207,13 @@ const { results } = await Post.getRepository().query(
   `status = 'published' AND viewCount >= 100 ORDER BY createdAt DESC`
 );
 
-// Get one by primary key
+// Get one by primary key, to read it
 const post = await Post.ref("hello-world").get();
 
-// Save
-post.title = "Updated Title";
-await post.save();
+// Get it to change it: save() writes what changed
+const editable = await Post.ref("hello-world").getForUpdate();
+editable.title = "Updated Title";
+await editable.save();
 ```
 
 ## Available store backends

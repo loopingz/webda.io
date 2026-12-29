@@ -747,7 +747,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       await credential.upgrade(password, caller);
       // The password may have been changed while the new hash was computed, or be changed right now: the old one must
       // not come back
-      const current: User = await user.ref().get();
+      const current = await user.ref().get();
       if ((current.password as Password).__hash === verified) {
         await user
           .ref()
@@ -853,7 +853,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       ident = await this.getIdent(email.trim().toLowerCase());
       // Without account, a user that does not exist is read: the time of an answer does not tell it
       const userId = ident?.getUser()?.toString() ?? randomUUID();
-      user = await runAsSystem(() => auth.getUserModel().ref(userId).get()).catch(() => undefined);
+      user = await runAsSystem(() => auth.getUserModel().ref(userId).getForUpdate()).catch(() => undefined);
       return user;
     };
     await this.checkPassword(email, find, password);
@@ -1416,7 +1416,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       if (!ident?.getUser() || !canSend(ident, resendDelay, undefined, "_lastRecoverySentAt")) return;
       const recipient = parseEmailAddress(ident.providerUid)?.address;
       if (!recipient) return;
-      const user: User | undefined = await useAuthentication()
+      const user = await useAuthentication()
         .getUserModel()
         .ref(ident.getUser().toString())
         .get()
@@ -1457,7 +1457,7 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
       const user: User | undefined = await auth
         .getUserModel()
         .ref(userId)
-        .get()
+        .getForUpdate()
         .catch(() => undefined);
       if (!user || !(user as any).password || (user as any).password.changedAt !== claims.pwdAt) {
         throw new TokenInvalid();

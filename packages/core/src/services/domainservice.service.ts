@@ -1579,7 +1579,8 @@ export class DomainService<
       await this.checkPermission(instance, context, `${attribute}.${action}`, model);
     }
 
-    const behaviorInstance = instance[attribute];
+    // Read through the editable form: a save of the model by the behavior writes what the behavior changed
+    const behaviorInstance = forUpdate(instance)[attribute];
     if (!behaviorInstance || typeof behaviorInstance[action] !== "function") {
       throw new WebdaError.NotFound(`Behavior method ${attribute}.${action} not found`);
     }

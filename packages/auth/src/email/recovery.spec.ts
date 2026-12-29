@@ -698,7 +698,8 @@ class RecoveryTest extends EmailTest {
     const UserModel = this.auth.getUserModel();
     const origRef = UserModel.ref.bind(UserModel);
     (UserModel as any).ref = () => ({
-      get: () => Promise.reject(new Error("user read failed"))
+      get: () => Promise.reject(new Error("user read failed")),
+      getForUpdate: () => Promise.reject(new Error("user read failed"))
     });
     try {
       assert.strictEqual(await this.op("Auth.Password.StartRecovery", { email: "c@x.com" }), undefined);

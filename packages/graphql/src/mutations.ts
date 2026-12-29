@@ -26,7 +26,8 @@ import {
   validateOperationInput,
   WebdaError,
   waitCoreEvent,
-  useRepository
+  useRepository,
+  saveWhole
 } from "@webda/core";
 import type { AuthorizationStep, OperationContext, OperationDefinition } from "@webda/core";
 import type { ModelGraph } from "@webda/compiler";
@@ -498,5 +499,8 @@ export async function updateFromInput(model: any, uuid: string, input: any, cont
   // Moving the object to another parent requires reading the new parent
   await asGraphQL(() => checkModelReparent(model, object, input, context));
   await checkLinks(model, input, context, object);
-  return object.load(input).save();
+  object.load(input);
+  // A replacement of the stored object, like the REST update
+  await saveWhole(object);
+  return object;
 }

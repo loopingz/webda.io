@@ -50,7 +50,7 @@ class LinkingTest extends EmailTest {
     await runAsSystem(async () => {
       if (proven) await Ident.ref(Ident.key(email, "email")).patch({ verifiedAt: new Date() } as any);
       if (mfa) {
-        const stored: any = await User.ref(user.uuid).get();
+        const stored: any = await User.ref(user.uuid).getForUpdate();
         stored.mfa.getFactor("totp").enabledAt = Date.now();
         await stored.save();
       }

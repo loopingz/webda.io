@@ -18,16 +18,7 @@ import { LoadParameters } from "./types.js";
 import { RepositoryStorageClassMixIn } from "./repositories/hooks.js";
 import { isStored, protectedPatch, rememberProtected, writeConditionOf } from "./protectedwrites.js";
 import { convertToPublicForm, setDefaultDTO, toJSONData } from "./dto.js";
-import {
-  changesOf,
-  clearChanges,
-  forUpdate,
-  isForUpdate,
-  isLoaded,
-  isSavedWhole,
-  markLoaded,
-  rawOf
-} from "./tracking.js";
+import { changesOf, clearChanges, forUpdate, isForUpdate, isLoaded, isSavedWhole, rawOf } from "./tracking.js";
 import { applyPath, isUnsafePath } from "./paths.js";
 
 /**
@@ -351,7 +342,8 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
     Object.assign(target, data);
     // What was changed and not saved is replaced by what the store holds
     clearChanges(target);
-    rememberProtected(markLoaded(target));
+    // An object the application created stays one: its save still writes it whole
+    rememberProtected(target);
     return this;
   }
 

@@ -437,6 +437,44 @@ class TrackingTest {
   }
 
   @test
+  async behaviorChangingItself() {
+    // As the generated hydration links a behavior to its model
+    class Counter {
+      [WEBDA_STORAGE]: any = {};
+      count = 0;
+      toJSON() {
+        return { count: this.count };
+      }
+      async increment() {
+        const owner = forUpdate(this[WEBDA_STORAGE].__parent__.instance as Account);
+        this.count++;
+        await owner.save();
+      }
+    }
+    const patches: any[] = [];
+    const patch = this.repo.patch.bind(this.repo);
+    this.repo.patch = async (key: any, data: any, ...condition: any[]) => {
+      patches.push(JSON.parse(JSON.stringify(data)));
+      return patch(key, data, ...condition);
+    };
+    const link = (account: any) => {
+      const counter = Object.assign(new Counter(), account.counter);
+      counter[WEBDA_STORAGE].__parent__ = { instance: rawOf(account), attribute: "counter" };
+      rawOf(account).counter = counter;
+      return counter;
+    };
+    // On a model that was only read: the behavior asks for the editable form itself
+    await link(await Account.ref("a").get()).increment();
+    assert.deepStrictEqual(patches, [{ counter: { count: 1 } }]);
+    // Through the editable form, with what else changed
+    const editable: any = await Account.ref("a").getForUpdate();
+    link(editable);
+    editable.name = "counted";
+    await editable.counter.increment();
+    assert.deepStrictEqual(patches[1], { name: "counted", counter: { count: 2 } });
+  }
+
+  @test
   async refreshForgetsChanges() {
     const account = await Account.ref("a").getForUpdate();
     account.name = "lost";
@@ -445,10 +483,13 @@ class TrackingTest {
     assert.strictEqual(account.name, "start");
     assert.strictEqual(account.locale, "it");
     assert.deepStrictEqual(changesOf(account)!.patch, {});
-    // A new object that is refreshed was read
+    // A new object that is refreshed is still one the application created: it can be saved
     const copy = new Account({ uuid: "a" });
     await copy.refresh();
-    assert.ok(isLoaded(copy));
+    assert.ok(!isLoaded(copy));
+    copy.name = "copied";
+    await copy.save();
+    assert.strictEqual(((await this.repo.get("a")) as any).name, "copied");
   }
 
   @test

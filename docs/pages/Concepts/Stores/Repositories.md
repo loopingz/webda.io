@@ -39,14 +39,19 @@ await repo.create({ name: "Bob" });
 // Create
 const post = await Post.create({ title: "Hello", status: "draft" });
 
-// Read
+// Read: the object cannot be saved
 const fetched = await Post.ref(post.getUuid()).get();
+
+// Read to change: save() writes the paths that changed
+const editable = await Post.ref(post.getUuid()).getForUpdate();
+editable.title = "Hello again";
+await editable.save();
 
 // Query (WebdaQL)
 const drafts = await Post.query("status = 'draft' ORDER BY title ASC LIMIT 20");
 
-// Update / patch
-await Post.ref(post.getUuid()).patch({ status: "published" });
+// Patch attributes or nested paths, without reading
+await Post.ref(post.getUuid()).patch({ status: "published", "meta.views": 0 });
 
 // Delete
 await Post.ref(post.getUuid()).delete();
@@ -116,9 +121,10 @@ A new store checks this contract with `checkConditionalWrites`, `checkModelIsola
 
 ### Protecting attributes from an older copy
 
-`save()`, a `PUT` and a GraphQL update write the whole object: when two requests changed the same record, the last one
-writes over the other, even in the attributes it did not change. A model lists the attributes for which this must not
-happen, like a balance, a right or a counter:
+The `save()` of an [editable model](../../Modules/models/Lifecycle.md#reading-and-saving) writes the paths it changed.
+The `save()` of a new object, a `PUT`, a GraphQL update and `saveWhole()` write the whole object: when two requests
+changed the same record, the last one writes over the other, even in the attributes it did not change. A model lists
+the attributes for which this must not happen, like a balance, a right or a counter:
 
 ```typescript
 class Account extends User {
@@ -154,7 +160,7 @@ Give a list of fields and the list of their values to check several at once: `pa
 ```typescript
 import { saveWhen } from "@webda/core";
 
-const order = await Order.ref(uuid).get();
+const order = await Order.ref(uuid).getForUpdate();
 order.status = "shipped";
 await saveWhen(order, "status", "paid");
 ```
@@ -354,7 +360,8 @@ Repository — the events fire whether the write came from `Model.create()`,
 | `Aggregate`     | `Aggregated`     | `{ query }` / `{ query, rows, native }`  |
 
 `Patch` carries the patch data as `object`. `Patched` carries the patched object as `object`, read back once the
-patch is applied, and the patch data as `patch`.
+patch is applied, and the patch data as `patch`. The keys of the patch data are attributes or dotted paths, as given
+to `patch()` or computed by the `save()` of an editable model.
 
 ```typescript
 import { useRepository } from "@webda/core";

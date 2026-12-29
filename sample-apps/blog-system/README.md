@@ -54,20 +54,22 @@ Invalid input is rejected with a `400` naming the failing field (e.g. `/name mus
 
 `Post.mainImage` (`Binary`) and `Post.images` (`Binaries`) store files with typed metadata (`{ width, height }`), uploaded either directly (multipart `POST`) or through the hash/challenge flow (`PUT`). Files go to `./data/images` through the `Images` FileBinary service.
 
-### 6. Dirty Tracking
+### 6. Read-only Reads and Partial Saves
 
-Wrap a model with `track()` from `@webda/utils` to know what changed:
+`get()` returns a model to read: its type has no `save()` and its attributes cannot be assigned. `getForUpdate()`
+returns the editable model, and its `save()` writes only what changed:
 
 ```typescript
-const post = track(await Post.ref("hello-world").get());
-post.dirty.valueOf(); // false
-
+const post = await Post.ref("hello-world").getForUpdate();
 post.title = "Updated Title";
-post.dirty.valueOf(); // true
-post.dirty.getProperties(); // ["title"]
+post.viewCount++;
 
-await post.save();
+await post.save(); // patches { title, viewCount }: nothing else is written
+await post.save(); // nothing changed: nothing is written
 ```
+
+A model that was read with `get()` gives its editable form with `forUpdate()`. An explicit
+`Post.ref("hello-world").patch({ status: "archived" })` writes without reading first.
 
 ### 7. Repository Pattern & Lazy Loading
 

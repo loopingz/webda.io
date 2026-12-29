@@ -221,7 +221,7 @@ throw new WebdaError.Redirect("https://example.com/new-location");
 |---------|---------|
 | `@webda/models` | Model base classes, relations, repositories |
 | `@webda/compiler` | TypeScript compiler with schema generation |
-| `@webda/utils` | Utilities (debounce, dirty tracking, state machines) and shared TypeScript utility types |
+| `@webda/utils` | Utilities (debounce, state machines) and shared TypeScript utility types |
 | `@webda/workout` | Logging infrastructure |
 | `@webda/test` | Multi-framework test decorators (vitest, jest, mocha, bun) |
 | `@webda/ql` | WebdaQL query language |

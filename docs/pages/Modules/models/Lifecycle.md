@@ -122,24 +122,61 @@ export class NotificationService extends Service {
 }
 ```
 
-## Dirty tracking
+## Reading and saving
 
-Models automatically track which fields have changed since the last load or save. The dirty set is stored under `model[WEBDA_DIRTY]`:
+A model is read to look at it, or to change it. The read says which:
 
 ```typescript
-import { WEBDA_DIRTY } from "@webda/utils";
+const post = await Post.ref("hello-world").get(); // read-only
+post.title = "New Title"; // does not compile
+await post.save(); // does not compile, and throws if a cast hides it
 
-const post = await Post.ref("hello-world").get();
-console.log(post[WEBDA_DIRTY]); // Set {} — clean
-
-post.title = "New Title";
-console.log(post[WEBDA_DIRTY]); // Set { "title" } — title is dirty
-
-await post.save();
-console.log(post[WEBDA_DIRTY]); // Set {} — clean again
+const editable = await Post.ref("hello-world").getForUpdate();
+editable.title = "New Title";
+editable.meta.views++;
+await editable.save(); // patches { title, "meta.views" }
+await editable.save(); // nothing changed: nothing is written
 ```
 
-This is used internally by stores to emit partial update events and to optimize database writes.
+- `get()`, `getOrNull()`, `query()`, `iterate()` and the links (`comment.post.get()`) return a `ReadOnly<Model>`: the
+  attributes of the model cannot be assigned and it has no `save()`. Only the type says so: nothing is frozen, and the
+  `save()` of a model that was read this way throws.
+- `getForUpdate()` returns the editable model. A read-only model gives its editable form with `forUpdate()`: the same
+  object, so what one shows the other shows too. There is no cache of the objects: two reads of the same record are two
+  objects.
+- `save()` on the editable model writes the paths that changed, with one patch. An attribute holding an object is
+  written by path (`"address.city"`), a list changed in place is written whole, a `Date`, a `Map`, a `Set` or the
+  object of another class is compared with what was read and written whole when it differs. A key that contains a dot
+  is written with the attribute that holds it. A removed key is removed from the record.
+- `save()` does not read the record back: what another request wrote meanwhile in other paths is kept in the store and
+  is not in the object. `refresh()` reads it again and forgets what was not saved.
+- A model created with `new` or `Model.create()` is editable, and its `save()` writes it whole.
+- An action (`@Operation`, `@Action`) of a model runs on the editable model: `this.save()` writes what the action
+  changed. A [Behavior](../../Concepts/Models/Behaviors.md) changes the editable form of its model, and its change is
+  part of the same patch.
+- The generated `PATCH` writes the attributes of its input. The generated `PUT` and the GraphQL update replace the
+  object: they use `saveWhole(object)`, which writes every attribute of a model that was read.
+
+`patch()` writes without the model being editable, on a reference or on a model that was read, and updates the object
+in memory. Its keys are attributes or paths:
+
+```typescript
+await Post.ref("hello-world").patch({ status: "archived", "meta.views": 0 });
+await post.patch({ "meta.reviewer": undefined }); // removes the key
+```
+
+The meaning of a patch is the same in every store:
+
+| Key                   | What is written                                                                      |
+| --------------------- | ------------------------------------------------------------------------------------ |
+| an attribute (`meta`) | its value replaces the stored one: an object is not merged with the former one       |
+| a path (`meta.views`) | the value it names and nothing around it. The objects missing on the way are created |
+| a value `undefined`   | the key is removed, from the object or from a nested one                             |
+
+A path does not go through a list. A store that cannot write a path (the relational SQL stores, DynamoDB) reads the
+object and writes the attribute of the path whole: another write in the same attribute at the same moment can be
+lost, as with a whole save. The condition of a patch (`patch(data, field, expected)`) applies in every case. The
+`Patch` and `Patched` events carry the patch with its paths as keys.
 
 ## User-defined lifecycle hooks (prepareCreate, canAct)
 

@@ -484,7 +484,7 @@ export class ClientRegistry {
   protected async getRegistered(clientId: string): Promise<OAuthClient | undefined> {
     const ref = OAuthRegisteredClient.ref(clientId);
     if (!(await ref.exists())) return undefined;
-    const stored: OAuthRegisteredClient = await ref.get();
+    const stored = await ref.get();
     if (!(stored.expiresAt > Date.now())) return undefined;
     return {
       id: stored.uuid,

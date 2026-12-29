@@ -38,6 +38,7 @@ import {
   unsealContinuationToken,
   validateModelSchema
 } from "@webda/core";
+import type { ReadOnly } from "@webda/core";
 import { patch as applyDelta, VersioningBudget, VersioningError } from "@webda/versioning";
 import { escape, QueryValidator } from "@webda/ql";
 import { EventEmitter } from "node:events";
@@ -418,7 +419,7 @@ export class SyncService extends Service<SyncServiceParameters> {
     const { pageSize } = this.parameters;
     let cleared = 0;
     let last = "";
-    let page: SyncChange[];
+    let page: ReadOnly<SyncChange>[];
     do {
       page = (
         await SyncChange.query(
@@ -907,8 +908,8 @@ export class SyncService extends Service<SyncServiceParameters> {
       ["subjectModel IN [", ...models.slice(1).map(() => ", "), "] AND seq > ", ` ORDER BY seq ASC LIMIT ${pageSize}`],
       [...models, since]
     );
-    const entries: SyncChange[] = (await SyncChange.query(filter as any)).results;
-    const latest = new Map<string, SyncChange>();
+    const entries = (await SyncChange.query(filter as any)).results;
+    const latest = new Map<string, ReadOnly<SyncChange>>();
     for (const entry of entries) {
       latest.set(refId({ model: entry.subjectModel, key: entry.subjectKey }), entry);
     }

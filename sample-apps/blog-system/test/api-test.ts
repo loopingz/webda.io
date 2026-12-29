@@ -6,6 +6,7 @@ import { TestApplication } from "@webda/core/lib/test/objects.js";
 import { listOperations } from "@webda/core/lib/core/operations.js";
 import { useRouter } from "@webda/core/lib/rest/hooks.js";
 import { useApplication, useModel } from "@webda/core/lib/application/hooks.js";
+import { forUpdate } from "@webda/models";
 import bcrypt from "bcryptjs";
 import { useService } from "@webda/core/lib/core/hooks.js";
 import { WebContext } from "@webda/core/lib/contexts/webcontext.js";
@@ -93,7 +94,7 @@ class BlogSystemAppTest extends WebdaApplicationTest {
       const repository = model.getRepository();
       const key = { [a]: "u1", [b]: "u2" };
       await repository.create(key);
-      const object = await repository.get(key);
+      const object = forUpdate(await repository.get(key));
       await object.save();
       await repository.update(object);
       assert.strictEqual(await object.ref().exists(), true, name);

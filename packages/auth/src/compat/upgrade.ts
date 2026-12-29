@@ -157,7 +157,7 @@ export async function upgradeIdent(
     if (existing.getUser()?.toString() !== owner) throw new IdentConflict();
     return existing;
   };
-  const found = await ref.getOrNull();
+  const found = (await ref.getOrNull())?.forUpdate();
   let ident: Ident | undefined = found ? checkOwner(found) : undefined;
   if (!ident) {
     const created: Ident = new IdentModel({
@@ -186,7 +186,7 @@ export async function upgradeIdent(
       // Store-agnostic lost race: the record now exists, whatever error the store reported
       if (!(await ref.exists())) throw err;
       // The race may have been won by another v3 record of another user: never delete this one then
-      ident = checkOwner(await ref.get());
+      ident = checkOwner(await ref.getForUpdate());
     }
   }
   if (!options.dryRun) {
@@ -213,7 +213,7 @@ export async function* legacyIdents(
 ): AsyncGenerator<Ident> {
   for await (const ident of IdentModel.iterate(query)) {
     if (ident.getLegacyUID()) {
-      yield ident;
+      yield ident.forUpdate();
     } else if (!ident.providerUid) {
       throw new Error(`Invalid ident key: ${(ident as any).uuid}`);
     }

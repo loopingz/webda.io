@@ -423,14 +423,14 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
   protected async findStoredIdent(provider: string, providerUid: string): Promise<Ident | undefined> {
     const IdentModel = this.getIdentModel();
     // The same reads whether the ident exists or not: their time must not tell it
-    const current = await IdentModel.ref(Ident.key(providerUid, provider)).getOrNull();
+    const current = (await IdentModel.ref(Ident.key(providerUid, provider)).getOrNull())?.forUpdate();
     const legacy = this.parameters.compatibility?.v3 && IdentModel.ref(legacyKey(providerUid, provider) as any);
     const hasLegacy = legacy && (await legacy.exists());
     if (current || !hasLegacy) {
       return current ?? undefined;
     }
     // The v3-looking key of a shared store may hold another model's row: only a v3 ident is upgraded
-    const v3 = await legacy.get().catch(() => undefined);
+    const v3 = await legacy.getForUpdate().catch(() => undefined);
     if (!isLegacyIdent(v3, IdentModel)) {
       this.log("WARN", `Ignoring a non-ident row stored under a v3 '${provider}' ident key`);
       return undefined;
@@ -1091,7 +1091,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
    * @returns the user
    */
   protected loadUser(userId: string): Promise<User> {
-    return this.getUserModel().ref(userId).get();
+    return this.getUserModel().ref(userId).getForUpdate();
   }
 
   /**
@@ -1299,7 +1299,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       return this.stepUp(user, session, ctx, amr);
     }
     const provider = session.provider;
-    const ident = await runAsSystem(() => this.getIdentModel().ref(session.identUsed).get());
+    const ident = await runAsSystem(() => this.getIdentModel().ref(session.identUsed).getForUpdate());
     const held = await runAsSystem(() => this.linkWaiting(user, ident, ctx));
     const authAt = session.authAt;
     session.login(userId, session.identUsed, {
@@ -1451,7 +1451,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
   protected async listIdents(userId: string): Promise<Ident[]> {
     return runAsSystem(async () => {
       const IdentModel = this.getIdentModel();
-      const idents = await collect(IdentModel.iterate("_user = ?", [userId]));
+      const idents = (await collect(IdentModel.iterate("_user = ?", [userId]))).map(ident => ident.forUpdate());
       if (!idents.some(i => i.getLegacyUID())) {
         return idents;
       }
@@ -1656,7 +1656,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
         // its store cannot reach or refuses (another model's row) is not this application's v3 ident
         const ref = IdentModel.ref(uid as any);
         const row = await ref
-          .get()
+          .getForUpdate()
           .catch(err => this.log("WARN", `v3 ident ${uid} not readable through the ident model: ${err?.message}`));
         if (!isLegacyIdent(row, IdentModel)) {
           status.set(uid, "skipped");
@@ -1690,8 +1690,9 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
    * @param pageSize - page size
    */
   protected async migrateUsers(report: MigrationReport, pageSize: number): Promise<void> {
-    for await (const user of this.getUserModel().iterate(`LIMIT ${pageSize}`)) {
-      if (!(user as any)[V3_PASSWORD_MAPPED]) continue;
+    for await (const read of this.getUserModel().iterate(`LIMIT ${pageSize}`)) {
+      if (!(read as any)[V3_PASSWORD_MAPPED]) continue;
+      const user = read.forUpdate();
       try {
         if (!report.dryRun) {
           // Nothing changed but the layout

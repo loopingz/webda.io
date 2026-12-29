@@ -311,7 +311,8 @@ class BehaviorRoundtripTest extends WebdaApplicationTest {
       }
       async set(secret: string, _totp1?: string, _totp2?: string): Promise<void> {
         this.secret = secret;
-        await this.parent!.instance.patch({ [this.parent!.attribute]: this });
+        // The operation runs the behavior of the editable model: its save writes what the behavior changed
+        await this.parent!.instance.save();
       }
       async verify(): Promise<boolean> {
         return true;

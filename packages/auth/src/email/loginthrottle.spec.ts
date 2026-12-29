@@ -76,7 +76,7 @@ class LoginThrottleTest extends EmailTest {
    */
   async storedUser(): Promise<any> {
     const ident = await Ident.ref(Ident.key(EMAIL, "email")).get();
-    return this.auth.getUserModel().ref(ident.getUser().toString()).get();
+    return this.auth.getUserModel().ref(ident.getUser().toString()).getForUpdate();
   }
 
   @test

@@ -373,6 +373,20 @@ These are reported and left alone:
   too, so use `WebdaError.isNotFound(err)`, `WebdaError.isHttpError(err)` or `err.getResponseCode()`
 - a file where `WebdaError` is the name of something else, or is imported as a type only
 
+### `forUpdate`
+
+Webda 4 reads a model read-only: the `save()` of what `get()` returned does not compile, and throws. The module reads
+with `getForUpdate()` where a variable is initialized with `await <model>.ref(<key>).get()` and saved with
+`<variable>.save()` in the same function.
+
+| Before | After |
+| --- | --- |
+| `const task = await Task.ref(uuid).get();`<br/>`task.done = true;`<br/>`await task.save();` | `const task = await Task.ref(uuid).getForUpdate();`<br/>`task.done = true;`<br/>`await task.save();` |
+
+Everything else is left alone and does not compile until it is settled by hand: a model read by `query()` or
+`iterate()`, destructured, kept in a property, or saved by another function. See
+[Models are read read-only](../../Migration/Migration.md#models-are-read-read-only).
+
 ## How it works
 
 `WebdaMorpher` opens a ts-morph `Project` from `<appPath>/tsconfig.json`. Each module is a function

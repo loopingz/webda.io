@@ -11,6 +11,9 @@ const raws = new WeakMap<object, object>();
 /** Objects whose save in progress writes them whole, see {@link saveWhole} */
 const wholes = new WeakSet<object>();
 
+/** Where the generated hydration of a model keeps, in a behavior, the model that holds it */
+const BEHAVIOR_PARENT = "__parent__";
+
 /** Joins the segments of a path into the key of a map: no attribute name holds it */
 const SEPARATOR = "\u0000";
 
@@ -110,6 +113,13 @@ class Tracker {
    */
   constructor(readonly target: object) {
     this.proxy = this.view(target, []);
+    // A behavior changes itself without being read through the view: what it holds now is what the save compares
+    for (const name of new Set([...Object.keys(target), ...Object.keys((target as any)[WEBDA_STORAGE] ?? {})])) {
+      const value = (target as any)[name];
+      if (value !== null && typeof value === "object" && value[WEBDA_STORAGE]?.[BEHAVIOR_PARENT]) {
+        this.snapshot([name]);
+      }
+    }
   }
 
   /**

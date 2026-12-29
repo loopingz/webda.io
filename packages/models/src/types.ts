@@ -256,13 +256,20 @@ type WriteMethods = "save" | "load" | "setPrimaryKey" | "forUpdate";
 export type ReadOnly<T> = 0 extends 1 & T
   ? any
   : {
-      readonly [K in keyof T as K extends WriteMethods ? never : K]: T[K];
+      readonly [K in keyof T as K extends WriteMethods | "getPrimaryKey" ? never : K]: T[K];
     } & {
       /**
        * Get the editable form of this object: the same object, with a `save()` that writes what was changed through it
        */
       forUpdate(): T;
-    };
+    } & (T extends { getPrimaryKey: (...args: any[]) => infer Key }
+        ? {
+            /**
+             * Get the primary key of this object. Declared here: the one of a model only accepts the model itself
+             */
+            getPrimaryKey(): Key;
+          }
+        : unknown);
 
 /**
  * Detect whether `T` is `any`.

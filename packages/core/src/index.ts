@@ -67,6 +67,7 @@ export {
   hasPaths,
   readPatch,
   splitPatch,
+  changesOf,
   forUpdate,
   isForUpdate,
   rawOf,

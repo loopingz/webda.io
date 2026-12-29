@@ -270,7 +270,7 @@ class BinaryModelTest extends WebdaApplicationTest {
   async theDataFoundInAnObjectMovesToTheBinary() {
     const R: any = Report;
     const writes: [string, (data: any) => Promise<any>][] = [
-      ["save", async data => Object.assign(await R.ref("save").get(), { data }).save()],
+      ["save", async data => Object.assign(await R.ref("save").getForUpdate(), { data }).save()],
       ["patch", async data => (await R.ref("patch").get()).patch({ data })],
       ["ref", data => R.ref("ref").patch({ data })],
       ["update", data => R.ref("update").update({ title: "two", data })],

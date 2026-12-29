@@ -171,7 +171,7 @@ export interface EventAuthenticationLogout extends EventWithContext {}
  */
 export interface EventAuthenticationPasswordUpdate<T extends User = User> extends EventAuthenticationGetMe<T> {
   /**
-   * New password
+   * Fingerprint of the new password (`Password.fingerprint()`): it changes with the password, and is not its hash
    */
   password: string;
 }

@@ -1358,7 +1358,7 @@ export class Authentication<T extends AuthenticationParameters = AuthenticationP
       return {};
     }
     return {
-      tokens: { __ciphertext: ident.tokens.__ciphertext },
+      tokens: ident.tokens,
       ...((ident as any).__tokens !== undefined ? { __tokens: null } : {})
     };
   }

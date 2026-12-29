@@ -173,7 +173,7 @@ export default class AsyncAction extends CoreModel {
 
   /**
    * Secret key to post feedback
-   * @serverOnly
+   * @critical
    */
   public __secretKey!: string;
 
@@ -246,6 +246,7 @@ export default class AsyncAction extends CoreModel {
    * @returns the action, without its secret, logs and status details
    */
   getJobDefinition(starting: boolean): any {
+    // A copy does not have the secret of a compiled class: it is named for a class that is not compiled by Webda
     const { __secretKey, __lastJobTime, logs, statusDetails, context, ...definition } = { ...this } as any;
     return starting && context !== undefined ? { ...definition, context } : definition;
   }
@@ -368,6 +369,18 @@ export default class AsyncAction extends CoreModel {
     verifiedRequests.set(http, verified);
     // Set the context extension
     context.setExtension("asyncJob", this);
+  }
+
+  /**
+   * Tells whether a secret is the one of the job
+   * @param secret - what was received
+   * @returns true when it is, false for a job without a secret
+   */
+  isJobSecret(secret: unknown): boolean {
+    if (!this.__secretKey || typeof secret !== "string") return false;
+    // The hashes have the same length, whatever the secret received
+    const hash = (value: string) => crypto.createHash("sha256").update(value).digest();
+    return crypto.timingSafeEqual(hash(this.__secretKey), hash(secret));
   }
 
   /**

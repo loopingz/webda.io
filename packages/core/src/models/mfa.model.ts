@@ -285,7 +285,7 @@ export class MFA {
 
   /**
    * SHA-256 hashes of unused recovery codes, never output
-   * @serverOnly
+   * @critical
    */
   __recoveryCodes?: string[];
 

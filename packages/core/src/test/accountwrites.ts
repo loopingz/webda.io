@@ -1,5 +1,12 @@
 import * as assert from "node:assert";
-import { type AbstractRepository, EventRepository, registerRepository, type Repository, saveWhen } from "@webda/models";
+import {
+  type AbstractRepository,
+  EventRepository,
+  registerRepository,
+  type Repository,
+  saveWhen,
+  withStoredForm
+} from "@webda/models";
 import { runAsSystem } from "../contexts/execution.js";
 import { type MFA, registerSecondFactor, type SecondFactorProvider } from "../models/mfa.model.js";
 import type { Password } from "../models/password.model.js";
@@ -73,7 +80,7 @@ async function checkListedAttributes(model: any, seed: () => Promise<any>, own: 
       await Object.assign(after, { [own]: "after" }).save();
       const stored: any = await repository.get(key);
       assert.strictEqual(stored[own], "after");
-      const kept = JSON.parse(JSON.stringify(stored[name]));
+      const kept = withStoredForm(() => JSON.parse(JSON.stringify(stored[name])));
       for (const field of typeof value === "object" && !Array.isArray(value) ? Object.keys(value) : [undefined]) {
         const [actual, expected] = field ? [kept[field], value[field]] : [kept, value];
         assert.deepStrictEqual(actual, expected, `a save should keep the ${name} written meanwhile`);

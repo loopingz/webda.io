@@ -837,6 +837,7 @@
               "type": "string"
             },
             "__secretKey": {
+              "critical": true,
               "description": "Secret key to post feedback",
               "serverOnly": true,
               "type": "string"
@@ -936,7 +937,8 @@
               "serverOnly": true
             },
             "__secretKey": {
-              "serverOnly": true
+              "serverOnly": true,
+              "critical": true
             }
           }
         }
@@ -1291,6 +1293,7 @@
               "type": "string"
             },
             "__secretKey": {
+              "critical": true,
               "description": "Secret key to post feedback",
               "serverOnly": true,
               "type": "string"
@@ -1415,7 +1418,8 @@
               "serverOnly": true
             },
             "__secretKey": {
-              "serverOnly": true
+              "serverOnly": true,
+              "critical": true
             }
           }
         }
@@ -1763,6 +1767,7 @@
               "type": "string"
             },
             "__secretKey": {
+              "critical": true,
               "description": "Secret key to post feedback",
               "serverOnly": true,
               "type": "string"
@@ -1882,7 +1887,8 @@
               "serverOnly": true
             },
             "__secretKey": {
-              "serverOnly": true
+              "serverOnly": true,
+              "critical": true
             }
           }
         }
@@ -2000,5 +2006,10 @@
       "not": {}
     }
   },
-  "behaviors": {}
+  "behaviors": {},
+  "critical": {
+    "__secretKey": [
+      "AsyncAction"
+    ]
+  }
 }

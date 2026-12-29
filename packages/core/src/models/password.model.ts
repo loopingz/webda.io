@@ -1,5 +1,5 @@
 import bcrypt from "bcryptjs";
-import { randomBytes, scrypt, type ScryptOptions, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, scrypt, type ScryptOptions, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import * as WebdaError from "../errors/errors.js";
 import { Throttled } from "../errors/mfa.js";
@@ -375,8 +375,8 @@ export const V3_PASSWORD_MAPPED = Symbol("v3PasswordMapped");
  */
 export class Password {
   /**
-   * scrypt hash (or bcrypt hash of an earlier version), never output
-   * @serverOnly
+   * scrypt hash (or bcrypt hash of an earlier version): never output, and never part of what is serialized
+   * @critical
    */
   __hash?: string;
   /** Last change, ms since epoch */
@@ -396,6 +396,15 @@ export class Password {
    */
   hasPassword(): boolean {
     return typeof this.__hash === "string" && this.__hash.length > 0;
+  }
+
+  /**
+   * A value that changes when the password does and tells nothing of its hash: what an event, a token or a comparison
+   * carries in place of the hash
+   * @returns the fingerprint, undefined without password
+   */
+  fingerprint(): string | undefined {
+    return this.hasPassword() ? createHash("sha256").update(this.__hash).digest("base64url") : undefined;
   }
 
   /**

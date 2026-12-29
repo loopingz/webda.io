@@ -422,6 +422,30 @@ useRepository(User).on("Created", evt => {
 > The legacy aggregate `Store.*` events and the `Store`/`StoreParameters` types
 > are `@internal`. New code listens on the Repository's typed events instead.
 
+## Stored form
+
+The JSON form of an object does not have its [critical attributes](../Models/Models.md#critical-attributes): they are
+only part of what a store writes. A repository asks for that form with `withStoredForm` of `@webda/models` (also
+exported by `@webda/core`), around the serialization of what it writes:
+
+```typescript
+import { withStoredForm } from "@webda/models";
+
+const stored = withStoredForm(() => JSON.parse(JSON.stringify(object)));
+```
+
+Inside the callback, `toJSON()` of a model or of a behavior, at any depth, adds its critical attributes. The callback is
+synchronous: nothing else can serialize an object in that form meanwhile. The repositories of Webda do it. **A
+repository of your own that serializes by itself must do it too**, for the objects it creates and saves and for the
+values of `patch`, `setAttribute` and of the collections: without it, it stores an account without its password.
+`checkCriticalAttributes` of the conformance checks of the stores tests a repository:
+
+```typescript
+import { checkCriticalAttributes } from "@webda/core/lib/test";
+
+await checkCriticalAttributes(Model => new MyRepository(Model, ["uuid"]));
+```
+
 ## Interface
 
 The `Repository<T>` interface (and its segregated sub-interfaces

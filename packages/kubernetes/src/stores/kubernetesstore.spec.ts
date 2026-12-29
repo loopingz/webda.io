@@ -9,6 +9,7 @@ import {
   checkAggregation,
   checkConditionalWrites,
   checkProtectedWrites,
+  checkCriticalAttributes,
   checkCount,
   checkCreateWithoutPrimaryKey,
   checkCompareAndSet,
@@ -298,6 +299,15 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
   async protectedWrites() {
     for (const options of [{}, { statusFields: ["_balance", "_rights"], labelFields: ["note"] }]) {
       await checkProtectedWrites(model => this.repository(model, options) as any);
+      this.api.resources.clear();
+    }
+  }
+
+  @test
+  async criticalAttributes() {
+    // Stored in the spec, or in the status as the fields only the application writes
+    for (const options of [{}, { serverFields: ["__token", "credential"] }]) {
+      await checkCriticalAttributes(model => this.repository(model, options) as any);
       this.api.resources.clear();
     }
   }

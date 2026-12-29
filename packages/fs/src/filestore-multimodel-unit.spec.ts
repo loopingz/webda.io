@@ -4,7 +4,12 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { Ident, MemoryRepository, User, useService } from "@webda/core";
-import { checkConditionalWrites, checkProtectedWrites, WebdaApplicationTest } from "@webda/core/lib/test";
+import {
+  checkConditionalWrites,
+  checkProtectedWrites,
+  checkCriticalAttributes,
+  WebdaApplicationTest
+} from "@webda/core/lib/test";
 
 const folder = fs.mkdtempSync(path.join(os.tmpdir(), "fs-multimodel-"));
 
@@ -47,6 +52,12 @@ class FileStoreMultiModelTest extends WebdaApplicationTest {
   async protectedWrites() {
     const files = (User.getRepository() as any).repository.storage;
     await checkProtectedWrites(model => new MemoryRepository(model, ["uuid"], undefined, files) as any);
+  }
+
+  @test
+  async criticalAttributes() {
+    const files = (User.getRepository() as any).repository.storage;
+    await checkCriticalAttributes(model => new MemoryRepository(model, ["uuid"], undefined, files) as any);
   }
 
   @test

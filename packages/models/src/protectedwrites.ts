@@ -1,4 +1,5 @@
 import { WEBDA_STORAGE } from "./storable.js";
+import { assignAll, withStoredForm } from "./critical.js";
 
 /** A condition on the write of an object */
 export interface WriteCondition {
@@ -32,14 +33,18 @@ const LEFT_OUT = Symbol.for("webda.leftOut");
  */
 function fingerprint(value: unknown): string {
   try {
-    return `${JSON.stringify(value, function rawFields(this: any, key: string, json: any): unknown {
-      const raw = this[key];
-      if (typeof raw === "bigint") return `${raw}n`;
-      if (raw instanceof Map || raw instanceof Set) return [...raw];
-      // The fields that the `toJSON()` of a nested object may leave out
-      const fields = json !== raw && raw && !ArrayBuffer.isView(raw) ? Object.keys(raw) : [];
-      return fields.length ? { json, fields: { ...raw } } : json;
-    })}`;
+    // The stored form: a credential that changes is a change
+    return withStoredForm(
+      () =>
+        `${JSON.stringify(value, function rawFields(this: any, key: string, json: any): unknown {
+          const raw = this[key];
+          if (typeof raw === "bigint") return `${raw}n`;
+          if (raw instanceof Map || raw instanceof Set) return [...raw];
+          // The fields that the `toJSON()` of a nested object may leave out
+          const fields = json !== raw && raw && !ArrayBuffer.isView(raw) ? Object.keys(raw) : [];
+          return fields.length ? { json, fields: { ...raw } } : json;
+        })}`
+    );
   } catch {
     return `unreadable:${unreadable++}`;
   }
@@ -201,7 +206,9 @@ export function withStoredAttributes<T>(item: any, data: T): T {
   if (!leftOut) {
     // `load()` would take one without value as an input
     const missing = protectedAttributes(item).filter(name => !(name in patch) && item[name] !== undefined);
-    return missing.length ? { ...patch, ...Object.fromEntries(missing.map(name => [name, item[name]])) } : data;
+    return missing.length
+      ? assignAll({} as any, patch, Object.fromEntries(missing.map(name => [name, item[name]])))
+      : data;
   }
   const stored = item[WEBDA_STORAGE] ?? {};
   for (const name of leftOut.filter(name => item[name] !== undefined)) {

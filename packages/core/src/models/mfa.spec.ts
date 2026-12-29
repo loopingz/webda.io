@@ -22,7 +22,7 @@ import {
   verifyMfaProof
 } from "./mfa.model.js";
 import { Ident } from "./ident.model.js";
-import { WEBDA_STORAGE } from "@webda/models";
+import { MemoryRepository, WEBDA_STORAGE } from "@webda/models";
 import { runWithContext } from "../contexts/execution.js";
 import { useCrypto } from "../services/cryptoservice.service.js";
 import * as WebdaError from "../errors/errors.js";
@@ -50,6 +50,22 @@ class MfaBehaviorTest extends WebdaApplicationTest {
 
   afterEach() {
     delete useInstanceStorage().loginMfa;
+  }
+
+  @test
+  storedDataWithoutFactorsIsHydrated() {
+    // A record whose factors were removed, or written as null
+    const user = new User().load({ uuid: "u-no-factors", mfa: { factors: null, __recoveryCodes: ["hashed"] } } as any);
+    assert.deepStrictEqual(user.mfa.factors, {});
+    assert.deepStrictEqual(user.mfa.methods(), []);
+    assert.deepStrictEqual(user.mfa.__recoveryCodes, ["hashed"]);
+  }
+
+  @test
+  aCopyKeepsTheRecoveryCodes() {
+    const mfa = new MFA({ factors: {}, __recoveryCodes: ["hashed"] });
+    assert.ok(!JSON.stringify(mfa).includes("hashed"));
+    assert.deepStrictEqual(new MFA(mfa).__recoveryCodes, ["hashed"]);
   }
 
   @test
@@ -226,6 +242,133 @@ class MfaBehaviorTest extends WebdaApplicationTest {
     assert.deepStrictEqual(secret, TOTP_SECRET);
     assert.strictEqual(reloaded.mfa.consumeRecoveryCode("code-1"), true);
     assert.strictEqual(reloaded.mfa.hasRecoveryCodes(), false);
+  }
+
+  @test
+  async theStoredRecordOfAUserIsTheOneOfTheFormerVersions() {
+    // What a store wrote when these attributes were class fields: a record must stay as it was, and an attribute
+    // without value is still described
+    const storage = new Map<string, string>();
+    const repository = new MemoryRepository(User as any, ["uuid"], undefined, storage);
+    await repository.create(
+      new User().load({
+        uuid: "stored-user",
+        displayName: "a",
+        password: { __hash: "H", changedAt: 1 },
+        mfa: { __recoveryCodes: ["c1"], factors: { totp: { data: { __ciphertext: "CT" }, enabledAt: 2 } } },
+        keys: { publicKeys: [], __keyring: { k: 1 }, __escrows: { recovery: { e: 1 } }, __archives: [{ a: 1 }] }
+      } as any) as any
+    );
+    await repository.create(new User().load({ uuid: "empty-user" } as any) as any);
+    const none = { type: "undefined" };
+    const counters = { _mfaVerifiedAttempts: 0, _mfaAttempts: 0, _passwordAttempts: 0, _escrowAttempts: 0 };
+    const types = {
+      _lastMfaVerifiedAttemptAt: none,
+      _lastMfaAttemptAt: none,
+      _lastPasswordAttemptAt: none,
+      __knownSources: none,
+      __credentialChangedAt: none,
+      _lastEscrowAttemptAt: none,
+      _avatar: none,
+      locale: none,
+      email: none,
+      type: "@webda/models/Webda/User"
+    };
+    assert.deepStrictEqual(JSON.parse(storage.get("stored-user")), {
+      __type: "Webda/User",
+      value: {
+        uuid: "stored-user",
+        displayName: "a",
+        password: { __hash: "H", changedAt: 1 },
+        mfa: { factors: { totp: { data: { __ciphertext: "CT" }, enabledAt: 2 } }, __recoveryCodes: ["c1"] },
+        keys: {
+          publicKeys: [],
+          devices: [],
+          __keyring: { k: 1 },
+          __escrows: { recovery: { e: 1 } },
+          __archives: [{ a: 1 }]
+        },
+        ...counters
+      },
+      $serializer: {
+        ...types,
+        mfa: { __revision: none, __recoveryCodes: { type: "array" }, type: "object" },
+        keys: {
+          publicKeys: { type: "array" },
+          devices: { type: "array" },
+          __revision: none,
+          __archives: { type: "array" },
+          type: "object"
+        }
+      }
+    });
+    assert.deepStrictEqual(JSON.parse(storage.get("empty-user")), {
+      __type: "Webda/User",
+      value: {
+        uuid: "empty-user",
+        password: {},
+        mfa: { factors: {} },
+        keys: { publicKeys: [], devices: [] },
+        ...counters
+      },
+      $serializer: {
+        ...types,
+        displayName: none,
+        password: { changedAt: none, __hash: none, type: "object" },
+        mfa: { __revision: none, __recoveryCodes: none, type: "object" },
+        keys: {
+          publicKeys: { type: "array" },
+          devices: { type: "array" },
+          __revision: none,
+          __keyring: none,
+          __escrows: none,
+          __archives: none,
+          type: "object"
+        }
+      }
+    });
+    // An Ident without tokens: its encrypted field is described too
+    const idents = new Map<string, string>();
+    await new MemoryRepository(Ident as any, ["providerUid", "provider"], undefined, idents).create(
+      new Ident().load({ provider: "email", providerUid: "a" } as any) as any
+    );
+    const { $serializer } = JSON.parse([...idents.values()][0]);
+    assert.deepStrictEqual($serializer.tokens, { __ciphertext: none, type: "object" });
+    // A record written by a former version loads
+    const loaded: any = await repository.get("stored-user");
+    assert.deepStrictEqual(
+      [loaded.password.__hash, loaded.mfa.__recoveryCodes, loaded.keys.__keyring, loaded.mfa.totp.__ciphertext],
+      ["H", ["c1"], { k: 1 }, "CT"]
+    );
+  }
+
+  @test
+  async aLoadedUserHidesTheCiphertextOfItsFactors() {
+    const user = new User({ uuid: "u-loaded-factor", displayName: "Bob" } as any);
+    await user.mfa!.totp.set(TOTP_SECRET);
+    user.mfa!.totpEnabledAt = Date.now();
+    await User.getRepository().create(user);
+    const ciphertext = user.mfa!.factors.totp.data.__ciphertext;
+    assert.ok(ciphertext);
+
+    for (const loaded of [
+      await User.ref("u-loaded-factor").get(),
+      (await User.getRepository().query("")).results.find(found => found.uuid === "u-loaded-factor"),
+      await new User({ uuid: "u-loaded-factor" } as any).refresh()
+    ]) {
+      // Before anything reads the factor
+      const data = loaded.mfa.factors.totp.data;
+      assert.ok(data instanceof EncryptedField);
+      assert.strictEqual(data.__ciphertext, ciphertext);
+      const text = JSON.stringify([loaded, loaded.mfa, { ...loaded.mfa.factors.totp.data }]);
+      assert.ok(!text.includes("__ciphertext") && !text.includes(ciphertext), text);
+      assert.deepStrictEqual(await loaded.mfa.totp.get(), TOTP_SECRET);
+    }
+    // The factors are still stored
+    const reloaded = await User.ref("u-loaded-factor").get();
+    reloaded.displayName = "Robert";
+    await reloaded.save();
+    assert.deepStrictEqual(await (await User.ref("u-loaded-factor").get()).mfa.totp.get(), TOTP_SECRET);
   }
 
   @test

@@ -1,4 +1,11 @@
-import { Model, ModelLink, WEBDA_PRIMARY_KEY, WEBDA_PRIMARY_KEY_SEPARATOR, type Settable } from "@webda/models";
+import {
+  assignAll,
+  Model,
+  ModelLink,
+  WEBDA_PRIMARY_KEY,
+  WEBDA_PRIMARY_KEY_SEPARATOR,
+  type Settable
+} from "@webda/models";
 import * as WebdaError from "../errors/errors.js";
 import type { IOperationContext } from "../contexts/icontext.js";
 import { User } from "./user.model.js";
@@ -116,7 +123,7 @@ export class Ident extends Model {
    */
   constructor(data?: Settable<Ident>) {
     super();
-    Object.assign(this, data);
+    assignAll(this, data);
     // Raw stored data (or none) must become an EncryptedField behavior
     if (!(this.tokens instanceof EncryptedField)) {
       (this as any).__hydrateBehaviors?.({ tokens: (data as any)?.tokens ?? {} });

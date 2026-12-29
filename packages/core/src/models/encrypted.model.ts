@@ -35,7 +35,7 @@ function crypto(): FieldCrypto {
 /**
  * A model field encrypted at rest with the CryptoService
  *
- * Only the ciphertext is stored (`__ciphertext`, `@serverOnly`: it never reaches a public output). The value is
+ * Only the ciphertext is stored (`__ciphertext`, `@critical`: it is never part of what is serialized, outside of a store). The value is
  * JSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so
  * tampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied
  * into another record or another attribute, it does not decrypt.
@@ -60,7 +60,7 @@ function crypto(): FieldCrypto {
 export class EncryptedField<T = any> {
   /**
    * Encrypted value, never output
-   * @serverOnly
+   * @critical
    */
   __ciphertext?: string;
 

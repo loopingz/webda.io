@@ -37,7 +37,6 @@ import { WorkerLogLevel } from "@webda/workout";
 import axios, { AxiosResponse } from "axios";
 import { JSONSchema7 } from "json-schema";
 import { schedule as crontabSchedule } from "node-cron";
-import { createHash, timingSafeEqual } from "node:crypto";
 import {
   getStoredContext,
   AsyncAction,
@@ -128,19 +127,6 @@ function isJobInfo(info: any): info is JobInfo {
   return ["JOB_ORCHESTRATOR", "JOB_ID", "JOB_SECRET_KEY", "JOB_HOOK"].every(
     key => typeof info?.[key] === "string" && info[key] !== ""
   );
-}
-
-/**
- * Tells whether a secret is the one of a job
- * @param action - the stored job
- * @param secret - what was received
- * @returns true when it is, false for a job without a secret
- */
-function isJobSecret(action: AsyncAction, secret: unknown): boolean {
-  if (!action.__secretKey || typeof secret !== "string") return false;
-  // The hashes have the same length, whatever the secret received
-  const hash = (value: string) => createHash("sha256").update(value).digest();
-  return timingSafeEqual(hash(action.__secretKey), hash(secret));
 }
 
 /**
@@ -601,7 +587,8 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       this.log("ERROR", `Action ${event.uuid} not found, skipping event`);
       return;
     }
-    if (!isJobSecret(action, event.__secretKey)) {
+    // eslint-disable-next-line webda/no-critical-read -- the secret a queue message carries, to prove it comes from the launch
+    if (!action.isJobSecret(event.__secretKey)) {
       this.log("ERROR", `The message of the action ${event.uuid} does not have its secret, skipping event`);
       return;
     }
@@ -796,6 +783,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    */
   getJobInfo(action: AsyncAction): JobInfo {
     return {
+      // eslint-disable-next-line webda/no-critical-read -- the runner signs its reports with the secret of its job
       JOB_SECRET_KEY: action.__secretKey,
       JOB_ID: action.uuid,
       JOB_HOOK: this.parameters.onlyHttpHook || !action.isInternal() ? this.getHookUrl() : "store",
@@ -946,6 +934,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     if (action.job) action.job = null;
     await action.save();
     await action.clearError();
+    // eslint-disable-next-line webda/no-critical-read -- the queue message proves it comes from this launch
     const item = { uuid: action.uuid, __secretKey: action.__secretKey, type: action.type };
     if (this.parameters.localLaunch) {
       // Directly call the handler but not wait for its result
@@ -1026,7 +1015,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    */
   protected async getStoredJob(jobInfo: JobInfo): Promise<AsyncAction> {
     const action = await (await this.findJob(jobInfo.JOB_ID))?.get();
-    if (!action || !isJobSecret(action, jobInfo.JOB_SECRET_KEY)) {
+    if (!action || !action.isJobSecret(jobInfo.JOB_SECRET_KEY)) {
       throw new WebdaError.Forbidden("Invalid job");
     }
     return action;

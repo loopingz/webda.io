@@ -247,7 +247,7 @@ export interface ModelMetadata {
     Stored?: JSONSchema7;
     /**
      * The `@serverOnly` attributes of the model, and the path to those of the behaviors and objects it holds:
-     * written when the model has any
+     * written when the model has any. A `@critical` attribute is one of them, marked `critical` too.
      */
     ServerOnly?: JSONSchema7;
   };
@@ -731,6 +731,12 @@ export interface WebdaModule {
   flows?: {
     [id: string]: FlowMetadata;
   };
+  /**
+   * The `@critical` attributes of the models and behaviors of the package, with the classes declaring each
+   *
+   * The `no-critical-read` rule of `@webda/eslint-plugin` reads it, for the package and for its dependencies.
+   */
+  critical?: { [attribute: string]: string[] };
 }
 
 /**

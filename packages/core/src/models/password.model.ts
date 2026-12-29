@@ -1,5 +1,5 @@
 import bcrypt from "bcryptjs";
-import { randomBytes, scrypt, type ScryptOptions, timingSafeEqual } from "node:crypto";
+import { hkdfSync, randomBytes, scrypt, type ScryptOptions, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
 import * as WebdaError from "../errors/errors.js";
 import { Throttled } from "../errors/mfa.js";
@@ -26,6 +26,9 @@ export interface PasswordPolicy {
    */
   validate(password: string, user?: User): Promise<boolean>;
 }
+
+/** Separates the fingerprint of a password hash from any other keyed digest */
+const FINGERPRINT_LABEL = "webda:password-fingerprint:v1";
 
 const DEFAULT_POLICY: PasswordPolicy = { validate: async p => /.{8,}/.test(p) };
 let currentPolicy: PasswordPolicy = DEFAULT_POLICY;
@@ -375,8 +378,8 @@ export const V3_PASSWORD_MAPPED = Symbol("v3PasswordMapped");
  */
 export class Password {
   /**
-   * scrypt hash (or bcrypt hash of an earlier version), never output
-   * @serverOnly
+   * scrypt hash (or bcrypt hash of an earlier version): never output, and never part of what is serialized
+   * @critical
    */
   __hash?: string;
   /** Last change, ms since epoch */
@@ -396,6 +399,18 @@ export class Password {
    */
   hasPassword(): boolean {
     return typeof this.__hash === "string" && this.__hash.length > 0;
+  }
+
+  /**
+   * A value that changes when the password does and tells nothing of its hash: what an event, a token or a comparison
+   * carries in place of the hash. A key derived from the stored hash (HKDF), under a fixed label: the same for every
+   * instance of the application, and of no use where a hash is expected
+   * @returns the fingerprint, undefined without password
+   */
+  fingerprint(): string | undefined {
+    return this.hasPassword()
+      ? Buffer.from(hkdfSync("sha256", this.__hash, "", FINGERPRINT_LABEL, 32)).toString("base64url")
+      : undefined;
   }
 
   /**

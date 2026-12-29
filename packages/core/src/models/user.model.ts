@@ -4,7 +4,7 @@ import { Password, V3_PASSWORD_MAPPED } from "./password.model.js";
 import { MFA } from "./mfa.model.js";
 import { markUndefinedRoles } from "../contexts/sessionroles.js";
 import { UserKeys } from "./userkeys.model.js";
-import { type ModelClass, type ModelEvents, type Settable, UuidModel, WEBDA_EVENTS } from "@webda/models";
+import { assignAll, type ModelClass, type ModelEvents, type Settable, UuidModel, WEBDA_EVENTS } from "@webda/models";
 
 /**
  * User events type definition
@@ -51,7 +51,7 @@ export class User extends UuidModel {
   constructor(data?: Settable<User>) {
     super();
     const mapped = User.mapV3(data);
-    Object.assign(this, mapped);
+    assignAll(this, mapped);
     if (mapped !== data) User.flagV3(this);
     // Raw password data (v3 mapping or plain JSON) must become a Password behavior
     if (!(this.password instanceof Password)) {

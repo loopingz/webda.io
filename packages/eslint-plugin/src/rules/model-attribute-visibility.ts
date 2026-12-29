@@ -7,7 +7,7 @@ import { findEnclosingClass, isModelClass } from "../utils.js";
  * Webda 3 read the visibility of a model attribute from its name: `_name` could not be set through the API and
  * `__name` never left the server. Webda 4 generates the schemas of a model from its declaration, where a name means
  * nothing. Reports a prefixed attribute that does not state its visibility: `@readOnly` (or the `readonly` modifier)
- * for `_name`, `@serverOnly` for `__name`.
+ * for `_name`, `@serverOnly` (or `@critical`, which implies it) for `__name`.
  *
  * In a behavior (a class tagged `@WebdaBehavior`) only `__name` is reported: a client never writes the state of a
  * behavior, and its `__name` attributes are stored with the model holding it.
@@ -64,7 +64,7 @@ const rule: Rule.RuleModule = {
         // The JSDoc comes before the decorators of the attribute
         const doc = jsDoc(node.decorators?.length ? node.decorators[0] : node);
         const has = (tag: string) => new RegExp(`@${tag}\\b`).test(doc);
-        if (has("serverOnly") || has("SchemaIgnore")) {
+        if (has("serverOnly") || has("critical") || has("SchemaIgnore")) {
           return;
         }
         const name = node.key.name;

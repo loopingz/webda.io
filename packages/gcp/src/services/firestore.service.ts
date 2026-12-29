@@ -22,7 +22,8 @@ import {
   StoreParameters,
   WebdaError,
   UpdateConditionFailError,
-  useModelMetadata
+  useModelMetadata,
+  withStoredForm
 } from "@webda/core";
 import type { MigratableStore, ModelClass, RawPage, RawPatch, RawTable, Repository } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
@@ -132,23 +133,33 @@ export class FireStoreParameters extends StoreParameters {
  * Recursively convert a value to what Firestore can store
  *
  * Dates are kept as is (Firestore stores them as Timestamp), objects exposing a
- * `toJSON` (models, binaries) are serialized first, functions and undefined are dropped
+ * `toJSON` (models, binaries) are serialized first, functions and undefined are dropped. It is the stored form of the
+ * value: the critical attributes of the objects are part of it.
  *
  * @param value - the value to convert
  * @returns the Firestore compatible value
  */
 export function toFirestore(value: any): any {
+  return withStoredForm(() => toFirestoreValue(value));
+}
+
+/**
+ * Convert a value and what it holds, see {@link toFirestore}
+ * @param value - the value to convert
+ * @returns the Firestore compatible value
+ */
+function toFirestoreValue(value: any): any {
   if (value === undefined || value === null || value instanceof Date) {
     return value;
   }
   if (Array.isArray(value)) {
-    return value.map(v => toFirestore(v));
+    return value.map(v => toFirestoreValue(v));
   }
   if (typeof value === "object") {
     if (typeof value.toJSON === "function") {
       const json = value.toJSON();
       if (json !== value) {
-        return toFirestore(json);
+        return toFirestoreValue(json);
       }
     }
     const res: Record<string, any> = {};
@@ -156,7 +167,7 @@ export function toFirestore(value: any): any {
       if (value[key] === undefined || typeof value[key] === "function") {
         continue;
       }
-      res[key] = toFirestore(value[key]);
+      res[key] = toFirestoreValue(value[key]);
     }
     return res;
   }

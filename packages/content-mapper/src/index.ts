@@ -27,6 +27,7 @@ export type { AnalysisContext, Edit, FileEdits, GeneratedDiagnostic, Generator }
 export { accessorsGenerator } from "./generators/accessors.ts";
 export type { AccessorOptions } from "./generators/accessors.ts";
 export { behaviorsGenerator, BEHAVIOR_PARENT_KEY } from "./generators/behaviors.ts";
+export { criticalGenerator } from "./generators/critical.ts";
 export type { BehaviorOptions } from "./generators/behaviors.ts";
 export { qlValidatorGenerator, WQL_CODES } from "./generators/qlvalidator.ts";
 export { flowsGenerator } from "./generators/flows.ts";

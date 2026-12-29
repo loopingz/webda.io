@@ -27,6 +27,7 @@ import { useLog, useOutput } from "../loggers/hooks.js";
 import { Service } from "./service.js";
 import { getUuid } from "@webda/utils";
 import { EncryptedField } from "../models/encrypted.model.js";
+import { withStoredForm } from "@webda/models";
 import { Command } from "./command.js";
 import { OperationContext } from "../contexts/operationcontext.js";
 import { Route } from "../rest/irest.js";
@@ -3319,7 +3320,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     const found: { path: (string | number)[]; ciphertext: unknown }[] = [];
     // The JSON form has no cycle and no accessor: its paths are the stored ones
     const pending: { path: (string | number)[]; value: any }[] = [
-      { path: [], value: JSON.parse(JSON.stringify(record)) }
+      { path: [], value: withStoredForm(() => JSON.parse(JSON.stringify(record))) }
     ];
     while (pending.length) {
       const { path, value } = pending.pop();
@@ -3327,8 +3328,10 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
         continue;
       }
       if (Object.hasOwn(value, "__ciphertext")) {
-        if (value.__ciphertext) {
-          found.push({ path, ciphertext: value.__ciphertext });
+        // eslint-disable-next-line webda/no-critical-read -- key rotation moves the stored ciphertext as it is
+        const { __ciphertext: ciphertext } = value;
+        if (ciphertext) {
+          found.push({ path, ciphertext });
         }
         continue;
       }

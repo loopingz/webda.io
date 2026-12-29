@@ -14,6 +14,7 @@ import {
   checkCompareAndSet,
   checkConditionalWrites,
   checkProtectedWrites,
+  checkCriticalAttributes,
   checkCreateWithoutPrimaryKey,
   checkModelIsolation,
   checkFormerKeys,
@@ -255,6 +256,13 @@ class FireStoreTest extends WebdaApplicationTest {
   @test
   async protectedWrites() {
     await checkProtectedWrites(
+      model => new FireStoreRepository(model, ["uuid"], this.store.firestore, this.collection) as any
+    );
+  }
+
+  @test
+  async criticalAttributes() {
+    await checkCriticalAttributes(
       model => new FireStoreRepository(model, ["uuid"], this.store.firestore, this.collection) as any
     );
   }

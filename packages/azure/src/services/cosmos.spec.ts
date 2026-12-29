@@ -12,6 +12,7 @@ import {
   checkCompareAndSet,
   checkConditionalWrites,
   checkProtectedWrites,
+  checkCriticalAttributes,
   checkCreateWithoutPrimaryKey,
   checkFormerKeys,
   checkModelIsolation,
@@ -177,6 +178,12 @@ class CosmosTest extends AzureTest {
     const store = useDynamicService<CosmosStore>("Cosmos");
     const container = () => store["client"].database(store.parameters.database).container(store.parameters.container);
     await checkProtectedWrites(model => new CosmosRepository(model, ["uuid"], container) as any);
+  }
+
+  @test async criticalAttributes() {
+    const store = useDynamicService<CosmosStore>("Cosmos");
+    const container = () => store["client"].database(store.parameters.database).container(store.parameters.container);
+    await checkCriticalAttributes(model => new CosmosRepository(model, ["uuid"], container) as any);
   }
 
   @test async severalKeysAreReadTogether() {

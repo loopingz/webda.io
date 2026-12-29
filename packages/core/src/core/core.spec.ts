@@ -1,3 +1,4 @@
+import { SecretString } from "../services/cryptoservice.service.js";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { useCoreEvents, useRegistry, WebContext, Bean, Service, WebdaError } from "../index.js";
@@ -174,6 +175,88 @@ class CoreTest extends WebdaInternalTest {
       this.webda.updateConfiguration({ services: { Typo: { ulr: "/c", urll: "/d" } } });
       assert.deepStrictEqual(warnings().slice(2), [
         "Service Typo (Test/Target) ignores 'urll': not a parameter of this service"
+      ]);
+    } finally {
+      Object.assign(core, saved);
+    }
+  }
+
+  @test
+  async parameterThatItsSchemaRefusesIsReported() {
+    const core: any = this.webda;
+    const stub = this.stub(this.webda, "log");
+    const saved = {
+      applicationConfiguration: core.applicationConfiguration,
+      moddas: core.moddas,
+      configuration: core.configuration
+    };
+    class Target {}
+    installConfigurationFactories(Target, ServiceParameters, {
+      type: "object",
+      properties: {
+        type: { type: "string" },
+        port: { type: "number" },
+        level: { type: "string", enum: ["all", "write"] },
+        mailer: { type: "string", enum: ["KnownWhenBuilt"] },
+        token: { type: "string" },
+        options: { type: "object", properties: { retries: { type: "number" } } }
+      },
+      required: ["port"]
+    } as any);
+    class Broken {}
+    installConfigurationFactories(Broken, ServiceParameters, {
+      type: "object",
+      properties: { type: {}, port: { $ref: "#/definitions/missing" } }
+    } as any);
+    // A subclass without parameters of its own is not checked
+    class Inherited extends Target {}
+    const warnings = () =>
+      stub
+        .getCalls()
+        .filter(c => c.args[0] === "WARN")
+        .map(c => c.args[1]);
+    try {
+      core.moddas = {
+        Wrong: Target,
+        Right: Target,
+        Late: Target,
+        Mailer: Target,
+        Sub: Inherited,
+        Bad: Broken,
+        Named: Target
+      };
+      core.applicationConfiguration = {
+        parameters: {},
+        services: {
+          Wrong: { type: "Test/Target", port: "80", level: "everything", options: { retries: "3" } },
+          Right: { type: "Test/Target", port: 80, level: "all", mailer: "Mailer", token: new SecretString("s", "x") },
+          // Unset, a placeholder, and the name of a service that the package did not know
+          Late: { type: "Test/Target", port: "${PORT}", level: null, mailer: "Mailer" },
+          Mailer: { type: "Test/Target", port: 25, mailer: "Nobody" },
+          Sub: { type: "Test/Inherited", port: "80" },
+          Bad: { type: "Test/Broken", port: 1 },
+          // Its name is its type, and it misses a required parameter
+          Named: { level: "all" }
+        }
+      };
+      core.computeServicesConfiguration();
+      assert.deepStrictEqual(warnings(), [
+        "Service Wrong (Test/Target) has parameters that its schema refuses: 'port' must be number; " +
+          "'level' must be equal to one of the allowed values; 'options/retries' must be number",
+        "Service Mailer (Test/Target) has parameters that its schema refuses: " +
+          "'mailer' must be equal to one of the allowed values",
+        "Service Bad (Test/Broken) has parameters that its schema refuses: " +
+          "can't resolve reference #/definitions/missing from id #",
+        "Service Named (Named) has parameters that its schema refuses: must have required property 'port'"
+      ]);
+      // The service keeps what it was given
+      assert.strictEqual(core.configuration.Wrong.port, "80");
+      // Reported once, and a reload reports what it adds
+      core.computeServicesConfiguration();
+      assert.strictEqual(warnings().length, 4);
+      this.webda.updateConfiguration({ services: { Right: { port: "81" }, Mailer: { port: undefined } } });
+      assert.deepStrictEqual(warnings().slice(4), [
+        "Service Right (Test/Target) has parameters that its schema refuses: 'port' must be number"
       ]);
     } finally {
       Object.assign(core, saved);

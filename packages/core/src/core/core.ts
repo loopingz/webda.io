@@ -15,7 +15,7 @@ import { ICore, AbstractService, OperationDefinitionInfo } from "./icore.js";
 import { emitCoreEvent } from "../events/events.js";
 import { logOperationRules, verifyOperationRules, type OperationRule } from "./operationrules.js";
 import { matchesAnyPattern } from "./operations.js";
-import { findSlowPatterns, isValidationCounted } from "../schemas/hooks.js";
+import { findSlowPatterns, isValidationCounted, validateSchemaDefinition } from "../schemas/hooks.js";
 import { getFeatureFlagRules } from "../services/featureflags.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import { useApplication, useModel, useModelId } from "../application/hooks.js";
@@ -273,6 +273,7 @@ export class Core implements ICore {
         ...(value as object)
       });
       this.reportUnknownParameters(key, value, filtered);
+      this.reportInvalidParameters(key, filtered);
       this.configuration[key] = Object.freeze(filtered);
     }
   }
@@ -296,6 +297,47 @@ export class Core implements ICore {
       "WARN",
       `Service ${key} (${type}) ignores ${unknown.map(name => `'${name}'`).join(", ")}: not a parameter of this service`
     );
+  }
+
+  /**
+   * Warn, once, about the parameters of a service that its schema refuses: a value of another type, a value that is
+   * not one of the accepted ones, a required parameter that is missing
+   *
+   * The service still starts with them: its own checks decide what it does with a value it cannot use. Not checked:
+   * a parameter set to `null` (it is how a configuration unsets one), a value that holds a `${...}` placeholder, and
+   * the name of a service where the schema lists the ones known when its package was built.
+   * @param key - the name of the service
+   * @param filtered - its parameters: the global ones and its own, without what its schema does not know
+   */
+  protected reportInvalidParameters(key: string, filtered: any) {
+    const schema = (this.moddas[key] as any)?.parametersSchema;
+    if (!schema) return;
+    const values = Object.fromEntries(
+      Object.entries(SecretString.unwrap(filtered)).filter(([, value]) => value !== null)
+    );
+    const services = { ...this.applicationConfiguration.services, ...this.configuration, ...this.services };
+    let errors: { instancePath?: string; message?: string; keyword?: string }[];
+    try {
+      validateSchemaDefinition(schema, values);
+      return;
+    } catch (err) {
+      // A schema that cannot be used is reported the same way
+      errors = err.errors ?? [{ message: err.message }];
+    }
+    const issues = errors
+      .filter(({ instancePath = "", keyword }) => {
+        const value = instancePath
+          .split("/")
+          .slice(1)
+          .reduce((at: any, name) => at?.[name], values);
+        return !(typeof value === "string" && (value.includes("${") || (keyword === "enum" && value in services)));
+      })
+      .map(({ instancePath = "", message }) => `${instancePath ? `'${instancePath.slice(1)}' ` : ""}${message}`)
+      .filter(issue => !this.reportedUnknownParameters.has(`${key}: ${issue}`));
+    if (!issues.length) return;
+    issues.forEach(issue => this.reportedUnknownParameters.add(`${key}: ${issue}`));
+    const type = filtered.type ?? this.configuration[key]?.type ?? key;
+    this.log("WARN", `Service ${key} (${type}) has parameters that its schema refuses: ${issues.join("; ")}`);
   }
 
   /**
@@ -966,6 +1008,7 @@ export class Core implements ICore {
         this.mergeServiceConfiguration(key, updates)
       );
       this.reportUnknownParameters(key, updates.services[key], newConfiguration[key]);
+      this.reportInvalidParameters(key, newConfiguration[key]);
     }
     for (const key in this.configuration) {
       newConfiguration[key] = (this.moddas[key]?.filterParameters || (p => p))(

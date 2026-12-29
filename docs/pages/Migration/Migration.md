@@ -551,6 +551,10 @@ The start now warns about a key of a service that is not one of its parameters, 
 `Service Mailer (Webda/Mailer) ignores 'prot': not a parameter of this service`. The key was already ignored. The global
 `parameters` are not checked, as they are given to every service.
 
+The start also warns about a value that the schema of the service refuses, for example
+`Service Mailer (Webda/Mailer) has parameters that its schema refuses: 'port' must be number`. The service starts with
+the value as before: fix the configuration, or the type of the parameter when the value is the right one.
+
 The services of the framework declare their literal defaults with `@default` only. A parameter set to `null` in the
 configuration keeps `null`: remove the key to get the default.
 

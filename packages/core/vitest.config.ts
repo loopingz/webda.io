@@ -101,6 +101,8 @@ export default defineConfig({
       "src/services/gateway.spec.ts",
       "src/services/request-body.spec.ts",
       "src/services/requesttracer.spec.ts",
+      "src/services/requestprofiler.spec.ts",
+      "src/services/requestprofiler-v8.spec.ts",
       "src/services/clientcertificatefilter.spec.ts",
       "src/services/cluster.service.spec.ts",
       "src/services/notificationservice.spec.ts",

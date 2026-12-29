@@ -439,6 +439,56 @@ class HydrateTest {
   }
 
   @test
+  async storeFailure() {
+    const users = useRepository(User);
+    users.getMany = undefined;
+    users.get = async () => {
+      throw new Error("Connection lost");
+    };
+    // Only a missing target is hydrated to nothing
+    await assert.rejects(() => Task.ref("t01").get({ hydrate: ["owner"] }), /Connection lost/);
+  }
+
+  @test
+  async iterateGroups() {
+    for (let i = 0; i < 130; i++) {
+      await Task.create(new Task({ uuid: `more${i}`, title: `More ${i}`, owner: `u${i % 5}`, project: "p1" }));
+    }
+    let count = 0;
+    for await (const task of Task.iterate("", { hydrate: ["owner"] })) {
+      assert.strictEqual(task.owner.loaded.uuid, task.owner.getPrimaryKey());
+      count++;
+    }
+    assert.strictEqual(count, 150);
+    // One read of the owners per group of 100 objects
+    assert.deepStrictEqual(this.reads.users, { get: 0, getMany: 2, keys: 10 });
+  }
+
+  @test
+  async pathsAndNoPath() {
+    // A path and its beginning are one read of the link they share
+    const task = await Task.ref("t01").get({ hydrate: ["project", "project.customer", "owner", "owner"] });
+    assert.strictEqual(task.project.loaded.customer.loaded.name, "Globex");
+    assert.deepStrictEqual(this.reads.projects, { get: 0, getMany: 1, keys: 1 });
+    assert.deepStrictEqual(this.reads.users, { get: 0, getMany: 1, keys: 1 });
+    // A target read at one level is not read again at the next
+    await User.create(new User({ uuid: "self", name: "Self", manager: "self" }));
+    this.reads.users.getMany = this.reads.users.keys = 0;
+    const self = await User.ref("self").get({ hydrate: ["manager.manager"] });
+    assert.strictEqual(self.manager.loaded, self.manager.loaded.manager.loaded);
+    assert.deepStrictEqual(this.reads.users, { get: 1, getMany: 1, keys: 1 });
+    this.reads.users.get = 0;
+    // Nothing is read for no path
+    const { results } = await Task.query("status = 'open'", { hydrate: [] });
+    assert.strictEqual(results.length, 10);
+    assert.throws(() => results[0].owner.loaded, /not hydrated/);
+    assert.deepStrictEqual(this.reads.users, { get: 0, getMany: 1, keys: 1 });
+    for await (const other of Task.iterate("status = 'open'", { hydrate: [] })) {
+      assert.throws(() => other.owner.loaded, /not hydrated/);
+    }
+  }
+
+  @test
   async dataNamedLoaded() {
     // A list of links declared before the accessor existed keeps its own `loaded` data
     const links = new ModelLinksArray<User, { loaded: boolean }>(useRepository(User), [{ uuid: "u1", loaded: true }]);

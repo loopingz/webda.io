@@ -67,7 +67,7 @@ function queryArguments(
   query: unknown,
   params: any,
   options: { hydrate?: readonly string[] } | undefined
-): { params: any; hydrate?: readonly string[] } {
+): { params: any; hydrate: readonly string[] } {
   if (
     options === undefined &&
     Array.isArray(params?.hydrate) &&
@@ -77,7 +77,7 @@ function queryArguments(
     const { hydrate, ...others } = params;
     return { params: typeof query === "string" ? undefined : others, hydrate };
   }
-  return { params, hydrate: options?.hydrate };
+  return { params, hydrate: options?.hydrate ?? [] };
 }
 
 /** Static repository operations supplied by the storage mixin. */
@@ -276,9 +276,7 @@ export function RepositoryStorageClassMixIn<TBase extends new (...args: any[]) =
         typeof query === "string" || query === undefined || query === null
           ? await useRepository(this).query(query as string, params)
           : await useRepository(this).query((await import("@webda/ql")).toWebdaQL(query, params));
-      if (hydrate?.length) {
-        await loadLinks(found.results, hydrate);
-      }
+      await loadLinks(found.results, hydrate);
       return found;
     }
 
@@ -340,7 +338,7 @@ export function RepositoryStorageClassMixIn<TBase extends new (...args: any[]) =
         typeof query === "string" || query === undefined || query === null
           ? useRepository(this).iterate(query as string, params)
           : useRepository(this).iterate((await import("@webda/ql")).toWebdaQL(query, params));
-      if (!hydrate?.length) {
+      if (!hydrate.length) {
         for await (const item of iterator) {
           yield item as InstanceType<T>;
         }

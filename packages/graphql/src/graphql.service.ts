@@ -2538,6 +2538,14 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   }
 
   /**
+   * The schema in the GraphQL schema language, the input of the client generators
+   * @returns the schema
+   */
+  schemaText(): string {
+    return printSchema(this.schema);
+  }
+
+  /**
    * Serve the GraphQL schema as text or the GraphiQL IDE as HTML
    * @param ctx - incoming web context
    */
@@ -2549,7 +2557,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     }
     if (httpContext.getHeader("X-GraphiQL-Schema") === "true") {
       ctx.writeHead(200, { "Content-Type": "application/graphql" });
-      ctx.write(printSchema(this.schema));
+      ctx.write(this.schemaText());
     } else {
       ctx.writeHead(200, { "Content-Type": "text/html" });
       const escapeJsSingleQuoted = (val: string) =>

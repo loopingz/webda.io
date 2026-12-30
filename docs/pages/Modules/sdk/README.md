@@ -287,28 +287,57 @@ globals (`Date`, `Math`, `JSON`, `Intl`, `Array`...) and identifiers imported fr
 inherited by the generated subclasses. `Date` attributes are revived from the schema (`format: date-time`) and
 relations wrapped as `Link` / `Related`, so a shared method sees the same shapes on both sides.
 
-## Other languages
+## Clients in other languages
 
-`webda sdk generate` writes a TypeScript client. For another language, use the generator of that language on what the
-application already describes:
-
-| Source             | Command                             | Generator           | Languages                                       |
-| ------------------ | ----------------------------------- | ------------------- | ----------------------------------------------- |
-| OpenAPI document   | `webda openapi -o openapi.json`     | `openapi-generator` | Go, Rust, Java, PHP, Python, C#, Swift, Kotlin… |
-| `.webda/app.proto` | written by `webdac build` (gRPC on) | `protoc` or `buf`   | every language with a gRPC plugin               |
-
-The OpenAPI document covers every REST route, and is the one to use unless the application serves gRPC and the client
-needs its streams.
+`webda sdk generate --language <name>` writes a client in another language, with the generator of that language:
 
 ```bash
-webda openapi -o openapi.json
-openapi-generator-cli generate -g go -i openapi.json -o clients/go --additional-properties=packageName=blog
-openapi-generator-cli generate -g rust -i openapi.json -o clients/rust
-openapi-generator-cli generate -g java -i openapi.json -o clients/java
-openapi-generator-cli generate -g php -i openapi.json -o clients/php
+webda sdk generate --language go                      # REST, with openapi-generator
+webda sdk generate --language java --transport grpc   # gRPC, with buf and the plugins of the language
+webda sdk generate --language go --transport graphql  # schema.graphql and operations.graphql
 ```
 
-What the generated client has:
+| Transport | Generator                                        | Needs                                        | Languages                                            |
+| --------- | ------------------------------------------------ | -------------------------------------------- | ---------------------------------------------------- |
+| `rest`    | `openapi-generator`, on the OpenAPI document     | Java                                         | every generator it has: go, rust, java, php, python… |
+| `grpc`    | `buf`, on the proto file of the `GrpcService`    | the plugins of the language, for go and rust | go, rust, java, php, python, csharp, ruby, kotlin    |
+| `graphql` | none: two files for the generator of your choice | a `GraphQLService`                           | any                                                  |
+
+Everything runs on your machine. `openapi-generator`, `buf`, `protoc` and the gRPC plugin of Java are open source
+programs, downloaded from Maven Central or GitHub on their first use, kept in `~/.cache/webda/tools` and used only if
+they have the checksum their publisher gives. The plugins of Go and Rust are installed by `go install` and
+`cargo install`: the command names the missing ones. For `php` and `python`, gRPC gets the messages only.
+
+For GraphQL, `operations.graphql` has one named document per operation, which is what the client generators of
+GraphQL read next to the schema.
+
+The client goes to `.webda/sdk-<language>`, or to `--outDir`. A client usually needs to be adapted: give your own
+templates with `--templates` (a folder of `openapi-generator` templates, or a `buf.gen.yaml` for gRPC, which also
+serves a language that is not in the list), or describe each language once in the configuration:
+
+```json
+{
+  "SdkGenerator": {
+    "type": "Webda/SdkGenerator",
+    "languages": {
+      "go": {
+        "outDir": "clients/go",
+        "templates": "templates/go",
+        "arguments": ["--additional-properties=packageName=blog"]
+      },
+      "java": { "transport": "grpc", "outDir": "clients/java" }
+    },
+    "toolVersions": { "openapi-generator": "7.10.0", "buf": "1.76.0", "protoc": "4.29.3", "grpc-java": "1.68.1" }
+  }
+}
+```
+
+`toolVersions` chooses the version of each tool; without it, the versions this release was tested with are used.
+`toolsCache` moves the folder they are kept in.
+
+### What a REST client has
+
+A client generated from the OpenAPI document has:
 
 - one method per operation, named after its identifier (`Post.Get` is `PostGet` in Go), grouped by model;
 - a type per model and per input or output of an operation. A name that OpenAPI refuses is rewritten:
@@ -317,15 +346,15 @@ What the generated client has:
 
 It has no cache, offline mode, GraphQL or realtime: these are in the TypeScript client only.
 
-### Your own templates
+### Your own templates for REST
 
 A generated client usually needs to be adapted: names, a retry policy, the way to authenticate. Keep it generated, and
 change the templates of the generator:
 
 ```bash
-openapi-generator-cli author template -g go -o templates/go   # the templates of the Go generator
+java -jar ~/.cache/webda/tools/openapi-generator/7.10.0/openapi-generator-cli-7.10.0.jar author template -g go -o templates/go
 # keep in templates/go only the files you change
-openapi-generator-cli generate -g go -i openapi.json -o clients/go -t templates/go
+webda sdk generate --language go --templates templates/go
 ```
 
 The document carries what a template cannot guess, as vendor extensions:

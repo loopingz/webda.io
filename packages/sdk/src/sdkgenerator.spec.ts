@@ -1,10 +1,12 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { vi } from "vitest";
-import { SampleAppTest } from "../test/sample-app.js";
+import { SAMPLE_APP, SampleAppTest } from "../test/sample-app.js";
+import { SdkManifestBuilder } from "./manifest.js";
+import { toolOf } from "./tools.js";
 import { DEFAULT_SHARED_IMPORTS, SdkGenerator } from "./sdkgenerator.service.js";
 import { useSchemaDefaults } from "@webda/core/lib/test/objects.js";
 
@@ -65,6 +67,87 @@ class SdkGeneratorTest extends SampleAppTest {
       assert.ok(manifest.operations["Company.Get"]);
     } finally {
       write.mockRestore();
+    }
+  }
+}
+
+@suite
+class SdkGeneratorLanguagesTest extends SampleAppTest {
+  @test
+  async generatesAClientInAnotherLanguage() {
+    const root = mkdtempSync(join(tmpdir(), "webda-sdkgen-"));
+    const generator: any = this.generator;
+    const params = generator.getParameters();
+    const ran: Array<[string, string[]]> = [];
+    const app = (path: string) => join(SAMPLE_APP, path);
+    // A tool that is in the cache is not downloaded
+    const jar = toolOf("openapi-generator", "7.0.0");
+    mkdirSync(join(root, jar.name, jar.version), { recursive: true });
+    writeFileSync(join(root, jar.name, jar.version, jar.file), "");
+    params.toolsCache = root;
+    params.toolVersions = { "openapi-generator": "7.0.0" };
+    const environment = generator.clientEnvironment();
+    assert.deepStrictEqual(environment, { cache: root, versions: { "openapi-generator": "7.0.0" } });
+    generator.clientEnvironment = () => ({
+      ...environment,
+      run: async (command: string, args: string[]) => void ran.push([command, args])
+    });
+    try {
+      // The language as the `languages` parameter describes it
+      params.languages = {
+        go: { outDir: join(root, "go"), templates: "templates/go", arguments: ["--minimal-update"] }
+      };
+      await generator.generate(undefined, "go");
+      assert.strictEqual(ran[0][0], "java");
+      assert.deepStrictEqual(ran[0][1].slice(2), [
+        "generate",
+        "-g",
+        "go",
+        "-i",
+        join(root, "go", "openapi.json"),
+        "-o",
+        join(root, "go"),
+        "-t",
+        app("templates/go"),
+        "--minimal-update"
+      ]);
+      const document = JSON.parse(readFileSync(join(root, "go", "openapi.json"), "utf8"));
+      assert.ok(document.paths["/companies"], "the OpenAPI document of the application");
+
+      // The command line wins, and a language needs no parameter
+      await assert.rejects(
+        () => generator.generate(join(root, "rust"), "rust", "graphql"),
+        /The application does not serve GraphQL/
+      );
+      assert.ok(!existsSync(join(root, "rust")), "no GraphQL service: nothing is written");
+      assert.strictEqual(ran.length, 1);
+      await assert.rejects(() => generator.generate(undefined, "go", "soap"), /Unknown transport 'soap'/);
+      await assert.rejects(
+        () => generator.writeClient("java", { transport: "grpc" }),
+        /The application has no proto file/
+      );
+      // An application that serves gRPC and GraphQL
+      const manifest = generator.manifest();
+      this.stub(generator, "manifest").returns({
+        ...manifest,
+        transports: { ...manifest.transports, grpc: { package: "demo", protoFile: ".webda/app.proto" } }
+      });
+      this.stub(SdkManifestBuilder.prototype, "serviceNamed").returns({ schemaText: () => "type Query" });
+      const sources = generator.clientSources();
+      assert.deepStrictEqual(sources.proto(), { file: app(".webda/app.proto"), package: "demo" });
+      assert.strictEqual(sources.graphqlSchema(), "type Query");
+      assert.strictEqual(sources.manifest().namespace, "WebdaDemo");
+      assert.strictEqual(await generator.writeClient("php", { transport: "graphql" }), app(".webda/sdk-php"));
+      assert.ok(existsSync(app(".webda/sdk-php/operations.graphql")));
+      // TypeScript stays the generated SDK
+      const written = this.stub(generator, "write").resolves("");
+      await generator.generate("somewhere", "typescript");
+      assert.deepStrictEqual(written.firstCall.args, ["somewhere"]);
+    } finally {
+      delete generator.clientEnvironment;
+      params.languages = params.toolsCache = params.toolVersions = undefined;
+      rmSync(app(".webda/sdk-php"), { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
   }
 }

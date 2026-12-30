@@ -89,7 +89,7 @@ mutation {
 
 ```graphql
 mutation {
-  updatePost(uuid: "hello-world", Post: {
+  updatePost(slug: "hello-world", Post: {
     title: "Hello World (Updated)"
     slug: "hello-world"
     content: "Updated content with more text here."
@@ -109,7 +109,7 @@ The `uuid` argument corresponds to the primary key. For a composite key, pass on
 
 ```graphql
 mutation {
-  deletePost(uuid: "hello-world") {
+  deletePost(slug: "hello-world") {
     success
   }
 }

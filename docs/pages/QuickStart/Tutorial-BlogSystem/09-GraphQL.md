@@ -50,11 +50,11 @@ For each model, with `Post` as the example:
 | `Post(slug: String)`                                               | query        | `Post.Get`        |
 | `Posts(query: String)` → `PostQueryResult`                         | query        | `Posts.Query`     |
 | `createPost(Post: PostInput)`                                      | mutation     | `Post.Create`     |
-| `updatePost(uuid: String, Post: PostInput)`                        | mutation     | `Post.Update`     |
-| `deletePost(uuid: String)` → `{ success }`                         | mutation     | `Post.Delete`     |
+| `updatePost(slug: String, Post: PostInput)`                        | mutation     | `Post.Update`     |
+| `deletePost(slug: String)` → `{ success }`                         | mutation     | `Post.Delete`     |
 | `Post(slug:)`, `Posts(query:)`, `PostEvents(slug:)`, `PostsEvents` | subscription | repository events |
 
-- The single-object query takes the primary key field (`Post(slug:)`, `User(uuid:)`); the `update`/`delete` mutations name the key argument `uuid`, whatever the key is.
+- The single-object query takes the primary key field (`Post(slug:)`, `User(uuid:)`); the `update`/`delete` mutations take it too (`updatePost(slug:)`), and also accept the key as `uuid`, whatever the key is.
 - `Posts(query:)` takes a WebdaQL query, like `PUT /posts`, and returns `results` and `continuationToken`.
 - `Me` returns the logged-in user.
 - The root types are named `Query`, `Mutations` and `Subscription`.
@@ -134,7 +134,7 @@ With the session cookie (`-b cookies.txt`), the same request returns the tag. Up
 
 ```bash
 curl -s -b cookies.txt -X POST http://localhost:18080/graphql -H "Content-Type: application/json" \
-  -d '{"query":"mutation { updatePost(uuid: \"hello-world\", Post: {title: \"Hello GraphQL\"}) { slug title } }"}' | jq
+  -d '{"query":"mutation { updatePost(slug: \"hello-world\", Post: {title: \"Hello GraphQL\"}) { slug title } }"}' | jq
 ```
 
 Errors are reported in `errors[].extensions.code`: `NOT_FOUND` for a missing (or unreadable) object, `PERMISSION_DENIED` when `canAct` refuses.

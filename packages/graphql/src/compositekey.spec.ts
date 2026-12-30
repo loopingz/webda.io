@@ -236,7 +236,19 @@ class GraphQLCompositeKeyTest extends WebdaApplicationTest {
     assert.deepStrictEqual(this.inputs("Pair.Delete").at(-1), { a: "x", b: "y_z" });
     assert.ok(!(await Pair.ref({ a: "x", b: "y_z" } as any).exists()));
     assert.ok(await Pair.ref({ a: "x", b: "y" } as any).exists());
-    // A single key keeps its `uuid` argument
+    // `uuid` alone still names the object
+    // A single key field with another name: by its name as the query takes it, or as `uuid`
+    const page = await this.gql(`mutation { updatePage(slug: "home", Page: { note: "by slug" }) { slug note } }`);
+    assert.deepStrictEqual(page.data, { updatePage: { slug: "home", note: "by slug" } });
+    const same = await this.gql(`mutation { updatePage(uuid: "home", slug: "home", Page: { note: "both" }) { note } }`);
+    assert.deepStrictEqual(same.data, { updatePage: { note: "both" } });
+    const other = await this.gql(`mutation { deletePage(uuid: "home", slug: "other") { success } }`);
+    assert.match(other.errors?.[0]?.message, /'uuid' and the key fields are not the same key/);
+    await Page.create({ slug: "second", note: "page" } as any);
+    assert.deepStrictEqual((await this.gql(`mutation { deletePage(slug: "second") { success } }`)).data, {
+      deletePage: { success: true }
+    });
+    assert.ok(!(await Page.ref("second" as any).exists()));
     assert.deepStrictEqual((await this.gql(`mutation { deletePage(uuid: "home") { success } }`)).data, {
       deletePage: { success: true }
     });

@@ -1,0 +1,70 @@
+{
+  "name": "@webda/valkey",
+  "version": "4.0.0-rc.2",
+  "description": "Store, queue and pub/sub on Valkey for Webda",
+  "keywords": [
+    "valkey",
+    "redis",
+    "webda"
+  ],
+  "author": "Remi Cattiau <remi@cattiau.com>",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/loopingz/webda.io.git",
+    "directory": "packages/valkey"
+  },
+  "main": "lib/index.js",
+  "typings": "lib/index.d.ts",
+  "scripts": {
+    "build": "webdac build",
+    "build:watch": "webdac build --watch",
+    "pretest": "npm run build",
+    "lint": "eslint",
+    "lint:fix": "eslint --fix",
+    "test": "vitest run",
+    "format": "prettier --check src/**/*",
+    "format:fix": "prettier --write src/**/*",
+    "deps:graph": "skott --showCircularDependencies --no-trackTypeOnlyDependencies --displayMode=raw -e .ts",
+    "codemod": "jscodeshift --parser=ts --extensions=tsx,ts -t ../codemod/current.mjs src"
+  },
+  "dependencies": {
+    "@webda/core": "workspace:*",
+    "@webda/models": "workspace:*",
+    "@webda/ql": "workspace:*",
+    "@webda/utils": "workspace:*",
+    "iovalkey": "^0.4.0"
+  },
+  "files": [
+    "lib",
+    "webda.module.json"
+  ],
+  "homepage": "https://webda.io",
+  "publishConfig": {
+    "access": "public"
+  },
+  "webda": {
+    "namespace": "Webda"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
+    "@webda/compiler": "workspace:^",
+    "@webda/test": "workspace:*",
+    "jscodeshift": "^17.4.1",
+    "skott": "^0.35.12",
+    "tsx": "^4.23.16",
+    "typescript": "7.1.2",
+    "vite": "^7.3.8",
+    "vitest": "^5.1.2"
+  },
+  "nx": {
+    "implicitDependencies": [
+      "@webda/core"
+    ]
+  },
+  "type": "module",
+  "engines": {
+    "node": "^24.24.0 || >=26.15.0"
+  },
+  "license": "LGPL-3.0-only"
+}

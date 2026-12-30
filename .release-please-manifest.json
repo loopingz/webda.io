@@ -47,6 +47,7 @@
   "packages/templates": "4.0.0-rc.2",
   "packages/test": "4.0.0-rc.2",
   "packages/utils": "4.0.0-rc.2",
+  "packages/valkey": "4.0.0-rc.2",
   "packages/versioning": "4.0.0-rc.2",
   "packages/workflow": "4.0.0-rc.2",
   "packages/workout": "4.0.0-rc.2"

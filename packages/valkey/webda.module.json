@@ -1,0 +1,216 @@
+{
+  "$schema": "https://webda.io/schemas/webda.module.v4.json",
+  "beans": {},
+  "deployers": {},
+  "moddas": {
+    "Webda/ValkeyPubSub": {
+      "Import": "lib/pubsub.service:default",
+      "Schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "definitions": {
+          "options#2": {
+            "additionalProperties": {},
+            "description": "Options given as they are to the client (`iovalkey`)",
+            "type": "object"
+          }
+        },
+        "description": "Configuration for {@link ValkeyPubSub}",
+        "properties": {
+          "channel": {
+            "description": "Channel the messages are published to and received from",
+            "type": "string"
+          },
+          "cluster": {
+            "default": false,
+            "description": "The address is the one of a node of a Valkey Cluster",
+            "type": "boolean"
+          },
+          "options": {
+            "$ref": "#/definitions/options%232",
+            "description": "Options given as they are to the client (`iovalkey`)"
+          },
+          "type": {
+            "description": "Type of the service",
+            "type": "string"
+          },
+          "url": {
+            "description": "Address of the server: `valkey://[user:password@]host[:port][/database]`, `valkeys://` over TLS\n\nCan be encrypted with `webda config encrypt`",
+            "example": "valkey://localhost:6379",
+            "type": "string",
+            "x-webda-secret": true
+          },
+          "openapi": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "channel",
+          "type",
+          "url"
+        ],
+        "type": "object",
+        "title": "ValkeyPubSub"
+      },
+      "Configuration": "lib/pubsub.service:ValkeyPubSubParameters",
+      "operations": {}
+    },
+    "Webda/ValkeyQueue": {
+      "Import": "lib/queue.service:default",
+      "Schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "definitions": {
+          "WaitDelayerDefinition": {
+            "additionalProperties": false,
+            "description": "Configuration object for selecting and parameterizing a `WaitDelayer` from the registry.",
+            "properties": {
+              "interval": {
+                "description": "Base interval in milliseconds passed to the delayer factory.",
+                "type": "number"
+              },
+              "type": {
+                "description": "Key identifying the factory in `WaitDelayerFactories.registry` (e.g. `\"linear\"`, `\"exponential\"`).",
+                "type": "string"
+              }
+            },
+            "required": [
+              "interval",
+              "type"
+            ],
+            "type": "object"
+          },
+          "options#2": {
+            "additionalProperties": {},
+            "description": "Options given as they are to the client (`iovalkey`)",
+            "type": "object"
+          }
+        },
+        "description": "Configuration for {@link ValkeyQueue}",
+        "properties": {
+          "cluster": {
+            "default": false,
+            "description": "The address is the one of a node of a Valkey Cluster",
+            "type": "boolean"
+          },
+          "group": {
+            "default": "webda",
+            "description": "Consumer group: the workers of a group share the messages, each group gets them all",
+            "type": "string"
+          },
+          "idleDelayer": {
+            "$ref": "#/definitions/WaitDelayerDefinition",
+            "default": {
+              "interval": 50,
+              "type": "exponential"
+            },
+            "description": "Delayer between two receives of the main consumer while the queue returns no message\n\nQueues answering immediately when empty (PostgresQueue, AMQPQueue...) would otherwise be polled in a tight\nloop. The delay grows with the consecutive empty receives, up to `maxIdleDelay`; the time spent in the receive\nis deducted, so long-polling queues (SQSQueue, FileQueue, MemoryQueue with a timeout) are not slowed down."
+          },
+          "maxConsumers": {
+            "default": 10,
+            "description": "Max number of queue consumers\nQueue will auto increase to this max number if queue is loaded\nand it will decrease to just one consumer if no messages are available",
+            "type": "number"
+          },
+          "maxIdleDelay": {
+            "default": 250,
+            "description": "Maximum delay between two receives while the queue stays empty, in milliseconds\n\nIt bounds the extra latency of the first message after an idle period, and the polling rate of an idle\nconsumer (4 receives per second at 250ms).",
+            "type": "number"
+          },
+          "maxMessages": {
+            "default": 10,
+            "description": "Most messages one receive returns",
+            "type": "number"
+          },
+          "options": {
+            "$ref": "#/definitions/options%232",
+            "description": "Options given as they are to the client (`iovalkey`)"
+          },
+          "queue": {
+            "description": "Key of the stream that holds the messages",
+            "type": "string"
+          },
+          "type": {
+            "description": "Type of the service",
+            "type": "string"
+          },
+          "url": {
+            "description": "Address of the server: `valkey://[user:password@]host[:port][/database]`, `valkeys://` over TLS\n\nCan be encrypted with `webda config encrypt`",
+            "example": "valkey://localhost:6379",
+            "type": "string",
+            "x-webda-secret": true
+          },
+          "visibilityTimeout": {
+            "default": 30,
+            "description": "Seconds a worker has to delete a message it received, before the message is given to another worker",
+            "type": "number"
+          },
+          "workerDelayer": {
+            "$ref": "#/definitions/WaitDelayerDefinition",
+            "description": "Delayer between two failed attempts to process messages"
+          },
+          "workerParallelism": {
+            "default": true,
+            "description": "Define if worker should process multi message received in //",
+            "type": "boolean"
+          },
+          "openapi": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "queue",
+          "type",
+          "url"
+        ],
+        "type": "object",
+        "title": "ValkeyQueue"
+      },
+      "Configuration": "lib/queue.service:ValkeyQueueParameters",
+      "operations": {}
+    }
+  },
+  "models": {},
+  "schemas": {
+    "Webda/BinaryFile": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "WebdaSchema": true,
+      "additionalProperties": false,
+      "description": "Represent a file to store",
+      "properties": {
+        "hash": {
+          "description": "Will be computed by the service\n\nhash of the content",
+          "type": "string"
+        },
+        "metadata": {
+          "description": "Metadatas stored along with the binary"
+        },
+        "mimetype": {
+          "description": "Mimetype of the binary",
+          "type": "string"
+        },
+        "name": {
+          "description": "Current name",
+          "type": "string"
+        },
+        "originalname": {
+          "description": "Original name",
+          "type": "string"
+        },
+        "size": {
+          "description": "Size of the binary",
+          "type": "number"
+        }
+      },
+      "required": [
+        "mimetype",
+        "name",
+        "size"
+      ],
+      "type": "object",
+      "title": "BinaryFile"
+    }
+  },
+  "behaviors": {}
+}

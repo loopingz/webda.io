@@ -130,6 +130,29 @@ export function getSessionCredential(session: Session): SessionCredential | unde
   return credentials.get(session);
 }
 
+/** The sessions a session manager keeps in a store: the browser only has their identifier */
+const keptOnServer = new WeakSet<object>();
+
+/**
+ * Declare that the content of a session stays on the server, for a session manager that keeps it in a store
+ * @param session - the session
+ */
+export function markKeptOnServer(session: Session): void {
+  keptOnServer.add(session);
+}
+
+/**
+ * Whether the content of a session stays on the server: what it holds is then not given to its user
+ * @param session - the session
+ * @returns true when a session manager keeps it in a store
+ */
+export function isKeptOnServer(session: Session): boolean {
+  return keptOnServer.has(session);
+}
+
+/** A result kept by `@SessionCache()` */
+export type SessionCacheEntry = { value?: any; timestamp: number; ttl?: number };
+
 /**
  * Session
  */
@@ -156,6 +179,11 @@ export class Session {
    * User current roles
    */
   roles: string[];
+
+  /**
+   * Results of the `@SessionCache()` methods, by object then by call, for a session kept on the server
+   */
+  cache?: Record<string, Record<string, SessionCacheEntry>>;
 
   /**
    * Authentication provider used
@@ -246,6 +274,8 @@ export class Session {
    */
   login(userId: string, identUsed: string, options: LoginOptions = {}) {
     delete this.application;
+    // Computed for who the session was
+    delete this.cache;
     // Read again from the user it is now logged as
     delete this.roles;
     this.userId = userId;
@@ -292,6 +322,7 @@ export class Session {
    */
   logout() {
     delete this.application;
+    delete this.cache;
     delete this.userId;
     delete this.identUsed;
     delete this.roles;
@@ -408,6 +439,9 @@ export class Session {
     const credential = credentials.get(this);
     if (credential) {
       credentials.set(proxy, credential);
+    }
+    if (keptOnServer.has(this)) {
+      keptOnServer.add(proxy);
     }
     return proxy;
   }

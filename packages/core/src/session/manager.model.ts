@@ -8,7 +8,13 @@ import { CookieOptions, cookiePurpose, SecureCookie } from "./cookie.js";
 import { Context, isWebContext } from "../contexts/icontext.js";
 import { Duration, getUuid } from "@webda/utils";
 import { ServiceParameters } from "../services/serviceparameters.js";
-import { getSessionCredential, Session, type SessionCredential, setSessionCredential } from "./session.js";
+import {
+  getSessionCredential,
+  markKeptOnServer,
+  Session,
+  type SessionCredential,
+  setSessionCredential
+} from "./session.js";
 import { rememberUser } from "./user.js";
 import { useCertificateResolver, useCore, useService, useUserResolver } from "../core/hooks.js";
 import { useCoreEvents } from "../events/events.js";
@@ -814,6 +820,7 @@ export class CookieSessionManager<
     }
     if (this.sessionModel) {
       session.uuid ??= getUuid("base64");
+      markKeptOnServer(session);
     }
     this.track(context, session, renewAt);
     return useCertificateResolver()?.mode === "factor" ? this.addCertificateFactor(context, session) : session;

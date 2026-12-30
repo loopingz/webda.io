@@ -549,7 +549,17 @@ export class Binary<T extends object = {}> extends BinaryMap<T> {
    * unnecessary here because the Behavior is already attached to its parent
    * by `__hydrateBehaviors`.
    */
-  @Action({ rest: { route: ".", method: "POST" } })
+  @Action({
+    rest: { route: ".", method: "POST" },
+    openapi: {
+      post: {
+        requestBody: {
+          required: true,
+          content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } }
+        }
+      }
+    }
+  })
   async attach(): Promise<void> {
     const context = useContext<OperationContext>();
     const parent = this.getParent();
@@ -641,7 +651,20 @@ export class Binary<T extends object = {}> extends BinaryMap<T> {
    *
    * Migrated from `DomainService.binaryGet` (single-cardinality branch).
    */
-  @Action({ rest: { route: ".", method: "GET" } })
+  @Action({
+    rest: { route: ".", method: "GET" },
+    openapi: {
+      get: {
+        responses: {
+          "200": {
+            description: "The file",
+            content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } }
+          },
+          "302": { description: "Redirection to the file" }
+        }
+      }
+    }
+  })
   async download(): Promise<void> {
     const context = useContext<OperationContext>();
     const service = this.getService();
@@ -941,7 +964,17 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
    * pushes the new file rather than replacing the existing one.
    * Migrated from `DomainService.binaryPut` (MANY-cardinality branch).
    */
-  @Action({ rest: { route: ".", method: "POST" } })
+  @Action({
+    rest: { route: ".", method: "POST" },
+    openapi: {
+      post: {
+        requestBody: {
+          required: true,
+          content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } }
+        }
+      }
+    }
+  })
   async attach(): Promise<void> {
     const context = useContext<OperationContext>();
     const parent = this.getParent();
@@ -1030,7 +1063,20 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
    * Migrated from `DomainService.binaryGet` (MANY-cardinality branch).
    * @param index - the item position in the collection
    */
-  @Action({ rest: { route: "{index}", method: "GET" } })
+  @Action({
+    rest: { route: "{index}", method: "GET" },
+    openapi: {
+      get: {
+        responses: {
+          "200": {
+            description: "The file",
+            content: { "application/octet-stream": { schema: { type: "string", format: "binary" } } }
+          },
+          "302": { description: "Redirection to the file" }
+        }
+      }
+    }
+  })
   async get(index: number): Promise<void> {
     const context = useContext<OperationContext>();
     const service = this.getService();

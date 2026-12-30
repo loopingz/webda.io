@@ -10575,6 +10575,21 @@
           "rest": {
             "route": ".",
             "method": "POST"
+          },
+          "openapi": {
+            "post": {
+              "requestBody": {
+                "required": true,
+                "content": {
+                  "application/octet-stream": {
+                    "schema": {
+                      "type": "string",
+                      "format": "binary"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "attachChallenge": {
@@ -10593,6 +10608,26 @@
           "rest": {
             "route": ".",
             "method": "GET"
+          },
+          "openapi": {
+            "get": {
+              "responses": {
+                "200": {
+                  "description": "The file",
+                  "content": {
+                    "application/octet-stream": {
+                      "schema": {
+                        "type": "string",
+                        "format": "binary"
+                      }
+                    }
+                  }
+                },
+                "302": {
+                  "description": "Redirection to the file"
+                }
+              }
+            }
           }
         },
         "downloadUrl": {
@@ -10618,6 +10653,21 @@
           "rest": {
             "route": ".",
             "method": "POST"
+          },
+          "openapi": {
+            "post": {
+              "requestBody": {
+                "required": true,
+                "content": {
+                  "application/octet-stream": {
+                    "schema": {
+                      "type": "string",
+                      "format": "binary"
+                    }
+                  }
+                }
+              }
+            }
           }
         },
         "attachChallenge": {
@@ -10636,6 +10686,26 @@
           "rest": {
             "route": "{index}",
             "method": "GET"
+          },
+          "openapi": {
+            "get": {
+              "responses": {
+                "200": {
+                  "description": "The file",
+                  "content": {
+                    "application/octet-stream": {
+                      "schema": {
+                        "type": "string",
+                        "format": "binary"
+                      }
+                    }
+                  }
+                },
+                "302": {
+                  "description": "Redirection to the file"
+                }
+              }
+            }
           }
         },
         "getUrl": {

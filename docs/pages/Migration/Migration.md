@@ -2564,6 +2564,13 @@ the application uses the Kubernetes API. Before you deploy:
 - `deploy` warns for the variables of `env` that look like secrets: use `secretKeyRef`, and change the ones that were
   readable in the Service.
 
+## Names of the schemas in the OpenAPI document
+
+`webda openapi` now exports a document that the OpenAPI tools accept. The schemas whose name OpenAPI refuses are renamed:
+`Blog/Post.publish.input` is `Blog.Post.publish.input`, any other character becomes `_` (`Filters<Number>` is
+`Filters_Number`). The schemas keep only the keywords of OpenAPI 3.0: `const` is an `enum` of one value, a type that
+accepts `null` is `nullable`. A client generated from the former document has to be generated again.
+
 ## Listeners of the operation events
 
 `callOperation` now waits for the listeners of its events:

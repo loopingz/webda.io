@@ -394,9 +394,9 @@ class RESTOperationsTransportTest extends WebdaApplicationTest {
     );
     assert.strictEqual(mixed.parameters.find(p => p.name === "tags").explode, true);
     assert.deepStrictEqual(mixed.parameters.find(p => p.name === "filters").schema, {
-      $ref: "#/components/schemas/Binding~1Filters%3CNumber%3E"
+      $ref: "#/components/schemas/Binding.Filters_Number"
     });
-    assert.strictEqual(doc.components.schemas["Binding/Filters<Number>"].properties.limit.type, "integer");
+    assert.strictEqual(doc.components.schemas["Binding.Filters_Number"].properties.limit.type, "integer");
     assert.deepStrictEqual(mixed.requestBody.content["application/json"].schema, {
       type: "object",
       properties: { title: { type: "string" } },

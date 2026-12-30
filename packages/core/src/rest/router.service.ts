@@ -1,3 +1,4 @@
+import { normalizeOpenAPI } from "./openapi-normalize.js";
 import uriTemplates from "uri-templates";
 import { HttpMethodType } from "../contexts/httpcontext.js";
 import type { IRouter, RequestFilter, CORSFilter, RouteInfo } from "./irest.js";
@@ -1510,6 +1511,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
     const app = useApplication();
     const models = app.getModels();
     const schemas = app.getSchemas();
+    const aliases: Record<string, string> = {};
     const operationSchemas = new Set(
       Object.values(useInstanceStorage().operations ?? {}).flatMap(op => [op.input, op.output])
     );
@@ -1548,6 +1550,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
         type: "object"
       };
       const modelName = model.name || i.split("/").pop();
+      aliases[i] = modelName;
       // A copy: the definitions move to components below, the application schema must keep them for validation.
       // A JSON one: schemas are JSON, and those of a webda.config.jsonc are JSONC proxies structuredClone rejects
       const appSchema = useApplication().getSchema(i);
@@ -1573,6 +1576,8 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
       openapi.components.schemas[modelName] = JSON.parse(
         JSON.stringify(desc).replace(/#\/definitions\//g, "#/components/schemas/")
       );
+      // For the templates of a client generator: which schemas are models, and which one
+      openapi.components.schemas[modelName]["x-webda-model"] = i;
     }
     for (const [name, schema] of Object.entries(openapi.components.schemas)) {
       openapi.components.schemas[name] = inputSchemaToOpenAPI(schema);
@@ -1585,7 +1590,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
       .forEach(i => (paths[i] = openapi.paths[i]));
     openapi.paths = paths;
 
-    return openapi;
+    return normalizeOpenAPI(openapi, aliases);
   }
 
   /**

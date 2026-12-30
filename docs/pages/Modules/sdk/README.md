@@ -268,3 +268,63 @@ globals (`Date`, `Math`, `JSON`, `Intl`, `Array`...) and identifiers imported fr
 `Task.isOverdue is @Shared but references 'useContext' from "@webda/core"`. A `@Shared` method of an abstract model is
 inherited by the generated subclasses. `Date` attributes are revived from the schema (`format: date-time`) and
 relations wrapped as `Link` / `Related`, so a shared method sees the same shapes on both sides.
+
+## Other languages
+
+`webda sdk generate` writes a TypeScript client. For another language, use the generator of that language on what the
+application already describes:
+
+| Source             | Command                             | Generator           | Languages                                       |
+| ------------------ | ----------------------------------- | ------------------- | ----------------------------------------------- |
+| OpenAPI document   | `webda openapi -o openapi.json`     | `openapi-generator` | Go, Rust, Java, PHP, Python, C#, Swift, Kotlin… |
+| `.webda/app.proto` | written by `webdac build` (gRPC on) | `protoc` or `buf`   | every language with a gRPC plugin               |
+
+The OpenAPI document covers every REST route, and is the one to use unless the application serves gRPC and the client
+needs its streams.
+
+```bash
+webda openapi -o openapi.json
+openapi-generator-cli generate -g go -i openapi.json -o clients/go --additional-properties=packageName=blog
+openapi-generator-cli generate -g rust -i openapi.json -o clients/rust
+openapi-generator-cli generate -g java -i openapi.json -o clients/java
+openapi-generator-cli generate -g php -i openapi.json -o clients/php
+```
+
+What the generated client has:
+
+- one method per operation, named after its identifier (`Post.Get` is `PostGet` in Go), grouped by model;
+- a type per model and per input or output of an operation. A name that OpenAPI refuses is rewritten:
+  `Blog/Post.publish.input` is `Blog.Post.publish.input`, any other character becomes `_`;
+- the direct upload of a `Binary` attribute takes a file, and its download returns one.
+
+It has no cache, offline mode, GraphQL or realtime: these are in the TypeScript client only.
+
+### Your own templates
+
+A generated client usually needs to be adapted: names, a retry policy, the way to authenticate. Keep it generated, and
+change the templates of the generator:
+
+```bash
+openapi-generator-cli author template -g go -o templates/go   # the templates of the Go generator
+# keep in templates/go only the files you change
+openapi-generator-cli generate -g go -i openapi.json -o clients/go -t templates/go
+```
+
+The document carries what a template cannot guess, as vendor extensions:
+
+| Extension          | On                       | Value                                          |
+| ------------------ | ------------------------ | ---------------------------------------------- |
+| `x-webda-model`    | the schema of a model    | the identifier of the model, `Blog/Post`       |
+| `x-webda-behavior` | the schema of a behavior | the identifier of the behavior, `Webda/Binary` |
+
+In a model template:
+
+```mustache
+{{#vendorExtensions.x-webda-model}}
+// {{classname}} is the model {{{.}}}
+{{/vendorExtensions.x-webda-model}}
+type {{classname}} struct {
+```
+
+Add your own under the `openapi` key of an action, by HTTP method (`@Action({ openapi: { post: { "x-retry": true } } })`):
+it is copied to the route of the document, and read as `{{vendorExtensions.x-retry}}` in `api.mustache`.

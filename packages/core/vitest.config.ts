@@ -37,6 +37,7 @@ export default defineConfig({
     reporters: "verbose",
     include: [
       "src/rest/binding.spec.ts",
+      "src/rest/openapi-normalize.spec.ts",
       "src/bin/*.spec.ts",
       "src/application/*.spec.ts",
       "src/cache/*.spec.ts",

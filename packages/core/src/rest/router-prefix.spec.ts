@@ -223,7 +223,10 @@ class RouterPrefixTest extends WebdaApplicationTest {
     assert.strictEqual(info.version, "0.0.0");
     assert.strictEqual(info.contact, undefined);
     assert.strictEqual(info.license, undefined);
-    assert.deepStrictEqual(openapi.components.schemas["Anonymous"], { type: "object" });
+    assert.deepStrictEqual(openapi.components.schemas["Anonymous"], {
+      type: "object",
+      "x-webda-model": "WebdaTest/Anonymous"
+    });
     assert.ok(openapi.paths["/openapi/undocumented"]?.get, JSON.stringify(Object.keys(openapi.paths)));
   }
 }

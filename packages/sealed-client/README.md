@@ -24,6 +24,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 pnpm add @webda/sealed-client
 ```
 
+## Server side
+
+The client calls the `User.Keys.*` operations (`/users/{uuid}/keys.*`). They exist once the application has its own user model: a model that extends the `User` of `@webda/core`, served by a store and named by the `userModel` parameter of the `Authentication` service. With the default `Webda/User` these routes answer `404`. See [Sealed fields](https://webda.io/docs/Concepts/Models/SealedFields).
+
 ## Usage
 
 ```typescript

@@ -223,6 +223,45 @@ class SdkRestE2ETest extends SampleAppTest {
   }
 
   @test
+  async binariesAreUploadedAndDownloaded() {
+    const api = this.client();
+    const company = await api.Company.create({ name: "Files" });
+    const user = await api.User.create({ company: company.uuid, name: "Ann" });
+    const bytes = new TextEncoder().encode("the bytes of a picture");
+    // One file: the bytes go in the body, the name in the query and the media type in the header
+    await api.User.profilePicture.upload(user.uuid, bytes, { name: "me.png", mimetype: "image/png" });
+    assert.strictEqual(
+      SdkRestE2ETest.requests.at(-1),
+      `POST /companies/${company.uuid}/users/${user.uuid}/profilePicture`
+    );
+    const stored = await api.User.get(user.uuid, { cache: "reload" });
+    assert.deepStrictEqual(
+      [stored.profilePicture.name, stored.profilePicture.mimetype, stored.profilePicture.size],
+      ["me.png", "image/png", bytes.length]
+    );
+    const response = await api.User.profilePicture.download(user.uuid);
+    assert.strictEqual(response.headers.get("content-type"), "image/png");
+    assert.deepStrictEqual(new Uint8Array(await response.arrayBuffer()), bytes);
+
+    // Several files: a Blob brings its media type, and a file is downloaded by its index
+    await api.User.images.upload(user.uuid, new Blob(["first"], { type: "text/plain" }), { name: "a.txt" });
+    await api.User.images.upload(user.uuid, new TextEncoder().encode("second").buffer);
+    assert.strictEqual(await (await api.User.images.download(user.uuid, 0)).text(), "first");
+    const second = await api.User.download("images", user.uuid, { index: 1 });
+    assert.strictEqual(second.headers.get("content-type"), "application/octet-stream");
+    assert.strictEqual(await second.text(), "second");
+    assert.strictEqual(await (await api.User.download("images", user.uuid)).text(), "first");
+
+    // What is not there, and what is not a binary attribute
+    await assert.rejects(
+      () => api.User.images.download(user.uuid, 5),
+      (err: any) => err instanceof SdkError && err.status === 404
+    );
+    await assert.rejects(() => api.User.upload("name", user.uuid, bytes), /has no binary attribute name/);
+    await assert.rejects(() => api.User.download("name", user.uuid), /has no binary attribute name/);
+  }
+
+  @test
   async serverStreamingOverNdjsonAndSse() {
     const api = this.client();
     const chunks: unknown[] = [];

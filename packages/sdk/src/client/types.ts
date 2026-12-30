@@ -316,6 +316,26 @@ export interface CallOptions extends CallContext {
   cache?: CacheMode;
 }
 
+/** The bytes of a file to upload */
+export type BinaryContent = Blob | ArrayBuffer | Uint8Array;
+
+/** What the server records with an uploaded file */
+export interface UploadInfo {
+  /** Name of the file, `data.bin` on the server when none is given */
+  name?: string;
+  /** Media type of the file: the type of a `Blob` by default, `application/octet-stream` otherwise */
+  mimetype?: string;
+}
+
+/** Options of an upload through the client */
+export interface UploadOptions extends CallOptions, UploadInfo {}
+
+/** Options of a download through the client */
+export interface DownloadOptions extends CallOptions {
+  /** Which file of an attribute holding several (`Binaries`), the first one by default */
+  index?: number;
+}
+
 /** Options of a query through the client */
 export interface QueryOptions extends CallOptions {
   /**
@@ -352,6 +372,16 @@ export interface Transport {
   stream?(op: OperationDescriptor, input: unknown, ctx: CallContext): AsyncIterable<unknown>;
   /** Bidirectional streaming */
   connect?(op: OperationDescriptor, ctx: CallContext): BidiStream;
+  /** Call an operation that takes the bytes of a file as its body, the rest of its input beside it */
+  upload?(
+    op: OperationDescriptor,
+    input: unknown,
+    content: BinaryContent,
+    info: UploadInfo,
+    ctx: CallContext
+  ): Promise<unknown>;
+  /** Call an operation that answers a file: the response, its body not read yet */
+  download?(op: OperationDescriptor, input: unknown, ctx: CallContext): Promise<Response>;
 }
 
 /** A page of query results */

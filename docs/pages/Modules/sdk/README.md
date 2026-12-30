@@ -94,6 +94,24 @@ explicitly: `api.User.get(uuid, { parents: [companyId] })`. A `Related` relation
 object passes the parent ids itself. The server answers `404` when the parents are not the ones
 of the object: to move an object that was never loaded, give its current `parents`.
 
+### Files
+
+A `Binary` or `Binaries` attribute sends and receives its file as bytes, over REST:
+
+```typescript
+await api.User.profilePicture.upload(uuid, file, { name: "me.png" }); // a Blob, an ArrayBuffer or a Uint8Array
+const response = await api.User.profilePicture.download(uuid); // a fetch Response, its body not read yet
+const picture = await response.blob();
+
+await api.User.images.upload(uuid, bytes, { name: "scan.pdf", mimetype: "application/pdf" });
+const second = await api.User.images.download(uuid, 1); // by index
+```
+
+The media type is the one given, the type of a `Blob`, or `application/octet-stream`. The upload goes through the
+application in one request: for a large file, use the `attachChallenge` and `complete` actions of the attribute and send
+the bytes to the URL the server answers. A download follows the redirection to where the file is stored. The cached
+object is not refreshed by an upload: read it again (`{ cache: "reload" }`) to see the new file.
+
 ### Cache
 
 - Normalized: one entry per `model + uid` (serialized primary key), query results stored as lists of uids, so a `patch`

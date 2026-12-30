@@ -1428,8 +1428,9 @@ export class DomainService<
         const method = (restHint.method ?? actionMeta.methods?.[0] ?? "PUT").toLowerCase() as
           "get" | "post" | "put" | "delete" | "patch";
         let path: string;
-        if (route === ".") {
-          path = `${pkPath}/${behaviorRel.attribute}`;
+        if (route === "." || route?.startsWith(".{?")) {
+          // The bare attribute path, with the query parameters the action declares
+          path = `${pkPath}/${behaviorRel.attribute}${route.slice(1)}`;
         } else if (route !== undefined && route !== "") {
           path = `${pkPath}/${behaviorRel.attribute}/${route}`;
         } else {

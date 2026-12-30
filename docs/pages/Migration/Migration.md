@@ -2585,6 +2585,13 @@ The `AuditService` no longer keeps its entries in memory: `getEntries()` is remo
 `AuditEntry` model. An entry also has the `transport` and the `duration` of the call, and its `input` when the service
 has `recordInput: true`.
 
+## Name of an uploaded file
+
+The direct upload of a binary (`POST /<models>/{uuid}/<attribute>`) reads the name, the media type and the size of the
+file from the query: `?name=me.png&mimetype=image/png&size=1024`. They were documented and never reached the action, so
+a file uploaded this way was always named `data.bin`. The `Attach` operation of a `Binary` or `Binaries` attribute has
+these three optional parameters on every transport, and a generated gRPC client has to be generated again.
+
 ## Names used by the `hydrate` option
 
 The links of a model can be loaded with it ([Loading the linked models](../Modules/models/Relationships.md#loading-the-linked-models)).

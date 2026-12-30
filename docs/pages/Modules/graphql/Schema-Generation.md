@@ -94,8 +94,8 @@ type PostQueryResult {
 
 type Mutations {
   createPost(Post: PostInput): Post
-  updatePost(Post: PostInput, uuid: String): Post
-  deletePost(uuid: String): deletePost # { success: Boolean }
+  updatePost(Post: PostInput, uuid: String, slug: String): Post # the key by its field, or as uuid
+  deletePost(uuid: String, slug: String): deletePost # { success: Boolean }
   # ... other models
 }
 ```

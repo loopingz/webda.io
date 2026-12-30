@@ -1189,8 +1189,9 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       );
       const keyOf = (args: Record<string, any>) =>
         keyFields.length > 1 ? Object.fromEntries(keyFields.map(field => [field, args[field]])) : args[uuidField];
-      // An update or a delete takes the key as `uuid` (the canonical form), or for a composite key one argument per field
-      const namedKey = keyFields.length > 1 && !keyFields.includes("uuid");
+      // An update or a delete takes the key as the query does, one argument per field (`slug`, or `post` and `tag`),
+      // or as `uuid`, its canonical form whatever the model
+      const namedKey = !keyFields.includes("uuid");
       const mutationKeyArgs = {
         uuid: { type: GraphQLString },
         ...(namedKey ? Object.fromEntries(keyFields.map(field => [field, { type: GraphQLString }])) : {})
@@ -1198,7 +1199,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       const mutationKey = (args: Record<string, any>) => {
         if (!namedKey || args.uuid === undefined || args.uuid === null) return namedKey ? keyOf(args) : args.uuid;
         const given = keyFields.filter(field => args[field] !== undefined && args[field] !== null);
-        const key: any = given.length ? parseSubjectKey(keyFields, args.uuid) : undefined;
+        const parsed: any = given.length ? parseSubjectKey(keyFields, args.uuid) : undefined;
+        const key = keyFields.length > 1 ? parsed : { [uuidField]: parsed };
         if (given.some(field => key?.[field] !== args[field])) {
           throw new WebdaError.BadRequest("'uuid' and the key fields are not the same key");
         }

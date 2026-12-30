@@ -28,7 +28,7 @@ const windowsPackages = new Set([
 // goes to "others": a new package is tested without being listed here.
 const linuxShards = {
   core: ["@webda/core", "@webda/compiler", "@webda/content-mapper"],
-  // PostgreSQL, MongoDB, Elasticsearch and RabbitMQ; the application templates start on MongoDB and PostgreSQL
+  // PostgreSQL, MongoDB, Elasticsearch, RabbitMQ and Valkey; the application templates start on MongoDB and PostgreSQL
   data: [
     "@webda/postgres",
     "@webda/sqlite",
@@ -37,6 +37,7 @@ const linuxShards = {
     "@webda/mongo",
     "@webda/elasticsearch",
     "@webda/amqp",
+    "@webda/valkey",
     "@webda/create"
   ],
   // LocalStack, the GCP emulators and the fake GCS server

@@ -92,6 +92,11 @@ jobs:
         ports:
           - 5672:5672
 
+      valkey:
+        image: ${{ matrix.shard == 'data' && 'valkey/valkey:8' || '' }}
+        ports:
+          - 6379:6379
+
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

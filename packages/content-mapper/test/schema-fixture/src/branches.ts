@@ -172,6 +172,10 @@ export interface Shapes {
   anyKey: Partial<Lenient> & { [key: string]: any };
   /** The same, the other way round. */
   keyFirst: { [key: string]: number } & Lenient;
+  /** An intersection with a member that has no property: the attributes of a type that has none. */
+  emptyPart: { [key in keyof object]: object[key] } & Lenient;
+  /** The same with `object` itself, which is what the attributes of `object` are for a generic type. */
+  objectPart: Lenient & object;
   /**
    * A closed shared type, opened where it is used.
    * @additionalProperties true

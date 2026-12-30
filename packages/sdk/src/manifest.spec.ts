@@ -1,4 +1,11 @@
-import { useApplication, useInstanceStorage, useRouter } from "@webda/core";
+import {
+  useApplication,
+  useInstanceStorage,
+  useModel,
+  useModelMetadata,
+  useRouter,
+  validateSchemaDefinition
+} from "@webda/core";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { buildSdkManifest, createIdFilter, globToRegExp, grpcNaming, SdkManifestBuilder } from "./manifest.js";
@@ -6,6 +13,17 @@ import { SampleAppTest } from "../test/sample-app.js";
 
 @suite
 class SdkManifestTest extends SampleAppTest {
+  @test
+  linksArrayItemsTakeTheKeyOfTheirTarget() {
+    // What the compiler generated for `students: ModelLinksArray<Student, { firstName; lastName? }>`
+    const items = useModelMetadata(useModel("WebdaDemo/Course")).Schemas.Input.properties.students.items;
+    validateSchemaDefinition(items, { uuid: "0f7c6d0e-2a0b-4c1e-9b1d-5a3c2e1f4b6a", firstName: "Ada" });
+    assert.throws(() => validateSchemaDefinition(items, { firstName: "Ada" }), /uuid/);
+    assert.throws(() =>
+      validateSchemaDefinition(items, { uuid: "0f7c6d0e-2a0b-4c1e-9b1d-5a3c2e1f4b6a", firstName: "Ada", other: 1 })
+    );
+  }
+
   @test
   async recordsQueryCatchAllAndWholeBodyBindingsFromTheRegisteredRoute() {
     const operations = useInstanceStorage().operations;

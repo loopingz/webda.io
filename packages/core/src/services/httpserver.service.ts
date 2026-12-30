@@ -132,6 +132,8 @@ export class HttpServerParameters extends ServiceParameters {
 
   /**
    * Trust this reverse proxies
+   *
+   * @default []
    */
   trustedProxies: string[];
   /**

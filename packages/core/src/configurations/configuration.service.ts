@@ -49,13 +49,15 @@ export class ConfigurationServiceParameters extends ServiceParameters {
   }
   /**
    * Format sourceServiceName:sourceId or sourceId if source is this service
+   *
+   * One of `source` and `sources`, not both
    */
-  source: string;
+  source?: string;
   /**
    * List of sources to load and merge ( in order )
    * Format sourceServiceName:sourceId or sourceId if source is this service
    */
-  sources: string[];
+  sources?: string[];
   /**
    * Default configuration to use
    * @default {"services": {}, "parameters": {}}

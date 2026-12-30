@@ -146,6 +146,11 @@
             "type": "number"
           },
           "clientRedirectSchemes": {
+            "default": [
+              "cursor",
+              "vscode",
+              "vscode-insiders"
+            ],
             "description": "Schemes without a dot accepted in the redirect URIs of the registered and metadata document clients, besides\nhttps, loopback http and the schemes named after a domain (`com.example.app`). Replaces the default list:\n`cursor`, `vscode` and `vscode-insiders`",
             "items": {
               "type": "string"
@@ -154,6 +159,7 @@
           },
           "clients": {
             "$ref": "#/definitions/Record%3Cstring%2C%20Partial%3COmit%3COAuthClient%2C%20%22id%22%3E%3E%20%7C%20null%3E",
+            "default": {},
             "description": "Static clients by id. The built-in `webda-cli` client (device flow) is only enabled when listed, `{}` for its\nbuilt-in definition; a `null` entry is ignored"
           },
           "codeTtl": {
@@ -270,8 +276,6 @@
           }
         },
         "required": [
-          "clientRedirectSchemes",
-          "clients",
           "loginUrl",
           "type"
         ],

@@ -6,6 +6,8 @@ import { useLog } from "./hooks.js";
 export class LoggerServiceParameters extends ServiceParameters {
   /**
    * Specify the log level of this service
+   *
+   * @default the `LOG_LEVEL` environment variable, `INFO` without it
    */
   logLevel: WorkerLogLevel;
   /**

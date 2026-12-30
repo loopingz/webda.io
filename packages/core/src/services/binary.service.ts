@@ -1542,6 +1542,8 @@ export class BinaryParameters extends ServiceParameters {
    *
    * key is a Store name
    * the string[] represent all valids attributes to store files in * indicates all attributes
+   *
+   * @default {"*": ["*"]}
    */
   models: { [key: /** Store service name @serviceName */ string]: /** Model names @modelName */ string[] };
 

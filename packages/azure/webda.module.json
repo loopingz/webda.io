@@ -29,6 +29,11 @@
               },
               "type": "array"
             },
+            "default": {
+              "*": [
+                "*"
+              ]
+            },
             "description": "Define the map of models\n* indicates all models\n\nkey is a Store name\nthe string[] represent all valids attributes to store files in * indicates all attributes",
             "type": "object"
           }
@@ -94,6 +99,11 @@
           },
           "models": {
             "$ref": "#/definitions/models",
+            "default": {
+              "*": [
+                "*"
+              ]
+            },
             "description": "Define the map of models\n* indicates all models\n\nkey is a Store name\nthe string[] represent all valids attributes to store files in * indicates all attributes"
           },
           "pendingTimeout": {
@@ -133,7 +143,6 @@
         },
         "required": [
           "container",
-          "models",
           "type"
         ],
         "type": "object",
@@ -738,6 +747,7 @@
             "type": "string"
           },
           "trustedProxies": {
+            "default": [],
             "description": "Proxies in front of the gateway (addresses or CIDRs): their `X-Forwarded-For` and `X-Forwarded-Proto` headers give\nthe address and the scheme of the client. From any other peer these headers are ignored",
             "items": {
               "type": "string"
@@ -754,7 +764,6 @@
           }
         },
         "required": [
-          "trustedProxies",
           "type"
         ],
         "type": "object",

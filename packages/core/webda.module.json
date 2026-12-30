@@ -123,6 +123,11 @@
               },
               "type": "array"
             },
+            "default": {
+              "*": [
+                "*"
+              ]
+            },
             "description": "Define the map of models\n* indicates all models\n\nkey is a Store name\nthe string[] represent all valids attributes to store files in * indicates all attributes",
             "type": "object"
           }
@@ -153,6 +158,11 @@
           },
           "models": {
             "$ref": "#/definitions/models",
+            "default": {
+              "*": [
+                "*"
+              ]
+            },
             "description": "Define the map of models\n* indicates all models\n\nkey is a Store name\nthe string[] represent all valids attributes to store files in * indicates all attributes"
           },
           "type": {
@@ -170,7 +180,6 @@
           }
         },
         "required": [
-          "models",
           "type"
         ],
         "type": "object",
@@ -237,7 +246,7 @@
             "description": "Default configuration to use"
           },
           "source": {
-            "description": "Format sourceServiceName:sourceId or sourceId if source is this service",
+            "description": "Format sourceServiceName:sourceId or sourceId if source is this service\n\nOne of `source` and `sources`, not both",
             "type": "string"
           },
           "sources": {
@@ -257,8 +266,6 @@
           }
         },
         "required": [
-          "source",
-          "sources",
           "type"
         ],
         "type": "object",
@@ -423,7 +430,6 @@
           }
         },
         "required": [
-          "logLevel",
           "type"
         ],
         "type": "object",
@@ -1349,7 +1355,7 @@
             "description": "Default configuration to use"
           },
           "source": {
-            "description": "Format sourceServiceName:sourceId or sourceId if source is this service",
+            "description": "Format sourceServiceName:sourceId or sourceId if source is this service\n\nOne of `source` and `sources`, not both",
             "type": "string"
           },
           "sources": {
@@ -1369,8 +1375,6 @@
           }
         },
         "required": [
-          "source",
-          "sources",
           "type"
         ],
         "type": "object",
@@ -1541,7 +1545,6 @@
         },
         "required": [
           "file",
-          "logLevel",
           "type"
         ],
         "type": "object",
@@ -1713,6 +1716,7 @@
             "type": "number"
           },
           "trustedProxies": {
+            "default": [],
             "description": "Trust this reverse proxies",
             "items": {
               "type": "string"
@@ -1734,7 +1738,6 @@
           }
         },
         "required": [
-          "trustedProxies",
           "type"
         ],
         "type": "object",
@@ -1784,7 +1787,7 @@
             "description": "Default configuration to use"
           },
           "source": {
-            "description": "Format sourceServiceName:sourceId or sourceId if source is this service",
+            "description": "Format sourceServiceName:sourceId or sourceId if source is this service\n\nOne of `source` and `sources`, not both",
             "type": "string"
           },
           "sources": {
@@ -1804,8 +1807,6 @@
           }
         },
         "required": [
-          "source",
-          "sources",
           "type"
         ],
         "type": "object",
@@ -1962,7 +1963,6 @@
           }
         },
         "required": [
-          "logLevel",
           "type"
         ],
         "type": "object",

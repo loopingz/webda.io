@@ -218,6 +218,8 @@ export class OAuthServerParameters extends ServiceParameters {
   /**
    * Static clients by id. The built-in `webda-cli` client (device flow) is only enabled when listed, `{}` for its
    * built-in definition; a `null` entry is ignored
+   *
+   * @default {}
    */
   clients: Record<string, Partial<Omit<OAuthClient, "id">> | null>;
   /**
@@ -320,6 +322,8 @@ export class OAuthServerParameters extends ServiceParameters {
    * Schemes without a dot accepted in the redirect URIs of the registered and metadata document clients, besides
    * https, loopback http and the schemes named after a domain (`com.example.app`). Replaces the default list:
    * `cursor`, `vscode` and `vscode-insiders`
+   *
+   * @default ["cursor", "vscode", "vscode-insiders"]
    */
   clientRedirectSchemes: string[];
   /** Globs every redirect URI of a registration must match one of */

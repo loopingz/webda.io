@@ -3,6 +3,7 @@ import * as assert from "assert";
 import jwt from "jsonwebtoken";
 import { MemoryRepository, ModelNotFoundError, registerRepository } from "@webda/models";
 import { Session } from "./session.js";
+import { SessionCache } from "../cache/cache.js";
 import { CookieOptions, cookiePurpose } from "./cookie.js";
 import { CookieSessionParameters, SessionManager, SessionModel } from "./manager.model.js";
 import { WebdaApplicationTest } from "../test/application.js";
@@ -815,6 +816,49 @@ class SessionLifetimeTest extends WebdaApplicationTest {
     const expired = await this.load(idle.cookie);
     assert.ok(!expired.isLogged());
     assert.notStrictEqual(expired.uuid, idle.session.uuid);
+  }
+
+  @test
+  async sessionCacheFollowsTheSession() {
+    let calls = 0;
+    /** A service with a result computed once for a session */
+    class Plans {
+      parameters = {};
+      /** @returns the name of the service */
+      getName() {
+        return "Plans";
+      }
+      @SessionCache()
+      plan() {
+        return ++calls;
+      }
+    }
+    /**
+     * @param session - the session of the request
+     * @returns the plan, from another object of the service each time
+     */
+    const plan = (session: Session) => runWithContext(<any>{ getSession: () => session }, () => new Plans().plan());
+
+    // In the cookie: computed by each request, and never written to what the user can read
+    const browser = await this.request(undefined, s => s.login("cached", "c@b.c:email"));
+    const sameBrowser = await this.request(browser.cookie, s => void plan(s));
+    await this.request(sameBrowser.cookie, s => void plan(s));
+    assert.strictEqual(calls, 2);
+    assert.strictEqual(this.claims(sameBrowser.cookie).cache, undefined);
+
+    // In a store: computed once, the record carries it to the next requests
+    const sessions = this.useSessionModel();
+    const login = await this.request(undefined, s => s.login("cached", "c@b.c:email"));
+    const first = await this.request(login.cookie, s => void plan(s));
+    assert.strictEqual(calls, 3);
+    assert.deepStrictEqual(Object.keys(sessions.records.get(first.session.uuid).session.cache), ["service:Plans"]);
+    assert.strictEqual(this.claims(first.cookie).cache, undefined);
+    await this.request(first.cookie, s => assert.strictEqual(plan(s), 3));
+    assert.strictEqual(calls, 3);
+    // A visitor has no record written for a result
+    await this.request(undefined, s => void plan(s));
+    assert.strictEqual(calls, 4);
+    assert.deepStrictEqual([...sessions.records.keys()], [first.session.uuid]);
   }
 
   @test

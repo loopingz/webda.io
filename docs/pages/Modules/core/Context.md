@@ -121,6 +121,28 @@ The session `userId` is set by `Session.login()`. The authentication services of
 context.getSession().login(user.getUUID(), identUuid);
 ```
 
+### Caching a result for the session
+
+`@SessionCache()` computes the result of a method once for a session:
+
+```typescript
+import { Service, SessionCache } from "@webda/core";
+
+class Billing extends Service {
+  @SessionCache({ ttl: 600_000 })
+  async plan(): Promise<{ name: string; seats: number }> {
+    return this.fetchPlanOfCurrentUser();
+  }
+}
+```
+
+Where the result lives depends on where the session does:
+
+- a session kept **on the server** (`sessionModel` of the session manager) carries the result: the next requests find it, on every instance of a cluster, until its `ttl`, a login or a logout;
+- a session held **in the cookie** is readable by its user and limited in size, so nothing is written to it: the result lasts the request, like `@ContextCache()`.
+
+A result goes to the session when the three are true: the user is logged in (a visitor never gets a record written for a result), the value is plain JSON data (no `Date`, `Map` or class instance), and the method is called on a service (named by its name) or on a model (named by its identifier and its key). Anything else stays in the request. Give another object a name with `@SessionCache({ classKeyGenerator: o => "report:" + o.id })`.
+
 ## Request lifecycle
 
 import ReferenceDiagram from "@site/src/components/ReferenceDiagram";

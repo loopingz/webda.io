@@ -33,6 +33,28 @@ await note.save();
 
 The `Note` model of the sample app and `packages/core/src/models/sealed.e2e.spec.ts` are a working end-to-end example.
 
+## What the application needs: its own User model
+
+The keys of a user are managed by the `User.Keys.*` operations (`/users/{uuid}/keys.setup`, `keys.registerDevice`, …), which the client calls to enroll a device. They are operations of the user model **of the application**: the framework `Webda/User` is not served by itself, so with the default `userModel` of the `Authentication` service these routes answer `404` and no device can enroll.
+
+Declare a user model, give it a store and tell the authentication to use it:
+
+```typescript
+import { User as WebdaUser } from "@webda/core";
+
+/** The users of the application: inherits `keys`, the `UserKeys` behavior */
+export class User extends WebdaUser {}
+```
+
+```json title="webda.config.json"
+{
+  "services": {
+    "Users": { "type": "Webda/MemoryStore", "models": ["MyApp/User"] },
+    "Authentication": { "type": "Webda/Authentication", "userModel": "MyApp/User" }
+  }
+}
+```
+
 ## SealedField or EncryptedField
 
 |                   | `EncryptedField`                               | `SealedField`                                       |

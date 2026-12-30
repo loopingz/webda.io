@@ -780,6 +780,14 @@ describe("less travelled conversions", () => {
     expect(shapes.definitions!.Open.additionalProperties).toEqual({});
   });
 
+  it("drops a constituent without property from an intersection", () => {
+    for (const name of ["emptyPart", "objectPart"]) {
+      expect(properties[name].allOf, name).toBeUndefined();
+      expect(Object.keys(properties[name].properties!), name).toEqual(["maybe"]);
+      expect(properties[name].additionalProperties, name).toBe(false);
+    }
+  });
+
   it("drops a callable constituent from an intersection", () => {
     expect(properties.callable.allOf).toBeUndefined();
     expect(Object.keys(properties.callable.properties!)).toEqual(["maybe"]);

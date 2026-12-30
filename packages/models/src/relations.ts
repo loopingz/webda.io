@@ -1064,12 +1064,15 @@ export class ModelLinksSimpleArray<T extends Storable> implements ModelLinker {
   }
 }
 
-/** A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON. */
+/**
+ * A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON, next to the primary key
+ * of the object it links to.
+ */
 type ModelRefCustomProperties<T extends Storable, K extends object> = ModelRef<T> & {
   [key in keyof K]: K[key];
-} & {
-  toJSON(): JSONed<K> & PrimaryKey<T>;
-};
+} & Pick<T, T[typeof WEBDA_PRIMARY_KEY][number]> & {
+    toJSON(): JSONed<K> & PrimaryKey<T>;
+  };
 
 /**
  * ModelRef with custom properties

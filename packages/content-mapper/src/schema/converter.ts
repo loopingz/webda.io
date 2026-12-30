@@ -1206,6 +1206,13 @@ export class SchemaConverter {
         for (const [name, schema] of Object.entries(part.properties ?? {})) properties[name] ??= schema;
         for (const name of part.required ?? []) required.add(name);
         if (part.additionalProperties !== false) closed = false;
+      } else if (
+        (member.flags & (TypeFlags.Object | TypeFlags.NonPrimitive)) !== 0 &&
+        member.getCallSignatures().length === 0
+      ) {
+        // An object type without any property (`object`, or its attributes) constrains nothing: as a part of an
+        // `allOf` it would refuse every key the other constituents declare
+        continue;
       } else {
         const memberNode = this.declarationOf(member.getSymbol()) ?? this.targetNode;
         if (this.property(member, part, partPath, memberNode, depth + 1).decision === "skip") continue;

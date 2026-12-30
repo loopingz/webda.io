@@ -2603,17 +2603,23 @@
               "description": "Students",
               "items": {
                 "additionalProperties": false,
-                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON.",
+                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON, next to the primary key\nof the object it links to.",
                 "properties": {
                   "firstName": {
                     "type": "string"
                   },
                   "lastName": {
                     "type": "string"
+                  },
+                  "uuid": {
+                    "description": "UUID of the model",
+                    "format": "uuid",
+                    "type": "string"
                   }
                 },
                 "required": [
-                  "firstName"
+                  "firstName",
+                  "uuid"
                 ],
                 "type": "object"
               },
@@ -2655,17 +2661,23 @@
               "description": "Students",
               "items": {
                 "additionalProperties": false,
-                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON.",
+                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON, next to the primary key\nof the object it links to.",
                 "properties": {
                   "firstName": {
                     "type": "string"
                   },
                   "lastName": {
                     "type": "string"
+                  },
+                  "uuid": {
+                    "description": "UUID of the model",
+                    "format": "uuid",
+                    "type": "string"
                   }
                 },
                 "required": [
-                  "firstName"
+                  "firstName",
+                  "uuid"
                 ],
                 "type": "object"
               },
@@ -2707,17 +2719,23 @@
               "description": "Students",
               "items": {
                 "additionalProperties": false,
-                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON.",
+                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON, next to the primary key\nof the object it links to.",
                 "properties": {
                   "firstName": {
                     "type": "string"
                   },
                   "lastName": {
                     "type": "string"
+                  },
+                  "uuid": {
+                    "description": "UUID of the model",
+                    "format": "uuid",
+                    "type": "string"
                   }
                 },
                 "required": [
-                  "firstName"
+                  "firstName",
+                  "uuid"
                 ],
                 "type": "object"
               },
@@ -4033,7 +4051,7 @@
               "description": "Friends",
               "items": {
                 "additionalProperties": false,
-                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON.",
+                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON, next to the primary key\nof the object it links to.",
                 "properties": {
                   "email": {
                     "type": "string"
@@ -4043,12 +4061,18 @@
                   },
                   "lastName": {
                     "type": "string"
+                  },
+                  "uuid": {
+                    "description": "UUID of the model",
+                    "format": "uuid",
+                    "type": "string"
                   }
                 },
                 "required": [
                   "email",
                   "firstName",
-                  "lastName"
+                  "lastName",
+                  "uuid"
                 ],
                 "type": "object"
               },
@@ -4110,7 +4134,7 @@
               "description": "Friends",
               "items": {
                 "additionalProperties": false,
-                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON.",
+                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON, next to the primary key\nof the object it links to.",
                 "properties": {
                   "email": {
                     "type": "string"
@@ -4120,12 +4144,18 @@
                   },
                   "lastName": {
                     "type": "string"
+                  },
+                  "uuid": {
+                    "description": "UUID of the model",
+                    "format": "uuid",
+                    "type": "string"
                   }
                 },
                 "required": [
                   "email",
                   "firstName",
-                  "lastName"
+                  "lastName",
+                  "uuid"
                 ],
                 "type": "object"
               },
@@ -4187,7 +4217,7 @@
               "description": "Friends",
               "items": {
                 "additionalProperties": false,
-                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON.",
+                "description": "A ModelRef augmented with custom properties K, exposing them both at runtime and in JSON, next to the primary key\nof the object it links to.",
                 "properties": {
                   "email": {
                     "type": "string"
@@ -4197,12 +4227,18 @@
                   },
                   "lastName": {
                     "type": "string"
+                  },
+                  "uuid": {
+                    "description": "UUID of the model",
+                    "format": "uuid",
+                    "type": "string"
                   }
                 },
                 "required": [
                   "email",
                   "firstName",
-                  "lastName"
+                  "lastName",
+                  "uuid"
                 ],
                 "type": "object"
               },

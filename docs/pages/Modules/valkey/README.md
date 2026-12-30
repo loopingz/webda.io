@@ -4,13 +4,14 @@ sidebar_label: "@webda/valkey"
 
 # valkey
 
-> Queue and pub/sub on [Valkey](https://valkey.io) for Webda: messages shared by every instance of an application, with the server you may already run as a cache.
+> Store, queue and pub/sub on [Valkey](https://valkey.io) for Webda: objects and messages shared by every instance of an application, with the server you may already run as a cache.
 
 ## When to use it
 
 - You need a task queue that several instances work on, without a message broker to operate.
 - You need every instance to receive an event (cache invalidation, live updates).
-- You are replacing `MemoryQueue` or a single-process pub/sub in a deployment with more than one instance.
+- You need sessions, or another small table, that every instance reads and writes.
+- You are replacing `MemoryStore`, `MemoryQueue` or a single-process pub/sub in a deployment with more than one instance.
 
 Any server that speaks the Valkey protocol works, Redis 7 and later included. The client is [`iovalkey`](https://github.com/valkey-io/iovalkey).
 
@@ -31,6 +32,34 @@ Every service of the package takes the same three parameters:
 | `options` | object  | —       | No       | Given as they are to `iovalkey`: timeouts, TLS, retry strategy, key prefix                                                                                       |
 
 The client connects again by itself when the server goes away; the errors of the connection are logged.
+
+## ValkeyStore
+
+```json
+{
+  "services": {
+    "sessions": {
+      "type": "Webda/ValkeyStore",
+      "url": "valkey://localhost:6379",
+      "models": ["MyApp/Session"]
+    }
+  }
+}
+```
+
+| Parameter    | Type   | Default          | Required | Description                                                               |
+| ------------ | ------ | ---------------- | -------- | ------------------------------------------------------------------------- |
+| `table`      | string | the service name | No       | Key of the hash that holds the objects                                    |
+| `maxRetries` | number | `10`             | No       | Times a write runs again when another writer changed the object meanwhile |
+
+The objects of every model of the store are the fields of one [hash](https://valkey.io/topics/hashes/): the key of an object is the field, its JSON the value, in the format of `MemoryStore` and `FileStore`. The parameters of every store (`models`, `strict`, the slow query log) apply.
+
+- **By key** (`get`, `exists`, `create`, `patch`, `delete`, increments, collections): the store reads and writes the fields of the objects involved, in one or two commands.
+- **Writes are atomic across instances.** A write is sent with the values it read, in a script that writes nothing when one of them changed; it then runs again on the new values, up to `maxRetries` times, and fails with `VALKEY_CONFLICT` after that. So conditions, increments and `create` on a taken key behave as in the other stores, without a lock.
+- **Queries read the whole hash** and are evaluated in the process, like `FileStore`: filters, sorting, aggregations and bulk statements all work, at the cost of the size of the table. Keep the store for sessions, caches and small tables, and use a database for the large ones.
+- With a Valkey Cluster the hash is one key: it lives on one node.
+
+The server keeps the data as its [persistence](https://valkey.io/topics/persistence/) is configured: without it, a restart of the server empties the store.
 
 ## ValkeyQueue
 
@@ -105,4 +134,4 @@ The tests need a server: `podman run -p 6379:6379 valkey/valkey:8`, or another a
 ## Reference
 
 - Source: [`packages/valkey`](https://github.com/loopingz/webda.io/tree/main/packages/valkey)
-- Related: [`@webda/core`](../core) for the `Queue` and `PubSubService` base classes, [`@webda/amqp`](../amqp) for the same services on RabbitMQ.
+- Related: [`@webda/core`](../core) for the `Store`, `Queue` and `PubSubService` base classes, [`@webda/amqp`](../amqp) for the same services on RabbitMQ.

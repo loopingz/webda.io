@@ -29,6 +29,11 @@
               },
               "type": "array"
             },
+            "default": {
+              "*": [
+                "*"
+              ]
+            },
             "description": "Define the map of models\n* indicates all models\n\nkey is a Store name\nthe string[] represent all valids attributes to store files in * indicates all attributes",
             "type": "object"
           }
@@ -72,6 +77,11 @@
           },
           "models": {
             "$ref": "#/definitions/models",
+            "default": {
+              "*": [
+                "*"
+              ]
+            },
             "description": "Define the map of models\n* indicates all models\n\nkey is a Store name\nthe string[] represent all valids attributes to store files in * indicates all attributes"
           },
           "prefix": {
@@ -99,7 +109,6 @@
         },
         "required": [
           "folder",
-          "models",
           "type"
         ],
         "type": "object",

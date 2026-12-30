@@ -29,6 +29,23 @@ class CoreTest extends WebdaInternalTest {
   }
 
   @test
+  parametersWithADefaultAreNotRequired() {
+    // What `load()` gives a value to must not be reported as missing at start
+    const moddas = JSONUtils.loadFile("webda.module.json").moddas;
+    for (const [type, name] of [
+      ["Webda/HttpServer", "trustedProxies"],
+      ["Webda/ConsoleLogger", "logLevel"],
+      ["Webda/MemoryLogger", "logLevel"],
+      ["Webda/Binary", "models"],
+      ["Webda/FileConfiguration", "source"],
+      ["Webda/FileConfiguration", "sources"]
+    ]) {
+      assert.ok(name in moddas[type].Schema.properties, `${type}.${name}`);
+      assert.ok(!moddas[type].Schema.required.includes(name), `${type}.${name} is required`);
+    }
+  }
+
+  @test
   async initServiceFatalError() {
     const failing = (error: Error) =>
       new (class extends Service {

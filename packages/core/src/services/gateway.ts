@@ -37,6 +37,8 @@ export class GatewayServerParameters extends ServiceParameters {
   /**
    * Proxies in front of the gateway (addresses or CIDRs): their `X-Forwarded-For` and `X-Forwarded-Proto` headers give
    * the address and the scheme of the client. From any other peer these headers are ignored
+   *
+   * @default []
    */
   trustedProxies: string[];
   /**

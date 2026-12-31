@@ -67,10 +67,26 @@ const broker = vi.hoisted(() => {
   class FakeConnection {
     closed = false;
     channels: FakeChannel[] = [];
+    listeners: Record<string, ((err?: any) => void)[]> = {};
 
     constructor(public url: string) {}
 
+    on(event: string, listener: (err?: any) => void) {
+      (this.listeners[event] ??= []).push(listener);
+    }
+    /** The broker goes away: the channels then the connection are closed, as amqplib reports it */
+    async lose() {
+      (this.listeners["error"] ?? []).forEach(listener => listener(new Error("Connection reset")));
+      await Promise.all(this.channels.map(channel => channel.close()));
+      this.closed = true;
+      (this.listeners["close"] ?? []).forEach(listener => listener(new Error("Connection reset")));
+    }
+
     async createChannel() {
+      if (broker.brokenChannels > 0) {
+        broker.brokenChannels--;
+        throw new Error("Channel refused");
+      }
       const channel = new FakeChannel(this);
       this.channels.push(channel);
       return channel;
@@ -85,11 +101,25 @@ const broker = vi.hoisted(() => {
     async close() {
       this.closed = true;
       await Promise.all(this.channels.map(channel => channel.close()));
+      (this.listeners["close"] ?? []).forEach(listener => listener());
     }
   }
   return {
     connections: [] as FakeConnection[],
+    /** Connections to refuse before accepting one again */
+    refused: 0,
+    /** Channels to refuse before opening one again */
+    brokenChannels: 0,
+    /** What the next connection waits for: it is refused when this is */
+    gate: undefined as Promise<void> | undefined,
     async connect(url: string) {
+      const gate = this.gate;
+      this.gate = undefined;
+      await gate;
+      if (this.refused > 0) {
+        this.refused--;
+        throw new Error(`connect ECONNREFUSED ${url}`);
+      }
       if (url.includes("down")) throw new Error(`connect ECONNREFUSED ${url}`);
       const conn = new FakeConnection(url);
       this.connections.push(conn);
@@ -194,6 +224,93 @@ class AmqpParameterChangesTest extends WebdaApplicationTest {
       broker.connections.filter(conn => !conn.closed).map(conn => conn.url),
       ["amqp://one", "amqp://one"]
     );
+  }
+
+  @test
+  async aLostConnectionIsOpenedAgain() {
+    const queue = useCore().getServices()["Queue"] as AMQPQueue;
+    const pubsub = useCore().getServices()["PubSub"] as AMQPPubSubService;
+    const received: any[] = [];
+    const worker = queue.consume(async msg => {
+      received.push(msg);
+    });
+    let listener: any;
+    await new Promise<void>(resolve => {
+      listener = pubsub.consume(
+        async msg => {
+          received.push(msg);
+        },
+        undefined,
+        resolve
+      );
+    });
+    const listening = listener.catch((err: any) => err);
+    try {
+      await settle();
+      for (const service of [queue, pubsub] as any[]) {
+        const lost = service.conn;
+        // 500ms, doubled each time, 30s at most
+        assert.deepStrictEqual(
+          [1, 2, 20].map(attempt => service.reconnectDelay(attempt)),
+          [500, 1000, 30000]
+        );
+        service.reconnectDelay = () => 5;
+        // The first attempts fail: the broker is still restarting
+        broker.refused = 2;
+        broker.brokenChannels = 1;
+        await lost.lose();
+        assert.strictEqual(service.conn, undefined);
+        assert.throws(() => service.getChannel(), /AMQP service is not connected/);
+        await new Promise(resolve => setTimeout(resolve, 60));
+        assert.ok(service.conn && service.conn !== lost && !service.conn.closed, service.getName());
+        assert.strictEqual(service.channel, service.conn.channels[0]);
+      }
+      await settle();
+      await queue.sendMessage({ on: "new connection" });
+      await pubsub.sendMessage("again");
+      await settle();
+      assert.deepStrictEqual(received, [{ on: "new connection" }, "again"]);
+      // New parameters while a lost connection is being opened again: the former one is given up
+      for (const service of [queue, pubsub] as any[]) {
+        for (const [refused, url] of [
+          [false, "amqp://three"],
+          [true, "amqp://four"]
+        ] as const) {
+          let open: (err?: Error) => void;
+          broker.gate = new Promise<void>((resolve, reject) => (open = err => (err ? reject(err) : resolve())));
+          const lost = service.conn;
+          lost.closed = true;
+          lost.listeners["close"].forEach((listener: any) => listener());
+          // The lost connection is being opened again
+          await settle();
+          assert.strictEqual(broker.gate, undefined);
+          assert.deepStrictEqual(await changeParameters({ [service.getName()]: { url } }), []);
+          const current = service.conn;
+          assert.strictEqual(current.url, url);
+          open!(refused ? new Error("connect ECONNREFUSED") : undefined);
+          await settle();
+          // Neither kept nor tried again
+          assert.strictEqual(service.conn, current);
+          assert.deepStrictEqual(
+            broker.connections.filter(conn => !conn.closed && conn !== queue.conn && conn !== pubsub.conn),
+            []
+          );
+        }
+      }
+      assert.deepStrictEqual(await changeParameters({}), []);
+      // Closed by the service: not opened again
+      const last: any = queue.conn;
+      await queue.stop();
+      await settle();
+      assert.strictEqual(queue.conn, undefined);
+      assert.strictEqual(last.closed, true);
+      await queue.init();
+    } finally {
+      await worker.cancel();
+      await worker;
+      await listener.cancel();
+      await listening;
+    }
   }
 
   @test

@@ -526,6 +526,10 @@ class DryRunTest extends WebdaApplicationTest {
     assert.strictEqual(this.targetService.called["deleteUser"], undefined);
     const output = JSON.parse(ctx.getOutput());
     assert.strictEqual(output.dryRun, true);
+    // Dry for that call only: the next one on the same context runs
+    assert.strictEqual(ctx.getExtension("dryRun"), undefined);
+    await callOperation(ctx, "Health.Check");
+    assert.strictEqual(this.targetService.called["checkHealth"], 1);
   }
 
   @test

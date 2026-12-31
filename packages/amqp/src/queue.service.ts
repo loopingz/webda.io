@@ -77,27 +77,76 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
 
   /**
    * Open the connection, declare the queue and subscribe the consumers again
+   *
+   * A connection that the broker or the network closes is opened again, with a growing delay between two attempts
+   * ({@link reconnectDelay}): meanwhile a send fails with `AMQP_NOT_CONNECTED`, and the consumers wait.
    * @param params - the service parameters
    * @returns what closes this connection, once its consumers are done
    */
   protected async connect(params: K): Promise<() => Promise<void>> {
-    const conn = await amqplib.connect(SecretString.unwrap(params.url) as string);
-    try {
-      const channel = await conn.createChannel();
-      await channel.assertQueue(params.queue, params.queueOptions);
-      this.channel = channel;
-    } catch (err) {
-      await conn.close().catch(() => {
-        /* already closed */
+    let closing = false;
+    let timer: NodeJS.Timeout | undefined;
+    const release = () => Promise.allSettled([...this.consumers].map(consumer => consumer.detach()));
+    const reconnect = async (released: Promise<unknown>, attempt: number) => {
+      try {
+        await released;
+        await open();
+      } catch (err) {
+        // Closed meanwhile by this service
+        if (closing) return;
+        this.log("ERROR", `Cannot reconnect to AMQP, attempt ${attempt}`, err);
+        timer = setTimeout(() => reconnect(Promise.resolve(), attempt + 1), this.reconnectDelay(attempt));
+      }
+    };
+    const open = async () => {
+      const conn = await amqplib.connect(SecretString.unwrap(params.url) as string);
+      // Without a listener, an error of the connection is thrown in the process
+      conn.on("error", err => this.log("WARN", `AMQP connection error: ${err?.message}`));
+      conn.on("close", () => {
+        // Closed by this service, or not the current one any more
+        if (closing || this.conn !== conn) return;
+        this.log("WARN", "AMQP connection lost: reconnecting");
+        const released = release();
+        this.conn = undefined;
+        this.channel = undefined;
+        reconnect(released, 1);
       });
-      throw err;
-    }
-    this.conn = conn;
-    this.consumers.forEach(consumer => consumer.attach());
+      const ignore = () => {
+        /* already closed */
+      };
+      let channel: amqplib.Channel;
+      try {
+        channel = await conn.createChannel();
+        await channel.assertQueue(params.queue, params.queueOptions);
+      } catch (err) {
+        await conn.close().catch(ignore);
+        throw err;
+      }
+      if (closing) {
+        // Closed by this service while a lost connection was being opened again
+        await conn.close().catch(ignore);
+        return;
+      }
+      this.channel = channel;
+      this.conn = conn;
+      this.consumers.forEach(consumer => consumer.attach());
+    };
+    await open();
     return async () => {
+      closing = true;
+      clearTimeout(timer);
       await Promise.all([...this.consumers].map(consumer => consumer.detach()));
       await this.disconnect();
     };
+  }
+
+  /**
+   * Delay before an attempt to open a lost connection again: 500ms, doubled each time, 30s at most
+   * @param attempt - the attempts already made, from 1
+   * @returns the delay in milliseconds
+   */
+  protected reconnectDelay(attempt: number): number {
+    return Math.min(30000, 500 * 2 ** (attempt - 1));
   }
 
   /**

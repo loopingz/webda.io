@@ -118,15 +118,30 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
     const service = this.webda.getService<ConfigurationService>("ConfigurationService");
     // @ts-ignore
     await service.checkUpdate();
+    // A source that cannot be read: logged, the configuration is kept and the next check runs
+    let reads = 0;
     // @ts-ignore
-    const mock = stub(service, "loadConfiguration").callsFake(() => {});
-    // @ts-ignore
-    service.nextCheck = Date.now() + 86400000;
-    // @ts-ignore
-    service.interval = 1;
-    // @ts-ignore
-    await service.checkUpdate();
-    assert.strictEqual(mock.callCount, 0);
+    const mock = stub(service, "loadConfiguration").callsFake(async () => {
+      if (++reads === 1) throw new Error("source unavailable");
+      // @ts-ignore
+      return service.configuration;
+    });
+    const errors: any[][] = [];
+    const log = stub(service, "log").callsFake((...args: any[]) => {
+      if (args[0] === "ERROR") errors.push(args);
+    });
+    try {
+      // @ts-ignore
+      await Promise.all([service.onSourceChange(), service.onSourceChange()]);
+    } finally {
+      mock.restore();
+      log.restore();
+    }
+    // One after the other, the second one after the failure of the first
+    assert.strictEqual(reads, 2);
+    assert.strictEqual(errors.length, 1);
+    assert.match(String(errors[0][1]), /Configuration refresh failed, the current configuration is kept/);
+    assert.strictEqual(auth.getParameters().email!.text, "Plop");
   }
 
   @test
@@ -185,7 +200,7 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
     await assert.rejects(() => unknown.bootstrap(this.webda), missing);
     await assert.rejects(() => unknown.init(), missing);
 
-    // Non-dynamic provider sets interval in init(), updates nextCheck in checkUpdate(), and deletes own service entry
+    // Non-dynamic provider sets interval in init(), and deletes own service entry
     const provider = useService<TestConfigurationProvider>("ConfigurationProvider");
     provider.setConfiguration("a", {
       services: {
@@ -208,7 +223,7 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
       const multiService = new ConfigurationService("SelfConfig", multiParams);
       await multiService.bootstrap(this.webda);
       await multiService.init();
-      await multiService["checkUpdate"](true);
+      await multiService["checkUpdate"]();
       await multiService.stop();
     } finally {
       provider.canTriggerConfiguration = origCanTrigger;

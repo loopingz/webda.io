@@ -105,7 +105,7 @@ class CoreConfigurationDecryptionTest extends WebdaApplicationTest {
       JSON.stringify({ services: { SampleService: { dynamic: `crypt:b64:${b64("dynamic")}` } } })
     );
     // Do not rely on fs.watch timing
-    await (<any>useDynamicService<FileConfigurationService>("FileConfigurationService")).checkUpdate(true);
+    await (<any>useDynamicService<FileConfigurationService>("FileConfigurationService")).checkUpdate();
     assert.strictEqual(SecretString.from(service.getParameters().dynamic), "dynamic");
   }
 }

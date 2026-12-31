@@ -34,7 +34,8 @@ import {
   useRouter,
   WebContext,
   WebdaError,
-  forUpdate
+  forUpdate,
+  useCluster
 } from "@webda/core";
 import { CancelablePromise } from "@webda/utils";
 import { suite, test } from "@webda/test";
@@ -1455,6 +1456,54 @@ class AsyncJobServiceTest extends AsyncTest {
     } finally {
       service.getParameters().includeCron = includeCron;
       service.getParameters().schedulerResolution = schedulerResolution;
+      stubLaunch.restore();
+      delete useCore().getServices()["fake"];
+    }
+  }
+
+  @test
+  async schedulerLaunchesOnTheLeaderAndSurvivesFailures() {
+    const fakeService = new FakeService("fake", new ServiceParameters());
+    this.registerService(fakeService).resolve();
+    const service = this.getValidService();
+    const action = new AsyncWebdaAction("fake", "schedule");
+    await service.scheduleAction(action, Date.now() - 60000);
+    // The queue refuses the message once the action is saved as queued
+    const stubLaunch = stub(service, "launchAction").callsFake(async (launched: any) => {
+      launched.status = "QUEUED";
+      await launched.save();
+      throw new Error("queue down");
+    });
+    const leader = stub(useCluster(), "isLeader").returns(false);
+    const { includeCron, schedulerResolution } = service.getParameters();
+    service.getParameters().includeCron = false;
+    service.getParameters().schedulerResolution = 10;
+    const run = async () => {
+      const p = service.scheduler();
+      await this.sleep(60);
+      await p.cancel();
+    };
+    try {
+      // Another instance leads: nothing is launched here
+      await run();
+      assert.strictEqual(stubLaunch.callCount, 0);
+      leader.returns(true);
+      await run();
+      // Tried at each tick, and still scheduled
+      assert.ok(stubLaunch.callCount >= 2, `${stubLaunch.callCount} launches`);
+      assert.strictEqual((await AsyncWebdaAction.ref(action.uuid).get()).status, "SCHEDULED");
+      // A store that cannot be read does not end the loop
+      const query = stub((service as any).model, "query").rejects(new Error("store down"));
+      try {
+        await run();
+        assert.ok(query.callCount >= 2, `${query.callCount} reads`);
+      } finally {
+        query.restore();
+      }
+    } finally {
+      service.getParameters().includeCron = includeCron;
+      service.getParameters().schedulerResolution = schedulerResolution;
+      leader.restore();
       stubLaunch.restore();
       delete useCore().getServices()["fake"];
     }

@@ -126,9 +126,10 @@ class ConfigurationService<
    */
   protected serializedConfiguration: any;
   /**
-   * Next check
+   * The check being done, and the ones waiting for it: one at a time, so an older configuration is never applied
+   * after a newer one
    */
-  protected nextCheck: number;
+  protected checking: Promise<void> = Promise.resolve();
   /**
    * List of sources (service and id) to load and merge ( in order )
    */
@@ -143,8 +144,15 @@ class ConfigurationService<
   protected configuration: any;
   /**
    * Listener of the sources: the same one for each `init()`, so a source knows it is already watched
+   *
+   * A check that fails (a source that cannot be read, a configuration that is refused) is logged: the current
+   * configuration is kept, and the next check tries again.
+   * @returns once the check is done
    */
-  protected onSourceChange = this.checkUpdate.bind(this);
+  protected onSourceChange = (): Promise<void> =>
+    (this.checking = this.checking
+      .then(() => this.checkUpdate())
+      .catch(err => this.log("ERROR", "Configuration refresh failed, the current configuration is kept", err)));
 
   /**
    * Resolve the service
@@ -250,16 +258,8 @@ class ConfigurationService<
 
   /**
    * Checking for configuration updates
-   *
-   * @param dynamic - whether the registration is dynamic
-   * @returns the result
    */
-  protected async checkUpdate(dynamic: boolean = false) {
-    // If the ConfigurationProvider cannot trigger we check at interval
-    if (!dynamic && this.interval && this.nextCheck > Date.now()) {
-      return;
-    }
-
+  protected async checkUpdate() {
     this.log("DEBUG", "Refreshing configuration");
     const newConfig = await this.loadConfiguration();
     this.emit("Configuration.Loaded", newConfig);
@@ -270,18 +270,6 @@ class ConfigurationService<
       this.configuration = newConfig;
       await useCore().updateConfiguration(await this.decryptConfiguration(newConfig, useCore()));
     }
-    // If the ConfigurationProvider cannot trigger we check at interval
-    if (this.interval) {
-      this.updateNextCheck();
-      this.log("DEBUG", "Next configuration refresh in", this.parameters.checkInterval, "s");
-    }
-  }
-
-  /**
-   * Update the next check time
-   */
-  protected updateNextCheck() {
-    this.nextCheck = Date.now() + this.parameters.checkIntervalMs;
   }
 
   /**

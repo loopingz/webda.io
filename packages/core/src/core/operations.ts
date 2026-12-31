@@ -44,6 +44,7 @@ import { useLog } from "@webda/workout";
 import { getOperationFeatureFlags, isFeatureEnabled, isOperationEnabled } from "../services/featureflags.js";
 import { useMetric } from "../metrics/metrics.js";
 import { Counter } from "prom-client";
+import { applyMask, getMaskedFields, MASKED_VALUE } from "../models/decorator.js";
 
 /**
  * Parsed `permission` queries, by their text: kept out of the operations, whose keys are the options of their author
@@ -1488,10 +1489,10 @@ export function resolveDryRun(context: OperationContext, operationId: string): b
 }
 
 const SECRET_REGEX = /password|secret|token|credential|authorization/i;
-const SECRET_MASK = "********";
+const SECRET_MASK = MASKED_VALUE;
 
 /**
- * Mask sensitive values in an argument (passwords, tokens, SecretString, etc.)
+ * Mask sensitive values in an argument (passwords, tokens, SecretString, fields marked `@Masked`, etc.)
  * @param val - value to mask
  * @param seen - tracking set for circular reference protection
  * @returns masked value
@@ -1516,9 +1517,18 @@ export function maskValue(val: unknown, seen = new WeakSet<object>()): unknown {
   if (Array.isArray(val)) {
     return val.map(item => maskValue(item, seen));
   }
+  // Fields declared @Masked on the class of the value use their mask
+  const masked = getMaskedFields(val);
   // Object.fromEntries defines own properties: no key of the input is written through, so none reaches a prototype
   return Object.fromEntries(
-    Object.entries(val).map(([key, propVal]) => [key, SECRET_REGEX.test(key) ? SECRET_MASK : maskValue(propVal, seen)])
+    Object.entries(val).map(([key, propVal]) => [
+      key,
+      Object.hasOwn(masked, key)
+        ? applyMask(propVal, masked[key])
+        : SECRET_REGEX.test(key)
+          ? SECRET_MASK
+          : maskValue(propVal, seen)
+    ])
   );
 }
 
@@ -1606,6 +1616,8 @@ async function executeOperation(
   const callerSubject = context.getExtension(DECLARED_SUBJECT);
   context.setExtension(DECLARED_SUBJECT, undefined);
 
+  // Dry for this call and the ones it makes, not for the next call on the same context
+  const callerDry = context.getExtension("dryRun");
   const isDry = resolveDryRun(context, operationId);
   const prevRequestedDry = context.getExtension("requestedDryRun");
   if (isDry) {
@@ -1763,6 +1775,9 @@ async function executeOperation(
     context.setExtension("operationDisabled", undefined);
     context.setExtension("event", undefined);
     context.setExtension(DECLARED_SUBJECT, callerSubject);
+    if (isDry) {
+      context.setExtension("dryRun", callerDry);
+    }
     if (!isDry && prevRequestedDry === true) {
       context.setExtension("requestedDryRun", prevRequestedDry);
     }

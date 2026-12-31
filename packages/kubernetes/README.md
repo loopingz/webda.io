@@ -145,7 +145,6 @@ Run differences, the cold-start guidance, the stateless rules and the Eventing c
 //
 // 3. The Job pod runs: webda async run
 //    → calls MyService.runReport(reportId) inside the cluster
-
 ```
 
 To run locally (without Kubernetes), switch to `ServiceRunner`:
@@ -154,7 +153,7 @@ To run locally (without Kubernetes), switch to `ServiceRunner`:
 {
   "services": {
     "asyncJobService": {
-      "runners": ["serviceRunner"]   // swap in for dev
+      "runners": ["serviceRunner"] // swap in for dev
     }
   }
 }
@@ -189,8 +188,16 @@ The `spec` is read as the input of a user: the fields a client cannot write (`@r
 `webda kubernetes crd export --target ./crds` writes the definitions to apply; `webda kubernetes crd install` applies them
 from a Job, and `installCrds: true` at init (needs the rights on `customresourcedefinitions`).
 `webda kubernetes rbac export --target ./rbac.yaml --serviceAccount my-app` writes the service account (`webda` by default),
-Roles, ClusterRole and bindings the stores and operators need. The rights to install the definitions go to another account
-(`--installServiceAccount`).
+Roles, ClusterRole and bindings the stores, the operators and the cluster service need. The rights to install the
+definitions go to another account (`--installServiceAccount`).
+
+`KubernetesClusterService` elects the leaders of the application on `coordination.k8s.io` Leases, in its `namespace`: one
+named `leaseName` for the application, and one named `<leaseName>-<name>` per named lease (`<leaseName>-cron` for the
+replicas running the crons, `<leaseName>-migration-<store>` for a `MigrationStore` that starts by itself). A replica takes
+a named Lease only while it runs the work. The export gives `create` on `leases`, and `get` and `update` on these Leases
+by name: the one of the application and one per name that a configured service returns from `getLeaderLeases()`. Export
+and apply the rights again when a service using a named lease is added: without them the replicas log
+`Cannot acquire or renew the cluster lease <name>` and the work does not run.
 
 | Parameter                      | Default                           | Description                                                                                 |
 | ------------------------------ | --------------------------------- | ------------------------------------------------------------------------------------------- |

@@ -1,7 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
-import { CoreModel, ServiceParameters, useModel, WebdaError } from "@webda/core";
+import { CoreModel, CronService, ServiceParameters, useModel, WebdaError } from "@webda/core";
 import * as k8s from "@kubernetes/client-node";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -908,7 +908,20 @@ class KubernetesOperatorTest extends WebdaApplicationTest {
       const election = (k8s.loadAllYaml(readFileSync(join(target, "rbac.yaml"), "utf8")) as any[]).find(
         m => m.kind === "Role" && m.metadata.namespace === "elections"
       );
-      assert.deepStrictEqual(election.rules[0].resourceNames, ["app"]);
+      // With the named Leases that the services declare: the crons take theirs only when they run
+      const declared = Object.values(this.webda.getServices()).flatMap((s: any) => s.getLeaderLeases?.() ?? []);
+      assert.deepStrictEqual(election.rules[0].resourceNames, [
+        "app",
+        ...[...new Set(declared)].sort().map(l => `app-${l}`)
+      ]);
+      const cron = this.registerService(new CronService("leaseCron", new ServiceParameters().load({})));
+      await exporter.rbacExport(join(target, "rbac.yaml"));
+      assert.ok(
+        (k8s.loadAllYaml(readFileSync(join(target, "rbac.yaml"), "utf8")) as any[])
+          .find(m => m.kind === "Role" && m.metadata.namespace === "elections")
+          .rules[0].resourceNames.includes("app-cron")
+      );
+      delete this.webda.getServices()[cron.getName()];
       delete this.webda.getServices()[cluster.getName()];
       // The rights on the definitions, cluster wide, are for another account
       const logs: string[] = [];

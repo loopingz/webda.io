@@ -59,7 +59,7 @@ After all webda is there to create API, a Service can manage a route by using th
 
 If the Service is not designed to be extend of reused the `@Route` annotation is the simplest way
 
-```js title="src/myservice.ts"
+```ts fragment title="src/myservice.ts"
 
     @Route("/myroute", ["GET"])
     myHandler(context: WebContext) {
@@ -69,7 +69,7 @@ If the Service is not designed to be extend of reused the `@Route` annotation is
 
 If you plan to reuse your component, it might be a good idea to make its routes configurable to avoid any conflicts.
 
-```js title="src/myservice.ts"
+```ts fragment title="src/myservice.ts"
 class MyServiceParameters extends ServiceParameters {
     /**
      * @default "/myroute"

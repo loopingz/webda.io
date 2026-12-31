@@ -243,6 +243,7 @@ await client.start();
 
 const tasks = client.collection<Task>("MyApp/Task");
 await tasks.create({ title: "Write docs" });
+// declared elsewhere: render
 tasks.on("change", evt => render());
 ```
 
@@ -372,7 +373,7 @@ replica stores the same envelope; with the `sealed` option the collections open 
 `@webda/sealed-client`:
 
 ```ts fragment
-import { sealedFields } from "@webda/offline/client";
+import { isSealed, sealedFields } from "@webda/offline/client";
 
 const client = new OfflineClient({
   ...options,
@@ -383,6 +384,7 @@ const client = new OfflineClient({
   }
 });
 const note = await notes.get(uuid); // note.content is the plaintext while the vault is unlocked
+// declared elsewhere: showLockedPlaceholder
 if (isSealed(note.content)) showLockedPlaceholder(); // the vault is locked, or the value did not open
 await notes.patch(uuid, { content: await vault.seal(value, { modelType: "MyApp/Note", uuid, field: "content" }) });
 ```

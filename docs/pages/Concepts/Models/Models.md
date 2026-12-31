@@ -486,8 +486,10 @@ PATCH /models/{uuid}     - Patch a model
 You can define your action with the `@Action` annotation in front of your method, you control the access to the action by adding the right control within the `canAct` method, by default the action is denied.
 Action are using the method `PUT` by default.
 
-```js title="src/mymodel.ts"
-class MyModel extends Model {
+`@Action` is the decorator of the methods of a model or of a behavior, and `@Operation` the one of the methods of a service: see [Model Actions](../../Modules/models/Actions.md#action-decorator).
+
+```ts fragment title="src/mymodel.ts"
+class MyModel extends UuidModel {
   @Action()
   async export(): Promise<string> {
     return "My export";
@@ -506,7 +508,7 @@ class MyModel extends Model {
 
 A `Behavior` is a class — marked with the `@WebdaBehavior <Namespace/Name>` JSDoc tag — used as the type of a model property. It groups together a set of `@Action` methods plus optional inline state that round-trips with the parent model.
 
-```js title="src/behaviors/mfa.ts"
+```ts fragment title="src/behaviors/mfa.ts"
 /**
  * @WebdaBehavior MyApp/MFA
  */
@@ -522,7 +524,7 @@ export class MFA {
 }
 ```
 
-```js title="src/models/user.ts"
+```ts fragment title="src/models/user.ts"
 class User extends CoreModel {
   mfa: MFA;
 }

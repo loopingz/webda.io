@@ -190,6 +190,7 @@ export class User extends UuidModel {
     if (requestingUserId !== this.uuid) {
       throw new WebdaError.Forbidden("Can only change your own password");
     }
+    // declared elsewhere: hashPassword
     this.password = hashPassword(newPassword);
     await this.save();
   }

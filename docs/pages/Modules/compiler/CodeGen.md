@@ -259,6 +259,7 @@ writes the equivalent, `@Restrict.replace(...)`, as it opens what the parent clo
 nothing. If it must stay more exposed, replace its `@Expose` by hand, and keep the one of the parent for the module:
 
 ```typescript fragment
+// declared elsewhere: Expose (the decorator of Webda 3, until the module replaces it)
 @Expose({ restrict: { create: true, delete: true } })
 export class Depot extends CoreModel {}
 

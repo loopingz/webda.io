@@ -10,7 +10,7 @@ We have an `OperationContext`. This is the main context that is used to execute 
 
 You can extend it by adding your own ContextProvider:
 
-```js title="src/myservice.ts"
+```ts fragment title="src/myservice.ts"
 import { ContextProvider, Bean, Service, ContextProviderInfo, Context, useDynamicService } from "@webda/core";
 
 @Bean

@@ -1113,9 +1113,13 @@ class ModelRefCustom<T extends Storable, K> extends ModelRef<T> {
    * @returns the relation data
    */
   toJSON(): any {
-    // Return the relation data which should already include the primary key
-    // along with any additional custom properties
-    return this[RelationData];
+    const data = this[RelationData];
+    if (data === null || typeof data !== "object") {
+      return data;
+    }
+    // The properties, copied from the data at construction (the primary key with them), are what the application
+    // reads and changes: the data would be the values the reference was built with
+    return Object.fromEntries(Object.entries(this));
   }
 }
 
@@ -1461,7 +1465,7 @@ export class ModelRefCustomMap<T extends Storable, K> extends ModelRefCustom<T, 
    * @returns the relation data
    */
   toJSON(): any {
-    return this[RelationData] || {};
+    return (this[RelationData] && super.toJSON()) || {};
   }
 }
 

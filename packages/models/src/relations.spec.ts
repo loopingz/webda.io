@@ -716,6 +716,28 @@ class RelationsTest {
   }
 
   @test
+  async modelRefCustomSerializesItsCurrentData() {
+    const repo = new MemoryRepository<typeof TestSimpleModel>(TestSimpleModel, ["uuid"]);
+    registerRepository(TestSimpleModel, repo);
+    const data = { uuid: "u1", role: "a" };
+    const ref: any = new ModelLinksArray<TestSimpleModel, any>(repo as any, [data]).at(0);
+    ref.role = "b";
+    ref.since = 2024;
+    // What the application changed, not what the reference was built with
+    assert.deepStrictEqual(ref.toJSON(), { uuid: "u1", role: "b", since: 2024 });
+    assert.strictEqual(JSON.stringify([ref]), '[{"uuid":"u1","role":"b","since":2024}]');
+    delete ref.since;
+    assert.deepStrictEqual(ref.toJSON(), { uuid: "u1", role: "b" });
+    // The data given are left as they were
+    assert.deepStrictEqual(data, { uuid: "u1", role: "a" });
+    const map: any = new ModelRefCustomMap<TestSimpleModel, any>("u1" as any, repo as any, { role: "a" });
+    map.role = "c";
+    assert.deepStrictEqual(map.toJSON(), { role: "c" });
+    // Data that are not an object are returned as they are
+    assert.strictEqual(new ModelRefCustomMap<TestSimpleModel, any>("u1" as any, repo as any, 5 as any).toJSON(), 5);
+  }
+
+  @test
   async modelRefUpdateSingleAndCompositePK() {
     const { registerSerializer } = await import("@webda/serialize");
     const { Model } = await import("./model.model.js");

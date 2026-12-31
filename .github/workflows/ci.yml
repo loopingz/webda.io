@@ -261,6 +261,55 @@ jobs:
           token: ${{ secrets.CODECOV_TOKEN }}
           flags: ${{ matrix.shard }}
 
+  # The TypeScript samples of docs/pages are compiled against the built packages: a sample that names an export, a
+  # method or an argument that the code does not have fails here, with its page and its line
+  docs-samples:
+    runs-on: ubuntu-latest
+    name: Documentation samples
+    env:
+      FORCE_COLOR: 1
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      - name: Install dependencies
+        run: pnpm install
+
+      # Same key as the test job: the build is taken from its cache when a run already saved it
+      - name: Identify the sources of the build
+        id: sources
+        run: echo "key=$(git rev-parse HEAD:packages HEAD:sample-app HEAD:sample-apps HEAD:package.json HEAD:pnpm-lock.yaml | sha256sum | cut -c1-40)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the build
+        id: build-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: build-output.tar
+          key: build-${{ runner.os }}-node26-${{ steps.sources.outputs.key }}
+
+      - name: Use the restored build
+        if: steps.build-cache.outputs.cache-hit == 'true'
+        run: tar -xf build-output.tar && rm build-output.tar
+
+      - name: Build
+        if: steps.build-cache.outputs.cache-hit != 'true'
+        run: pnpm run build
+        env:
+          NODE_OPTIONS: "--max-old-space-size=4096"
+
+      - name: Test the documentation scripts
+        run: pnpm --dir docs test
+
+      - name: Check the samples of the documentation
+        run: pnpm --dir docs run check:snippets
+
   # The check that the branch protection requires: it keeps the name that the single test job had
   tests:
     name: Build with NodeJS v${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '24' || '26' }}

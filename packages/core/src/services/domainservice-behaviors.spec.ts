@@ -1,6 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import * as sinon from "sinon";
+import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { WebdaApplicationTest } from "../test/index.js";
 import { DomainService, DomainServiceParameters } from "./domainservice.service.js";
 import { callOperation, listFullOperations, Operation } from "../core/operations.js";
@@ -494,6 +495,66 @@ class DomainServiceBehaviorOperationsTest extends WebdaApplicationTest {
       User.Metadata = metadata;
       delete app.behaviors["Test/MFA"];
     }
+  }
+
+  @test
+  async reportsAnActionWithParametersAndNoInputSchema() {
+    class Behavior {
+      @Operation()
+      rename(name: string) {
+        return name;
+      }
+      @Operation()
+      reset() {}
+    }
+    class Stale {
+      @Operation()
+      static rebuild(full: boolean) {
+        return full;
+      }
+      @Operation()
+      archive(reason: string) {
+        return reason;
+      }
+      @Operation()
+      touch() {}
+      /** Hydrate the behavior as the compiler does */
+      __hydrateBehaviors() {
+        (this as any).mfa = new Behavior();
+      }
+    }
+    const logger = new MemoryLogger(useWorkerOutput(), "ERROR");
+    const User = useModel("User") as any;
+    try {
+      // The methods of the instance actions are read on the prototype
+      for (const name of ["archive", "touch"]) User.prototype[name] = (Stale.prototype as any)[name];
+      await this.withOlderModule(
+        Stale,
+        { rebuild: { global: true }, archive: {}, touch: {} },
+        { rename: {}, reset: {} },
+        async () => {
+          this.setupBehaviorDispatcher();
+        }
+      );
+    } finally {
+      logger.close();
+      for (const name of ["archive", "touch"]) delete User.prototype[name];
+    }
+    const reported = logger
+      .getLogs()
+      .map(message => (message as any).log.args.join(" "))
+      .filter(line => line.includes("has no input schema"))
+      .map(line =>
+        line
+          .match(/^Operation (\S+): .* input schema '([^']+)'/)!
+          .slice(1)
+          .join(" ")
+      );
+    assert.deepStrictEqual(reported.sort(), [
+      "User.Archive WebdaDemo/User.archive.input",
+      "User.Mfa.Rename Test/MFA.rename.input",
+      "User.Rebuild WebdaDemo/User.rebuild.input"
+    ]);
   }
 
   @test

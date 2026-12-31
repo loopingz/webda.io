@@ -9,6 +9,7 @@ import { runAsSystem } from "./execution.js";
 import { textOrBytes, toOperationOutput } from "./output.js";
 import { IUser } from "../models/types.js";
 import { useUserResolver } from "../core/hooks.js";
+import { OPERATION_SCOPED_EXTENSIONS, useOperationScope } from "./operationscope.js";
 
 /**
  * OperationInput
@@ -100,10 +101,18 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
   private _streamed?: Buffer;
   /**
    * Get an extension of the context
+   *
+   * What describes the operation that runs (`operation`, `operationContext`, its resolved input and its declared
+   * subject) is the one of the operation of the current execution: two operations called at the same time on this
+   * context each read their own.
    * @param name of the extension
    * @returns extension object
    */
   public getExtension<K = any>(name: string): K {
+    const scope = OPERATION_SCOPED_EXTENSIONS.has(name) ? useOperationScope(this) : undefined;
+    if (scope && (scope.depth > 0 || Object.hasOwn(scope.values, name))) {
+      return <K>scope.values[name];
+    }
     return <K>this.extensions[name];
   }
 
@@ -140,6 +149,12 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
    * @returns this for chaining
    */
   public setExtension(name: string, extension: any): this {
+    const scope = OPERATION_SCOPED_EXTENSIONS.has(name) ? useOperationScope(this) : undefined;
+    if (scope) {
+      scope.values[name] = extension;
+      // The operation its transport called leaves what it set on the context: it is read once the call returned
+      if (scope.depth > 0) return this;
+    }
     this.extensions[name] = extension;
     return this;
   }

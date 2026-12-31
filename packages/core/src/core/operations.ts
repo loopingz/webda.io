@@ -33,6 +33,7 @@ import type { Service } from "../services/service.js";
 import type { Model } from "@webda/models";
 import { runWithContext, useContext } from "../contexts/execution.js";
 import { runWithDryRunState, useDryRunState } from "../contexts/dryrun.js";
+import { createOperationScope, runWithOperationScope, type OperationScope } from "../contexts/operationscope.js";
 import { getMarkdownBudget } from "../contexts/markdownbudget.js";
 import { toOperationOutputAsync } from "../contexts/output.js";
 import { checkStaticModelPermission, isModelActionAllowed, loadModelForAction } from "../models/permissions.js";
@@ -1764,23 +1765,42 @@ export async function callOperation(
   // Dry for this call and the ones it makes, under any context, not for what the caller does next
   const dry = resolveDryRun(context, operationId);
   const state = { dry, context, declined: !dry && isDryRunRequested(context, useDryRunParameters()) };
+  // What the call sets on its context is its own: operations called at the same time on one context do not share it
+  const scope = createOperationScope(context, operationId);
   return runWithContext(context, () =>
-    runWithDryRunState(state, () =>
-      transaction
-        ? transaction.run(() => executeOperation(context, operationId, options, dry, transaction, participants))
-        : executeOperation(context, operationId, options, dry)
+    runWithOperationScope(scope, () =>
+      runWithDryRunState(state, () =>
+        transaction
+          ? transaction.run(() =>
+              executeOperation(context, operationId, options, dry, scope, transaction, participants)
+            )
+          : executeOperation(context, operationId, options, dry, scope)
+      )
     )
   );
 }
 
 /**
- * Number of operations running on a context, kept as an extension of it
+ * The pairs of operations already reported by {@link reportUnusedResult}
  */
-const OPERATION_DEPTH = "operationDepth";
+const reportedUnusedResults = new Set<string>();
+
 /**
- * The extensions an operation sets on its context for the time of its call
+ * Report an operation that answered nothing while an operation it called on its context returned a result that went
+ * nowhere: before `writeResult` that result was the answer of the request
+ * @param operationId - the operation its transport called
+ * @param nested - the operation it called
  */
-const OPERATION_EXTENSIONS = ["operation", "operationContext", "operationResolvedInput"];
+function reportUnusedResult(operationId: string, nested: string): void {
+  const pair = `${operationId} ${nested}`;
+  if (reportedUnusedResults.has(pair)) return;
+  reportedUnusedResults.add(pair);
+  useLog(
+    "WARN",
+    `Operation ${operationId} answers nothing and drops the result of ${nested}, called on its context: ` +
+      `pass { writeResult: true } to callOperation for ${nested} to answer, or takeResult to read its result`
+  );
+}
 
 /**
  * Run an operation, within its context: checks, events, method call and result writing
@@ -1788,6 +1808,7 @@ const OPERATION_EXTENSIONS = ["operation", "operationContext", "operationResolve
  * @param operationId - the operation identifier
  * @param options - what the transport does along the call
  * @param isDry - whether the call runs in dry mode
+ * @param scope - the scope of the call
  * @param transaction - the transaction to drive, undefined when the operation does not own one
  * @param participants - the participants to enlist in the transaction
  */
@@ -1796,6 +1817,7 @@ async function executeOperation(
   operationId: string,
   options: CallOperationOptions,
   isDry: boolean,
+  scope: OperationScope,
   transaction?: OperationTransaction,
   participants: OperationTransactionParticipant[] = []
 ): Promise<void> {
@@ -1815,14 +1837,11 @@ async function executeOperation(
   const duration = () => Math.round(performance.now() - started);
   // The one of the outermost operation: a transport watches the call it started
   let renewed = false;
-  // A nested operation declares its own subject; restore the caller's after
+  // What was declared before the call is not the subject of this operation; it is back after
   const callerSubject = context.getExtension(DECLARED_SUBJECT);
   context.setExtension(DECLARED_SUBJECT, undefined);
 
-  // An operation called on the context of another one gives it back as it was
-  const depth = context.getExtension<number>(OPERATION_DEPTH) ?? 0;
-  const callerExtensions = OPERATION_EXTENSIONS.map(name => context.getExtension(name));
-  context.setExtension(OPERATION_DEPTH, depth + 1);
+  const depth = scope.depth;
   // The body of the context is the answer of the operation its transport called: an operation called by that one
   // gives its result to its caller
   const answers = depth === 0 || options.writeResult === true;
@@ -1884,8 +1903,10 @@ async function executeOperation(
         ...(subject ? { subject } : {})
       };
       const streaming = getOperationStreaming(opDef);
-      if (!answers) {
-        options.takeResult?.(dryResult);
+      if (options.takeResult) {
+        options.takeResult(dryResult);
+      } else if (!answers) {
+        noteUnusedResult(scope);
       } else {
         if (streaming === "server" || streaming === "bidi" || opDef.generator) {
           context.setExtension("operationStreaming", true);
@@ -1953,7 +1974,12 @@ async function executeOperation(
         const output = await toOperationOutputAsync(result);
         checkOperationOutput(operationId, opDef, output);
         context.write(output);
+      } else if (!answers) {
+        noteUnusedResult(scope);
       }
+    }
+    if (depth === 0 && scope.unusedResult && (result ?? undefined) === undefined && context.getOutput() === undefined) {
+      reportUnusedResult(operationId, scope.unusedResult);
     }
 
     // Commit before the success listeners run: they only ever see committed data
@@ -1993,11 +2019,21 @@ async function executeOperation(
     context.setExtension("operationDisabled", undefined);
     context.setExtension("event", undefined);
     context.setExtension(DECLARED_SUBJECT, callerSubject);
-    context.setExtension(OPERATION_DEPTH, depth || undefined);
-    if (depth > 0) {
-      OPERATION_EXTENSIONS.forEach((name, index) => context.setExtension(name, callerExtensions[index]));
-    }
   }
+}
+
+/**
+ * Remember, for the operation its transport called, that the result of an operation called on its context went
+ * nowhere
+ * @param scope - the scope of the operation whose result is dropped
+ */
+function noteUnusedResult(scope: OperationScope): void {
+  let root = scope;
+  // An operation called on another context can stand between the two
+  while (root.depth > 0 || root.context !== scope.context) {
+    root = root.parent!;
+  }
+  root.unusedResult ??= scope.operationId;
 }
 
 /**
@@ -2033,6 +2069,46 @@ export function listFullOperations(): { [key: string]: OperationDefinition } {
     };
   });
   return list;
+}
+
+/**
+ * The operations already reported by {@link reportMissingInputSchema}
+ */
+const reportedMissingInputSchemas = new Set<string>();
+
+/**
+ * Report a method that has parameters while the application has no input schema for it: the operation would be
+ * registered with `"void"`, take anything and hand the context to its method. The compiler writes an input schema for
+ * every method it exposes, so the `webda.module.json` is older than the code, or the class was never compiled
+ * @param operationId - the operation identifier
+ * @param method - the method the operation calls, when it is known
+ * @param schema - the name of the input schema that is missing
+ * @param compiled - whether the module of the application declares the class of the method
+ * @throws Error when the class is a compiled one: the application does not start with a module that is out of date
+ */
+export function reportMissingInputSchema(
+  operationId: string,
+  method: unknown,
+  schema: string,
+  compiled: boolean = false
+): void {
+  // The decorators wrap the method
+  while (typeof (method as any)?.__original === "function") {
+    method = (method as any).__original;
+  }
+  if (typeof method !== "function" || method.length === 0) {
+    return;
+  }
+  const message =
+    `Operation ${operationId}: its method has parameters and the application has no input schema '${schema}' ` +
+    "for it, its input is not validated: build the application (webdac build), its webda.module.json is older than its code";
+  if (compiled) {
+    throw new Error(message);
+  }
+  if (!reportedMissingInputSchemas.has(operationId)) {
+    reportedMissingInputSchemas.add(operationId);
+    useLog("ERROR", message);
+  }
 }
 
 /**

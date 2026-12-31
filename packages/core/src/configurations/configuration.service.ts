@@ -63,6 +63,12 @@ export class ConfigurationServiceParameters extends ServiceParameters {
    * @default {"services": {}, "parameters": {}}
    */
   default?: any;
+  /**
+   * Number of times a configuration that a service refused is applied again before the next check: after 1 second,
+   * then twice the former delay each time, the check interval at most
+   * @default 5
+   */
+  retries?: number;
 
   /**
    * Load and apply defaults to configuration parameters
@@ -89,6 +95,7 @@ export class ConfigurationServiceParameters extends ServiceParameters {
     }
     this.checkInterval =
       params.checkInterval instanceof Duration ? params.checkInterval : new Duration(params.checkInterval ?? "1h");
+    this.retries ??= 5;
     return this;
   }
 }
@@ -147,10 +154,19 @@ class ConfigurationService<
    */
   protected configuration: any;
   /**
+   * The configuration that services refused, and how often it was applied
+   */
+  protected refusal?: { serialized: string; services: string[]; attempts: number };
+  /**
+   * The next time the refused configuration is applied
+   */
+  private retryTimer?: NodeJS.Timeout;
+  /**
    * Listener of the sources: the same one for each `init()`, so a source knows it is already watched
    *
    * A check that fails (a source that cannot be read, a configuration that cannot be decrypted or applied) is logged:
-   * the current configuration is kept, and the next check tries again, with the same configuration too. The checks
+   * the current configuration is kept, and the next check tries again, with the same configuration too. A
+   * configuration that a service refused is applied again, see {@link checkUpdate}. The checks
    * asked while one waits are done as one: a source that does not answer does not pile them up.
    * @returns once the check is done
    */
@@ -242,6 +258,7 @@ class ConfigurationService<
       // @ts-ignore
       clearInterval(this.interval);
     }
+    clearTimeout(this.retryTimer);
     return super.stop();
   }
 
@@ -271,20 +288,62 @@ class ConfigurationService<
   }
 
   /**
+   * Get the services that refused the last configuration of the sources and still run with their former parameters
+   * @returns their names, none once the configuration is applied
+   */
+  getRefusedServices(): string[] {
+    return [...(this.refusal?.services ?? [])];
+  }
+
+  /**
    * Checking for configuration updates
+   *
+   * A configuration that a service refuses is not the applied one: the services that accepted it run with it, the
+   * others keep their former parameters. It is applied again `retries` times, with a growing delay, then at each
+   * check, until every service accepts it or the sources change.
    */
   protected async checkUpdate() {
     this.log("DEBUG", "Refreshing configuration");
+    clearTimeout(this.retryTimer);
     const newConfig = await this.loadConfiguration();
     await this.emit("Configuration.Loaded", newConfig);
     const serializedConfig = JSON.stringify(newConfig);
-    if (serializedConfig !== this.serializedConfiguration) {
-      this.log("DEBUG", "Apply new configuration");
-      await useCore().updateConfiguration(await this.decryptConfiguration(newConfig, useCore()));
+    if (serializedConfig === this.serializedConfiguration) {
+      // The sources are back to what every service runs with
+      this.refusal = undefined;
+      return;
+    }
+    this.log("DEBUG", "Apply new configuration");
+    const { refused } = await useCore().updateConfiguration(await this.decryptConfiguration(newConfig, useCore()));
+    if (refused.length === 0) {
+      if (this.refusal) {
+        this.log("INFO", "The configuration is now applied by every service");
+      }
+      this.refusal = undefined;
       // Remembered once applied: a configuration that failed is tried again at the next check
       this.serializedConfiguration = serializedConfig;
       this.configuration = newConfig;
+      return;
     }
+    const attempts = this.refusal?.serialized === serializedConfig ? this.refusal.attempts + 1 : 1;
+    this.refusal = { serialized: serializedConfig, services: refused, attempts };
+    const names = refused.join(", ");
+    if (attempts > this.parameters.retries) {
+      this.log(
+        "ERROR",
+        `The configuration is still refused by ${names} after ${attempts} attempts: they keep their former ` +
+          "parameters. It is applied again at the next check, or when its source changes"
+      );
+      return;
+    }
+    const delay = Math.min(1000 * 2 ** (attempts - 1), this.parameters.checkIntervalMs);
+    this.log(
+      "ERROR",
+      `The configuration is refused by ${names}: they keep their former parameters. ` +
+        `It is applied again in ${delay}ms (attempt ${attempts} of ${this.parameters.retries})`
+    );
+    this.retryTimer = setTimeout(this.onSourceChange, delay);
+    this.retryTimer.unref();
   }
 
   /**

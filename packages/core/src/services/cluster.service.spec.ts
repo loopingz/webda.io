@@ -374,11 +374,183 @@ class ClusterServiceTest extends WebdaApplicationTest {
       // Stepped down 1750ms after the start of the last successful attempt, before its lease expires (3000)
       assert.strictEqual(cluster.isLeader(), false);
       assert.deepStrictEqual(rec.calls, ["fn", "deregistered"]);
-      // The hanging attempt times out at 3000 and the election goes on
+      // The hanging attempt times out at 3000: no other one is sent while it can still answer
       cluster.result = true;
+      const attempts = cluster.attempts;
       await vi.advanceTimersByTimeAsync(1750);
+      assert.strictEqual(cluster.attempts, attempts);
+      assert.strictEqual(cluster.isLeader(), false);
+      // It is given up twice leaseDuration after its start (6500), and the election goes on
+      await vi.advanceTimersByTimeAsync(3000);
       assert.strictEqual(cluster.isLeader(), true);
       assert.deepStrictEqual(rec.calls, ["fn", "deregistered", "fn"]);
+      // The call that never answered is awaited for renewInterval at most
+      const stop = cluster.stop();
+      await vi.advanceTimersByTimeAsync(500);
+      await stop;
+      assert.strictEqual(cluster.releases, 1);
+    });
+  }
+
+  @test
+  async noAttemptIsSentWhileOneHasNotAnswered() {
+    await this.withFakeTimers(async () => {
+      // Attempt timeout 2000, attempts every 1000
+      const cluster = fakeCluster();
+      const log = vi.spyOn(cluster as any, "log").mockImplementation(() => {});
+      let answer: (leading: boolean) => void = () => {};
+      cluster.result = () => new Promise<boolean>(resolve => (answer = resolve));
+      const init = cluster.init();
+      await vi.advanceTimersByTimeAsync(2000);
+      await init;
+      // The first attempt timed out: the ones at 3000 are not sent to the backend, it may still write the lease
+      cluster.result = true;
+      await vi.advanceTimersByTimeAsync(1000);
+      assert.strictEqual(cluster.attempts, 1);
+      assert.strictEqual(cluster.isLeader(), false);
+      assert.ok(log.mock.calls.some(call => /has not answered yet/.test(call[1])));
+      // It answers: the next attempt renews what it acquired
+      answer(true);
+      await vi.advanceTimersByTimeAsync(1000);
+      assert.strictEqual(cluster.attempts, 2);
+      assert.strictEqual(cluster.isLeader(), true);
+      await cluster.stop();
+      assert.strictEqual(cluster.releases, 1);
+    });
+  }
+
+  @test
+  async anAttemptGivenUpDoesNotHideTheNextOne() {
+    await this.withFakeTimers(async () => {
+      const cluster = fakeCluster();
+      vi.spyOn(cluster as any, "log").mockImplementation(() => {});
+      const answers: ((leading: boolean) => void)[] = [];
+      cluster.result = () => new Promise<boolean>(resolve => answers.push(resolve));
+      const init = cluster.init();
+      await vi.advanceTimersByTimeAsync(2000);
+      await init;
+      // Given up twice leaseDuration after its start: the attempt sent then does not answer either
+      await vi.advanceTimersByTimeAsync(4000);
+      assert.strictEqual(cluster.attempts, 2);
+      await vi.advanceTimersByTimeAsync(2000);
+      const election = (cluster as any).elections.get("");
+      const late = election.late;
+      assert.ok(late);
+      // The first one answers at last: the second one is still the one that is waited for
+      answers[0](true);
+      await vi.advanceTimersByTimeAsync(0);
+      assert.strictEqual(election.late, late);
+      assert.strictEqual(cluster.isLeader(), false);
+      answers[1](true);
+      await vi.advanceTimersByTimeAsync(0);
+      assert.strictEqual(election.late, undefined);
+      // Stopped while an update waits in the queue: the lease is released once, after the callbacks
+      const update = (cluster as any).update(election);
+      await Promise.all([update, cluster.stop()]);
+      assert.strictEqual(cluster.releases, 1);
+    });
+  }
+
+  @test
+  async aLeaseAcquiredAfterTheStopIsReleased() {
+    await this.withFakeTimers(async () => {
+      const cluster = fakeCluster();
+      vi.spyOn(cluster as any, "log").mockImplementation(() => {});
+      let answer: (leading: boolean) => void = () => {};
+      let fail: (err: Error) => void = () => {};
+      cluster.result = () =>
+        new Promise<boolean>((resolve, reject) => {
+          answer = resolve;
+          fail = reject;
+        });
+      const init = cluster.init();
+      await vi.advanceTimersByTimeAsync(2000);
+      await init;
+      // Stopped while the write of the attempt that timed out is still on its way
+      const stop = cluster.stop();
+      await vi.advanceTimersByTimeAsync(0);
+      assert.deepStrictEqual(cluster.leases, ["acquire:leader", "release:leader"]);
+      // The write lands: what it acquired is released, the stop waited for it
+      answer(true);
+      await stop;
+      assert.deepStrictEqual(cluster.leases, ["acquire:leader", "release:leader", "release:leader"]);
+
+      // A late call that fails may have written the lease too, and the service can start again meanwhile
+      const second = fakeCluster();
+      vi.spyOn(second as any, "log").mockImplementation(() => {});
+      second.result = cluster.result;
+      const start = second.init();
+      await vi.advanceTimersByTimeAsync(2000);
+      await start;
+      const rejected = fail;
+      const stopped = second.stop();
+      await vi.advanceTimersByTimeAsync(1000);
+      await stopped;
+      second.result = false;
+      await second.init();
+      rejected(new Error("connection reset"));
+      await vi.advanceTimersByTimeAsync(0);
+      // Competing again: the lease is not released under the running election, whose next attempt is sent
+      assert.deepStrictEqual(second.leases, ["acquire:leader", "release:leader"]);
+      await vi.advanceTimersByTimeAsync(1000);
+      assert.deepStrictEqual(second.leases, ["acquire:leader", "release:leader", "acquire:leader"]);
+      await second.stop();
+    });
+  }
+
+  @test
+  async theLeaseIsReleasedOnceTheStopCallbacksSettled() {
+    await this.withFakeTimers(async () => {
+      const cluster = fakeCluster();
+      const log = vi.spyOn(cluster as any, "log").mockImplementation(() => {});
+      cluster.result = true;
+      let done: () => void = () => {};
+      cluster.whenLeader(
+        () => {},
+        () => new Promise<void>(resolve => (done = resolve))
+      );
+      await cluster.init();
+      await vi.advanceTimersByTimeAsync(0);
+      const stop = cluster.stop();
+      await vi.advanceTimersByTimeAsync(1000);
+      // The work of this leader still stops: the next one does not get the lease yet
+      assert.strictEqual(cluster.releases, 0);
+      done();
+      await stop;
+      assert.strictEqual(cluster.releases, 1);
+      assert.ok(!log.mock.calls.some(call => /still run after/.test(call[1])));
+    });
+  }
+
+  @test
+  async aStopCallbackThatDoesNotEndDoesNotKeepTheLease() {
+    await this.withFakeTimers(async () => {
+      const cluster = fakeCluster();
+      const log = vi.spyOn(cluster as any, "log").mockImplementation(() => {});
+      cluster.result = true;
+      let done: () => void = () => {};
+      const remove = cluster.whenLeader(
+        () => {},
+        () => new Promise<void>(resolve => (done = resolve)),
+        { lease: "cron" }
+      );
+      await cluster.init();
+      await vi.advanceTimersByTimeAsync(0);
+      assert.strictEqual(cluster.isLeader("cron"), true);
+      // The callback of a registration that is removed is awaited too
+      remove();
+      await vi.advanceTimersByTimeAsync(1999);
+      assert.strictEqual(cluster.releases, 0);
+      // leaseDuration - renewInterval: the lease can expire on its own from now
+      await vi.advanceTimersByTimeAsync(1);
+      assert.deepStrictEqual(
+        cluster.leases.filter(l => l.startsWith("release:")),
+        ["release:leader-cron"]
+      );
+      assert.ok(
+        log.mock.calls.some(call => /callbacks of the cluster lease leader-cron still run after 2000ms/.test(call[1]))
+      );
+      done();
       await cluster.stop();
     });
   }
@@ -786,6 +958,37 @@ class StoreClusterServiceTest extends WebdaApplicationTest {
         spy.mockRestore();
       }
       await cluster.stop();
+    });
+  }
+
+  @test
+  async aLateWriteIsReleasedAfterTheStop() {
+    await this.withFakeTimers(async () => {
+      const [cluster] = this.instances("lateWrite", 1);
+      vi.spyOn(cluster as any, "log").mockImplementation(() => {});
+      const registry: any = useRegistry();
+      const patch = registry.patch.bind(registry);
+      let land: () => void = () => {};
+      const spy = vi.spyOn(registry, "patch").mockImplementationOnce(async (...args: any[]) => {
+        await new Promise<void>(resolve => (land = resolve));
+        return patch(...args);
+      });
+      try {
+        // The write of the first attempt is slower than the attempt timeout (2000)
+        const init = cluster.init();
+        await vi.advanceTimersByTimeAsync(2000);
+        await init;
+        const stop = cluster.stop();
+        await vi.advanceTimersByTimeAsync(0);
+        // It lands once the service released what it knew: nothing
+        land();
+        await stop;
+        const entry: any = await registry.get("cluster:lateWrite");
+        assert.strictEqual(entry.owner, "instance0");
+        assert.strictEqual(entry.leaseUntil, 0);
+      } finally {
+        spy.mockRestore();
+      }
     });
   }
 

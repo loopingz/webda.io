@@ -2944,6 +2944,82 @@ The `AuditService` no longer keeps its entries in memory: `getEntries()` is remo
 `AuditEntry` model. An entry also has the `transport` and the `duration` of the call, and its `input` when the service
 has `recordInput: true`.
 
+## Operations and configuration: nested calls, schemas, tests
+
+### An operation called on the context of its caller writes nothing
+
+`callOperation(context, "Other.Operation")` called from an operation, with the context of that operation, used to write
+the result of `Other.Operation` on the context: it was the answer of the request. It now writes nothing, and the
+operation the transport called answers for itself. **An operation that answered through a nested call now answers an
+empty body**, without an error.
+
+```ts fragment
+@Operation()
+async latest(): Promise<void> {
+  // Webda 3: the result of Post.Get was the answer. Webda 4: ask for it
+  await callOperation(useContext<OperationContext>(), "Post.Get", { writeResult: true });
+}
+```
+
+- `writeResult: true` writes the result of the nested operation as the answer of its caller.
+- `takeResult: result => …` hands it to the caller, which returns its own answer.
+- A call with a context of its own (`useSystem()`, a new `OperationContext`) writes on that context, as before.
+- A nested operation that streams its result fails without one of these, with an error that names it.
+
+When the result of a nested operation goes nowhere and its caller answers nothing, a warning is logged once for the
+two operations: `Operation Blog.Latest answers nothing and drops the result of Post.Get, called on its context`.
+Search your logs for it after the upgrade. A caller that does not need the result passes `takeResult: () => {}`.
+
+A call that runs dry hands its `DryRunResult` to `takeResult` when there is one, and writes nothing on the context.
+
+See [Calling an operation from an operation](../Concepts/Operations.md#calling-an-operation-from-an-operation).
+
+### `registerOperation` refuses an unknown schema
+
+`registerOperation()` and `@Operation({ input, output })` throw when they name an input or output schema that the
+application does not have: `Operation Blog.Publish: its input schema 'PublishInput' does not exist, build the
+application or use "void"`. Such an operation used to be registered without any check of its input. Build the
+application (`webdac build`) when the schema is one of yours, and use `"void"`, or no name, for an operation without
+input or output.
+
+An `@Operation` method that has parameters and no compiled input schema was registered with `"void"`: it took any
+input and received the context. A service of your application in that state no longer starts, with the same advice
+(build the application); an action of a model or of a behavior, and a service class defined in a test, log it as an
+error.
+
+### The tests check the outputs of the operations
+
+`WebdaApplicationTest` sets the `operationOutputValidation` parameter to `"error"`: an operation that answers
+something its output schema does not describe fails the test that calls it, with an error that names the operation,
+the schema and the paths. Fix the return type of the method, or the object it returns. To leave a test as it is:
+
+- run its calls in `withUncheckedOutputs()` (`@webda/core/lib/test/index.js`), for a test whose objects or stubs do not
+  follow their schema on purpose;
+- or set `parameters.operationOutputValidation` to `"off"` or `"warn"` in the configuration that the test returns from
+  `getTestConfiguration()`.
+
+An application is not checked unless it sets the parameter, see
+[Input and output schemas](../Concepts/Operations.md#input-and-output-schemas).
+
+### A refused configuration is applied again
+
+`Core.updateConfiguration()` resolves with `{ refused: string[] }`, the services that refused their new parameters and
+keep the former ones; it resolved with nothing. The `Webda.Configuration.Applied` event has the same `refused`.
+
+The `ConfigurationService` no longer takes a configuration that a service refused for the applied one. It used to: the
+refusal was logged once, and the service stayed on its former parameters until the source changed again. It now
+applies it again after 1 second, 5 times with a growing delay (`retries`), then at each check, and logs an error that
+names the services each time. `getRefusedServices()` lists them. See
+[A configuration that a service refuses](../Concepts/Services/ConfigurationService.md#a-configuration-that-a-service-refuses).
+
+### A service that does not stop no longer blocks the shutdown
+
+`Core.stop()` waited for the `stop()` of every service without limit: one that never resolved kept the process alive
+until it was killed, and the stores were never stopped. Each service now has the `stopTimeout` application parameter
+to stop: 30 seconds by default. After it, an error names the service and the shutdown goes on. Raise it for a service
+that needs longer to end its work, or set `0` to wait without limit as before. See
+[`stop()`](../Modules/core/Lifecycle.md#5-stop-promisevoid).
+
 ## Name of an uploaded file
 
 The direct upload of a binary (`POST /<models>/{uuid}/<attribute>`) reads the name, the media type and the size of the

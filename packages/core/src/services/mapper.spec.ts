@@ -17,7 +17,7 @@ import { TestApplication } from "../test/objects.js";
 import { useApplication } from "../application/hooks.js";
 import { useCore } from "../core/hooks.js";
 import type { Application } from "../application/application.js";
-import { Mapper } from "./mapper.service.js";
+import { Mapper, MapperParameters } from "./mapper.service.js";
 
 /*
  * Test models: plain attributes holding the keys, the relations are declared by the metadata given to addModel
@@ -289,8 +289,22 @@ class MapperTest extends WebdaApplicationTest {
     assert.deepStrictEqual(c1.crew, []);
   }
 
+  /**
+   * Keep the lists as written from the object of the event: the test models are not compiled, a link object is
+   * stored with its internals and is not read back as a link
+   */
+  eventObjectsAreStored(): void {
+    vi.spyOn(this.mapper as any, "readStored").mockImplementation(async (_repository, _id, current) => current);
+  }
+
+  async afterEach() {
+    vi.restoreAllMocks();
+    await super.afterEach();
+  }
+
   @test
   async everyKindOfLink() {
+    this.eventObjectsAreStored();
     for (const uuid of ["c1", "c2", "3"]) await MpCompany.create({ uuid } as any);
     await MpMember.create({
       uuid: "m1",
@@ -310,6 +324,7 @@ class MapperTest extends WebdaApplicationTest {
 
   @test
   async copiedLinksKeepTheirKeys() {
+    this.eventObjectsAreStored();
     await MpCompany.create({ uuid: "c1" } as any);
     const companies = useRepository(MpCompany);
     const sponsor = new ModelLink(MpCompany);
@@ -635,6 +650,176 @@ class MapperTest extends WebdaApplicationTest {
     ]);
     assert.deepStrictEqual((await company("c2")).crew, [{ uuid: "m1" }]);
     assert.strictEqual(await this.mapper.recompute(), 0);
+  }
+}
+
+/**
+ * The mapper of another instance of the application: its own repositories, on the storage the instances share
+ */
+class ReplicaMapper extends Mapper {
+  repositories = new Map<string, FlakyRepository>();
+
+  /**
+   * @param name - the name of the service
+   * @param storages - the storage of the companies and of the members, shared by the instances
+   */
+  constructor(name: string, storages: { companies: Map<string, string>; members: Map<string, string> }) {
+    super(name, new MapperParameters().load({ enabled: true, attempts: 3 }));
+    for (const [identifier, clazz, storage] of [
+      [`${NS}/MpCompany`, MpCompany, storages.companies],
+      [MEMBER, MpMember, storages.members]
+    ] as const) {
+      this.repositories.set(
+        identifier,
+        new FlakyRepository(clazz, ["uuid"], new MemoryRepository(clazz, ["uuid"], undefined, storage)) as any
+      );
+    }
+    this.hookRepositories();
+  }
+
+  /** @override */
+  protected repositoryOf(identifier: string): any {
+    return this.repositories.get(identifier);
+  }
+
+  /**
+   * @returns the repository of the members of this instance
+   */
+  get members(): FlakyRepository {
+    return this.repositories.get(MEMBER)!;
+  }
+
+  /**
+   * @param uuid - a company
+   * @returns its `staff`, as stored
+   */
+  async staff(uuid: string): Promise<any> {
+    return JSON.parse(JSON.stringify(await this.repositories.get(`${NS}/MpCompany`)!.get(uuid))).staff;
+  }
+}
+
+@suite
+class MapperReplicasTest extends WebdaApplicationTest {
+  getTestConfiguration(): string | undefined {
+    return process.cwd() + "/../../sample-app";
+  }
+
+  protected async buildWebda() {
+    const core = await super.buildWebda();
+    addModels(useApplication<Application>());
+    return core;
+  }
+
+  /**
+   * @returns two instances of the application on one store, with the companies `c1` to `c3`
+   */
+  async replicas(): Promise<[ReplicaMapper, ReplicaMapper]> {
+    const storages = { companies: new Map<string, string>(), members: new Map<string, string>() };
+    const instances: [ReplicaMapper, ReplicaMapper] = [
+      new ReplicaMapper("Replica1", storages),
+      new ReplicaMapper("Replica2", storages)
+    ];
+    for (const uuid of ["c1", "c2", "c3"]) {
+      await instances[0].repositories.get(`${NS}/MpCompany`)!.create({ uuid } as any);
+    }
+    return instances;
+  }
+
+  @test
+  async eachInstanceKeepsTheLists() {
+    const [first, second] = await this.replicas();
+    await first.members.create({ uuid: "m1", name: "Ada", employer: "c1" } as any);
+    await second.members.patch("m1", { employer: "c2" } as any);
+    await first.members.patch("m1", { name: "Ada L." } as any);
+    assert.deepStrictEqual(await first.staff("c1"), []);
+    assert.deepStrictEqual(await second.staff("c2"), [{ uuid: "m1", name: "Ada L." }]);
+    await second.members.delete("m1");
+    assert.deepStrictEqual(await first.staff("c2"), []);
+  }
+
+  @test
+  async anEventOlderThanTheStoreDoesNotBringAnItemBack() {
+    const [first, second] = await this.replicas();
+    await first.members.create({ uuid: "m1", name: "Ada", employer: "c1" } as any);
+    // Both instances read the member, then write it: the second one renames what the first one moves
+    await (first as any).before(first.members, "m1");
+    await (second as any).before(second.members, "m1");
+    const renamed = { ...(await second.members.get("m1")), name: "Ada L." };
+    const stored = new MemoryRepository(MpMember, ["uuid"], undefined, (first.members as any).repository.storage);
+    await stored.patch("m1", { employer: "c2" } as any);
+    await (first as any).after(first.members, "m1", await first.members.get("m1"));
+    await stored.patch("m1", { name: "Ada L." } as any);
+    // The event of the second one carries the member as it read it: still in c1
+    assert.strictEqual(renamed.employer, "c1");
+    await (second as any).after(second.members, "m1", renamed);
+    assert.deepStrictEqual(await first.staff("c1"), []);
+    assert.deepStrictEqual(await first.staff("c2"), [{ uuid: "m1", name: "Ada L." }]);
+
+    // Deleted by the other instance while the lists were written: no item is left
+    await (second as any).before(second.members, "m1");
+    const moved = { ...(await second.members.get("m1")), employer: "c3" };
+    await stored.delete("m1");
+    await (second as any).after(second.members, "m1", moved);
+    assert.deepStrictEqual(await first.staff("c2"), []);
+    assert.deepStrictEqual(await first.staff("c3"), []);
+
+    // A store that does not answer says nothing of the member: the item written is kept
+    await first.members.create({ uuid: "m2", employer: "c1" } as any);
+    second.members.gets = 0;
+    await (second as any).after(second.members, "m2", { uuid: "m2", name: "Kept", employer: "c1" });
+    second.members.gets = Infinity;
+    assert.deepStrictEqual(await first.staff("c1"), [{ uuid: "m2", name: "Kept" }]);
+  }
+
+  @test
+  async aMemberWrittenWithoutEndIsReported() {
+    const [first] = await this.replicas();
+    await first.members.create({ uuid: "m1", name: "v0", employer: "c1" } as any);
+    const logs: string[] = [];
+    first.log = (level: any, ...args: any[]) => void logs.push(`${level} ${args[0]}`);
+    // Another instance writes the member each time this one reads it
+    let version = 0;
+    vi.spyOn(first as any, "readStored").mockImplementation(async () => ({
+      uuid: "m1",
+      name: `v${++version}`,
+      employer: "c1"
+    }));
+    await first.members.patch("m1", { name: "mine" } as any);
+    assert.deepStrictEqual(logs, [
+      `WARN ${MEMBER} "m1" is written faster than the lists of its owners: run 'webda mapper recompute'`
+    ]);
+    // The lists hold the last state that was read before the last attempt
+    assert.deepStrictEqual(await first.staff("c1"), [{ uuid: "m1", name: "v2" }]);
+    vi.restoreAllMocks();
+    // An item that cannot be computed is reported when it is written, not compared
+    vi.spyOn(first as any, "itemOf").mockImplementation(() => {
+      throw new Error("no item");
+    });
+    assert.strictEqual((first as any).sameListing(first.members, "m1", { employer: "c1" }, { employer: "c2" }), true);
+    vi.restoreAllMocks();
+  }
+
+  @test
+  async anItemAddedByTwoInstancesIsListedOnce() {
+    const [first, second] = await this.replicas();
+    const stored = new MemoryRepository(MpMember, ["uuid"], undefined, (first.members as any).repository.storage);
+    await stored.create({ uuid: "m1", name: "Ada", employer: "c1" } as any);
+    const member = await first.members.get("m1");
+    // Both read the list of c1 before one of them writes it
+    await Promise.all([
+      (first as any).after(first.members, "m1", member, undefined, false),
+      (second as any).after(second.members, "m1", member, undefined, false)
+    ]);
+    assert.deepStrictEqual(await first.staff("c1"), [{ uuid: "m1", name: "Ada" }]);
+    // A list that already holds it twice is corrected by the next write, or its removal
+    const companies = first.repositories.get(`${NS}/MpCompany`)!;
+    await companies.upsertItemToCollection("c1", "staff", { uuid: "m1", name: "Ada" });
+    assert.strictEqual((await first.staff("c1")).length, 2);
+    await first.members.patch("m1", { name: "Ada L." } as any);
+    assert.deepStrictEqual(await first.staff("c1"), [{ uuid: "m1", name: "Ada L." }]);
+    await companies.upsertItemToCollection("c1", "staff", { uuid: "m1", name: "Ada L." });
+    await second.members.delete("m1");
+    assert.deepStrictEqual(await first.staff("c1"), []);
   }
 }
 

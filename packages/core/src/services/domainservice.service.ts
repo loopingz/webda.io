@@ -15,7 +15,12 @@ import { ServiceParameters } from "../services/serviceparameters.js";
 import { useApplication } from "../application/hooks.js";
 import { useCore, useModelMetadata } from "../core/hooks.js";
 import { useInstanceStorage } from "../core/instancestorage.js";
-import { ARGUMENTS_KEYWORD, registerOperation, splitKeyArguments } from "../core/operations.js";
+import {
+  ARGUMENTS_KEYWORD,
+  registerOperation,
+  reportMissingInputSchema,
+  splitKeyArguments
+} from "../core/operations.js";
 import { hasSchema, registerSchema } from "../schemas/hooks.js";
 import { bindRestInput } from "../rest/binding.js";
 import {
@@ -1344,6 +1349,13 @@ export class DomainService<
           };
           // An instance action with parameters receives them after the object uuid; without schema: the context
           const actionInput = this.actionInput(modelKey, name);
+          if (!app.getSchema(`${modelKey}.${name}.input`)) {
+            reportMissingInputSchema(
+              id,
+              actions[name].global ? model[name] : model.prototype?.[name],
+              `${modelKey}.${name}.input`
+            );
+          }
           info.input = actions[name].global
             ? actionInput
               ? `${modelKey}.${name}.input`
@@ -1449,6 +1461,13 @@ export class DomainService<
           path = `${pkPath}/${behaviorRel.attribute}.${actionName}`;
         }
         let input: any = hasSchema(inputSchema) ? app.getSchema(inputSchema) : undefined;
+        if (!input) {
+          reportMissingInputSchema(
+            id,
+            behaviorClass(model, behaviorRel.attribute)?.prototype?.[actionName],
+            inputSchema
+          );
+        }
         // Older hand-written behavior schemas included the implicit parent uuid themselves.
         if (input?.properties?.uuid && pkFields.length === 1 && pkFields[0] === "uuid") {
           input = {

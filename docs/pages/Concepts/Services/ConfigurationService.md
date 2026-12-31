@@ -44,6 +44,24 @@ Each entry of `sources` is `service:id`, or only the `id` when the configuration
 ends the name of the service, the id can contain others. A Windows path such as `C:\app\config.json` is an id. The
 application does not start when the service does not exist or provides no configuration.
 
+### A configuration that a service refuses
+
+A service can refuse its new parameters: a `parameters.with()` callback that throws, a connection that cannot be
+opened, a value that contradicts another service. It keeps its former parameters, while the services that accepted
+the configuration run with the new one. The configuration is then not the applied one:
+
+- it is applied again after 1 second, then twice the former delay each time (the check interval at most), `retries`
+  times: 5 by default. Each attempt logs an error that names the services:
+  `The configuration is refused by Mailer: they keep their former parameters. It is applied again in 2000ms (attempt 2 of 5)`;
+- after that it is applied again at each check, and when a source changes, with
+  `The configuration is still refused by Mailer after 6 attempts`;
+- `getRefusedServices()` of the configuration service returns the services that still run with their former
+  parameters, and the `Webda.Configuration.Applied` event has them in `refused`: use one of them for an alert;
+- `The configuration is now applied by every service` is logged once a later attempt succeeds.
+
+`Core.updateConfiguration()` resolves with `{ refused }`, the names of the services that refused the change, for the
+code that applies a configuration itself.
+
 ## Existing Configuration Provider
 
 - `FileConfiguration` loads configuration from a file. The application does not start while the file is missing, since

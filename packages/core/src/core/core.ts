@@ -11,7 +11,7 @@ import { Store } from "../stores/store.js";
 import PubSubService from "../queues/pubsubservice.js";
 import { Logger } from "../loggers/ilogger.js";
 import { getUuid, State, StateOptions, CustomConstructor } from "@webda/utils";
-import { ICore, AbstractService, OperationDefinitionInfo } from "./icore.js";
+import { ICore, AbstractService, OperationDefinitionInfo, type ConfigurationUpdateResult } from "./icore.js";
 import { emitCoreEvent } from "../events/events.js";
 import { logOperationRules, verifyOperationRules, type OperationRule } from "./operationrules.js";
 import { matchesAnyPattern } from "./operations.js";
@@ -981,9 +981,9 @@ export class Core implements ICore {
    * throw, keeps its former parameters. The callbacks that return a promise run last and are awaited. Changes are
    * applied one after the other, and a change that comes once the application stops is ignored.
    * @param updates - the updates to apply
-   * @returns once the change is applied
+   * @returns once the change is applied, the services that refused it and keep their former parameters
    */
-  updateConfiguration(updates: any): Promise<void> {
+  updateConfiguration(updates: any): Promise<ConfigurationUpdateResult> {
     // One change at a time: the next one is compared with what this one leaves
     const former = this.configurationUpdate;
     const update = former ? former.then(() => this.applyConfiguration(updates)) : this.applyConfiguration(updates);
@@ -1001,12 +1001,13 @@ export class Core implements ICore {
   /**
    * Apply new values of the configuration, see {@link updateConfiguration}
    * @param updates - the updates to apply
+   * @returns the services that refused the change
    */
-  protected async applyConfiguration(updates: any): Promise<void> {
+  protected async applyConfiguration(updates: any): Promise<ConfigurationUpdateResult> {
     // A service that stops does not build again what it releases
     if (["stopping", "stopped"].includes(State.getCurrentState(this))) {
       this.log("DEBUG", "Configuration change ignored: the application is stopping");
-      return;
+      return { refused: [] };
     }
     // What the caller gave is left as it is
     updates = { ...updates, services: { ...updates.services }, parameters: updates.parameters ?? {} };
@@ -1047,7 +1048,7 @@ export class Core implements ICore {
     const delta = jsondiffpatch.diff(fingerprintSecrets(this.configuration), fingerprintSecrets(newConfiguration));
     if (!delta) {
       this.log("DEBUG", "No configuration changes");
-      return;
+      return { refused: [] };
     }
     emitCoreEvent("Webda.Configuration.Applying", { configuration: newConfiguration, delta });
     // A service that already fails does not refuse the change
@@ -1102,10 +1103,12 @@ export class Core implements ICore {
     Object.freeze(newConfiguration);
     // Update the configuration
     this.configuration = newConfiguration;
-    emitCoreEvent("Webda.Configuration.Applied", { configuration: newConfiguration, delta });
+    const result = { refused: [...new Set(refused)] };
+    emitCoreEvent("Webda.Configuration.Applied", { configuration: newConfiguration, delta, ...result });
     if (this.operationRulesChecked) {
       logOperationRules(this.getOperationRules(), this.services);
     }
+    return result;
   }
 
   /**
@@ -1411,7 +1414,8 @@ export class Core implements ICore {
    *
    * Every interruptable process is cancelled and every service is stopped, whatever fails: a failure is logged and
    * does not keep the others from stopping. The stores are stopped once the other services are, as they are
-   * initialized before them: a service can still write while it stops.
+   * initialized before them: a service can still write while it stops. Each of them has the `stopTimeout` application
+   * parameter to end (30 seconds by default): the shutdown goes on without one that takes longer.
    */
   @CoreState({ start: "stopping", end: "stopped" })
   async stop() {
@@ -1420,27 +1424,57 @@ export class Core implements ICore {
     const services = this.getServices();
     const stopAll = (names: string[]) =>
       Promise.all(
-        names.map(async name => {
-          try {
-            await services[name]?.stop();
-          } catch (err) {
-            this.log("ERROR", `Cannot stop service ${name}`, err);
-          }
-        })
+        names.map(name =>
+          this.stopWithin(() => services[name]?.stop(), `Cannot stop service ${name}`, `Service ${name} did not stop`)
+        )
       );
     const isStore = (name: string) => services[name] instanceof Store;
     await Promise.all([
       // Stop all interuptables
-      ...[...useInstanceStorage().interruptables.values()].map(async interruptable => {
-        try {
-          await interruptable.cancel();
-        } catch (err) {
-          this.log("ERROR", "Cannot cancel an interruptable process", err);
-        }
-      }),
+      ...[...useInstanceStorage().interruptables.values()].map(interruptable =>
+        this.stopWithin(
+          () => interruptable.cancel(),
+          "Cannot cancel an interruptable process",
+          "An interruptable process was not cancelled"
+        )
+      ),
       stopAll(Object.keys(services).filter(name => !isStore(name)))
     ]);
     await stopAll(Object.keys(services).filter(isStore));
+  }
+
+  /**
+   * Run one step of the stop, for the `stopTimeout` application parameter at most: a step that never ends does not
+   * keep the application from stopping
+   * @param step - what stops
+   * @param failure - logged with the error when the step fails
+   * @param late - logged when the step does not end in time
+   */
+  protected async stopWithin(step: () => unknown, failure: string, late: string): Promise<void> {
+    const timeoutMs = this.getParameters().stopTimeout ?? 30000;
+    let timer: NodeJS.Timeout | undefined;
+    const done = (async () => {
+      try {
+        await step();
+      } catch (err) {
+        this.log("ERROR", failure, err);
+      }
+      return true;
+    })();
+    if (!(timeoutMs > 0)) {
+      await done;
+      return;
+    }
+    const inTime = await Promise.race([
+      done,
+      new Promise<boolean>(resolve => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+      })
+    ]);
+    clearTimeout(timer);
+    if (!inTime) {
+      this.log("ERROR", `${late} within ${timeoutMs}ms (stopTimeout): the shutdown goes on without it`);
+    }
   }
 
   /**

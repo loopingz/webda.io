@@ -9,6 +9,7 @@ import { installConfigurationFactories } from "../application/application.js";
 import { BinaryService } from "../services/binary.service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { JSONUtils, State } from "@webda/utils";
+import { vi } from "vitest";
 import { MemoryRepository, Model, useRepository } from "@webda/models";
 import { MemoryStore } from "../stores/memory.service.js";
 import { Store } from "../stores/store.js";
@@ -526,6 +527,69 @@ class CoreTest extends WebdaInternalTest {
       ].sort()
     );
     assert.strictEqual(State.getCurrentState(this.webda), "stopped");
+  }
+
+  @test
+  async stopDoesNotWaitForAServiceThatNeverStops() {
+    const services = this.webda.getServices();
+    const stores = Object.keys(services).filter(name => services[name] instanceof Store);
+    const others = Object.keys(services).filter(name => services[name] && !(services[name] instanceof Store));
+    const order: string[] = [];
+    for (const name of [...stores, ...others]) {
+      Object.defineProperty(services[name], "stop", {
+        value: () => {
+          order.push(name);
+          // The first service and the first store never answer
+          return name === others[0] || name === stores[0] ? new Promise(() => {}) : Promise.resolve();
+        },
+        configurable: true
+      });
+    }
+    const logs: any[][] = [];
+    this.stub(this.webda, "log").callsFake((...args: any[]) => void logs.push(args));
+    const parameters: any = this.webda.getParameters();
+    const former = parameters.stopTimeout;
+    const errors = () => logs.filter(args => args[0] === "ERROR").map(args => args[1]);
+    vi.useFakeTimers();
+    try {
+      parameters.stopTimeout = 500;
+      const stop = this.webda.stop();
+      await vi.advanceTimersByTimeAsync(499);
+      // The stores wait for the services
+      assert.deepStrictEqual([...order].sort(), [...others].sort());
+      await vi.advanceTimersByTimeAsync(1);
+      assert.deepStrictEqual(errors(), [
+        `Service ${others[0]} did not stop within 500ms (stopTimeout): the shutdown goes on without it`
+      ]);
+      assert.deepStrictEqual(order.slice(others.length).sort(), [...stores].sort());
+      await vi.advanceTimersByTimeAsync(500);
+      await stop;
+      assert.strictEqual(errors().length, 2);
+      assert.strictEqual(
+        errors()[1],
+        `Service ${stores[0]} did not stop within 500ms (stopTimeout): the shutdown goes on without it`
+      );
+      assert.strictEqual(State.getCurrentState(this.webda), "stopped");
+
+      // 0 waits for every service
+      parameters.stopTimeout = 0;
+      let release: () => void = () => {};
+      Object.defineProperty(services[others[0]], "stop", {
+        value: () => new Promise<void>(resolve => (release = resolve)),
+        configurable: true
+      });
+      Object.defineProperty(services[stores[0]], "stop", { value: async () => {}, configurable: true });
+      let stopped = false;
+      const second = this.webda.stop().then(() => (stopped = true));
+      await vi.advanceTimersByTimeAsync(600000);
+      assert.strictEqual(stopped, false);
+      release();
+      await second;
+      assert.strictEqual(errors().length, 2);
+    } finally {
+      vi.useRealTimers();
+      parameters.stopTimeout = former;
+    }
   }
 
   /**

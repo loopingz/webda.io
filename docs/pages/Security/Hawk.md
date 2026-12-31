@@ -34,14 +34,25 @@ A key can restrict what it is used for:
 
 The patterns are written by the owner of a key and tested against what any caller sends: the origin of a preflight
 is tested before anything is authenticated. So they are not evaluated by `RegExp`, whose time can double with each
-character of the value, but in a time proportional to the value, whatever the pattern repeats. Repeated groups are
-fine: `(\d{1,3}\.){3}\d{1,3}`, `https://([a-z0-9-]+\.)*example\.com`. In exchange:
+character of the value, but in a time proportional to the value, whatever the pattern repeats and whatever its
+character classes hold. Repeated groups are fine: `(\d{1,3}\.){3}\d{1,3}`, `https://([a-z0-9-]+\.)*example\.com`.
+In exchange:
 
-- a pattern has at most 512 characters, and matches a value of at most 2048 characters;
+- a pattern has at most 512 characters, and matches a URL of at most 2048 characters, an origin of at most 512;
+- a test is given up, and does not match, after a million steps on a URL (3 ms measured on a laptop) and 50 000 on
+  an origin (0.2 ms). Only a pattern that keeps hundreds of its states in play at each character of a long value
+  needs that many, such as `([a-z]*){600}`: `https://([a-z0-9-]+\.)*example\.com` needs 3 000 steps on the longest
+  origin. It is reported once in the logs;
 - backreferences (`\1`), lookahead and lookbehind (`(?=`, `(?<!`), word boundaries (`\b`) and Unicode properties
   (`\p{L}`) are not supported;
 - bounded repetitions count for each repetition: `[a-z0-9-]{1,63}` is fine, `.{0,512}` four times is too large;
-- a key has at most 16 origins, and 16 patterns per method.
+- a key has at most 16 origins, and 16 patterns per method;
+- an owner has at most 20 keys (`maxKeysPerOwner`, `0` for no limit): the creation of the next one answers `400`.
+  The keys created by the application without an owner are not counted.
+
+A preflight looks its origin up among the exact origins of all the keys at once, then tests each distinct pattern of
+the keys: what it costs at most is 0.2 ms for each pattern, so 64 ms for an owner who fills 20 keys with 16 of the
+costliest patterns. Lower `maxKeysPerOwner` when anyone can create an account and keys.
 
 A key is checked when it is written. What cannot be evaluated answers `400` with the reason, and nothing is stored:
 a pattern that is refused, an entry of `origins` that is not an origin (a trailing `/`, a regular expression without

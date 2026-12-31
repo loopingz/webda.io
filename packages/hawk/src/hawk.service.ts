@@ -8,6 +8,7 @@ import {
   WebContext,
   WebdaError,
   createModel,
+  runAsSystem,
   useCoreEvents,
   useDynamicService,
   useModelInPlaceOf,
@@ -18,7 +19,7 @@ import { CacheStorage } from "@webda/cache";
 import { createHash, randomBytes } from "node:crypto";
 import * as Hawk from "hawk";
 import { ApiKey } from "./apikey.model.js";
-import { ORIGINS_REGISTRY_ENTRY, useKeyPattern, type HawkCredentials } from "./credentials.js";
+import { MAX_ORIGIN_LENGTH, ORIGINS_REGISTRY_ENTRY, matchesKeyPattern, type HawkCredentials } from "./credentials.js";
 import { HawkNonce } from "./hawknonce.model.js";
 
 /** How long an instance uses its copy of the allowed origins before reading them again (ms) */
@@ -79,6 +80,14 @@ export class HawkServiceParameters extends ServiceParameters {
    * store, and after a restart. Each request writes one record, and is refused when the store fails
    */
   nonceModel?: string;
+  /**
+   * Most API keys one owner can have, 0 for no limit: the creation of the next one is refused with `400`
+   *
+   * A preflight is answered before anything is authenticated, from the origins of every key: the patterns among them
+   * are all tested, so their number is what a preflight costs at most.
+   * @default 20
+   */
+  maxKeysPerOwner?: number;
 }
 
 /**
@@ -140,9 +149,9 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
    */
   protected unsubscribeKeys?: () => void;
   /**
-   * Copy of the origins registry entry
+   * Copy of the origins registry entry, with the origins of all its keys: the exact ones, and each pattern once
    */
-  protected origins?: { value: any; until: number };
+  protected origins?: { value: any; until: number; statics: Set<string>; patterns: string[] };
 
   /**
    * Retrieve the hawk credentials of an api key, read on each request: a replaced secret is refused at once
@@ -377,7 +386,11 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
       };
       // Refuses the write of a key whose restrictions cannot be evaluated
       const check: KeyListener = async ({ object }) => model.checkRestrictions(object!);
-      repo.on("Create", check);
+      const create: KeyListener = async event => {
+        await check(event);
+        await this.checkKeysOf(event.object!);
+      };
+      repo.on("Create", create);
       repo.on("Update", check);
       repo.on("Patch", check);
       repo.on("Created", update);
@@ -385,7 +398,7 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
       repo.on("Patched", update);
       repo.on("Deleted", remove);
       this.unsubscribeKeys = () => {
-        repo.off("Create", check);
+        repo.off("Create", create);
         repo.off("Update", check);
         repo.off("Patch", check);
         repo.off("Created", update);
@@ -395,6 +408,25 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
       };
     }
     return () => this.unsubscribeKeys?.();
+  }
+
+  /**
+   * Refuse the creation of a key when its owner already has `maxKeysPerOwner` of them
+   * @param key - the key to create
+   * @throws BadRequest when the owner has all its keys
+   */
+  protected async checkKeysOf(key: ApiKey): Promise<void> {
+    const limit = this.parameters.maxKeysPerOwner;
+    const owner = key._user?.toString();
+    if (!limit || !owner) return;
+    await runAsSystem(async () => {
+      let count = 0;
+      for await (const _ of this.model!.iterate("_user = ?", [owner])) {
+        if (++count >= limit) {
+          throw new WebdaError.BadRequest(`An owner has at most ${limit} API keys: delete one to create another`);
+        }
+      }
+    });
   }
 
   /**
@@ -532,7 +564,16 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
    */
   async getOrigins(): Promise<any> {
     if (!this.origins || this.origins.until <= Date.now()) {
-      this.origins = { value: await this.loadOrigins(), until: Date.now() + ORIGINS_TTL };
+      const value = await this.loadOrigins();
+      const keys = Object.keys(value || {})
+        .filter(name => name.startsWith("key_"))
+        .map(name => value[name]);
+      this.origins = {
+        value,
+        until: Date.now() + ORIGINS_TTL,
+        statics: new Set(keys.flatMap(key => key.statics)),
+        patterns: [...new Set<string>(keys.flatMap(key => key.patterns))]
+      };
     }
     return this.origins.value;
   }
@@ -554,23 +595,19 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
 
   /**
    * Check if an origin is allowed by any key
+   *
+   * Nothing is authenticated yet: an exact origin is found at once whatever the number of keys, and each pattern of
+   * the keys is tested once, on an origin of a limited length and for a limited number of steps
    * @param origin - the request origin
    * @returns true if allowed
    */
   async checkOPTIONS(origin: string) {
-    const origins = await this.getOrigins();
-
-    for (const key of Object.keys(origins || {}).filter(n => n.startsWith("key_"))) {
-      // Origin is strictly matched by string search
-      if (origins[key].statics.indexOf(origin) > -1) {
-        return true;
-      }
-      // Origin can be matched by a special regexp too
-      if (origins[key].patterns.some((pattern: string) => useKeyPattern(pattern)?.test(origin) === true)) {
-        return true;
-      }
+    if (origin.length > MAX_ORIGIN_LENGTH) {
+      return false;
     }
-    return false;
+    await this.getOrigins();
+    const { statics, patterns } = this.origins!;
+    return statics.has(origin) || patterns.some(pattern => matchesKeyPattern(pattern, origin, true));
   }
 
   /**

@@ -2,10 +2,12 @@
 import { suite, test } from "@webda/test";
 import { vi } from "vitest";
 import {
+  createModel,
   HttpContext,
   HttpMethodType,
   installConfigurationFactories,
   registerUserResolver,
+  SafeRegExp,
   useCrypto,
   useDynamicService,
   useRegistry,
@@ -408,6 +410,77 @@ class HawkServiceTest extends WebdaApplicationTest {
     await useRegistry().delete(HawkService.RegistryEntry);
     await ApiKey.ref("mykey").delete();
     assert.strictEqual(await this.service.checkOPTIONS(origin), false);
+  }
+
+  @test
+  async aPreflightIsBoundedWhateverTheKeysHold() {
+    // The costliest patterns a key accepts: each took 250 ms on an origin of 512 characters, a second on a longer one
+    const patterns = Array.from({ length: 16 }, (_, i) => `regexp://([${"a".repeat(480)}b${i}]*){660}`);
+    await ApiKey.ref("mykey").patch({ origins: patterns } as any);
+    for (const uuid of ["same1", "same2"]) {
+      await ApiKey.ref(uuid).create({ __secret: "randomSecret", origins: [...patterns] } as any);
+    }
+    await ApiKey.ref("exact").create({ __secret: "randomSecret", origins: ["https://app.example.com"] } as any);
+    try {
+      const started = performance.now();
+      assert.strictEqual(await this.service.checkOPTIONS("b".repeat(511) + "!"), false);
+      const elapsed = performance.now() - started;
+      // 16 patterns of 50 000 steps each: 3 ms on a laptop
+      assert.ok(elapsed < 1000, `The preflight took ${elapsed}ms`);
+      // A pattern is tested once, whatever the number of keys that have it
+      assert.strictEqual((this.service as any).origins.patterns.length, 16);
+      // A longer origin is not read
+      const tested = vi.spyOn(SafeRegExp.prototype, "test");
+      assert.strictEqual(await this.service.checkOPTIONS("b".repeat(513)), false);
+      assert.strictEqual(tested.mock.calls.length, 0);
+      // An exact origin is found without testing a pattern, and a pattern still matches what costs it little
+      assert.strictEqual(await this.service.checkOPTIONS("https://app.example.com"), true);
+      assert.strictEqual(tested.mock.calls.length, 0);
+      assert.strictEqual(await this.service.checkOPTIONS("abba"), true);
+      tested.mockRestore();
+    } finally {
+      for (const uuid of ["same1", "same2", "exact"]) await ApiKey.ref(uuid).delete();
+    }
+  }
+
+  @test
+  async anOwnerHasALimitedNumberOfKeys() {
+    const create = (uuid: string, owner?: string) => {
+      const key = new ApiKey({ uuid, __secret: "randomSecret" } as any);
+      if (owner) key.setOwner(owner);
+      return createModel(key);
+    };
+    const created: string[] = [];
+    try {
+      assert.strictEqual(this.service.parameters.maxKeysPerOwner, 20);
+      await changeParameters({ HawkService: { maxKeysPerOwner: 2 } });
+      for (const uuid of ["owned1", "owned2"]) {
+        await create(uuid, "owner1");
+        created.push(uuid);
+      }
+      await assert.rejects(
+        () => create("owned3", "owner1"),
+        (err: Error) => err instanceof WebdaError.BadRequest && /at most 2 API keys/.test(err.message)
+      );
+      assert.strictEqual(await ApiKey.ref("owned3").exists(), false);
+      // Another owner has its own keys, and the keys of the application have no owner
+      await create("owned4", "owner2");
+      created.push("owned4");
+      for (const uuid of ["free1", "free2", "free3"]) {
+        await create(uuid);
+        created.push(uuid);
+      }
+      await ApiKey.ref("owned1").delete();
+      created.splice(created.indexOf("owned1"), 1);
+      await create("owned3", "owner1");
+      created.push("owned3");
+      await changeParameters({ HawkService: { maxKeysPerOwner: 0 } });
+      await create("owned5", "owner1");
+      created.push("owned5");
+    } finally {
+      await changeParameters({ HawkService: { maxKeysPerOwner: 20 } });
+      for (const uuid of created) await ApiKey.ref(uuid).delete();
+    }
   }
 
   @test

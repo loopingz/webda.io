@@ -59,6 +59,7 @@ pnpm add @webda/hawk
 | `timestampSkewSec`  | number   | `60`     | No       | Permitted clock skew of the request timestamps, in seconds, on each side           |
 | `nonceCacheSize`    | number   | `100000` | No       | Maximum number of nonces remembered in memory to reject replayed requests          |
 | `nonceModel`        | string   | —        | No       | Model storing the nonces (`Webda/HawkNonce`), to reject a replay on every instance |
+| `maxKeysPerOwner`   | number   | `20`     | No       | Most API keys one owner can have, `0` for no limit                                 |
 
 ### Request integrity and replays
 
@@ -80,7 +81,10 @@ pnpm add @webda/hawk
   a time proportional to the value, whatever they repeat: `(\d{1,3}\.){3}\d{1,3}` and `([a-z0-9-]+\.)*example\.com`
   are fine. In exchange a pattern has at most 512 characters, no backreference (`\1`), lookahead, lookbehind nor word
   boundary (`\b`), and its bounded repetitions are limited (`.{0,512}` four times is too large). A key has at most 16
-  origins and 16 patterns per method. An origin or a URL longer than 2048 characters matches no pattern.
+  origins and 16 patterns per method, and an owner at most `maxKeysPerOwner` keys. A URL longer than 2048 characters
+  or an origin longer than 512 matches no pattern, and a test is given up, without a match, after a million steps on
+  a URL (3 ms) and 50 000 on an origin (0.2 ms): only a pattern that keeps hundreds of its states in play at each
+  character needs that many, such as `([a-z]*){600}`.
 - A key is checked when it is written: a pattern that is refused, an entry of `origins` that is not an origin, an
   unknown method in `permissions`, or an entry of `whitelist` that is not an address nor a subnet answers `400` with
   the reason, and nothing is stored. A pattern stored before this check, and refused now, matches nothing and is

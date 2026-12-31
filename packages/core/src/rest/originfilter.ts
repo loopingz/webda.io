@@ -1,75 +1,10 @@
 import { IWebContext } from "../contexts/icontext.js";
-import { RegExpValidator } from "@webda/utils";
-import { CORSFilter, RequestFilter } from "./irest.js";
+import { SafeRegExp } from "@webda/utils";
+import { CORSFilter } from "./irest.js";
 import { useLog } from "../loggers/hooks.js";
 
-/**
- * Filter request based on their origin
- *
- * @category CoreFeatures
- */
-export class OriginFilter implements RequestFilter<IWebContext> {
-  /**
-   * Regexs
-   */
-  regexs: RegExpValidator;
-  /** Create a new OriginFilter
-   * @param origins - allowed origin patterns
-   */
-  constructor(origins: string[]) {
-    this.regexs = new RegExpValidator(origins);
-  }
-  /**
-   * Check request
-   * @param context - the execution context
-   * @returns true if the condition is met
-   */
-  async checkRequest(context: IWebContext): Promise<boolean> {
-    const httpContext = context.getHttpContext();
-    return this.regexs.validate(httpContext.hostname) || this.regexs.validate(httpContext.origin);
-  }
-}
-
-/**
- * Authorize requests based on the website
- */
-export class WebsiteOriginFilter implements RequestFilter<IWebContext> {
-  /**
-   * Websites
-   */
-  websites: string[] = [];
-  /** Create a new WebsiteOriginFilter
-   * @param website - allowed website URL or array of URLs
-   */
-  constructor(website: any) {
-    if (!Array.isArray(website)) {
-      if (typeof website === "object") {
-        this.websites.push(website.url);
-      } else {
-        this.websites.push(website);
-      }
-    } else {
-      this.websites = [...website];
-    }
-  }
-
-  /**
-   * Verify that the request origin or host is in the allowed websites list
-   * @param context - the execution context
-   * @returns true if the condition is met
-   */
-  async checkRequest(context: IWebContext): Promise<boolean> {
-    const httpContext = context.getHttpContext();
-    if (
-      this.websites.indexOf(httpContext.origin) >= 0 ||
-      this.websites.indexOf(httpContext.host) >= 0 ||
-      this.websites.indexOf("*") >= 0
-    ) {
-      return true;
-    }
-    return false;
-  }
-}
+/** Longest `Origin` header compared: a host name has at most 253 characters */
+const MAX_ORIGIN_LENGTH = 512;
 
 /**
  * An allowed origin, parsed from the configuration
@@ -94,8 +29,10 @@ interface AllowedOrigin {
  *
  * Each entry is an origin compared exactly (scheme, host, port; host case-insensitively): `https://ui.example.com`,
  * `http://localhost:5173`. A `*.` host prefix matches the subdomains only (`https://*.example.com` accepts
- * `https://a.example.com`, not `https://example.com`), and `"*"` accepts any origin. An entry prefixed with `regex:`
- * is a regular expression that must match the whole origin, as browsers write it (lowercase host, no default port).
+ * `https://a.example.com`, not `https://example.com`), and `"*"` accepts any origin, without the credentials of the
+ * browser ({@link allowCredentials}). An entry prefixed with `regex:` is a regular expression that must match the
+ * whole origin, as browsers write it (lowercase host, no default port). It is evaluated in a time proportional to the
+ * origin ({@link SafeRegExp}): it has no backreference, lookahead, lookbehind nor word boundary.
  * The opaque `null` origin is never accepted.
  *
  * @category CoreFeatures
@@ -110,7 +47,16 @@ export class CorsOriginFilter implements CORSFilter<IWebContext> {
   /**
    * Patterns of the `regex:` entries
    */
-  protected patterns: RegExp[] = [];
+  protected patterns: SafeRegExp[] = [];
+
+  /**
+   * Whether the origins of the filter may send the cookies and the client certificate of the browser: not when it
+   * accepts any origin
+   * @returns false for a filter with `"*"`
+   */
+  get allowCredentials(): boolean {
+    return !this.any;
+  }
 
   /**
    * Create a new CorsOriginFilter instance
@@ -123,10 +69,31 @@ export class CorsOriginFilter implements CORSFilter<IWebContext> {
         continue;
       }
       if (typeof entry === "string" && entry.startsWith("regex:")) {
+        const source = entry.substring("regex:".length);
         try {
-          this.patterns.push(RegExpValidator.getRegExp(entry.substring("regex:".length)));
+          this.patterns.push(new SafeRegExp(source, { maxLength: MAX_ORIGIN_LENGTH }));
         } catch (err) {
-          useLog("WARN", `Ignoring invalid CORS origin '${entry}': not a regular expression, ${err.message}`);
+          useLog(
+            "WARN",
+            `Ignoring invalid CORS origin '${entry}': not a regular expression that can be evaluated, ${err.message}`
+          );
+          continue;
+        }
+        // `.*\.example\.com` accepts http://, that anyone on the network can answer for
+        if (!/^\^?(?:\((?:\?:)?)?https?(?:\?|\|https?\))?:\/\//.test(source)) {
+          useLog(
+            "WARN",
+            `CORS origin '${entry}' does not start with its scheme: it may accept the http:// origins, ` +
+              "start it with https://"
+          );
+        }
+        // `https://example\.com.*` accepts https://example.com.evil.test
+        if (/(?:\.|\[\^[^\]]*\])[*+]\??\)*\$?$/.test(source)) {
+          useLog(
+            "WARN",
+            `CORS origin '${entry}' ends with a wildcard: it accepts any domain that starts like yours, ` +
+              "end it with your domain and its port"
+          );
         }
         continue;
       }
@@ -174,7 +141,7 @@ export class CorsOriginFilter implements CORSFilter<IWebContext> {
    * @returns true if the origin is allowed
    */
   matches(origin: string | undefined): boolean {
-    if (!origin || origin === "null") return false;
+    if (!origin || origin === "null" || origin.length > MAX_ORIGIN_LENGTH) return false;
     const url = CorsOriginFilter.parse(origin);
     if (!url) return false;
     if (this.any || this.patterns.some(pattern => pattern.test(url.origin))) return true;

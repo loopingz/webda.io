@@ -2996,7 +2996,7 @@
                 "type": "array"
               }
             ],
-            "description": "Origins, besides the API's own and the CORS ones, allowed to send a state-changing request or open a WebSocket\nwith the credentials a browser adds by itself (session cookie, client certificate)\n\nSame syntax as `website`. Unlike `website` they get no CORS header: a page of these origins can post a form to\nthe API, not read its answers.\n\n{@link CorsOriginFilter}"
+            "description": "Origins, besides the API's own and the CORS ones, allowed to send a state-changing request or open a WebSocket\nwith the credentials a browser adds by itself (session cookie, client certificate)\n\nSame syntax as `website`, without `\"*\"`. Unlike `website` they get no CORS header: a page of these origins can\npost a form to the API, not read its answers.\n\n{@link CorsOriginFilter}"
           },
           "overrideWarning": {
             "description": "Display a WARNING if a route is overriden",
@@ -3018,7 +3018,7 @@
                 "type": "array"
               }
             ],
-            "description": "Origins allowed to call the API from a browser (CORS), matched on the request `Origin` header\n\nExact origins (`https://ui.example.com`, `http://localhost:5173`), `https://*.example.com` for the\nsubdomains, `\"regex:https://pr\\\\d+\\\\.example\\\\.com\"` for a regular expression matching the whole origin, or\n`\"*\"` for any origin. `{ \"url\": \"https://ui.example.com\" }` is the same as its url. Other CORS filters (services with the `cors-filter` capability) can\nallow more origins.\n\n{@link CorsOriginFilter}"
+            "description": "Origins allowed to call the API from a browser (CORS), matched on the request `Origin` header\n\nExact origins (`https://ui.example.com`, `http://localhost:5173`), `https://*.example.com` for the\nsubdomains, `\"regex:https://pr\\\\d+\\\\.example\\\\.com\"` for a regular expression matching the whole origin, or\n`\"*\"` for any origin. The origins that are listed may send the cookies of the browser and read the answer; with\n`\"*\"` the others may call the API without them only. `{ \"url\": \"https://ui.example.com\" }` is the same as its\nurl. Other CORS filters (services with the `cors-filter` capability) can allow more origins.\n\n{@link CorsOriginFilter}"
           },
           "openapi": {
             "type": "object",

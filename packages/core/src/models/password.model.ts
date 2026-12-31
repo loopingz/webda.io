@@ -30,10 +30,25 @@ export interface PasswordPolicy {
 /** Separates the fingerprint of a password hash from any other keyed digest */
 const FINGERPRINT_LABEL = "webda:password-fingerprint:v1";
 
-/** Maximum password size in UTF-8 bytes accepted for hashing and verification (prevents KDF DoS) */
+/**
+ * Longest password, in bytes of its UTF-8 form: a longer one is neither hashed nor compared. A hash reads the whole
+ * password, and a login is not authenticated: megabytes sent as a password would each be a hash to compute
+ */
 export const MAX_PASSWORD_BYTES = 1024;
-/** Maximum password size in UTF-8 bytes accepted by bcrypt without silent truncation */
-const BCRYPT_MAX_BYTES = 72;
+
+/** What bcrypt reads of a password, in bytes: the rest would be ignored, so a longer one is not set with it */
+export const MAX_BCRYPT_PASSWORD_BYTES = 72;
+
+/**
+ * Whether a password is too long to be hashed
+ * @param plain - the password
+ * @param limit - the most bytes it has
+ * @returns true over the limit
+ */
+function isTooLong(plain: string, limit: number = MAX_PASSWORD_BYTES): boolean {
+  // A character is at least one byte: a longer text is not measured
+  return plain.length > limit || Buffer.byteLength(plain, "utf8") > limit;
+}
 
 const DEFAULT_POLICY: PasswordPolicy = { validate: async p => /.{8,}/.test(p) };
 let currentPolicy: PasswordPolicy = DEFAULT_POLICY;
@@ -288,6 +303,14 @@ function derive(plain: string, salt: Buffer, cost: number, r: number, p: number,
 }
 
 /**
+ * The most bytes of a password the current algorithm hashes
+ * @returns the limit of a new password
+ */
+function hashedBytes(): number {
+  return hashing.algorithm === "bcrypt" ? MAX_BCRYPT_PASSWORD_BYTES : MAX_PASSWORD_BYTES;
+}
+
+/**
  * Hash a password with the current algorithm and cost
  * @param plain - password
  * @returns a bcrypt hash or `$scrypt$ln=<cost>,r=8,p=<parallelization>$<salt>$<key>`, salt and key in base64url
@@ -344,15 +367,20 @@ async function scryptVerify(plain: string, stored: string): Promise<boolean> {
 /**
  * Spend the time of a password check on a hash nobody knows the password of: a login for an account that does not
  * exist then costs what a login for an existing one costs
+ *
+ * A password too long to be one costs nothing, like for an existing account ({@link Password.verify})
  * @param plain - candidate password
  * @param caller - who asks for it
  * @returns false
  */
 export async function verifyDummyPassword(plain: string, caller?: PasswordCaller): Promise<boolean> {
+  const candidate = `${plain}`;
+  if (isTooLong(candidate)) {
+    return false;
+  }
   return whenFree(async () => {
     dummyHash ??= hashPassword(randomBytes(16).toString("base64url"));
-    const bounded = typeof plain === "string" && Buffer.byteLength(plain, "utf8") <= MAX_PASSWORD_BYTES ? plain : "";
-    return verifyHash(bounded, await dummyHash);
+    return verifyHash(candidate, await dummyHash);
   }, caller);
 }
 
@@ -432,11 +460,11 @@ export class Password {
    * Compare a candidate with the stored hash
    * @param plain - candidate password
    * @param caller - who asks for it
-   * @returns true when it matches
+   * @returns true when it matches, false without computing anything for a candidate over {@link MAX_PASSWORD_BYTES}
    * @throws PasswordBusy when too many hashes are already waiting to be computed
    */
   async verify(plain: string, caller?: PasswordCaller): Promise<boolean> {
-    if (!this.hasPassword() || typeof plain !== "string" || Buffer.byteLength(plain, "utf8") > MAX_PASSWORD_BYTES) {
+    if (!this.hasPassword() || typeof plain !== "string" || isTooLong(plain)) {
       return false;
     }
     const hash = this.__hash as string;
@@ -467,6 +495,10 @@ export class Password {
    * @param caller - who asks for it
    */
   async upgrade(plain: string, caller?: PasswordCaller): Promise<void> {
+    // bcrypt would ignore the end of a password another algorithm read whole: its hash is kept
+    if (isTooLong(plain, hashedBytes())) {
+      return;
+    }
     this.__hash = await whenFree(() => hashPassword(plain), caller);
     this.changed();
   }
@@ -475,17 +507,14 @@ export class Password {
    * Validate against the policy and store a new hash (does not save the user)
    * @param plain - new password
    * @param caller - who asks for it
+   * @throws PasswordPolicyError for a password the policy refuses, or over {@link MAX_PASSWORD_BYTES}
+   * ({@link MAX_BCRYPT_PASSWORD_BYTES} when the hashes are bcrypt)
    */
   async set(plain: string, caller?: PasswordCaller): Promise<void> {
-    if (typeof plain !== "string") {
-      throw new PasswordPolicyError();
+    if (typeof plain === "string" && isTooLong(plain, hashedBytes())) {
+      throw new PasswordPolicyError(`A password has at most ${hashedBytes()} bytes`);
     }
-    const byteLength = Buffer.byteLength(plain, "utf8");
-    const maxBytes = hashing.algorithm === "bcrypt" ? BCRYPT_MAX_BYTES : MAX_PASSWORD_BYTES;
-    if (byteLength > maxBytes) {
-      throw new PasswordPolicyError(`Password must be at most ${maxBytes} bytes`);
-    }
-    if (!(await usePasswordPolicy().validate(plain, this.getUser()))) {
+    if (typeof plain !== "string" || !(await usePasswordPolicy().validate(plain, this.getUser()))) {
       throw new PasswordPolicyError();
     }
     this.__hash = await whenFree(() => hashPassword(plain), caller);

@@ -55,6 +55,13 @@ class SQLiteQueueTest extends WebdaApplicationTest {
   }
 
   @test
+  async aConsumerSurvivesAFailedCallback() {
+    const q = await this.makeQueue("Failing", { table: "failing", visibilityTimeout: 0.05 });
+    // The table only takes JSON: there is no message that cannot be read
+    await QueueTest.prototype.consumeFailures(q);
+  }
+
+  @test
   async poisonMessagesAreMovedToTheDeadLetterQueue() {
     const dead = await this.makeQueue("Dead", { table: "dead_letters", visibilityTimeout: 0.05 });
     const q = await this.makeQueue("q", { visibilityTimeout: 0.05, maxDeliveries: 2, deadLetterQueue: "Dead" });

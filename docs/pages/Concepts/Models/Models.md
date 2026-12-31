@@ -263,9 +263,21 @@ declaration. Two annotations say who can read and write an attribute:
 | `@readOnly`, or the `readonly` modifier | no                    | yes             | yes    |
 | `@serverOnly`                           | no                    | no              | yes    |
 | `@critical`                             | no                    | no              | yes    |
+| the `private` or `protected` modifier   | no                    | no              | yes    |
 
 `@critical` is `@serverOnly` for an attribute that must not leave its object at all: see
 [Critical attributes](#critical-attributes).
+
+A `private` or `protected` attribute, a parameter property of the constructor included (`constructor(private note?:
+string)`), is an attribute of the object like the others: it is stored, and it is `@serverOnly` without the tag. Three
+limits:
+
+- it applies to the classes whose stored form is their attributes: a class that writes its own `toJSON()` stores what
+  that method returns, and its `private` attributes are in no schema;
+- a `private` attribute of a model of **another package** is not seen by your build, as the declarations of a package
+  give it no type (`private note;`, the same as for a method). It is stored and sent with the others: declare it
+  `protected`, or tag it `@serverOnly`, in a model that other packages extend;
+- an ES private field (`#note`) is never stored nor sent.
 
 ```typescript
 import { CoreModel } from "@webda/core";
@@ -672,19 +684,49 @@ A model has no `fromDTO`: what a client sends is sanitized and loaded by the ope
 
 Start from the default one, and remove or add attributes:
 
-```typescript fragment
-toDTO(): Omit<this, "salary">;
-toDTO(): any;
-toDTO(): any {
-  const { salary, ...dto } = super.toDTO() as any;
-  return dto;
+```typescript
+import { UuidModel } from "@webda/models";
+
+export class Employee extends UuidModel {
+  name!: string;
+  salary!: number;
+  hired!: Date;
+
+  toDTO(): Omit<this, "salary">;
+  toDTO(): unknown {
+    // Typed with the attributes of the class in their public form: `hired` is a string
+    const { salary, ...dto } = super.toDTO();
+    return dto;
+  }
 }
 ```
 
 The first signature **declares** what is sent: the compiler reads it to write the output schema of the model
-(`Schemas.Output` in `webda.module.json`), used by the API contracts and by the client queries. The second one is always
-needed: TypeScript refuses an override that returns less than the method of the base class. The compiler does not read
-the body of the method.
+(`Schemas.Output` in `webda.module.json`), used by the API contracts and by the client queries. The compiler does not
+read the body of the method. The second signature is the one of the body: TypeScript cannot tell that what
+`super.toDTO()` returns without `salary` is `Omit<this, "salary">`, the first one being written with the types of the
+model (a `Date`, a link) and the second one with what is sent (a string, a key).
+
+A method that builds what it sends needs one signature. It may return fewer attributes than the default one, or
+other ones:
+
+```typescript
+import { UuidModel } from "@webda/models";
+
+export class Card extends UuidModel {
+  title!: string;
+  notes!: string;
+
+  toDTO(): { uuid: string; title: string } {
+    return { uuid: this.uuid, title: this.title };
+  }
+}
+```
+
+`toDTO()` never returns a promise, which TypeScript refuses too: see [`toDTOAsync()`](#todtoasync).
+
+The default `toDTO()` is typed: `DTO<Employee>` is what a model sends, `SelfDTO<Employee>` what the default method
+gives for it, with the dates as strings, the links as the key of their target and a model it holds as its own DTO.
 
 Prefer `Omit<this, ...>` or `Pick<this, ...>`: it is read for each class, so a subclass keeps its own attributes in its
 output schema. A type that does not use `this` (`Omit<Employee, "salary">`, `{ uuid: string }`) is the output schema of
@@ -758,17 +800,18 @@ export class Post extends UuidModel {
   title!: string;
   creator!: ModelLink<User>;
 
-  async toDTOAsync(): Promise<Omit<this, "creator"> & { creator: { uuid: string; displayName: string } }> {
+  toDTOAsync(): Promise<Omit<this, "creator"> & { creator: { uuid: string; displayName: string } }>;
+  async toDTOAsync(): Promise<unknown> {
     const { displayName } = await this.creator.get();
     // The default toDTO() leaves the `@serverOnly` attributes out
-    const dto = super.toDTO() as any;
-    return { ...dto, creator: { uuid: this.creator.getPrimaryKey(), displayName } };
+    return { ...super.toDTO(), creator: { uuid: this.creator.getPrimaryKey(), displayName } };
   }
 }
 ```
 
-It is a method of its own, not an override: one signature declares what it resolves to, whatever the parent class
-sends, and [the same rules](#what-todto-returns) say how the compiler reads it. A class that extends `Post` and adds to
+It is a method of its own, not an override: its first signature declares what it resolves to, whatever the parent class
+sends, and [the same rules](#what-todto-returns) say how the compiler reads it. The second signature is the one of the
+body, as for a `toDTO()` that starts from `super.toDTO()`. A class that extends `Post` and adds to
 its public form calls `await super.toDTOAsync()`.
 
 When a model has one, the framework calls it instead of `toDTO()` wherever it builds what a client receives, as the

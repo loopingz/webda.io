@@ -339,12 +339,12 @@ A field that is not an attribute of a model, nested in an object or in a behavio
 unless you say where it is. `webda crypto reencrypt` keeps it so:
 
 ```typescript
-import { EncryptedField } from "@webda/core";
+import { behaviorParent, EncryptedField } from "@webda/core";
 
 class Connection {
   secret = new EncryptedField<string>().bind(() => ({
-    instance: (this as any).parent.instance, // the model
-    path: `${(this as any).parent.attribute}.secret` // the path of the field in the record
+    instance: behaviorParent(this)!.instance, // the model
+    path: `${behaviorParent(this)!.attribute}.secret` // the path of the field in the record
   }));
 }
 ```

@@ -853,7 +853,7 @@ describe("module relations", () => {
   });
 
   it("refuses a second parent and invalid delete policies", () => {
-    expect(result.errors).toEqual([
+    expect(result.errors.filter(error => !error.includes("unreadable.model.ts"))).toEqual([
       "Rel/Comment has two parents, post and thread: a model has one ModelParent (BelongTo) at most, use ModelLink " +
         "(ManyToOne) for the other",
       "Rel/Broken.owner: unknown @OnDelete FOO, expected one of CASCADE, RESTRICT, SET_NULL, NONE",
@@ -929,6 +929,104 @@ describe("module relations", () => {
     ]);
     expect(models["Rel/SubProject"].Relations).not.toHaveProperty("dependents");
     expect(models["Rel/SubTask"].Relations).not.toHaveProperty("children");
+  });
+
+  it("reads a relation that is nullable, optional or behind an alias", () => {
+    const models = result.module.models;
+    expect(models["Rel/Shelf"].Relations).toEqual({
+      links: [
+        { attribute: "owner", model: "Rel/Author", type: "LINK", onDelete: "RESTRICT" },
+        { attribute: "reader", model: "Rel/Author", type: "LINK", onDelete: "SET_NULL" },
+        { attribute: "keeper", model: "Rel/Author", type: "LINK" },
+        { attribute: "lender", model: "Rel/Author", type: "LINK", onDelete: "CASCADE" },
+        { attribute: "tags", model: "Rel/Tag", type: "LINKS_SIMPLE_ARRAY" },
+        { attribute: "labels", model: "Rel/Tag", type: "LINKS_ARRAY", onDelete: "CASCADE", ownership: "CONTAINS" },
+        { attribute: "weighted", model: "Rel/Tag", type: "LINKS_ARRAY" }
+      ],
+      // Single quotes and a template are names as double quotes are; an alias gives its parameters in its own order
+      // What is not written as a name is kept as it is written
+      queries: [
+        { attribute: "named", model: "Rel/Post", targetAttribute: "Linked" },
+        { attribute: "posts", model: "Rel/Post", targetAttribute: "author" },
+        { attribute: "swapped", model: "Rel/Post", targetAttribute: "editor" }
+      ],
+      maps: [
+        {
+          attribute: "mapped",
+          cascadeDelete: false,
+          model: "Rel/Post",
+          targetLink: "author",
+          targetAttributes: ["uuid", "title"]
+        }
+      ],
+      polymorphicLinks: [{ attribute: "any", models: ["Rel/Author"] }],
+      children: ["Rel/Loan"],
+      dependents: [{ model: "Rel/Loan", attribute: "shelf", type: "PARENT", onDelete: "RESTRICT" }]
+    });
+    expect(models["Rel/Loan"].Relations).toEqual({
+      parent: { attribute: "shelf", model: "Rel/Shelf", onDelete: "RESTRICT" }
+    });
+    // The delete policies reach the target
+    expect(models["Rel/Author"].Relations.dependents).toEqual(
+      expect.arrayContaining([
+        { model: "Rel/Shelf", attribute: "owner", type: "LINK", onDelete: "RESTRICT" },
+        { model: "Rel/Shelf", attribute: "reader", type: "LINK", onDelete: "SET_NULL" },
+        { model: "Rel/Shelf", attribute: "lender", type: "LINK", onDelete: "CASCADE" },
+        { model: "Rel/Receipt", attribute: "owner", type: "PARENT", onDelete: "CASCADE" }
+      ])
+    );
+    // An alias without parameters holds the model, and a key is a name whatever its quotes
+    expect(models["Rel/Receipt"].Relations.parent).toEqual({
+      attribute: "owner",
+      model: "Rel/Author",
+      onDelete: "CASCADE"
+    });
+    expect(models["Rel/Receipt"].PrimaryKey).toEqual(["owner", "at"]);
+    // The same in the discovery helper
+    const relations = buildRelations(
+      session.ctx,
+      undefined,
+      classOf(session, "nullable.model.ts", "Shelf"),
+      name => `Rel/${name}`
+    );
+    expect(relations.links).toEqual(models["Rel/Shelf"].Relations.links);
+    expect(relations.queries).toEqual(models["Rel/Shelf"].Relations.queries);
+    expect(relations.polymorphicLinks).toEqual(models["Rel/Shelf"].Relations.polymorphicLinks);
+    expect(
+      buildRelations(session.ctx, undefined, classOf(session, "nullable.model.ts", "Receipt"), name => `Rel/${name}`)
+        .parent
+    ).toEqual(models["Rel/Receipt"].Relations.parent);
+  });
+
+  it("refuses a relation it cannot read, with its file, model and attribute", () => {
+    const unread = (attribute: string, type: string, relation: string) =>
+      `Rel/Unreadable.${attribute} (src/unreadable.model.ts): '${type}' is not read as a relation, its values ` +
+      `would be stored without link, delete policy or conversion. Declare the attribute with ${relation} alone, ` +
+      `'| null' and '| undefined' apart, or tag it @ignore when it is not a relation of the model`;
+    expect(result.errors.filter(error => error.includes("unreadable.model.ts"))).toEqual([
+      "Rel/Unreadable.stamp (src/unreadable.model.ts): 'Stamp | null' is not read as a Behavior, declare it " +
+        "'Stamp': a Behavior is always there",
+      unread("either", "ModelLink<Author> | ModelLink<Post>", "ModelLink"),
+      unread("alias", "Either | null", "RelateTo"),
+      unread("list", "ModelLink<Author>[]", "ModelLink"),
+      unread("pair", "readonly [first: ModelLink<Author>, second?: string]", "ModelLink"),
+      unread("rest", "[string, ...ModelLink<Author>[]]", "ModelLink"),
+      unread("optional", "[ModelLink<Author>?]", "ModelLink"),
+      unread("both", "ModelLink<Author> & { since: number }", "ModelLink"),
+      unread("later", "Promise<ModelParent<Author>>", "ModelParent"),
+      "Rel/Unreadable.inferred (src/unreadable.model.ts): its ModelLink is not read as a relation without a type, " +
+        "declare it 'inferred: ModelLink<...>'",
+      "Rel/Shortened.mapped (src/unreadable.model.ts): 'ModelsMapped<Post>' misses 2 type argument(s) of " +
+        "ModelsMapped: the relation cannot be read"
+    ]);
+    // What is tagged @ignore, or holds no relation, is left alone
+    expect(result.module.models["Rel/Unreadable"].Relations).toEqual({});
+    expect(result.module.models["Rel/Stamped"].Relations).toEqual({
+      behaviors: [{ attribute: "stamp", behavior: "Rel/Stamp" }]
+    });
+    expect(
+      buildRelations(session.ctx, undefined, classOf(session, "unreadable.model.ts", "Unreadable"), name => name)
+    ).toEqual({});
   });
 
   it("keeps the delete policy tags out of the schemas", () => {

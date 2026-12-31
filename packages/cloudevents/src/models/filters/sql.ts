@@ -1112,7 +1112,7 @@ export class SqlFilterImplementation extends FilterImplementation<SqlFilter> {
    * @param event - the cloud event to check
    * @returns true if the event matches
    */
-  match(event: CloudEvent): boolean {
+  match(event: CloudEvent<unknown>): boolean {
     return FilterBudget.match(this, () => {
       try {
         FilterBudget.charge(this.cost);

@@ -18,7 +18,7 @@ import { type Filter, type FilterImplementation, FiltersHelper } from "../models
 /**
  * Select the events a handler receives: an exact `type`, or a predicate
  */
-export type CloudEventMatcher = string | ((event: CloudEvent) => boolean);
+export type CloudEventMatcher = string | ((event: CloudEvent<unknown>) => boolean);
 
 /**
  * Handle a received CloudEvent
@@ -30,7 +30,7 @@ export type CloudEventMatcher = string | ((event: CloudEvent) => boolean);
 export type CloudEventHandlerFunction<T = any> = (
   event: CloudEvent<T>,
   context: WebContext
-) => Promise<CloudEvent | void> | CloudEvent | void;
+) => Promise<CloudEvent<unknown> | void> | CloudEvent<unknown> | void;
 
 /**
  * A handler and the events it receives
@@ -53,15 +53,20 @@ export type CloudEventsReceiverEvents = {
   /**
    * An event passed the validation, the filters and the dedupe, before its handlers run
    */
-  "CloudEvents.Received": { event: CloudEvent; context: WebContext };
+  "CloudEvents.Received": { event: CloudEvent<unknown>; context: WebContext };
   /**
    * Every handler of the event succeeded
    */
-  "CloudEvents.Handled": { event: CloudEvent; context: WebContext; handlers: number; reply?: CloudEvent };
+  "CloudEvents.Handled": {
+    event: CloudEvent<unknown>;
+    context: WebContext;
+    handlers: number;
+    reply?: CloudEvent<unknown>;
+  };
   /**
    * A handler of the event failed: the delivery is refused with a 5xx (or the status of the error)
    */
-  "CloudEvents.Failed": { event: CloudEvent; context: WebContext; error: Error };
+  "CloudEvents.Failed": { event: CloudEvent<unknown>; context: WebContext; error: Error };
 };
 
 /**
@@ -387,7 +392,7 @@ export class CloudEventsReceiver<
    * @param event - the event
    * @returns the handlers whose matcher accepts it
    */
-  getHandlers(event: CloudEvent): CloudEventHandlerFunction[] {
+  getHandlers(event: CloudEvent<unknown>): CloudEventHandlerFunction[] {
     return this.handlers
       .filter(({ matcher }) => (typeof matcher === "string" ? matcher === event.type : matcher(event)))
       .map(({ handler }) => handler);
@@ -400,19 +405,19 @@ export class CloudEventsReceiver<
    * @returns the events, and whether the request was a batch
    * @throws WebdaError.BadRequest when the request is not a CloudEvent, or an invalid one
    */
-  async parse(context: WebContext): Promise<{ events: CloudEvent[]; batch: boolean }> {
+  async parse(context: WebContext): Promise<{ events: CloudEvent<unknown>[]; batch: boolean }> {
     const body = await context.getRawInputAsString();
     // An empty body is no data (the SDK would read it as an empty string)
     const message: Message = { headers: { ...context.getHttpContext().getHeaders() }, body: body || undefined };
-    let parsed: CloudEvent | CloudEvent[];
+    let parsed: CloudEvent<unknown> | CloudEvent<unknown>[];
     try {
-      parsed = HTTP.toEvent(message) as unknown as CloudEvent | CloudEvent[];
+      parsed = HTTP.toEvent(message) as unknown as CloudEvent<unknown> | CloudEvent<unknown>[];
     } catch (err) {
       this.metrics.rejected.inc();
       throw new WebdaError.BadRequest(`Not a CloudEvent: ${(err as Error).message}`);
     }
     const batch = Array.isArray(parsed);
-    const events: CloudEvent[] = Array.isArray(parsed) ? parsed : [parsed];
+    const events: CloudEvent<unknown>[] = Array.isArray(parsed) ? parsed : [parsed];
     for (const event of events) {
       if (!isCloudEvent(event.toJSON(), this.parameters.strict)) {
         this.metrics.rejected.inc();
@@ -436,7 +441,7 @@ export class CloudEventsReceiver<
    * @param event - the event
    * @returns the key
    */
-  protected getDedupeKey(event: CloudEvent): string {
+  protected getDedupeKey(event: CloudEvent<unknown>): string {
     return `${event.source}\n${event.id}`;
   }
 
@@ -446,7 +451,7 @@ export class CloudEventsReceiver<
    * @param event - the event
    * @returns true when a handled event had the same `source` and `id` within `dedupeTtl`
    */
-  isDuplicate(event: CloudEvent): boolean {
+  isDuplicate(event: CloudEvent<unknown>): boolean {
     const key = this.getDedupeKey(event);
     const expiry = this.seen.get(key);
     if (expiry === undefined) {
@@ -464,7 +469,7 @@ export class CloudEventsReceiver<
    *
    * @param event - the event
    */
-  protected remember(event: CloudEvent): void {
+  protected remember(event: CloudEvent<unknown>): void {
     const key = this.getDedupeKey(event);
     // Re-insert so the Map order is the recency
     this.seen.delete(key);
@@ -482,7 +487,7 @@ export class CloudEventsReceiver<
    * @returns the reply of the first handler returning one
    * @throws WebdaError.HttpError the error of a handler (500 unless the handler threw an HttpError)
    */
-  async dispatch(event: CloudEvent, context: WebContext): Promise<CloudEvent | undefined> {
+  async dispatch(event: CloudEvent<unknown>, context: WebContext): Promise<CloudEvent<unknown> | undefined> {
     this.metrics.received.inc();
     if (this.filter && !this.filter.match(event)) {
       this.metrics.filtered.inc();
@@ -499,7 +504,7 @@ export class CloudEventsReceiver<
     if (!handlers.length) {
       this.log("DEBUG", `No handler for CloudEvent ${event.type} ${event.id}`);
     }
-    let reply: CloudEvent | undefined;
+    let reply: CloudEvent<unknown> | undefined;
     try {
       for (const handler of handlers) {
         const result = await handler(event, context);
@@ -539,7 +544,7 @@ export class CloudEventsReceiver<
    * @param replies - the replies of the handlers
    * @param batch - whether the request was a batch
    */
-  protected respond(context: WebContext, replies: CloudEvent[], batch: boolean): void {
+  protected respond(context: WebContext, replies: CloudEvent<unknown>[], batch: boolean): void {
     if (!replies.length) {
       context.writeHead(202);
       return;
@@ -616,7 +621,7 @@ export class CloudEventsReceiver<
       throw err;
     }
     const { events, batch } = await this.parse(context);
-    const replies: CloudEvent[] = [];
+    const replies: CloudEvent<unknown>[] = [];
     for (const event of events) {
       const reply = await this.dispatch(event, context);
       if (reply) {

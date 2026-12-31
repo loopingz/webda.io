@@ -1,3 +1,4 @@
+import crypto from "node:crypto";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { WebdaApplicationTest } from "../test/application.js";
@@ -381,6 +382,26 @@ class MfaBehaviorTest extends WebdaApplicationTest {
     // generateRecoveryCodes
     const defaultCodes = generateRecoveryCodes();
     assert.strictEqual(defaultCodes.length, 10);
+    // 80 bits each, in groups that are read aloud without confusion
+    for (const code of defaultCodes) {
+      assert.match(code, /^([0-9a-hjkmnp-tv-z]{4}-){3}[0-9a-hjkmnp-tv-z]{4}$/);
+    }
+    assert.strictEqual(new Set(defaultCodes).size, 10);
+    // What is stored is salted: the same code is never stored twice the same, and is not its plain SHA-256
+    const [first, second] = [hashRecoveryCode(defaultCodes[0]), hashRecoveryCode(defaultCodes[0])];
+    assert.notStrictEqual(first, second);
+    assert.match(first, /^\$rc1\$[\w-]{22}\$[\w-]{43}$/);
+    const salted = new MFA({ factors: {}, __recoveryCodes: [first, second, "$rc1$not$valid", "$rc1$", 12] });
+    assert.strictEqual(salted.consumeRecoveryCode(defaultCodes[1]), false);
+    assert.strictEqual(salted.consumeRecoveryCode(defaultCodes[0].toUpperCase().replaceAll("-", " ")), true);
+    assert.strictEqual(salted.consumeRecoveryCode(defaultCodes[0]), true);
+    assert.strictEqual(salted.consumeRecoveryCode(defaultCodes[0]), false);
+    // A code issued before codes were salted is still accepted, once
+    const legacy = crypto.createHash("sha256").update("ab12cde345").digest("hex");
+    const earlier = new MFA({ factors: {}, __recoveryCodes: [legacy] });
+    assert.strictEqual(earlier.consumeRecoveryCode("ab12c-de346"), false);
+    assert.strictEqual(earlier.consumeRecoveryCode("ab12c-de345"), true);
+    assert.strictEqual(earlier.consumeRecoveryCode("ab12c-de345"), false);
     const customCodes = generateRecoveryCodes(3);
     assert.strictEqual(customCodes.length, 3);
 

@@ -1,20 +1,44 @@
 import { SyntaxKind } from "typescript/ast";
 import { describe, expect, it } from "vitest";
-import { backfillRelations, resolveRelationType, type PolicyRelations } from "./relations.ts";
+import {
+  backfillRelations,
+  literalNamesOf,
+  nestedRelationOf,
+  resolveRelation,
+  type PolicyRelations
+} from "./relations.ts";
 
-describe("resolveRelationType", () => {
+describe("resolveRelation", () => {
   it("keeps the written name when it resolves to no relation type", () => {
     const checker = { getSymbolAtLocation: () => undefined };
-    const typeNode = { typeName: { kind: SyntaxKind.Identifier, text: "Binary" } };
-    expect(resolveRelationType({ checker } as any, typeNode)).toEqual({ type: "Binary", contains: false });
+    const typeNode = { kind: SyntaxKind.TypeReference, typeName: { kind: SyntaxKind.Identifier, text: "Binary" } };
+    const plain = { type: "Binary", contains: false, relation: false, node: typeNode, typeArguments: [] };
+    expect(resolveRelation({ checker } as any, typeNode)).toEqual(plain);
     // A symbol without declarations
     checker.getSymbolAtLocation = () => ({ flags: 0 }) as any;
-    expect(resolveRelationType({ checker } as any, typeNode)).toEqual({ type: "Binary", contains: false });
+    expect(resolveRelation({ checker } as any, typeNode)).toEqual(plain);
     // A symbol the checker cannot resolve
     checker.getSymbolAtLocation = () => {
       throw new Error("unresolvable");
     };
-    expect(resolveRelationType({ checker } as any, typeNode)).toEqual({ type: "Binary", contains: false });
+    expect(resolveRelation({ checker } as any, typeNode)).toEqual(plain);
+  });
+});
+
+describe("nestedRelationOf", () => {
+  it("stops on a type nested too deep and reads a qualified name", () => {
+    const reference = { kind: SyntaxKind.TypeReference, typeName: { kind: SyntaxKind.Identifier, text: "ModelLink" } };
+    const nest = (depth: number): any =>
+      depth ? { kind: SyntaxKind.ArrayType, elementType: nest(depth - 1) } : reference;
+    expect(nestedRelationOf({} as any, nest(8))).toBe("ModelLink");
+    expect(nestedRelationOf({} as any, nest(9))).toBeUndefined();
+    expect(nestedRelationOf({} as any, undefined)).toBeUndefined();
+  });
+});
+
+describe("literalNamesOf", () => {
+  it("keeps the text of what is not a string literal", () => {
+    expect(literalNamesOf({ kind: SyntaxKind.TypeReference }, () => " Keys ")).toEqual(["Keys"]);
   });
 });
 

@@ -380,10 +380,6 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
           }
           const origin = headers.origin;
           try {
-            if (scheme === "https") {
-              // Add the HSTS header
-              ctx.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
-            }
             // The Router decides which origins may send the request and sets the other CORS headers
             if (method === "OPTIONS" && origin && (await useRouter()["checkCORSRequest"](ctx))) {
               // Might want to customize this one

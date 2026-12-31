@@ -31,11 +31,20 @@ export type Ace = {
  *
  * ```ts
  * async canAct(context: IOperationContext, action: string) {
- *   return (ResourceAcl.from(this.acl ?? []) as ResourceAcl).canAct(context, action);
+ *   return ResourceAcl.from(this.acl ?? []).canAct(context, action);
  * }
  * ```
  */
 export class ResourceAcl extends Array<Ace> {
+  /**
+   * Build the ACL of a list of entries: `Array.from` creates an instance of the class it is called on
+   */
+  declare static from: ((entries: Iterable<Ace> | ArrayLike<Ace>) => ResourceAcl) & ArrayConstructor["from"];
+  /**
+   * Build the ACL of the entries given as arguments
+   */
+  declare static of: ((...entries: Ace[]) => ResourceAcl) & ArrayConstructor["of"];
+
   /**
    * Serialize the ACL to a plain array of ACEs
    * @returns the list of results

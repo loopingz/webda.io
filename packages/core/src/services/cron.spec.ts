@@ -20,6 +20,7 @@ import {
   useContext,
   useCoreEvents,
   useInstanceStorage,
+  useRegistry,
   useService,
   WebdaError
 } from "../index.js";
@@ -597,7 +598,7 @@ class CronExecutionTest extends WebdaApplicationTest {
       await new Promise(resolve => setImmediate(resolve));
       assert.deepStrictEqual(service.recorded, []);
       cluster.result = true;
-      await (<any>cluster).attempt();
+      await (<any>cluster).attempt((<any>cluster).getElection(CronService.LEASE));
       await vi.waitFor(() =>
         assert.deepStrictEqual(
           service.recorded.map(t => t.expr),
@@ -647,6 +648,91 @@ class CronExecutionTest extends WebdaApplicationTest {
       for (const cluster of clusters) {
         await cluster.stop();
       }
+      vi.useRealTimers();
+    }
+  }
+
+  @test
+  async aReplicaThatDoesNotRunTheCronsDoesNotKeepThemFromRunning() {
+    vi.useFakeTimers();
+    const clusters = [0, 1].map(
+      i =>
+        new StoreClusterService(
+          `cluster${i}`,
+          new StoreClusterServiceParameters().load({
+            leaseDuration: 3000,
+            renewInterval: 1000,
+            instanceId: `replica${i}`,
+            leaseName: "cron-api-test"
+          })
+        )
+    );
+    try {
+      // The first replica leads the application and serves the API only
+      await clusters[0].init();
+      await clusters[1].init();
+      assert.strictEqual(clusters[0].isLeader(), true);
+      const worker = this.run(clusters[1]);
+      await vi.advanceTimersByTimeAsync(0);
+      await vi.waitFor(() => assert.strictEqual(worker.tasksOf("1 * * * *").length, 1));
+      assert.strictEqual(clusters[1].isLeader(CronService.LEASE), true);
+      assert.strictEqual(clusters[0].isLeader(CronService.LEASE), false);
+      await worker.tasksOf("1 * * * *")[0].cb();
+      assert.strictEqual(this.tick.calls.length, 1);
+      // The worker stops running the crons: its lease is released without stopping its cluster service
+      await worker.stop();
+      await vi.advanceTimersByTimeAsync(0);
+      assert.strictEqual(clusters[1].isLeader(CronService.LEASE), false);
+      assert.strictEqual(((await useRegistry().get("cluster:cron-api-test-cron")) as any).leaseUntil, 0);
+      assert.deepStrictEqual(worker.getLeaderLeases(), ["cron"]);
+    } finally {
+      for (const cluster of clusters) {
+        await cluster.stop();
+      }
+      vi.useRealTimers();
+    }
+  }
+
+  @test
+  async leaseLostDuringARunIsLogged() {
+    vi.useFakeTimers();
+    const cluster = new FakeCluster(
+      "fakeCluster",
+      new ClusterServiceParameters().load({ leaseDuration: 3000, renewInterval: 1000, instanceId: "me" })
+    );
+    try {
+      await cluster.init();
+      const service = this.run(cluster);
+      const warnings: string[] = [];
+      vi.spyOn(service as any, "log").mockImplementation((level: any, ...args: any[]) => {
+        if (level === "WARN") warnings.push(args.join(" "));
+      });
+      let finish: () => void = () => {};
+      let finished = false;
+      service.schedule("8 * * * *", () =>
+        new Promise<void>(resolve => (finish = resolve)).then(() => (finished = true))
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      const run = service.tasksOf("8 * * * *")[0].cb();
+      cluster.result = false;
+      await vi.advanceTimersByTimeAsync(1000);
+      assert.strictEqual(cluster.isLeader(CronService.LEASE), false);
+      // The run is not interrupted, and the loss of its lease is told
+      assert.deepStrictEqual(warnings, [
+        "1 cron run(s) in progress end without the cron lease: another instance can run the next ticks meanwhile"
+      ]);
+      assert.strictEqual(finished, false);
+      finish();
+      await run;
+      assert.strictEqual(finished, true);
+      // Nothing in progress anymore: a later loss is silent
+      cluster.result = true;
+      await vi.advanceTimersByTimeAsync(1000);
+      cluster.result = false;
+      await vi.advanceTimersByTimeAsync(1000);
+      assert.strictEqual(warnings.length, 1);
+    } finally {
+      await cluster.stop();
       vi.useRealTimers();
     }
   }

@@ -127,6 +127,9 @@ export const MASKED_VALUE = "********";
  * }
  * ```
  *
+ * It covers the instances of the class and the input of the operations of the model (the object read from a
+ * request, which is not an instance).
+ *
  * It is a display rule, not a protection of the stored value: use `EncryptedField<T>` to encrypt it.
  */
 export const Masked = createPropertyDecorator((context: ClassFieldDecoratorContext, mask?: string) => {

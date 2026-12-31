@@ -240,7 +240,7 @@ const sub = new WebhookSubscription();
 sub.sink = "https://receiver.example.com/hook";
 sub.types = ["com.myapp.order.created"];
 sub.checkSink(); // throws when the sink policy refuses the address
-await sub.emit(event as CloudEvent); // sent only when the event matches types and filters, and canReceive accepts it
+await sub.emit(event); // sent only when the event matches types and filters, and canReceive accepts it
 ```
 
 ## Reference

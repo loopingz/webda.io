@@ -39,7 +39,7 @@ Fail2Ban abuse detection, IP/user rate-limiting and banning, and abstracted CAPT
     "Fail2Ban": {
       "type": "Webda/Fail2BanService",
       "allowIps": ["127.0.0.1", "10.0.0.0/8"],
-      "requireCaptchaPaths": ["^/auth/register$"],
+      "requireCaptchaOperations": ["^Auth\\.Register$"],
       "rules": [
         {
           "id": "auth-bruteforce",
@@ -87,8 +87,12 @@ GraphQL, gRPC and MCP, and under any route prefix.
 - Only the login and the second factor of `@webda/auth` send these events: a refused Hawk signature or a wrong current
   password in a password change is not counted unless your code reports it.
 - Calls that are already running when the ban is set go on: a burst of parallel logins can pass once per ban.
-- A rule on `paths` matches the path the server received, prefix included, and only on HTTP: prefer
-  `authenticationFailure` or `operations`.
+- A rule on `paths`, `requireCaptchaPaths` and `ignorePaths` are tested on the path that was sent, on the path the
+  router matched its routes with (`//auth/register` runs the route `/auth/register`, the prefix of the routes
+  removed) and on the target of a route alias. They only see HTTP requests: the same operation called through
+  GraphQL, gRPC, MCP or a WebSocket has another path or none. Prefer `authenticationFailure`, `operations` and
+  `requireCaptchaOperations`, that cover every transport; the service logs a warning at start when
+  `requireCaptchaPaths` is set.
 
 ## Client address
 

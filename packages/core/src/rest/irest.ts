@@ -213,6 +213,14 @@ export interface RequestFilter<T extends IWebContext = IWebContext> {
  */
 export interface CORSFilter<T extends IWebContext = IWebContext> {
   /**
+   * `false` when the origins the filter accepts were not chosen by the developer of the application (the origins of
+   * an API key, written by its owner): they get no `Access-Control-Allow-Credentials`, and a request of one of them
+   * that carries a cookie or a client certificate is refused like any other cross-site request.
+   *
+   * @default true
+   */
+  readonly allowCredentials?: boolean;
+  /**
    * Check whether a CORS request should be allowed.
    *
    * Called for cross-origin validation, in every mode, debug included.

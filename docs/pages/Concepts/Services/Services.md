@@ -51,7 +51,9 @@ Declare the parameters of a service as an exported class extending `ServiceParam
 type argument. `webdac build` reads the class and its JSDoc to generate the configuration schema. This is the only
 declaration: no `static Parameters`, no `loadParameters()`, no `createConfiguration()` on the service.
 
-```typescript fragment title="Service parameters"
+```typescript title="Service parameters"
+import { Bean, Service, ServiceParameters } from "@webda/core";
+
 export class MailerParameters extends ServiceParameters {
   /**
    * SMTP host
@@ -113,7 +115,10 @@ Override `load()` in the parameters class only for what a tag cannot say: a defa
 - before `super.load(params)`, `params` holds only what was configured;
 - after it, `this` holds the configured values, literal defaults, and resolved templated defaults.
 
-```typescript fragment title="load() for what is computed"
+```typescript title="load() for what is computed"
+import { hostname } from "node:os";
+import { ServiceParameters } from "@webda/core";
+
 export class MailerParameters extends ServiceParameters {
   /**
    * @default 587

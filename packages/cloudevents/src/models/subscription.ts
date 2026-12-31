@@ -328,7 +328,7 @@ export function SubscriptionMixIn(clazz: any) {
      * @param event - the cloud event to check
      * @returns true if the event matches all filters
      */
-    match(event: CloudEvent): boolean {
+    match(event: CloudEvent<unknown>): boolean {
       // Need to filter first on types
       if (this.types && !this.types.includes(event.type)) {
         return false;
@@ -381,7 +381,7 @@ export function SubscriptionMixIn(clazz: any) {
      * @param _event - the event about to be delivered
      * @returns true to deliver the event
      */
-    async canReceive(_event: CloudEvent): Promise<boolean> {
+    async canReceive(_event: CloudEvent<unknown>): Promise<boolean> {
       return true;
     }
 
@@ -413,7 +413,7 @@ export function SubscriptionMixIn(clazz: any) {
      * Emit a cloudevent
      * @param event - the cloud event to emit
      */
-    async emit(event: CloudEvent) {
+    async emit(event: CloudEvent<unknown>) {
       // Ensure the subscription match the event
       if (!(await inTurn(() => this.match(event))) || !(await this.canReceive(event))) {
         return;

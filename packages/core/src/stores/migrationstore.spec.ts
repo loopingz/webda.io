@@ -25,7 +25,10 @@ class MockClusterService extends ClusterService {
     return this.leader;
   }
 
-  whenLeader(fn: () => void, deregisteredFn?: () => void): () => void {
+  leases: (string | undefined)[] = [];
+
+  whenLeader(fn: () => void, deregisteredFn?: () => void, options?: { lease?: string }): () => void {
+    this.leases.push(options?.lease);
     const entry = { fn, deregisteredFn };
     this.callbacks.push(entry);
     if (this.leader) {
@@ -450,6 +453,19 @@ class MigrationStoreTest extends WebdaApplicationTest {
     (node2 as any).targetStore = target;
     (node2 as any).computeModels();
     await node2.init();
+
+    // Only the instances that start the migration take its lease, one per migration
+    assert.deepStrictEqual(cluster.leases, ["migration-migratingusers"]);
+    assert.deepStrictEqual(node1.getLeaderLeases(), ["migration-migratingusers"]);
+    assert.deepStrictEqual(node2.getLeaderLeases(), []);
+    assert.deepStrictEqual(
+      new MigrationStore(`_My Store.${"x".repeat(60)}`, { type: "Webda/MigrationStore" } as any).getLeaderLeases(),
+      [`migration-my-store-${"x".repeat(44)}`]
+    );
+    assert.deepStrictEqual(
+      new MigrationStore(`${"x".repeat(52)}_y`, { type: "Webda/MigrationStore" } as any).getLeaderLeases(),
+      [`migration-${"x".repeat(52)}`]
+    );
 
     // Before leader election, neither node has run the migration
     assert.strictEqual(node1.isCompleted(), false);

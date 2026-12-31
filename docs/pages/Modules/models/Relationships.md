@@ -16,6 +16,7 @@ sidebar_label: Relationships
 | `OneToMany<T, Owner, Field>`   | One-to-many             | Query only, no storage                                   | `User.posts → [Post]` (via `Post.author`)   |
 | `ManyToMany<T>`                | Many-to-many            | Nothing, unless `@OnDelete`                              | `Post.tags ↔ [Tag]` (via `PostTag`)         |
 | `ManyToOne<T>` / `RelateTo<T>` | Many-to-one reference   | Nothing, unless `@OnDelete`                              | `Comment.post → Post` (`@OnDelete CASCADE`) |
+| `ModelLinksMap<T, K>`          | Many-to-many, by key    | Nothing, unless `@OnDelete`                              | —                                           |
 | `ModelLinksAny<K, T>`          | Polymorphic references  | Nothing                                                  | `Report.links → [Task, PullRequest, ...]`   |
 
 See [Delete policies](#delete-policies) for what happens to the dependents of a deleted model.
@@ -171,6 +172,32 @@ REST implications:
   (`PATCH /posts/{slug}` with `{ "tags": [...] }`).
 - A join model has its own routes, with one path segment per field of its key: `POST /postTags` creates a link,
   `DELETE /postTags/{post}/{tag}` removes it.
+
+## ModelLinksMap — Links kept by the key of their target
+
+`ModelLinksMap<T, K>` is a plain object: each entry is named by the UID of the object it links to and holds the
+attributes of the link (`K`). Use it rather than `ManyToMany<T, K>` when the links are read by their target more than
+they are listed.
+
+```typescript
+import { UuidModel } from "@webda/models";
+import type { ModelLinksMap } from "@webda/models";
+
+export class Product extends UuidModel {
+  name!: string;
+}
+
+export class Order extends UuidModel {
+  items!: ModelLinksMap<Product, { quantity: number }>;
+
+  quantityOf(product: Product): number {
+    return this.items[product.getUUID()]?.quantity ?? 0;
+  }
+}
+```
+
+An entry may repeat the key of its target (`{ uuid, quantity }`): it has to agree with the name of the entry. The
+targets a client sets are checked like the ones of the other links, see [Links set by a client](#links-set-by-a-client).
 
 ## Self-referential (User follows User)
 

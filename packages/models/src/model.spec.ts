@@ -455,8 +455,10 @@ class ModelTest {
     // Calling this.patch({ ... }) from inside a subclass method must type-check without casting (#1150)
     class PatchableModel extends UuidModel {
       done: boolean = false;
+      settings: { theme: string; size?: number } = { theme: "light" };
       async complete() {
         await this.patch({ done: true });
+        await this.patch({ "settings.theme": "dark" });
       }
     }
     const { registerSerializer } = await import("@webda/serialize");
@@ -467,8 +469,16 @@ class ModelTest {
     const patchRepo = new MemoryRepository<typeof PatchableModel>(PatchableModel, ["uuid"]);
     registerRepository(PatchableModel, patchRepo);
     const p = await PatchableModel.ref("p1").create({ done: false });
+    const patches: any[] = [];
+    const patch = patchRepo.patch.bind(patchRepo);
+    patchRepo.patch = (key: any, data: any) => {
+      patches.push(data);
+      return patch(key, data);
+    };
     await p.complete();
     assert.strictEqual(p.done, true);
+    assert.strictEqual(p.settings.theme, "dark");
+    assert.deepStrictEqual(patches, [{ done: true }, { "settings.theme": "dark" }]);
   }
 
   @test

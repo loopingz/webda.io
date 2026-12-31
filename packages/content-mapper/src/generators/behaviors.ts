@@ -21,7 +21,7 @@ import * as is from "typescript/ast/is";
 import { classesOf, isStatic, memberName } from "../context.ts";
 import { GENERATED_BY } from "../schema/publicform.ts";
 import { ValueImports } from "./imports.ts";
-import type { AnalysisContext, Edit, EditOrigin, FileEdits, Generator } from "../plan.ts";
+import type { AnalysisContext, Edit, EditOrigin, FileEdits, GeneratedDiagnostic, Generator } from "../plan.ts";
 
 /**
  * Storage slot backing a Behaviour's `parent` reference.
@@ -31,6 +31,9 @@ import type { AnalysisContext, Edit, EditOrigin, FileEdits, Generator } from "..
  * serialises the parent back into stored data.
  */
 export const BEHAVIOR_PARENT_KEY = "__parent__";
+
+/** An attribute typed by a Behavior, that cannot be attached to it. */
+const WQL_NO_BEHAVIOR = 9009;
 
 /** Options for the behaviour generator. */
 export interface BehaviorOptions {
@@ -230,6 +233,7 @@ export function behaviorsGenerator(options: BehaviorOptions = {}): Generator {
 
       for (const sf of ctx.sourceFiles) {
         const edits: Edit[] = [];
+        const diagnostics: GeneratedDiagnostic[] = [];
         const imports = new ValueImports(ctx, sf, "behaviors");
         // The first class that needs it
         let storageAnchor: number | undefined;
@@ -293,7 +297,16 @@ export function behaviorsGenerator(options: BehaviorOptions = {}): Generator {
             // `new BinariesImpl()` needs a binding. `Binaries<...>` names the
             // alias, so its module is where the class is looked for.
             const via = [...new Set(ctx.textOf(sf, typeNode).match(/[A-Za-z_$][\w$]*/g) ?? [])];
-            if (!imports.ensure(behaviorClass, typeNode, via)) continue;
+            if (!imports.ensure(behaviorClass, typeNode, via)) {
+              const start = (member as any).name.getStart();
+              diagnostics.push({
+                start,
+                length: (member as any).name.end - start,
+                code: WQL_NO_BEHAVIOR,
+                messageText: `'${name}' is not attached to its Behavior: '${behaviorClass}' cannot be imported in this file. Export it from the module that the file imports the attribute type from`
+              });
+              continue;
+            }
             const arrayLike = ctx.checker.isArrayLikeType(ctx.checker.getTypeFromTypeNode(typeNode));
             const text = renderHydrationBlock(name, behaviorClass, `${memberIndent}  `, arrayLike);
             blocks.push({ text, start: (member as any).name.getStart() });
@@ -317,8 +330,9 @@ export function behaviorsGenerator(options: BehaviorOptions = {}): Generator {
         }
 
         if (edits.length) {
+          const needsStorage = storageAnchor !== undefined && !imports.binds("WEBDA_STORAGE");
           edits.push(...imports.collect());
-          if (storageAnchor !== undefined && !/\bWEBDA_STORAGE\b/.test(sf.text)) {
+          if (needsStorage) {
             edits.push({
               start: 0,
               end: 0,
@@ -327,8 +341,8 @@ export function behaviorsGenerator(options: BehaviorOptions = {}): Generator {
               anchor: storageAnchor
             });
           }
-          out.push({ fileName: sf.fileName, edits });
         }
+        if (edits.length || diagnostics.length) out.push({ fileName: sf.fileName, edits, diagnostics });
       }
 
       return out;

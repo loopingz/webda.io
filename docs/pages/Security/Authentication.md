@@ -730,9 +730,13 @@ Configure each attribute under `models.<Model>.behaviors.<attribute>`, independe
   JSON outputs or API responses.
 - **Single-use step enforcement**: `totpLastStep` records the accepted time step. Replaying an identical or earlier time-step
   code is rejected immediately to prevent replay attacks.
-- **Recovery codes**: Generated in human-friendly `xxxxx-xxxxx` format. Plaintext codes are displayed to the user only once
-  upon enrollment confirmation (or regeneration). They are stored hashed with SHA-256 in `user.mfa.__recoveryCodes`. Verification
-  uses constant-time comparison (`crypto.timingSafeEqual`) and deletes the code immediately upon use.
+- **Recovery codes**: Generated in human-friendly `xxxx-xxxx-xxxx-xxxx` format, 80 random bits each. Plaintext codes are
+  displayed to the user only once upon enrollment confirmation (or regeneration). Each is stored in
+  `user.mfa.__recoveryCodes` as a digest with a salt of its own (`$rc1$<salt>$<HMAC-SHA256>`): whoever reads the stored
+  values cannot find a code by trying them all. Verification uses constant-time comparison (`crypto.timingSafeEqual`)
+  and deletes the code immediately upon use. The codes issued by an earlier version (`xxxxx-xxxxx`, 40 bits, stored as
+  a plain SHA-256) are still accepted, so nobody is locked out, but they stay as weak as they were for whoever reads
+  the stored values: they are replaced when the user generates new codes (`mfa.recoveryCodes`).
 - **A code is used once**: of several requests sending the same code at the same moment, one succeeds and the others are
   refused like for a wrong code. Enrolling, or asking for a new code, while another request changes the factors answers 409.
 - **Recovery codes cover every factor**: they are issued with the first enabled factor. Confirming another factor keeps
@@ -776,7 +780,9 @@ Configure each attribute under `models.<Model>.behaviors.<attribute>`, independe
 lock-out, recovery codes, session upgrade and events are the shared `MFA` behavior and `Authentication` logic described
 above. Messages go through a pluggable `SmsSender` service (`send(to, message)`, interface exported by `@webda/core`):
 
-- `Webda/DebugSmsSender` (`@webda/core`) keeps the messages in memory (`sent`) and logs them: tests and local development.
+- `Webda/DebugSmsSender` (`@webda/core`) keeps the last 100 messages in memory (`sent`) and logs them: tests and local
+  development. It refuses to start with `NODE_ENV=production` (so does `Webda/DebugMailer`): the codes would reach the
+  logs and nobody. A deployment that must send nothing sets its parameter `allowProduction`.
 - `Webda/SnsSmsSender` (`@webda/aws`) publishes transactional SMS with Amazon SNS, see [SnsSmsSender](../Modules/aws/SnsSmsSender.md).
 - Other providers only need a service implementing `SmsSender`.
 
@@ -818,7 +824,8 @@ Security notes:
 - SMS is a weak factor (SIM swap, SS7 interception, phishing relays): do not recommend it as the only second factor,
   offer TOTP alongside it (`methods: ["totp", "sms"]`) and keep recovery codes.
 - The phone is never output: it is stored in the encrypted factor data (`EncryptedField`, `CryptoService`) and answered
-  masked. Logs of `DebugSmsSender` contain the phone and the code: do not use it in production.
+  masked. Logs of `DebugSmsSender` contain the phone and the code: it does not start in production unless
+  `allowProduction` is set.
 - Codes come from `crypto.randomInt`. Only an HMAC of the code, with a key of the `CryptoService`, is stored inside the
   encrypted factor data: it covers the user, the phone and the challenge. Codes are compared in constant time, expire
   after `ttl` and are single use (cleared on success).

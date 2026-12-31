@@ -5,6 +5,28 @@ It has helpers injected in the attribute that will help define the relation.
 
 These relation attributes are self-managed and should not be modified directly.
 
+# Declaring a relation
+
+A relation is read from the declared type of the attribute. The type is the relation, alone or with `null` and
+`undefined`, directly or behind a type alias:
+
+```typescript fragment
+type Owner = BelongTo<User>;
+
+export class Post extends UuidModel {
+  owner: Owner;
+  /** @OnDelete SET_NULL */
+  editor: ModelLink<User> | null;
+  reviewer?: ModelLink<User>;
+}
+```
+
+Any other form fails the build, with the file, the model and the attribute: a relation among other types
+(`ModelLink<User> | ModelLink<Group>`, `ModelLink<User> | string`), in an array, a tuple, a `Record` or a `Promise`
+(`ModelLink<User>[]`: use `ModelLinksSimpleArray<User>`), in an intersection, or an attribute without declared type
+(`owner = new ModelLink(User)`). Such an attribute would be stored as it is given, without link, delete policy or
+conversion. The `@ignore` tag leaves an attribute out of the relations of the model.
+
 # ModelParent
 
 The `ModelParent` is used to define a hierarchy between models.
@@ -48,18 +70,39 @@ This attribute is used to define a n:m relation between models. It is an array o
 
 When overriding built-in models such as `Webda/User` or `Webda/Ident`, relation symmetry between query and link attributes must be maintained:
 
-```typescript no-check
+```typescript
 import { Ident, User } from "@webda/core";
 import type { ModelLink, ModelRelated } from "@webda/models";
 
 export class AppUser extends User {
+  /** @readOnly */
   _idents: ModelRelated<AppIdent, AppUser, "_user">;
 }
 
 export class AppIdent extends Ident {
-  declare _user: ModelLink<AppUser>;
+  /** @readOnly */
+  accessor _user: ModelLink<AppUser> = undefined;
+}
+
+export async function ownerOf(ident: AppIdent): Promise<string> {
+  // The link targets the user model of the application
+  const user = await ident._user.get();
+  return user.getUUID();
 }
 ```
+
+The link is redeclared with `accessor` and an initializer. The build compiles the relation attributes of a model as
+accessors, so that `ident._user = "uuid"` stores a link: TypeScript refuses a field that overrides the accessor of a
+model of a package (`declare _user: ModelLink<AppUser>` is error `TS2610`), and accepts an accessor. Without the
+initializer it reports `TS2612` when `useDefineForClassFields` is on, the default from the `ES2022` target; write
+`= undefined!` under `strictNullChecks`. The build then:
+
+- records that `AppIdent._user` targets `AppUser` in `webda.module.json`;
+- generates the accessor of `AppIdent`, whose links read the repository of `AppUser`.
+
+The JSDoc of the attribute is not inherited: repeat `@readOnly`, the build warns when an attribute that starts with `_`
+is left writable by clients. `getUser()` keeps the type of the framework (`ModelLink<User>`), read `_user` for the
+narrowed one.
 
 ### Validation Rules
 
@@ -80,7 +123,8 @@ To resolve it:
 1. **Override the reverse link in your custom Ident**:
    ```typescript fragment
    export class AppIdent extends Ident {
-     declare _user: ModelLink<AppUser>;
+     /** @readOnly */
+     accessor _user: ModelLink<AppUser> = undefined;
    }
    ```
 2. **Let the store manage the base `Webda/User`**:

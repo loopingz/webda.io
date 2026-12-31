@@ -9,17 +9,19 @@ Every response of the application carries these headers, unless the service that
 name. The answers given before the application is involved do not: the health check, and a request refused for a
 malformed `Host` or `X-Forwarded-*` header.
 
-| Header | Value | Why |
-| --- | --- | --- |
-| `Cache-Control` | `private` | A shared cache must not store the answer made for one user |
-| `X-Content-Type-Options` | `nosniff` | A browser must not run a response as another type than its `Content-Type` |
-| `X-Frame-Options` | `SAMEORIGIN` | Another site must not display the application in a frame |
-| `Referrer-Policy` | `strict-origin-when-cross-origin` | The path and query of a page are not sent to the sites it links to |
-| `Strict-Transport-Security` | `max-age=15552000` | Over HTTPS only: the browser keeps using HTTPS for this host |
+| Header                      | Value                             | Why                                                                       |
+| --------------------------- | --------------------------------- | ------------------------------------------------------------------------- |
+| `Cache-Control`             | `private`                         | A shared cache must not store the answer made for one user                |
+| `X-Content-Type-Options`    | `nosniff`                         | A browser must not run a response as another type than its `Content-Type` |
+| `X-Frame-Options`           | `SAMEORIGIN`                      | Another site must not display the application in a frame                  |
+| `Referrer-Policy`           | `strict-origin-when-cross-origin` | The path and query of a page are not sent to the sites it links to        |
+| `Strict-Transport-Security` | `max-age=15552000`                | Over HTTPS only: the browser keeps using HTTPS for this host              |
 
 `Strict-Transport-Security` is sent when the request came over HTTPS, directly or through a trusted proxy that says so
 (`X-Forwarded-Proto`), and never for `localhost`: a browser would then refuse plain HTTP on every port of the
-machine. It has no `includeSubDomains`, since the server does not know the other hosts of the domain.
+machine. It has no `includeSubDomains`, since the server does not know the other hosts of the domain. The Lambda
+server of `@webda/aws` and the function server of `@webda/azure` send the same header: an application whose whole
+domain serves HTTPS sets `includeSubDomains` or `preload` itself, in its responses or at its proxy.
 
 The server sends no `Server` or `X-Powered-By` header.
 
@@ -50,13 +52,13 @@ default headers too.
 
 A request that cannot be understood is answered with a 4xx and logged as a warning, never as a server error:
 
-| Request | Answer |
-| --- | --- |
-| A path parameter with a malformed percent-encoding (`/tasks/%zz`) | 400 |
-| A `Host` header that is not a host name or an IP literal with an optional port | 400 |
-| `X-Forwarded-*` headers from an address that is not in `trustedProxies` | 400 |
-| `X-Forwarded-Host`, `X-Forwarded-Proto` (`http`, `https`, `ws` or `wss`) or `X-Forwarded-Port` that are malformed | 400 |
-| A body that cannot be read | 400, 408, 413 or 415, see [Operations](../Concepts/Operations.md#bodies-that-cannot-be-read) |
+| Request                                                                                                           | Answer                                                                                       |
+| ----------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| A path parameter with a malformed percent-encoding (`/tasks/%zz`)                                                 | 400                                                                                          |
+| A `Host` header that is not a host name or an IP literal with an optional port                                    | 400                                                                                          |
+| `X-Forwarded-*` headers from an address that is not in `trustedProxies`                                           | 400                                                                                          |
+| `X-Forwarded-Host`, `X-Forwarded-Proto` (`http`, `https`, `ws` or `wss`) or `X-Forwarded-Port` that are malformed | 400                                                                                          |
+| A body that cannot be read                                                                                        | 400, 408, 413 or 415, see [Operations](../Concepts/Operations.md#bodies-that-cannot-be-read) |
 
 When `X-Forwarded-Host`, `X-Forwarded-Proto` or `X-Forwarded-Port` has several values, the last one is used: the closest
 proxy added it, and the others may come from the client. Behind several proxies, have the inner ones pass on the value of
@@ -65,17 +67,17 @@ URLs is `X-Forwarded-Port`, then the port of `X-Forwarded-Host`, then the defaul
 
 ## Limits and timeouts
 
-| Parameter | Default | Applies to |
-| --- | --- | --- |
-| `requestLimit` | `10M` | Size of a request body |
-| `requestTimeout` | 60000 | Milliseconds to receive a request body |
-| `headersTimeout` | 60000 | Milliseconds to receive the headers of a request (HTTP/1) |
-| `keepAliveTimeout` | 5000 | Milliseconds an idle connection is kept between two requests (HTTP/1) |
-| `connectionTimeout` | 300000 | Milliseconds a connection can stay without a byte received or sent, with a request in progress or not; 0 removes the limit |
-| `upgradeTimeout` | 10000 | Milliseconds to answer a protocol upgrade (WebSocket); 0 removes the limit |
-| `maxConcurrentStreams` | 250 | Requests a client can keep open on one HTTP/2 connection |
-| `maxRequestsPerSocket` | 10000 | Requests served on one HTTP/1 connection before it is closed; 0 removes the limit |
-| `maxConnections` | no limit | Connections accepted at the same time |
+| Parameter              | Default  | Applies to                                                                                                                 |
+| ---------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------- |
+| `requestLimit`         | `10M`    | Size of a request body                                                                                                     |
+| `requestTimeout`       | 60000    | Milliseconds to receive a request body                                                                                     |
+| `headersTimeout`       | 60000    | Milliseconds to receive the headers of a request (HTTP/1)                                                                  |
+| `keepAliveTimeout`     | 5000     | Milliseconds an idle connection is kept between two requests (HTTP/1)                                                      |
+| `connectionTimeout`    | 300000   | Milliseconds a connection can stay without a byte received or sent, with a request in progress or not; 0 removes the limit |
+| `upgradeTimeout`       | 10000    | Milliseconds to answer a protocol upgrade (WebSocket); 0 removes the limit                                                 |
+| `maxConcurrentStreams` | 250      | Requests a client can keep open on one HTTP/2 connection                                                                   |
+| `maxRequestsPerSocket` | 10000    | Requests served on one HTTP/1 connection before it is closed; 0 removes the limit                                          |
+| `maxConnections`       | no limit | Connections accepted at the same time                                                                                      |
 
 The size and the number of the headers of a request are limited by Node.js (16 KiB and 2000 headers).
 

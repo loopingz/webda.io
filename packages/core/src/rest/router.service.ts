@@ -203,8 +203,9 @@ export class RouterParameters extends ServiceParameters {
    *
    * Exact origins (`https://ui.example.com`, `http://localhost:5173`), `https://*.example.com` for the
    * subdomains, `"regex:https://pr\\d+\\.example\\.com"` for a regular expression matching the whole origin, or
-   * `"*"` for any origin. `{ "url": "https://ui.example.com" }` is the same as its url. Other CORS filters (services with the `cors-filter` capability) can
-   * allow more origins.
+   * `"*"` for any origin. The origins that are listed may send the cookies of the browser and read the answer; with
+   * `"*"` the others may call the API without them only. `{ "url": "https://ui.example.com" }` is the same as its
+   * url. Other CORS filters (services with the `cors-filter` capability) can allow more origins.
    *
    * {@link CorsOriginFilter}
    */
@@ -213,8 +214,8 @@ export class RouterParameters extends ServiceParameters {
    * Origins, besides the API's own and the CORS ones, allowed to send a state-changing request or open a WebSocket
    * with the credentials a browser adds by itself (session cookie, client certificate)
    *
-   * Same syntax as `website`. Unlike `website` they get no CORS header: a page of these origins can post a form to
-   * the API, not read its answers.
+   * Same syntax as `website`, without `"*"`. Unlike `website` they get no CORS header: a page of these origins can
+   * post a form to the API, not read its answers.
    *
    * {@link CorsOriginFilter}
    */
@@ -300,7 +301,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
   /**
    * Filter of the `website` parameter, without it when it is not set
    */
-  private _websiteFilter?: CorsOriginFilter;
+  private _websiteFilters: CorsOriginFilter[] = [];
   /**
    * Request headers a browser is allowed to send cross-origin (`Access-Control-Allow-Headers`)
    */
@@ -342,10 +343,25 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
     });
     super.resolve();
     this.parameters.with(({ website, csrfOrigins }) => {
-      this.csrfOrigins = new CorsOriginFilter(csrfOrigins ?? []);
-      this._requestCORSFilters = this._requestCORSFilters.filter(filter => filter !== this._websiteFilter);
-      this._websiteFilter = website?.length ? new CorsOriginFilter(website) : undefined;
-      if (this._websiteFilter) this.registerCORSFilter(this._websiteFilter);
+      const allowed = ([] as string[]).concat(csrfOrigins ?? []);
+      if (allowed.includes("*")) {
+        this.log(
+          "WARN",
+          "Ignoring '*' in csrfOrigins: every site could make a browser send a request with the session of its visitor"
+        );
+      }
+      this.csrfOrigins = new CorsOriginFilter(allowed.filter(entry => entry !== "*"));
+      this._requestCORSFilters = this._requestCORSFilters.filter(
+        filter => !this._websiteFilters.includes(filter as CorsOriginFilter)
+      );
+      // "*" is a filter of its own: the origins that are listed keep the credentials of the browser
+      const listed = ([] as string[]).concat(website ?? []);
+      const named = listed.filter(entry => entry !== "*");
+      this._websiteFilters = [
+        ...(named.length ? [new CorsOriginFilter(named)] : []),
+        ...(named.length < listed.length ? [new CorsOriginFilter("*")] : [])
+      ];
+      this._websiteFilters.forEach(filter => this.registerCORSFilter(filter));
     });
     this.parameters.with(params => {
       const aliases = (params.aliases ?? {}) as Record<string, RouteAliasDefinition>;
@@ -1188,7 +1204,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
       // The response depends on the Origin whether it is accepted or not
       this.addVary(ctx, "Origin");
       if (corsAllowed) {
-        this.setCorsHeaders(ctx);
+        this.setCorsHeaders(ctx, await this.checkCORSRequest(ctx, true));
       }
     }
 
@@ -1350,7 +1366,8 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
     if (origin === "null") {
       return false;
     }
-    return origin === httpCtx.getOrigin() || this.csrfOrigins.matches(origin) || this.checkCORSRequest(ctx);
+    // The request carries what a browser adds by itself: a filter that does not allow credentials cannot accept it
+    return origin === httpCtx.getOrigin() || this.csrfOrigins.matches(origin) || this.checkCORSRequest(ctx, true);
   }
 
   /**
@@ -1394,12 +1411,16 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
   /**
    * Set the CORS response headers for a request whose Origin was accepted
    *
-   * The origin is always echoed (never `*`) as credentials are allowed
+   * The origin is always echoed (never `*`). Credentials (the cookies and the client certificate a browser adds) are
+   * allowed unless the origin is only accepted by filters that do not allow them (`allowCredentials: false`)
    * @param ctx - the operation context
+   * @param credentials - whether the browser may send its credentials and read the answer
    */
-  protected setCorsHeaders(ctx: IWebContext): void {
+  protected setCorsHeaders(ctx: IWebContext, credentials: boolean = true): void {
     ctx.setHeader("Access-Control-Allow-Origin", ctx.getHttpContext().getUniqueHeader("origin"));
-    ctx.setHeader("Access-Control-Allow-Credentials", "true");
+    if (credentials) {
+      ctx.setHeader("Access-Control-Allow-Credentials", "true");
+    }
   }
 
   /**
@@ -1432,10 +1453,12 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
    *
    * @param context Context of the request
    * @param ctx - the operation context
+   * @param credentials - only ask the filters whose origins may send the credentials of the browser
    * @returns true if the condition is met
    */
-  protected async checkCORSRequest(ctx: IWebContext): Promise<boolean> {
-    return (await Promise.all(this._requestCORSFilters.map(filter => filter.checkRequest(ctx, "CORS")))).some(v => v);
+  protected async checkCORSRequest(ctx: IWebContext, credentials: boolean = false): Promise<boolean> {
+    const filters = this._requestCORSFilters.filter(filter => !credentials || filter.allowCredentials !== false);
+    return (await Promise.all(filters.map(filter => filter.checkRequest(ctx, "CORS")))).some(v => v);
   }
 
   /**

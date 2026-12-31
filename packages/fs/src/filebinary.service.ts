@@ -55,6 +55,9 @@ export interface UploadTarget {
   info: Omit<BinaryFileInfo, "hash" | "challenge">;
 }
 
+/** Largest content of the upload route when `maxSize` is not set, in bytes */
+const DEFAULT_MAX_SIZE = 10 * 1024 * 1024;
+
 /** Configuration parameters for the filesystem-backed binary storage service. */
 export class FileBinaryParameters extends CloudBinaryParameters {
   /**
@@ -62,7 +65,8 @@ export class FileBinaryParameters extends CloudBinaryParameters {
    */
   folder: string;
   /**
-   * Maximum size to handle
+   * Largest content accepted by the upload route of the service (`url`), in bytes. An upload is also limited by
+   * `maxUploadSize` and by the size its challenge announced
    * @default 10485760
    */
   maxSize: number;
@@ -79,6 +83,7 @@ export class FileBinaryParameters extends CloudBinaryParameters {
    */
   load(params: any): this {
     super.load(params);
+    this.maxSize ??= DEFAULT_MAX_SIZE;
     if (this.folder && !this.folder.endsWith("/")) {
       this.folder += "/";
     }
@@ -537,32 +542,47 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
   /**
    * Store the binary sent with an upload token, then attach it to the object the token names
    *
+   * The token is checked first, and the body is read up to the size it may have: nothing is read nor hashed for a
+   * caller without a token, and a holder of one cannot store more than it announced.
+   *
    * @param ctx - the web context
    */
   async storeBinary(ctx: WebContext) {
-    const body = await ctx.getHttpContext().getRawBody(this.parameters.maxSize);
-    const result = await new MemoryBinaryFile(body as any, {
-      mimetype: (ctx.getHttpContext().getUniqueHeader("content-type") || "application/json").split(";")[0],
-      name: ""
-    }).getHashes();
-    if (ctx.parameter("hash") !== result.hash) {
-      this.log("WARN", "Request hash differ", ctx.parameter("hash"), "!==", result.hash);
-      throw new WebdaError.BadRequest("Request hash differ");
-    }
+    const hash: string = ctx.parameter("hash");
+    checkHash(hash);
+    // Before anything is read: a body is only read and hashed for the holder of an upload token
     let dt: { hash: string; method?: string; target?: UploadTarget };
     try {
       dt = await this.cryptoService.jwtVerify(ctx.parameter("token"), { purpose: BINARY_TOKEN_PURPOSE });
       // An upload token for this content only (a download token does not upload)
-      if (dt.hash !== result.hash || dt.method !== "PUT") {
-        this.log("WARN", "JWT hash differ", ctx.parameter("hash"), "!==", result.hash);
+      if (dt.hash !== hash || dt.method !== "PUT") {
         throw new WebdaError.Forbidden("JWT hash differ");
       }
     } catch (err) {
       this.log("WARN", "Invalid JWT token");
       throw new WebdaError.Forbidden("Invalid JWT token");
     }
-    if (!fs.existsSync(this._getPath(result.hash))) {
-      throw new WebdaError.PreconditionFailed("No folder for hash " + result.hash);
+    if (!fs.existsSync(this._getPath(hash))) {
+      throw new WebdaError.PreconditionFailed("No folder for hash " + hash);
+    }
+    // The reading stops at the smallest of the size the challenge announced and the limits of the service
+    const announced = dt.target?.info?.size;
+    const limit = Math.min(
+      this.parameters.maxSize ?? DEFAULT_MAX_SIZE,
+      this.parameters.maxUploadSize ?? Infinity,
+      typeof announced === "number" ? announced : Infinity
+    );
+    const body = (await ctx.getHttpContext().getRawBody(limit)) ?? Buffer.alloc(0);
+    if (typeof announced === "number" && body.length !== announced) {
+      throw new WebdaError.BadRequest("Uploaded size does not match");
+    }
+    const result = await new MemoryBinaryFile(body as any, {
+      mimetype: (ctx.getHttpContext().getUniqueHeader("content-type") || "application/json").split(";")[0],
+      name: ""
+    }).getHashes();
+    if (hash !== result.hash) {
+      this.log("WARN", "Request hash differ", hash, "!==", result.hash);
+      throw new WebdaError.BadRequest("Request hash differ");
     }
     const write = () => {
       fs.mkdirSync(this._getPath(result.hash), { recursive: true });

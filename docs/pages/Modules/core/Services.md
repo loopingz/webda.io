@@ -140,8 +140,9 @@ export class ReportService extends Service {
 - The ticks are scheduled by a process you run, `webda serve` schedules none: `webda async scheduler` of an
   [`AsyncJobService`](../async/README.md) with `includeCron`, the CronJobs written by
   [`webda kubernetes cronExport`](../../Deployments/Kubernetes/Kubernetes.md), the timers of the Azure deployers, or
-  your own call to `CronService.run()`. `CronService.run()` and the async scheduler schedule them on the
-  [cluster leader](./Cluster.md) only: with several replicas, a tick runs once.
+  your own call to `CronService.run()`. `CronService.run()` schedules them on the instance holding the `cron`
+  [lease of the cluster](./Cluster.md#named-leases) only, and only the replicas running the crons compete for it; the
+  async scheduler takes each tick in its store. With several replicas, a tick runs once.
 - An operation can have several crons. Crons from other sources (a stored workflow for example) are added with
   `CronService.register(operationId, { cron, description, input })`, with the same validation, at any time: a running
   `CronService` schedules them at once. Registering the same cron again keeps one. `CronService.unregister(id)`

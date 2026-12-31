@@ -125,7 +125,7 @@ describe("the declared type of an attribute with an initial value", () => {
     }
   );
 
-  it("does not change what is read", async () => {
+  it("stores the initial value once, as a field does", async () => {
     const result = build([
       ...targets,
       `let calls = 0;`,
@@ -145,7 +145,7 @@ describe("the declared type of an attribute with an initial value", () => {
       `}`,
       `const task = new Task();`,
       `export const initial = [at(task.nullable), at(task.either), at(task.or), at(task.size), task.none];`,
-      `export const lazy = [calls, at(task.date), at(task.date), calls];`,
+      `export const once = [calls, at(task.date), at(task.date), calls];`,
       `export const links = [task.link instanceof ModelLink, task.links instanceof ModelLinksAny, task.links === task.links];`,
       `task.date = task.nullable = task.either = task.or = task.none = 1;`,
       `task.size = 2;`,
@@ -162,11 +162,12 @@ describe("the declared type of an attribute with an initial value", () => {
     const read = await import(pathToFileURL(join(dir, "lib", "index.js")).href);
     expect({ ...read }).toMatchObject({
       initial: [5, 7, 8, 9, undefined],
-      lazy: [0, 1, 2, 2],
+      // Evaluated when the instance is built, and not again
+      once: [1, 1, 1, 1],
       links: [true, true, true],
       assigned: [1, 1, 1, 1, 1, 2],
       assignedLinks: ["key", ["key"]],
-      cleared: 5
+      cleared: null
     });
   });
 });

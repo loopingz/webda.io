@@ -153,6 +153,11 @@ const WORKER_LOST_ERROR = "The worker stopped before the end of the job";
 const LAUNCH_ERROR = "The job could not be launched";
 
 /**
+ * How far ahead (ms) a caller schedules an operation when `maxScheduleDelay` is not set: 30 days
+ */
+const DEFAULT_MAX_SCHEDULE_DELAY = 30 * 86400 * 1000;
+
+/**
  * Represent a Job information as you will find in env
  */
 export interface JobInfo {
@@ -248,6 +253,16 @@ export class AsyncJobServiceParameters extends ServiceParameters {
    * @default 60000
    */
   schedulerResolution!: number;
+
+  /**
+   * How far ahead (ms) a caller may schedule an operation with `?schedule=`
+   *
+   * A scheduled operation runs with the session of its caller, checked again when it runs: keep it under the time
+   * the session manager remembers a session that was ended (its `maxLifetime`, 30 days by default).
+   *
+   * @default 2592000000
+   */
+  maxScheduleDelay?: number;
 
   /**
    * Milliseconds between two heartbeats of a job that runs in the worker, as with the `ServiceRunner`
@@ -881,11 +896,19 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     const { operationId, schedule } = context.getParameters();
     await this.checkOperation(context, operationId);
     let action;
-    if (schedule) {
+    if (schedule !== undefined && schedule !== "") {
       if (!this.operationModel) throw new WebdaError.BadRequest("Operation model is not configured");
+      const timestamp = typeof schedule === "number" ? schedule : /^\d{1,16}$/.test(schedule) ? Number(schedule) : NaN;
+      const horizon = this.parameters.maxScheduleDelay ?? DEFAULT_MAX_SCHEDULE_DELAY;
+      if (!Number.isSafeInteger(timestamp) || timestamp < 0) {
+        throw new WebdaError.BadRequest("schedule must be a timestamp in milliseconds");
+      }
+      if (timestamp - Date.now() > horizon) {
+        throw new WebdaError.BadRequest(`schedule must be within ${horizon}ms`);
+      }
       action = await this.scheduleAction(
         new this.operationModel(operationId, await SimpleOperationContext.fromContext(context)),
-        schedule
+        timestamp
       );
     } else {
       action = await this.callOperation(
@@ -927,10 +950,15 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    * Schedule action for later execution
    *
    * @param action - the action
-   * @param timestamp - when to launch it
+   * @param timestamp - when to launch it (ms)
    * @returns the action
+   * @throws BadRequest when the timestamp is not a number
    */
   async scheduleAction<A extends AsyncAction>(action: A, timestamp: number): Promise<A> {
+    if (!Number.isFinite(timestamp)) {
+      // Stored as is, the action would stay scheduled forever
+      throw new WebdaError.BadRequest("An action is scheduled at a timestamp in milliseconds");
+    }
     action.status = "SCHEDULED";
     action.type = action.constructor.name;
     // Schedule based on the scheduler resolution

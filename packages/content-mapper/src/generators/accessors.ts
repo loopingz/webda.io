@@ -22,6 +22,7 @@ import { DEFAULT_COERCIONS } from "../coercions.ts";
 import { GENERATED_BY } from "../schema/publicform.ts";
 import { classesOf, isStatic, memberName } from "../context.ts";
 import type { AnalysisContext, Edit, EditOrigin, FileEdits, GeneratedDiagnostic, Generator } from "../plan.ts";
+import { unwrapOptionalTypeNode } from "../relations.ts";
 import { ValueImports } from "./imports.ts";
 
 /** Widened setter type + coercion expression for registry types. */
@@ -188,7 +189,7 @@ interface Resolved {
   ctorArg?: string;
   /** Identifiers `ctorArg` uses as runtime values. */
   ctorValues?: string[];
-  /** Author's initialiser, relocated into the getter as a fallback. */
+  /** Author's initialiser, see {@link renderInitializer}. */
   defaultExpr?: string;
   /** Offset of the initialiser in the file. */
   defaultStart?: number;
@@ -220,7 +221,7 @@ interface Resolved {
  * @returns the resolved class name, if any
  */
 function resolveRuntimeClass(ctx: AnalysisContext, typeNode: any): string | undefined {
-  const type = ctx.checker.getTypeFromTypeNode(typeNode);
+  const type = coreTypeOf(ctx, typeNode);
   if (!type) return undefined;
   const symbol = (type as any).getSymbol?.() ?? (type as any).symbol;
   const name = symbol?.name;
@@ -242,6 +243,17 @@ function unwrapNullableType(type: any): any {
     return nonNull.length === 1 ? nonNull[0] : undefined;
   }
   return type;
+}
+
+/**
+ * The type of a property without `null` and `undefined`: a nullable relation is the relation.
+ * @param ctx - analysis context
+ * @param typeNode - the property's type node
+ * @returns the type, as it is when several members are left
+ */
+function coreTypeOf(ctx: AnalysisContext, typeNode: any): any {
+  const type = ctx.checker.getTypeFromTypeNode(typeNode);
+  return (type && unwrapNullableType(type)) ?? type;
 }
 
 /**
@@ -337,13 +349,14 @@ function declaredOf(
  * and return its first parameter type and class name.
  * @param ctx - analysis context
  * @param typeNode - the property's type node
+ * @param type - the type that has the constructor, the one of the property by default
  * @returns `{ runtimeClass, paramType }` when the constructor carries `@WebdaAutoSetter`
  */
 function autoSetterConstructor(
   ctx: AnalysisContext,
-  typeNode: any
+  typeNode: any,
+  type: any = unwrapNullableType(ctx.checker.getTypeFromTypeNode(typeNode))
 ): { runtimeClass: string; paramType: string } | undefined {
-  const type = unwrapNullableType(ctx.checker.getTypeFromTypeNode(typeNode));
   const symbol = type?.getSymbol?.();
   if (!symbol || !(symbol.flags & SymbolFlags.Class)) return undefined;
 
@@ -366,10 +379,14 @@ function autoSetterConstructor(
  * return its parameter type as a string.
  * @param ctx - analysis context
  * @param typeNode - the property's type node
+ * @param type - the type that has the method, the one of the property by default
  * @returns the widened parameter type, if the tag is present
  */
-function autoSetterParamType(ctx: AnalysisContext, typeNode: any): string | undefined {
-  const type = ctx.checker.getTypeFromTypeNode(typeNode);
+function autoSetterParamType(
+  ctx: AnalysisContext,
+  typeNode: any,
+  type: any = coreTypeOf(ctx, typeNode)
+): string | undefined {
   if (!type) return undefined;
 
   const setSymbol = ctx.checker.getPropertyOfType(type, "set");
@@ -387,6 +404,37 @@ function autoSetterParamType(ctx: AnalysisContext, typeNode: any): string | unde
   const sigs = ctx.checker.getSignaturesOfType(setType, 0 as any);
   if (!sigs.length) return undefined;
   return ctx.checker.typeToString(ctx.checker.getParameterType(sigs[0], 0), typeNode);
+}
+
+/**
+ * The type an attribute without a declared type takes from its initial value, when it is one that is converted:
+ * `Date` for `at = new Date()`. Such an attribute gets no accessor, as nothing says what it accepts.
+ * @param ctx - analysis context
+ * @param member - the property declaration
+ * @returns the type, undefined when its values are stored as they are
+ */
+function inferredCoercionOf(ctx: AnalysisContext, member: any): string | undefined {
+  const type = unwrapNullableType(ctx.checker.getTypeAtLocation(member));
+  const name = type?.getSymbol?.()?.name;
+  if (!name) return undefined;
+  const converted =
+    Object.hasOwn(BUILTINS, name) ||
+    autoSetterConstructor(ctx, member, type) !== undefined ||
+    autoSetterParamType(ctx, member, type) !== undefined;
+  return converted ? ctx.checker.typeToString(type, member) : undefined;
+}
+
+/**
+ * Whether a union holds a relation among other types: `ModelLink<A> | ModelLink<B>` or `ModelLink<A> | string`. Which
+ * one a value is for cannot be told, so nothing converts it.
+ * @param ctx - analysis context
+ * @param typeNode - the property's type node
+ * @returns true when it does
+ */
+function isMixedRelation(ctx: AnalysisContext, typeNode: any): boolean {
+  const type: any = ctx.checker.getTypeFromTypeNode(typeNode);
+  if (!type?.isUnionType?.() || unwrapNullableType(type)) return false;
+  return type.getTypes().some((member: any) => autoSetterParamType(ctx, typeNode, member) !== undefined);
 }
 
 /**
@@ -424,7 +472,7 @@ function typeNamesOf(text: string): [name: string, isNamespace: boolean][] {
  * @returns the largest declared parameter count, or undefined
  */
 function constructorParameterCount(ctx: AnalysisContext, typeNode: any): number | undefined {
-  const symbol = (ctx.checker.getTypeFromTypeNode(typeNode) as any)?.getSymbol?.();
+  const symbol = coreTypeOf(ctx, typeNode)?.getSymbol?.();
   if (!symbol || !(symbol.flags & SymbolFlags.Class)) return undefined;
   const ctorType = ctx.checker.getTypeOfSymbol(symbol);
   // 1 === SignatureKind.Construct
@@ -488,13 +536,13 @@ function constructorArguments(
   // A class whose constructor declares no parameters takes no arguments.
   // Parameter *count* is reliable in 7.1 where the minimum arity is not.
   if (constructorParameterCount(ctx, typeNode) === 0) return { text: "", values: [] };
-  const type = ctx.checker.getTypeFromTypeNode(typeNode);
+  const type = coreTypeOf(ctx, typeNode);
   const args = type?.isTypeReference?.() ? ctx.checker.getTypeArguments(type as any) : [];
   if (resolveRuntimeClass(ctx, typeNode) === "ModelLinksAny") {
     const target = args[1];
     if (!target || target.getSymbol?.()?.name === "Storable") return { text: "", values: [] };
     const types = target.isUnionType() ? target.getTypes() : [target];
-    const written = typeNode?.typeArguments?.[1];
+    const written = unwrapOptionalTypeNode(typeNode).typeArguments?.[1];
     const nodes = written && is.isUnionTypeNode(written) ? written.types : [written];
     const values = types.map((type: any) => {
       const node = nodes.find(
@@ -512,7 +560,7 @@ function constructorArguments(
   // written name does not exist at runtime — and only when it provably names
   // the same class as the resolved argument, since an alias may reorder its
   // parameters.
-  const written = typeNode?.typeArguments?.[0];
+  const written = unwrapOptionalTypeNode(typeNode).typeArguments?.[0];
   const writtenName = written && is.isTypeReferenceNode(written) ? (written.typeName as any)?.text : undefined;
   const resolvedSymbol = args[0]?.isTypeParameter?.() ? undefined : args[0]?.getSymbol?.();
   const sameClass =
@@ -524,7 +572,7 @@ function constructorArguments(
 
   if (kind === "set-method") return { text: target, values: [target] };
 
-  const writtenCount = typeNode?.typeArguments?.length ?? 0;
+  const writtenCount = unwrapOptionalTypeNode(typeNode).typeArguments?.length ?? 0;
   if (writtenCount <= 2) return { text: `${target}, this`, values: [target] };
   if (!args[2]?.isStringLiteralType?.()) return undefined;
   return { text: `${target}, this, ${JSON.stringify(args[2].value)}`, values: [target] };
@@ -590,20 +638,34 @@ function renderGetterBody(r: Resolved, out: Rendered, i: string): void {
   const slot = `${r.storageExpr}[${JSON.stringify(r.name)}]`;
   out.add(" {\n");
   if (r.runtimeClass === "ModelLinksAny") {
-    if (r.defaultExpr === undefined) {
-      out.add(`${i}  return ${slot} ??= new ${r.runtimeClass}(${r.ctorArg}) as ${r.typeText};\n${i}}`);
-      return;
-    }
-    // The setter accepts more than the declared type
-    out.add(`${i}  if (${slot} === undefined) {\n${i}    const initial: ${r.typeText} = `);
-    out.copy(r.defaultExpr, r.defaultStart!);
-    out.add(`;\n${i}    (this as any)[${JSON.stringify(r.name)}] = initial;\n${i}  }\n`);
-  } else if (r.defaultExpr !== undefined) {
-    // Returned alone, the initialiser is checked against the declared type: the slot is `any`, and so is
-    // `slot ?? initialiser`, which also splits an initialiser made of `||` or `? :`.
-    out.add(`${i}  if (${slot} == null) return `).copy(r.defaultExpr, r.defaultStart!).add(";\n");
+    out.add(`${i}  return ${slot} ??= new ${r.runtimeClass}(${r.ctorArg}) as ${r.typeText};\n${i}}`);
+    return;
   }
   out.add(`${i}  return ${slot};\n${i}}`);
+}
+
+/**
+ * Render what gives an attribute its initial value.
+ *
+ * An accessor has no initialiser, and a field of the same name would hide it. The value is assigned by the initialiser
+ * of a `#private` field: it runs once per instance, where the attribute is declared, and goes through the setter, so
+ * the value is stored as any other. A `#private` field is the only one that adds no property to the instance. It is
+ * never read, which `noUnusedLocals` reports on the line of its name: that line has nothing of the author.
+ *
+ * The initialiser is what a function of the declared type returns: it is checked against it, as the initialiser of the
+ * field was, although the setter accepts more.
+ * @param r - the resolved coercion
+ * @param out - where to add it
+ */
+function renderInitializer(r: Resolved, out: Rendered): void {
+  if (r.defaultExpr === undefined) return;
+  const i = r.indent;
+  // `with-dash` and `with_dash` are two attributes
+  const name = r.name.replace(/\W/g, character => `$${character.charCodeAt(0)}$`);
+  out.add(`\n${i}// @ts-ignore\n${i}#__webda_${name}_initial:\n${i}  undefined = void (`);
+  // On `return`, an initialiser that is not of the declared type is reported where the attribute is
+  out.add(`(this as any)[${JSON.stringify(r.name)}] = ((): ${r.typeText} => {\n${i}    return `);
+  out.copy(r.defaultExpr, r.defaultStart!).add(`;\n${i}  })());`);
 }
 
 /**
@@ -885,6 +947,7 @@ function render(r: Resolved, mode: Mode): Rendered {
     if (!isDeclared) out.add(`,\n${i}    get: ${descriptorOf(r.name)}.get!`);
     out.add(`\n${i}  });\n${i}  delete prototype.${isolated};\n${i}}`);
   }
+  renderInitializer(r, out);
   renderStandardDecorators(r, out, mode);
   return out;
 }
@@ -898,13 +961,14 @@ function render(r: Resolved, mode: Mode): Rendered {
  * departure: when the parent hands back the instance itself, as
  * `Model.toJSON()` does, a fresh object is used instead.
  * @param i - indentation of the class members
+ * @param overrides - whether it needs `override`: `noImplicitOverride` is set and a base class has a `toJSON`
  * @returns the method source, framed by newlines
  */
-function renderToJson(i: string): string {
+function renderToJson(i: string, overrides: boolean): string {
   return [
     "",
     `${i}/** ${GENERATED_BY}: include values held in WEBDA_STORAGE. */`,
-    `${i}toJSON(): any {`,
+    `${i}${overrides ? "override " : ""}toJSON(): any {`,
     // `as unknown` keeps the runtime check — a base may not define toJSON —
     // without TS2774 under `strict`.
     `${i}  const parent: any = (super.toJSON as unknown) ? super.toJSON() : {};`,
@@ -939,7 +1003,8 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
      */
     analyze(ctx: AnalysisContext): FileEdits[] {
       const out: FileEdits[] = [];
-      const { experimentalDecorators, emitDecoratorMetadata, isolatedDeclarations } = ctx.program.getCompilerOptions();
+      const { experimentalDecorators, emitDecoratorMetadata, isolatedDeclarations, noImplicitOverride } =
+        ctx.program.getCompilerOptions();
       const mode: Mode = {
         legacy: !!experimentalDecorators,
         metadata: !!emitDecoratorMetadata,
@@ -988,7 +1053,6 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
             if (!is.isPropertyDeclaration(m) || isStatic(m)) continue;
             const name = memberName(m);
             if (!name || existing.has(name)) continue;
-            if (!m.type) continue;
             const modifiers: any[] = [...((m as any).modifiers ?? [])];
             const has = (kind: SyntaxKind) => modifiers.some(modifier => modifier.kind === kind);
             // It has no value: the class that implements it has the accessor
@@ -1006,9 +1070,12 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
                 messageText: `The values assigned to '${name}' cannot be converted to its type: ${reason}`
               });
             };
-            // An initialiser is preserved by moving it into the getter as a
-            // fallback. The observable trade-off is that an explicit
-            // `undefined` now reads back as the default.
+            if (!m.type) {
+              // `at = new Date()` is a Date for TypeScript, and a stored value would be restored as the text it is
+              const inferred = inferredCoercionOf(ctx, m);
+              if (inferred) refuse(`declare it, '${name}: ${inferred}'`);
+              continue;
+            }
             const initializer = (m as any).initializer;
             const defaultExpr = initializer ? ctx.textOf(sf, initializer) : undefined;
 
@@ -1126,8 +1193,15 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
                       end: m.end,
                       indent
                     };
-                  } else if (param) {
-                    refuse(`the class '${typeText}' links to is not known`);
+                  } else {
+                    if (isMixedRelation(ctx, m.type)) {
+                      refuse(
+                        `'${typeText}' has a relation among other types, declare the attribute with the relation ` +
+                          `alone, '| null' and '| undefined' apart`
+                      );
+                    } else if (param) {
+                      refuse(`the class '${typeText}' links to is not known`);
+                    }
                   }
                 }
               }
@@ -1181,7 +1255,9 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
             storageAnchor ??= anchor;
             const close = cls.end - 1;
             const indent = indentAt(sf.text, (cls.members[0] as any)?.getStart?.() ?? close);
-            edits.push({ start: close, end: close, text: renderToJson(indent), source: "accessors", anchor });
+            const overrides = !!noImplicitOverride && inheritedKind(ctx, cls, "toJSON") !== undefined;
+            const text = renderToJson(indent, overrides);
+            edits.push({ start: close, end: close, text, source: "accessors", anchor });
           }
         }
 
@@ -1191,8 +1267,9 @@ export function accessorsGenerator(options: AccessorOptions = {}): Generator {
           edits.push({ start: end, end, text, source: "accessors", anchor: needsFieldDecorator });
         }
         if (edits.length || diagnostics.length) {
+          const needsStorage = storageAnchor !== undefined && !imports.binds("WEBDA_STORAGE");
           edits.push(...imports.collect());
-          if (storageAnchor !== undefined && !new RegExp(`\\bWEBDA_STORAGE\\b`).test(sf.text)) {
+          if (needsStorage) {
             edits.push({
               start: 0,
               end: 0,

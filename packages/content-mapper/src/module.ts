@@ -49,8 +49,10 @@ import type { AnalysisContext } from "./plan.ts";
 import { classPropertiesInTs6Order, ts6PropertyOrder } from "./property-order.ts";
 import {
   backfillRelations,
+  literalNamesOf,
+  nestedRelationOf,
   relationPolicyOf,
-  resolveRelationType,
+  resolveRelation,
   type DeletePolicy,
   type RelationDependent
 } from "./relations.ts";
@@ -1689,10 +1691,8 @@ export function buildModelPrimaryKey(ctx: AnalysisContext, cls: ClassDeclaration
   if (typeNode && is.isTypeOperatorNode(typeNode) && (typeNode as any).operator === SyntaxKind.ReadonlyKeyword) {
     const inner = (typeNode as any).type;
     if (is.isTupleTypeNode(inner)) {
-      for (const element of (inner as any).elements) {
-        if (is.isLiteralTypeNode(element)) keys.push(text(ctx, (element as any).literal).replace(/"/g, ""));
-      }
-      return keys;
+      const literals: any[] = [...(inner as any).elements].filter(is.isLiteralTypeNode);
+      return literals.flatMap(element => literalNamesOf(element, node => text(ctx, node)));
     }
     if (is.isArrayTypeNode(inner)) return keys;
   }
@@ -2207,6 +2207,30 @@ function isSkippedProperty(ctx: AnalysisContext, member: Node): boolean {
   return findTag(member, "ignore") !== undefined;
 }
 
+/** How many type arguments each relation type needs to be read. */
+const RELATION_ARGUMENTS: Record<string, number> = {
+  ModelParent: 1,
+  ModelRelated: 1,
+  ModelsMapped: 3,
+  ModelLinksAny: 0,
+  ModelLink: 0,
+  ModelLinksMap: 0,
+  ModelLinksArray: 0,
+  ModelLinksSimpleArray: 0
+};
+
+/**
+ * The relation class an attribute without a declared type is initialised with: `ModelLink` for
+ * `author = new ModelLink(Author)`.
+ * @param ctx - analysis context
+ * @param property - the property symbol
+ * @returns the name of the relation class, undefined for any other value
+ */
+function inferredRelationOf(ctx: AnalysisContext, property: TsSymbol): string | undefined {
+  const name = ctx.checker.getTypeOfSymbol(property)?.getSymbol()?.name;
+  return name !== undefined && Object.hasOwn(RELATION_ARGUMENTS, name) ? name : undefined;
+}
+
 /** A local model, in TypeScript 6 program-walk order. */
 interface ModelTarget {
   /**
@@ -2263,6 +2287,8 @@ function processModels(
     return target && (byTypeId.get(declaredId(ctx, target)) ?? dependencyModelOf(ctx, target, appPath)?.name);
   };
 
+  const textOf = (node: any) => text(ctx, node);
+
   const entries: Record<string, ModelEntry> = {};
   for (const { object, declaration } of models) {
     const name = object.name;
@@ -2287,14 +2313,30 @@ function processModels(
         relations.indexes ??= [];
         relations.indexes.push({ attribute: property.name, ...index });
       }
-      const typeNode = member.type;
-      if (!typeNode || !is.isTypeReferenceNode(typeNode)) continue;
-
       const attribute = property.name;
-      const typeArguments: any[] = (typeNode as any).typeArguments ?? [];
-      const { type: typeName, contains } = resolveRelationType(ctx, typeNode);
+      const where = `${name}.${attribute}`;
+      const file = relative(appPath, sourceFileOf(member).fileName).replace(/\\/g, "/");
+      if (!member.type) {
+        const inferred = inferredRelationOf(ctx, property);
+        if (inferred) {
+          errors.push(
+            `${where} (${file}): its ${inferred} is not read as a relation without a type, declare it ` +
+              `'${attribute}: ${inferred}<...>'`
+          );
+        }
+        continue;
+      }
+      const { type: typeName, contains, relation, node: typeNode, typeArguments } = resolveRelation(ctx, member.type);
+      const missing = (relation ? RELATION_ARGUMENTS[typeName] : 0) - typeArguments.length;
+      if (missing > 0) {
+        errors.push(
+          `${where} (${file}): '${text(ctx, member.type)}' misses ${missing} type argument(s) of ${typeName}: ` +
+            `the relation cannot be read`
+        );
+        continue;
+      }
       const policyOf = (kind: "PARENT" | "CONTAINS" | "LINK"): DeletePolicy | undefined => {
-        const { onDelete, error } = relationPolicyOf(member, kind, `${name}.${attribute}`);
+        const { onDelete, error } = relationPolicyOf(member, kind, where);
         if (error) errors.push(error);
         return onDelete;
       };
@@ -2326,7 +2368,7 @@ function processModels(
           relations.queries ??= [];
           const model = modelOf(typeArguments[0]);
           if (!model) errors.push(`Cannot find query model ${text(ctx, typeArguments[0])} for ${name}.${attribute}`);
-          const targetAttribute = typeArguments[2] ? text(ctx, typeArguments[2]).replace(/"/g, "") : undefined;
+          const targetAttribute = typeArguments[2] ? literalNamesOf(typeArguments[2], textOf)[0] : undefined;
           relations.queries.push({
             attribute,
             model,
@@ -2349,11 +2391,8 @@ function processModels(
             attribute,
             cascadeDelete: mapPolicy === "CASCADE",
             model,
-            targetLink: text(ctx, typeArguments[1]).replace(/"/g, ""),
-            targetAttributes: text(ctx, typeArguments[2])
-              .replace(/"/g, "")
-              .split("|")
-              .map(t => t.trim())
+            targetLink: literalNamesOf(typeArguments[1], textOf)[0],
+            targetAttributes: literalNamesOf(typeArguments[2], textOf)
           };
           if (!map.targetAttributes.includes("uuid")) map.targetAttributes.push("uuid");
           relations.maps.push(map);
@@ -2387,9 +2426,21 @@ function processModels(
           break;
         default: {
           const behavior = behaviorOfTypeReference(ctx, typeNode, namespace);
-          if (behavior) {
+          const nested = behavior ? undefined : nestedRelationOf(ctx, member.type);
+          if (behavior && typeNode !== member.type) {
+            errors.push(
+              `${where} (${file}): '${text(ctx, member.type)}' is not read as a Behavior, declare it ` +
+                `'${text(ctx, typeNode)}': a Behavior is always there`
+            );
+          } else if (behavior) {
             relations.behaviors ??= [];
             relations.behaviors.push({ attribute, behavior });
+          } else if (nested) {
+            errors.push(
+              `${where} (${file}): '${text(ctx, member.type)}' is not read as a relation, its values would be ` +
+                `stored without link, delete policy or conversion. Declare the attribute with ${nested} alone, ` +
+                `'| null' and '| undefined' apart, or tag it @ignore when it is not a relation of the model`
+            );
           }
         }
       }

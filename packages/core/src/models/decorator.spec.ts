@@ -72,4 +72,17 @@ class MaskedDecoratorTest {
     // The instance is not modified
     assert.strictEqual(card.number, "1234-5678-9012-3456");
   }
+
+  @test
+  maskArgumentsOfARequestWithTheFieldsOfTheModel() {
+    // What is read from a request is not an instance of the model
+    const input = { number: "1234-5678-9012-3456", pin: "0000", label: "visible", nested: { pin: "kept" } };
+    const expected = { number: "XXXX-XXXX-XXXX-3456", pin: "********", label: "visible", nested: { pin: "kept" } };
+    assert.deepStrictEqual(maskArguments([input, "0000", [input]], GiftCard), [expected, "0000", [expected]]);
+    // Without the model, or with what is not one, only the names of secrets are masked
+    assert.deepStrictEqual(maskArguments([input]), [input]);
+    assert.deepStrictEqual(maskArguments([input], "Webda/NoSuchModel"), [input]);
+    assert.deepStrictEqual(maskArguments([input], { model: true }), [input]);
+    assert.strictEqual(input.pin, "0000");
+  }
 }

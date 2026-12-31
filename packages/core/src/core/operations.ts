@@ -182,10 +182,28 @@ function useAuthorizers(): Set<OperationAuthorizer> {
 }
 
 /**
- * Register an operation authorizer
- * @param fn - the authorizer
+ * How an operation authorizer is asked
  */
-export function registerOperationAuthorizer(fn: OperationAuthorizer): void {
+export type OperationAuthorizerOptions = {
+  /**
+   * Whether the decision can depend on the input: `false` to be asked once, before the input is read
+   *
+   * @default true
+   */
+  needsInput?: boolean;
+};
+
+/**
+ * Register an operation authorizer
+ *
+ * The options are kept on the function, where `needsInput` can also be set directly: the last registration decides.
+ * @param fn - the authorizer
+ * @param options - how it is asked
+ */
+export function registerOperationAuthorizer(fn: OperationAuthorizer, options?: OperationAuthorizerOptions): void {
+  if (options?.needsInput !== undefined) {
+    fn.needsInput = options.needsInput;
+  }
   useAuthorizers().add(fn);
 }
 

@@ -576,10 +576,13 @@ An authorizer declares that it never looks at the input with `needsInput: false`
 `probe: false`, and reading `options.input` throws: a wrong declaration refuses the call.
 
 ```ts fragment
-registerOperationAuthorizer(
-  Object.assign(async context => context.getSession().isLogged() || "login required", { needsInput: false })
-);
+registerOperationAuthorizer(async context => context.getSession().isLogged() || "login required", {
+  needsInput: false
+});
 ```
+
+The option is kept on the function as its `needsInput` property, which can also be set directly
+(`Object.assign(authorizer, { needsInput: false })`).
 
 Any other authorizer is asked twice for an operation with an input. In probe mode it must answer `true` when its decision
 depends on the input, and it must not count the call:

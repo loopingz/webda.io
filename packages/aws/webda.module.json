@@ -1525,8 +1525,9 @@
             ]
           },
           "maxUploadSize": {
-            "description": "Maximum size accepted for a direct-to-bucket upload, undefined means no limit",
-            "returns": "the limit in bytes or undefined",
+            "default": "100 MB",
+            "description": "Maximum size accepted for a direct-to-bucket upload: the challenge must then announce a `size` within it\nMaximum size accepted for a direct-to-bucket upload (in bytes, or a size string like `\"2 GB\"`)",
+            "returns": "the limit in bytes, `\"100 MB\"` unless configured; undefined when code removed it",
             "type": [
               "string",
               "number"

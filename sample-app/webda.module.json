@@ -621,7 +621,7 @@
           "definitions": {
             "ResourceAcl": {
               "additionalProperties": false,
-              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return (ResourceAcl.from(this.acl ?? []) as ResourceAcl).canAct(context, action);\n}\n```",
+              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return ResourceAcl.from(this.acl ?? []).canAct(context, action);\n}\n```",
               "properties": {
                 "length": {
                   "description": "Gets or sets the length of the array. This is a number one higher than the highest index in the array.",
@@ -903,7 +903,7 @@
           "definitions": {
             "ResourceAcl": {
               "additionalProperties": false,
-              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return (ResourceAcl.from(this.acl ?? []) as ResourceAcl).canAct(context, action);\n}\n```",
+              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return ResourceAcl.from(this.acl ?? []).canAct(context, action);\n}\n```",
               "properties": {
                 "length": {
                   "description": "Gets or sets the length of the array. This is a number one higher than the highest index in the array.",
@@ -3877,7 +3877,7 @@
           "definitions": {
             "ResourceAcl": {
               "additionalProperties": false,
-              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return (ResourceAcl.from(this.acl ?? []) as ResourceAcl).canAct(context, action);\n}\n```",
+              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return ResourceAcl.from(this.acl ?? []).canAct(context, action);\n}\n```",
               "properties": {
                 "length": {
                   "description": "Gets or sets the length of the array. This is a number one higher than the highest index in the array.",
@@ -4543,7 +4543,7 @@
           "definitions": {
             "ResourceAcl": {
               "additionalProperties": false,
-              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return (ResourceAcl.from(this.acl ?? []) as ResourceAcl).canAct(context, action);\n}\n```",
+              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return ResourceAcl.from(this.acl ?? []).canAct(context, action);\n}\n```",
               "properties": {
                 "length": {
                   "description": "Gets or sets the length of the array. This is a number one higher than the highest index in the array.",
@@ -4874,7 +4874,7 @@
           "definitions": {
             "ResourceAcl": {
               "additionalProperties": false,
-              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return (ResourceAcl.from(this.acl ?? []) as ResourceAcl).canAct(context, action);\n}\n```",
+              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return ResourceAcl.from(this.acl ?? []).canAct(context, action);\n}\n```",
               "properties": {
                 "length": {
                   "description": "Gets or sets the length of the array. This is a number one higher than the highest index in the array.",
@@ -7384,7 +7384,7 @@
       "definitions": {
         "ResourceAcl": {
           "additionalProperties": false,
-          "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return (ResourceAcl.from(this.acl ?? []) as ResourceAcl).canAct(context, action);\n}\n```",
+          "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return ResourceAcl.from(this.acl ?? []).canAct(context, action);\n}\n```",
           "properties": {
             "length": {
               "description": "Gets or sets the length of the array. This is a number one higher than the highest index in the array.",
@@ -7463,7 +7463,7 @@
       "definitions": {
         "ResourceAcl": {
           "additionalProperties": false,
-          "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return (ResourceAcl.from(this.acl ?? []) as ResourceAcl).canAct(context, action);\n}\n```",
+          "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return ResourceAcl.from(this.acl ?? []).canAct(context, action);\n}\n```",
           "properties": {
             "length": {
               "description": "Gets or sets the length of the array. This is a number one higher than the highest index in the array.",

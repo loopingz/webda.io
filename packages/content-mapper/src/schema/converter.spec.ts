@@ -793,8 +793,14 @@ describe("less travelled conversions", () => {
     expect(Object.keys(properties.callable.properties!)).toEqual(["maybe"]);
   });
 
-  it("leaves a readonly tuple without constants as a bare array", () => {
-    expect(properties.readonlyPair).toEqual({ type: "array", description: "A readonly tuple that is not a constant." });
+  it("reads a readonly tuple without constants as the tuple it is", () => {
+    expect(properties.readonlyPair).toEqual({
+      type: "array",
+      description: "A readonly tuple that is not a constant.",
+      items: [{ type: "string" }, { type: "number" }],
+      minItems: 2,
+      maxItems: 2
+    });
   });
 
   it("closes an empty tuple", () => {
@@ -1026,5 +1032,169 @@ describe("setters declared on a generic base", () => {
       { description: "Resolves to the key itself for a single key, to a picked object for several." }
     ]);
     expect(Object.keys(owned.Input.definitions ?? {}).filter(key => key.includes("<T"))).toEqual([]);
+  });
+});
+
+describe("types that share a name, hold themselves or are keyed by numbers", () => {
+  let tmpDir: string;
+  let temporary: Session;
+
+  beforeAll(() => {
+    tmpDir = realpathSync(mkdtempSync(join(tmpdir(), "content-mapper-definitions-")));
+    mkdirSync(join(tmpDir, "src"), { recursive: true });
+    writeFileSync(
+      join(tmpDir, "tsconfig.json"),
+      JSON.stringify({
+        compilerOptions: { strict: true, strictPropertyInitialization: false, types: [], noEmit: true },
+        include: ["src/**/*"]
+      })
+    );
+    writeFileSync(join(tmpDir, "src", "a.ts"), `export class Address {\n  street: string;\n  city: string;\n}\n`);
+    writeFileSync(
+      join(tmpDir, "src", "b.ts"),
+      `export class Address {\n  lat: number;\n  lng: number;\n}\nexport interface Box<T> {\n  value: T;\n}\n`
+    );
+    writeFileSync(
+      join(tmpDir, "src", "main.ts"),
+      `import { Address as AddrA } from "./a";
+import { Address as AddrB, Box } from "./b";
+export class Order {
+  billing: AddrA;
+  shipping: AddrB;
+  /** Where it was sent before */
+  previous: AddrA;
+  boxes: Box<AddrA>;
+  crates: Box<AddrB>;
+  either: Box<AddrA | string>;
+  other: Box<AddrB | string>;
+}
+export interface Address {
+  line: string;
+  /** @x-webda-sealed */
+  inner: AddrB;
+}
+export interface Tree {
+  name: string;
+  left?: Tree;
+  right?: Tree;
+  kids: Tree[];
+  twigs: Tree[];
+  more: Tree[];
+  leaf: Leaf;
+}
+export interface Leaf {
+  shape: { depth: { size: number } };
+  tree?: Tree;
+}
+export type Chain = { label: string; next?: Chain; all: Record<string, Chain> };
+export class Odd {
+  byNumber: Record<number, string>;
+  indexed: { [id: number]: string };
+  pair: readonly [number, number];
+  constant: readonly ["a", 1];
+  listed: ArrayLike<number>;
+}
+`
+    );
+    temporary = openSession(join(tmpDir, "tsconfig.json"), tmpDir);
+  });
+  afterAll(() => {
+    temporary?.dispose();
+    rmSync(tmpDir, { recursive: true, force: true });
+  });
+
+  /**
+   * Convert a declaration of the main file
+   * @param name - its name
+   * @returns its schema
+   */
+  const convert = (name: string): JSONSchema7 => {
+    const main = temporary.ctx.program.getSourceFile(join(tmpDir, "src", "main.ts"))!;
+    const node = main.statements.find(statement => (statement as any).name?.text === name)!;
+    return new SchemaConverter({ project: temporary.ctx.project, checker: temporary.ctx.checker }).fromNode(node);
+  };
+
+  it("gives each of two types with the same name its definition", () => {
+    const order = convert("Order");
+    expect(Object.keys(order.definitions!)).toEqual([
+      "Address",
+      "Address$2",
+      "Box<Address>",
+      "Box<Address>$2",
+      "Box<string | Address>",
+      "Box<string | Address>$2"
+    ]);
+    expect(order.definitions!["Box<string | Address>$2"].properties!.value).toEqual({
+      anyOf: [{ type: "string" }, { $ref: "#/definitions/Address%242" }]
+    });
+    // The first one read keeps the name
+    expect(Object.keys(order.definitions!.Address.properties!)).toEqual(["city", "street"]);
+    expect(Object.keys(order.definitions!.Address$2.properties!)).toEqual(["lat", "lng"]);
+    expect(order.properties!.billing).toEqual({ $ref: "#/definitions/Address" });
+    expect(order.properties!.shipping).toEqual({ $ref: "#/definitions/Address%242" });
+    // A type read again keeps its key
+    expect(order.properties!.previous).toEqual({
+      $ref: "#/definitions/Address",
+      description: "Where it was sent before"
+    });
+    expect(order.definitions!["Box<Address>"].properties!.value).toEqual({ $ref: "#/definitions/Address" });
+    expect(order.definitions!["Box<Address>$2"].properties!.value).toEqual({ $ref: "#/definitions/Address%242" });
+    expect(order.properties!.crates).toEqual({ $ref: "#/definitions/Box%3CAddress%3E%242" });
+    // The same from one conversion to the next
+    expect(convert("Order")).toEqual(order);
+  });
+
+  it("keeps the name for the type of the document", () => {
+    const address = convert("Address");
+    expect(Object.keys(address.properties!)).toEqual(["inner", "line"]);
+    expect(address.properties!.inner).toEqual({ $ref: "#/definitions/Address%242", "x-webda-sealed": true });
+    expect(Object.keys(address.definitions!)).toEqual(["Address$2"]);
+  });
+
+  it("references a type that holds itself, without reading it again", () => {
+    const started = Date.now();
+    const tree = convert("Tree");
+    expect(Date.now() - started).toBeLessThan(5000);
+    expect(Object.keys(tree.definitions!)).toEqual(["Leaf", "Tree", "leaf$shape", "leaf$shape$depth"]);
+    const self = { $ref: "#/definitions/Tree" };
+    expect(tree.properties).toEqual({
+      name: { type: "string" },
+      left: self,
+      right: self,
+      kids: { type: "array", items: self },
+      twigs: { type: "array", items: self },
+      more: { type: "array", items: self },
+      leaf: { $ref: "#/definitions/Leaf" }
+    });
+    // The document is its own definition, kept for what references it
+    const { definitions, $schema, ...root } = tree;
+    expect($schema).toBeDefined();
+    expect(definitions!.Tree).toEqual(root);
+    expect(definitions!.Leaf.properties).toEqual({ shape: { $ref: "#/definitions/leaf%24shape" }, tree: self });
+    expect(definitions!.leaf$shape$depth.properties).toEqual({ size: { type: "number" } });
+
+    const leaf = convert("Leaf");
+    expect(Object.keys(leaf.definitions!)).toEqual(["Leaf", "Tree", "shape", "shape$depth"]);
+    expect(leaf.definitions!.Tree.properties!.leaf).toEqual({ $ref: "#/definitions/Leaf" });
+
+    // An alias of an inline type has a name too
+    const chain = convert("Chain");
+    expect(Object.keys(chain.definitions!)).toEqual(["Chain", "Record<string, Chain>"]);
+    expect(chain.properties!.next).toEqual({ $ref: "#/definitions/Chain" });
+    expect(chain.definitions!["Record<string, Chain>"].additionalProperties).toEqual({ $ref: "#/definitions/Chain" });
+  });
+
+  it("reads an object keyed by numbers as an object, and a read-only tuple as a tuple", () => {
+    const odd = convert("Odd");
+    expect(odd.definitions!["Record<number, string>"]).toMatchObject({
+      type: "object",
+      additionalProperties: { type: "string" }
+    });
+    expect(odd.properties!.indexed).toEqual({ $ref: "#/definitions/indexed" });
+    expect(odd.definitions!.indexed).toEqual({ type: "object", additionalProperties: { type: "string" } });
+    expect(odd.properties!.pair).toEqual({ type: "array", items: { type: "number" }, minItems: 2, maxItems: 2 });
+    expect(odd.properties!.constant).toEqual({ type: "array", const: ["a", 1] });
+    // What has a length is still read by position
+    expect(odd.properties!.listed).toMatchObject({ type: "array", items: { type: "number" } });
   });
 });

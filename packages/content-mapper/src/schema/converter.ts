@@ -139,6 +139,12 @@ export class SchemaConverter {
 
   /** Sub-schemas hoisted out of the current document. */
   private definitions: Record<string, JSONSchema7> = {};
+  /** The definition key of each named type of the current document, by {@link identityOf}. */
+  private definitionKeys = new Map<string, string>();
+  /** The definition keys of the current document that are taken. */
+  private takenKeys = new Set<string>();
+  /** The types whose shape is being read, by {@link identityOf}, with their definition key. */
+  private inProgress = new Map<string, string>();
   /** Fallback resolution context when a property has no declaration. */
   private targetNode: Node | undefined;
 
@@ -194,6 +200,9 @@ export class SchemaConverter {
    */
   private document(type: Type, typeName: string, node: Node | undefined): JSONSchema7 {
     this.definitions = {};
+    this.definitionKeys.clear();
+    this.takenKeys.clear();
+    this.inProgress.clear();
     this.targetNode = node;
 
     const root: JSONSchema7 = {};
@@ -212,17 +221,24 @@ export class SchemaConverter {
    *
    * A definition can itself be a bare `$ref` — an anonymous object registered
    * under a union-branch path, for instance — so the chain is followed to the
-   * end and every consumed definition removed.
+   * end and every consumed definition removed, unless the document references it.
    * @param result - the document to flatten, mutated in place
    */
   private inlineRootRef(result: JSONSchema7): void {
+    const inlined: [reference: string, key: string, target: JSONSchema7][] = [];
     while (result.$ref && result.definitions) {
       const key = decodeURIComponent(result.$ref.replace("#/definitions/", ""));
       const target = result.definitions[key];
       if (!target) break;
+      inlined.push([result.$ref, key, target]);
       delete result.$ref;
       delete result.definitions[key];
       Object.assign(result, target);
+    }
+    // A type that holds itself (`children: Category[]`) still references its definition
+    const body = JSON.stringify(result);
+    for (const [reference, key, target] of inlined) {
+      if (body.includes(JSON.stringify(reference))) result.definitions![key] = target;
     }
     if (result.definitions && Object.keys(result.definitions).length === 0) delete result.definitions;
   }
@@ -553,7 +569,22 @@ export class SchemaConverter {
     // For alias-based utility types (`Partial<T>`, `Pick<T, K>`) the apparent
     // type is the one with enumerable properties.
     const structural = this.structuralType(type);
-    const shape = this.objectShape(structural, path);
+    // A type that holds itself is a reference to the definition being built: reading its shape again, down to the
+    // depth limit, would take a time that grows with each reference and leave a truncated schema behind.
+    const identity = this.identityOf(type);
+    const open = this.inProgress.get(identity);
+    if (open !== undefined) {
+      this.reference(definition, open, definition[SEALED_KEYWORD] === true);
+      return KEEP;
+    }
+    const key = this.definitionKey(identity, typeName, path);
+    this.inProgress.set(identity, key);
+    let shape: JSONSchema7;
+    try {
+      shape = this.objectShape(structural, path);
+    } finally {
+      this.inProgress.delete(identity);
+    }
     if (path !== "/" && this.mode === "dto-out") {
       // Its serialiser may hide any of these attributes
       const method = (["toDTO", "toJSON"] as const).find(name => this.undeclared(type, name));
@@ -568,7 +599,8 @@ export class SchemaConverter {
       return KEEP;
     }
 
-    this.registerDefinition(typeName, merged, definition, path);
+    this.definitions[key] = { ...merged };
+    this.reference(definition, key, merged[SEALED_KEYWORD] === true);
     return KEEP;
   }
 
@@ -613,7 +645,11 @@ export class SchemaConverter {
     const schema: JSONSchema7 = { type: "object" };
     const depth = (path.match(/\//g) ?? []).length;
 
-    const indexType = this.checker.getIndexTypeOfType(type, IndexKind.String);
+    // The keys of a JSON object are strings: `Record<number, T>` and `{ [id: number]: T }` are read as objects too.
+    // Not the class of an array, read here for its attributes: its numeric index is its items.
+    const indexType =
+      this.checker.getIndexTypeOfType(type, IndexKind.String) ??
+      (this.checker.isArrayLikeType(type) ? undefined : this.checker.getIndexTypeOfType(type, IndexKind.Number));
     if (indexType) {
       const indexSchema: JSONSchema7 = {};
       this.property(indexType, indexSchema, joinPath(path, "[key: string]"), undefined, depth + 1);
@@ -770,22 +806,67 @@ export class SchemaConverter {
   }
 
   /**
-   * Register a schema under a definition key and rewrite the slot as a `$ref`.
+   * The definition key of a type.
+   *
+   * It is the name of the type. Two types can have the same one, as two classes `Address` of two files, or the
+   * `Box<Address>` of each: the second one read gets `Address$2`, so that a value of one is not checked against the
+   * other. The properties are read in the order they are declared, so the keys are the same from one build to the next.
    *
    * Inline object types stringify to their whole shape, which makes a useless
    * key, so those fall back to the schema path.
+   * @param identity - what {@link identityOf} gives for the type
    * @param rawKey - stringified type
-   * @param source - the schema to store
-   * @param slot - the caller's schema object, emptied and replaced by a `$ref`
    * @param path - schema path, used when the key is unusable
+   * @returns the key
    */
-  private registerDefinition(rawKey: string, source: JSONSchema7, slot: JSONSchema7, path: string): void {
-    const key = rawKey.startsWith("{") || rawKey.endsWith('">') ? path.substring(1).replace(/\//g, "$") : rawKey;
-    this.definitions[key] = { ...source };
+  private definitionKey(identity: string, rawKey: string, path: string): string {
+    if (rawKey.startsWith("{") || rawKey.endsWith('">')) return path.substring(1).replace(/\//g, "$");
+    let key = this.definitionKeys.get(identity);
+    if (key !== undefined) return key;
+    key = rawKey;
+    for (let count = 2; this.takenKeys.has(key); count++) key = `${rawKey}$${count}`;
+    this.takenKeys.add(key);
+    this.definitionKeys.set(identity, key);
+    return key;
+  }
+
+  /**
+   * What tells a type from another one written the same: its declaration, and the one of each of its type arguments.
+   *
+   * The checker has a type for each place an inline type is written at: `Info<{ width: number }>` on two attributes is
+   * two types, and one definition. An inline type is told by how it is written.
+   * @param type - the type
+   * @returns a text that two types share when they are the same declaration with the same arguments
+   */
+  private identityOf(type: Type): string {
+    const alias = type.getAliasSymbol();
+    const symbol = alias ?? type.getSymbol();
+    if (symbol && (alias || !isAnonymous(type))) {
+      const typeArguments = [
+        ...type.getAliasTypeArguments(),
+        ...(type.isTypeReference() ? this.checker.getTypeArguments(type as TypeReference) : [])
+      ];
+      return `${symbol.id}<${typeArguments.map(argument => this.identityOf(argument)).join(",")}>`;
+    }
+    if (type.isUnionType())
+      return type
+        .getTypes()
+        .map(member => this.identityOf(member))
+        .join("|");
+    return this.checker.typeToString(type);
+  }
+
+  /**
+   * Rewrite a slot as a `$ref` to a definition.
+   * @param slot - the caller's schema object, emptied and replaced by a `$ref`
+   * @param key - the definition key
+   * @param sealed - whether the definition is sealed
+   */
+  private reference(slot: JSONSchema7, key: string, sealed: boolean): void {
     for (const existing of Object.keys(slot)) delete slot[existing];
     slot.$ref = `#/definitions/${encodeURIComponent(key)}`;
     // The property is what a consumer inspects, not the shared definition behind the `$ref`
-    if (source[SEALED_KEYWORD]) slot[SEALED_KEYWORD] = true;
+    if (sealed) slot[SEALED_KEYWORD] = true;
   }
 
   /**
@@ -1305,10 +1386,12 @@ export class SchemaConverter {
     if (target.readonly) {
       // A readonly tuple of literals is a single constant value.
       const constants = items.map(item => item.const).filter(value => value !== undefined);
-      if (constants.length === items.length) definition.const = constants;
-      delete definition.items;
-      delete definition.minItems;
-      delete definition.maxItems;
+      if (constants.length === items.length) {
+        definition.const = constants;
+        delete definition.items;
+        delete definition.minItems;
+        delete definition.maxItems;
+      }
     }
     return KEEP;
   }
@@ -1318,14 +1401,16 @@ export class SchemaConverter {
    *
    * Mapped types are excluded explicitly: the checker synthesises a numeric
    * index signature for some of them, which would otherwise read as an array.
+   * So is an object that only has a numeric index signature.
    * @param type - the type to test
    * @returns true when array-like
    */
   private isArrayLike(type: Type): boolean {
     if (objectFlagsOf(type) & ObjectFlags.Mapped) return false;
     if (this.checker.isArrayLikeType(type)) return true;
-    if (this.checker.getIndexTypeOfType(type, IndexKind.Number)) return true;
-    return false;
+    // `{ [id: number]: T }` is an object keyed by numbers; what is read by position has a length
+    if (!this.checker.getIndexTypeOfType(type, IndexKind.Number)) return false;
+    return this.checker.getPropertyOfType(type, "length") !== undefined;
   }
 
   /**

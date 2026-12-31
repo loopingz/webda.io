@@ -169,6 +169,31 @@ export async function WaitFor<T = any>(
 }
 
 /**
+ * Wait for promises to settle, for a time at most.
+ *
+ * @param promises - What to wait for: a rejection counts as settled.
+ * @param timeoutMs - Longest wait in milliseconds; `0` or less waits without limit.
+ * @returns `false` when the time elapsed before every promise settled.
+ */
+export async function settledWithin(promises: Iterable<Promise<unknown>>, timeoutMs: number): Promise<boolean> {
+  const done = Promise.allSettled(promises).then(() => true);
+  if (!(timeoutMs > 0)) {
+    return done;
+  }
+  let timer: NodeJS.Timeout | undefined;
+  try {
+    return await Promise.race([
+      done,
+      new Promise<boolean>(resolve => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+      })
+    ]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/**
  * A Promise subclass that can be cancelled via its `cancel()` method.
  * All active instances are tracked so that `cancelAll()` can terminate them at once.
  */

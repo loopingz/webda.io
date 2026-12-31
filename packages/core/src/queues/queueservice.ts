@@ -3,6 +3,7 @@ import { ServiceParameters } from "../services/serviceparameters.js";
 import {
   CancelableLoopPromise,
   CancelablePromise,
+  settledWithin,
   WaitDelayer,
   WaitDelayerDefinition,
   WaitDelayerFactories
@@ -250,20 +251,7 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
       return;
     }
     const timeoutMs = useCore().getParameters().stopTimeout ?? DEFAULT_STOP_TIMEOUT;
-    const done = Promise.allSettled(works).then(() => true);
-    if (!(timeoutMs > 0)) {
-      await done;
-      return;
-    }
-    let timer: NodeJS.Timeout | undefined;
-    const inTime = await Promise.race([
-      done,
-      new Promise<boolean>(resolve => {
-        timer = setTimeout(() => resolve(false), timeoutMs);
-      })
-    ]);
-    clearTimeout(timer);
-    if (!inTime) {
+    if (!(await settledWithin(works, timeoutMs))) {
       this.log(
         "ERROR",
         `${this.getName()}: messages are still being processed ${timeoutMs}ms after the consumer was cancelled (stopTimeout): it ends without them`

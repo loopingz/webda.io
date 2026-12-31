@@ -119,6 +119,8 @@ In `migration-<store name>`, the name of the store is in lowercase, with `-` for
 
 Losing a lease stops what `deregisteredFn` stops, not what already runs. For the crons: the next ticks are not scheduled anymore, and a tick that waited behind a suspension is skipped with a warning, but an operation in progress runs to its end, on an instance that does not lead anymore. `CronService` logs it as a warning (`<n> cron run(s) in progress end without the cron lease`), and another instance can run the next tick of the same cron meanwhile. An operation that must not overlap with its next run checks `useCluster().isLeader("cron")` before its writes, or makes them conditional.
 
+When the instance stops (SIGINT, SIGTERM, `CronService.stop()`), no other tick starts and the runs in progress are waited for, for the `stopTimeout` application parameter at most (30 seconds by default): the services they use are stopped after them. A run that takes longer is logged as an error (`<n> cron run(s) still in progress`) and cut by the end of the process.
+
 ## Backends
 
 Configure one cluster service. `useCluster()` returns the first `ClusterService` of the application.

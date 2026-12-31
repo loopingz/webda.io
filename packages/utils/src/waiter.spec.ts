@@ -6,6 +6,7 @@ import {
   CancelableLoopPromise,
   CancelablePromise,
   nextTick,
+  settledWithin,
   WaitDelayerFactories,
   WaitExponentialDelay,
   WaitFor,
@@ -279,6 +280,20 @@ class WaiterTest {
     await promise;
     release();
     await cancelled;
+  }
+
+  @test
+  async settledWithin() {
+    const later = (ms: number, fail = false) =>
+      new Promise<void>((resolve, reject) => setTimeout(fail ? () => reject(new Error("failed")) : resolve, ms));
+    // A rejection is settled too
+    assert.strictEqual(await settledWithin([later(5), later(10, true)], 1000), true);
+    assert.strictEqual(await settledWithin([], 1000), true);
+    const start = Date.now();
+    assert.strictEqual(await settledWithin([later(5), later(300)], 30), false);
+    assert.ok(Date.now() - start < 250);
+    // Without limit
+    assert.strictEqual(await settledWithin(new Set([later(40)]), 0), true);
   }
 
   @test

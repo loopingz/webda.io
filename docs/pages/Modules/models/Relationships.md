@@ -331,8 +331,11 @@ Limits:
 - The cascade runs at system level: only the first delete is permission checked (`canAct`), as in SQL
 - It is best effort and event driven, not transactional; a `RESTRICT` reached deeper in a cascade fails it once the
   objects above are deleted
-- The dependents through a link array or map are found by reading every object of the dependent model: prefer single
-  links (`ManyToOne`) for large collections
+- The dependents through a list of keys are queried (`attribute CONTAINS key`). The ones through a list of links with
+  their data or through a map are found by reading every object of the dependent model: prefer single links
+  (`ManyToOne`) or lists of keys for large collections
+- `SET_NULL` removes an item of a list by its position, read just before: a list written at the same moment can lose
+  another item
 - Store-native constraints are separate: `@webda/sql-schema` derives the `ON DELETE` of its foreign keys from the
   same policies (`SET_NULL` → `SET NULL`, `NONE` → `NO ACTION`)
 

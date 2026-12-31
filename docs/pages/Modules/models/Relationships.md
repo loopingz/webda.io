@@ -194,7 +194,8 @@ export class UserFollow extends Model {
 ## ModelsMapped — Copies of the models that link back
 
 `ModelsMapped<T, Link, Attributes>` is the read-only list of the models `T` whose `Link` targets this model: for each
-of them, the copied `Attributes` and its `uuid`. It avoids a query when a page only needs a few attributes of each.
+of them, the copied `Attributes` and its `uuid`. It avoids a query when a page only needs a few attributes of each. A copied
+link holds its JSON form, the key of its target: `"c1"` for a `ModelLink`.
 
 ```typescript
 import { UuidModel, ModelLink, ModelsMapped } from "@webda/models";

@@ -52,6 +52,10 @@ export interface MappedAttribute {
    * Attributes copied in each item, `uuid` aside
    */
   attributes: string[];
+  /**
+   * The copied attributes that are links: an item holds their keys
+   */
+  links: string[];
 }
 
 /**
@@ -268,6 +272,7 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
       for (const map of metadata.Relations.maps ?? []) {
         const relations = (models[map.model] as any)?.Metadata?.Relations;
         if (!relations) continue;
+        const links = [relations.parent, ...(relations.links ?? [])].map((link: any) => link?.attribute);
         const entry: MappedAttribute = {
           owner: identifier,
           attribute: map.attribute,
@@ -277,7 +282,8 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
             relations.parent?.attribute === map.targetLink
               ? "PARENT"
               : (relations.links?.find((link: any) => link.attribute === map.targetLink)?.type ?? "LINK"),
-          attributes: map.targetAttributes.filter((attribute: string) => attribute !== "uuid")
+          attributes: map.targetAttributes.filter((attribute: string) => attribute !== "uuid"),
+          links: map.targetAttributes.filter((attribute: string) => links.includes(attribute))
         };
         mapped.set(map.model, [...(mapped.get(map.model) ?? []), entry]);
         owned.set(identifier, [...(owned.get(identifier) ?? []), entry]);
@@ -356,6 +362,8 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
 
   /**
    * Item of an object in a `ModelsMapped`
+   *
+   * A link is copied as its JSON form, its key: in an item, a store would serialize the link object itself.
    * @param map - the attribute
    * @param uuid - the uid of the object
    * @param object - the object
@@ -364,7 +372,9 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
   protected itemOf(map: MappedAttribute, uuid: string, object: any): MappedItem {
     const item: MappedItem = { uuid };
     for (const attribute of map.attributes) {
-      if (object[attribute] !== undefined) item[attribute] = object[attribute];
+      const value = object[attribute];
+      if (value === undefined) continue;
+      item[attribute] = map.links.includes(attribute) ? JSON.parse(JSON.stringify(value)) : value;
     }
     return item;
   }

@@ -31,7 +31,7 @@ export type Ace = {
  *
  * ```ts
  * async canAct(context: IOperationContext, action: string) {
- *   return ResourceAcl.from(this.acl ?? []).canAct(context, action);
+ *   return (ResourceAcl.from(this.acl ?? []) as ResourceAcl).canAct(context, action);
  * }
  * ```
  */

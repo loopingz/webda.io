@@ -76,7 +76,7 @@ nothing (the tables are already typed). A `tables` override must be a lowercase 
 Every column is created **nullable** (the model schema validates `required`); foreign keys are `DEFERRABLE INITIALLY
 DEFERRED`, so self references and cycles insert in one transaction.
 
-```ts
+```ts fragment
 class User extends UuidModel {
   /** @Unique */
   email: string;

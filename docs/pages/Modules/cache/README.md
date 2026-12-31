@@ -44,7 +44,7 @@ An annotation is typed `CacheAnnotation`, exported by `@webda/cache`.
 
 ## Usage
 
-```typescript
+```typescript fragment
 import { ObjectCache, ProcessCache, createCacheAnnotation } from "@webda/cache";
 
 // Per-instance cache — each class instance has its own cache

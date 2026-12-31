@@ -8,7 +8,7 @@ A flow is an `async` method of a class extending `Workflow`, in a file whose nam
 body is **never executed**: `webdac build` compiles it into the workflow graph and stores it in `webda.module.json`
 under `flows`. At startup, `WorkflowService` registers every flow as an operation, with its `@Cron`s.
 
-```ts title="src/order.flow.ts"
+```ts no-check title="src/order.flow.ts"
 import { Cron, Wait, Workflow } from "@webda/workflow";
 
 export class OrderFlows extends Workflow {

@@ -80,7 +80,7 @@ migrations), never with client input.
 
 ## Usage
 
-```typescript
+```typescript fragment
 import { Service } from "@webda/core";
 import { Bean, Inject } from "@webda/core";
 import { ElasticSearchService } from "@webda/elasticsearch";

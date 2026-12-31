@@ -60,7 +60,7 @@ export class ApplicationUser extends User {
 
 For a behavior, resolve the policy using its owning class and attribute:
 
-```typescript
+```typescript fragment
 const policy = useBehaviorParameters(this.parent.instance.constructor, this.parent.attribute, MyBehavior);
 ```
 

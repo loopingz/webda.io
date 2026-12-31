@@ -67,10 +67,13 @@ export class Post extends Model {
 
 ## Emitting events from a model
 
-```typescript
+```typescript fragment
 // In an @Operation method or service
 export class Post extends Model {
-  // ...
+  [WEBDA_PRIMARY_KEY] = ["slug"] as const;
+  [WEBDA_EVENTS]: ModelEvents<this> & PostEvents<this>;
+  slug!: string;
+  status!: "draft" | "published" | "archived";
 
   async publish(destination: "linkedin" | "twitter"): Promise<string> {
     this.status = "published";
@@ -85,7 +88,7 @@ export class Post extends Model {
 
 ## Listening to events on a repository
 
-```typescript
+```typescript fragment
 import { Post } from "./models/Post.model";
 
 // Listen on the Post repository for any Created event
@@ -102,7 +105,7 @@ Post.getRepository().on("Updated", ({ object, previous }) => {
 
 In Webda services, subscribe on the model repository with `useRepository(Model).on(...)`, for example in `init()`:
 
-```typescript
+```typescript fragment
 import { Bean, Service, useRepository } from "@webda/core";
 import { Post } from "../models/Post.model";
 
@@ -126,7 +129,7 @@ export class NotificationService extends Service {
 
 A model is read to look at it, or to change it. The read says which:
 
-```typescript
+```typescript fragment
 const post = await Post.ref("hello-world").get(); // read-only
 post.title = "New Title"; // does not compile
 await post.save(); // does not compile, and throws if a cast hides it
@@ -140,7 +143,9 @@ await editable.save(); // nothing changed: nothing is written
 
 - `get()`, `getOrNull()`, `query()`, `iterate()` and the links (`comment.post.get()`) return a `ReadOnly<Model>`: the
   attributes of the model cannot be assigned and it has no `save()`. Only the type says so: nothing is frozen, and the
-  `save()` of a model that was read this way throws.
+  `save()` of a model that was read this way throws. `ReadOnly<T>` (`@webda/models`) is one level deep: an object or a
+  list that the model holds can still be changed (`post.meta.views++` compiles), but nothing records the change, so
+  no `save()` writes it. Take the editable form first.
 - `getForUpdate()` returns the editable model. A read-only model gives its editable form with `forUpdate()`: the same
   object, so what one shows the other shows too. There is no cache of the objects: two reads of the same record are two
   objects.
@@ -168,10 +173,25 @@ await editable.save(); // nothing changed: nothing is written
 - The generated `PATCH` writes the attributes of its input. The generated `PUT` and the GraphQL update replace the
   object: they use `saveWhole(object)`, which writes every attribute of a model that was read.
 
+Two functions of `@webda/core` save the editable model another way:
+
+```typescript fragment
+import { saveWhen, saveWhole } from "@webda/core";
+
+const order = await Order.ref(uuid).getForUpdate();
+order.status = "shipped";
+await saveWhen(order, "status", "paid"); // only if the stored status is still "paid", in one atomic write
+
+await saveWhole(order); // every attribute, changed or not: what a PUT does
+```
+
+`saveWhen` throws like a conditional write when the record holds another value, see
+[Repositories](../../Concepts/Stores/Repositories.md).
+
 `patch()` writes without the model being editable, on a reference or on a model that was read, and updates the object
 in memory. Its keys are attributes or paths:
 
-```typescript
+```typescript fragment
 await Post.ref("hello-world").patch({ status: "archived", "meta.views": 0 });
 await post.patch({ "meta.reviewer": undefined }); // removes the key
 ```
@@ -215,9 +235,11 @@ The editable model records what is changed through it. It cannot follow:
 
 To set fields on a new object, define `prepareCreate(context)`: the DomainService (and GraphQL) call it after loading the client input and before the `"create"` check:
 
-```typescript
+```typescript fragment
 export class Post extends Model {
-  // ...
+  [WEBDA_PRIMARY_KEY] = ["slug"] as const;
+  slug!: string;
+  title!: string;
 
   prepareCreate(context: IOperationContext): void {
     // Auto-populate slug from title if not provided

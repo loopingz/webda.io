@@ -31,9 +31,9 @@ It is used to query on the opposite side of the relation.
 
 With this example: `ModelRelated<Company, Country, "country">`.
 
-If the opposite side is a `ModelLink`, it will add a query like `Company.query("country = ${this.getUuid()}")`, so you when you call `country.companies.query("sector = 'IT'")`, it will return all companies in the IT sector in the country running in reality this query `country = ${this.getUuid()} AND sector = 'IT'`.
+If the opposite side is a `ModelLink`, it will add a query like `Company.query("country = ${this.getUUID()}")`, so you when you call `country.companies.query("sector = 'IT'")`, it will return all companies in the IT sector in the country running in reality this query `country = ${this.getUUID()} AND sector = 'IT'`.
 
-If the opposite side is a `ModelLinksSimpleArray`, it will add a query like `Company.query("country CONTAINS ${this.getUuid()}")`, so you when you call `country.companies.query("sector = 'IT'")`, it will return all companies in the IT sector in the country running in reality this query `country CONTAINS ${this.getUuid()} AND sector = 'IT'`.
+If the opposite side is a `ModelLinksSimpleArray`, it will add a query like `Company.query("country CONTAINS ${this.getUUID()}")`, so you when you call `country.companies.query("sector = 'IT'")`, it will return all companies in the IT sector in the country running in reality this query `country CONTAINS ${this.getUUID()} AND sector = 'IT'`.
 
 # ModelLinksSimpleArray
 
@@ -48,7 +48,10 @@ This attribute is used to define a n:m relation between models. It is an array o
 
 When overriding built-in models such as `Webda/User` or `Webda/Ident`, relation symmetry between query and link attributes must be maintained:
 
-```typescript
+```typescript no-check
+import { Ident, User } from "@webda/core";
+import type { ModelLink, ModelRelated } from "@webda/models";
+
 export class AppUser extends User {
   _idents: ModelRelated<AppIdent, AppUser, "_user">;
 }
@@ -75,7 +78,7 @@ If an app defines a custom user (e.g. `App/User`) managed by a dedicated store (
 To resolve it:
 
 1. **Override the reverse link in your custom Ident**:
-   ```typescript
+   ```typescript fragment
    export class AppIdent extends Ident {
      declare _user: ModelLink<AppUser>;
    }

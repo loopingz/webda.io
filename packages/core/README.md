@@ -144,9 +144,9 @@ class MyService extends Service {
   @Inject("params:mailer", "Mailer")
   mailer: Mailer;
 
-  // Optional injection
+  // Optional injection: undefined when the application has no such service
   @Inject("NotificationService", undefined, true)
-  notifications?: NotificationService;
+  notifications?: Service;
 }
 ```
 
@@ -209,8 +209,8 @@ import { WebdaError } from "@webda/core";
 
 throw new WebdaError.NotFound("User not found");
 throw new WebdaError.Forbidden("Insufficient permissions");
-throw new WebdaError.BadRequest("Invalid input", "VALIDATION_ERROR");
-throw new WebdaError.Redirect("https://example.com/new-location");
+throw new WebdaError.BadRequest("Invalid input", { field: "email" }); // message, then optional details
+throw new WebdaError.Redirect("Moved", "https://example.com/new-location"); // message, then location
 ```
 
 ## Ecosystem
@@ -238,7 +238,7 @@ throw new WebdaError.Redirect("https://example.com/new-location");
 - [Stores](../../docs/pages/Modules/core/Stores.md) — Store contract, query interface, events
 - [Context](../../docs/pages/Modules/core/Context.md) — `WebContext`, sessions, request lifecycle
 - [Routing](../../docs/pages/Modules/core/Routing.md) — `@Route`, `@Operation`, REST auto-generation
-- [Events](../../docs/pages/Modules/core/Events.md) — `Core.on`, store events, `@On` decorator
+- [Events](../../docs/pages/Modules/core/Events.md) — `useCoreEvents`, repository events, model and service events
 - [Errors](../../docs/pages/Modules/core/Errors.md) — WebdaError hierarchy and HTTP status mapping
 - [Logging](../../docs/pages/Modules/core/Logging.md) — `useLog` + `@webda/workout` integration
 - [CLI](../../docs/pages/Modules/core/CLI.md) — `webda` runtime commands

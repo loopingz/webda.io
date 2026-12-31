@@ -10,8 +10,12 @@ Roles come from the current user (`user.getRoles()`): the session holds a copy t
 
 ```typescript
 import { RoleModel } from "@webda/core";
+import { WEBDA_PRIMARY_KEY } from "@webda/models";
 
 export class MyModel extends RoleModel {
+  [WEBDA_PRIMARY_KEY] = ["uuid"] as const;
+  uuid: string;
+
   getRolesMap() {
     return {
       get: "viewer",

@@ -133,7 +133,7 @@ policy:
 Override `getSinkPolicy()` to accept more or less, and call `checkSink()` when a subscription is created or updated to
 refuse a sink early (the resolved address is checked again on every delivery):
 
-```typescript
+```typescript fragment
 import { Service } from "@webda/core";
 import { checkOutboundPolicy, type OutboundPolicy } from "@webda/utils";
 
@@ -180,7 +180,7 @@ other request to an address your application did not choose.
 
 ## Usage
 
-```typescript
+```typescript fragment
 import {
   CloudEventHandler,
   CloudEventsReceiver,
@@ -230,7 +230,7 @@ const sub = new WebhookSubscription();
 sub.sink = "https://receiver.example.com/hook";
 sub.types = ["com.myapp.order.created"];
 sub.checkSink(); // throws when the sink policy refuses the address
-await sub.emit(event); // sent only when the event matches types and filters, and canReceive accepts it
+await sub.emit(event as CloudEvent); // sent only when the event matches types and filters, and canReceive accepts it
 ```
 
 ## Reference

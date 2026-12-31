@@ -9,7 +9,7 @@ With several replicas, every instance runs every timer. Work that must run once 
 
 ## whenLeader
 
-```typescript
+```typescript fragment
 import { whenLeader } from "@webda/core";
 
 export class MyService extends Service {
@@ -43,7 +43,7 @@ A process can be suspended (paused container, laptop, long garbage collection) w
 resumed, it can run a waiting timer before its `deregisteredFn`. `isLeader()` compares the clock with the lease: call it
 before the write that only the leader may do. The crons of `CronService` and of the async scheduler do it before each tick.
 
-```typescript
+```typescript fragment
 async poll() {
   const changes = await this.compute();
   if (!useCluster().isLeader()) return;

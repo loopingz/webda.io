@@ -82,7 +82,7 @@ export const Trace = createMethodDecorator(
 
 ## Step 2 — Apply the decorator
 
-```typescript
+```typescript fragment
 // src/services/post.service.ts
 import { Trace } from "./decorators/trace";
 
@@ -116,7 +116,7 @@ And when `publish("hello-world", "twitter")` is called:
 
 ## Step 3 — Inspect metadata at runtime
 
-```typescript
+```typescript fragment
 import { getMetadata } from "@webda/decorators";
 import { PostService } from "./services/post.service";
 
@@ -150,7 +150,7 @@ export const Deprecated = createClassDecorator(
         );
         super(...args);
       }
-    };
+    } as unknown as typeof cls;
   }
 );
 
@@ -189,14 +189,14 @@ class Config {
 
 All decorators created with these factories support **both call styles**:
 
-```typescript
+```typescript fragment
 // Without parentheses — no arguments
 @Trace
-method() {}
+first() {}
 
 // With parentheses — with arguments
 @Trace({ label: "my-method", args: true })
-method() {}
+second() {}
 ```
 
 The dispatch logic in `createMethodDecorator` detects which style is in use by checking whether the first two arguments match a TC39 decorator signature.

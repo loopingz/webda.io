@@ -163,7 +163,7 @@ They select the operation commands (`@Operation`, from `.webda/operations.json`)
 
 Replacing a framework command with a subclass, for example a `serve` taking a hub address:
 
-```typescript
+```typescript fragment
 class RunnerHttpServer extends HttpServer {
   @Command("serve", { description: "Start the runner" })
   async serve(bind: string = "127.0.0.1", port: number = 18080, connect: string = "wss://hub.example.com") {

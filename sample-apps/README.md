@@ -112,8 +112,8 @@ For more information about the Webda framework:
 After completing these samples, you can:
 
 1. **Build your own models** - Apply what you learned to your domain
-2. **Swap repositories** - Use DynamoRepository, MongoRepository, or SQLRepository instead of MemoryRepository
-3. **Add REST APIs** - Use @webda/core services to expose your models via REST
+2. **Change the storage** - Storage is configuration: set the store service of `webda.config.json` to `Webda/FileStore`, `Webda/MongoStore`, `Webda/PostgresStore` or `Webda/DynamoStore`. The models do not change
+3. **Use the other transports** - The blog sample already serves its models over REST, GraphQL and gRPC: see its [README](./blog-system/README.md)
 4. **Deploy** - Use the deployers of @webda/aws, @webda/oci or @webda/kubernetes
 
 ## 🤝 Contributing

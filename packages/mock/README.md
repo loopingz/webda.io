@@ -49,15 +49,15 @@ import { generate, generateGraph } from "@webda/mock";
 
 // Annotate your model fields
 class Post {
-  @Mock.word accessor title!: string;
-  @Mock.lorem({ paragraphs: 1 }) accessor body!: string;
-  @Mock.pastDate() accessor publishedAt!: Date;
+  @Mock.word title!: string;
+  @Mock.lorem({ paragraphs: 1 }) body!: string;
+  @Mock.pastDate() publishedAt!: Date;
 }
 
 class User {
-  @Mock.firstName accessor firstName!: string;
-  @Mock.email accessor email!: string;
-  @Mock.integer({ min: 18, max: 99 }) accessor age!: number;
+  @Mock.firstName firstName!: string;
+  @Mock.email email!: string;
+  @Mock.integer({ min: 18, max: 99 }) age!: number;
 }
 
 // Generate 5 deterministic posts (seed=42)
@@ -77,9 +77,9 @@ import { AnthropicProvider } from "@webda/mock";
 const ai = new AnthropicProvider({ apiKey: process.env.ANTHROPIC_API_KEY });
 
 class Product {
-  @Mock.word accessor name!: string;
+  @Mock.word name!: string;
   @Mock.ai({ prompt: "One-sentence marketing tagline for a fictional product." })
-  accessor tagline!: string;
+  tagline!: string;
 }
 
 const products = await generate(Product, { count: 3, mode: "demo", ai });
@@ -90,11 +90,11 @@ const products = await generate(Product, { count: 3, mode: "demo", ai });
 ```typescript
 class Order {
   // One existing Customer from the session pool (a new one when the pool has none)
-  @Mock({ kind: "linkExisting", options: { model: Customer } }) accessor customer!: ModelLink<Customer>;
+  @Mock({ kind: "linkExisting", options: { model: Customer } }) customer!: ModelLink<Customer>;
   // Always a new Address
-  @Mock({ kind: "linkNew", options: { model: () => Address } }) accessor shipping!: ModelLink<Address>;
+  @Mock({ kind: "linkNew", options: { model: () => Address } }) shipping!: ModelLink<Address>;
   // 1 to 5 distinct Products: pooled first, then new ones
-  @Mock({ kind: "count", options: { min: 1, max: 5, model: Product } }) accessor items!: ModelLinksSimpleArray<Product>;
+  @Mock({ kind: "count", options: { min: 1, max: 5, model: Product } }) items!: ModelLinksSimpleArray<Product>;
 }
 ```
 

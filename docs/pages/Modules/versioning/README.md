@@ -34,7 +34,7 @@ pnpm add @webda/versioning
 
 ## Usage
 
-```typescript
+```typescript fragment
 import { diff, patch, merge3, resolve } from "@webda/versioning";
 import type { VersioningConfig } from "@webda/versioning";
 
@@ -96,7 +96,7 @@ larger than the document and the delta together.
 `patch` and `reverse` accept whatever `diff` produced: `maxSize` applies to them only when you give `limits` or a
 `budget`. Give one for a delta sent by a client:
 
-```typescript
+```typescript fragment
 const document = patch(stored, received, { limits: { maxSize: 1_000_000 } });
 ```
 
@@ -107,7 +107,7 @@ later one.
 
 To bound several calls together, for instance the deltas of one request, share a budget:
 
-```typescript
+```typescript fragment
 import { patch, VersioningBudget } from "@webda/versioning";
 
 const budget = new VersioningBudget({ maxSteps: 1_000_000 });

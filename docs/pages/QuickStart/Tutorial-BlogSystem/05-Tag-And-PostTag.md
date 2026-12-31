@@ -15,7 +15,7 @@ sidebar_label: "05 — Tag + PostTag"
 
 ### 1. Create `src/models/Tag.model.ts`
 
-```typescript title="src/models/Tag.model.ts"
+```typescript fragment title="src/models/Tag.model.ts"
 import { Model, WEBDA_PRIMARY_KEY, OneToMany } from "@webda/models";
 import type { Post } from "./Post.model.js";
 import type { IOperationContext } from "@webda/core";
@@ -79,11 +79,13 @@ When the rule does not depend on the object, override the **static** `canAct(con
 
 ### 2. Link posts to tags
 
-```typescript title="src/models/Post.model.ts (additions)"
+```typescript fragment title="src/models/Post.model.ts (additions)"
 import { Contains, ManyToMany, ManyToOne, Model, WEBDA_PRIMARY_KEY } from "@webda/models";
 import type { Tag } from "./Tag.model.js";
 
 export class Post extends Model {
+  [WEBDA_PRIMARY_KEY] = ["slug"] as const;
+  slug!: string;
   // ...
   comments!: Contains<Comment>;
   tags!: ManyToMany<Tag>;
@@ -94,7 +96,7 @@ export class Post extends Model {
 
 ### 3. Create `src/models/PostTag.model.ts` — the join model
 
-```typescript title="src/models/PostTag.model.ts"
+```typescript fragment title="src/models/PostTag.model.ts"
 import { Model, WEBDA_PRIMARY_KEY, ManyToOne, RelateTo } from "@webda/models";
 import type { Post } from "./Post.model.js";
 import type { Tag } from "./Tag.model.js";

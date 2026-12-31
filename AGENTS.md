@@ -27,6 +27,7 @@
 - **New or updated packages**: Add or update `packages/<pkg>/README.md`, keep [docs/pages/Modules/Modules.md](docs/pages/Modules/Modules.md) updated with a link to `./<pkg>/README.md`, and update relevant concept/security/guide pages under `docs/pages/`.
 - **Regenerate module docs & API reference**: Run `pnpm --dir docs run update:readme` and `pnpm --dir docs run update:typedoc` so `docs/pages/Modules/` and `docs/typedoc/` stay in sync.
 - **Verify docs**: Run `pnpm --dir docs test` and `pnpm --dir docs run build` before finishing doc changes to catch broken links or MDX issues.
+- **Check the samples**: Run `pnpm --dir docs run check:snippets` after a build: every `ts` block of `docs/pages` is compiled against the packages, and CI fails on one that does not compile. Write a complete sample when you can. Add `fragment` after the language (```` ```ts fragment ````) for an excerpt that leaves its context out, and `no-check` only for code that cannot compile here (Webda 3 code, an error shown on purpose). The rules are at the top of `docs/check-snippets.js`.
 
 FORBIDDEN ITEMS:
 

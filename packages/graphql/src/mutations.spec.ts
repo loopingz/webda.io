@@ -23,7 +23,11 @@ class FakeModel {
     Schemas: {
       Stored: {
         type: "object",
-        properties: { _roles: { type: "array", readOnly: true }, _groups: { type: "array", readOnly: true } }
+        properties: {
+          _roles: { type: "array", readOnly: true },
+          _groups: { type: "array", readOnly: true },
+          profile: { properties: { verified: { readOnly: true }, __risk: { serverOnly: true } } }
+        }
       },
       ServerOnly: { properties: { __secret: { serverOnly: true } } }
     }
@@ -190,6 +194,21 @@ describe("GraphQL mutations", () => {
     const updated: any = await updateFromInput(FakeModel as any, "r1", { _roles: ["admin"] }, {} as any);
     assert.strictEqual(updated._roles, undefined);
     assert.strictEqual(isInputAttribute("_roles", undefined), true);
+  });
+
+  it("an update keeps what a client cannot write below an attribute", async () => {
+    FakeModel.allow = true;
+    FakeModel.stored.set(
+      "nested",
+      Object.assign(new FakeModel(), { uuid: "nested", profile: { name: "stored", verified: true, __risk: 3 } })
+    );
+    const updated: any = await updateFromInput(
+      FakeModel as any,
+      "nested",
+      { profile: { name: "client", verified: false } },
+      {} as any
+    );
+    assert.deepStrictEqual(updated.profile, { name: "client", verified: true, __risk: 3 });
   });
 
   it("the caller context reaches getProtectedAttributes; a missing input is an empty one", async () => {

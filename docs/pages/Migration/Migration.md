@@ -1823,10 +1823,21 @@ JSON. A string that JSON does not accept, with a line break or `\d`, is refused:
 
 ## Patterns with alternatives
 
-`RegExpValidator`, `RegExpStringValidator` and `OriginFilter` compare a pattern with the whole value. In a pattern such as
+`RegExpValidator` and `RegExpStringValidator` compare a pattern with the whole value. In a pattern such as
 `https://a\.com|https://b\.com`, this was not true for each alternative: `https://a.com.example.org` was accepted. If you
 relied on it, write the longer pattern: `https://a\.com.*|https://b\.com`. The login redirects (`authorized_uris`) and
 the CORS filter of `website` do not use these patterns.
+
+`OriginFilter` and `WebsiteOriginFilter` are removed: they also compared their entries with the host of the API, which
+accepts the pages of every site. Use the `website` and `csrfOrigins` parameters, or `CorsOriginFilter`.
+
+## Origins of `website` and `csrfOrigins`
+
+- `"*"` in `website` no longer gives `Access-Control-Allow-Credentials`: any site may call the API, without the cookies
+  nor the client certificate of its visitor. List the origins that use the session. `"*"` is ignored in `csrfOrigins`.
+  See [CORS](../Security/CORS.md#any-origin).
+- A `regex:` entry is evaluated in a time proportional to the origin: one with a backreference, a lookahead, a
+  lookbehind or a word boundary is ignored with a warning. An `Origin` header longer than 512 characters is refused.
 
 ## Binary hashes name the stored content
 
@@ -2202,6 +2213,68 @@ accepted: these clients resync at random times within the first interval after t
 to two resyncs per client and per day. See
 [What is kept of a deleted object](../Modules/offline/README.md#what-is-kept-of-a-deleted-object).
 
+## `webda sdk generate`: the tools have a pinned digest
+
+The tools that generate a client in another language (`openapi-generator`, `buf`, `protoc`, `grpc-java`) were verified
+with a checksum downloaded from the same place as the tool. They are now compared with a SHA-256 that does not come
+with the download: the one in the sources of `@webda/sdk` for the tested versions, the one you give for another
+version.
+
+- A `toolVersions` entry that is not the tested version needs its digest: `"7.12.0"` becomes
+  `"7.12.0@sha256:<digest of the file>"`, with one digest per platform when the clients are generated on several.
+  Without it the generation fails and says so.
+- A tool already in the cache is checked too: one that was downloaded by an earlier version and is not the expected
+  file is refused, remove it from `~/.cache/webda/tools`.
+
+## Lower defaults that were too open
+
+- **`Strict-Transport-Security` of the Lambda and Azure function servers** is now the one of every server,
+  `max-age=15552000`, and is not sent to `localhost`. They sent `max-age=31536000; includeSubDomains; preload`, which
+  commits every host of the domain to HTTPS and asks browsers to ship that rule: an application that wants it sets the
+  header itself.
+- **`DebugMailer` and `DebugSmsSender` refuse to start with `NODE_ENV=production`**, and keep the last 100 messages
+  instead of all of them. Configure a real sender, or set their parameter `allowProduction` when the deployment must
+  send nothing.
+- **A `public` `OwnerModel` object** opens `download`, `downloadUrl`, `get` and `getUrl` to anyone on its `Binary` and
+  `Binaries` attributes only. These action names were open on every behavior attribute of the object.
+
+## Jobs check the session that launched them
+
+`@webda/async`:
+
+- A job launched by a user runs with the session of that user, stored when the job was launched. Only the deletion of
+  the user was checked when the job ran. The session is now checked again: a job whose caller logged out, was revoked
+  or changed its password since ends in error, `The session that launched the action is over`. A job that must
+  outlive the session of who asked for it has to run as the system (a `@Cron`, or an action launched by the
+  application itself).
+- `?schedule=` of `PUT <url>/{operationId}` must be a timestamp in milliseconds, at most `maxScheduleDelay` ahead (30
+  days by default): `400` otherwise. Any value was stored, and one that was not a number left an action that was
+  never launched. `scheduleAction()` refuses a timestamp that is not a number.
+- The status hook only takes the statuses a job reports (`RUNNING`, `SUCCESS`, `ERROR`), and nothing for a job that
+  succeeded (`409`): a job that reported a success and is run again without being launched again is refused.
+
+## Recovery codes are longer and stored salted
+
+The recovery codes of the `MFA` behavior are now `xxxx-xxxx-xxxx-xxxx` (80 random bits, they were `xxxxx-xxxxx`, 40
+bits) and each is stored as a digest with a salt of its own, instead of a plain SHA-256 that anybody reading the
+stored values could reverse by trying every code.
+
+- The codes already issued are still accepted: nothing to migrate, nobody is locked out. They stay as weak as they
+  were against a reader of the stored values, until the user generates new codes (`mfa.recoveryCodes`). To end them
+  earlier, remove the entries of `__recoveryCodes` that do not start with `$rc1$`.
+- A form that validates the format of a recovery code must accept the new one.
+- `hashRecoveryCode(code)` returns a different value at each call: compare a code with `MFA.consumeRecoveryCode`, not
+  with the stored value.
+
+## Direct uploads have a size limit
+
+- `maxUploadSize` of the binary services defaults to `"100 MB"`: it had no default, so a direct upload had no limit
+  but the one of the bucket. With a limit, the challenge must announce the `size` of the content (`400` otherwise,
+  `size is required`), and a larger one is refused. Set `maxUploadSize` to what your application accepts.
+- The upload route of `FileBinary` checks the token before it reads the body, and reads it up to the smallest of
+  `maxSize`, `maxUploadSize` and the announced `size`: a longer body is refused with `413`, a body that does not have
+  the announced size with `400`. It accepted any size up to `maxSize` and stored the size it received.
+
 ## Binaries are served as downloads
 
 A binary that the framework sends itself (a binary service without download link, like a `FileBinary` without `url`:
@@ -2255,6 +2328,19 @@ with the password alone no longer lock them out.
 - The Hawk service reads the key on each request: a replaced secret or a deleted key is refused at once on every
   instance. `getApiKey()` lost its second parameter, which was only there to skip the cache, and `checkNonce()` returns
   a promise: update the classes overriding them.
+- An entry of `origins` of an `ApiKey` without the `regexp://` prefix is an origin compared exactly, for a signed
+  request as for a preflight: it was read as a regular expression by the signed requests, so `https://app.example.com`
+  also accepted `https://appxexample.com`. Prefix the regular expressions with `regexp://`, and write the origins as
+  browsers send them, without a trailing `/`.
+- The patterns of an `ApiKey` are evaluated in a time proportional to the value, and checked when the key is written
+  (`400` with the reason): no backreference, lookahead, lookbehind nor word boundary, at most 512 characters, at most 16
+  origins and 16 patterns per method. A URL up to 2048 characters is tested, repeated groups are accepted. See
+  [Hawk](../Security/Hawk.md#patterns). `compileSafeAnchoredRegExp` is replaced by `compileKeyPattern`, that throws
+  instead of returning `undefined`.
+- The origins of the keys get no `Access-Control-Allow-Credentials` any more, and a signed request of such an origin
+  that carries a cookie is refused, unless it is a `GET` or a `HEAD`: a key is used without the session of the visitor. List an origin that needs the
+  session in `website`. See [Hawk](../Security/Hawk.md#origins-and-cookies).
+- An IPv6 address in the `whitelist` of an `ApiKey` is that address only: it was read as its `/32`.
 - With several instances, set the `nonceModel` parameter of the Hawk service to `Webda/HawkNonce` to reject a request
   replayed on another instance, see [Hawk](../Security/Hawk.md#replayed-requests). It is off by default, since it
   writes one record per request.

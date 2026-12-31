@@ -5,6 +5,11 @@ import { IOperationContext } from "../contexts/icontext.js";
 import { bind } from "@webda/ql";
 
 /**
+ * Identifiers of the behaviors that hold binaries
+ */
+const BINARY_BEHAVIORS = ["Webda/Binary", "Webda/BinariesImpl"];
+
+/**
  * Abstract class to define an object with an owner
  *
  * The owner is the user that created the object, set from the caller on create.
@@ -90,7 +95,7 @@ export abstract class AbstractOwnerModel<T extends User> extends UuidModel {
    */
   async canAct(context: IOperationContext, action: string): Promise<string | boolean> {
     // Object is public: readable, binaries included (`<attribute>.download`, `.downloadUrl`, `.get`, `.getUrl`)
-    if (this.public && (action === "get" || AbstractOwnerModel.isBinaryRead(action))) {
+    if (this.public && (action === "get" || this.readsBinary(action))) {
       return true;
     } else if (!context.getCurrentUserId()) {
       return "You need to be logged in to access this object";
@@ -102,12 +107,34 @@ export abstract class AbstractOwnerModel<T extends User> extends UuidModel {
   }
 
   /**
-   * Whether an action is a binary read (a behavior action of Binary/Binaries): `avatar.download`, `photos.get`...
+   * Whether an action has the name of a binary read (a behavior action of Binary/Binaries): `avatar.download`,
+   * `photos.get`...
+   *
+   * Another behavior may name an action the same: {@link readsBinary} also checks the attribute.
    * @param action - the action name
-   * @returns true for the read actions of binary attributes
+   * @returns true for the names of the read actions of binary attributes
    */
   static isBinaryRead(action: string): boolean {
     return /^[^.]+\.(download|downloadUrl|get|getUrl)$/.test(action);
+  }
+
+  /**
+   * Whether an action reads a binary of this object: a read action of an attribute the model declares as a `Binary`
+   * or a `Binaries`
+   *
+   * The same action name on any other behavior (a `get` that returns a secret) is not a read of the public content.
+   * A model whose binaries are held by a behavior of its own overrides it.
+   * @param action - the action name
+   * @returns true for the read actions of the binary attributes of the model
+   */
+  protected readsBinary(action: string): boolean {
+    if (!AbstractOwnerModel.isBinaryRead(action)) {
+      return false;
+    }
+    const attribute = action.substring(0, action.indexOf("."));
+    const behaviors: { attribute: string; behavior: string }[] =
+      (this.constructor as any).Metadata?.Relations?.behaviors ?? [];
+    return behaviors.some(b => b.attribute === attribute && BINARY_BEHAVIORS.includes(b.behavior));
   }
 
   /**

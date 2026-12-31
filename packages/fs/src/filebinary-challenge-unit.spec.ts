@@ -298,19 +298,74 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
       assert.strictEqual(await this.binary.putRedirectUrl(holder, "images", info, await this.newContext()), undefined);
       assert.strictEqual((await this.images(holder.getUUID()))[0].size, content.length, `${size}`);
     }
+  }
+
+  @test
+  async anUploadHasTheSizeItAnnounced() {
     const fresh = "content uploaded with another size";
     const hashes = await this.hashes(fresh);
     const user = await ImageUser.create({ displayName: "uploader" } as any);
-    const res = await this.binary.putRedirectUrl(
-      user,
-      "images",
-      { ...hashes, size: 3, name: "f.txt", mimetype: "text/plain" } as any,
-      await this.newContext()
-    );
-    const upload = await this.newContext(fresh);
-    upload.setParameters({ hash: hashes.hash, token: res.url.split("token=")[1] });
-    await this.binary.storeBinary(upload);
+    const upload = async (size: number | undefined, content = fresh) => {
+      const res = await this.binary.putRedirectUrl(
+        user,
+        "images",
+        { ...hashes, size, name: "f.txt", mimetype: "text/plain" } as any,
+        await this.newContext()
+      );
+      const ctx = await this.newContext();
+      // As a server gives it: read while it comes
+      ctx.getHttpContext().setBody(Readable.from([Buffer.from(content)]));
+      ctx.setParameters({ hash: hashes.hash, token: res!.url.split("token=")[1] });
+      return this.binary.storeBinary(ctx);
+    };
+    const refused = (status: number) => (err: WebdaError.HttpError) => err.getResponseCode() === status;
+    // More than announced is not read to its end, less is not what was announced
+    await assert.rejects(() => upload(3), refused(413));
+    await assert.rejects(() => upload(fresh.length + 1), refused(400));
+    // The announced size with another content
+    await assert.rejects(() => upload(fresh.length, fresh.toUpperCase()), /Request hash differ/);
+    assert.deepStrictEqual(await this.images(user.getUUID()), []);
+    // Without an announced size, the limits of the service apply
+    const parameters = this.binary.getParameters();
+    const { maxSize, maxUploadSize } = parameters;
+    try {
+      parameters.maxUploadSize = fresh.length - 1;
+      await assert.rejects(() => upload(undefined), refused(413));
+      parameters.maxUploadSize = undefined;
+      parameters.maxSize = fresh.length - 1;
+      await assert.rejects(() => upload(undefined), refused(413));
+    } finally {
+      Object.assign(parameters, { maxSize, maxUploadSize });
+    }
+    assert.deepStrictEqual(await this.images(user.getUUID()), []);
+    await upload(fresh.length);
     assert.strictEqual((await this.images(user.getUUID()))[0].size, fresh.length);
+  }
+
+  @test
+  async nothingIsReadWithoutAnUploadToken() {
+    const content = "content nobody may send";
+    const { hash } = await this.hashes(content);
+    fs.mkdirSync(this.binary._getPath(hash));
+    for (const token of ["not-a-token", await this.binary.getToken(hash, "GET"), undefined]) {
+      const ctx = await this.newContext(content);
+      ctx.setParameters({ hash, token });
+      let read = 0;
+      ctx.getHttpContext().getRawBody = async () => {
+        read++;
+        return Buffer.from(content);
+      };
+      await assert.rejects(() => this.binary.storeBinary(ctx), WebdaError.Forbidden);
+      assert.strictEqual(read, 0, "the body of a refused upload is not read");
+    }
+    // An upload without body stores the empty content it announced, or is refused
+    const empty = await this.hashes("");
+    fs.mkdirSync(this.binary._getPath(empty.hash));
+    const ctx = await this.newContext();
+    ctx.setParameters({ hash: empty.hash, token: await this.binary.getToken(empty.hash, "PUT") });
+    ctx.getHttpContext().getRawBody = async () => undefined;
+    await this.binary.storeBinary(ctx);
+    assert.strictEqual(fs.readFileSync(this.binary._getPath(empty.hash, "data")).length, 0);
   }
 
   @test

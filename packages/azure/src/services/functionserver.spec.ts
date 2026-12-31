@@ -103,6 +103,8 @@ class FunctionServerTest extends AzureTest {
       });
       const response = await service.handleRequest(request("10.0.0.1, 203.0.113.9:51234"), {} as any);
       expect(response.status).toBe(202);
+      // The one of every server: the function does not know that the other hosts of the domain serve HTTPS
+      expect(response.headers!["Strict-Transport-Security"]).toBe("max-age=15552000");
       expect(traced).toHaveLength(1);
       expect(traced[0].request).toMatchObject({
         protocol: "http",

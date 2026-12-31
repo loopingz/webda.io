@@ -1,15 +1,23 @@
-import { ServiceParameters } from "./serviceparameters.js";
 import { AbstractMailer, type MailerSendOptions } from "./abstractmailer.js";
+import { checkDebugSender, DebugSenderParameters, keepDebugMessage } from "./debugsender.js";
 
 /**
- * Fake Service to help debug mail expedition
+ * Fake Service to help debug mail expedition: for tests and local development, it refuses to start in production
  * @WebdaModda
  */
-export class DebugMailer extends AbstractMailer {
+export class DebugMailer extends AbstractMailer<DebugSenderParameters> {
   /**
-   * Sent
+   * The last messages sent
    */
   sent: any[] = [];
+
+  /**
+   * @override
+   */
+  async init(): Promise<this> {
+    checkDebugSender(this.getName(), this.parameters);
+    return super.init();
+  }
 
   /**
    * Create the default configuration
@@ -17,7 +25,7 @@ export class DebugMailer extends AbstractMailer {
    * @returns the result
    */
   static createConfiguration(params: any): any {
-    return new ServiceParameters().load(params);
+    return new DebugSenderParameters().load(params);
   }
   /**
    * Return parameters unchanged
@@ -36,7 +44,7 @@ export class DebugMailer extends AbstractMailer {
    */
   async send(options: MailerSendOptions, _callback = undefined): Promise<void> {
     this.log("DEBUG", "Send a fake email", options);
-    this.sent.push(options);
+    keepDebugMessage(this.sent, options);
   }
 
   /**

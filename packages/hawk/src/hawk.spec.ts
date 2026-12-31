@@ -509,6 +509,89 @@ class HawkServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async aKeyWithRestrictionsThatCannotBeEvaluatedIsNotWritten() {
+    const refused = (err: Error) =>
+      err instanceof WebdaError.BadRequest && /Lookahead and lookbehind/.test(err.message);
+    await assert.rejects(() => ApiKey.ref("mykey").patch({ origins: ["regexp://https://(?!evil).*"] } as any), refused);
+    this.key.permissions = { GET: ["/(?=a).*"] };
+    await assert.rejects(() => this.key.save(), refused);
+    await assert.rejects(
+      () => ApiKey.ref("other").create({ __secret: "randomSecret", permissions: { GET: ["/(?=a).*"] } } as any),
+      refused
+    );
+    await assert.rejects(
+      () => ApiKey.ref("mykey").patch({ origins: new Array(17).fill("https://app.example.com") } as any),
+      /origins has more than 16 entries/
+    );
+    // Nothing of it was stored
+    const stored = await ApiKey.ref("mykey").get();
+    assert.strictEqual(stored.origins, undefined);
+    assert.strictEqual(stored.permissions, undefined);
+    assert.strictEqual(await ApiKey.ref("other").exists(), false);
+    // A write that names no restriction is not concerned
+    await ApiKey.ref("mykey").patch({ name: "renamed" } as any);
+    await ApiKey.ref("mykey").incrementAttributes([{ property: "counter" as any, value: 1 }]);
+  }
+
+  @test
+  async aPreflightIsAnsweredInBoundedTime() {
+    // Accepted by a check on the text of the pattern, and 85 seconds for one preflight with a backtracking engine
+    await ApiKey.ref("mykey").patch({
+      origins: ["regexp://.{0,300}.{0,300}.{0,300}x", "regexp://(a|aa)+", "regexp://https://(\\d{1,3}\\.){3}\\d{1,3}"]
+    } as any);
+    const started = Date.now();
+    assert.strictEqual(await this.service.checkOPTIONS("b".repeat(2048)), false);
+    assert.strictEqual(await this.service.checkOPTIONS(`${"a".repeat(2047)}!`), false);
+    assert.strictEqual(await this.service.checkOPTIONS("a".repeat(100_000)), false);
+    assert.ok(Date.now() - started < 1000, `took ${Date.now() - started}ms`);
+    assert.strictEqual(await this.service.checkOPTIONS("https://192.168.1.254"), true);
+  }
+
+  @test
+  async theOriginsOfAKeyGetNoCredentialedCors() {
+    const origin = "https://remotehost:3000";
+    await ApiKey.ref("mykey").patch({ origins: [origin] } as any);
+    const router: any = useRouter();
+    const filters = router._requestCORSFilters;
+    router._requestCORSFilters = [this.service];
+    try {
+      const request = async (method: HttpMethodType, headers: Record<string, string>, signed = false) => {
+        const ctx = await this.newContext<WebContext>();
+        await ctx.newSession();
+        const authorization = Hawk.client.header("http://test.webda.io/", method, {
+          credentials: this.key.toHawkCredentials()
+        }).header;
+        ctx.setHttpContext(
+          new HttpContext("test.webda.io", method, "/", "http", 80, {
+            host: "test.webda.io",
+            origin,
+            ...(signed ? { authorization } : {}),
+            ...headers
+          })
+        );
+        return ctx;
+      };
+      // The preflight is accepted, without what would let the browser send the cookies of the visitor
+      let ctx = await request("OPTIONS", {});
+      assert.strictEqual(await router.checkCORSRequest(ctx), true);
+      assert.strictEqual(await router.checkCORSRequest(ctx, true), false);
+      router.setCorsHeaders(ctx, await router.checkCORSRequest(ctx, true));
+      assert.strictEqual(ctx.getResponseHeaders()["Access-Control-Allow-Origin"], origin);
+      assert.strictEqual(ctx.getResponseHeaders()["Access-Control-Allow-Credentials"], undefined);
+      // Signed with the key of the page, without cookie: accepted
+      ctx = await request("POST", {}, true);
+      assert.strictEqual(await this.service.checkRequest(ctx), true);
+      assert.strictEqual(await router.checkRequestOrigin(ctx), true);
+      // Signed with the key of the page, with the cookie session of its visitor: refused
+      ctx = await request("POST", { cookie: "webda=session" }, true);
+      assert.strictEqual(await this.service.checkRequest(ctx), true);
+      assert.strictEqual(await router.checkRequestOrigin(ctx), false);
+    } finally {
+      router._requestCORSFilters = filters;
+    }
+  }
+
+  @test
   async validOriginNoMatch() {
     const origin = "https://localhost:3000";
     this.key.origins = [origin, "regexp://(a+)+"];
@@ -690,7 +773,7 @@ class HawkServiceTest extends WebdaApplicationTest {
       const off = vi.spyOn(repository, "off");
       assert.deepStrictEqual(await changeParameters({ HawkService: { keyModel: "", dynamicSessionKey: "csrf" } }), []);
       assert.strictEqual(service.model, undefined);
-      assert.strictEqual(off.mock.calls.length, 4);
+      assert.strictEqual(off.mock.calls.length, 7);
       assert.notStrictEqual(service.unsubscribeKeys, unsubscribe);
       assert.strictEqual(await check(), false);
     } finally {
@@ -715,6 +798,11 @@ class HawkServiceTest extends WebdaApplicationTest {
     await ctx.newSession();
     ctx.getParameters().url = "http://test.webda.io";
     await assert.rejects(() => test._redirect(ctx), WebdaError.Forbidden);
+    // Not a URL: refused like a URL that is not allowed, not an internal error
+    for (const url of ["not a url", undefined, ["http://test.webda.io"]]) {
+      ctx.getParameters().url = url;
+      await assert.rejects(() => test._redirect(ctx), WebdaError.Forbidden, String(url));
+    }
     test.getParameters().redirectUris.push("http://test.webda.io");
     ctx.getParameters().url = "http://test.webda.io.evil.com";
     await assert.rejects(() => test._redirect(ctx), WebdaError.Forbidden);

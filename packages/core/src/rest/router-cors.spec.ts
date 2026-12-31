@@ -5,7 +5,7 @@ import { Router, RouterParameters } from "./router.service.js";
 import { runWithContext } from "../contexts/execution.js";
 import { WebContext } from "../contexts/webcontext.js";
 import { HttpContext, HttpMethodType } from "../contexts/httpcontext.js";
-import { CorsOriginFilter, OriginFilter, WebsiteOriginFilter } from "./originfilter.js";
+import { CorsOriginFilter } from "./originfilter.js";
 import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import { emitCoreEvent } from "../events/events.js";
 import { User } from "../models/user.model.js";
@@ -91,6 +91,33 @@ class RouterCorsTest extends WebdaApplicationTest {
     for (const h of this.router.getCorsAllowedHeaders()) assert.ok(allowed.includes(h), h);
     assert.ok(allowed.includes("traceparent") && allowed.includes("X-Webda-Trace") && allowed.includes("Content-Type"));
     assert.strictEqual(allowed.filter(h => h === "traceparent").length, 1);
+  }
+
+  @test
+  async aFilterWithoutCredentialsGetsNoCredentialedCors() {
+    this.router["_requestCORSFilters"] = [];
+    // Origins that were not chosen by the developer: the ones of an API key
+    this.router.registerCORSFilter({
+      allowCredentials: false,
+      checkRequest: async ctx => ctx.getHttpContext().getUniqueHeader("origin") === "https://key.example.com"
+    });
+    this.router.registerCORSFilter({
+      checkRequest: async ctx => ctx.getHttpContext().getUniqueHeader("origin") === "https://ui.example.com"
+    });
+    for (const method of ["OPTIONS", "GET"] as const) {
+      let headers = (await this.request(method, { Origin: "https://key.example.com" })).getResponseHeaders();
+      assert.strictEqual(headers["Access-Control-Allow-Origin"], "https://key.example.com");
+      assert.strictEqual(headers["Access-Control-Allow-Credentials"], undefined, method);
+      headers = (await this.request(method, { Origin: "https://ui.example.com" })).getResponseHeaders();
+      assert.strictEqual(headers["Access-Control-Allow-Credentials"], "true", method);
+    }
+    // A request that carries the cookie of the visitor is a cross-site request like any other
+    const session = { Cookie: "webda=session" };
+    assert.strictEqual((await this.request("POST", { Origin: "https://key.example.com", ...session })).statusCode, 403);
+    assert.notStrictEqual(
+      (await this.request("POST", { Origin: "https://ui.example.com", ...session })).statusCode,
+      403
+    );
   }
 
   @test
@@ -287,11 +314,105 @@ class RouterCorsTest extends WebdaApplicationTest {
     // An entry that cannot be read allows nothing, the others apply
     assert.ok(filter.matches("https://ok.example.com"));
     assert.ok(!filter.matches("https://a.example.com"));
-    assert.strictEqual(messages.length, 3);
+    assert.strictEqual(messages.length, 3, messages.join("\n"));
     assert.match(messages[0], /Ignoring invalid CORS origin 'regex:https:\/\/\('.*regular expression/);
     // A Webda 3 pattern is told how to be written, a host without scheme is not
     assert.match(messages[1], /'regex:'/);
     assert.doesNotMatch(messages[2], /regex:/);
+  }
+
+  @test
+  async corsOriginFilterRegexIsEvaluatedInBoundedTime() {
+    // Doubles with each character with a backtracking engine: 788 ms for 26 labels, years for a long host
+    const filter = new CorsOriginFilter("regex:https://([a-z0-9-]+\\.?)+example\\.com");
+    const started = Date.now();
+    assert.ok(!filter.matches(`https://${"a".repeat(60)}.${"b".repeat(60)}.${"c".repeat(60)}.evil.test`));
+    assert.ok(!filter.matches(`https://${"a.".repeat(120)}evil.test`));
+    assert.ok(filter.matches(`https://${"a.".repeat(120)}example.com`));
+    assert.ok(Date.now() - started < 500, `took ${Date.now() - started}ms`);
+    // An origin too long to be one is not read
+    const any = new CorsOriginFilter(["*", "regex:https://.*"]);
+    assert.ok(any.matches(`https://${"a.".repeat(100)}example.com`));
+    assert.ok(!any.matches(`https://${"a.".repeat(300)}example.com`));
+  }
+
+  @test
+  async corsOriginFilterRegexThatAcceptsTooMuchIsReported() {
+    const logger = new MemoryLogger(useWorkerOutput(), "WARN");
+    let filter: CorsOriginFilter;
+    let messages: string[];
+    try {
+      filter = new CorsOriginFilter([
+        // Fine: the scheme is written, the end is the domain or its port
+        "regex:https://.*\\.example\\.com",
+        "regex:^https?://localhost(:\\d+)?$",
+        "regex:(https|http)://[a-z]+\\.example\\.com",
+        "regex:(?:http|https)://a\\.example\\.com",
+        "regex:http://localhost:\\d+",
+        "regex:https://example\\.com(:\\d*)",
+        "regex:https://[^.]+\\.example\\.com:8*",
+        // Reported
+        "regex:.*\\.example\\.com",
+        "regex:https://example\\.com.*",
+        "regex:(https://example\\.com[^/]+)$",
+        "regex:https://example\\.com.+?",
+        "regex:https://(?!evil).*\\.example\\.com"
+      ]);
+      messages = logger.getLogs().map(l => l.log?.args.join(" "));
+    } finally {
+      logger.close();
+    }
+    assert.strictEqual(messages.length, 5, messages.join("\n"));
+    assert.match(messages[0], /'regex:\.\*\\\.example\\\.com' does not start with its scheme/);
+    assert.match(messages[1], /'regex:https:\/\/example\\\.com\.\*' ends with a wildcard/);
+    assert.match(messages[2], /ends with a wildcard/);
+    assert.match(messages[3], /ends with a wildcard/);
+    // What cannot be evaluated in bounded time allows nothing
+    assert.match(messages[4], /Ignoring invalid CORS origin.*Lookahead and lookbehind are not supported/);
+    assert.ok(!filter.matches("https://good.example.com.evil.test"));
+    // A pattern that is reported still applies, as written
+    assert.ok(filter.matches("http://a.example.com"));
+    assert.ok(filter.matches("https://example.com.evil.test"));
+  }
+
+  @test
+  async anyOriginGetsNoCredentialedCors() {
+    const logs: string[] = [];
+    const router = new Router(
+      "AnyOriginRouter",
+      new RouterParameters().load({ website: ["https://ui.example.com", "*"], csrfOrigins: ["*"] })
+    );
+    router.log = (level: any, ...args: any[]) => logs.push(`${level} ${args.join(" ")}`);
+    router.resolve();
+    await router.init();
+    router.addRouteToRouter("/test", {
+      methods: ["GET", "POST"],
+      executor: "AnyOriginRouter",
+      _method: async (ctx: WebContext) => ctx.write({ ok: true })
+    } as any);
+    const request = async (method: HttpMethodType, headers: { [key: string]: string }) => {
+      const ctx = new WebContext(new HttpContext("api.example.com", method, "/test", "https", 443, headers));
+      ctx.newSession();
+      await runWithContext(ctx, () => router.execute(ctx));
+      return ctx;
+    };
+    // Any site may call the API and read what it answers without the cookies of its visitor
+    let ctx = await request("OPTIONS", { Origin: "https://other.example.org" });
+    assert.strictEqual(ctx.getResponseHeaders()["Access-Control-Allow-Origin"], "https://other.example.org");
+    assert.strictEqual(ctx.getResponseHeaders()["Access-Control-Allow-Credentials"], undefined);
+    // The origin that is listed keeps them
+    ctx = await request("OPTIONS", { Origin: "https://ui.example.com" });
+    assert.strictEqual(ctx.getResponseHeaders()["Access-Control-Allow-Credentials"], "true");
+    // A request with the session of the visitor is refused from an origin that is not listed, csrfOrigins included
+    const session = { Cookie: "webda=session" };
+    assert.strictEqual((await request("POST", { Origin: "https://other.example.org", ...session })).statusCode, 403);
+    assert.notStrictEqual((await request("POST", { Origin: "https://ui.example.com", ...session })).statusCode, 403);
+    assert.deepStrictEqual(
+      logs.filter(log => log.startsWith("WARN")).map(log => log.substring(0, 34)),
+      ["WARN Ignoring '*' in csrfOrigins: "]
+    );
+    assert.strictEqual(new CorsOriginFilter("https://ui.example.com").allowCredentials, true);
+    assert.strictEqual(new CorsOriginFilter("*").allowCredentials, false);
   }
 
   @test
@@ -434,24 +555,6 @@ class RouterCorsTest extends WebdaApplicationTest {
 
   @test
   async additionalRouterAndOriginFilterCoverage() {
-    // 1. OriginFilter & WebsiteOriginFilter
-    const of = new OriginFilter(["https://other.com", "api.example.com"]);
-    const ctxOrigin = new WebContext(new HttpContext("other.com", "GET", "/test", "https", 443, {}));
-    assert.strictEqual(await of.checkRequest(ctxOrigin), true);
-    const ctxHost = new WebContext(new HttpContext("api.example.com", "GET", "/test", "https", 443, {}));
-    assert.strictEqual(await of.checkRequest(ctxHost), true);
-    const ctxMiss = new WebContext(new HttpContext("nope.com", "GET", "/test", "https", 443, {}));
-    assert.strictEqual(await of.checkRequest(ctxMiss), false);
-
-    const wofObj = new WebsiteOriginFilter({ url: "https://a.com" });
-    assert.strictEqual(await wofObj.checkRequest(ctxMiss), false);
-    const wofStr = new WebsiteOriginFilter("https://other.com");
-    assert.strictEqual(await wofStr.checkRequest(ctxOrigin), true);
-    const wofArr = new WebsiteOriginFilter(["api.example.com"]);
-    assert.strictEqual(await wofArr.checkRequest(ctxHost), true);
-    const wofWild = new WebsiteOriginFilter(["*"]);
-    assert.strictEqual(await wofWild.checkRequest(ctxMiss), true);
-
     // 2. hasSchema with a Storable instance
     assert.strictEqual(typeof hasSchema(new User()), "boolean");
 

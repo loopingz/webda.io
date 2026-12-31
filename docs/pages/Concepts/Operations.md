@@ -282,7 +282,7 @@ Each operation defines its behavior in dry mode via the `dryRun` option:
 
 - `"execute"`: The operation has no side effects and executes normally. This is the default for read-only operations (`Get`, `Query`, or operations exposed with HTTP `GET`).
 - `"delegate"`: The operation method is executed and decides how to handle dry mode internally via `useDryRun()`.
-- `"skip"`: The method is **not** called. Input validation, permissions, and authorizers still run, and the object of a model operation is loaded and its `canAct` asked: a caller gets the refusal of the real call (`403`, `404`). Arguments have secrets masked (`SecretString` values, keys matching `password`, `secret`, `token`, `credential` or `authorization`, and fields marked `@Masked` on the class of an argument), an INFO log `DRY RUN <operationId>` is emitted, event `Webda.OperationDryRun` is fired, and a `DryRunResult` is written to the context. This is the default for mutating operations.
+- `"skip"`: The method is **not** called. Input validation, permissions, and authorizers still run, and the object of a model operation is loaded and its `canAct` asked: a caller gets the refusal of the real call (`403`, `404`). Arguments have secrets masked (`SecretString` values, keys matching `password`, `secret`, `token`, `credential` or `authorization`, and fields marked `@Masked`, see below), an INFO log `DRY RUN <operationId>` is emitted, event `Webda.OperationDryRun` is fired, and a `DryRunResult` is written to the context. This is the default for mutating operations.
 
 ### Masking sensitive fields
 
@@ -300,7 +300,7 @@ class Card extends UuidModel {
 }
 ```
 
-It applies to class instances such as models; a plain object argument is masked on its key names only.
+It applies to class instances such as models, and to the input of the operations of a model: the object read from a request is not an instance of the model, its top-level fields are masked with the `@Masked` fields of the model of the operation. Any other plain object argument is masked on its key names only.
 
 Example of a `"delegate"` operation:
 

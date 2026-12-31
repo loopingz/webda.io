@@ -10,8 +10,59 @@ The authorized Api Keys are models of the `keyModel` parameter (like the `ApiKey
 
 ## Api Keys
 
-The Api Keys can also restrict which endpoints can be used by this specific key.
-It also handles the Origin checks to restrict the Api Key to a specific website.
+A key can restrict what it is used for:
+
+- `permissions`: by method (`GET`, `PUT` for `PUT` and `PATCH`, `POST`, `DELETE`), the regular expressions one of
+  which must match the whole URL of the request;
+- `origins`: the origins whose pages may use the key, each one an origin as browsers send it
+  (`https://app.example.com`), compared exactly, or a regular expression prefixed with `regexp://`
+  (`regexp://https://.*\.example\.com`);
+- `whitelist`: the IPv4 or IPv6 addresses, or the subnets (`10.0.0.0/8`), the key may be used from.
+
+```json
+{
+  "name": "Reporting",
+  "origins": ["https://reports.example.com", "regexp://https://pr-\\d+\\.reports\\.example\\.com"],
+  "permissions": { "GET": ["/reports/.*"], "POST": ["/reports/[^/]+/runs"] },
+  "whitelist": ["203.0.113.0/24", "2001:db8::1"]
+}
+```
+
+### Patterns
+
+The patterns are written by the owner of a key and tested against what any caller sends: the origin of a preflight
+is tested before anything is authenticated. So they are not evaluated by `RegExp`, whose time can double with each
+character of the value, but in a time proportional to the value, whatever the pattern repeats. Repeated groups are
+fine: `(\d{1,3}\.){3}\d{1,3}`, `https://([a-z0-9-]+\.)*example\.com`. In exchange:
+
+- a pattern has at most 512 characters, and matches a value of at most 2048 characters;
+- backreferences (`\1`), lookahead and lookbehind (`(?=`, `(?<!`), word boundaries (`\b`) and Unicode properties
+  (`\p{L}`) are not supported;
+- bounded repetitions count for each repetition: `[a-z0-9-]{1,63}` is fine, `.{0,512}` four times is too large;
+- a key has at most 16 origins, and 16 patterns per method.
+
+A key is checked when it is written. What cannot be evaluated answers `400` with the reason, and nothing is stored:
+a pattern that is refused, an entry of `origins` that is not an origin (a trailing `/`, a regular expression without
+its `regexp://` prefix), an unknown method, an entry of `whitelist` that is not an address. A key is never silently
+ignored when a request comes. A pattern stored by a former version, and refused now, matches nothing and is reported
+once in the logs.
+
+### Origins and cookies
+
+The origins of a key are chosen by its owner, not by the developer of the application. A page of one of them may
+call the API with the key: the preflight is accepted and the answer is readable. It may not use the cookie session of
+its visitor: these origins never get `Access-Control-Allow-Credentials`, so a browser does not send a request with
+cookies to them nor shows their page an answer obtained with them, and a signed request that still carries a cookie
+or a client certificate is refused with a `403` when it can change something (any method but `GET` and `HEAD`),
+like any other cross-site request. A key does not need the session: sign the request and send it without
+credentials (`fetch(url, { credentials: "omit" })`).
+
+To let the pages of a site use the session, list its origin in the [`website` parameter](./CORS.md), which only the
+developer of the application writes. The `dynamicSessionKey` mode, where the request is signed with a secret of the
+session, needs the cookie: the origin of its pages goes in `website` too.
+
+Another service that implements `CORSFilter` with origins it did not get from the configuration declares the same
+with `readonly allowCredentials = false`.
 
 ## Replayed requests
 

@@ -149,7 +149,7 @@ A request is refused before anything runs (`QUERY_TOO_COMPLEX`) when it is over 
 | `socketOperations` | `100` | Operations one WebSocket runs at the same time: its subscriptions, and its queries and mutations still running. One more is answered a `TOO_MANY_SUBSCRIPTIONS` error and the socket stays open |
 | `userOperations` | `1000` | Operations all the WebSockets of one user run at the same time, on one node |
 | `addressOperations` | `1000` | Operations all the WebSockets opened without user from one address run at the same time, on one node. The address is the one the HTTP server resolves: behind a reverse proxy that is not declared as trusted, every client has the address of the proxy |
-| `sockets` | `10000` | WebSockets open at the same time on one node, whoever opened them. One more is refused with a `503` before it is opened |
+| `sockets` | `10000` | WebSockets open at the same time on one node, whoever opened them, the upgrades being checked included. One more is refused with a `503` before it is opened |
 
 ```json
 { "GraphQL": { "type": "Webda/GraphQLService", "limits": { "aliases": 300, "cost": 500000 } } }

@@ -161,6 +161,11 @@ export class GraphQLOperationContext extends StreamingOperationContext {
   private failure?: unknown;
 
   /**
+   * Called when the method of the operation gave its stream: what the call throws from then on ends the stream
+   */
+  onStreaming?: () => void;
+
+  /**
    * Create a new GraphQLOperationContext instance
    * @param parent - the GraphQL request context
    * @param input - the operation input (from the field arguments)
@@ -177,6 +182,16 @@ export class GraphQLOperationContext extends StreamingOperationContext {
     shareMarkdownBudget(this, parent);
     this.setSession(parent.getSession() ?? new Session());
     this.message = Buffer.from(input === undefined ? "" : JSON.stringify(input));
+  }
+
+  /**
+   * Tell when the operation starts to stream
+   * @override
+   */
+  setExtension(name: string, extension: any): this {
+    super.setExtension(name, extension);
+    if (name === "operationStreaming" && extension) this.onStreaming?.();
+    return this;
   }
 
   /**

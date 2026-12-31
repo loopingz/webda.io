@@ -746,6 +746,25 @@ class GraphQLOperationsTest extends WebdaApplicationTest {
       http.server.emit("upgrade", { url: "/graphql", headers: {}, webdaContext }, socket, Buffer.alloc(0));
       await until(() => calls.length > 0);
       assert.deepStrictEqual(calls, ["end HTTP/1.1 403 Forbidden"]);
+      // An upgrade that is still checked counts as a socket: the ones that come meanwhile do not pass the limit
+      const limits = this.service.getParameters().limits;
+      const sockets = limits.sockets;
+      limits.sockets = this.service.wss.clients.size + 1;
+      try {
+        calls.length = 0;
+        const upgrade = () =>
+          http.server.emit("upgrade", { url: "/graphql", headers: {}, webdaContext }, socket, Buffer.alloc(0));
+        upgrade();
+        upgrade();
+        assert.deepStrictEqual(calls, ["end HTTP/1.1 503 Service Unavailable"]);
+        await until(() => calls.length > 1);
+        // Once it is answered, its place is free
+        upgrade();
+        await until(() => calls.length > 2);
+        assert.deepStrictEqual(calls.slice(1), ["end HTTP/1.1 403 Forbidden", "end HTTP/1.1 403 Forbidden"]);
+      } finally {
+        limits.sockets = sockets;
+      }
     } finally {
       await http.stop?.();
     }
@@ -778,6 +797,41 @@ class GraphQLOperationsTest extends WebdaApplicationTest {
     } finally {
       delete this.service.modelsMap["Fixture.Summary.output"];
       delete this.service.modelsMap["Fixture.Tick"];
+    }
+  }
+
+  @test
+  async whatFailsBeforeTheStreamIsTheErrorOfTheSubscription() {
+    this.schema();
+    const operations = useInstanceStorage().operations;
+    const events: string[] = [];
+    const stops = (["BeforeOperation", "OperationFailure", "OperationSuccess"] as const).map(name =>
+      useCoreEvents(`Webda.${name}`, ({ operationId }) => {
+        events.push(`${name} ${operationId}`);
+      })
+    );
+    // As an object that cannot be loaded, or that its caller may not act on: after `Webda.BeforeOperation`, before
+    // anything is streamed
+    operations["Fixture.Missing"] = { ...operations["Fixture.Fail"], id: "Fixture.Missing", output: "Fixture.Tick" };
+    // Answers without streaming
+    operations["Fixture.Quiet"] = { ...operations["Fixture.Version"], id: "Fixture.Quiet" };
+    const open = (id: string) => this.service.subscribeOperation(id, operations[id], {}, this.context());
+    try {
+      await assert.rejects(
+        () => open("Fixture.Missing"),
+        (err: any) => err.extensions.code === "BAD_USER_INPUT" && err.message === "Bad kind"
+      );
+      assert.deepStrictEqual(events.splice(0), ["BeforeOperation Fixture.Missing", "OperationFailure Fixture.Missing"]);
+      assert.strictEqual((await (await open("Fixture.Quiet")).next()).done, true);
+      assert.deepStrictEqual(events.splice(0), ["BeforeOperation Fixture.Quiet", "OperationSuccess Fixture.Quiet"]);
+      // Once it streams, a failure ends the stream
+      const chunks = await open("Fixture.Broken");
+      assert.deepStrictEqual((await chunks.next()).value, { index: 1 });
+      await assert.rejects(() => chunks.next());
+    } finally {
+      stops.forEach(stop => stop());
+      delete operations["Fixture.Missing"];
+      delete operations["Fixture.Quiet"];
     }
   }
 

@@ -232,6 +232,7 @@ listener is only attached when at least one such route exists.
 | `webSocketMaxPayload`        | `1048576` (1 MiB)   | Largest incoming message in bytes; a larger one closes the socket                                           |
 | `webSocketMaxQueuedMessages` | `1000`              | Most received messages waiting to be read by the operation; above it the socket closes with `4413`          |
 | `webSocketMaxQueuedBytes`    | `16777216` (16 MiB) | Most bytes of received messages waiting to be read by the operation; above it the socket closes with `4413` |
+| `webSocketMaxSockets`        | `10000`             | Most WebSockets open at the same time on one node, upgrades being checked included; one more answers `503`  |
 
 ### GraphQL
 
@@ -483,7 +484,7 @@ An operation that does other work for each message can still be too slow for its
 no text: the client waits for an acknowledgement of the operation from time to time, or the limit is raised.
 
 A stream sending without pause takes 3 to 35% of a processor core for its Markdown (measured on a recent laptop). This is
-per stream: a gRPC connection can hold several, nothing limits the number of WebSockets, and 15 streams can fill a core. They
+per stream: a gRPC connection can hold several, a node opens up to `webSocketMaxSockets` WebSockets (10,000), and 15 streams can fill a core. They
 are served in turn, so the other requests wait for one message at most. When the client leaves, nothing more is parsed; the
 messages sent before a normal close of a WebSocket are still received, unless they have to wait for more than 5 seconds.
 
@@ -756,8 +757,10 @@ What differs, on purpose:
   - Opening a subscription is one `<Model>.Get` or `<Models>.Query` call. What it delivers afterwards is not a new
     call: the authorization is asked again as a renewal (see [Order of the checks](#order-of-the-checks)), without
     events.
-  - A subscription to a streaming operation is one call of it, authorized once: what refuses it before it starts (a
-    feature flag, the caller, the input) is the error of the subscription, with the events of a refused call.
+  - A subscription to a streaming operation is one call of it, authorized once: what refuses it before its method
+    gives its stream (a feature flag, the caller, the input, a `Webda.BeforeOperation` listener, an object that is
+    missing or that `canAct` refuses) is the error of the subscription, with the events of a refused or failed call.
+    What fails once it streams ends the stream.
   - A subscription to the events of a class reads nothing: it is authorized, and each event is checked for its
     subscriber.
   - `Me` calls `Auth.Me` when a service registers it, as `GET /auth/me` does: its checks, its events and its audit

@@ -2939,6 +2939,13 @@ refusal, where every refusal was a `403`: `401` without the second factor the op
 fail2ban banned. An authorizer that only refused when `probe` was `false` closed the socket with `4403`: it now
 answers the upgrade with `403`.
 
+A node opens at most `webSocketMaxSockets` (10000) of these WebSockets, a new parameter of
+`Webda/RESTOperationsTransport`: one more answers `503`.
+
+**GraphQL.** `limits.sockets` counts the upgrades that are still being checked. A subscription to a streaming
+operation that fails after `Webda.BeforeOperation` and before its method gives its stream (an object that is missing,
+or that `canAct` refuses) answers the error of the subscription, where it opened a stream that ended with the error.
+
 **Offline sync.**
 
 - A mutation whose model operation is refused with a `429` (a caller fail2ban banned) is rejected with `BUSY` in place

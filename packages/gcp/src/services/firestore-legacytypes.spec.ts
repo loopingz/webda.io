@@ -278,7 +278,8 @@ class FireStoreLegacyTypesTest extends WebdaApplicationTest {
       // One document per type stored, then the ones returned
       const first = await cost(plants, "LIMIT 1");
       assert.deepStrictEqual(first, { read: 3, keys: ["z1"], token: "t1" });
-      assert.deepStrictEqual(await cost(plants, "ORDER BY order DESC LIMIT 1"), { read: 1, keys: ["z3"], token: "t1" });
+      // The documents with the same value come by ascending key
+      assert.deepStrictEqual(await cost(plants, "ORDER BY order DESC LIMIT 1"), { read: 1, keys: ["z1"], token: "t1" });
       const second = await cost(plants, "LIMIT 2 OFFSET 't1'");
       assert.deepStrictEqual(second, { read: 3, keys: ["z2", "z3"], token: "t3" });
 
@@ -309,7 +310,7 @@ class FireStoreLegacyTypesTest extends WebdaApplicationTest {
           assert.ok(all <= count + 3, `${all} documents read`);
         }
         assert.strictEqual(logs.filter(message => /WARN .*index/.test(message)).length, 1, "reported once");
-        assert.deepStrictEqual((await cost(plants, "ORDER BY order DESC LIMIT 1")).keys, ["z3"]);
+        assert.deepStrictEqual((await cost(plants, "ORDER BY order DESC LIMIT 1")).keys, ["z1"]);
         assert.match(logs.at(-1)!, /composite index \(__type, order DESC/);
         // The offset of a filtered page cannot go on without the filter
         await assert.rejects(() => plants.query("LIMIT 1 OFFSET 't1'"), /requires an index/);

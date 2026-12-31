@@ -269,17 +269,7 @@ class FireStoreTest extends WebdaApplicationTest {
 
   @test
   async queryConformance() {
-    await checkQueries(this.sharedRepository("Test/Queries"), {
-      skip: [
-        // Firestore sorts the documents with the same values by their key in the direction of the last field
-        "ORDER BY a number descending",
-        "ORDER BY a text descending",
-        "ORDER BY a date descending",
-        // Firestore leaves out of an ordered query the documents without the ordered field
-        "ORDER BY a date ascending",
-        "ORDER BY a nested attribute"
-      ]
-    });
+    await checkQueries(this.sharedRepository("Test/Queries"));
   }
 
   @test
@@ -485,6 +475,115 @@ class FireStoreTest extends WebdaApplicationTest {
       count++;
     }
     assert.strictEqual(count, 100);
+  }
+
+  @test
+  async queryOrderWithoutValue() {
+    const shared = this.sharedRepository("Test/Sparse");
+    const alone = this.sharedRepository("Test/Sparse");
+    alone.isShared = () => false;
+    const rows = [
+      { uuid: "s1", rank: 2, group: "a" },
+      { uuid: "s2", rank: null, group: "a" },
+      { uuid: "s3", group: "b" },
+      { uuid: "s4", rank: 2, group: "b" },
+      { uuid: "s5", rank: 1, group: "a" },
+      { uuid: "s6", group: "a" },
+      { uuid: "s7", rank: 3, group: "b" }
+    ];
+    for (const row of rows) {
+      await shared.create(row);
+    }
+    const walk = async (repo: FireStoreRepository<any>, query: string, limit: number) => {
+      const uuids: string[] = [];
+      const tokens: string[] = [];
+      let token: string | undefined;
+      do {
+        const page = await repo.query(`${query} LIMIT ${limit}${token ? ` OFFSET '${token}'` : ""}`);
+        uuids.push(...page.results.map((item: any) => item.uuid));
+        token = page.continuationToken;
+        if (token) tokens.push(token);
+      } while (token);
+      return { uuids, tokens };
+    };
+    // The documents without a value are read in the order of the keys, before the other ones when ascending
+    assert.deepStrictEqual(await walk(alone, "ORDER BY rank ASC", 2), {
+      uuids: ["s2", "s3", "s6", "s5", "s1", "s4", "s7"],
+      tokens: ["n3", "v1", "v3"]
+    });
+    assert.deepStrictEqual(await walk(shared, "ORDER BY rank ASC", 2), {
+      uuids: ["s2", "s3", "s6", "s5", "s1", "s4", "s7"],
+      tokens: ["nt3", "vt1", "vt3"]
+    });
+    // And after them when descending
+    assert.deepStrictEqual(await walk(alone, "ORDER BY rank DESC", 3), {
+      uuids: ["s7", "s1", "s4", "s5", "s2", "s3", "s6"],
+      tokens: ["v3", "n3"]
+    });
+    assert.deepStrictEqual(await walk(shared, "ORDER BY rank DESC", 3), {
+      uuids: ["s7", "s1", "s4", "s5", "s2", "s3", "s6"],
+      tokens: ["vt3", "nt3"]
+    });
+    // With the part of the filter applied here, and the one Firestore applies
+    assert.deepStrictEqual((await walk(alone, "group LIKE 'a%' ORDER BY rank ASC", 3)).uuids, ["s2", "s6", "s5", "s1"]);
+    assert.deepStrictEqual((await walk(shared, "group LIKE 'a%' ORDER BY rank DESC", 1)).uuids, [
+      "s1",
+      "s5",
+      "s2",
+      "s6"
+    ]);
+    assert.deepStrictEqual((await walk(alone, "group = 'b' ORDER BY rank DESC", 2)).uuids, ["s7", "s4", "s3"]);
+    // Every document has the field, or the filter of Firestore is on it: one query, nothing is read twice
+    assert.deepStrictEqual(await walk(alone, "ORDER BY group DESC", 4), {
+      uuids: ["s3", "s4", "s7", "s1", "s2", "s5", "s6"],
+      tokens: ["4"]
+    });
+    const counted = vi.spyOn(alone as any, "readDocuments");
+    assert.deepStrictEqual(await walk(alone, "rank >= 2 ORDER BY rank DESC", 2), {
+      uuids: ["s7", "s1", "s4"],
+      tokens: ["2"]
+    });
+    assert.strictEqual(counted.mock.calls.length, 2);
+    counted.mockRestore();
+    // The token of a part is the one of such a query only
+    for (const query of [
+      "LIMIT 2 OFFSET 'n2'",
+      "rank >= 2 ORDER BY rank DESC LIMIT 2 OFFSET 'v1'",
+      "ORDER BY group ASC, rank ASC LIMIT 2 OFFSET 'nt1'"
+    ]) {
+      await assert.rejects(() => alone.query(query), InvalidPageTokenError, query);
+    }
+    // Without the index of an order, the query is sorted here, and it is reported once
+    const logs: string[] = [];
+    (alone as any).log = (level: string, message: string) => logs.push(`${level} ${message}`);
+    const refuse = (error: any) => vi.spyOn(alone as any, "readDocuments").mockRejectedValueOnce(error);
+    const missing = () => Object.assign(new Error("The query requires an index"), { code: 9 });
+    for (let i = 0; i < 2; i++) {
+      refuse(missing());
+      assert.deepStrictEqual(
+        (await alone.query("ORDER BY rank DESC")).results.map((item: any) => item.uuid),
+        ["s7", "s1", "s4", "s5", "s2", "s3", "s6"]
+      );
+    }
+    assert.deepStrictEqual(
+      logs.map(message => message.replace(/ from collection .*/, "")),
+      ["WARN ORDER BY rank DESC is applied on the documents read"]
+    );
+    refuse(missing());
+    await assert.rejects(() => alone.query("LIMIT 2"), /requires an index/);
+    refuse(new Error("unavailable"));
+    await assert.rejects(() => alone.query("ORDER BY rank DESC"), /unavailable/);
+  }
+
+  @test
+  async queryOrderSeveralWithoutValue() {
+    const repo = await this.fillForQuery();
+    const uuids = async (query: string) => (await repo.query(query)).results.map((item: any) => item.uuid);
+    const first = await uuids("ORDER BY state ASC, team.id ASC LIMIT 3");
+    // A document without one of the fields is not left out: the query is sorted here, on each of its pages
+    await repo.create({ uuid: "none", state: "CA" });
+    assert.deepStrictEqual(await uuids("ORDER BY state ASC, team.id ASC LIMIT 3"), ["none", ...first.slice(0, 2)]);
+    assert.deepStrictEqual(await uuids("ORDER BY state ASC, team.id ASC LIMIT 2 OFFSET '1'"), first.slice(0, 2));
   }
 
   @test

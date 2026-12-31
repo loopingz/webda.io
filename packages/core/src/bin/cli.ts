@@ -1555,43 +1555,22 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
           call.input = await promptForMissingInput(call.input ?? {}, inputSchema);
         }
 
-        let result: any;
-        if (listOperations()[call.id]) {
-          // As a REST request: the parameters identify the object or the query, the input is the body
-          const ctx = useSystem(call.input);
-          ctx.setExtension("transport", "cli");
-          ctx.setParameters(call.parameters);
-          const executeCall = async () => {
-            await callOperation(ctx, call.id);
-            return ctx.getOutput();
-          };
-          result = await (call.dryRun ? runDryRun(executeCall) : executeCall());
-        } else {
-          // Fallback for synthetic test fixtures where operations.json is mocked without Core registration
-          const methodName =
-            dot >= 0 ? call.id.substring(dot + 1, dot + 2).toLowerCase() + call.id.substring(dot + 2) : call.id;
-          const services = core.getServices();
-          let service = services[serviceName];
-          if (!service) {
-            for (const [name, svc] of Object.entries(services)) {
-              if (svc?.constructor?.name === serviceName || name.endsWith(`/${serviceName}`)) {
-                service = svc;
-                break;
-              }
-            }
-          }
-          if (!service) {
-            useLog("ERROR", `Service '${serviceName}' not found for operation '${call.id}'`);
-            process.exit(1);
-          }
-          if (typeof service[methodName] !== "function") {
-            useLog("ERROR", `Method '${methodName}' not found on service '${serviceName}'`);
-            process.exit(1);
-          }
-          const inputArgs = Object.values({ ...call.parameters, ...call.input });
-          const executeCall = async () => service[methodName](...inputArgs);
-          result = await (call.dryRun ? runDryRun(executeCall) : executeCall());
+        if (!listOperations()[call.id]) {
+          // Listed by the operations file and not registered: the file is older than the code, or its service failed
+          useLog("ERROR", `Operation '${call.id}' is not registered by the application: build it and check its services`);
+          await core.stop();
+          process.exit(1);
+          return;
         }
+        // As a REST request: the parameters identify the object or the query, the input is the body
+        const ctx = useSystem(call.input);
+        ctx.setExtension("transport", "cli");
+        ctx.setParameters(call.parameters);
+        const executeCall = async () => {
+          await callOperation(ctx, call.id);
+          return ctx.getOutput();
+        };
+        const result = await (call.dryRun ? runDryRun(executeCall) : executeCall());
         if (result !== undefined) {
           useOutput(typeof result === "string" ? result : JSON.stringify(result, undefined, 2));
         }

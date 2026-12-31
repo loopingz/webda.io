@@ -195,8 +195,7 @@ export interface RequestFilter<T extends IWebContext = IWebContext> {
  * CORSFilter allows a service to control Cross-Origin Resource Sharing requests.
  *
  * Similar to {@link RequestFilter} but specifically for CORS validation.
- * CORS filters are **not applied in devMode**, allowing unrestricted
- * cross-origin requests during development.
+ * CORS filters apply in every mode, debug included: an origin is accepted when one of them accepts it.
  *
  * @WebdaCapability cors-filter
  *
@@ -216,8 +215,7 @@ export interface CORSFilter<T extends IWebContext = IWebContext> {
   /**
    * Check whether a CORS request should be allowed.
    *
-   * Called for cross-origin validation. CORS filters are **not applied
-   * in devMode**, allowing unrestricted cross-origin requests during development.
+   * Called for cross-origin validation, in every mode, debug included.
    *
    * @param context - The current request context
    * @param type - Always `"CORS"` for CORS filters

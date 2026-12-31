@@ -1597,7 +1597,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
   /**
    * Register a request filtering
    *
-   * Will apply to all requests regardless of the devMode, a filter already registered is ignored
+   * Will apply to all requests, a filter already registered is ignored
    * @param filter - the filter to apply
    */
   registerRequestFilter(filter: RequestFilter) {
@@ -1607,7 +1607,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
   /**
    * Register a CORS request filtering
    *
-   * Does not apply in devMode, a filter already registered is ignored
+   * An origin is accepted when one of the filters accepts it, a filter already registered is ignored
    * @param filter - the filter to apply
    */
   registerCORSFilter(filter: CORSFilter) {

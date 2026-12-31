@@ -141,7 +141,11 @@ Run differences, the cold-start guidance, the stateless rules and the Eventing c
 // 3. The Job pod runs: webda async run
 //    → calls MyService.runReport(reportId) inside the cluster
 
-// To run locally (without Kubernetes), switch to ServiceRunner:
+```
+
+To run locally (without Kubernetes), switch to `ServiceRunner`:
+
+```jsonc
 {
   "services": {
     "asyncJobService": {
@@ -203,14 +207,14 @@ by a query on them.
 
 ### KubernetesOperator (reconcile models)
 
-```typescript
+```typescript fragment
 class Tenant extends UuidModel implements Reconcilable {
   name!: string;
   ready?: boolean;
 
   async reconcile() {
     // provision a database, a namespace...
-    await this.patch({ ready: true });
+    await (this as Tenant).patch({ ready: true });
     // optional: reconcile again later
     return { requeueAfter: 60_000 };
   }

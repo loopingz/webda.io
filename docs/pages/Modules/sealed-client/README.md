@@ -19,7 +19,7 @@ The client calls the `User.Keys.*` operations (`/users/{uuid}/keys.*`). They exi
 
 ## Usage
 
-```typescript
+```typescript fragment
 import { IndexedDBStorage, KeyVault, restKeysApi } from "@webda/sealed-client";
 
 const vault = new KeyVault({
@@ -38,7 +38,7 @@ const { recoveryCode } = await vault.enroll({
 
 // Next sessions on this device
 await vault.unlock({ kind: "passcode", passcode }); // or { kind: "platform", key: aesKwKey } (WebAuthn PRF, OS keystore)
-const note = await (await fetch(`/api/notes/${uuid}`)).json();
+const note = (await (await fetch(`/api/notes/${uuid}`)).json()) as { content: SealedEnvelope };
 const content = await vault.open(note.content, { modelType: "MyApp/Note", uuid, field: "content" });
 
 // Seal on the client and store the envelope: the server never sees the value (PUT <model>/{uuid}/<field>.set)

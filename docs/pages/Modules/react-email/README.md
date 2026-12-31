@@ -14,7 +14,7 @@ The `Webda/ReactEmailService` modda and the `react-email` engine do not load Rea
 
 ## Template convention
 
-```tsx
+```tsx fragment
 // emails/event-confirmation/email.tsx  (or emails/event-confirmation.tsx)
 import { Html, Text } from "@react-email/components";
 
@@ -127,7 +127,7 @@ Each string or number key of `PreviewProps` becomes a placeholder before renderi
 
 In `html.mustache` the placeholder is `{{key}}`: the value is html-escaped when the mail is rendered, as React does in runtime mode, so a value that comes from a user is text and never markup. A prop the email inserts as html (with `dangerouslySetInnerHTML`) has to be named by the component, and only then is written `{{{key}}}`:
 
-```tsx
+```tsx fragment
 Welcome.PreviewProps = { firstName: "Marie", signature: "<i>The team</i>" };
 Welcome.UnescapedProps = ["signature"]; // never a value a user can set
 ```

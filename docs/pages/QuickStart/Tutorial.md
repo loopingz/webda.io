@@ -1,3 +1,7 @@
+---
+sidebar_position: 4
+---
+
 # Tutorial - Contact List
 
 For the purpose of the tutorial, we will build a small contact list application.
@@ -14,7 +18,7 @@ npm create @webda contacts -- --yes
 cd contacts
 ```
 
-Options go after `--` with npm: `--store memory|file|mongodb|postgres` (default `memory`),
+Options go after `--` with npm: `--store memory|file|sqlite|mongodb|postgres` (default `memory`),
 `--transports rest,graphql,grpc,mcp` (default `rest`), `--namespace <PascalCase>` (default derived from the
 directory name, here `Contacts`).
 
@@ -178,7 +182,7 @@ available on both transports.
 
 Modify the Contact model to only authorize an authenticated user to do anything.
 
-```typescript title="src/models/Contact.model.ts"
+```typescript fragment title="src/models/Contact.model.ts"
   async canAct(context: IOperationContext, action: string): Promise<string | boolean> {
     // Require user to be authenticated to do anything on contact
     return context.getCurrentUserId() ? true : "Login required";
@@ -188,7 +192,7 @@ Modify the Contact model to only authorize an authenticated user to do anything.
 Let's add a test to the generated `test/app.spec.ts`. Tests load the application from `lib/`, so get the model class
 with `useModel("<Namespace>/<Model>")` rather than importing it from `src/`.
 
-```typescript title="test/app.spec.ts"
+```typescript fragment title="test/app.spec.ts"
   @test
   async contactRequiresLogin() {
     const Contact = useModel<any>("Contacts/Contact");
@@ -466,9 +470,9 @@ full-text search with `@webda/elasticsearch`.
 
 The metrics are served on `/metrics`, on a dedicated HTTP server when `portNumber` is set.
 
-## Next tutorials
+## Next steps
 
-- Add thumbnails generation via asynchronous tasks
-- Add a send email feature
-- Serve the ui
-- Add websockets
+- [The blog system tutorial](./Tutorial-BlogSystem/01-Setup.md): relations, services, REST, GraphQL and gRPC
+- [Binaries](../Concepts/Services/Binary.md), to store files next to a model
+- [Asynchronous actions](../Modules/async/README.md), to run long tasks out of the request
+- [Deployments](../Deployments/Deployments.md)

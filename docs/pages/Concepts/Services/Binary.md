@@ -46,8 +46,8 @@ A pending S3 upload that is never completed is swept after `pendingTimeout` seco
 A `Binaries` attribute holds a limited number of items. Declare it on the attribute of the model with `@maxItems`; an
 attribute without it has the `maxBinaries` of its service:
 
-```ts
-class Post extends Model {
+```ts fragment
+class Post extends UuidModel {
   /**
    * @maxItems 20
    */

@@ -73,10 +73,10 @@ pnpm add @webda/grpc
 import { Operation } from "@webda/core";
 
 export class PostService extends Service {
-  @Operation({ input: "CreatePostInput", output: "Post" })
-  async createPost(ctx: OperationContext<CreatePostInput>): Promise<Post> {
-    const body = await ctx.getInput();
-    return new Post(body).save();
+  // The parameters are the input message, the return type the output message: the build reads them
+  @Operation()
+  async createPost(title: string, content: string): Promise<Post> {
+    return Post.create({ title, content });
   }
 }
 

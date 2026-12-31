@@ -33,7 +33,6 @@ npm install @webda/models
 ```typescript
 import { Model, UuidModel, Contains, ManyToMany, RelateTo, WEBDA_PRIMARY_KEY } from "@webda/models";
 import { Operation } from "@webda/core";
-import type { User } from "./User";
 import type { Comment } from "./Comment";
 import type { Tag } from "./Tag";
 
@@ -98,7 +97,9 @@ export class User extends UuidModel {
 ```typescript
 // Single field key
 [WEBDA_PRIMARY_KEY] = ["slug"] as const;
+```
 
+```typescript
 // Composite key (join table pattern)
 [WEBDA_PRIMARY_KEY] = ["follower", "following"] as const;
 
@@ -112,10 +113,10 @@ export class User extends UuidModel {
 import { Operation } from "@webda/core";
 
 @Operation()
-async publish(destination: "linkedin" | "twitter"): Promise<string> { ... }
+async publish(destination: "linkedin" | "twitter"): Promise<string> { /* ... */ }
 
 @Operation()
-static async login(email: string, password: string): Promise<boolean> { ... }
+static async login(email: string, password: string): Promise<boolean> { /* ... */ }
 ```
 
 Instance operations become `PUT /<plural>/{key}/<method>` and static ones `PUT /<plural>/<method>` (e.g.

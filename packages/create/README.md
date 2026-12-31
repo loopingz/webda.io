@@ -25,6 +25,7 @@ pnpm create @webda my-app --store postgres --transports rest,graphql --yes
 | -------------------------- | ---------------------------------------------- | --------------------------------------- |
 | `--store`                  | `memory`, `file`, `sqlite`, `mongodb`, `postgres` | `memory`                             |
 | `--transports`             | comma list of `rest`, `graphql`, `grpc`, `mcp` | `rest`                                  |
+| `--sdk`                    | generate the frontend SDK (`@webda/sdk`)       | off                                     |
 | `--namespace`              | application namespace                          | from the directory name                 |
 | `--pm`                     | `pnpm`, `npm`, `yarn`                          | the package manager running the command |
 | `--no-install`, `--no-git` | skip install / git init                        |                                         |

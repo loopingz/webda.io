@@ -41,7 +41,9 @@ Fail2Ban abuse detection, IP/user rate-limiting and banning, and abstracted CAPT
     "CaptchaService": {
       "type": "Webda/CaptchaService",
       "provider": "cloudflare", // "google" | "cloudflare" | "hcaptcha" | custom
-      "secret": "${secrets.CAPTCHA_SECRET}",
+      // Not interpolated: a `${...}` placeholder would be sent as the secret. Commit it encrypted
+      // (webda config encrypt), or load it from a configuration source
+      "secret": "encrypt:pki:<captcha secret>",
       "siteKey": "0x4AAAAAAA..."
     },
     "Fail2Ban": {

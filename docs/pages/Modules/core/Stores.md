@@ -12,17 +12,17 @@ A `Store` is the service that owns a storage backend (in-memory, MongoDB, Postgr
 `Repository.query()` (and `Model.query()`) resolve to:
 
 ```typescript
-{
+type QueryResult<T> = {
   results: T[];
   continuationToken?: string; // for pagination
-}
+};
 ```
 
 ## WQL queries
 
 All repositories accept [WebdaQL](../ql/Syntax.md) strings:
 
-```typescript
+```typescript fragment
 import { useRepository } from "@webda/core";
 
 const posts = useRepository(Post);
@@ -43,7 +43,7 @@ page on the token, not on the size of the page.
 To read every object, loop over `Model.iterate()`, which follows the tokens. `collect()` makes an array of it when the
 results fit in memory:
 
-```typescript
+```typescript fragment
 import { collect } from "@webda/core";
 
 for await (const post of Post.iterate("status = 'published'")) {
@@ -150,7 +150,7 @@ Repositories emit events before and after each mutation (`ModelEvents` in `@webd
 
 Subscribe to events:
 
-```typescript
+```typescript fragment
 useRepository(Post).on("Created", ({ object }) => {
   console.log("New post:", object.slug);
 });
@@ -220,7 +220,7 @@ of the file is then kept beside it, named in a `WARN`.
 
 ## Using a model in a service
 
-```typescript
+```typescript fragment
 import { Service, Bean } from "@webda/core";
 import { Post } from "../models/Post";
 
@@ -241,7 +241,7 @@ export class PostService extends Service {
 
 Models expose a static `getRepository()` that returns a typed repository backed by the mapped store:
 
-```typescript
+```typescript fragment
 import { Post } from "./models/Post";
 
 // Query via model repository
@@ -263,7 +263,7 @@ await editable.save();
 | Package           | Store class     | Backend                                                        |
 | ----------------- | --------------- | -------------------------------------------------------------- |
 | `@webda/core`     | `MemoryStore`   | In-memory (dev/test)                                           |
-| `@webda/mongodb`  | `MongoStore`    | MongoDB                                                        |
+| `@webda/mongo`    | `MongoStore`    | MongoDB                                                        |
 | `@webda/postgres` | `PostgresStore` | PostgreSQL (JSONB, on `@webda/sql`)                            |
 | `@webda/sqlite`   | `SQLiteStore`   | SQLite on `node:sqlite`, in memory or a file (on `@webda/sql`) |
 | `@webda/aws`      | `DynamoStore`   | Amazon DynamoDB                                                |

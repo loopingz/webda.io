@@ -53,7 +53,7 @@ REST URL becomes `/posts/:slug` instead of `/posts/:uuid`.
 
 ## Composite primary key
 
-```typescript
+```typescript fragment
 import { Model, WEBDA_PRIMARY_KEY } from "@webda/models";
 import type { User } from "./User";
 import { BelongTo } from "@webda/models";
@@ -74,7 +74,7 @@ When `getPrimaryKey()` is called on a composite-key model, it returns an object 
 
 All standard `@webda/content-mapper` JSDoc tags are recognized and embedded in the JSON Schema, which the runtime validates against incoming payloads:
 
-```typescript
+```typescript fragment
 export class User extends UuidModel {
   /**
    * Unique username
@@ -131,7 +131,7 @@ Tag an attribute `@sanitize <mode>` to say what kind of text it holds:
 | `html` | The HTML, restricted to an allowlist of formatting tags (see below) | Rich text from a WYSIWYG editor |
 | `markdown` | The Markdown source as written, without raw HTML nor unsafe link schemes (see below) | Markdown rendered by a CommonMark renderer. Needs two packages installed in the application (see below) |
 
-```typescript
+```typescript fragment
 export class Team extends UuidModel {
   /**
    * Shown as text, never as HTML
@@ -299,7 +299,7 @@ Anything but `true` (`false`, a reason string, an error) is a refusal: HTTP 404,
 
 ## Full example — Post model (blog-system)
 
-```typescript
+```typescript fragment
 // sample-apps/blog-system/src/models/Post.model.ts
 import { BelongTo, Contains, ManyToMany, Model, WEBDA_PRIMARY_KEY, WEBDA_EVENTS, ModelEvents } from "@webda/models";
 import { Operation } from "@webda/core";

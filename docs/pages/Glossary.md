@@ -24,7 +24,9 @@ A named overlay applied on top of the base `webda.config.json` to specialize the
 
 ## Configuration
 
-The merged result of: the base `webda.config.json`, an optional deployment overlay, environment variables, and `parameters` defaults — resolved in that order. Drives which services exist, with what parameters, exposing what routes.
+The merged result of: the base `webda.config.json`, an optional deployment overlay, the global `parameters` block (defaults of every service), and what a configuration source provides at runtime. Drives which services exist, with what parameters, exposing what routes.
+
+The parameters of a service are **not interpolated**: `"${ENV_VAR}"` stays the literal text. A secret is committed encrypted (`encrypt:<encrypter>:value`, see [Configuration Secrets](./Security/ConfigurationSecrets.md)) or loaded from a configuration source. Only the units of a deployment replace `${...}` templates, with the names of the deployment variables: `${env.NAME}`, `${git.version}`, `${package.version}`.
 
 ### Static
 
@@ -32,7 +34,7 @@ Configuration baked into the application at build time: `webda.config.json`, dep
 
 ### Dynamic
 
-Configuration provided at runtime: environment variables (substituted via `${ENV_VAR}` placeholders), values fetched from a secrets manager during `init()`, or parameters that change between requests via `WebContext`. Dynamic configuration is *not* part of the build artifacts.
+Configuration provided at runtime by a configuration source (`FileConfiguration`, a Kubernetes ConfigMap, a store): a `ConfigurationService` watches it and applies the changes to the running services. A few settings are read from the environment by the service that owns them (`PORT`, `LOG_LEVEL`, `WEBDA_DEPLOYMENT`, the key variables of the encrypters); there is no general `${ENV_VAR}` substitution. Dynamic configuration is *not* part of the build artifacts.
 
 ## Service
 

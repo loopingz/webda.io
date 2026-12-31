@@ -105,7 +105,7 @@ Whoever can write a resource chooses its `spec`: the store reads it as the input
 With `watch: true`, the store watches its resources and emits the repository events of the changes made outside the
 application (kubectl, GitOps, another replica), on the repository of the object's model:
 
-```typescript
+```typescript fragment
 useRepository(Tenant).on("Updated", ({ object_id, object }) => {
   // object is the new Tenant
 });

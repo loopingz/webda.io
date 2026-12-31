@@ -19,7 +19,7 @@ export class Tenant extends UuidModel implements Reconcilable {
 
   async reconcile() {
     // e.g. provision a database, a namespace...
-    await this.patch({ ready: true });
+    await (this as Tenant).patch({ ready: true });
     // optional: reconcile again later
     return { requeueAfter: 60_000 };
   }

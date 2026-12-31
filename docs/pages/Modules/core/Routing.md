@@ -11,7 +11,7 @@ Webda routes derive from two sources: the `@Route` decorator on service methods,
 
 Register a service method as an HTTP endpoint:
 
-```typescript
+```typescript fragment
 import { Service, Route, WebContext, Bean } from "@webda/core";
 
 @Bean
@@ -35,19 +35,16 @@ export class StatusService extends Service {
 |----------|------|-------------|
 | `url` | `string` | Path pattern. Use `{param}` for path parameters |
 | `methods` | `string[]` | HTTP methods: `["GET"]`, `["POST", "PUT"]`, etc. |
-| `openapi` | `object` | OpenAPI metadata override (summary, description, tags, ...) |
+| `openapi` | `object` | OpenAPI path item, keyed by method: `{ get: { summary, description, tags, ... } }` |
 
 ### Path parameters
 
-```typescript
+```typescript fragment
 @Route("/posts/{slug}", ["GET"])
 async getPost(ctx: WebContext): Promise<void> {
   const slug = ctx.parameter("slug");
+  // get() throws when the post does not exist, which answers 404: getOrNull() returns null instead
   const post = await Post.ref(slug).get();
-  if (!post) {
-    ctx.status(404);
-    return;
-  }
   ctx.write(post);
 }
 ```
@@ -60,16 +57,19 @@ async getPost(ctx: WebContext): Promise<void> {
 |-------------|-----|-----------|
 | `PUT` | `/posts` | Query (WQL in the `q` body field; `GET /posts?q=` when `queryMethod` is `GET`) |
 | `POST` | `/posts` | Create |
-| `GET` | `/posts/:slug` | Get one |
-| `PUT` | `/posts/:slug` | Replace |
-| `PATCH` | `/posts/:slug` | Partial update |
-| `DELETE` | `/posts/:slug` | Delete |
-| `POST` | `/posts/:slug/publish` | Custom `@Operation()` method |
-| `PUT` | `/posts/:slug/comments` | Query related `Contains<Comment>` |
-| `POST` | `/posts/:slug/comments` | Create comment in relation |
+| `GET` | `/posts/{slug}` | Get one |
+| `PUT` | `/posts/{slug}` | Replace |
+| `PATCH` | `/posts/{slug}` | Partial update |
+| `DELETE` | `/posts/{slug}` | Delete |
+| `PUT` | `/posts/{slug}/publish` | Custom `@Operation()` method (`PUT` unless `rest.method` is set) |
 
 Route URLs are derived from:
 - The model class name (pluralized as `/posts` for `Post`)
+- The fields of its primary key, one path segment each (`/userFollows/{follower}/{following}`)
+- Its parent: a model with a `BelongTo` (`ModelParent`) is served under its parent
+  (`/posts/{pid.0}/comments/{uuid}`, where `pid.0` holds the key of the post) and not at the root. No other relation adds a route: `Contains`, `OneToMany`
+  and `ManyToMany` are read through the routes of the model they list, with a query on its link
+  (`PUT /comments` with `{ "q": "post = 'hello-world'" }`)
 - The `[WEBDA_PLURAL]` symbol if set
 - The `[WEBDA_PRIMARY_KEY]` fields (`:slug` for `Post`, `:uuid` for `UuidModel`)
 
@@ -92,19 +92,21 @@ The Router supports Accept headers. By default it returns JSON. REST and gRPC tr
 
 ## Viewing routes at runtime
 
-The REST transport serves the OpenAPI spec on `GET` of its base url (`/` by default) when `exposeOpenAPI` is set (default: in debug mode):
+`webda openapi` writes the OpenAPI spec, on the standard output or in a file:
 
 ```bash
-curl -sk https://localhost:18080/ | jq '.paths | keys'
+webda openapi -o openapi.json
+jq '.paths | keys' openapi.json
 ```
 
-`webda openapi` also writes the spec to a file.
+When `exposeOpenAPI` is set (default: in debug mode), the REST transport also serves a Swagger UI page on `GET` of its
+base url (`/` by default). It is an HTML page with the spec embedded, not JSON.
 
 ## Looking a route up
 
 A request filter or a service can find the route of a URL without running it:
 
-```typescript
+```typescript fragment
 const router = useRouter();
 // The route only
 const route = router.getRouteFromUrl(context, "GET", http.getRelativeUri());
@@ -123,16 +125,19 @@ The Router automatically builds an OpenAPI 3.0 spec from:
 - Model CRUD routes (generated from model schemas)
 - `@Operation` methods (generated from operation schemas)
 
-```typescript
+```typescript fragment
+// The third argument is keyed by HTTP method, like an OpenAPI path item
 @Route("/posts", ["POST"], {
-  summary: "Create a new post",
-  tags: ["posts"],
-  requestBody: {
-    required: true,
-    content: { "application/json": { schema: { $ref: "#/components/schemas/PostInput" } } }
+  post: {
+    summary: "Create a new post",
+    tags: ["posts"],
+    requestBody: {
+      required: true,
+      content: { "application/json": { schema: { $ref: "#/components/schemas/PostInput" } } }
+    }
   }
 })
-async createPost(ctx: WebContext): Promise<void> { ... }
+async createPost(ctx: WebContext): Promise<void> { /* ... */ }
 ```
 
 ## Verify
@@ -140,9 +145,8 @@ async createPost(ctx: WebContext): Promise<void> { ... }
 ```bash
 # View all routes via OpenAPI
 cd sample-apps/blog-system
-# (server running at https://localhost:18080)
-
-curl -sk https://localhost:18080/ | jq '.paths | keys | .[:15]'
+webda openapi -o openapi.json
+jq '.paths | keys' openapi.json
 ```
 
 ```json
@@ -151,21 +155,27 @@ curl -sk https://localhost:18080/ | jq '.paths | keys | .[:15]'
   "/comments/{uuid}",
   "/posts",
   "/posts/{slug}",
+  "/postTags",
+  "/postTags/{post}/{tag}",
+  "/posts",
+  "/posts/{slug}",
   "/posts/{slug}/publish",
-  "/posts/{slug}/tags",
-  "/posts/{slug}/tags/{tag}",
   "/tags",
   "/tags/{slug}",
+  "/userFollows",
+  "/userFollows/{follower}/{following}",
   "/users",
+  "/users/login",
+  "/users/logout",
+  "/users/register",
   "/users/{uuid}",
   "/users/{uuid}/follow",
-  "/users/{uuid}/unfollow",
-  "/users/login",
-  "/users/logout"
+  "/users/{uuid}/unfollow"
 ]
 ```
 
-> **Note**: Requires the blog-system server to be running.
+The sample also serves the routes of its binaries (`/posts/{slug}/images`, ...), of its services and of the audit
+log, left out here.
 
 ## Route aliases
 

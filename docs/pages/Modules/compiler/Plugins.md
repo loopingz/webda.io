@@ -22,7 +22,7 @@ If you need custom code generation, file an issue at [github.com/loopingz/webda.
 
 The `WebdaMorpher` class manages a registry of transform modules:
 
-```typescript
+```typescript fragment
 // packages/compiler/src/morpher/morpher.ts
 export class WebdaMorpher {
   project: Project;

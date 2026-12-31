@@ -11,7 +11,7 @@ sidebar_position: 6
 
 A **sealed field** is a model attribute encrypted end-to-end to a user: the server writes it with the user's _public_ key and can never read it again. Only the devices of the recipient, holding the matching private key, open it. A database dump, a backup or a curious operator sees ciphertext only.
 
-```typescript
+```typescript fragment
 import { OwnerModel, SealedField } from "@webda/core";
 
 export class Note extends OwnerModel {

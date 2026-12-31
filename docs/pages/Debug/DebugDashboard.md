@@ -23,11 +23,12 @@ get the dashboard URL.
 
 :::danger Upgrade @webda/debug
 
-`@webda/debug` releases up to **4.0.0-beta.5** have no session token, trust every `*.webda.io` origin and listen on
-all network interfaces. While such a server runs, any script on webda.io (including the site's analytics) and any
-machine on your network can read your application's configuration and captured requests. Upgrade to the next
-release, which requires a per-session token, binds to loopback only and trusts `https://webda.io` exactly (plus the
-origin named by `WEBDA_DEBUG_UI_URL`, and its own origin for `--local`).
+The first `@webda/debug` 4.0.0 beta releases (up to **4.0.0-beta.5**) have no session token, trust every
+`*.webda.io` origin and listen on all network interfaces. While such a server runs, any script on webda.io
+(including the site's analytics) and any machine on your network can read your application's configuration and
+captured requests. Every later release requires a per-session token, binds to loopback only and trusts
+`https://webda.io` exactly (plus the origin named by `WEBDA_DEBUG_UI_URL`, and its own origin for `--local`): check
+the installed version with `npm ls @webda/debug`.
 
 :::
 

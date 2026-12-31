@@ -116,32 +116,28 @@ Alias target placeholders are strictly evaluated without `eval` or dynamic code 
 
 # Conditional Routes
 
-When using the `@Route` annotation, you can still do conditional expose by overriding default behavior of `getUrl` method.
+A service decides which of its `@Route` are registered by overriding `getUrl`: a route whose `getUrl` returns
+`undefined` is skipped. The default implementation resolves a relative route (`"."`, `"./me"`) against the `url`
+parameter of the service, and skips it when the service has no `url`.
 
-```js
-  /**
-   * @override
-   */
+```typescript fragment
+import { Service, ServiceParameters, type HttpMethodType } from "@webda/core";
+
+class CatalogParameters extends ServiceParameters {
+  url?: string;
+  /** Serve the routes that read only */
+  readOnly?: boolean;
+}
+
+class CatalogService extends Service<CatalogParameters> {
   getUrl(url: string, methods: HttpMethodType[]) {
-    // If url is absolute
-    if (url.startsWith("/")) {
-      return url;
-    }
-
-    // Parent url to find here
-    const expose = this.parameters.expose;
-    if (
-      !expose.url ||
-      (url === "." && methods.includes("POST") && expose.restrict.create) ||
-      (url === "./{uuid}" && methods.includes("DELETE") && expose.restrict.delete) ||
-      (url === "./{uuid}" && methods.includes("PATCH") && expose.restrict.update) ||
-      (url === "./{uuid}" && methods.includes("PUT") && expose.restrict.update) ||
-      (url === "./{uuid}" && methods.includes("GET") && expose.restrict.get) ||
-      (url === ".{?q}" && methods.includes("GET") && expose.restrict.query) ||
-      (url === "." && methods.includes("PUT") && expose.restrict.query)
-    ) {
+    if (this.parameters.readOnly && !methods.every(method => method === "GET")) {
       return undefined;
     }
     return super.getUrl(url, methods);
   }
+}
 ```
+
+The routes of a model are not declared with `@Route`: leave one out with
+[`@Restrict`](../Concepts/Models/Models.md#exposure) on the model.

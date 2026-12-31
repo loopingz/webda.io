@@ -9,7 +9,7 @@ sidebar_label: Context
 
 ## `WebContext` API
 
-```typescript
+```typescript fragment
 interface WebContext {
   // Request
   getHttpContext(): HttpContext; // getHeader(name), getUniqueHeader(name), getUrl(), getMethod(), ...
@@ -38,7 +38,7 @@ interface WebContext {
 
 From any service method or operation handler, use `useContext()`:
 
-```typescript
+```typescript fragment
 import { useContext, useCurrentUser } from "@webda/core";
 
 @Bean
@@ -51,7 +51,7 @@ export class MyService extends Service {
       context.write({ error: "Not authenticated" });
       return;
     }
-    context.write({ username: user.username, email: user.email });
+    context.write({ uuid: user.getUUID(), email: user.getEmail() });
   }
 }
 
@@ -64,10 +64,11 @@ async function doWork() {
 
 ## `OperationContext<I, P, O>` — typed context
 
-The generic `OperationContext<Input, Parameters, Output>` allows fully typed input/output:
+The generic `OperationContext<Input, Parameters, Output>` allows fully typed input/output. A `@Route` handler receives
+a `WebContext`, which extends it with the HTTP response (`status()`, headers, cookies):
 
-```typescript
-import { OperationContext, Route, Service } from "@webda/core";
+```typescript fragment
+import { Route, Service, WebContext } from "@webda/core";
 
 interface CreatePostInput {
   title: string;
@@ -84,7 +85,7 @@ interface CreatePostOutput {
 @Bean
 export class PostService extends Service {
   @Route("/posts", ["POST"])
-  async createPost(ctx: OperationContext<CreatePostInput, {}, CreatePostOutput>): Promise<void> {
+  async createPost(ctx: WebContext<CreatePostInput, {}, CreatePostOutput>): Promise<void> {
     const body = await ctx.getInput(); // typed as CreatePostInput
     const post = await Post.create(body);
     ctx.status(201);
@@ -99,7 +100,7 @@ Sessions are managed by `SessionManager`. By default, Webda uses JWT tokens stor
 
 ### Reading session data
 
-```typescript
+```typescript fragment
 const session = context.getSession();
 const customData = session["myCustomKey"];
 const userId = session.userId; // set by the authentication (`@webda/auth`)
@@ -107,7 +108,7 @@ const userId = session.userId; // set by the authentication (`@webda/auth`)
 
 ### Writing session data
 
-```typescript
+```typescript fragment
 context.getSession()["myCustomKey"] = "myValue";
 // Session is automatically saved at the end of the request
 ```
@@ -116,7 +117,7 @@ context.getSession()["myCustomKey"] = "myValue";
 
 The session `userId` is set by `Session.login()`. The authentication services of `@webda/auth` call it.
 
-```typescript
+```typescript fragment
 // In an authentication service:
 context.getSession().login(user.getUUID(), identUuid);
 ```
@@ -125,7 +126,7 @@ context.getSession().login(user.getUUID(), identUuid);
 
 `@SessionCache()` computes the result of a method once for a session:
 
-```typescript
+```typescript fragment
 import { Service, SessionCache } from "@webda/core";
 
 class Billing extends Service {
@@ -153,7 +154,7 @@ import ReferenceDiagram from "@site/src/components/ReferenceDiagram";
 
 Use `runAsSystem()` to bypass context-based permission checks for background tasks:
 
-```typescript
+```typescript fragment
 import { runAsSystem } from "@webda/core";
 
 await runAsSystem(async () => {
@@ -178,7 +179,7 @@ The system context has an empty session and `getCurrentUserId()` returns `"syste
 
 Model methods (like `canAct`) receive the context as a parameter. Inside `@Operation` methods, use `useContext()`:
 
-```typescript
+```typescript fragment
 import { Operation, useContext } from "@webda/core";
 
 export class User extends UuidModel {

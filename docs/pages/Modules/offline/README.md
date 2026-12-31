@@ -32,7 +32,7 @@ pnpm add @webda/offline
 
 ## Server
 
-```ts
+```ts fragment
 import type { Syncable } from "@webda/offline";
 
 // src/task.model.ts
@@ -131,7 +131,7 @@ these callers the permission on the `Sync.Watch` operation: their clients still 
 Only the callers that could read an object are told that it was deleted. The service has to ask the read permission
 after the delete, so the model says which attributes it needs with `getTombstoneAttributes()`:
 
-```ts
+```ts fragment
 export class Task extends CoreModel implements Syncable {
   // ...
   static canAct(context, action, task) {
@@ -183,7 +183,7 @@ removes the copies sooner and costs more reads.
 The entries of the deletes are removed after `retention`. To remove what they keep at once, call `forget` after the
 delete, from server code:
 
-```ts
+```ts fragment
 await useService("sync").forget("MyApp/Task", uuid); // or the key object of a composite key
 ```
 
@@ -216,7 +216,7 @@ evaluates the same query on its local replica as it is written, against the stor
 
 ## Client
 
-```ts
+```ts fragment
 import { OfflineClient, IndexedDBStorage, HttpTransport } from "@webda/offline/client";
 
 const client = new OfflineClient({
@@ -304,7 +304,7 @@ sync deletes it there.
 returning the resolutions (a `Map`), or `"defer"` to leave it open. Open conflicts are emitted as `conflict`, listed by
 `client.conflicts()` and settled with `client.resolve(ref, resolutions)`:
 
-```ts
+```ts fragment
 for (const conflict of await client.conflicts()) {
   // conflict.result.conflicts: [{ path: "/title", kind: "value", base, ours, theirs }]
   await client.resolve(conflict.ref, new Map([["/title", { choose: "ours" }]]));
@@ -357,7 +357,7 @@ A [sealed field](https://webda.io/docs/Concepts/Models/SealedFields) (`SealedFie
 replica stores the same envelope; with the `sealed` option the collections open it on read with the user `KeyVault` of
 `@webda/sealed-client`:
 
-```ts
+```ts fragment
 import { sealedFields } from "@webda/offline/client";
 
 const client = new OfflineClient({
@@ -392,7 +392,7 @@ The data key is stored only wrapped (AES-KW), once per `KeyProvider`. `PasskeyKe
 from a passkey through the WebAuthn PRF extension, so the replica can only be read after the user verifies with the
 passkey.
 
-```ts
+```ts fragment
 import {
   OfflineClient,
   IndexedDBStorage,
@@ -422,7 +422,7 @@ While the storage is locked reading or writing records fails with an `EncryptedS
 
 Create the credential with the PRF extension, then keep its credential id (base64url) for the provider:
 
-```ts
+```ts no-check
 const cred = await navigator.credentials.create({
   publicKey: {
     /* rp, user, challenge, pubKeyCredParams... */
@@ -439,7 +439,7 @@ The first `unlock(provider)` on an empty storage generates the data key and wrap
 
 A device can accept several passkeys (a second authenticator, a backup). While unlocked, add or remove providers:
 
-```ts
+```ts fragment
 await storage.addProvider(new PasskeyKeyProvider({ credentialId: other, label: "myapp-v1" })); // prompts for `other`
 await storage.removeProvider("passkey:" + other);
 await storage.providers(); // ids of the registered providers

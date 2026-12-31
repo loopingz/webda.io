@@ -736,7 +736,7 @@ export class ModelLink<T extends Storable> implements ModelLinker {
  * class Comment extends UuidModel {
  *   post: BelongTo<Post>; // CASCADE
  *   /** @OnDelete RESTRICT *\/
- *   author: BelongTo<User>; // a user with comments cannot be deleted
+ *   author: ManyToOne<User>; // a user with comments cannot be deleted
  *   /** @OnDelete SET_NULL *\/
  *   reviewer: RelateTo<User>;
  * }

@@ -709,6 +709,39 @@ matches the whole value, as the SQL stores always did: `name LIKE 'adm'` no long
   characters is checked when the query is parsed.
 - MongoDB receives `{ $regex, $options: "s" }` built by `likeToMongoRegex()` of `@webda/mongodb` instead of a `RegExp`.
 
+## Lists in the comparisons
+
+`CONTAINS` reads the items of a list. Every other operator compares the value itself, and a list is not a text: the
+stores disagreed on it (the queries evaluated in the process read `["a"] = 'a'` as true and compared a list as the
+text of its items, MongoDB matched an item with `!=` and `LIKE`). Now, in every store:
+
+- `tags = 'a'`, `tags IN ['a', 'b']`, `tags LIKE '%a%'` and `tags < 'b'` never match an object whose `tags` is a list:
+  write `tags CONTAINS 'a'`.
+- `tags != 'a'` matches every object whose `tags` is a list, whatever its items.
+
+## Errors of the stores
+
+Every store now throws the same errors, where some threw the one of their driver or another class:
+
+| Case                                                                          | Error                              | Before                                                                                        |
+| ----------------------------------------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------- |
+| `patch`, `update`, an attribute or collection write of a missing object       | `StoreNotFoundError` (`404`)       | `UpdateConditionFailError` on MongoDB, SQL and Kubernetes, the error of the API on Kubernetes |
+| a write or a `delete` whose condition does not hold, also on a missing object | `UpdateConditionFailError` (`412`) | `StoreNotFoundError` on Firestore for a missing object, a plain `Error` in the `MemoryStore`  |
+| `create` under a key that is taken                                            | `AlreadyExistsError` (`409`)       | a plain `Error` with the same message, `Already exists: <key>`                                |
+| an increment of what is not a number                                          | `NotANumberError` (`409`)          | the error of the driver on DynamoDB and MongoDB, a `400` on the relational SQL stores         |
+
+- `StoreNotFoundError` and `UpdateConditionFailError` are now defined in `@webda/models` and still exported by
+  `@webda/core`. `StoreNotFoundError` is a `ModelNotFoundError`, so `WebdaError.isNotFound()` is true for it; neither
+  is a `WebdaError.CodeError` anymore. Their `code` is unchanged (`STORE_NOTFOUND`, `STORE_UPDATE_CONDITION_FAILED`),
+  and an operation that lets one out now answers `404` or `412` instead of `500`.
+- The message of a refused condition is `UpdateCondition not met on <key>.<field> === <value>` in every store: test
+  the class, not the message.
+- An increment counts a stored `null` as `0` in every store; DynamoDB, MongoDB and Cosmos DB refused it.
+- `upsert()` no longer fails when another writer creates or deletes the object meanwhile: it tries the other write.
+- Cosmos DB sends a write again when the document changed since it was read, instead of failing with
+  `UpdateConditionFailError`. Its continuation tokens changed: a token issued before the upgrade is refused with
+  `InvalidPageTokenError`, start the query again.
+
 ## Size of a query
 
 A query longer than 65,536 characters, nesting parentheses deeper than 64 levels or holding more than 1,024 terms

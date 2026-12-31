@@ -41,7 +41,7 @@ export class ReservedKeyError extends Error {
  */
 export class ModelNotFoundError extends Error {
   /** Error code, as a Webda `CodeError` */
-  readonly code = "NOT_FOUND";
+  readonly code: string = "NOT_FOUND";
 
   /**
    * Create the error of a missing key
@@ -66,6 +66,109 @@ export class ModelNotFoundError extends Error {
    */
   getResponseCode(): number {
     return 404;
+  }
+}
+
+/**
+ * A write was sent to an object that does not exist
+ *
+ * Thrown by every write of a repository that needs the object (`patch`, `update`, `setAttribute`, `removeAttribute`,
+ * `incrementAttributes`, `upsertItemToCollection`, `deleteItemFromCollection`) when no condition is given. It is a
+ * {@link ModelNotFoundError}: one `instanceof` finds a missing object, read or written. It answers a request with a
+ * 404.
+ */
+export class StoreNotFoundError extends ModelNotFoundError {
+  /** @override */
+  override readonly code: string = "STORE_NOTFOUND";
+
+  /**
+   * Create the error of a write to a missing object
+   * @param uuid - the primary key
+   * @param storeName - the name of the store, table or collection
+   */
+  constructor(uuid: any, storeName: string) {
+    super(String(uuid));
+    this.message = `Item not found ${uuid} Store(${storeName})`;
+    this.name = "StoreNotFoundError";
+  }
+}
+
+/**
+ * The condition of a write does not hold: the object changed since it was read, or it is not there anymore
+ *
+ * Thrown by every conditional write of a repository, whatever the store: the error of a driver never comes instead.
+ * It answers a request with a 412 (`getResponseCode()`).
+ */
+export class UpdateConditionFailError extends Error {
+  /** Error code, as a Webda `CodeError` */
+  readonly code = "STORE_UPDATE_CONDITION_FAILED";
+
+  /**
+   * Create the error of a refused conditional write
+   * @param uuid - the primary key
+   * @param conditionField - the attribute the condition is on
+   * @param condition - the value it was expected to hold
+   */
+  constructor(uuid: any, conditionField: string, condition?: unknown) {
+    super(
+      `UpdateCondition not met on ${uuid}.${conditionField} === ${
+        condition instanceof Date ? condition.toISOString() : condition
+      }`
+    );
+    this.name = "UpdateConditionFailError";
+  }
+
+  /**
+   * Return the error code, as a Webda `CodeError`
+   * @returns the error code
+   */
+  getCode(): string {
+    return this.code;
+  }
+
+  /**
+   * HTTP status of a request failing on it
+   * @returns 412
+   */
+  getResponseCode(): number {
+    return 412;
+  }
+}
+
+/**
+ * An object cannot be created: its primary key is taken
+ *
+ * Thrown by `Repository.create()`, whatever the store. It answers a request with a 409 (`getResponseCode()`).
+ *
+ * The message is the one of the plain `Error` thrown before: `Already exists: <key>`.
+ */
+export class AlreadyExistsError extends Error {
+  /** Error code, as a Webda `CodeError` */
+  readonly code = "ALREADY_EXISTS";
+
+  /**
+   * Create the error of a taken key
+   * @param key - the primary key, as stored
+   */
+  constructor(readonly key: string) {
+    super(`Already exists: ${key}`);
+    this.name = "AlreadyExistsError";
+  }
+
+  /**
+   * Return the error code, as a Webda `CodeError`
+   * @returns the error code
+   */
+  getCode(): string {
+    return this.code;
+  }
+
+  /**
+   * HTTP status of a request failing on it
+   * @returns 409
+   */
+  getResponseCode(): number {
+    return 409;
   }
 }
 

@@ -660,6 +660,13 @@ model.ref().incrementAttribute(...);
 model.ref().removeAttribute(...);
 ```
 
+`model.patch()` sets the values on the object and writes them. When the write fails (the object was deleted, the
+store is down), the object gets back the values it held under the written attributes and paths: it never shows what
+is not stored.
+
+`upsert()` creates the object when its key is free and patches the stored one otherwise, keeping the attributes it is
+not given. Upserts of one key started together never fail on each other: one creates, the others patch.
+
 ## Methods
 
 `toJSON` method is used to serialize the object to JSON.

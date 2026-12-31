@@ -1,4 +1,5 @@
 import {
+  AlreadyExistsError,
   applyPath,
   copyClientInput,
   InvalidKeyError,
@@ -592,14 +593,17 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
   ): Promise<R> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const { conditionField, condition, itemConditionField, itemCondition, missing } = options;
+    const gone = () =>
+      missing === "store"
+        ? new StoreNotFoundError(key, this.getCollectionName())
+        : new UpdateConditionFailError(key, conditionField ?? itemConditionField, condition ?? itemCondition);
     for (let attempt = 1; ; attempt++) {
       let current: CustomResource;
       try {
         current = await this.read(key);
       } catch (err) {
         if (!(err instanceof ModelNotFoundError)) throw err;
-        if (missing === "store") throw new StoreNotFoundError(key, this.getCollectionName());
-        throw new UpdateConditionFailError(key, conditionField ?? itemConditionField, condition ?? itemCondition);
+        throw gone();
       }
       const item = this.fromResource(current);
       if (conditionField && !this.matchesCondition(item, conditionField, condition)) {
@@ -608,19 +612,13 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
       const storage = new Map<string, string>();
       const memory = this.scratch(storage);
       storage.set(key, memory.serialize(item));
-      let result: R;
-      try {
-        result = await change(memory, key);
-      } catch (err) {
-        if (err instanceof Error && err.message === "Item write condition failed") {
-          throw new UpdateConditionFailError(key, itemConditionField, itemCondition);
-        }
-        throw err;
-      }
+      const result = await change(memory, key);
       try {
         await this.write(current, memory.deserialize(storage.get(key)!));
         return result;
       } catch (err) {
+        // Deleted since it was read
+        if (isApiStatus(err, 404)) throw gone();
         if (!isApiStatus(err, 409) || attempt >= this.maxRetries) throw err;
       }
     }
@@ -668,7 +666,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
     try {
       created = await this.resources.create(resource);
     } catch (err) {
-      if (isApiStatus(err, 409)) throw new Error(`Already exists: ${key}`);
+      if (isApiStatus(err, 409)) throw new AlreadyExistsError(key);
       throw err;
     }
     if (status && Object.keys(status).length) {
@@ -685,7 +683,11 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
 
   /** @override */
   async update(data: any, conditionField?: any, condition?: any): Promise<void> {
-    await this.mutate(data, memory => memory.update(data as any), { conditionField, condition, missing: "condition" });
+    await this.mutate(data, memory => memory.update(data as any), {
+      conditionField,
+      condition,
+      missing: conditionField ? "condition" : "store"
+    });
   }
 
   /** @override */
@@ -693,7 +695,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
     await this.mutate(primaryKey, (memory, key) => memory.patch(key as any, data), {
       conditionField,
       condition,
-      missing: "condition"
+      missing: conditionField ? "condition" : "store"
     });
   }
 

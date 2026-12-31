@@ -75,7 +75,7 @@ class MemoryAtomicTest {
     await repo.patch("c", { count: 2, nested: { n: 1 } } as any);
     await assert.rejects(
       () => repo.removeAttribute("c", "nested" as any, "count" as any, 1 as any),
-      /Condition failed/
+      /UpdateCondition not met/
     );
     assert.deepStrictEqual(((await repo.get("c")) as any).nested, { n: 1 });
     await repo.removeAttribute("c", "nested" as any, "count" as any, 2 as any);
@@ -111,7 +111,7 @@ class MemoryAtomicTest {
   async conditionalDeleteChecksTheCondition() {
     const repo = new MemoryRepository(Counter, ["uuid"], ":", new Map());
     await repo.create(new Counter({ uuid: "c" } as any));
-    await assert.rejects(() => repo.delete("c", "count" as any, 1), /Condition failed/);
+    await assert.rejects(() => repo.delete("c", "count" as any, 1), /UpdateCondition not met/);
     assert.ok(await repo.exists("c"));
     await repo.delete("c", "count" as any, 0);
     assert.ok(!(await repo.exists("c")));
@@ -122,9 +122,9 @@ class MemoryAtomicTest {
   @test
   async writesOnAMissingObjectFail() {
     const repo = new MemoryRepository(Counter, ["uuid"]);
-    await assert.rejects(() => repo.patch("missing", { count: 1 }), /Not found: missing/);
-    await assert.rejects(() => repo.update({ uuid: "missing", count: 1 } as any), /Not found: missing/);
-    await assert.rejects(() => repo.incrementAttributes("missing", ["count"]), /Not found: missing/);
+    await assert.rejects(() => repo.patch("missing", { count: 1 }), /Item not found missing/);
+    await assert.rejects(() => repo.update({ uuid: "missing", count: 1 } as any), /Item not found missing/);
+    await assert.rejects(() => repo.incrementAttributes("missing", ["count"]), /Item not found missing/);
     assert.ok(!(await repo.exists("missing")));
   }
 
@@ -171,7 +171,7 @@ class MemoryAtomicTest {
     const repo = new MemoryRepository(Counter, ["uuid"], ":", new Map());
     await repo.create(new Counter({ uuid: "c" } as any));
     await repo.patch("c", { count: 1 } as any);
-    await assert.rejects(() => repo.removeAttribute("c" as any, "nested", "count", 2), /Condition failed/);
+    await assert.rejects(() => repo.removeAttribute("c" as any, "nested", "count", 2), /UpdateCondition not met/);
     assert.deepStrictEqual(((await repo.get("c")) as any).nested, {});
     // A write started at the same time is kept
     await repo.patch("c", { extra: "x" } as any);

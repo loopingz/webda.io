@@ -1,6 +1,21 @@
 import { describe, expect, it } from "vitest";
 import { WebdaError } from "@webda/core";
 import { createIfMissing, mapStatementError, sqlString } from "./dialect.js";
+import { SQLComparisonExpression } from "./comparison.js";
+
+describe("SQLComparisonExpression", () => {
+  const dialect: any = {
+    like: (text: string, pattern: string) => `${text} LIKE ${sqlString(pattern)}`,
+    isType: (json: string, type: string) => `${json} IS ${type}`
+  };
+
+  it("leaves the lists out of LIKE when it knows the JSON value of the attribute", () => {
+    expect(new SQLComparisonExpression("LIKE", "T(s)", "a%", dialect, "V(s)").toString()).toBe(
+      "(T(s) LIKE 'a%' AND NOT V(s) IS array)"
+    );
+    expect(new SQLComparisonExpression("LIKE", "T(s)", "a%", dialect).toString()).toBe("T(s) LIKE 'a%'");
+  });
+});
 
 describe("sqlString", () => {
   it("doubles single quotes and keeps backslashes", () => {

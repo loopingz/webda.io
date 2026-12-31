@@ -30,7 +30,7 @@ import {
   recordChanges,
   sendChanges
 } from "./tracking.js";
-import { applyPath, isUnsafePath } from "./paths.js";
+import { applyPath, isUnsafePath, pathUndo } from "./paths.js";
 import { assignAll, spreadAll, criticalAttributes, isStoredForm } from "./critical.js";
 
 /**
@@ -569,6 +569,9 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
    * It is the explicit write: it does not need the editable form, and writes nothing else than what it is given. A
    * key is an attribute or a nested path (`"settings.theme"`): a path writes the value it names and leaves what is
    * around it, in every store. `undefined` removes the key.
+   *
+   * When the write fails (a missing object, a store that is down), the object is given back the values it held
+   * under the written keys: it never shows what was not stored.
    * @param data - the values to write, by attribute or path
    * @returns the patched model instance
    */
@@ -602,13 +605,23 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
         attributes[key] = value;
       }
     }
-    target.load(attributes);
-    Object.entries(patch).forEach(([path, value]) => applyPath(target, path, value));
-    // What the model made of the values it was given
-    Object.keys(attributes).forEach(key => (patch[key] = target[key]));
-    const written = protectedPatch(target);
-    await target.getRepository().patch(target.getPrimaryKey(), patch);
-    written(patch);
+    // What the object held under each written key, put back when the store refuses the write
+    const undo = Object.keys(attributes).map(key => pathUndo(target, key));
+    try {
+      target.load(attributes);
+      Object.entries(patch).forEach(([path, value]) => {
+        undo.push(pathUndo(target, path));
+        applyPath(target, path, value);
+      });
+      // What the model made of the values it was given
+      Object.keys(attributes).forEach(key => (patch[key] = target[key]));
+      const written = protectedPatch(target);
+      await target.getRepository().patch(target.getPrimaryKey(), patch);
+      written(patch);
+    } catch (err) {
+      undo.reverse().forEach(restore => restore());
+      throw err;
+    }
     return this;
   }
 }

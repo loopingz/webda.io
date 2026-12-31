@@ -37,7 +37,7 @@ class CreateInstanceTest {
       const other = new Note();
       other.uuid = note.uuid;
       other.text = "second";
-      await assert.rejects(() => repo.create(other as any), /^Error: Already exists/);
+      await assert.rejects(() => repo.create(other as any), /Already exists/);
       assert.strictEqual((await repo.get(note.uuid)).text, "first");
     }
   }

@@ -1,5 +1,7 @@
 import {
+  AlreadyExistsError,
   ModelNotFoundError,
+  NotANumberError,
   StoreNotFoundError,
   UpdateConditionFailError,
   WebdaError,
@@ -1122,7 +1124,9 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
       }
       const res = await this.run(tx, q, args);
       if (res.rowCount === 0) {
-        throw new UpdateConditionFailError(key as any, conditionField as string, condition);
+        throw conditionField
+          ? new UpdateConditionFailError(key as any, conditionField as string, condition)
+          : new StoreNotFoundError(key as any, this.table);
       }
       await this.writeJunctions(tx, owner, row.junctions, true);
     });
@@ -1148,7 +1152,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
         } catch (err) {
           // Primary key violation: the object exists, never overwrite it (a unique index collision is already mapped)
           if (this.sql.uniqueViolation(err)?.primaryKey) {
-            throw new Error(`Already exists: ${key}`);
+            throw new AlreadyExistsError(key);
           }
           throw err;
         }
@@ -1342,7 +1346,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     const sets = entries.map(({ property, value }) => {
       const target = this.mapping.resolve(this.checkPath([property]));
       if (target.kind !== "column" || !this.isNumeric(target.column)) {
-        throw new WebdaError.BadRequest(`${this.attributeName([property])} is not a numeric column`);
+        throw new NotANumberError(property);
       }
       args.push(value);
       const column = this.q(target.column.name);

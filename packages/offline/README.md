@@ -78,6 +78,10 @@ export class Task extends CoreModel implements Syncable {
 | `watchDebounce`  | `250`   | Debounce of the `Sync.Watch` hints, in ms                                                     |
 | `watchKeepAlive` | `25000` | Heartbeat interval of an idle `Sync.Watch`, in ms (`0` disables them)                         |
 
+A pull that reads several pages keeps, in its cursor, the point `overlap` before its first page that reached the
+window: the page that ends the pull brings the cursor back there, so a change whose write ended after a page went past
+it is sent by the next pull. A full page always moves the cursor forward.
+
 Durations (`retention`, `resyncInterval`, `overlap`) are `<integer><unit>` with the unit `ms`, `s`, `m`, `h` or `d`
 (`parseDuration`).
 The `Sync.Watch` heartbeats (`{ cursor, heartbeat: true }`, ignored by clients) let the transport notice a closed client

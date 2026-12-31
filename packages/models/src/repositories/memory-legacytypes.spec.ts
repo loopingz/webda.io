@@ -247,7 +247,7 @@ class MemoryRepositoryLegacyTypesTest {
     this.setup(true);
     this.seed({ u1: { __type: "Gone/Thing", name: "unknown" }, a1: { __type: "Zoo/Animal", name: "current" } });
     const stored = this.shared.get("u1");
-    await assert.rejects(() => this.repos.animal.patch("u1", { name: "patched" } as any), /Not found/);
+    await assert.rejects(() => this.repos.animal.patch("u1", { name: "patched" } as any), /Item not found u1/);
     await this.repos.animal.delete("u1");
     await assert.rejects(() => (Animal as any).create({ uuid: "u1", name: "new" }), /Already exists/);
     assert.strictEqual(this.shared.get("u1"), stored);

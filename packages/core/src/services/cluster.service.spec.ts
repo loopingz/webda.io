@@ -420,6 +420,38 @@ class ClusterServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async anAttemptGivenUpDoesNotHideTheNextOne() {
+    await this.withFakeTimers(async () => {
+      const cluster = fakeCluster();
+      vi.spyOn(cluster as any, "log").mockImplementation(() => {});
+      const answers: ((leading: boolean) => void)[] = [];
+      cluster.result = () => new Promise<boolean>(resolve => answers.push(resolve));
+      const init = cluster.init();
+      await vi.advanceTimersByTimeAsync(2000);
+      await init;
+      // Given up twice leaseDuration after its start: the attempt sent then does not answer either
+      await vi.advanceTimersByTimeAsync(4000);
+      assert.strictEqual(cluster.attempts, 2);
+      await vi.advanceTimersByTimeAsync(2000);
+      const election = (cluster as any).elections.get("");
+      const late = election.late;
+      assert.ok(late);
+      // The first one answers at last: the second one is still the one that is waited for
+      answers[0](true);
+      await vi.advanceTimersByTimeAsync(0);
+      assert.strictEqual(election.late, late);
+      assert.strictEqual(cluster.isLeader(), false);
+      answers[1](true);
+      await vi.advanceTimersByTimeAsync(0);
+      assert.strictEqual(election.late, undefined);
+      // Stopped while an update waits in the queue: the lease is released once, after the callbacks
+      const update = (cluster as any).update(election);
+      await Promise.all([update, cluster.stop()]);
+      assert.strictEqual(cluster.releases, 1);
+    });
+  }
+
+  @test
   async aLeaseAcquiredAfterTheStopIsReleased() {
     await this.withFakeTimers(async () => {
       const cluster = fakeCluster();

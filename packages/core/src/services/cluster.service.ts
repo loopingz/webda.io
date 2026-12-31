@@ -545,10 +545,12 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
       .catch(() => undefined)
       .then(() => {
         if (election.late === late) election.late = undefined;
-        if (this.competes(election)) return;
-        // Whatever it answered, the lease may be written: the release of the stop could not see it
-        election.held = true;
-        election.queue = election.queue.then(() => (this.competes(election) ? undefined : this.releaseHeld(election)));
+        election.queue = election.queue.then(async () => {
+          if (this.competes(election)) return;
+          // Whatever it answered, the lease may be written: the release of the stop could not see it
+          election.held = true;
+          await this.releaseHeld(election);
+        });
         return election.queue;
       });
   }

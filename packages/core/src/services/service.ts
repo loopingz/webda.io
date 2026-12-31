@@ -472,7 +472,7 @@ abstract class Service<
    */
   protected isCompiledClass(): boolean {
     const app = useApplication();
-    const moddas = app?.getModdas?.() ?? {};
+    const moddas = app.getModdas();
     return Object.keys(moddas).some(
       type =>
         moddas[type] === this.constructor &&

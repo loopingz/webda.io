@@ -210,17 +210,21 @@ It can be one field or a composite of several fields.
 
 It is defined with the [WEBDA_PRIMARY_KEY]
 
-```
-class User {
-  email: string;
+```ts
+import { Model, WEBDA_PRIMARY_KEY } from "@webda/models";
+
+class User extends Model {
+  email!: string;
   [WEBDA_PRIMARY_KEY] = ["email"] as const;
 }
 ```
 
-```
-class ComposedModel {
-  id: string;
-  timestamp: number;
+```ts
+import { Model, WEBDA_PRIMARY_KEY } from "@webda/models";
+
+class ComposedModel extends Model {
+  id!: string;
+  timestamp!: number;
   [WEBDA_PRIMARY_KEY] = ["id", "timestamp"] as const;
 }
 ```
@@ -636,42 +640,50 @@ It can also expose the GraphQL API
 
 ## CRUD
 
-```
-class MyModel extends CoreModel {}
+```ts
+import { UuidModel } from "@webda/models";
+
+class MyModel extends UuidModel {
+  title!: string;
+  status!: string;
+  views!: number;
+  note?: string;
+}
+const uuid = "0b2f4f0e-6f0c-4f52-9a53-1c2d3e4f5a6b";
 
 // Create
-MyModel.create({...}); // A factory concept exists to allow auto subclassing
+await MyModel.create({ title: "First", status: "draft", views: 0 });
 // Get
-MyModel.ref(uuid).get();
+await MyModel.ref(uuid).get();
 // Patch
-MyModel.ref(uuid).patch({...});
+await MyModel.ref(uuid).patch({ title: "Renamed" });
 // Patch or create
-MyModel.ref(uuid).upsert({...});
+await MyModel.getRepository().upsert({ uuid, title: "First", status: "draft", views: 0 });
 // Query
-MyModel.query();
+await MyModel.query("status = 'draft' LIMIT 10");
 // Iterate on a query
-for await (let model of MyModel.iterate("")) {
-
+for await (const found of MyModel.iterate("status = 'draft'")) {
+  console.log(found.title);
 }
 // Count and aggregate
-MyModel.count();
-MyModel.aggregate({...});
+await MyModel.count("status = 'draft'");
+await MyModel.aggregate({ groupBy: ["status"], metrics: { n: { count: "*" } } });
 // Delete
-MyModel.ref(uuid).delete();
+await MyModel.ref(uuid).delete();
 
 // On the instance itself you have
-const model = await MyModel.create({...});
-model.delete();
-model.save();
-model.patch({...});
-model.refresh();
+const model = await MyModel.create({ title: "Second", status: "draft", views: 0 });
+await model.save();
+await model.patch({ status: "published" });
+await model.refresh();
 // Load data into the object
-model.load(...)
+model.load({ title: "Loaded" });
 // Attribute level operations go through the reference
-model.ref().setAttribute(...);
-model.ref().incrementAttributes(...);
-model.ref().incrementAttribute(...);
-model.ref().removeAttribute(...);
+await model.ref().setAttribute("title", "Third");
+await model.ref().incrementAttribute("views", 1);
+await model.ref().incrementAttributes([{ property: "views", value: 2 }]);
+await model.ref().removeAttribute("note");
+await model.delete();
 ```
 
 `model.patch()` sets the values on the object and writes them. When the write fails (the object was deleted, the

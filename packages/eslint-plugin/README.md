@@ -26,7 +26,7 @@ pnpm add -D @webda/eslint-plugin
 
 Use the `recommended` or `strict` preset in `eslint.config.js`:
 
-```js
+```ts title="eslint.config.js"
 import webda from "@webda/eslint-plugin";
 
 export default [webda.configs.recommended];

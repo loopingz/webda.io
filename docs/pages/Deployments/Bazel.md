@@ -111,7 +111,7 @@ Use the exported `generateTar` and `withDirectories` helpers from `@webda/oci` t
 `packageApplication` gathers production dependencies and rewrites module imports for the packaged layout under `/app`.
 The input is the deployed configuration from `:config`; no deployment is applied again.
 
-```javascript title="apps/api/oci-layer.mjs"
+```ts title="apps/api/oci-layer.mjs"
 import { Application, packageApplication, runWithInstanceStorage } from "@webda/core";
 import { generateTar, withDirectories } from "@webda/oci";
 import { createWriteStream } from "node:fs";
@@ -126,14 +126,16 @@ const app = new Application(resolve("webda.config.json"));
 await runWithInstanceStorage({ application: app }, async () => {
   await app.load();
   const { files } = await packageApplication(app);
-  const entries = files.map(file => ({
-    path: `app/${file.target}`,
-    type: "file",
-    mode: (file.mode ?? 0o644) & 0o111 ? 0o755 : 0o644,
-    ...(file.source ? { source: file.source } : { content: Buffer.from(file.content ?? "") })
-  }));
+  const entries = withDirectories(
+    files.map(file => ({
+      path: `app/${file.target}`,
+      type: "file",
+      mode: (file.mode ?? 0o644) & 0o111 ? 0o755 : 0o644,
+      ...(file.source ? { source: file.source } : { content: Buffer.from(file.content ?? "") })
+    }))
+  );
 
-  await pipeline(Readable.from(generateTar(withDirectories(entries), { mtime: 0 })), createWriteStream(output));
+  await pipeline(Readable.from(generateTar(entries, { mtime: 0 })), createWriteStream(output));
 });
 ```
 

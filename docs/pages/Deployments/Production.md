@@ -8,7 +8,8 @@ What to check before an application takes real traffic. Each point says what the
 the page that describes it.
 
 The [Production Hardening Checklist](../Security/ProductionHardening.md) is the security side of this page: the
-settings to verify one by one.
+defaults to change once a migration is over, the permissions, the authentication and the models that several instances
+share. Nothing of it is repeated here: go through both pages.
 
 ## Start it with `webda serve`
 
@@ -55,8 +56,9 @@ settings to verify one by one.
 
 ## Limits
 
-- [ ] The limits of the `HttpServer` fit the application: `requestLimit` is 10 MB for a request body, and
-      `maxConnections` has no default. Set `keepAliveTimeout` (5 s) above the idle timeout of the load balancer. See
+- [ ] The limits of the `HttpServer` fit the application: the ones of the connections and of a request body are in
+      the [hardening checklist](../Security/ProductionHardening.md#3-http-transport). Set `keepAliveTimeout` (5 s)
+      above the idle timeout of the load balancer. See
       [Limits and timeouts](../Security/HttpServer.md#limits-and-timeouts).
 - [ ] The binary services have their upload limits: `maxFileSize` is 10 MB for an upload through the application, and
       `maxUploadSize`, the limit of an upload sent straight to the bucket, is not set by default. See
@@ -76,7 +78,8 @@ settings to verify one by one.
 ## Several instances
 
 - [ ] What the instances must share is in a store they all reach, not in a `MemoryStore` or a `FileStore` of a local
-      disk: the `Registry` first, which holds the keys of the `CryptoService`.
+      disk: the models are listed in
+      [Shared state of several instances](../Security/ProductionHardening.md#5-shared-state-of-several-instances).
 - [ ] A cluster service is configured (`Webda/StoreClusterService`, or `Webda/KubernetesClusterService`). Without one
       every instance believes it is the leader, and what must run once runs on each of them. See
       [Cluster and leader election](../Modules/core/Cluster.md#backends).

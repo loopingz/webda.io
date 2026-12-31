@@ -118,10 +118,35 @@ test("a fragment may leave out its context, not misuse what it shows", { skip: !
   assert.match(problems[0], /^2: TS2554/);
   assert.match(problems[1], /^103: TS2339/);
   assert.ok(
-    problems.slice(2).every(problem => /^202: TS/.test(problem)),
+    problems.slice(2).every(problem => /^202: /.test(problem)),
     problems.join("\n")
   );
   assert.ok(problems.length > 2);
+});
+
+test("a fragment declares what it calls and what it decorates with", { skip: !built }, () => {
+  assert.deepEqual(
+    problemsOf(
+      // A name of a package that is not imported for the fragments, and names the rest of the file declares
+      ["fragment", "const params = new HttpServerParameters();\nconst tar = generateTar([]);"],
+      [
+        "fragment",
+        "// declared elsewhere: sendMail, Audited (decorator of the application)\n@Audited\nasync send() {\n  await sendMail(this.to);\n}"
+      ],
+      ["fragment", "const total = count + offset;\nconst item = new Item(other);"]
+    ),
+    []
+  );
+  const problems = problemsOf(
+    ["fragment", "await sendMail(user.email);"],
+    ["fragment", "@Audited()\nasync send() {}\n@Traced\nasync receive() {}"],
+    ["fragment", "// declared elsewhere: sendMail\nconst text = render`hello`;"]
+  );
+  assert.equal(problems.length, 4, problems.join("\n"));
+  assert.match(problems[0], /^2: 'sendMail' is called and the block does not declare it/);
+  assert.match(problems[1], /^102: 'Audited' is used as a decorator/);
+  assert.match(problems[2], /^104: 'Traced' is used as a decorator/);
+  assert.match(problems[3], /^203: 'render' is called/);
 });
 
 test("the imports of a block that is not checked are still checked", { skip: !built }, () => {

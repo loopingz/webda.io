@@ -12,6 +12,9 @@
  *   it does not declare that `@webda/core`, `@webda/models`, `@webda/utils`, `@webda/workout`, `@webda/ql` or
  *   `@webda/test` exports is imported for it, and class members written without their class are compiled in one.
  *   Everything else is checked: a call with the wrong arguments, a method that does not exist, a syntax error.
+ *   A name that is called, or used as a decorator, must exist: one that the excerpt does not declare is an error,
+ *   unless a `@webda/*` package exports it, or a comment of the block names it as declared in the rest of the file:
+ *   `// declared elsewhere: sendMail, Audited`.
  * - `no-check` (```` ```ts no-check ````): not compiled. For code that cannot compile here: Webda 3 code of a
  *   migration page, an error shown on purpose, a file completed by the build. Use it sparingly.
  *
@@ -20,7 +23,7 @@
  * The names of the services (`useService("MyService")`) are the ones of the application of the sample, generated in
  * its `.webda/module.d.ts`: check-snippets.ambient.d.ts accepts any of them.
  *
- * Usage: node check-snippets.js [--list] [--json] [file or directory ...] (defaults to ./pages)
+ * Usage: node check-snippets.js [--list] [--json] [file or directory ...] (defaults to ./pages and ../README.md)
  *   --list  also print the blocks that are not checked in full
  *   --json  print the blocks and the problems as JSON
  */
@@ -67,6 +70,16 @@ const FRAGMENT_TOLERATED = new Set([
  * Packages a fragment may use without importing them, by order of preference for a name they both export.
  */
 const AMBIENT_PACKAGES = ["@webda/core", "@webda/models", "@webda/utils", "@webda/workout", "@webda/ql", "@webda/test"];
+
+/**
+ * "Cannot find name" diagnostics: tolerated in a fragment for a value it reads, not for a function it calls.
+ */
+const UNDECLARED_CODES = new Set([2304, 2552, 2662, 2663]);
+
+/**
+ * Comment of a fragment that names what the rest of its file declares.
+ */
+const DECLARED_ELSEWHERE = /\/\/\s*declared elsewhere:\s*([\w$]+(?:\s*,\s*[\w$]+)*)/g;
 
 /**
  * Exported names that an application commonly gives to its own classes: never imported for a fragment.
@@ -329,6 +342,72 @@ function isTolerated(ts, diagnostic) {
 }
 
 /**
+ * Names exported by the `@webda/*` packages that a fragment does not use without importing them, by `packages` folder.
+ */
+const OTHER_EXPORTS = new Map();
+
+/**
+ * Names exported by the modules that a file imports.
+ *
+ * @param sourceFile - a file made of `import * as` declarations
+ * @param checker - the type checker of its program
+ * @returns the module that exports each name, the first one when several do
+ */
+function exportedNames(sourceFile, checker) {
+  const exported = new Map();
+  for (const statement of sourceFile.statements) {
+    const symbol = checker.getSymbolAtLocation(statement.moduleSpecifier);
+    for (const entry of symbol ? checker.getExportsOfModule(symbol) : []) {
+      if (!exported.has(entry.name)) exported.set(entry.name, statement.moduleSpecifier.text);
+    }
+  }
+  return exported;
+}
+
+/**
+ * Names that a comment of the block declares for it: `// declared elsewhere: sendMail, Audited`.
+ *
+ * @param code - the code of the block
+ * @returns the names
+ */
+function declaredElsewhere(code) {
+  const names = new Set();
+  for (const match of code.matchAll(DECLARED_ELSEWHERE)) {
+    for (const name of match[1].split(/\s*,\s*/)) names.add(name);
+  }
+  return names;
+}
+
+/**
+ * How a name that the block does not declare is used, when it is one that has to exist.
+ *
+ * @param ts - the TypeScript module
+ * @param sourceFile - the compiled block
+ * @param diagnostic - a "Cannot find name" diagnostic
+ * @returns `called`, `used as a decorator`, or undefined for any other use
+ */
+function undeclaredUse(ts, sourceFile, diagnostic) {
+  if (!UNDECLARED_CODES.has(diagnostic.code)) return undefined;
+  const end = diagnostic.start + diagnostic.length;
+  let node = sourceFile;
+  for (;;) {
+    const inner = ts.forEachChild(node, child =>
+      child.getStart(sourceFile) <= diagnostic.start && end <= child.end ? child : undefined
+    );
+    if (!inner) break;
+    node = inner;
+  }
+  const parent = node.parent;
+  if (!parent || !ts.isIdentifier(node)) return undefined;
+  if (ts.isDecorator(parent)) return "used as a decorator";
+  if (ts.isCallExpression(parent) && parent.expression === node) {
+    return ts.isDecorator(parent.parent) ? "used as a decorator" : "called";
+  }
+  if (ts.isTaggedTemplateExpression(parent) && parent.tag === node) return "called";
+  return undefined;
+}
+
+/**
  * Compile the blocks and return what is wrong with them.
  *
  * @param snippets - the blocks, as returned by collectSnippets
@@ -366,7 +445,11 @@ function checkSnippets(snippets, options) {
     paths: pathsOf(packages)
   };
   const exportsFile = path.join(virtualDir, "exports.ts");
-  const exportsText = AMBIENT_PACKAGES.map((name, index) => `import * as p${index} from "${name}";`).join("\n");
+  const importsOf = names => names.map((name, index) => `import * as p${index} from "${name}";`).join("\n");
+  const exportsText = importsOf(AMBIENT_PACKAGES);
+  // The other packages are only read when a fragment calls a name that it does not declare: they are many
+  const othersFile = path.join(virtualDir, "exports-others.ts");
+  const othersText = importsOf(Object.keys(packages).filter(name => !AMBIENT_PACKAGES.includes(name)));
   const host = ts.createCompilerHost(compilerOptions);
   const readFile = host.readFile.bind(host);
   const fileExists = host.fileExists.bind(host);
@@ -375,6 +458,7 @@ function checkSnippets(snippets, options) {
     if (files.has(name)) return files.get(name).source.text + (files.get(name).imports || "");
     if (name === ambient) return options.ambient || "";
     if (name === exportsFile) return exportsText;
+    if (name === othersFile) return othersText;
     return undefined;
   };
   host.fileExists = name => virtual(name) !== undefined || fileExists(name);
@@ -410,13 +494,15 @@ function checkSnippets(snippets, options) {
   let program = ts.createProgram(roots, compilerOptions, host);
   // A fragment uses the framework without importing it: import for it the names it leaves undeclared
   const checker = program.getTypeChecker();
-  const exported = new Map();
-  for (const statement of program.getSourceFile(exportsFile).statements) {
-    const symbol = checker.getSymbolAtLocation(statement.moduleSpecifier);
-    for (const entry of symbol ? checker.getExportsOfModule(symbol) : []) {
-      if (!exported.has(entry.name)) exported.set(entry.name, statement.moduleSpecifier.text);
+  const exported = exportedNames(program.getSourceFile(exportsFile), checker);
+  const isExported = identifier => {
+    if (exported.has(identifier)) return true;
+    if (!OTHER_EXPORTS.has(options.packagesDir)) {
+      const others = ts.createProgram([othersFile], compilerOptions, host, program);
+      OTHER_EXPORTS.set(options.packagesDir, exportedNames(others.getSourceFile(othersFile), others.getTypeChecker()));
     }
-  }
+    return OTHER_EXPORTS.get(options.packagesDir).has(identifier);
+  };
   let completed = false;
   for (const [name, entry] of files) {
     if (entry.snippet.mode !== "fragment") continue;
@@ -458,7 +544,17 @@ function checkSnippets(snippets, options) {
       if (!onImport) {
         if (isExternalModule(sourceFile, diagnostic)) continue;
         if (snippet.mode === "no-check") continue;
-        if (snippet.mode === "fragment" && isTolerated(ts, diagnostic)) continue;
+        if (snippet.mode === "fragment" && isTolerated(ts, diagnostic)) {
+          const use = undeclaredUse(ts, sourceFile, diagnostic);
+          const identifier = sourceFile.text.substring(diagnostic.start, diagnostic.start + diagnostic.length);
+          if (!use || declaredElsewhere(snippet.code).has(identifier) || isExported(identifier)) continue;
+          report(
+            diagnostic.start,
+            `'${identifier}' is ${use} and the block does not declare it: import it, or name it in a comment of ` +
+              `the block when the rest of the file declares it (// declared elsewhere: ${identifier})`
+          );
+          continue;
+        }
       }
       report(
         diagnostic.start ?? 0,
@@ -513,7 +609,8 @@ function main(argv) {
   const json = argv.includes("--json");
   const targets = argv.filter(arg => !arg.startsWith("--")).map(arg => path.resolve(arg));
   const root = path.join(__dirname, "..");
-  const snippets = collectSnippets(targets.length ? targets : [path.join(__dirname, "pages")], root);
+  const defaults = [path.join(__dirname, "pages"), path.join(root, "README.md")];
+  const snippets = collectSnippets(targets.length ? targets : defaults, root);
   const problems = checkSnippets(snippets, {
     packagesDir: path.join(root, "packages"),
     virtualDir: path.join(__dirname, ".snippets"),

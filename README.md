@@ -44,7 +44,7 @@ cd my-app
 npm run debug   # build, then dev server with the interactive debug console on http://localhost:18080
 ```
 
-The command asks for the store (`memory`, `file`, `mongodb`, `postgres`) and the transports (`rest`, `graphql`,
+The command asks for the store (`memory`, `file`, `sqlite`, `mongodb`, `postgres`) and the transports (`rest`, `graphql`,
 `grpc`, `mcp`). To skip the questions:
 
 ```shell
@@ -91,7 +91,7 @@ export class Task extends UuidModel {
 After `npm run build`, the model is available on every transport (`POST /tasks`, `GET /tasks/{uuid}`, ...) and in
 code, without ever touching a store:
 
-```typescript
+```typescript fragment
 const task = await Task.create({ title: "Write the docs", done: false });
 const { results } = await Task.query("done = FALSE ORDER BY title LIMIT 20");
 ```

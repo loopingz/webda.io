@@ -51,4 +51,44 @@ function siteLinks(content, packageName, hasPage) {
     .replace(new RegExp(`\\]\\(${siteUrl}(/typedoc/[^)\\s]*)\\)`, "g"), (_match, route) => `](${route})`);
 }
 
-module.exports = { githubLinks, siteLinks, repoUrl };
+const headerMarkup = "\n<!-- README_HEADER -->\n";
+const footerMarkup = "\n<!-- README_FOOTER -->\n";
+
+/**
+ * Build the page of a module from the README that typedoc rendered for its package.
+ *
+ * The header and the footer of the package README (badges, sponsors) are for GitHub and npm: the page keeps what is
+ * between their markers.
+ * @param {string} rendered - README.md written by typedoc
+ * @param {object} options - the package
+ * @param {string} options.packageName - folder under ../packages
+ * @param {string} options.npmName - name of the package on npm, the label of the page
+ * @param {string} options.videoBlock - video of the existing page, kept when the README has none
+ * @param {(name: string) => boolean} options.hasPage - whether a package has a page under `pages/Modules`
+ * @returns {{site: string, typedoc: string}} the page of `pages/Modules/<package>` and the README of its API reference
+ */
+function modulePage(rendered, { packageName, npmName, videoBlock, hasPage }) {
+  let body = rendered;
+  if (body.includes(headerMarkup)) {
+    body = body.substring(body.indexOf(headerMarkup) + headerMarkup.length);
+  }
+  if (body.includes(footerMarkup)) {
+    body = body.substring(0, body.indexOf(footerMarkup));
+  }
+  // The video of a module is in its package README; the one of the page is kept for a package without it
+  const video = body.includes("<!-- webda-video:") ? "" : videoBlock;
+  const typedoc = `---\nsidebar_label: "${npmName}"\n---\n# ${packageName}${video}\n${body}`;
+  // Without a package README, typedoc's README is its index, whose links are relative to the typedoc
+  // section: point them at the typedoc routes so the copy in pages/Modules does not break the build
+  const site = siteLinks(
+    typedoc.replace(
+      /\]\((?![a-z]+:|#|\/)([^)\s]+?)\.md(#[^)\s]*)?\)/g,
+      (_match, target, anchor) => `](/typedoc/${packageName}/${target}${anchor ?? ""})`
+    ),
+    packageName,
+    hasPage
+  );
+  return { site, typedoc };
+}
+
+module.exports = { githubLinks, siteLinks, modulePage, repoUrl };

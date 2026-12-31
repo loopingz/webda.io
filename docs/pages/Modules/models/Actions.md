@@ -5,15 +5,26 @@ sidebar_label: Actions
 
 # Model Actions
 
-Actions are model methods decorated with `@Action()` (or `@Operation()`) that are automatically exposed as HTTP endpoints. They are the primary way to add domain-specific behavior to a model beyond standard CRUD.
+Actions are model methods decorated with `@Action()` that are automatically exposed as HTTP endpoints. They are the primary way to add domain-specific behavior to a model beyond standard CRUD.
 
-## `@Operation` decorator
+## `@Action` decorator
 
 ```typescript
-import { Operation } from "@webda/core";
+import { Action } from "@webda/core";
 ```
 
-`@Operation()` can decorate:
+`@Action` is the decorator of the methods of a model and of a [behavior](../../Concepts/Models/Models.md#behaviors);
+`@Operation` is the one of the methods of a service (see [Operations](../../Concepts/Operations.md)). Use each where it
+belongs:
+
+- `@Action` only marks the method: the build reads it and its options, and the method is left as it is.
+- `@Operation` also wraps the method and records it among the operations of its class, which is how a service
+  declares its operations, and takes the options of a service operation (`transaction`, `dryRun`).
+
+The build reads an `@Operation` written on a model method the same way as an `@Action`, so a model that has one keeps
+working, the blog sample for instance. Write `@Action` in new code.
+
+`@Action()` can decorate:
 - **Instance methods** — applied to a specific model instance (e.g. `PUT /posts/{slug}/publish`)
 - **Static methods** — applied at the collection level (e.g. `PUT /users/login`)
 
@@ -22,8 +33,8 @@ The method is `PUT` unless `rest.method` says otherwise, see [URL conventions](#
 ## Instance operation example
 
 ```typescript
-// From sample-apps/blog-system/src/models/Post.model.ts
-import { Operation } from "@webda/core";
+// Adapted from sample-apps/blog-system/src/models/Post.model.ts
+import { Action } from "@webda/core";
 import { Model, WEBDA_PRIMARY_KEY } from "@webda/models";
 
 export class Post extends Model {
@@ -37,7 +48,7 @@ export class Post extends Model {
    * Publish the post to a social platform.
    * Accessible as: PUT /posts/{slug}/publish
    */
-  @Operation()
+  @Action()
   async publish(destination: "linkedin" | "twitter"): Promise<string> {
     return `${destination}_${this.slug}_${Date.now()}`;
   }
@@ -54,8 +65,8 @@ The static operations of the `User` model of the sample, shortened (the sample h
 and emits events):
 
 ```typescript fragment
-// From sample-apps/blog-system/src/models/User.model.ts
-import { Operation, useContext, WebdaError } from "@webda/core";
+// Adapted from sample-apps/blog-system/src/models/User.model.ts
+import { Action, useContext, WebdaError } from "@webda/core";
 import type { OperationContext } from "@webda/core";
 import { OneToMany, UuidModel } from "@webda/models";
 import type { ReadOnly } from "@webda/models";
@@ -81,7 +92,7 @@ export class User extends UuidModel {
    * Log in with email and password.
    * Accessible as: PUT /users/login
    */
-  @Operation()
+  @Action()
   static async login(email: string, password: string): Promise<boolean> {
     const user = await User.findByEmail(email);
     if (!user || !(await user.verifyPassword(password))) {
@@ -95,7 +106,7 @@ export class User extends UuidModel {
    * Log out the current user.
    * Accessible as: PUT /users/logout
    */
-  @Operation()
+  @Action()
   static async logout(): Promise<void> {
     const context = useContext();
     if (!context.getCurrentUserId()) {
@@ -108,7 +119,7 @@ export class User extends UuidModel {
    * Follow another user: the target is read from the input.
    * Accessible as: PUT /users/{uuid}/follow with { "target": "<uuid>" }
    */
-  @Operation()
+  @Action()
   async follow(): Promise<true> {
     const { target } = await useContext<OperationContext<{ target: string }>>().getInput();
     if (target === this.getUUID()) {
@@ -153,7 +164,7 @@ for query templates, URL conversion, GET/DELETE defaults and `rest.body`.
 
 ## Access and exposure
 
-These options of `@Operation()` and `@Action()` mean the same on a model or a behavior as on a service:
+These options of `@Action()` mean the same on a model or a behavior as the ones of `@Operation()` on a service:
 
 | Option | Effect |
 |--------|--------|
@@ -185,7 +196,7 @@ actions.
 
 ## Input / output schemas
 
-The `@Operation` decorator's arguments are also analyzed by `@webda/compiler`. For each operation, `webdac build` generates:
+The `@Action` decorator's arguments are also analyzed by `@webda/compiler`. For each operation, `webdac build` generates:
 
 - `ModelName.actionName.input` schema — describes the method parameters; an instance operation adds the primary key fields in `ModelName.actionName.request` for validation
 - `ModelName.actionName.output` schema — describes the response
@@ -201,10 +212,10 @@ WebdaSample/User.login.output
 
 ## OpenAPI metadata
 
-Pass OpenAPI metadata to `@Operation()` to enrich the generated OpenAPI spec:
+Pass OpenAPI metadata to `@Action()` to enrich the generated OpenAPI spec:
 
 ```typescript fragment
-@Operation({
+@Action({
   description: "Publish the post to a social media platform",
   openapi: { put: { responses: { "200": { description: "Publication token" } } } }
 })

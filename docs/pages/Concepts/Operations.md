@@ -118,6 +118,7 @@ compiler describes each side by `T` and marks it `x-webda-stream`; the mode foll
 async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
   const auth = useContext<WebContext>().getHttpContext()?.getUniqueHeader("authorization");
   yield { frame: "welcome" };
+  // declared elsewhere: handle
   for await (const envelope of frames) yield handle(envelope, auth);
 }
 ```

@@ -54,6 +54,7 @@ await vault.unlockWithEscrow({ password }, { device: { kind: "passcode", passcod
 
 // Change the password escrow together with the login password (unlocked, or locked with { oldPassword }):
 // `Auth.Password.Change` of @webda/auth takes the escrow of the new password and stores both at once
+// declared elsewhere: request
 await request("POST", "/auth/password/change", {
   current: password,
   next: newPassword,

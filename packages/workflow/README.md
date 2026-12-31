@@ -134,6 +134,39 @@ Both are for one instance. Two limits are for the child flows of a launch, and o
 A flow that starts its successor with `Workflow.Start` and ends goes on without limit, and so does a loop whose children
 end. The step that would go over one of them fails with `TreeLimit`.
 
+## Parameters
+
+The parameters of the `Webda/WorkflowService`:
+
+<!-- webda-parameters: workflow Webda/WorkflowService -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `allowStoredSystem` | boolean | `false` | Allow `useSystem` tasks in stored workflows |
+| `concurrency` | number | `10` | Maximum number of tasks running at once on this replica |
+| `flows` | object[] | — | Flows to register |
+| `leaseDuration` | number | `60000` | Lease of a claimed task (ms), renewed while it runs |
+| `maxBufferedSignals` | number | `100` | Maximum number of unexpired buffered signals per `(event, key)` and sender: a new one past it is refused |
+| `maxContextSize` | number | `262144` | Maximum size of what an instance stores: its input, its journal and its output or error together (bytes of JSON). It also limits each value the flow computes and the input of each task |
+| `maxDepth` | number | `16` | Maximum number of instances that wait for each other: a flow, the child it awaits, the child of that one... |
+| `maxDescendants` | number | `1000` | Maximum number of child flows of a launch that run or wait at the same time, awaited or started, those of its child flows included |
+| `maxSignalPayload` | number | `65536` | Maximum size of a signal payload (bytes of JSON) |
+| `maxSteps` | number | `100000` | Maximum number of steps of an instance since its start: a statement, a turn of a loop, a branch |
+| `pollInterval` | number | `1000` | Interval between two polls of the worker (ms) |
+| `signalTtl` | string | `"1d"` | How long a signal sent before any wait is kept (Duration syntax) |
+| `stopTimeout` | number | `30000` | Grace period of stop() for the running attempts (ms), then they are aborted and their outcome dropped |
+| `storedWorkflowRole` | string | `"workflow-admin"` | Role needed to create, update or delete a stored workflow |
+| `sweepInterval` | number | `60000` | Interval of the recovery sweep (ms): an active instance not updated for this long and without a live task is replayed |
+| `syncInterval` | number | `60000` | Without `syncPubSub`, interval between two reloads of the stored workflows (ms) |
+| `syncPubSub` | string | — | PubSub service announcing the stored workflow changes to the other replicas |
+| `worker` | boolean | `true` | Run the worker loop on this replica |
+
+<!-- /webda-parameters -->
+
+`allowStoredSystem` is a security switch: a stored workflow is written by whoever has the `storedWorkflowRole`, and
+with it its tasks marked `useSystem` run as the system, without the rights of the user who launched the flow. Leave it
+`false` unless every holder of that role is trusted with the whole application.
+
 ## Indexes and clean-up
 
 The engine finds the tasks of an instance and, once a launch has started `maxDescendants` child flows, counts those not

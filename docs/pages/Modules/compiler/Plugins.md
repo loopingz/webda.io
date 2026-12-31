@@ -24,6 +24,7 @@ The `WebdaMorpher` class manages a registry of transform modules:
 
 ```typescript fragment
 // packages/compiler/src/morpher/morpher.ts
+// declared elsewhere: updateImports
 export class WebdaMorpher {
   project: Project;
 

@@ -5,8 +5,9 @@ Webda runs cleanly on standard Kubernetes (`Deployment` + `Service` + `Ingress`)
 
 ## Standard Deployment
 
-Build a reproducible, non-root OCI image with [`@webda/oci`](../../Modules/oci/README.md) (defaults to user `1000:1000`)
-or [Docker](../Docker.md), mount your secrets/config, and enable `healthPath` for readiness probes:
+Build a reproducible OCI image with [`@webda/oci`](../../Modules/oci/README.md) (set its `user` to `"1000:1000"`: by
+default the image runs as the user of its base image) or [Docker](../Docker.md), mount your secrets/config, and enable
+`healthPath` for readiness probes:
 
 ```jsonc
 // deployments/production.json
@@ -96,7 +97,7 @@ spec:
 :::tip Multi-replica deployments
 When running `replicas > 1`, map `Registry`, `RevokedAccess`, `RefreshToken`, `LoginAttempts`, and (if enabled)
 OAuth/Hawk/Fail2Ban models to a shared database. See the
-[Production Hardening Checklist](../../Security/ProductionHardening.md#5-multi-replica-shared-state-critical-for-horizontal-scaling).
+[Production Hardening Checklist](../../Security/ProductionHardening.md#5-shared-state-of-several-instances).
 :::
 
 See also:

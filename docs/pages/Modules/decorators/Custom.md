@@ -190,6 +190,7 @@ class Config {
 All decorators created with these factories support **both call styles**:
 
 ```typescript fragment
+// declared elsewhere: Trace
 // Without parentheses — no arguments
 @Trace
 first() {}

@@ -1,5 +1,8 @@
 const fs = require("fs");
 
+// `--check` writes nothing: it fails when a README does not have the current header and footer
+const check = process.argv.includes("--check");
+const stale = [];
 const header = fs.readFileSync("README.header.md", "utf8");
 const footer = fs.readFileSync("README.footer.md", "utf8");
 function updateReadme(content, package, isRoot = false) {
@@ -36,6 +39,10 @@ function handleReadme(packagePath, isRoot = false) {
   }
   const newReadme = updateReadme(readme, package, isRoot);
   if (readme !== newReadme) {
+    if (check) {
+      stale.push(`${packagePath}/README.md`);
+      return;
+    }
     console.log(`Updating ${packagePath}/README.md`);
     fs.writeFileSync(`${packagePath}/README.md`, newReadme);
   }
@@ -47,3 +54,9 @@ fs.readdirSync("../packages")
     handleReadme(`../packages/${packageName}`);
   });
 handleReadme(`..`, true);
+
+if (stale.length) {
+  console.error(`Not generated with the current header and footer:\n${stale.join("\n")}`);
+  console.error("Run `pnpm run update:readme` in docs and commit the result");
+  process.exit(1);
+}

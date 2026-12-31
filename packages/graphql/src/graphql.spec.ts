@@ -1254,6 +1254,61 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     }
   }
 
+  /**
+   * A socket, and the sockets of a user, run a bounded number of subscriptions at the same time
+   */
+  @test
+  async socketSubscriptionsAreBounded() {
+    await Course.ref("c1").create({ name: "one" } as any);
+    const subscription = { query: `subscription { Course(uuid: "c1") { name } }` };
+    const open = async (client: ReturnType<typeof createClient>) => {
+      const iterator = client.iterate(subscription);
+      try {
+        const first = await iterator.next();
+        return { iterator, name: (first.value as any)?.data?.Course?.name };
+      } catch (errors) {
+        return { iterator, codes: (errors as any[]).map(error => error.extensions?.code), message: errors[0].message };
+      }
+    };
+    const service: any = this.service;
+    const clients = [await this.client("test"), await this.client("test"), await this.client(), await this.client()];
+    try {
+      assert.deepStrictEqual(await changeParameters({ GraphQL: { limits: { socketOperations: 2 } } }), []);
+      const [first, second] = [await open(clients[0]), await open(clients[0])];
+      assert.deepStrictEqual([first.name, second.name], ["one", "one"]);
+      // One more is refused, the socket and its subscriptions go on
+      const third = await open(clients[0]);
+      assert.deepStrictEqual(third.codes, ["TOO_MANY_SUBSCRIPTIONS"]);
+      assert.match(third.message, /at most 2 operations/);
+      await Course.ref("c1").patch({ name: "two" } as any);
+      assert.strictEqual(((await first.iterator.next()).value as any).data.Course.name, "two");
+      // A completed subscription leaves its place
+      await second.iterator.return!();
+      for (let i = 0; i < 100 && (await open(clients[0])).name !== "two"; i++) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.strictEqual(service.userSockets.get("test").size, 1);
+
+      // The sockets of a user are added up, the ones without user are not
+      assert.deepStrictEqual(await changeParameters({ GraphQL: { limits: { userOperations: 3 } } }), []);
+      assert.strictEqual((await open(clients[1])).name, "two");
+      assert.deepStrictEqual((await open(clients[1])).codes, ["TOO_MANY_SUBSCRIPTIONS"]);
+      assert.strictEqual(service.userSockets.get("test").size, 2);
+      for (const anonymous of [clients[2], clients[3]]) {
+        for (let i = 0; i < 3; i++) assert.strictEqual((await open(anonymous)).name, "two");
+      }
+      assert.deepStrictEqual([...service.userSockets.keys()], ["test"]);
+    } finally {
+      await Promise.all(clients.map(client => client.dispose()));
+      await changeParameters({});
+    }
+    // A closed socket is forgotten
+    for (let i = 0; i < 100 && service.userSockets.size; i++) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.strictEqual(service.userSockets.size, 0);
+  }
+
   @test
   async theStepsOfASubscriptionAreCountedPerEvent() {
     await Classroom.ref("room").create({ name: "room" } as any);

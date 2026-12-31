@@ -393,6 +393,11 @@ export class GraphQLParameters extends DomainServiceParameters {
 const MAX_WAITING_MESSAGES = 100;
 
 /**
+ * What graphql-ws keeps of a WebSocket: its operations still running, the one being started included
+ */
+type SocketOperations = { subscriptions: Record<string, unknown>; extra?: unknown };
+
+/**
  * Implement a GraphQL service
  *
  * It will expose all your exposed models as GraphQL types
@@ -449,6 +454,14 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    * The CRUD fields `generateSchema()` gave to each exposed model, by model id
    */
   modelFields: Record<string, GraphQLModelFields> = {};
+  /**
+   * The WebSockets running operations for each user, see `limits.userOperations`
+   */
+  protected userSockets: Map<string, Set<SocketOperations>>;
+  /**
+   * The users a WebSocket ran operations for
+   */
+  protected socketUsers: WeakMap<SocketOperations, Set<string>>;
   /**
    * Parameters with their defaults (the core builds a service configuration through this, not loadParameters)
    * @param params - raw partial configuration
@@ -2608,9 +2621,57 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   }
 
   /**
+   * Refuse the operation a WebSocket starts when the socket, or the sockets of its user, already run too many: each
+   * subscription keeps listeners, and checks every event of its model again
+   * @param socket - the socket, as graphql-ws knows it: the operation being started is already one of its own
+   * @returns the error to answer, undefined to run the operation
+   */
+  protected refuseSocketOperation(socket: SocketOperations): GraphQLError[] | undefined {
+    const { socketOperations, userOperations } = this.parameters.limits;
+    const running = (one: SocketOperations) => Object.keys(one.subscriptions).length;
+    if (running(socket) > socketOperations) {
+      return [
+        limitError(`A WebSocket runs at most ${socketOperations} operations at the same time`, "TOO_MANY_SUBSCRIPTIONS")
+      ];
+    }
+    const user = (socket.extra as { context?: WebContext } | undefined)?.context?.getCurrentUserId();
+    if (!user) return undefined;
+    const sockets = this.userSockets.get(user) ?? new Set();
+    this.userSockets.set(user, sockets.add(socket));
+    this.socketUsers.set(socket, (this.socketUsers.get(socket) ?? new Set<string>()).add(user));
+    let total = 0;
+    for (const one of sockets) total += running(one);
+    if (total > userOperations) {
+      return [
+        limitError(
+          `The WebSockets of a user run at most ${userOperations} operations at the same time`,
+          "TOO_MANY_SUBSCRIPTIONS"
+        )
+      ];
+    }
+    return undefined;
+  }
+
+  /**
+   * Forget a closed WebSocket
+   * @param socket - the socket, as graphql-ws knows it
+   */
+  protected forgetSocket(socket: SocketOperations): void {
+    for (const user of this.socketUsers.get(socket) ?? []) {
+      const sockets = this.userSockets.get(user)!;
+      sockets.delete(socket);
+      if (sockets.size === 0) this.userSockets.delete(user);
+    }
+    this.socketUsers.delete(socket);
+  }
+
+  /**
    * Create the HTTP and WebSocket handlers serving the current schema
    */
   protected createHandlers(): void {
+    // Kept when the schema is generated again: the sockets stay open
+    this.userSockets ??= new Map();
+    this.socketUsers ??= new WeakMap();
     const prepare = (request: { query?: unknown; variables?: unknown; operationName?: unknown }) =>
       prepareRequest(this.schema, request, {
         limits: this.parameters.limits,
@@ -2643,7 +2704,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         if (context) await checkLiveSession(context);
         return context ? this.socketOperationContext(context) : {};
       },
-      onSubscribe: (_ctx, _id, payload) => prepare(payload),
+      onSubscribe: (socket, _id, payload) => this.refuseSocketOperation(socket) ?? prepare(payload),
+      onClose: socket => this.forgetSocket(socket),
       onOperation: resetCounter,
       onNext: (req, id, payload, args, result) => {
         resetCounter(req, id, payload, args);

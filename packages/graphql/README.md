@@ -153,6 +153,8 @@ A request is refused before anything runs (`QUERY_TOO_COMPLEX`) when it is over 
 | `cost` | `100000` | Estimated values of the response, all the operations of the document included: a field counts for one, plus one per 10 characters of its `query`, and what a list selects counts once per item — the `LIMIT` of its `query` (1000 without one, at most `maxOperationsPerRequest` for the query of a relation), 10 for any other list |
 | `responseSize` | `10485760` | Bytes of one response or of one event of a subscription: a larger one is replaced by a `RESPONSE_TOO_LARGE` error. Checked once the result is built: `cost` is what bounds the work |
 | `messageSize` | `1048576` | Bytes of one message received on the WebSocket |
+| `socketOperations` | `100` | Operations one WebSocket runs at the same time: its subscriptions, and its queries and mutations still running. One more is answered a `TOO_MANY_SUBSCRIPTIONS` error and the socket stays open |
+| `userOperations` | `1000` | Operations all the WebSockets of one user run at the same time, on one node. The sockets opened without user are not added up: bound their number where the connections are accepted |
 
 ```json
 { "GraphQL": { "type": "Webda/GraphQLService", "limits": { "aliases": 300, "cost": 500000 } } }

@@ -13,15 +13,27 @@ It prevents [Stored XSS](https://portswigger.net/web-security/cross-site-scripti
 ctx.getRequestBody();
 ```
 
-## Context
+## Permissions
 
-It represents the execution context, it knows the current user and the current object being processed.
+A model is reachable by a client only through operations, and every transport (REST, GraphQL, gRPC, MCP, offline
+sync) asks the same checks: the `canAct` of the model, its permission query for lists, and `@Restrict`. A model
+without `canAct` is refused everywhere. The execution context carries the caller: `useContext().getCurrentUserId()`.
 
-## Strict mode
+These checks protect what clients do. Code that loads or saves a model directly (`Model.ref(key).get()`, `save()`,
+a link that is followed) is not checked: a service that serves an object it loaded itself asks the permission
+itself.
 
-Webda by default is in Strict mode which means it will enforce attribute level security on all the objects while reading and writing them.
+## Attributes that never leave the server
 
-If the Strict mode is disable, it will only enforce it on serialization and deserialization.
+There is no global mode for this: each attribute says what it is, see [Models](../Concepts/Models/Models.md).
+
+- `@serverOnly`: left out of what clients receive (`toDTO()`), removed from what they send, and refused in the
+  filters, the ordering and the field lists of their queries.
+- `@readOnly`: removed from what clients send.
+- `@critical` ([critical attributes](../Concepts/Models/Models.md#critical-attributes)), for credentials and key
+  material: also left out of the JSON form of the model, of a spread and of the logs.
+
+The name of an attribute protects nothing: a `_` or `__` prefix is a naming habit, not a rule.
 
 ## Abuse protection & CAPTCHA
 

@@ -4,6 +4,7 @@ import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import * as assert from "assert";
 import { ApiKey } from "./apikey.model.js";
+import { compileSafeAnchoredRegExp, MAX_MATCHED_LENGTH } from "./credentials.js";
 const KEY = {
   __secret: "the-secret",
   algorithm: "sha256",
@@ -126,6 +127,47 @@ class ApiKeyTest extends WebdaApplicationTest {
 
     this.getExecutor(this.context, "test.webda.io", "GET", "/path/to/the/valhalla");
     assert.ok(this.apikey.canRequest(this.context), "no permissions should be true");
+  }
+
+  @test
+  patternsThatCostTooMuchAreRefused() {
+    // Kept: what an origin or a route pattern looks like
+    for (const [pattern, value] of [
+      ["(http|https)://test.webda.io/", "https://test.webda.io/"],
+      ["https://.*\\.example\\.com(:\\d+)?", "https://api.example.com:8443"],
+      ["/users/[^/]+/posts/.*", "/users/u1/posts/p1"],
+      ["a\\)+b[)]+", "a))b))"]
+    ]) {
+      assert.strictEqual(compileSafeAnchoredRegExp(pattern)?.test(value), true, pattern);
+    }
+    // Refused: a repeated group, a backreference, too many repetitions, too long, not a string, not a pattern
+    for (const pattern of [
+      "(a|aa)+",
+      "(a+)*",
+      "(a*)+b",
+      "(ab){2}",
+      "((a)|b)*",
+      "(a)\\1",
+      "(?<x>a)\\k<x>",
+      ".*.*.*.*x",
+      "a{2,}b{2,}c{2,}d{2,}",
+      "a".repeat(513),
+      undefined as any,
+      "(unclosed"
+    ]) {
+      assert.strictEqual(compileSafeAnchoredRegExp(pattern), undefined, String(pattern).substring(0, 20));
+    }
+    // A value too long to be an origin or a URL matches nothing, and is not tested
+    const any = compileSafeAnchoredRegExp(".*")!;
+    assert.strictEqual(any.test("a".repeat(MAX_MATCHED_LENGTH)), true);
+    assert.strictEqual(any.test("a".repeat(MAX_MATCHED_LENGTH + 1)), false);
+    assert.strictEqual(any.test(undefined as any), false);
+    // What the former check let through answers at once
+    this.apikey.load({ ...KEY, origins: ["(a|aa)+"] } as any, true);
+    this.getExecutor(this.context, "test.webda.io", "PUT", "/origins", {}, { origin: `${"a".repeat(60)}!` });
+    const started = Date.now();
+    assert.strictEqual(this.apikey.checkOrigin(this.context.getHttpContext()), false);
+    assert.ok(Date.now() - started < 1000);
   }
 
   @test

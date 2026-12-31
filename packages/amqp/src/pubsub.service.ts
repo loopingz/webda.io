@@ -144,13 +144,16 @@ export default class AMQPPubSubService<
     let closing = false;
     let timer: NodeJS.Timeout | undefined;
     const release = () => Promise.allSettled([...this.consumers].map(consumer => consumer.detach()));
-    const reconnect = (released: Promise<unknown>, attempt: number) => {
-      released
-        .then(() => (closing ? undefined : open()))
-        .catch(err => {
-          this.log("ERROR", `Cannot reconnect to AMQP, attempt ${attempt}`, err);
-          timer = setTimeout(() => reconnect(Promise.resolve(), attempt + 1), this.reconnectDelay(attempt));
-        });
+    const reconnect = async (released: Promise<unknown>, attempt: number) => {
+      try {
+        await released;
+        await open();
+      } catch (err) {
+        // Closed meanwhile by this service
+        if (closing) return;
+        this.log("ERROR", `Cannot reconnect to AMQP, attempt ${attempt}`, err);
+        timer = setTimeout(() => reconnect(Promise.resolve(), attempt + 1), this.reconnectDelay(attempt));
+      }
     };
     const open = async () => {
       const conn = await amqplib.connect(SecretString.unwrap(params.url) as string);
@@ -165,17 +168,27 @@ export default class AMQPPubSubService<
         this.channel = undefined;
         reconnect(released, 1);
       });
+      const ignore = () => {
+        /* already closed */
+      };
+      let channel: amqplib.Channel;
+      let exchange: amqplib.Replies.AssertExchange;
       try {
-        const channel = await conn.createChannel();
-        const { type, ...options } = params.exchange ?? {};
-        this.exchange = await channel.assertExchange(params.channel, type || "fanout", options);
-        this.channel = channel;
+        channel = await conn.createChannel();
+        // The parameters give the exchange its default type
+        const { type, ...options } = params.exchange!;
+        exchange = await channel.assertExchange(params.channel, type!, options);
       } catch (err) {
-        await conn.close().catch(() => {
-          /* already closed */
-        });
+        await conn.close().catch(ignore);
         throw err;
       }
+      if (closing) {
+        // Closed by this service while a lost connection was being opened again
+        await conn.close().catch(ignore);
+        return;
+      }
+      this.exchange = exchange;
+      this.channel = channel;
       this.conn = conn;
       this.consumers.forEach(consumer => consumer.attach());
     };

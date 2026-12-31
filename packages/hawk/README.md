@@ -45,15 +45,15 @@ pnpm add @webda/hawk
 }
 ```
 
-| Parameter | Type | Default | Required | Description |
-|---|---|---|---|---|
-| `keyModel` | string | — | No | Fully qualified model name for API key lookup (must extend `ApiKey`) |
-| `dynamicSessionKey` | string | — | No | Session attribute to read a per-session HMAC key from |
-| `redirectUrl` | string | — | No | URL to redirect to after successful key exchange |
-| `redirectUris` | string[] | `[]` | No | Whitelist of allowed redirect URIs for CSRF protection |
-| `timestampSkewSec` | number | `60` | No | Permitted clock skew of the request timestamps, in seconds, on each side |
-| `nonceCacheSize` | number | `100000` | No | Maximum number of nonces remembered in memory to reject replayed requests |
-| `nonceModel` | string | — | No | Model storing the nonces (`Webda/HawkNonce`), to reject a replay on every instance |
+| Parameter           | Type     | Default  | Required | Description                                                                        |
+| ------------------- | -------- | -------- | -------- | ---------------------------------------------------------------------------------- |
+| `keyModel`          | string   | —        | No       | Fully qualified model name for API key lookup (must extend `ApiKey`)               |
+| `dynamicSessionKey` | string   | —        | No       | Session attribute to read a per-session HMAC key from                              |
+| `redirectUrl`       | string   | —        | No       | URL to redirect to after successful key exchange                                   |
+| `redirectUris`      | string[] | `[]`     | No       | Whitelist of allowed redirect URIs for CSRF protection                             |
+| `timestampSkewSec`  | number   | `60`     | No       | Permitted clock skew of the request timestamps, in seconds, on each side           |
+| `nonceCacheSize`    | number   | `100000` | No       | Maximum number of nonces remembered in memory to reject replayed requests          |
+| `nonceModel`        | string   | —        | No       | Model storing the nonces (`Webda/HawkNonce`), to reject a replay on every instance |
 
 ### Request integrity and replays
 
@@ -67,6 +67,10 @@ pnpm add @webda/hawk
   request, removed after the window, and refuses the requests while the store fails.
 - The key is read on each request: a replaced secret or a deleted key is refused at once. The allowed origins of the
   keys are read again after 10 seconds at most.
+- The `origins` and `permissions` of a key are regular expressions, matched against the whole origin or URL. One
+  that could take too long to test is ignored: more than 512 characters, a repeated group (`(a|b)+`), a
+  backreference, or more than three unbounded repetitions (`*`, `+`, `{n,}`). An origin or a URL longer than 512
+  characters matches no pattern.
 - The `Server-Authorization` response header always carries the payload hash, an empty body included: verify it with
   `Hawk.client.authenticate(res, credentials, artifacts, { payload, required: true })`.
 
@@ -90,11 +94,9 @@ export class ApiKeyManager extends Service {
 // 2. Sign a request on the client side (e.g. using the hawk npm package)
 import * as Hawk from "hawk";
 
-const { header } = Hawk.client.header(
-  "https://api.example.com/orders",
-  "GET",
-  { credentials: { id: apiKeyId, key: apiKeySecret, algorithm: "sha256" } }
-);
+const { header } = Hawk.client.header("https://api.example.com/orders", "GET", {
+  credentials: { id: apiKeyId, key: apiKeySecret, algorithm: "sha256" }
+});
 // A request with a body signs it too:
 // Hawk.client.header(url, "POST", { credentials, payload: body, contentType: "application/json" })
 // Send the Authorization: Hawk ... header

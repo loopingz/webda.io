@@ -87,13 +87,16 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
     let closing = false;
     let timer: NodeJS.Timeout | undefined;
     const release = () => Promise.allSettled([...this.consumers].map(consumer => consumer.detach()));
-    const reconnect = (released: Promise<unknown>, attempt: number) => {
-      released
-        .then(() => (closing ? undefined : open()))
-        .catch(err => {
-          this.log("ERROR", `Cannot reconnect to AMQP, attempt ${attempt}`, err);
-          timer = setTimeout(() => reconnect(Promise.resolve(), attempt + 1), this.reconnectDelay(attempt));
-        });
+    const reconnect = async (released: Promise<unknown>, attempt: number) => {
+      try {
+        await released;
+        await open();
+      } catch (err) {
+        // Closed meanwhile by this service
+        if (closing) return;
+        this.log("ERROR", `Cannot reconnect to AMQP, attempt ${attempt}`, err);
+        timer = setTimeout(() => reconnect(Promise.resolve(), attempt + 1), this.reconnectDelay(attempt));
+      }
     };
     const open = async () => {
       const conn = await amqplib.connect(SecretString.unwrap(params.url) as string);
@@ -108,16 +111,23 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
         this.channel = undefined;
         reconnect(released, 1);
       });
+      const ignore = () => {
+        /* already closed */
+      };
+      let channel: amqplib.Channel;
       try {
-        const channel = await conn.createChannel();
+        channel = await conn.createChannel();
         await channel.assertQueue(params.queue, params.queueOptions);
-        this.channel = channel;
       } catch (err) {
-        await conn.close().catch(() => {
-          /* already closed */
-        });
+        await conn.close().catch(ignore);
         throw err;
       }
+      if (closing) {
+        // Closed by this service while a lost connection was being opened again
+        await conn.close().catch(ignore);
+        return;
+      }
+      this.channel = channel;
       this.conn = conn;
       this.consumers.forEach(consumer => consumer.attach());
     };

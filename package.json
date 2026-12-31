@@ -41,6 +41,7 @@
     "test:mocha": "pnpm -r run test:mocha",
     "test:jest": "pnpm -r run test:jest",
     "test:bun": "pnpm -r run test:bun",
+    "fuzz": "node scripts/run-fuzz.mjs",
     "bench": "pnpm -r --workspace-concurrency=1 --no-bail --if-present run bench",
     "bench:report": "node packages/bench/lib/bin/webda-bench.js report packages/*/bench-results sample-apps/*/bench-results",
     "new-version": "pnpm run build && pnpm -r exec pnpm version --no-git-tag-version",

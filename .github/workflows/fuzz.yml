@@ -1,0 +1,142 @@
+name: Weekly Fuzzing
+
+on:
+  schedule:
+    # Weekly on Sunday at 03:00 UTC — change-gated so unchanged targets are skipped
+    - cron: "0 3 * * 0"
+  workflow_dispatch:
+    inputs:
+      force_all:
+        description: "Fuzz all targets even if unchanged since last run"
+        required: false
+        type: boolean
+        default: true
+      iterations:
+        description: "Iterations per fuzz target"
+        required: false
+        type: string
+        default: "2500"
+      seed:
+        description: "Optional deterministic PRNG seed"
+        required: false
+        type: string
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  fuzz:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26"
+
+      - name: Restore last fuzzed SHA
+        id: state
+        uses: actions/cache/restore@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: .webda/fuzz-last-sha
+          key: fuzz-last-sha-${{ github.ref_name }}-${{ github.sha }}
+          restore-keys: |
+            fuzz-last-sha-${{ github.ref_name }}-
+
+      - name: Check whether any fuzz target changed
+        id: gate
+        shell: bash
+        run: |
+          set -euo pipefail
+          FORCE_ALL="${{ inputs.force_all == true && 'true' || 'false' }}"
+          LAST_SHA=""
+          if [[ -f .webda/fuzz-last-sha ]]; then
+            LAST_SHA="$(cat .webda/fuzz-last-sha)"
+          fi
+          echo "last_sha=${LAST_SHA}" >> "$GITHUB_OUTPUT"
+          if [[ "$FORCE_ALL" == "true" || -z "$LAST_SHA" ]]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if ! git cat-file -e "${LAST_SHA}^{commit}" 2>/dev/null; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CHANGED="$(git diff --name-only "${LAST_SHA}..HEAD" -- \
+            scripts/fuzz/ scripts/run-fuzz.mjs \
+            packages/utils/src/saferegexp.ts \
+            packages/ql/ packages/cloudevents/ packages/workout/ \
+            packages/core/src/contexts/ packages/core/src/rest/originfilter.ts packages/core/src/services/forwarded.ts \
+            packages/hawk/ packages/graphql/)"
+          if [[ -n "$CHANGED" ]]; then
+            echo "should_run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "should_run=false" >> "$GITHUB_OUTPUT"
+            echo "No fuzz targets changed since ${LAST_SHA}; skipping build and fuzzing."
+          fi
+
+      - name: Install dependencies
+        if: steps.gate.outputs.should_run == 'true'
+        run: pnpm install --frozen-lockfile
+
+      - name: Build fuzz target packages
+        if: steps.gate.outputs.should_run == 'true'
+        run: >
+          pnpm
+          --filter @webda/utils
+          --filter @webda/ql
+          --filter @webda/cloudevents
+          --filter @webda/workout
+          --filter @webda/core
+          --filter @webda/hawk
+          --filter @webda/graphql
+          run build
+
+      - name: Run fuzzing suite
+        if: steps.gate.outputs.should_run == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          ARGS=("--iterations=${{ inputs.iterations || '2500' }}")
+          if [[ "${{ inputs.force_all }}" == "true" ]]; then
+            ARGS+=("--all")
+          elif [[ -n "${{ steps.gate.outputs.last_sha }}" ]]; then
+            ARGS+=("--since=${{ steps.gate.outputs.last_sha }}")
+          else
+            ARGS+=("--all")
+          fi
+          if [[ -n "${{ inputs.seed }}" ]]; then
+            ARGS+=("--seed=${{ inputs.seed }}")
+          fi
+          node scripts/run-fuzz.mjs "${ARGS[@]}"
+
+      - name: Upload crash reproducers on failure
+        if: failure()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d196a052 # v7.0.1
+        with:
+          name: fuzz-crashes-${{ github.run_id }}
+          path: .webda/fuzz-crashes/
+          if-no-files-found: ignore
+
+      - name: Record last fuzzed SHA
+        if: success() && steps.gate.outputs.should_run == 'true'
+        run: |
+          mkdir -p .webda
+          printf "%s" "${{ github.sha }}" > .webda/fuzz-last-sha
+
+      - name: Save last fuzzed SHA
+        if: success() && steps.gate.outputs.should_run == 'true'
+        uses: actions/cache/save@cdf6c1fa76f9f475f3d7449005a359c84ca0f306 # v5.0.3
+        with:
+          path: .webda/fuzz-last-sha
+          key: fuzz-last-sha-${{ github.ref_name }}-${{ github.sha }}

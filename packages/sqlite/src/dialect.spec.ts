@@ -96,7 +96,9 @@ describe("SQLiteDialect query translation", () => {
     expect(await where("s LIKE 'o''brien%'", "o'brien*")).toBe(`(${T("$.s")} GLOB ?1 AND NOT ${LIST("$.s")})`);
     expect(await where("s LIKE 'a*'", "a[*]")).toBe(`(${T("$.s")} GLOB ?1 AND NOT ${LIST("$.s")})`);
     expect(await where("s LIKE '%'", "*")).toBe(`(${T("$.s")} GLOB ?1 AND NOT ${LIST("$.s")})`);
-    expect(await where("s LIKE '%o''brien%'", "%o'brien%")).toBe(`(webda_like(${T("$.s")}, ?1) AND NOT ${LIST("$.s")})`);
+    expect(await where("s LIKE '%o''brien%'", "%o'brien%")).toBe(
+      `(webda_like(${T("$.s")}, ?1) AND NOT ${LIST("$.s")})`
+    );
     expect(await where("s LIKE 'a_'", "a_")).toBe(`(webda_like(${T("$.s")}, ?1) AND NOT ${LIST("$.s")})`);
     expect(await where("s LIKE 'a%b'", "a%b")).toBe(`(webda_like(${T("$.s")}, ?1) AND NOT ${LIST("$.s")})`);
   });

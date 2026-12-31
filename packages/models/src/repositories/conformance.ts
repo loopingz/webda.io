@@ -2703,7 +2703,11 @@ export async function checkUpserts(repo: Repository<any>, options: UpsertCheckOp
     const seed = data(index++);
     const key = repo.getPrimaryKey(seed);
     const created: any = await repo.upsert({ ...seed, [text]: "first", [kept]: "kept" });
-    assert.deepStrictEqual([created[text], created[kept]], ["first", "kept"], "an upsert should return what it creates");
+    assert.deepStrictEqual(
+      [created[text], created[kept]],
+      ["first", "kept"],
+      "an upsert should return what it creates"
+    );
     assert.strictEqual(String(repo.getPrimaryKey(created)), String(key), "an upsert should create under its key");
     assert.deepStrictEqual([(await read(key))[text], (await read(key))[kept]], ["first", "kept"]);
     const patched: any = await repo.upsert({ ...seed, [text]: "second" });

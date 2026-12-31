@@ -653,7 +653,9 @@ class CosmosTest extends AzureTest {
     // Sorted by the store: Cosmos DB only reads the filter
     const sorted: Record<string, [string, any[]]> = { "ORDER BY two attributes": ["true", []] };
     const values = (sql: { parameters?: any[] }) => sql.parameters!.map(({ value }) => value);
-    expect(Object.keys({ ...filters, ...orders, ...sorted }).sort()).toEqual(QUERY_CASES.map(({ name }) => name).sort());
+    expect(Object.keys({ ...filters, ...orders, ...sorted }).sort()).toEqual(
+      QUERY_CASES.map(({ name }) => name).sort()
+    );
     for (const { name, query } of QUERY_CASES) {
       const parsed = QL.parse(query);
       if (filters[name] ?? sorted[name]) {
@@ -724,7 +726,13 @@ class CosmosTest extends AzureTest {
     sdk.pages = [{ resources: [doc("a")], continuationToken: "next" }];
     page = await raw.query("LIMIT 1");
     expect(page.continuationToken).toBe(token(0, "next"));
-    for (const bad of ["next", token(1, "x"), token(-1), Buffer.from('{"a":1}').toString("base64url"), token(0, 5 as any)]) {
+    for (const bad of [
+      "next",
+      token(1, "x"),
+      token(-1),
+      Buffer.from('{"a":1}').toString("base64url"),
+      token(0, 5 as any)
+    ]) {
       await expect(raw.query(`LIMIT 1 OFFSET "${bad}"`)).rejects.toBeInstanceOf(InvalidPageTokenError);
     }
   }

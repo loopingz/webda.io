@@ -375,11 +375,20 @@ class ModelIsolationTest {
     // A nested attribute, null and undefined
     await repo.patch("v", { note: "4" }, "nested.a.b" as any, 1);
     await repo.patch("v", { note: "5" }, "nested.z.b" as any, null);
-    await assert.rejects(() => repo.patch("v", { note: "6" }, "nested.a.b" as any, undefined), /UpdateCondition not met/);
+    await assert.rejects(
+      () => repo.patch("v", { note: "6" }, "nested.a.b" as any, undefined),
+      /UpdateCondition not met/
+    );
     // A falsy value is a condition, and a collection of strings compares its items
     await repo.upsertItemToCollection("v", "items", { n: 1 }, 0, "n", 0);
-    await assert.rejects(() => repo.upsertItemToCollection("v", "items", { n: 2 }, 0, "n", 0), /UpdateCondition not met/);
-    await assert.rejects(() => repo.deleteItemFromCollection("v", "tags", 0, undefined, "y"), /UpdateCondition not met/);
+    await assert.rejects(
+      () => repo.upsertItemToCollection("v", "items", { n: 2 }, 0, "n", 0),
+      /UpdateCondition not met/
+    );
+    await assert.rejects(
+      () => repo.deleteItemFromCollection("v", "tags", 0, undefined, "y"),
+      /UpdateCondition not met/
+    );
     await repo.deleteItemFromCollection("v", "tags", 0, undefined, "x");
     assert.deepStrictEqual(((await repo.get("v")) as any).tags, ["y"]);
   }

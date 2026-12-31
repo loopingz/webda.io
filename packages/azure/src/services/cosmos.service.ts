@@ -543,7 +543,7 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     condition?: any,
     native?: PatchOperation[]
   ): Promise<void> {
-    return this.underETag(() => this.mutateOnce(primaryKey, change, conditionField, condition, native));
+    await this.underETag(() => this.mutateOnce(primaryKey, change, conditionField, condition, native));
   }
 
   /**

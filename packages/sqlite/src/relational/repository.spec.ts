@@ -1231,7 +1231,10 @@ export class SQLiteRelationalRepositoryTest extends WebdaApplicationTest {
     const users = this.repo(RelUser);
     const posts = this.repo(RelPost);
     await users.create({ uuid: "u3", email: "a@b" });
-    await assert.rejects(() => users.create({ uuid: "u3", email: "other" }), /^AlreadyExistsError: Already exists: u3$/);
+    await assert.rejects(
+      () => users.create({ uuid: "u3", email: "other" }),
+      /^AlreadyExistsError: Already exists: u3$/
+    );
     // The `@Unique` index of the fixture
     await assert.rejects(
       () => users.create({ uuid: "u4", email: "a@b" }),

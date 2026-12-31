@@ -1,4 +1,10 @@
-import { AlreadyExistsError, MemoryRepository, StoreNotFoundError, UpdateConditionFailError, withStoredForm } from "@webda/core";
+import {
+  AlreadyExistsError,
+  MemoryRepository,
+  StoreNotFoundError,
+  UpdateConditionFailError,
+  withStoredForm
+} from "@webda/core";
 import type { CountResult, ModelClass } from "@webda/core";
 import {
   keyToken,

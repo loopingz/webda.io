@@ -233,6 +233,30 @@ class UserTest extends WebdaApplicationTest {
     const om = new OwnerModel();
     assert.strictEqual(await om.canAct(unmaskedCtx, "get"), "Object does not have an owner");
     assert.ok(om.getOwnerModel());
+    // A public object lets anybody read it and its binaries, not what another behavior names the same
+    class Album extends OwnerModel {
+      static Metadata: any = {
+        Relations: {
+          behaviors: [
+            { attribute: "cover", behavior: "Webda/Binary" },
+            { attribute: "photos", behavior: "Webda/BinariesImpl" },
+            { attribute: "vault", behavior: "Test/Vault" }
+          ]
+        }
+      };
+    }
+    const album = new Album();
+    album.public = true;
+    const anonymous: any = { getCurrentUserId: () => undefined };
+    for (const action of ["get", "cover.download", "cover.downloadUrl", "photos.get", "photos.getUrl"]) {
+      assert.strictEqual(await album.canAct(anonymous, action), true, action);
+    }
+    for (const action of ["vault.get", "vault.download", "other.getUrl", "cover.attach", "photos.deleteAt"]) {
+      assert.strictEqual(await album.canAct(anonymous, action), "You need to be logged in to access this object");
+    }
+    om.public = true;
+    assert.strictEqual(await om.canAct(anonymous, "cover.download"), "You need to be logged in to access this object");
+    om.public = false;
 
     // 7. RegistryEntry
     const reg = new RegistryEntry();

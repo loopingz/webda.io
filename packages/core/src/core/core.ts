@@ -1008,8 +1008,8 @@ export class Core implements ICore {
       this.log("DEBUG", "Configuration change ignored: the application is stopping");
       return;
     }
-    updates.services ??= {};
-    updates.parameters ??= {};
+    // What the caller gave is left as it is
+    updates = { ...updates, services: { ...updates.services }, parameters: updates.parameters ?? {} };
     const configuration = this.applicationConfiguration;
     const newConfiguration = {};
     for (const key in updates.services) {
@@ -1041,6 +1041,7 @@ export class Core implements ICore {
       newConfiguration[key].type = this.configuration[key].type;
     }
     // Kept even when no service changes: an application without services still reads them
+    const formerParameters = this.applicationParameters;
     this.applicationParameters = overrideConfiguration(configuration.parameters || {}, updates.parameters);
     // Secrets are compared through a fingerprint: their value is not enumerable
     const delta = jsondiffpatch.diff(fingerprintSecrets(this.configuration), fingerprintSecrets(newConfiguration));
@@ -1090,6 +1091,10 @@ export class Core implements ICore {
     for (const service of refused) {
       newConfiguration[service] = this.configuration[service];
       delete delta[service];
+    }
+    if (refused.length && applied.size === 0) {
+      // No service runs with the new values: the application does not either
+      this.applicationParameters = formerParameters;
     }
     for (const service of applied.keys()) {
       this.warnStartReads(service, this.changedParameters[service] ?? []);

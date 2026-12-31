@@ -230,6 +230,27 @@ class ParameterTrackingTest extends WebdaApplicationTest {
   }
 
   @test
+  async aRefusedChangeOfTheApplicationParametersIsNotKept() {
+    const core: any = useCore();
+    const door = await this.add({});
+    const former = core.getParameters().region;
+    const logs = this.stub(core, "log");
+    const updates: any = { parameters: { region: "none" }, services: { Unknown: { any: 1 } } };
+    await core.updateConfiguration(updates);
+    logs.restore();
+    assert.notStrictEqual(door.getParameters().region, "none");
+    // No service runs with it: the application does not either
+    assert.strictEqual(core.getParameters().region, former);
+    // What the caller gave is left as it was
+    assert.deepStrictEqual(updates, { parameters: { region: "none" }, services: { Unknown: { any: 1 } } });
+    // A change that a service accepts is kept
+    await core.updateConfiguration({ parameters: { region: "eu" } });
+    assert.strictEqual(door.getParameters().region, "eu");
+    assert.strictEqual(core.getParameters().region, "eu");
+    await core.updateConfiguration({ parameters: { region: former } });
+  }
+
+  @test
   async anApplicationThatStopsIgnoresAChange() {
     const door = await this.add({ notify: true });
     const status = State.getStateStatus(useCore());

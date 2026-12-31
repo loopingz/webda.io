@@ -121,6 +121,11 @@ class AzureCosmosEmulatorTest extends AzureTest {
   async cosmosStoreContract() {
     const store = useDynamicService<CosmosStore>("Cosmos");
     const repository = store.getRepository(useModel("WebdaTest/Task"));
+    // The other test deletes the container of the service when it ends
+    await store["client"].database(store.parameters.database).containers.createIfNotExists({
+      id: store.parameters.container,
+      partitionKey: { paths: [store.parameters.partitionKey] }
+    });
     try {
       await checkQueries(repository, {
         data: row => ({ name: row.uuid }),

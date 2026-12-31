@@ -115,7 +115,7 @@
           "table": {
             "default": "webda_pubsub",
             "description": "Table holding the message log",
-            "pattern": "/^[a-zA-Z_][a-zA-Z0-9_]*$/",
+            "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$",
             "type": "string"
           },
           "type": {
@@ -271,7 +271,7 @@
           "table": {
             "default": "webda_queue",
             "description": "Table backing the queue, created on init",
-            "pattern": "/^[a-zA-Z_][a-zA-Z0-9_]*$/",
+            "pattern": "^[a-zA-Z_][a-zA-Z0-9_]*$",
             "type": "string"
           },
           "type": {

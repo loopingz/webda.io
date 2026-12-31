@@ -276,9 +276,6 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
           },
           "404": {
             description: "Object does not exist or attachment does not exist"
-          },
-          "412": {
-            description: "Provided hash does not match"
           }
         }
       }
@@ -533,9 +530,7 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     if (this.parameters.url === undefined) {
       throw new WebdaError.NotFound("No redirect url");
     }
-    if (!fs.existsSync(this._getPath(info.hash))) {
-      fs.mkdirSync(this._getPath(info.hash));
-    }
+    // Nothing is created for an announced hash: the upload creates the folder with the content it verified
     return { url: await this.getPutUrl(context, info.hash, target), method: "PUT" };
   }
 
@@ -544,6 +539,9 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
    *
    * The token is checked first, and the body is read up to the size it may have: nothing is read nor hashed for a
    * caller without a token, and a holder of one cannot store more than it announced.
+   *
+   * The folder of the content is created here, never by the challenge: an announced hash stores nothing. Content
+   * uploaded for an object that no longer exists is removed when nothing else uses it.
    *
    * @param ctx - the web context
    */
@@ -561,9 +559,6 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     } catch (err) {
       this.log("WARN", "Invalid JWT token");
       throw new WebdaError.Forbidden("Invalid JWT token");
-    }
-    if (!fs.existsSync(this._getPath(hash))) {
-      throw new WebdaError.PreconditionFailed("No folder for hash " + hash);
     }
     // The reading stops at the smallest of the size the challenge announced and the limits of the service
     const announced = dt.target?.info?.size;
@@ -603,9 +598,11 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
       } catch {
         // Gone since the challenge
       }
-      if (object && !object.isDeleted?.()) {
-        // The last usage of the content may have been removed while the object was loading
-        await this.attach(object, dt.target, result, write);
+      // The last usage of the content may have been removed while the object was loading
+      const attached = object && !object.isDeleted?.() && (await this.attach(object, dt.target, result, write));
+      // Sent for an object that is gone: without usage nothing would ever remove the content
+      if (!attached && this.usageMarkers(result.hash).length === 0) {
+        await this._cleanHash(result.hash);
       }
     }
   }
@@ -759,7 +756,6 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     if (!uuid) throw new WebdaError.BadRequest("Missing object identifier");
     const model = useModelId(object.constructor);
     if (!model) throw new WebdaError.BadRequest("Missing model identifier");
-    // The folder may exist already: created by a challenge waiting for its upload
     fs.mkdirSync(this._getPath(hash), { recursive: true });
     // Written first: the content is not removed with the usage of another object while it is written
     const marker = this._getPath(hash, this.usageMarker({ model, attribute, uuid }));
@@ -793,7 +789,7 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     this.checkMap(<any>object, property);
     const marker = this._getPath(hash, this.usageMarker({ model: storeName, attribute: property, uuid }));
     const write = async () => {
-      // The data may be missing although the folder exists (a challenge waiting for its upload)
+      // The data may be missing although the folder exists (left by a version that created it on the challenge)
       if (fs.existsSync(this._getPath(hash, "data"))) {
         this._touch(this._getPath(hash, this.proofMarker(challenge)));
         this._touch(marker);

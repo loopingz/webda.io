@@ -24,7 +24,7 @@ Attaching a binary to an attribute is a short handshake. The client never gets t
 
 The `complete` route is a regular Behavior action: it goes through the model permissions as `<attribute>.complete`, like `<attribute>.attach` or `<attribute>.delete`.
 
-FileBinary uploads through the server, so it attaches right after its own upload; its `complete` resolves once the binary is linked and answers `412` otherwise.
+FileBinary uploads through the server, so it attaches right after its own upload; its `complete` resolves once the binary is linked and answers `412` otherwise. Its challenge stores nothing: the folder of a hash is created by the upload, with the content it verified, and content uploaded for an object that was deleted meanwhile is removed when nothing else uses it.
 
 The GCS Storage signs the upload with the announced `Content-MD5` and proof, so the bucket only accepts the announced bytes. Its `complete` reads the metadata of the stored object and attaches it when it carries the announced proof, the announced hash and a size within `maxUploadSize`; it answers `400` otherwise and forgets the announcement. The size is checked again when an existing content is attached. The announcements are kept under `<prefix>/_pending/`: an object lifecycle rule on that prefix removes the ones that are never completed.
 

@@ -5,6 +5,16 @@ import { mergeConfigurations } from "./configurationmerge.js";
 import * as fs from "fs";
 import { Application, resolveModuleFile } from "./application.js";
 import {
+  type BootCacheOptions,
+  type BootCacheSnapshot,
+  BOOT_CACHE_VERSION,
+  collectBootCacheInputs,
+  computeBootCacheFingerprint,
+  createBootCacheMeta,
+  loadBootCache,
+  saveBootCache
+} from "./bootcache.js";
+import {
   type CachedModule,
   type Configuration,
   type GitInformation,
@@ -59,6 +69,10 @@ export class UnpackedApplication extends Application {
    * The webda.module.json merged in the cached modules
    */
   protected moduleFiles: string[];
+  /**
+   * Active precomputed boot cache snapshot when loaded from `.webda/boot-cache.json`
+   */
+  protected loadedBootCache?: BootCacheSnapshot;
 
   /** Create a new UnpackedApplication
    * @param file - file path or partial configuration
@@ -92,8 +106,62 @@ export class UnpackedApplication extends Application {
     // We only do it in UnpackedApplication as Application should be optimized for startup
     // Application should have a webda.config.json optimized by the builder
     // webda config > webda.config.json
-    this.ensureDefaultConfiguration(this.baseConfiguration);
+    if (!this.loadedBootCache) {
+      this.ensureDefaultConfiguration(this.baseConfiguration);
+    }
     return this;
+  }
+
+  /**
+   * Whether this application booted from a fresh precomputed `.webda/boot-cache.json` snapshot
+   * @returns true when loaded from BootCache
+   */
+  isBootCached(): boolean {
+    return this.loadedBootCache !== undefined;
+  }
+
+  /**
+   * Skip re-applying the deployment when it is already baked into the loaded BootCache snapshot
+   * @override
+   */
+  protected override applyCurrentDeployment(): void {
+    if (this.loadedBootCache) {
+      return;
+    }
+    super.applyCurrentDeployment();
+  }
+
+  /**
+   * Precompute and persist `.webda/boot-cache.json` for the current application and deployment so subsequent
+   * cold boots skip module discovery, merging, and unused-modda imports.
+   *
+   * @param options - optional extra moddas or custom cache file path
+   * @returns the persisted snapshot
+   */
+  async buildBootCache(options: BootCacheOptions = {}): Promise<BootCacheSnapshot> {
+    await this.load();
+    const deployment = this.currentDeployment ?? "";
+    const configuration: Configuration = JSON.parse(JSON.stringify(this.baseConfiguration));
+    const meta = createBootCacheMeta(configuration, configuration.cachedModules, options);
+    configuration.cachedModules.bootCache = meta;
+    const inputs = collectBootCacheInputs(
+      this.applicationPath,
+      this.configurationFile,
+      configuration,
+      this.deploymentFile,
+      this.moduleFiles ?? []
+    );
+    const fingerprint = computeBootCacheFingerprint(this.applicationPath, inputs, deployment)!;
+    const snapshot: BootCacheSnapshot = {
+      version: BOOT_CACHE_VERSION,
+      fingerprint,
+      deployment,
+      inputs,
+      meta,
+      configuration
+    };
+    saveBootCache(this.applicationPath, snapshot, options.cacheFile);
+    return snapshot;
   }
 
   /**
@@ -168,6 +236,16 @@ export class UnpackedApplication extends Application {
    * @returns the result
    */
   async loadConfiguration(file: string): Promise<void> {
+    if (file && !this.baseConfiguration) {
+      const cached = loadBootCache(this.applicationPath, this.currentDeployment ?? "");
+      if (cached) {
+        this.loadedBootCache = cached;
+        this.baseConfiguration = cached.configuration;
+        this.baseConfiguration.cachedModules.bootCache = cached.meta;
+        this.log("DEBUG", `Loaded precomputed BootCache (${cached.meta.activeModdas?.length ?? 0} active moddas)`);
+        return;
+      }
+    }
     if (!file && this.baseConfiguration) {
       this.baseConfiguration = this.completeConfiguration({ version: 4, ...this.baseConfiguration });
     } else if (!fs.existsSync(file)) {

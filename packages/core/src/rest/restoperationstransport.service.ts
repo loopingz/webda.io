@@ -22,7 +22,7 @@ import {
 } from "../core/operations.js";
 import { InputTimeout } from "../contexts/clock.js";
 import { DEFAULT_SANITIZE_OPTIONS } from "../contexts/sanitize.js";
-import { isOperationEnabled } from "../services/featureflags.js";
+import { isOperationCallEnabled } from "../services/featureflags.js";
 import { runOperation } from "./streaming.js";
 import { AsyncQueue, queueFlow } from "../core/asyncqueue.js";
 import { WebContext } from "../contexts/webcontext.js";
@@ -335,7 +335,7 @@ export class RESTOperationsTransport<
       } catch {
         // listener error
       }
-      if (!(await isOperationEnabled(base, opId))) {
+      if (!(await isOperationCallEnabled(base, opId))) {
         return 404;
       }
       if (!(await useRouter().checkRequest(base)) || !(await canCallOperation(base, opId, { step: "access" }))) {

@@ -28,8 +28,9 @@
             "type": "number"
           },
           "minScore": {
-            "default": 0.5,
-            "description": "Minimum score threshold (0.0 - 1.0) for score-based providers such as Google reCAPTCHA v3",
+            "description": "Minimum score (0.0 - 1.0) the answer of the provider must carry, for a score provider such as Google reCAPTCHA\nv3. When set, an answer without a score is refused (error code `missing-score`), so do not set it with a\nprovider that gives none (reCAPTCHA v2, hCaptcha without scores); it is refused at start with `cloudflare`,\nwhose answers never carry one.\n\nNot set: the `google` provider and a custom `verifyUrl` provider refuse an answer whose score is under 0.5, and\naccept an answer without a score",
+            "maximum": 1,
+            "minimum": 0,
             "type": "number"
           },
           "provider": {

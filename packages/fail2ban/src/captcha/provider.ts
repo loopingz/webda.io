@@ -44,7 +44,10 @@ export interface CaptchaVerifyOptions {
   remoteIp?: string;
   /** Expected action name (reCAPTCHA v3 / Turnstile) */
   expectedAction?: string;
-  /** Minimum score threshold (0.0 - 1.0) for score-based providers */
+  /**
+   * Minimum score (0.0 - 1.0) the answer of the provider must carry: an answer without a score is refused with the
+   * error code `missing-score`. Leave it out for a provider that gives no score
+   */
   minScore?: number;
 }
 
@@ -80,7 +83,10 @@ export interface HttpCaptchaProviderConfig {
   timeoutMs?: number;
   /** Payload format: `"form"` (application/x-www-form-urlencoded) or `"json"` */
   format?: "form" | "json";
-  /** Minimum score threshold when the provider returns a `score` field */
+  /**
+   * Minimum score of an answer that carries a `score`, when the verification asks for none: an answer without a
+   * score is accepted (use the `minScore` of the verification to require one)
+   */
   defaultMinScore?: number;
   /** Custom fetch implementation (defaults to global `fetch`) */
   fetchFn?: typeof fetch;
@@ -138,12 +144,17 @@ export class HttpCaptchaProvider implements CaptchaProvider {
     options?: CaptchaVerifyOptions
   ): CaptchaVerificationResult {
     let success = Boolean(data.success);
-    const score = typeof data.score === "number" ? data.score : undefined;
+    // Anything but a finite number is no score: `NaN` would pass every threshold
+    const score = typeof data.score === "number" && Number.isFinite(data.score) ? data.score : undefined;
     const action = typeof data.action === "string" ? data.action : undefined;
-    const errorCodes = Array.isArray(data["error-codes"]) ? (data["error-codes"] as string[]) : undefined;
+    let errorCodes = Array.isArray(data["error-codes"]) ? (data["error-codes"] as string[]) : undefined;
 
     const minScore = options?.minScore ?? this.config.defaultMinScore;
-    if (success && score !== undefined && minScore !== undefined && score < minScore) {
+    if (success && score === undefined && options?.minScore !== undefined) {
+      // A required score that is absent is not a passed one
+      success = false;
+      errorCodes = [...(errorCodes ?? []), "missing-score"];
+    } else if (success && score !== undefined && minScore !== undefined && score < minScore) {
       success = false;
     }
     if (success && options?.expectedAction && action !== options.expectedAction) {

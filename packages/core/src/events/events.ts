@@ -118,7 +118,12 @@ export type CoreEvents = {
     subject?: OperationSubject;
   };
   "Webda.Configuration.Applying": { configuration: { [key: string]: any }; delta: { [key: string]: any } };
-  "Webda.Configuration.Applied": { configuration: { [key: string]: any }; delta: { [key: string]: any } };
+  "Webda.Configuration.Applied": {
+    configuration: { [key: string]: any };
+    delta: { [key: string]: any };
+    /** The services that refused the change and keep their former parameters */
+    refused: string[];
+  };
 };
 
 /** Base event class that carries a request context */

@@ -300,6 +300,17 @@ export interface OperationDefinitionInfo extends OperationDefinition {
 }
 
 /**
+ * What a change of the configuration left behind, see `Core.updateConfiguration`
+ */
+export type ConfigurationUpdateResult = {
+  /**
+   * Names of the services that refused their new parameters, or that contradicted another service with them: they
+   * keep their former ones
+   */
+  refused: string[];
+};
+
+/**
  * Useful interface to get the instance id
  * @deprecated
  */
@@ -349,8 +360,9 @@ export interface ICore {
   getInstanceId(): string;
   /**
    * Update configuration
+   * @returns the services that refused the change
    */
-  updateConfiguration(newConfig: { [key: string]: any }): Promise<void>;
+  updateConfiguration(newConfig: { [key: string]: any }): Promise<ConfigurationUpdateResult>;
 }
 
 /**

@@ -2781,6 +2781,17 @@ the schema and the paths. Fix the return type of the method, or the object it re
 An application is not checked unless it sets the parameter, see
 [Input and output schemas](../Concepts/Operations.md#input-and-output-schemas).
 
+### A refused configuration is applied again
+
+`Core.updateConfiguration()` resolves with `{ refused: string[] }`, the services that refused their new parameters and
+keep the former ones; it resolved with nothing. The `Webda.Configuration.Applied` event has the same `refused`.
+
+The `ConfigurationService` no longer takes a configuration that a service refused for the applied one. It used to: the
+refusal was logged once, and the service stayed on its former parameters until the source changed again. It now
+applies it again after 1 second, 5 times with a growing delay (`retries`), then at each check, and logs an error that
+names the services each time. `getRefusedServices()` lists them. See
+[A configuration that a service refuses](../Concepts/Services/ConfigurationService.md#a-configuration-that-a-service-refuses).
+
 ## Name of an uploaded file
 
 The direct upload of a binary (`POST /<models>/{uuid}/<attribute>`) reads the name, the media type and the size of the

@@ -1,6 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { stub } from "sinon";
+import { vi } from "vitest";
 import { TestApplication, WebdaInternalSimpleTest } from "../test/index.js";
 import {
   ConfigurationProvider,
@@ -8,7 +9,7 @@ import {
   ConfigurationServiceParameters
 } from "./configuration.service.js";
 import { UnpackedConfiguration } from "../application/iconfiguration.js";
-import { useDynamicService, useService } from "../core/hooks.js";
+import { useCore, useDynamicService, useService } from "../core/hooks.js";
 import { Service } from "../services/service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { useCoreEvents } from "../events/events.js";
@@ -208,6 +209,99 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
     } finally {
       decrypt.restore();
       log.restore();
+    }
+  }
+
+  @test
+  async aConfigurationThatAServiceRefusesIsAppliedAgain() {
+    const service: any = this.webda.getService<ConfigurationService>("ConfigurationService");
+    const provider = useService<TestConfigurationProvider>("ConfigurationProvider");
+    const applied = service.serializedConfiguration;
+    const messages: string[] = [];
+    const log = stub(service, "log").callsFake((...args: any[]) => {
+      if (args[0] !== "DEBUG") messages.push(args.join(" "));
+    });
+    // The service refuses the configuration as long as the test says
+    let refused: string[] = ["SampleService"];
+    let updates = 0;
+    const update = stub(useCore(), "updateConfiguration").callsFake(async () => {
+      updates++;
+      return { refused };
+    });
+    // A listener that waits on a timer would not end under the fake ones
+    service.removeAllListeners("Configuration.Loaded");
+    vi.useFakeTimers();
+    try {
+      provider.configurations.test = { services: { SampleService: { email: { text: "Refused" } } } };
+      await service.onSourceChange();
+      // Not the applied configuration: an operator can read who runs with its former parameters
+      assert.strictEqual(service.serializedConfiguration, applied);
+      assert.deepStrictEqual(service.getRefusedServices(), ["SampleService"]);
+      assert.deepStrictEqual(messages, [
+        "ERROR The configuration is refused by SampleService: they keep their former parameters. " +
+          "It is applied again in 1000ms (attempt 1 of 5)"
+      ]);
+      // Applied again after 1s, 2s, then the check interval (2s) at most
+      for (const [delay, attempt] of [
+        [1000, 2],
+        [2000, 3],
+        [2000, 4],
+        [2000, 5]
+      ]) {
+        await vi.advanceTimersByTimeAsync(delay - 1);
+        assert.strictEqual(updates, attempt - 1);
+        await vi.advanceTimersByTimeAsync(1);
+        await service.checking;
+        assert.strictEqual(updates, attempt);
+      }
+      assert.match(messages.at(-1), /applied again in 2000ms \(attempt 5 of 5\)/);
+      // The last one: the next check is the one of the interval, or of the source
+      await vi.advanceTimersByTimeAsync(2000);
+      await service.checking;
+      assert.strictEqual(updates, 6);
+      assert.match(messages.at(-1), /still refused by SampleService after 6 attempts.*at the next check/);
+      await vi.advanceTimersByTimeAsync(60000);
+      assert.strictEqual(updates, 6);
+      await service.onSourceChange();
+      assert.strictEqual(updates, 7);
+
+      // Another configuration is counted from the start
+      provider.configurations.test = { services: { SampleService: { email: { text: "Other" } } } };
+      await service.onSourceChange();
+      assert.match(messages.at(-1), /attempt 1 of 5/);
+      // Accepted at the next attempt
+      refused = [];
+      await vi.advanceTimersByTimeAsync(1000);
+      await service.checking;
+      assert.strictEqual(messages.at(-1), "INFO The configuration is now applied by every service");
+      assert.deepStrictEqual(service.getRefusedServices(), []);
+      assert.notStrictEqual(service.serializedConfiguration, applied);
+      const updated = updates;
+      await vi.advanceTimersByTimeAsync(60000);
+      assert.strictEqual(updates, updated);
+
+      // A source that goes back to what runs has nothing refused anymore
+      const current = provider.configurations.test;
+      refused = ["SampleService"];
+      provider.configurations.test = { services: { SampleService: { email: { text: "Third" } } } };
+      await service.onSourceChange();
+      assert.deepStrictEqual(service.getRefusedServices(), ["SampleService"]);
+      provider.configurations.test = current;
+      await service.onSourceChange();
+      assert.deepStrictEqual(service.getRefusedServices(), []);
+      // A stop forgets the attempt that waits
+      provider.configurations.test = { services: { SampleService: { email: { text: "Fourth" } } } };
+      await service.onSourceChange();
+      const before = updates;
+      await service.stop();
+      await vi.advanceTimersByTimeAsync(60000);
+      assert.strictEqual(updates, before);
+    } finally {
+      vi.useRealTimers();
+      update.restore();
+      log.restore();
+      provider.configurations.test = undefined;
+      service.refusal = undefined;
     }
   }
 

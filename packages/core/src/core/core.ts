@@ -11,7 +11,7 @@ import { Store } from "../stores/store.js";
 import PubSubService from "../queues/pubsubservice.js";
 import { Logger } from "../loggers/ilogger.js";
 import { getUuid, State, StateOptions, CustomConstructor } from "@webda/utils";
-import { ICore, AbstractService, OperationDefinitionInfo } from "./icore.js";
+import { ICore, AbstractService, OperationDefinitionInfo, type ConfigurationUpdateResult } from "./icore.js";
 import { emitCoreEvent } from "../events/events.js";
 import { logOperationRules, verifyOperationRules, type OperationRule } from "./operationrules.js";
 import { matchesAnyPattern } from "./operations.js";
@@ -981,9 +981,9 @@ export class Core implements ICore {
    * throw, keeps its former parameters. The callbacks that return a promise run last and are awaited. Changes are
    * applied one after the other, and a change that comes once the application stops is ignored.
    * @param updates - the updates to apply
-   * @returns once the change is applied
+   * @returns once the change is applied, the services that refused it and keep their former parameters
    */
-  updateConfiguration(updates: any): Promise<void> {
+  updateConfiguration(updates: any): Promise<ConfigurationUpdateResult> {
     // One change at a time: the next one is compared with what this one leaves
     const former = this.configurationUpdate;
     const update = former ? former.then(() => this.applyConfiguration(updates)) : this.applyConfiguration(updates);
@@ -1001,12 +1001,13 @@ export class Core implements ICore {
   /**
    * Apply new values of the configuration, see {@link updateConfiguration}
    * @param updates - the updates to apply
+   * @returns the services that refused the change
    */
-  protected async applyConfiguration(updates: any): Promise<void> {
+  protected async applyConfiguration(updates: any): Promise<ConfigurationUpdateResult> {
     // A service that stops does not build again what it releases
     if (["stopping", "stopped"].includes(State.getCurrentState(this))) {
       this.log("DEBUG", "Configuration change ignored: the application is stopping");
-      return;
+      return { refused: [] };
     }
     // What the caller gave is left as it is
     updates = { ...updates, services: { ...updates.services }, parameters: updates.parameters ?? {} };
@@ -1047,7 +1048,7 @@ export class Core implements ICore {
     const delta = jsondiffpatch.diff(fingerprintSecrets(this.configuration), fingerprintSecrets(newConfiguration));
     if (!delta) {
       this.log("DEBUG", "No configuration changes");
-      return;
+      return { refused: [] };
     }
     emitCoreEvent("Webda.Configuration.Applying", { configuration: newConfiguration, delta });
     // A service that already fails does not refuse the change
@@ -1102,10 +1103,12 @@ export class Core implements ICore {
     Object.freeze(newConfiguration);
     // Update the configuration
     this.configuration = newConfiguration;
-    emitCoreEvent("Webda.Configuration.Applied", { configuration: newConfiguration, delta });
+    const result = { refused: [...new Set(refused)] };
+    emitCoreEvent("Webda.Configuration.Applied", { configuration: newConfiguration, delta, ...result });
     if (this.operationRulesChecked) {
       logOperationRules(this.getOperationRules(), this.services);
     }
+    return result;
   }
 
   /**

@@ -85,6 +85,32 @@ class ValkeyQueueTest extends QueueTest {
   }
 
   @test
+  async poisonMessagesAreMovedToTheDeadLetterQueue() {
+    const dead = await this.makeQueue({ queue: "webda-test-queue-dead", visibilityTimeout: 0.1 }, "Dead");
+    await dead.__clean();
+    const queue = await this.makeQueue({ visibilityTimeout: 0.1, maxDeliveries: 2, deadLetterQueue: "Dead" });
+    await queue.__clean();
+    await this.poison(queue, dead, () => this.sleep(150));
+    assert.strictEqual(await queue.size(), 0);
+    // A message that cannot be read does not hide the others of its batch, and is moved in its turn
+    await queue.client.xadd("webda-test-queue", "*", "data", "{not json");
+    await queue.sendMessage({ id: 1 });
+    for (let delivery = 1; delivery <= 2; delivery++) {
+      assert.deepStrictEqual(
+        (await queue.receiveMessage()).map(m => m.Message),
+        [{ id: 1 }]
+      );
+      await this.sleep(150);
+    }
+    assert.deepStrictEqual(await queue.receiveMessage(), []);
+    assert.deepStrictEqual(
+      (await dead.receiveMessage()).map(m => m.Message),
+      ["{not json", { id: 1 }]
+    );
+    await dead.__clean();
+  }
+
+  @test
   async groupsEachGetTheMessages() {
     const mail = await this.makeQueue({ group: "mail" });
     await mail.__clean();

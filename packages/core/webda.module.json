@@ -1119,8 +1119,13 @@
       "Schema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
-        "description": "Interface to specify the Service parameters",
+        "description": "Parameters of the senders that send nothing (`DebugMailer`, `DebugSmsSender`)",
         "properties": {
+          "allowProduction": {
+            "default": false,
+            "description": "Start with `NODE_ENV=production`: the messages, with the codes and the links they carry, are then only logged and\nkept in memory, nobody receives them",
+            "type": "boolean"
+          },
           "type": {
             "description": "Type of the service",
             "type": "string"
@@ -1136,7 +1141,7 @@
         "type": "object",
         "title": "DebugMailer"
       },
-      "Configuration": "lib/services/serviceparameters:ServiceParameters",
+      "Configuration": "lib/services/debugsender:DebugSenderParameters",
       "operations": {}
     },
     "Webda/DebugSmsSender": {
@@ -1144,8 +1149,13 @@
       "Schema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
-        "description": "Interface to specify the Service parameters",
+        "description": "Parameters of the senders that send nothing (`DebugMailer`, `DebugSmsSender`)",
         "properties": {
+          "allowProduction": {
+            "default": false,
+            "description": "Start with `NODE_ENV=production`: the messages, with the codes and the links they carry, are then only logged and\nkept in memory, nobody receives them",
+            "type": "boolean"
+          },
           "type": {
             "description": "Type of the service",
             "type": "string"
@@ -1161,7 +1171,7 @@
         "type": "object",
         "title": "DebugSmsSender"
       },
-      "Configuration": "lib/services/serviceparameters:ServiceParameters",
+      "Configuration": "lib/services/debugsender:DebugSenderParameters",
       "operations": {}
     },
     "Webda/DomainService": {

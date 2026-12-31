@@ -778,7 +778,9 @@ Configure each attribute under `models.<Model>.behaviors.<attribute>`, independe
 lock-out, recovery codes, session upgrade and events are the shared `MFA` behavior and `Authentication` logic described
 above. Messages go through a pluggable `SmsSender` service (`send(to, message)`, interface exported by `@webda/core`):
 
-- `Webda/DebugSmsSender` (`@webda/core`) keeps the messages in memory (`sent`) and logs them: tests and local development.
+- `Webda/DebugSmsSender` (`@webda/core`) keeps the last 100 messages in memory (`sent`) and logs them: tests and local
+  development. It refuses to start with `NODE_ENV=production` (so does `Webda/DebugMailer`): the codes would reach the
+  logs and nobody. A deployment that must send nothing sets its parameter `allowProduction`.
 - `Webda/SnsSmsSender` (`@webda/aws`) publishes transactional SMS with Amazon SNS, see [SnsSmsSender](../Modules/aws/SnsSmsSender.md).
 - Other providers only need a service implementing `SmsSender`.
 
@@ -820,7 +822,8 @@ Security notes:
 - SMS is a weak factor (SIM swap, SS7 interception, phishing relays): do not recommend it as the only second factor,
   offer TOTP alongside it (`methods: ["totp", "sms"]`) and keep recovery codes.
 - The phone is never output: it is stored in the encrypted factor data (`EncryptedField`, `CryptoService`) and answered
-  masked. Logs of `DebugSmsSender` contain the phone and the code: do not use it in production.
+  masked. Logs of `DebugSmsSender` contain the phone and the code: it does not start in production unless
+  `allowProduction` is set.
 - Codes come from `crypto.randomInt`. Only an HMAC of the code, with a key of the `CryptoService`, is stored inside the
   encrypted factor data: it covers the user, the phone and the challenge. Codes are compared in constant time, expire
   after `ttl` and are single use (cleared on success).

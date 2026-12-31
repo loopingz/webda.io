@@ -310,6 +310,11 @@ jobs:
       - name: Check the samples of the documentation
         run: pnpm --dir docs run check:snippets
 
+      # A module page is generated from the README of its package: one edited alone, or left behind by a README
+      # that changed, fails here
+      - name: Check the module pages against the package READMEs
+        run: pnpm --dir docs run check:modules
+
   # The check that the branch protection requires: it keeps the name that the single test job had
   tests:
     name: Build with NodeJS v${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '24' || '26' }}

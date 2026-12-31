@@ -727,10 +727,10 @@ their secrets masked, and the subject. A second test compares the read of an MCP
 `packages/sdk/src/transport-parity.spec.ts` does it with the generated clients of REST, GraphQL and gRPC. The command
 line, the crons and the async jobs call `callOperation` with a context of their own, the system for the first two and
 the stored caller for a job: no test compares them with the others.
-The check of the output is the same code for every caller, and is tested once, not per transport. One difference is
-left out of the comparison: a call refused before its input is read (permission, MFA, an authorizer at its `access`
-step) reports its `Webda.OperationFailure` with the subject on a REST route, which reads the key in its path, and
-without it on the other transports.
+The check of the output is the same code for every caller, and is tested once, not per transport. A call that fails
+before its input is validated (permission, MFA, an authorizer at its `access` step, an invalid input) reports its
+`Webda.OperationFailure` without subject on every transport: the key a REST route has in its path is not validated
+either.
 
 What differs, on purpose:
 

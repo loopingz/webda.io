@@ -903,7 +903,11 @@ export function resolveOperationSubject(
     key = serializeSubjectKey(pkFields, (result as any).getPrimaryKey());
   }
   if (key === undefined && !instanceOperation) {
-    const input = context.getExtension<any>("operationResolvedInput") ?? context.getParameters() ?? {};
+    // The input of the call once it is validated. Before that the call has no subject, on any transport: the parameters
+    // of a REST route are not validated either. They are only read for an operation that has no input to validate
+    const validated = !hasStreamedInput(operation) && operation.input && operation.input !== "void";
+    const input =
+      context.getExtension<any>("operationResolvedInput") ?? (validated ? {} : context.getParameters()) ?? {};
     // Behavior operations (Post.MainImage.Attach) route the key as `{uuid}` whatever the
     // model's real primary key field is, and register no pkFields
     key = serializeSubjectKey(pkFields, pkFields.length === 1 ? (input[pkFields[0]] ?? input.uuid) : input);

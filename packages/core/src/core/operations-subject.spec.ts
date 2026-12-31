@@ -215,6 +215,17 @@ class OperationSubjectTest extends WebdaApplicationTest {
       []
     );
     assert.deepStrictEqual(subject, { model: "Webda/User", key: "u2" });
+    // An operation that validates its input has no subject before it did: the parameters of a route are not validated
+    // either, and the other transports have none
+    const definition = { service: "SubjectTarget", method: "create", context: { model: User, pkFields: ["uuid"] } };
+    const validated = this.operation({ ...definition, input: "uuidRequest" });
+    assert.strictEqual(resolveOperationSubject(ctx, validated, []), undefined);
+    ctx.setExtension("operationResolvedInput", { uuid: "u3" });
+    assert.deepStrictEqual(resolveOperationSubject(ctx, validated, []), { model: "Webda/User", key: "u3" });
+    // The messages of a stream are not the input of the call
+    ctx.setExtension("operationResolvedInput", undefined);
+    const streamed = this.operation({ ...definition, input: "uuidRequest", streaming: "client" });
+    assert.deepStrictEqual(resolveOperationSubject(ctx, streamed, []), { model: "Webda/User", key: "u2" });
   }
 
   @test

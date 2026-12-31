@@ -75,6 +75,6 @@ Assertions on global counts with a persistent store  → assert on records creat
 
 ## Reference
 
-https://docs.webda.io
+https://webda.io/docs
 
-Written for Webda 4.0.0-beta.
+Written for Webda 4.0.

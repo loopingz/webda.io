@@ -1,6 +1,14 @@
 // @ts-check
-const { readdirSync } = require("node:fs");
+const { existsSync, readdirSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
+const moduleLabel = dirName => {
+  const pkgPath = join(__dirname, "../packages", dirName, "package.json");
+  if (existsSync(pkgPath)) {
+    const pkg = JSON.parse(readFileSync(pkgPath, "utf8"));
+    if (typeof pkg.name === "string") return pkg.name;
+  }
+  return `@webda/${dirName}`;
+};
 const section = (label, directories, documents = []) => ({
   type: "category",
   label,
@@ -12,6 +20,7 @@ const section = (label, directories, documents = []) => ({
 const sidebars = {
   sidebar: [
     "Intro",
+    "Comparisons",
     {
       type: "category",
       label: "Learn",
@@ -123,6 +132,7 @@ const sidebars = {
           label: "Security",
           link: { type: "doc", id: "Security/Security" },
           items: [
+            "Security/ProductionHardening",
             "Security/Authentication",
             "Security/CORS",
             "Security/ClientCertificate",
@@ -130,7 +140,11 @@ const sidebars = {
             "Security/ConfigurationSecrets",
             "Security/CookieConfiguration",
             "Security/Hawk",
-            "Security/OIDC"
+            "Security/OIDC",
+            { type: "ref", id: "Modules/oauth/README", label: "OAuth 2.1 Server" },
+            { type: "ref", id: "Modules/iam/README", label: "IAM Policies" },
+            { type: "ref", id: "Modules/fail2ban/README", label: "Fail2Ban & CAPTCHA" },
+            { type: "ref", id: "Concepts/Models/SealedFields", label: "Sealed Fields (E2E)" }
           ]
         }
       ]
@@ -203,7 +217,7 @@ const sidebars = {
         .sort((a, b) => a.name.localeCompare(b.name))
         .map(entry => ({
           type: "category",
-          label: `@webda/${entry.name}`,
+          label: moduleLabel(entry.name),
           link: { type: "doc", id: `Modules/${entry.name}/README` },
           items: readdirSync(join(__dirname, "pages/Modules", entry.name), { withFileTypes: true })
             .filter(child => child.isDirectory() || (/\.mdx?$/.test(child.name) && child.name !== "README.md"))

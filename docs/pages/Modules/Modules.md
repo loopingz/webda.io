@@ -48,11 +48,12 @@ Plug-and-play persistence backends — swap them via configuration without touch
 | Package | Description |
 |---------|-------------|
 | [fs](./fs/README.md) | File-system store for local development and testing (JSON files on disk). |
-| [mongodb](./mongodb/README.md) | MongoDB store with full WebdaQL translation. |
+| [@webda/mongo](./mongodb/README.md) | MongoDB store (`packages/mongodb`) with full WebdaQL translation. |
 | [postgres](./postgres/README.md) | PostgreSQL store with SQL-backed WebdaQL and connection-pool management. |
 | [sqlite](./sqlite/README.md) | SQLite store, queue and pub/sub on `node:sqlite` (in memory or file). |
-| [sql](./sql/README.md) | Engine-neutral SQL JSON document store shared by `postgres` and `sqlite`. |
+| [sql](./sql/README.md) | Engine-neutral SQL JSON document and relational store shared by `postgres` and `sqlite`. |
 | [sql-schema](./sql-schema/README.md) | Driver-free relational schema plan (typed columns, foreign keys, junction tables) built from model metadata. |
+| [@webda/valkey](https://github.com/loopingz/webda.io/tree/main/packages/valkey) | Valkey/Redis-compatible store, queue, pub/sub, and distributed lock backend. |
 | [elasticsearch](./elasticsearch/README.md) | Elasticsearch indexing service that mirrors model saves to indices for full-text search. |
 | [aws](./aws/README.md) | AWS integrations including **DynamoStore** (DynamoDB), **S3Binary**, and CloudFormation/Lambda deployers. |
 | [gcp](./gcp/README.md) | Google Cloud integrations including **FireStore** persistence, Cloud Storage binaries, Pub/Sub, queues and KMS. |

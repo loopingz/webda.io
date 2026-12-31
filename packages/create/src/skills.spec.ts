@@ -35,7 +35,7 @@ class SkillsTest {
         last = index;
       }
       assert.match(content, /```(ts|json)\n/, `${skill}: needs at least one ts or json example`);
-      assert.match(content.trimEnd(), /Written for Webda 4\.0\.0-beta\.$/, skill);
+      assert.match(content.trimEnd(), /Written for Webda 4\.0\.$/, skill);
     }
   }
 

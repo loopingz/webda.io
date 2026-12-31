@@ -10,7 +10,8 @@
       "type": "Webda/DomainService"
     },
     "RESTService": {
-      "type": "Webda/RESTOperationsTransport"
+      "type": "Webda/RESTOperationsTransport",
+      "exposeOpenAPI": true
     },
     "TaskService": {
       "type": "TaskService"

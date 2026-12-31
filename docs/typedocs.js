@@ -42,6 +42,20 @@ function cleanDir(dir) {
   }
 }
 
+function readPackageName(packageName) {
+  const pkgPath = `../packages/${packageName}/package.json`;
+  if (!fs.existsSync(pkgPath)) return `@webda/${packageName}`;
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  return typeof pkg.name === "string" ? pkg.name : `@webda/${packageName}`;
+}
+
+function extractVideoBlock(filePath) {
+  if (!fs.existsSync(filePath)) return "";
+  const existing = fs.readFileSync(filePath, "utf8");
+  const match = existing.match(/<!--\s*webda-video:[^\n]+-->[\s\S]*?<!--\s*\/webda-video\s*-->/);
+  return match ? `\n\n${match[0]}\n` : "";
+}
+
 function resolveEntry(packageName) {
   if (fs.existsSync(`../packages/${packageName}/src/index.ts`)) {
     return `../packages/${packageName}/src/index.ts`;
@@ -116,7 +130,10 @@ fs.readdirSync("../packages")
     if (newReadme.includes(footerMarkup)) {
       newReadme = newReadme.substring(0, newReadme.indexOf(footerMarkup));
     }
-    newReadme = `---\nsidebar_label: "@webda/${packageName}"\n---\n# ${packageName}\n${newReadme}`;
+    const npmName = readPackageName(packageName);
+    const targetPage = `pages/Modules/${packageName}/README.md`;
+    const videoBlock = extractVideoBlock(targetPage);
+    newReadme = `---\nsidebar_label: "${npmName}"\n---\n# ${packageName}${videoBlock}\n${newReadme}`;
 
     fs.mkdirSync(`pages/Modules/${packageName}`, { recursive: true });
     // Without a package README, typedoc's README is its index, whose links are relative to the typedoc
@@ -125,7 +142,7 @@ fs.readdirSync("../packages")
       /\]\((?![a-z]+:|#|\/)([^)\s]+?)\.md(#[^)\s]*)?\)/g,
       (_match, target, anchor) => `](/typedoc/${packageName}/${target}${anchor ?? ""})`
     );
-    fs.writeFileSync(`pages/Modules/${packageName}/README.md`, pageReadme);
+    fs.writeFileSync(targetPage, pageReadme);
     // Add globals to the README
     if (fs.existsSync(`typedoc/${packageName}/globals.md`)) {
       const globals = fs.readFileSync(`typedoc/${packageName}/globals.md`, "utf8").toString();

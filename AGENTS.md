@@ -9,12 +9,12 @@
 ## Code Style & Conventions
 
 - **TypeScript**: ESNext, strict: true. Use ESM imports.
-- **Architecture**: DDD. Models (`@Model`) -> Services (`@Bean`).
+- **Architecture**: DDD. Models (extend `Model` / `UuidModel` in `*.model.ts`) -> Services (`@Bean`).
 - **Dependency Injection**: ALWAYS use DI. NEVER manually instantiate Services.
 - **Logging**: Use `useLog` from `@webda/workout`.
-- **Errors**: Throw `WebdaError` subclasses (import from `@webda/core/errors`).
+- **Errors**: Throw `WebdaError` subclasses (import `WebdaError` from `@webda/core`).
 - **Naming**: PascalCase (Classes), camelCase (Methods/Vars).
-- **Lifecycle**: Respect `resolve()` -> `init()` service lifecycle.
+- **Lifecycle**: Respect sync `resolve()` -> async `init()` -> async `stop()` service lifecycle.
 
 ## Rules
 

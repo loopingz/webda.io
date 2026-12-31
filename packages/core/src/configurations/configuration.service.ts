@@ -300,7 +300,8 @@ class ConfigurationService<
    *
    * A configuration that a service refuses is not the applied one: the services that accepted it run with it, the
    * others keep their former parameters. It is applied again `retries` times, with a growing delay, then at each
-   * check, until every service accepts it or the sources change.
+   * check, until every service accepts it or the sources change. When the sources go back to the last configuration
+   * that every service accepted, it is applied again too: the services that accepted the refused one leave it.
    */
   protected async checkUpdate() {
     this.log("DEBUG", "Refreshing configuration");
@@ -308,9 +309,9 @@ class ConfigurationService<
     const newConfig = await this.loadConfiguration();
     await this.emit("Configuration.Loaded", newConfig);
     const serializedConfig = JSON.stringify(newConfig);
-    if (serializedConfig === this.serializedConfiguration) {
-      // The sources are back to what every service runs with
-      this.refusal = undefined;
+    // After a refusal, the services that accepted the refused configuration run with it: when the sources go back to
+    // the last one every service accepted, it is applied again
+    if (serializedConfig === this.serializedConfiguration && !this.refusal) {
       return;
     }
     this.log("DEBUG", "Apply new configuration");

@@ -121,8 +121,8 @@ expected results, so a query or a write means the same whatever holds the data:
   is written: a text is never appended to, nor read as a number.
 - **`upsert`**: creates the object when its key is free, and patches the stored one otherwise, keeping the attributes
   it is not given. The store decides each of these writes: upserts of one key started together end as one creation
-  followed by patches (one `Created` event, then `Patched`), none fails and none is lost, and an upsert that meets a
-  deletion creates the object again.
+  followed by patches (one `Created` event, then `Patched`), none is lost, and an upsert that meets a deletion creates
+  the object again. None fails, except on Cosmos DB and Kubernetes after their retries, see the differences below.
 - **Errors**: the error of a driver never comes instead of these, exported by `@webda/core` and `@webda/models`:
 
   | Operation                                                                                                    | Error                                                         |

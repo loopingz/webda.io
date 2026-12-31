@@ -417,6 +417,39 @@ class PullTest extends SyncTest {
   }
 
   @test
+  async changeLogReadFollowsAShortPage() {
+    const scopes = [...MINE, { model: "Test/Tag" }];
+    const cursor = await this.start(scopes);
+    const tags = [];
+    for (let i = 0; i < 5; i++) tags.push(await Tag.create({ name: `t${i}` } as any));
+    const query = SyncChange.query.bind(SyncChange);
+    const asked: string[] = [];
+    // A store that ends its pages after two entries, or with none, while its budget is not spent
+    const spy = vi.spyOn(SyncChange, "query").mockImplementation(async (...args: any[]) => {
+      const q = String(args[0]);
+      if (!q.includes("Test/Tag")) return (query as any)(...args);
+      asked.push(q);
+      const from = Number(/OFFSET ['"](\d+)['"]/.exec(q)?.[1] ?? 0);
+      const all = (await (query as any)(q.replace(/ LIMIT \d+( OFFSET .*)?$/, " LIMIT 100"))).results;
+      const limit = Number(/LIMIT (\d+)/.exec(q)![1]);
+      const size = asked.length === 2 ? 0 : Math.min(2, limit);
+      const next = from + size;
+      return { results: all.slice(from, next), continuationToken: next < all.length ? String(next) : undefined };
+    });
+    try {
+      const res = await this.op("Sync.Pull", { scopes, cursor });
+      assert.deepStrictEqual(
+        res.upserts.map(u => u.ref.key),
+        tags.map(t => t.uuid)
+      );
+      assert.strictEqual(res.hasMore, false);
+      assert.ok(asked.length >= 4, "the tokens of the short pages are followed");
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  @test
   async changeLogReadStopsWithItsBudget() {
     const scopes = [...MINE, { model: "Test/Tag" }];
     this.sync.getParameters().pageSize = 500;
@@ -425,12 +458,13 @@ class PullTest extends SyncTest {
     const note = await Note.create({ title: "n", status: "open" } as any);
     tags.push(await Tag.create({ name: "t1" } as any));
     const query = SyncChange.query.bind(SyncChange);
+    const spend = () => scanBudget()!.take(scanBudget()!.limits.maxItems);
     // A store that spent its budget after one entry of the tags
     const spy = vi.spyOn(SyncChange, "query").mockImplementation(async (...args: any[]) => {
       const page = await (query as any)(...args);
-      return String(args[0]).includes("Test/Tag")
-        ? { results: page.results.slice(0, 1), continuationToken: "more" }
-        : page;
+      if (!String(args[0]).includes("Test/Tag")) return page;
+      spend();
+      return { results: page.results.slice(0, 1), continuationToken: "more" };
     });
     try {
       // The page ends where the read of the tags stopped: the note written after it is for the next one
@@ -453,6 +487,7 @@ class PullTest extends SyncTest {
     // Every model stopped: the page ends at the first of these places, whatever the order of the scopes
     const all = vi.spyOn(SyncChange, "query").mockImplementation(async (...args: any[]) => {
       const page = await (query as any)(...args);
+      spend();
       return { results: page.results.slice(0, 1), continuationToken: "more" };
     });
     try {
@@ -470,7 +505,9 @@ class PullTest extends SyncTest {
     // No entry is reached: the pull fails instead of answering a page that never moves
     const stuck = vi.spyOn(SyncChange, "query").mockImplementation(async (...args: any[]) => {
       const page = await (query as any)(...args);
-      return String(args[0]).includes("Test/Tag") ? { results: [], continuationToken: "more" } : page;
+      if (!String(args[0]).includes("Test/Tag")) return page;
+      spend();
+      return { results: [], continuationToken: "more" };
     });
     try {
       await assert.rejects(() => this.op("Sync.Pull", { scopes, cursor }), /reads too many entries/);

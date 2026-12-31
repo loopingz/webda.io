@@ -555,13 +555,25 @@ export class SyncService extends Service<SyncServiceParameters> {
     // The lowest seq at which the read of a model stopped before its page was full
     let reached: string | undefined;
     for (const model of models) {
-      const query = escape(["subjectModel = ", " AND seq > ", ` ORDER BY seq ASC LIMIT ${pageSize}`], [model, since]);
-      const page = await runWithScanBudget<Promise<any>>(budget, () => SyncChange.query(query as any)).catch(err => {
-        throw err instanceof ScanLimitError ? unreachable() : err;
-      });
-      const results: ReadOnly<SyncChange>[] = this.inOrder(page.results);
-      entries.push(...results);
-      if (results.length < pageSize && page.continuationToken) {
+      const results: ReadOnly<SyncChange>[] = [];
+      let token: string | undefined;
+      // A store may end a page before it is full with budget left: only a spent budget stops the read of a model
+      do {
+        const left = pageSize - results.length;
+        const query = token
+          ? escape(
+              ["subjectModel = ", " AND seq > ", ` ORDER BY seq ASC LIMIT ${left} OFFSET `, ""],
+              [model, since, token]
+            )
+          : escape(["subjectModel = ", " AND seq > ", ` ORDER BY seq ASC LIMIT ${left}`], [model, since]);
+        const page = await runWithScanBudget<Promise<any>>(budget, () => SyncChange.query(query as any)).catch(err => {
+          throw err instanceof ScanLimitError ? unreachable() : err;
+        });
+        results.push(...page.results);
+        token = page.continuationToken;
+      } while (token && results.length < pageSize && !budget.exhausted);
+      entries.push(...this.inOrder(results));
+      if (results.length < pageSize && token) {
         const stopped = results[results.length - 1]?.seq ?? since;
         if (reached === undefined || stopped < reached) reached = stopped;
       }

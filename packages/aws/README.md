@@ -109,6 +109,18 @@ user nor permission check. It is refused, and the invocation fails, unless `allo
 
 The log of the function has the value that allows a refused event, the caller does not receive it.
 
+```json
+{
+  "services": {
+    "JobsRunner": {
+      "type": "Webda/LambdaCaller",
+      "arn": "arn:aws:lambda:eu-west-1:123456789012:function:my-app-jobs",
+      "actions": ["AsyncOperationAction", "AsyncWebdaAction"]
+    }
+  }
+}
+```
+
 A `LambdaCaller` runs the jobs of an `AsyncJobService` with the event `Jobs.runAsyncOperationAction`, where `Jobs` is the
 name of the service. The function only runs a job that exists, see
 [Jobs run by another process](../async/README.md#jobs-run-by-another-process).

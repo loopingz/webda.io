@@ -896,6 +896,18 @@ releases of Webda 4 dropped the modifiers and the decorators, so code they accep
 of the variable does not change. Give the service account of the application the right to create Secrets, and to delete
 Jobs, in the namespace of the Jobs: without the first one the launch fails.
 
+## `deliveries` column of the SQL queues
+
+`PostgresQueue` and `SQLiteQueue` count the deliveries of each message in a `deliveries` column of their table, and
+every receive writes it. With `autoCreateTable` (the default) the column is added to an existing table when the service
+starts. With `autoCreateTable: false`, add it before the upgrade, or every receive fails:
+
+```sql
+ALTER TABLE <table> ADD COLUMN deliveries INTEGER NOT NULL DEFAULT 0;
+```
+
+See [Limit the deliveries](../Modules/core/Queues.md#limit-the-deliveries).
+
 ## Messages of the queues and of the pub/sub
 
 `consume(callback, MyEvent)` and `receiveMessage(MyEvent)` only fill the data of the event: a key of the message named as

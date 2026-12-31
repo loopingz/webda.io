@@ -145,10 +145,14 @@ The Store layer has additional typed errors:
 
 | Error | When |
 |-------|------|
-| `StoreNotFoundError` | `store.get()` returns undefined on a required record |
-| `UpdateConditionFailError` | Optimistic locking condition failed during `update()` |
+| `ModelNotFoundError` | `get()` of a missing object (`404`) |
+| `StoreNotFoundError` | A write (`patch`, `update`, an increment...) of a missing object; it is a `ModelNotFoundError` (`404`) |
+| `UpdateConditionFailError` | The condition of a write or of a `delete` does not hold (`412`) |
+| `AlreadyExistsError` | `create()` under a key that is taken (`409`) |
+| `NotANumberError` | An increment of a value that is not a number (`409`) |
 
-Both are exported from `@webda/core`.
+They are exported from `@webda/core` and `@webda/models`, and thrown by every store: see
+[What every store does the same](./Stores.md#what-every-store-does-the-same).
 
 ## Verify
 

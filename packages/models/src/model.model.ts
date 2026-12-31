@@ -7,6 +7,7 @@ import {
   WEBDA_GENERATED,
   WEBDA_PRIMARY_KEY_SEPARATOR,
   WEBDA_STORAGE,
+  WEBDA_DTO,
   ModelClass
 } from "./storable.js";
 import { encodePrimaryKey } from "@webda/utils";
@@ -30,7 +31,7 @@ import {
   recordChanges,
   sendChanges
 } from "./tracking.js";
-import { applyPath, isUnsafePath } from "./paths.js";
+import { applyPath, isUnsafePath, pathUndo } from "./paths.js";
 import { assignAll, spreadAll, criticalAttributes, isStoredForm } from "./critical.js";
 
 /**
@@ -159,6 +160,19 @@ function hasStoredForm(object: object): boolean {
     if (toJSON && !toJSON[WEBDA_GENERATED]) return true;
   }
   return false;
+}
+
+// The type of the default public form of a model, declared apart from the class to be read and written with two
+// types. `toDTO()` returns `this[typeof WEBDA_DTO]`, which TypeScript reads with the getter and checks an override
+// against the setter: a model that keeps the default `toDTO()` is typed with its own attributes, `super.toDTO()` too,
+// and an override may return fewer attributes or other ones.
+// A line comment: a JSDoc here is merged into the description of the schemas of every model.
+// eslint-disable-next-line jsdoc/require-jsdoc
+export interface Model {
+  /** Read: the attributes of the model in their public form */
+  get [WEBDA_DTO](): SelfDTO<this>;
+  /** Written: what an override of `toDTO()` may return. Not a promise: that is a `toDTOAsync()` */
+  set [WEBDA_DTO](value: object & { then?: never });
 }
 
 /**
@@ -353,7 +367,7 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
    * receives ({@link toPublicFormAsync}), and `super.toDTO()` gives it the default form to start from.
    * @returns the DTO
    */
-  toDTO(): SelfDTO<this> {
+  toDTO(): this[typeof WEBDA_DTO] {
     if (converting.has(this)) {
       throw new TypeError(`Converting circular structure to a DTO: ${this.constructor.name} holds itself`);
     }
@@ -534,6 +548,16 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
   }
 
   /**
+   * Make each attribute typed by a Behavior an instance of it, linked to this object
+   *
+   * The compiler writes it for a model that declares such attributes, and calls it at the end of the constructor that
+   * the model declares. `load()` and the stores call it with what they read. A constructor of a subclass that assigns
+   * stored values to the behaviors of its parent calls it afterwards: `this.__hydrateBehaviors()`.
+   * @param _rawData - values to read the attributes from, the current ones when omitted
+   */
+  protected __hydrateBehaviors(_rawData?: any): void {}
+
+  /**
    * Allow to load from Storage, Dto and helper formats
    * @param params - the data to load
    * @returns the model instance
@@ -569,6 +593,9 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
    * It is the explicit write: it does not need the editable form, and writes nothing else than what it is given. A
    * key is an attribute or a nested path (`"settings.theme"`): a path writes the value it names and leaves what is
    * around it, in every store. `undefined` removes the key.
+   *
+   * When the write fails (a missing object, a store that is down), the object is given back the values it held
+   * under the written keys: it never shows what was not stored.
    * @param data - the values to write, by attribute or path
    * @returns the patched model instance
    */
@@ -602,13 +629,23 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
         attributes[key] = value;
       }
     }
-    target.load(attributes);
-    Object.entries(patch).forEach(([path, value]) => applyPath(target, path, value));
-    // What the model made of the values it was given
-    Object.keys(attributes).forEach(key => (patch[key] = target[key]));
-    const written = protectedPatch(target);
-    await target.getRepository().patch(target.getPrimaryKey(), patch);
-    written(patch);
+    // What the object held under each written key, put back when the store refuses the write
+    const undo = Object.keys(attributes).map(key => pathUndo(target, key));
+    try {
+      target.load(attributes);
+      Object.entries(patch).forEach(([path, value]) => {
+        undo.push(pathUndo(target, path));
+        applyPath(target, path, value);
+      });
+      // What the model made of the values it was given
+      Object.keys(attributes).forEach(key => (patch[key] = target[key]));
+      const written = protectedPatch(target);
+      await target.getRepository().patch(target.getPrimaryKey(), patch);
+      written(patch);
+    } catch (err) {
+      undo.reverse().forEach(restore => restore());
+      throw err;
+    }
     return this;
   }
 }

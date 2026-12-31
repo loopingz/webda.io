@@ -24,13 +24,21 @@ Attaching a binary to an attribute is a short handshake. The client never gets t
 
 The `complete` route is a regular Behavior action: it goes through the model permissions as `<attribute>.complete`, like `<attribute>.attach` or `<attribute>.delete`.
 
-FileBinary uploads through the server, so it attaches right after its own upload; its `complete` resolves once the binary is linked and answers `412` otherwise.
+FileBinary uploads through the server, so it attaches right after its own upload; its `complete` resolves once the binary is linked and answers `412` otherwise. Its challenge stores nothing: the folder of a hash is created by the upload, with the content it verified, and content uploaded for an object that was deleted meanwhile is removed when nothing else uses it.
 
 The GCS Storage signs the upload with the announced `Content-MD5` and proof, so the bucket only accepts the announced bytes. Its `complete` reads the metadata of the stored object and attaches it when it carries the announced proof, the announced hash and a size within `maxUploadSize`; it answers `400` otherwise and forgets the announcement. The size is checked again when an existing content is attached. The announcements are kept under `<prefix>/_pending/`: an object lifecycle rule on that prefix removes the ones that are never completed.
 
 A content that GCS received but that was refused, or never completed, stays in the bucket as `<prefix>/<hash>/data`, without any other object under `<prefix>/<hash>/`: removing it during the request could take it from an object that is being attached to it. This storage is the known cost, nothing sweeps it. Do not set a lifecycle rule on the age of the whole `<prefix>/`: a rule does not see the usage markers and would delete the contents in use. To reclaim the space, stop the uploads, then delete the `data` objects that have no other object beside them.
 
 A pending S3 upload that is never completed is swept after `pendingTimeout` seconds: the marker, and the uploaded data when nothing else uses it.
+
+### Metadata
+
+`Binary<T>` and `Binaries<T>` take the type of the `metadata` stored with each file. A client sends them with the
+challenge or sets them later (the `setMetadata` action of the attribute), and an upload that sends none stores `{}`: declare the
+attributes of `T` optional (`Binary<{ width?: number; height?: number }>`) unless your application refuses the uploads
+that leave them out. With required attributes the output schema of the model requires what such an object does not have,
+and the operations that answer it fail when `operationOutputValidation` is on.
 
 ### Parameters
 

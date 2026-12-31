@@ -2494,14 +2494,8 @@
           },
           "senders": {
             "default": [],
-            "description": "Notification service that will send\nThe order of the array is important if multiple is false\nWhen multiple is `false` the first available NotificationService will\nbe used, otherwise every available NotificationService will be used",
+            "description": "Names of the notification services of the application that will send\nThe order of the array is important if multiple is false\nWhen multiple is `false` the first available NotificationService will\nbe used, otherwise every available NotificationService will be used\n\nAny service name is accepted here: a name that is not a service of the application is refused when the\nservice resolves",
             "items": {
-              "enum": [
-                "Registry",
-                "CryptoService",
-                "TokenService",
-                "SessionManager"
-              ],
               "type": "string"
             },
             "type": "array"

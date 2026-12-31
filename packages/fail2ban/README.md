@@ -33,6 +33,11 @@ Fail2Ban abuse detection, IP/user rate-limiting and banning, and abstracted CAPT
   - Supports custom HTTP endpoints (`verifyUrl`) or programmatic `registerProvider(name, provider)`.
   - Extracts tokens from `x-captcha-token` header, request body (`captchaToken`, `g-recaptcha-response`, `cf-turnstile-response`, `h-captcha-response`), or query parameter.
   - Integrates with `Fail2BanService` for `action: "captcha"` challenges and `requireCaptchaPaths`.
+  - `minScore` (0.0 to 1.0, no default) requires a score: when it is set, an answer of the provider that carries no
+    `score` is refused with the error code `missing-score`, like a score under it. Set it only with a provider that
+    gives scores (reCAPTCHA v3); the service does not start with `minScore` and `provider: "cloudflare"`, whose answers
+    never carry one. Without `minScore`, `google` and a custom `verifyUrl` provider refuse a score under `0.5` and
+    accept an answer without score (reCAPTCHA v2).
 
 ## Configuration Example (`webda.config.jsonc`)
 

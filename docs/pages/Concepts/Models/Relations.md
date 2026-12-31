@@ -27,6 +27,46 @@ Any other form fails the build, with the file, the model and the attribute: a re
 (`owner = new ModelLink(User)`). Such an attribute would be stored as it is given, without link, delete policy or
 conversion. The `@ignore` tag leaves an attribute out of the relations of the model.
 
+# Assigning a relation
+
+A relation attribute accepts more than it is read with: the key of the target, the target itself or another link
+for a `ModelLink`, a list of them for a `ModelLinksSimpleArray`. The build gives the attribute a setter that takes
+these values, so the declarations of a model accept `post.author = userId` wherever the model is imported from its
+built package.
+
+In the sources of the model itself, TypeScript only knows the declared type when the file is read without the build
+(`tsc`, a test runner, an editor without the plugin): `post.author = userId` is error `TS2322` there. `settable()`
+gives the value the type of the attribute, and checks that the attribute accepts it:
+
+```typescript
+import { ModelLink, UuidModel, settable } from "@webda/models";
+
+export class User extends UuidModel {
+  name!: string;
+}
+
+export class Post extends UuidModel {
+  author!: ModelLink<User>;
+  publishedAt!: Date;
+
+  setAuthor(userId: string, user: User): void {
+    this.author = settable(userId); // its key
+    this.author = settable(user); // the object
+    this.publishedAt = settable("2026-01-01"); // a date takes a string or a number
+    // @ts-expect-error a number is not the key of a user
+    this.author = settable(42);
+  }
+}
+
+// Reading is unchanged: a link, never a string
+export async function authorName(post: Post): Promise<string> {
+  return (await post.author.get()).name;
+}
+```
+
+The value is returned as it is: the setter of the attribute makes the link. `Settable<Post>` is the type of an object
+of such values (`new Post().load(...)`, a constructor parameter), `SettableValue<ModelLink<User>>` the type of one.
+
 # ModelParent
 
 The `ModelParent` is used to define a hierarchy between models.

@@ -76,6 +76,10 @@ types (dates, sets, binaries...) needed to load it back. Read and write the file
 | `maxSize` | number | `10485760` | No       | Largest content accepted by the upload route (`url`), in bytes (default 10 MB). An upload is also limited by `maxUploadSize` and by the `size` its challenge announced: the token is checked first, then the body is read up to that size and refused when it has another one |
 | `url`     | string | —          | No       | URL prefix for direct-download links                                                                                                                                                                                                                                          |
 
+A challenge (`attachChallenge`) stores nothing for the hash it announces: the folder of a content is created by the
+upload, once the token is checked and the bytes match the announced hash. Content uploaded for an object that was
+deleted meanwhile is removed when no other object uses it.
+
 ### SocketPubSub
 
 `Webda/SocketPubSub` is a pub/sub between the processes of one host, over a unix-domain socket: the workers of a
@@ -99,6 +103,7 @@ broker for several machines.
 | ---------------- | ------ | ------- | -------- | --------------------------------------------------------------------------------- |
 | `path`           | string | —       | Yes      | Path of the socket. Every process of the application must be able to write there  |
 | `reconnectDelay` | number | `100`   | No       | Milliseconds before a client connects again when the broker stops, plus a jitter  |
+
 
 ## Usage
 

@@ -428,11 +428,30 @@ describe("module model aliases", () => {
           "Add @serverOnly to its JSDoc (`webdac code` does it)"
       ]);
       expect(warnings.every(warning => /account\.model\.ts: /.test(warning))).toBe(true);
-      // The stated ones are recorded for the runtime, in the model and in the behavior it holds
-      expect((module.models["Vis/Account"].Schemas as any).ServerOnly).toEqual({
-        properties: { __stated: { serverOnly: true }, credential: { $ref: "#/definitions/Credential" } },
+      // The stated ones are recorded for the runtime, in the model and in the behavior it holds. So are the `private`
+      // and `protected` attributes: `toJSON()` stores them, and no client reads or writes them
+      const schemas = module.models["Vis/Account"].Schemas as any;
+      expect(schemas.ServerOnly).toEqual({
+        properties: {
+          __private: { serverOnly: true },
+          __stated: { serverOnly: true },
+          _protected: { serverOnly: true },
+          credential: { $ref: "#/definitions/Credential" }
+        },
         definitions: { Credential: { properties: { __salt: { serverOnly: true } } } }
       });
+      for (const name of ["__private", "_protected"]) {
+        expect(schemas.Stored.properties[name]).toEqual({ serverOnly: true, type: "string" });
+        expect(schemas.Stored.required).toContain(name);
+        expect(schemas.Output.properties[name]).toBeUndefined();
+        expect(schemas.Input.properties[name]).toBeUndefined();
+      }
+      // The declarations of a package give no type to a `private` member, attribute or method: only the `protected`
+      // attribute of the parent class is known
+      const vault = module.models["Vis/Vault"].Schemas as any;
+      expect(Object.keys(vault.Stored.properties)).toEqual(["kept", "label"]);
+      expect(vault.ServerOnly).toEqual({ properties: { kept: { serverOnly: true } } });
+      expect(Object.keys(vault.Output.properties)).toEqual(["label"]);
     } finally {
       session.dispose();
     }

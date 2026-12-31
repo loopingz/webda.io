@@ -1,7 +1,10 @@
 import { Container, CosmosClient, PatchOperation, SqlQuerySpec } from "@azure/cosmos";
 import {
+  AlreadyExistsError,
   EventRepository,
   InstanceCache,
+  InvalidPageTokenError,
+  ScanLimitError,
   MemoryRepository,
   scanBudget,
   ModelClass,
@@ -84,11 +87,64 @@ export class CosmosStoreParameters extends StoreParameters implements AzureServi
 }
 
 /**
+ * Part of an ordered query: the documents that hold the sorted field, in its order, or the ones that do not
+ *
+ * With the default indexing policy, Cosmos DB leaves out of an `ORDER BY` the documents without the sorted field:
+ * they are read by a query of their own, before the others when ascending and after them when descending.
+ */
+export type CosmosOrderPart = "defined" | "undefined";
+
+/**
+ * Number of times a write is sent again when the document changed since it was read
+ */
+const WRITE_ATTEMPTS = 5;
+
+/**
+ * The document changed since it was read: its write is sent again from the new one
+ */
+class StaleDocumentError extends UpdateConditionFailError {}
+
+/**
+ * Token of a page of a query
+ * @param part - index of the part of the query the next page reads
+ * @param token - the continuation token of Cosmos DB in this part, none at its start
+ * @returns the token
+ */
+function cosmosToken(part: number, token?: string): string {
+  return Buffer.from(JSON.stringify([part, token ?? null])).toString("base64url");
+}
+
+/**
+ * Read the token of a page of a query
+ * @param token - a token of {@link cosmosToken}, undefined for the first page
+ * @param parts - number of parts of the query
+ * @returns the index of the part to read, and the continuation token of Cosmos DB in it
+ * @throws InvalidPageTokenError for a token that is not one of this query
+ */
+function readCosmosToken(token: string | undefined, parts: number): [number, string | undefined] {
+  if (token === undefined || token === "") {
+    return [0, undefined];
+  }
+  let read: unknown;
+  try {
+    read = JSON.parse(Buffer.from(token, "base64url").toString());
+  } catch {
+    throw new InvalidPageTokenError();
+  }
+  const [part, inner] = Array.isArray(read) ? read : [];
+  if (!Number.isInteger(part) || part < 0 || part >= parts || (inner !== null && typeof inner !== "string")) {
+    throw new InvalidPageTokenError();
+  }
+  return [part, inner ?? undefined];
+}
+
+/**
  * Translate the supported WebdaQL filter subset with bound values and quoted field identifiers.
  * @param query - WebdaQL query or parsed filter
+ * @param part - the part of a query ordered by one field to read, the whole query when undefined
  * @returns SQL text and bound parameters
  */
-export function cosmosQuery(query: QL.Query): SqlQuerySpec {
+export function cosmosQuery(query: QL.Query, part?: CosmosOrderPart): SqlQuerySpec {
   const parameters: NonNullable<SqlQuerySpec["parameters"]> = [];
   const field = (path: string[]) =>
     (path[0] === "__type" ? "c" : 'c["value"]') + path.map(part => `[${JSON.stringify(part)}]`).join("");
@@ -111,8 +167,15 @@ export function cosmosQuery(query: QL.Query): SqlQuerySpec {
     const attribute = field(expression.attribute),
       value = expression.value;
     switch (expression.operator) {
-      case "!=":
-        return `(${attribute} != ${bind(value)} AND NOT IS_NULL(${attribute}))`;
+      case "!=": {
+        // Cosmos DB gives no result to a comparison of two types: a value of another type differs, null and a
+        // missing attribute do not
+        const sameType = { string: "IS_STRING", number: "IS_NUMBER", boolean: "IS_BOOL" }[typeof value as string];
+        const differs = `${attribute} != ${bind(value)}`;
+        return `(IS_DEFINED(${attribute}) AND NOT IS_NULL(${attribute}) AND ${
+          sameType ? `(NOT ${sameType}(${attribute}) OR ${differs})` : differs
+        })`;
+      }
       case "=":
       case ">":
       case ">=":
@@ -142,6 +205,16 @@ export function cosmosQuery(query: QL.Query): SqlQuerySpec {
   };
   const filter = translate(query.filter);
   const order = query.orderBy?.map(item => `${field(item.field.split("."))} ${item.direction}`).join(", ");
+  if (part) {
+    const sorted = field(query.orderBy![0].field.split("."));
+    return {
+      query:
+        part === "undefined"
+          ? `SELECT * FROM c WHERE (${filter}) AND NOT IS_DEFINED(${sorted})`
+          : `SELECT * FROM c WHERE (${filter}) AND IS_DEFINED(${sorted}) ORDER BY ${order}`,
+      parameters
+    };
+  }
   return { query: `SELECT * FROM c WHERE ${filter}${order ? ` ORDER BY ${order}` : ""}`, parameters };
 }
 
@@ -267,8 +340,8 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
   protected translateError(primaryKey: any, error: unknown): never {
     const code = (error as { code?: number }).code;
     if (code === 404) throw new StoreNotFoundError(primaryKey, this.container().id);
-    if (code === 412) throw new UpdateConditionFailError(primaryKey, "_etag", "current version");
-    if (code === 409) throw new WebdaError.Conflict("Cosmos item already exists");
+    if (code === 412) throw new StaleDocumentError(primaryKey, "_etag", "current version");
+    if (code === 409) throw new AlreadyExistsError(String(primaryKey));
     throw error;
   }
   /**
@@ -403,6 +476,40 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
   }
 
   /**
+   * Read the document of a write
+   * @param primaryKey - Model primary key
+   * @param field - Conditional write field
+   * @param expected - Expected field value
+   * @returns the stored document
+   * @throws StoreNotFoundError when there is none, UpdateConditionFailError when the write has a condition
+   */
+  protected async readWritten(primaryKey: any, field?: string | null, expected?: any): Promise<CosmosDocument> {
+    try {
+      return await this.read(primaryKey);
+    } catch (error) {
+      throw error instanceof StoreNotFoundError && field
+        ? new UpdateConditionFailError(primaryKey, field, expected)
+        : error;
+    }
+  }
+
+  /**
+   * Run a write made of a read and of a replacement under the ETag that was read, again when another write changed
+   * the document in between: only a condition that does not hold refuses a write
+   * @param write - the read and the write
+   * @returns the result of the write
+   */
+  protected async underETag<R>(write: () => Promise<R>): Promise<R> {
+    for (let attempt = 1; ; attempt++) {
+      try {
+        return await write();
+      } catch (error) {
+        if (!(error instanceof StaleDocumentError) || attempt >= WRITE_ATTEMPTS) throw error;
+      }
+    }
+  }
+
+  /**
    * Validate a write condition against the current document.
    * @param primaryKey - Model primary key
    * @param document - Stored Cosmos document
@@ -436,7 +543,25 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     condition?: any,
     native?: PatchOperation[]
   ): Promise<void> {
-    const original = await this.read(primaryKey);
+    await this.underETag(() => this.mutateOnce(primaryKey, change, conditionField, condition, native));
+  }
+
+  /**
+   * Read a document, change it and write it under the ETag that was read: see {@link mutate}
+   * @param primaryKey - Model primary key
+   * @param change - Model mutation applied through shared repository helpers
+   * @param conditionField - Conditional write field
+   * @param condition - Expected write condition
+   * @param native - Native atomic Cosmos patch operations
+   */
+  protected async mutateOnce(
+    primaryKey: any,
+    change: (repository: MemoryRepository<T>) => Promise<unknown>,
+    conditionField?: string | null,
+    condition?: any,
+    native?: PatchOperation[]
+  ): Promise<void> {
+    const original = await this.readWritten(primaryKey, conditionField, condition);
     this.checkWriteCondition(primaryKey, original, conditionField, condition);
     const storage = new Map<string, string>();
     const memory = new MemoryRepository(this.model, this.pks, this.separator, storage);
@@ -447,7 +572,18 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     const updated = this.document(changed, primaryKey);
     if (updated.id !== original.id || this.getUID(changed) !== this.getUID(this.fromDocument(original)))
       throw new WebdaError.BadRequest("Cannot change a Cosmos primary key");
-    const operations: PatchOperation[] = native ?? [];
+    // Cosmos DB only increments a number: over a stored null, which counts from zero, the new value is set
+    const at = (document: any, pointer: string) =>
+      pointer
+        .split("/")
+        .slice(1)
+        .map(part => part.replace(/~1/g, "/").replace(/~0/g, "~"))
+        .reduce((holder, key) => holder?.[key], document);
+    const operations: PatchOperation[] = (native ?? []).map(operation =>
+      operation.op === "incr" && at(original, operation.path) === null
+        ? { op: "set", path: operation.path, value: at(updated, operation.path) }
+        : operation
+    );
     const path = (name: string) => `/value/${name.replace(/~/g, "~0").replace(/\//g, "~1")}`;
     // The shared helper set the `@updatedAt` of the model: the native operations do not carry it
     const updatedAt = native ? this.updatedAtAttribute() : undefined;
@@ -483,22 +619,31 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
    * @override
    */
   async update(data: any, conditionField?: any, condition?: any): Promise<void> {
-    await this.writeAt(data, async located => {
-      const original = await this.read(located);
-      this.checkWriteCondition(data, original, conditionField, condition);
-      const existing = this.fromDocument(original);
-      const clazz = (data instanceof this.model ? data.constructor : existing.constructor) as T;
-      const memory = new MemoryRepository(clazz, this.pks, this.separator);
-      const replacement = this.document((await memory.create(data, false)) as InstanceType<T>, located, original);
-      if (replacement.id !== original.id) throw new WebdaError.BadRequest("Cannot change a Cosmos primary key");
-      try {
-        await this.item(located).replace(replacement, {
-          accessCondition: { type: "IfMatch", condition: original._etag! }
-        });
-      } catch (error) {
-        this.translateError(located, error);
-      }
-    });
+    await this.writeAt(data, located => this.underETag(() => this.replace(data, located, conditionField, condition)));
+  }
+
+  /**
+   * Replace a document under the ETag that is read: see {@link update}
+   * @param data - the object
+   * @param located - the key of its document
+   * @param conditionField - Conditional write field
+   * @param condition - Expected write condition
+   */
+  protected async replace(data: any, located: any, conditionField?: any, condition?: any): Promise<void> {
+    const original = await this.readWritten(located, conditionField, condition);
+    this.checkWriteCondition(data, original, conditionField, condition);
+    const existing = this.fromDocument(original);
+    const clazz = (data instanceof this.model ? data.constructor : existing.constructor) as T;
+    const memory = new MemoryRepository(clazz, this.pks, this.separator);
+    const replacement = this.document((await memory.create(data, false)) as InstanceType<T>, located, original);
+    if (replacement.id !== original.id) throw new WebdaError.BadRequest("Cannot change a Cosmos primary key");
+    try {
+      await this.item(located).replace(replacement, {
+        accessCondition: { type: "IfMatch", condition: original._etag! }
+      });
+    } catch (error) {
+      this.translateError(located, error);
+    }
   }
   /**
    * Perform patch.
@@ -558,19 +703,25 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
    */
   async delete(primaryKey: any, field?: any, expected?: any): Promise<void> {
     try {
-      await this.writeAt(primaryKey, async located => {
-        const original = await this.read(located);
-        this.checkWriteCondition(located, original, field, expected);
-        try {
-          await this.item(located).delete({ accessCondition: { type: "IfMatch", condition: original._etag! } });
-        } catch (error) {
-          this.translateError(located, error);
-        }
-      });
+      await this.writeAt(primaryKey, located =>
+        this.underETag(async () => {
+          const original = await this.readWritten(located, field, expected);
+          this.checkWriteCondition(located, original, field, expected);
+          try {
+            await this.item(located).delete({ accessCondition: { type: "IfMatch", condition: original._etag! } });
+          } catch (error) {
+            this.translateError(located, error);
+          }
+        })
+      );
     } catch (error) {
       // Nothing is left to delete: as in every store, a delete without condition is then done
-      if (!(error instanceof StoreNotFoundError) || (field !== undefined && field !== null)) {
+      if (!(error instanceof StoreNotFoundError)) {
         throw error;
+      }
+      // Deleted by another write since it was read: its condition does not hold anymore
+      if (field) {
+        throw new UpdateConditionFailError(error.key, field, expected);
       }
     }
   }
@@ -637,7 +788,7 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     await this.writeAt(primaryKey, async located => {
       await this.mutate(located, repo =>
         repo.upsertItemToCollection(located, collection, item, index, field, expected)
-      );
+      ).catch(error => this.withoutObject(error, field, expected));
     });
   }
   /**
@@ -652,12 +803,32 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     expected?: any
   ): Promise<void> {
     await this.writeAt(primaryKey, async located => {
-      await this.mutate(located, repo => repo.deleteItemFromCollection(located, collection, index, field, expected));
+      await this.mutate(located, repo =>
+        repo.deleteItemFromCollection(located, collection, index, field, expected)
+      ).catch(error => this.withoutObject(error, field, expected));
     });
   }
 
   /**
-   * Perform query.
+   * Give the error of a collection write its class: the condition of an item does not hold without its object
+   * @param error - the error of the write
+   * @param field - the field of the item to check
+   * @param expected - its expected value
+   */
+  protected withoutObject(error: unknown, field: any, expected: any): never {
+    throw error instanceof StoreNotFoundError && this.hasItemCondition(field, expected)
+      ? new UpdateConditionFailError(error.key, String(field), expected)
+      : error;
+  }
+
+  /**
+   * Query the container
+   *
+   * A query sorted on one field is read in two parts (see {@link CosmosOrderPart}): no document is left out of its
+   * results. Documents with the same value come in the order of Cosmos DB. A query sorted on several fields needs a
+   * composite index the store does not create: its matches are read and sorted here.
+   *
+   * The token of a page names its part and holds the one of Cosmos DB, as text that needs no escaping in a query.
    * @override
    */
   async query(
@@ -667,23 +838,68 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     const parsed =
       typeof query === "string" ? QL.parse(params ? QL.bind(query, params) : query) : QL.normalizeQuery(query);
     QL.assertFilterQuery(parsed);
+    const order = parsed.orderBy ?? [];
+    if (order.length > 1) {
+      return this.sortedPage(parsed as any, () => this.readAll(parsed));
+    }
     const types = this.acceptedTypes();
     if (types.length)
       parsed.filter = new QL.AndExpression([new QL.ComparisonExpression("IN", "__type", types), parsed.filter]);
-    const result = await this.container()
-      .items.query<CosmosDocument>(cosmosQuery(parsed), {
-        maxItemCount: parsed.limit || 1000,
-        continuationToken: parsed.continuationToken
-      })
-      .fetchNext();
-    // Cosmos ends a page on its own request budget: an empty page with a token is one step of a longer scan
-    if (!result.resources.length && result.continuationToken) {
-      scanBudget()?.take(EMPTY_PAGE_ITEMS);
+    const parts: (CosmosOrderPart | undefined)[] =
+      order.length === 0
+        ? [undefined]
+        : order[0].direction === "ASC"
+          ? ["undefined", "defined"]
+          : ["defined", "undefined"];
+    const limit = parsed.limit || 1000;
+    const results: InstanceType<T>[] = [];
+    let [part, token] = readCosmosToken(parsed.continuationToken, parts.length);
+    for (;;) {
+      const result = await this.container()
+        .items.query<CosmosDocument>(cosmosQuery(parsed, parts[part]), {
+          maxItemCount: limit - results.length,
+          continuationToken: token,
+          // Without it the SDK gives no token for a sorted query, which then looks finished after its first page
+          ...(parts[part] === "defined" ? { enableQueryControl: true } : {})
+        })
+        .fetchNext();
+      // Cosmos ends a page on its own request budget: an empty page with a token is one step of a longer scan
+      if (!result.resources.length && result.continuationToken) {
+        scanBudget()?.take(EMPTY_PAGE_ITEMS);
+      }
+      results.push(...result.resources.map(document => this.fromDocument(document)));
+      token = result.continuationToken;
+      if (token) {
+        return { results, continuationToken: cosmosToken(part, token) };
+      }
+      if (++part >= parts.length) {
+        return { results };
+      }
+      if (results.length >= limit) {
+        return { results, continuationToken: cosmosToken(part) };
+      }
     }
-    return {
-      results: result.resources.map(document => this.fromDocument(document)),
-      continuationToken: result.continuationToken
-    };
+  }
+
+  /**
+   * Read every match of a query, in any order
+   * @param query - the parsed query
+   * @returns the matches
+   * @throws ScanLimitError when the query of a client matches more than its scan budget reads
+   */
+  protected async readAll(query: QL.Query): Promise<InstanceType<T>[]> {
+    const results: InstanceType<T>[] = [];
+    const budget = scanBudget();
+    let continuationToken: string | undefined;
+    do {
+      const page = await this.query({ ...query, orderBy: undefined, limit: 1000, continuationToken });
+      results.push(...page.results);
+      continuationToken = page.continuationToken;
+      if (budget && (results.length > budget.limits.maxItems || (continuationToken && budget.exhausted))) {
+        throw new ScanLimitError(`ORDER BY on more than ${budget.limits.maxItems} objects`);
+      }
+    } while (continuationToken);
+    return results;
   }
   /**
    * Perform iterate.

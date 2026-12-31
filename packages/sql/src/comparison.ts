@@ -72,7 +72,9 @@ export class SQLComparisonExpression extends WebdaQL.ComparisonExpression {
       return `(${distinct} AND ${this.attribute.join(".")} IS NOT NULL)`;
     }
     if (this.operator === "LIKE" && typeof this.value === "string") {
-      return this.dialect.like(this.toStringAttribute(), this.value);
+      const like = this.dialect.like(this.toStringAttribute(), this.value);
+      // The text of a list is its JSON: a list never matches, its items are read by CONTAINS
+      return this.jsonAttribute ? `(${like} AND NOT ${this.dialect.isType(this.jsonAttribute, "array")})` : like;
     }
     if (typeof this.value === "string" && ["<", "<=", ">", ">="].includes(this.operator)) {
       return `${super.toString()} ${this.dialect.binaryCollation}`;

@@ -15,6 +15,8 @@ import {
   checkAggregation,
   checkCount,
   checkEmptyValues,
+  checkErrors,
+  checkUpserts,
   checkIncrements,
   checkQueries,
   checkConditionalWrites,
@@ -518,6 +520,21 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
       await checkEmptyValues(repo as any, { data: index => ({ uuid: `empty${index}` }) });
     } finally {
       await client.query("DROP TABLE IF EXISTS value_rows");
+    }
+  }
+
+  @test
+  async upsertAndErrorConformance() {
+    const client = this.store!.getClient();
+    await client.query("DROP TABLE IF EXISTS upsert_rows");
+    try {
+      const repo = new PostgresRepository<any>(Row as any, ["uuid"], client, "upsert_rows");
+      await repo.setupTable();
+      await checkUpserts(repo as any);
+      await checkUpserts(new EventRepository(Row as any, ["uuid"], repo as any) as any);
+      await checkErrors(repo as any, { data: index => ({ uuid: `err${index}` }) });
+    } finally {
+      await client.query("DROP TABLE IF EXISTS upsert_rows");
     }
   }
 
@@ -1256,7 +1273,7 @@ export class PostgresStoreResolveTableTest extends WebdaApplicationTest {
     } as any;
     await assert.rejects(
       () => store.getRepository(useModel("Webda/OwnerModel")).create({ uuid: "dup" } as any),
-      /^Error: Already exists: dup/
+      /^AlreadyExistsError: Already exists: dup/
     );
   }
 

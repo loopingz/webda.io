@@ -126,7 +126,7 @@ export class Ident extends Model {
     assignAll(this, data);
     // Raw stored data (or none) must become an EncryptedField behavior
     if (!(this.tokens instanceof EncryptedField)) {
-      (this as any).__hydrateBehaviors?.({ tokens: (data as any)?.tokens ?? {} });
+      this.__hydrateBehaviors({ tokens: (data as any)?.tokens ?? {} });
     }
   }
 

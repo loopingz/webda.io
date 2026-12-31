@@ -357,6 +357,91 @@ class CaptchaTest extends WebdaApplicationTest {
     assert.strictEqual(service.getProvider("google"), own);
   }
 
+  /**
+   * A required score that the answer does not carry is refused; without requirement, the threshold only applies to
+   * the answers that carry one
+   */
+  @test
+  async aRequiredScoreMustBeInTheAnswer() {
+    const answer = (body: any) => new GoogleRecaptchaProvider("sec", { fetchFn: mockFetch(200, body).fetchFn });
+    for (const score of [undefined, "0.9", null, NaN]) {
+      // JSON has no NaN: the provider answer is read as it is
+      const provider = answer({ success: true, score });
+      if (Number.isNaN(score))
+        (provider as any).config.fetchFn = async () => ({ ok: true, json: async () => ({ success: true, score }) });
+      const refused = await provider.verify("tok", { minScore: 0.5 });
+      assert.strictEqual(refused.success, false, `score ${score}`);
+      assert.strictEqual(refused.score, undefined, `score ${score}`);
+      assert.deepStrictEqual(refused.errorCodes, ["missing-score"], `score ${score}`);
+      // reCAPTCHA v2 gives no score: accepted when none is required
+      assert.strictEqual((await provider.verify("tok")).success, true, `score ${score}`);
+    }
+    // The error codes of the provider are kept, and a refusal of the provider is not turned into a missing score
+    const own = await answer({ success: true, "error-codes": ["warned"] }).verify("tok", { minScore: 0 });
+    assert.deepStrictEqual(own.errorCodes, ["warned", "missing-score"]);
+    const failed = await answer({ success: false, "error-codes": ["invalid-input-response"] }).verify("tok", {
+      minScore: 0.5
+    });
+    assert.deepStrictEqual(failed.errorCodes, ["invalid-input-response"]);
+    // A score is compared with the required one, or with the default of the provider
+    assert.strictEqual((await answer({ success: true, score: 0.4 }).verify("tok")).success, false);
+    assert.strictEqual((await answer({ success: true, score: 0.4 }).verify("tok", { minScore: 0.3 })).success, true);
+    assert.strictEqual((await answer({ success: true, score: 0.6 }).verify("tok", { minScore: 0.7 })).success, false);
+  }
+
+  /**
+   * The `minScore` of the service requires a score; not set, nothing is required
+   */
+  @test
+  async theConfiguredMinScoreRequiresAScore() {
+    const build = (params: any, body: any) => {
+      const service = new CaptchaService("Captcha", new CaptchaServiceParameters().load({ secret: "sec", ...params }));
+      service.resolve();
+      const seen: any[] = [];
+      const provider: any = service.getProvider();
+      const verify = provider.verify.bind(provider);
+      provider.config.fetchFn = mockFetch(200, body).fetchFn;
+      provider.verify = (token: string, options: any) => {
+        seen.push(options);
+        return verify(token, options);
+      };
+      return { service, seen };
+    };
+    assert.strictEqual(new CaptchaServiceParameters().load({}).minScore, undefined);
+    // Not set: an answer without score passes, the default threshold applies to a score
+    for (const params of [{ provider: "google" }, { provider: "own", verifyUrl: "https://captcha.test/verify" }]) {
+      const loose = build(params, { success: true });
+      assert.strictEqual((await loose.service.verify("tok")).success, true, params.provider);
+      assert.ok(!("minScore" in loose.seen[0]), params.provider);
+      assert.strictEqual((await build(params, { success: true, score: 0.4 }).service.verify("tok")).success, false);
+      assert.strictEqual((await build(params, { success: true, score: 0.6 }).service.verify("tok")).success, true);
+      // Set: refused without score
+      const strict = build({ ...params, minScore: 0.3 }, { success: true });
+      const refused = await strict.service.verify("tok");
+      assert.strictEqual(refused.success, false, params.provider);
+      assert.deepStrictEqual(refused.errorCodes, ["missing-score"], params.provider);
+      assert.strictEqual(strict.seen[0].minScore, 0.3);
+      assert.strictEqual(
+        (await build({ ...params, minScore: 0.3 }, { success: true, score: 0.4 }).service.verify("tok")).success,
+        true
+      );
+    }
+    // hCaptcha answers may carry a score
+    const hcaptcha = build({ provider: "hcaptcha", minScore: 0.5 }, { success: true });
+    assert.deepStrictEqual((await hcaptcha.service.verify("tok")).errorCodes, ["missing-score"]);
+    // Turnstile answers never do: the configuration is refused instead of every caller
+    const turnstile = new CaptchaService(
+      "Captcha",
+      new CaptchaServiceParameters().load({ provider: "cloudflare", secret: "sec", minScore: 0.5 })
+    );
+    assert.throws(() => turnstile.resolve(), /minScore cannot be used with the cloudflare provider/);
+    const schema: any = JSON.parse(readFileSync("webda.module.json", "utf-8")).moddas["Webda/CaptchaService"].Schema;
+    assert.deepStrictEqual(
+      { ...schema.properties.minScore, description: undefined },
+      { type: "number", minimum: 0, maximum: 1, description: undefined }
+    );
+  }
+
   @test
   async theSecretCanBeEncrypted() {
     for (const provider of ["google", "cloudflare", "hcaptcha"]) {

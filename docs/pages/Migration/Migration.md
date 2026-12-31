@@ -1727,6 +1727,12 @@ policies, stored ones included:
 - **Commands.** `webda fail2ban status`, `ban` and `unban` exit with `1` when the bans are in memory: they answered as if
   they had acted, but the server is another process. Use `banStorage: "store"`, or `operatorPermission` and the
   `ListBans` and `Unban` operations. See [Operators](../Modules/fail2ban/README.md#operators).
+- **CAPTCHA score.** `minScore` of the `CaptchaService` has no default any more, and requires a score when it is set:
+  an answer of the provider without a `score` is refused with the error code `missing-score`, where it passed. Remove
+  `minScore` with a provider that gives no score (reCAPTCHA v2, Turnstile, hCaptcha without scores): with
+  `provider: "cloudflare"` the service does not start. Without `minScore` nothing changes: `google` and a `verifyUrl`
+  provider refuse a score under `0.5` and accept an answer without score. The same holds for the `minScore` option of
+  `CaptchaProvider.verify()`; a score that is not a finite number counts as absent.
 - **gRPC and MCP.** The context of an operation called through gRPC or an MCP tool has the client address, and an
   operation run over MCP HTTP always has an `HttpContext` (host, path and address; headers still only those of
   `forwardHeaders`), where `getHttpContext()` was `undefined` without `forwardHeaders`.
@@ -2293,6 +2299,10 @@ stored values could reverse by trying every code.
 - The upload route of `FileBinary` checks the token before it reads the body, and reads it up to the smallest of
   `maxSize`, `maxUploadSize` and the announced `size`: a longer body is refused with `413`, a body that does not have
   the announced size with `400`. It accepted any size up to `maxSize` and stored the size it received.
+- A challenge of `FileBinary` no longer creates the folder of the announced hash: the upload creates it with the content
+  it verified, so announcing hashes stores nothing. The upload route no longer answers `412` (`No folder for hash`); a
+  valid upload token is enough. Content uploaded for an object that was deleted meanwhile is removed when no other
+  object uses it: it stayed in the folder without any usage.
 
 ## Binaries are served as downloads
 
@@ -2364,6 +2374,12 @@ with the password alone no longer lock them out.
   replayed on another instance, see [Hawk](../Security/Hawk.md#replayed-requests). It is off by default, since it
   writes one record per request.
 - The digest of the SMS codes changed: a code sent before the upgrade is refused, ask for another one.
+- An SMS code is sent after the factor is written, by the one request that wrote it: of several `Challenge` (or
+  `Enroll`) received together, one sends a code and the others answer `409` without sending, where each of them sent an
+  SMS whatever `resendDelay`. A second factor of yours that sends codes gives the sending to
+  `mfa.sendOnceWritten(send, undo)` in `startEnrollment` and `challenge` instead of sending there, see
+  [Extending SecondFactorService](../Security/Authentication.md#extending-secondfactorservice). Calling
+  `SmsMfaService.challenge()` yourself, outside the actions of the behavior, no longer sends anything.
 
 ## Client certificates
 

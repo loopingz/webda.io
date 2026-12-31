@@ -270,6 +270,24 @@ class RegisterOperationTest extends WebdaApplicationTest {
   }
 
   @test
+  async anInputWithoutDeclaredPropertiesHoldsNoQueryToCheck() {
+    const service: any = useInstanceStorage().core.getServices()["OpService"];
+    service.free = (input: any) => input;
+    const schemas = useApplication().getSchemas();
+    schemas["OpService.free.input"] = { type: "object" };
+    registerOperation("OpService.Free", { service: "OpService", method: "free", input: "OpService.free.input" });
+    try {
+      const ctx = new FakeOpContext();
+      ctx.setInput(JSON.stringify({ query: "name = " }));
+      await callOperation(ctx, "OpService.Free");
+      assert.strictEqual(ctx.getOutput(), '{"query":"name = "}');
+    } finally {
+      delete useInstanceStorage().operations["OpService.Free"];
+      delete schemas["OpService.free.input"];
+    }
+  }
+
+  @test
   async outputIsValidatedWhenTheApplicationAsksForIt() {
     const service: any = useInstanceStorage().core.getServices()["OpService"];
     let result: any = { name: 12 };

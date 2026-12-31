@@ -127,12 +127,13 @@ import { convertObjectFields, publicEvent, publicField } from "./public.js";
  * @returns true when the selection set names it
  */
 export function selectsField(info: Pick<GraphQLResolveInfo, "fieldNodes" | "fragments">, name: string): boolean {
-  const visit = (set?: SelectionSetNode): boolean =>
-    (set?.selections ?? []).some(node => {
+  // The document is validated: a field of an object type has a selection, and a spread names a known fragment
+  const visit = (set: SelectionSetNode): boolean =>
+    set.selections.some(node => {
       if (node.kind === "Field") return node.name.value === name;
-      return visit(node.kind === "InlineFragment" ? node.selectionSet : info.fragments[node.name.value]?.selectionSet);
+      return visit(node.kind === "InlineFragment" ? node.selectionSet : info.fragments[node.name.value].selectionSet);
     });
-  return info.fieldNodes.some(node => visit(node.selectionSet));
+  return info.fieldNodes.some(node => visit(node.selectionSet as SelectionSetNode));
 }
 
 /**

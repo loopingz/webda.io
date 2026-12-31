@@ -344,6 +344,9 @@ class ClusterServiceTest extends WebdaApplicationTest {
       cluster.whenLeader(rec.fn, rec.deregistered);
       await cluster.init();
       await vi.advanceTimersByTimeAsync(0);
+      // What its stop can wait for: a pending attempt, the callbacks, an attempt that timed out
+      const { leaseDuration, renewInterval } = cluster.getParameters();
+      assert.strictEqual(cluster.getStopTimeout(), 2 * (leaseDuration - renewInterval) + renewInterval);
       await cluster.stop();
       assert.strictEqual(cluster.releases, 1);
       assert.strictEqual(cluster.isLeader(), false);

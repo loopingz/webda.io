@@ -13,7 +13,7 @@ import { vi } from "vitest";
 import { MemoryRepository, Model, useRepository } from "@webda/models";
 import { MemoryStore } from "../stores/memory.service.js";
 import { Store } from "../stores/store.js";
-import { Core } from "./core.js";
+import { Core, STOP_MARGIN } from "./core.js";
 import { useInstanceStorage } from "./instancestorage.js";
 
 class BadService {
@@ -586,6 +586,64 @@ class CoreTest extends WebdaInternalTest {
       release();
       await second;
       assert.strictEqual(errors().length, 2);
+    } finally {
+      vi.useRealTimers();
+      parameters.stopTimeout = former;
+    }
+  }
+
+  @test
+  async stopWaitsForTheTimeAServiceDeclares() {
+    const services = this.webda.getServices();
+    const names = Object.keys(services).filter(name => services[name] && !(services[name] instanceof Store));
+    // The first one lets its work end for longer than the application waits, the second one for less
+    const [patient, quick] = names;
+    const declared = { [patient]: 1000, [quick]: 100 };
+    const releases: Record<string, () => void> = {};
+    for (const name of [patient, quick]) {
+      Object.defineProperty(services[name], "stop", {
+        value: () => new Promise<void>(resolve => (releases[name] = resolve)),
+        configurable: true
+      });
+      Object.defineProperty(services[name], "getStopTimeout", { value: () => declared[name], configurable: true });
+    }
+    const logs: any[][] = [];
+    this.stub(this.webda, "log").callsFake((...args: any[]) => void logs.push(args));
+    const parameters: any = this.webda.getParameters();
+    const former = parameters.stopTimeout;
+    const errors = () => logs.filter(args => args[0] === "ERROR").map(args => args[1]);
+    vi.useFakeTimers();
+    try {
+      parameters.stopTimeout = 5500;
+      let stopped = false;
+      const stop = this.webda.stop().then(() => (stopped = true));
+      await vi.advanceTimersByTimeAsync(5500);
+      assert.deepStrictEqual(errors(), [
+        `Service ${quick} did not stop within 5500ms (stopTimeout): the shutdown goes on without it`
+      ]);
+      await vi.advanceTimersByTimeAsync(499);
+      assert.strictEqual(errors().length, 1);
+      await vi.advanceTimersByTimeAsync(1);
+      assert.strictEqual(
+        errors()[1],
+        `Service ${patient} did not stop within 6000ms (the 1000ms it gives its work and ${STOP_MARGIN}ms): ` +
+          "the shutdown goes on without it"
+      );
+      await stop;
+      assert.strictEqual(stopped, true);
+
+      // 0 still waits without limit
+      parameters.stopTimeout = 0;
+      stopped = false;
+      const second = this.webda.stop().then(() => (stopped = true));
+      await vi.advanceTimersByTimeAsync(600000);
+      assert.strictEqual(stopped, false);
+      releases[patient]();
+      releases[quick]();
+      await second;
+      assert.strictEqual(errors().length, 2);
+      // A service without work to wait for
+      assert.strictEqual(new Service("plain", new ServiceParameters()).getStopTimeout(), 0);
     } finally {
       vi.useRealTimers();
       parameters.stopTimeout = former;

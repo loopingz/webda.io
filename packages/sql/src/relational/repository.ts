@@ -26,9 +26,36 @@ import type { SQLClient } from "../dialect.js";
 import { SQLRepository } from "../repository.js";
 import { SQLColumnComparisonExpression, SQLConditionExpression } from "./comparison.js";
 import type { RelationalDialect, UniqueViolation } from "./dialect.js";
-import { TableMapping } from "./mapping.js";
-import type { AttributeTarget, JunctionWrite, MappedSource, RowWrite } from "./mapping.js";
+import {
+  JoinPlanner,
+  qualifyColumn,
+  qualifyJsonText,
+  qualifyJsonValue,
+  qualifyJsonValueOrNull,
+  targetKeyColumn,
+  typeCondition
+} from "./joins.js";
+import { MAX_RELATION_DEPTH, TableMapping } from "./mapping.js";
+import type { AttributeTarget, JunctionWrite, MappedSource, RelationHop, RowWrite } from "./mapping.js";
 import type { Transact } from "./transaction.js";
+
+/**
+ * Synchronous per-statement context shared across filter, ORDER BY, SELECT and pagination rendering
+ */
+interface QueryContext {
+  /**
+   * Join planner when the statement accepts `LEFT JOIN` (`SELECT` / `COUNT`), undefined for `DELETE` / `UPDATE`
+   */
+  planner?: JoinPlanner;
+  /**
+   * Whether base-table column references must be qualified with `"base_table"."col"` to prevent ambiguity
+   */
+  qualifyBase: boolean;
+  /**
+   * Counter for unique correlated subquery aliases (`__e0`, `__e1`, ...)
+   */
+  existsCount: number;
+}
 
 /**
  * Check whether subclass of
@@ -97,6 +124,10 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
    * Transact
    */
   protected readonly transact: Transact;
+  /**
+   * Active synchronous query rendering context (joins, base qualification, subquery alias counter)
+   */
+  private queryContext?: QueryContext;
 
   /**
    * Create a new RelationalRepository instance
@@ -117,6 +148,14 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     );
     this.mapping = new TableMapping(options.plan, options.table, (type, model) => isSubclassOf(type, model));
     this.transact = options.transact;
+  }
+
+  /**
+   * Quote the relational table identifier so reserved SQL keywords are safe in query builders
+   * @returns quoted table name
+   */
+  protected tableRef(): string {
+    return this.q(this.table);
   }
 
   /**
@@ -160,21 +199,60 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
   }
 
   /**
-   * Where an attribute lives, refusing what no statement can reach
-   * @param path - the validated attribute path
-   * @returns the target: a column, a JSON path or the extra column path
-   * @throws WebdaError.BadRequest for a junction attribute, a composite reference, a filled `ModelsMapped` or an
-   *   unknown attribute
+   * Run synchronous SQL rendering inside a scoped {@link QueryContext}
+   * @param useJoins - whether the statement supports `LEFT JOIN` clauses
+   * @param fn - the synchronous SQL builder callback
+   * @returns the callback result
    */
-  protected target(
-    path: string[]
-  ): Extract<AttributeTarget, { kind: "column" }> | Extract<AttributeTarget, { kind: "json" | "extra" }> {
-    const target = this.mapping.resolve(path);
+  protected withQueryContext<R>(useJoins: boolean, fn: (ctx: QueryContext) => R): R {
+    const previous = this.queryContext;
+    const ctx: QueryContext = {
+      planner: useJoins ? new JoinPlanner(this.table, this.sql) : undefined,
+      qualifyBase: false,
+      existsCount: 0
+    };
+    this.queryContext = ctx;
+    try {
+      return fn(ctx);
+    } finally {
+      this.queryContext = previous;
+    }
+  }
+
+  /**
+   * Allocate the next unique alias for a correlated `EXISTS` subquery table (`__e0`, `__e1`, ...)
+   * @returns the unquoted alias
+   */
+  protected nextExistsAlias(): string {
+    return `__e${this.queryContext!.existsCount++}`;
+  }
+
+  /**
+   * Return a base-table column reference, qualified with the table name whenever joins are present
+   * @param column - physical column name on the base table
+   * @returns the quoted (and possibly qualified) column reference
+   */
+  protected qualifyBaseColumn(column: string): string {
+    return this.queryContext?.qualifyBase ? qualifyColumn(this.sql, this.table, column) : this.q(column);
+  }
+
+  /** @override */
+  protected override checkPath(attribute: string[]): string[] {
+    if (!attribute.length) {
+      throw new WebdaError.BadRequest(`Invalid attribute path: ${JSON.stringify(attribute)}`);
+    }
+    return super.checkPath(attribute);
+  }
+
+  /**
+   * Reject an attribute target that cannot be used as a scalar SQL value expression
+   * @param path - full attribute path, for error messages
+   * @param target - the resolved non-scalar target
+   * @returns never
+   * @throws WebdaError.BadRequest always
+   */
+  protected rejectTarget(path: string[], target: AttributeTarget): never {
     switch (target.kind) {
-      case "column":
-      case "json":
-      case "extra":
-        return target;
       case "junction":
         throw new WebdaError.BadRequest(
           `${this.attributeName(path)} is a link collection stored in ${target.table.name}: query the junction instead`
@@ -185,8 +263,33 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
         throw new WebdaError.BadRequest(
           `${this.attributeName(path)} is read from ${target.source.relation.target}: query that model instead`
         );
+      case "related":
+        throw new WebdaError.BadRequest(
+          `${this.attributeName(path)} traverses a relation and cannot be used in this statement`
+        );
       default:
         throw new WebdaError.BadRequest(`${this.attributeName(path)} is not a stored field`);
+    }
+  }
+
+  /**
+   * Where an attribute lives, refusing what no statement can reach
+   * @param path - the validated attribute path
+   * @returns the target: a column, a JSON path or the extra column path
+   * @throws WebdaError.BadRequest for a junction attribute, a composite reference, a filled `ModelsMapped`, a
+   *   related path or an unknown attribute
+   */
+  protected target(
+    path: string[]
+  ): Extract<AttributeTarget, { kind: "column" }> | Extract<AttributeTarget, { kind: "json" | "extra" }> {
+    const target = this.mapping.resolve(path);
+    switch (target.kind) {
+      case "column":
+      case "json":
+      case "extra":
+        return target;
+      default:
+        return this.rejectTarget(path, target);
     }
   }
 
@@ -202,20 +305,46 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
 
   /** @override */
   protected typeText(): string {
-    return this.q(this.mapping.typeColumn);
+    return this.qualifyBaseColumn(this.mapping.typeColumn);
   }
 
   /** @override */
   protected keyColumns(): string[] {
-    return this.mapping.primaryKey.map(c => this.q(c));
+    return this.mapping.primaryKey.map(c => this.qualifyBaseColumn(c));
   }
 
   /** @override */
   mapExpressionAttribute(attribute: string[]): string {
-    const target = this.target(this.checkPath(attribute));
-    return target.kind === "column"
-      ? this.q(target.column.name)
-      : this.sql.columnJsonText(target.column.name, target.path);
+    const path = this.checkPath(attribute);
+    const resolved = this.mapping.resolve(path);
+    const ctx = this.queryContext;
+    if (resolved.kind === "related") {
+      if (!ctx?.planner) {
+        return this.rejectTarget(path, resolved);
+      }
+      const leafPath = path.slice(resolved.hops.length);
+      const alias = ctx.planner.ensureHops(resolved.hops);
+      if (resolved.target.kind === "column") {
+        if (leafPath.length > 1) {
+          throw new WebdaError.BadRequest(
+            `${this.attributeName(path)}: ${resolved.target.column.name} is not a JSON column`
+          );
+        }
+        return qualifyColumn(this.sql, alias, resolved.target.column.name);
+      }
+      if (resolved.target.kind === "json" || resolved.target.kind === "extra") {
+        return qualifyJsonText(this.sql, alias, resolved.target.column.name, resolved.target.path);
+      }
+      return this.rejectTarget(path, resolved.target);
+    }
+    const target = this.target(path);
+    if (target.kind === "column") {
+      if (path.length > 1) {
+        throw new WebdaError.BadRequest(`${this.attributeName(path)}: ${target.column.name} is not a JSON column`);
+      }
+      return this.qualifyBaseColumn(target.column.name);
+    }
+    return qualifyJsonText(this.sql, ctx?.qualifyBase ? this.table : undefined, target.column.name, target.path);
   }
 
   /**
@@ -224,11 +353,43 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
    * @returns the sort expressions
    */
   protected sortKeys(field: string): string[] {
-    const target = this.target(this.checkPath(field.split(".")));
+    const path = this.checkPath(field.split("."));
+    const resolved = this.mapping.resolve(path);
+    const ctx = this.queryContext;
+    if (resolved.kind === "related") {
+      if (!ctx?.planner) {
+        this.rejectTarget(path, resolved);
+      }
+      const leafPath = path.slice(resolved.hops.length);
+      const alias = ctx!.planner!.ensureHops(resolved.hops);
+      if (resolved.target.kind === "column") {
+        const col = qualifyColumn(this.sql, alias, resolved.target.column.name);
+        if (leafPath.length > 1) {
+          throw new WebdaError.BadRequest(
+            `${this.attributeName(path)}: ${resolved.target.column.name} is not a JSON column`
+          );
+        }
+        return [
+          ["text", "varchar"].includes(resolved.target.column.type.kind)
+            ? `${col} ${this.dialect.binaryCollation}`
+            : col
+        ];
+      }
+      if (resolved.target.kind === "json" || resolved.target.kind === "extra") {
+        return this.valueSortKeys(
+          qualifyJsonValueOrNull(this.sql, alias, resolved.target.column.name, resolved.target.path)
+        );
+      }
+      this.rejectTarget(path, resolved.target);
+    }
+    const target = this.target(path);
     if (target.kind !== "column" || target.column.type.kind === "json") {
       return this.valueSortKeys(this.jsonPath(field));
     }
-    const column = this.q(target.column.name);
+    if (path.length > 1) {
+      throw new WebdaError.BadRequest(`${this.attributeName(path)}: ${target.column.name} is not a JSON column`);
+    }
+    const column = this.qualifyBaseColumn(target.column.name);
     return [
       ["text", "varchar"].includes(target.column.type.kind) ? `${column} ${this.dialect.binaryCollation}` : column
     ];
@@ -236,41 +397,363 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
 
   /** @override */
   mapJsonAttribute(attribute: string[]): string {
-    const target = this.target(this.checkPath(attribute));
-    return target.kind === "column"
-      ? this.sql.toJson(this.q(target.column.name), target.column.type)
-      : this.sql.columnJsonValue(target.column.name, target.path);
+    const path = this.checkPath(attribute);
+    const target = this.target(path);
+    if (target.kind === "column") {
+      return this.sql.toJson(this.qualifyBaseColumn(target.column.name), target.column.type);
+    }
+    return qualifyJsonValue(
+      this.sql,
+      this.queryContext?.qualifyBase ? this.table : undefined,
+      target.column.name,
+      target.path
+    );
   }
 
   /** @override */
   protected jsonPath(path: string): string {
-    const target = this.target(this.checkPath(path.split(".")));
-    return target.kind === "column"
-      ? this.sql.toJson(this.q(target.column.name), target.column.type)
-      : this.sql.columnJsonValueOrNull(target.column.name, target.path);
+    const segments = this.checkPath(path.split("."));
+    const target = this.target(segments);
+    if (target.kind === "column") {
+      return this.sql.toJson(this.qualifyBaseColumn(target.column.name), target.column.type);
+    }
+    return qualifyJsonValueOrNull(
+      this.sql,
+      this.queryContext?.qualifyBase ? this.table : undefined,
+      target.column.name,
+      target.path
+    );
+  }
+
+  /**
+   * Walk a query's filter and ORDER BY clauses to pre-register every `LEFT JOIN` hop so base-table qualification is
+   * known before any SQL clause is emitted
+   * @param planner - the per-query join planner
+   * @param filter - the filter expression
+   * @param orderBy - optional ORDER BY clauses
+   */
+  protected planQueryJoins(planner: JoinPlanner, filter: WebdaQL.Expression, orderBy?: WebdaQL.OrderBy[]): void {
+    const visit = (expr: WebdaQL.Expression): void => {
+      if (expr instanceof WebdaQL.LogicalExpression) {
+        for (const child of expr.children) {
+          visit(child);
+        }
+      } else if (expr instanceof WebdaQL.ComparisonExpression) {
+        const path = this.checkPath(expr.attribute);
+        const resolved = this.mapping.resolve(path);
+        if (resolved.kind === "related") {
+          planner.ensureHops(resolved.hops);
+        }
+      }
+    };
+    visit(filter);
+    for (const clause of orderBy ?? []) {
+      const path = this.checkPath(clause.field.split("."));
+      const resolved = this.mapping.resolve(path);
+      if (resolved.kind === "related") {
+        planner.ensureHops(resolved.hops);
+      }
+    }
+  }
+
+  /** @override */
+  protected override filterSQL(filter: WebdaQL.Expression, args: any[]): string {
+    if (this.queryContext) {
+      return super.filterSQL(filter, args);
+    }
+    return this.withQueryContext(false, () => super.filterSQL(filter, args));
   }
 
   /**
    * A comparison on a typed column renders for its type, on a link collection as a sub-query on its junction, on a
-   * composite reference on its key parts; everything else is the JSON translation
+   * composite reference on its key parts, on a related path via `LEFT JOIN` or correlated `EXISTS`, and on a mapped
+   * reverse relation (`OneToMany` / `ModelsMapped`) via correlated `EXISTS`; everything else is the JSON translation
    * @override
    */
   duplicateExpression(expression: WebdaQL.Expression): WebdaQL.Expression {
+    if (!this.queryContext) {
+      return this.withQueryContext(false, () => this.duplicateExpression(expression));
+    }
     if (expression instanceof WebdaQL.ComparisonExpression) {
       const path = this.checkPath(expression.attribute);
       const resolved = this.mapping.resolve(path);
-      if (resolved.kind === "junction") {
-        return this.junctionComparison(path, resolved, expression);
-      }
-      if (resolved.kind === "reference") {
-        return this.referenceComparison(path, resolved, expression);
-      }
-      const target = this.target(path);
-      if (target.kind === "column") {
-        return this.columnComparison(this.q(target.column.name), target.column.type, expression);
-      }
+      const baseAlias = this.queryContext.qualifyBase ? this.table : undefined;
+      return this.renderTargetComparison(
+        baseAlias,
+        this.mapping,
+        path,
+        path,
+        resolved,
+        expression,
+        0,
+        this.queryContext.planner
+      );
     }
     return super.duplicateExpression(expression);
+  }
+
+  /**
+   * Render a WebdaQL comparison against a resolved {@link AttributeTarget} on either the base table, a joined table
+   * alias, or a correlated subquery alias
+   * @param alias - table alias to qualify columns with, undefined for an unqualified base table
+   * @param mapping - mapping of the table represented by `alias`
+   * @param localPath - path segments relative to `mapping`
+   * @param fullPath - full attribute path from the root model, for error messages
+   * @param resolved - resolved target on `mapping`
+   * @param expression - the comparison expression
+   * @param depth - current relation hop depth
+   * @param joinPlanner - active join planner when `LEFT JOIN` is permitted, undefined inside `EXISTS` or `DELETE`/`UPDATE`
+   * @returns the translated SQL expression
+   */
+  protected renderTargetComparison(
+    alias: string | undefined,
+    mapping: TableMapping,
+    localPath: string[],
+    fullPath: string[],
+    resolved: AttributeTarget,
+    expression: WebdaQL.ComparisonExpression,
+    depth: number,
+    joinPlanner: JoinPlanner | undefined
+  ): WebdaQL.Expression {
+    switch (resolved.kind) {
+      case "column": {
+        if (localPath.length > 1) {
+          throw new WebdaError.BadRequest(
+            `${this.attributeName(fullPath)}: ${resolved.column.name} is not a JSON column`
+          );
+        }
+        const col = alias ? qualifyColumn(this.sql, alias, resolved.column.name) : this.q(resolved.column.name);
+        return this.columnComparison(col, resolved.column.type, expression);
+      }
+      case "json":
+      case "extra":
+        return this.jsonComparison(resolved.column.name, resolved.path, expression, alias);
+      case "reference":
+        return this.referenceComparison(localPath, resolved, expression, alias, fullPath);
+      case "junction":
+        return this.junctionComparison(localPath, resolved, expression, alias ?? this.table, mapping.table, fullPath);
+      case "related":
+        return this.relatedComparison(alias, localPath, fullPath, resolved, expression, depth, joinPlanner);
+      case "mapped":
+        return this.mappedComparison(alias, mapping, localPath, fullPath, resolved, expression, depth);
+      default:
+        return this.rejectTarget(fullPath, resolved);
+    }
+  }
+
+  /**
+   * Render a comparison across one or more `BelongTo` / `RelateTo` relation hops, using `LEFT JOIN` when a
+   * {@link JoinPlanner} is active (`query` / `count`) or a correlated `EXISTS` subquery otherwise (`deleteMany` /
+   * `updateMany` / nested subqueries)
+   * @param ownerAlias - source table alias, undefined for the base table
+   * @param localPath - path segments starting at the first hop
+   * @param fullPath - full attribute path from the root model, for error messages
+   * @param resolved - the resolved `related` target
+   * @param expression - the comparison expression
+   * @param depth - current relation hop depth before `resolved.hops`
+   * @param joinPlanner - active join planner when `LEFT JOIN` is permitted
+   * @returns the translated SQL expression
+   */
+  protected relatedComparison(
+    ownerAlias: string | undefined,
+    localPath: string[],
+    fullPath: string[],
+    resolved: Extract<AttributeTarget, { kind: "related" }>,
+    expression: WebdaQL.ComparisonExpression,
+    depth: number,
+    joinPlanner: JoinPlanner | undefined
+  ): WebdaQL.Expression {
+    const { hops, target } = resolved;
+    const leafMapping = hops[hops.length - 1].targetMapping;
+    const leafPath = localPath.slice(hops.length);
+    const nextDepth = depth + hops.length;
+    if (joinPlanner) {
+      const targetAlias = joinPlanner.ensureHops(hops);
+      return this.renderTargetComparison(
+        targetAlias,
+        leafMapping,
+        leafPath,
+        fullPath,
+        target,
+        expression,
+        nextDepth,
+        undefined
+      );
+    }
+    return this.relatedExists(ownerAlias ?? this.table, hops, leafPath, fullPath, target, expression, nextDepth);
+  }
+
+  /**
+   * Render a chain of `BelongTo` / `RelateTo` hops as a correlated `EXISTS` (or `NOT EXISTS` for `IS NULL`) subquery
+   * @param ownerAlias - alias of the outer table holding the first hop's foreign key
+   * @param hops - relation hops to traverse inside the subquery
+   * @param leafPath - path segments on the final hop's table
+   * @param fullPath - full attribute path from the root model, for error messages
+   * @param target - target resolved on the final hop's table
+   * @param expression - the comparison expression
+   * @param nextDepth - hop depth reached at the final hop
+   * @returns the correlated subquery expression
+   */
+  protected relatedExists(
+    ownerAlias: string,
+    hops: RelationHop[],
+    leafPath: string[],
+    fullPath: string[],
+    target: AttributeTarget,
+    expression: WebdaQL.ComparisonExpression,
+    nextDepth: number
+  ): WebdaQL.Expression {
+    const aliases = hops.map(() => this.nextExistsAlias());
+    const [firstHop, ...restHops] = hops;
+    const firstAlias = aliases[0];
+    let from = `${this.q(firstHop.targetTable.name)} AS ${this.q(firstAlias)}`;
+    const where: string[] = firstHop.sourceColumns.map(
+      (col, i) =>
+        `${qualifyColumn(this.sql, ownerAlias, col.name)} = ${qualifyColumn(this.sql, firstAlias, targetKeyColumn(firstHop.targetTable, col, i))}`
+    );
+    const firstTyped = typeCondition(
+      this.sql,
+      firstAlias,
+      firstHop.targetMapping.typeColumn,
+      firstHop.targetTable,
+      firstHop.targetTypes,
+      firstHop.targetUntyped
+    );
+    if (firstTyped) {
+      where.push(firstTyped);
+    }
+    restHops.forEach((hop, idx) => {
+      const prevAlias = aliases[idx];
+      const nextAlias = aliases[idx + 1];
+      const on = hop.sourceColumns.map(
+        (col, i) =>
+          `${qualifyColumn(this.sql, prevAlias, col.name)} = ${qualifyColumn(this.sql, nextAlias, targetKeyColumn(hop.targetTable, col, i))}`
+      );
+      const typed = typeCondition(
+        this.sql,
+        nextAlias,
+        hop.targetMapping.typeColumn,
+        hop.targetTable,
+        hop.targetTypes,
+        hop.targetUntyped
+      );
+      if (typed) {
+        on.push(typed);
+      }
+      from += ` INNER JOIN ${this.q(hop.targetTable.name)} AS ${this.q(nextAlias)} ON (${on.join(" AND ")})`;
+    });
+    const lastAlias = aliases[aliases.length - 1];
+    const leafMapping = hops[hops.length - 1].targetMapping;
+    const invertIsNull =
+      expression.operator === "IS NULL" && new Set(["column", "json", "extra", "reference"]).has(target.kind);
+    const leafExpr = invertIsNull
+      ? new WebdaQL.ComparisonExpression("IS NOT NULL", expression.attribute.join("."), null)
+      : expression;
+    const leafCondition = this.renderTargetComparison(
+      lastAlias,
+      leafMapping,
+      leafPath,
+      fullPath,
+      target,
+      leafExpr,
+      nextDepth,
+      undefined
+    );
+    where.push(`(${leafCondition.toString()})`);
+    return new SQLConditionExpression(
+      `${invertIsNull ? "NOT " : ""}EXISTS (SELECT 1 FROM ${from} WHERE ${where.join(" AND ")})`
+    );
+  }
+
+  /**
+   * Render a filter across a reverse `OneToMany` / `ModelsMapped` relation as a correlated `EXISTS` subquery
+   * @param ownerAlias - alias of the owning table, undefined for the base table
+   * @param ownerMapping - mapping of the owning table
+   * @param localPath - path starting at the mapped attribute
+   * @param fullPath - full attribute path from the root model, for error messages
+   * @param resolved - the resolved `mapped` target
+   * @param expression - the comparison expression
+   * @param depth - current relation hop depth
+   * @returns the correlated `EXISTS` expression
+   * @throws WebdaError.BadRequest when queried without a sub-path, when depth exceeds {@link MAX_RELATION_DEPTH}, or
+   *   when the target attribute does not exist
+   */
+  protected mappedComparison(
+    ownerAlias: string | undefined,
+    ownerMapping: TableMapping,
+    localPath: string[],
+    fullPath: string[],
+    resolved: Extract<AttributeTarget, { kind: "mapped" }>,
+    expression: WebdaQL.ComparisonExpression,
+    depth: number
+  ): WebdaQL.Expression {
+    const rest = localPath.slice(1);
+    if (!rest.length) {
+      return this.rejectTarget(fullPath, resolved);
+    }
+    if (depth >= MAX_RELATION_DEPTH) {
+      throw new WebdaError.BadRequest(
+        `Relation path exceeds maximum depth of ${MAX_RELATION_DEPTH}: ${fullPath.join(".")}`
+      );
+    }
+    const { source } = resolved;
+    const nested = source.mapping.resolve(rest, depth + 1);
+    if (nested.kind === "unknown") {
+      throw new WebdaError.BadRequest(
+        `Unknown attribute "${rest.join(".")}" on related model ${source.relation.target}`
+      );
+    }
+    const outer = ownerAlias ?? this.table;
+    const targetAlias = this.nextExistsAlias();
+    let from = `${this.q(source.table.name)} AS ${this.q(targetAlias)}`;
+    const where: string[] = [];
+    if (source.link.kind === "columns") {
+      source.link.columns.forEach((col, i) => {
+        where.push(
+          `${qualifyColumn(this.sql, targetAlias, col.name)} = ${qualifyColumn(this.sql, outer, targetKeyColumn(ownerMapping.table, col, i))}`
+        );
+      });
+    } else {
+      const jAlias = this.nextExistsAlias();
+      const jTable = source.link.table;
+      const joinOn = jTable.columns
+        .filter(c => c.role === "owner")
+        .map(
+          (col, i) =>
+            `${qualifyColumn(this.sql, jAlias, col.name)} = ${qualifyColumn(this.sql, targetAlias, targetKeyColumn(source.table, col, i))}`
+        );
+      from += ` INNER JOIN ${this.q(jTable.name)} AS ${this.q(jAlias)} ON (${joinOn.join(" AND ")})`;
+      jTable.columns
+        .filter(c => c.role === "target")
+        .forEach((col, i) => {
+          where.push(
+            `${qualifyColumn(this.sql, jAlias, col.name)} = ${qualifyColumn(this.sql, outer, targetKeyColumn(ownerMapping.table, col, i))}`
+          );
+        });
+    }
+    const typed = typeCondition(
+      this.sql,
+      targetAlias,
+      source.mapping.typeColumn,
+      source.table,
+      source.types,
+      source.untyped
+    );
+    if (typed) {
+      where.push(typed);
+    }
+    const leafCondition = this.renderTargetComparison(
+      targetAlias,
+      source.mapping,
+      rest,
+      fullPath,
+      nested,
+      expression,
+      depth + 1,
+      undefined
+    );
+    where.push(`(${leafCondition.toString()})`);
+    return new SQLConditionExpression(`EXISTS (SELECT 1 FROM ${from} WHERE ${where.join(" AND ")})`);
   }
 
   /**
@@ -298,15 +781,17 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
    * @param column - a JSON column
    * @param path - the path inside it
    * @param expression - the comparison
+   * @param alias - optional table alias qualifying the JSON column
    * @returns the JSON comparison, `IN` as `=` alternatives
    */
   protected jsonComparison(
     column: string,
     path: string[],
-    expression: WebdaQL.ComparisonExpression
+    expression: WebdaQL.ComparisonExpression,
+    alias?: string
   ): WebdaQL.Expression {
-    const text = this.sql.columnJsonText(column, path);
-    const json = this.sql.columnJsonValue(column, path);
+    const text = qualifyJsonText(this.sql, alias, column, path);
+    const json = qualifyJsonValue(this.sql, alias, column, path);
     if (expression.operator === "IN") {
       return new WebdaQL.OrExpression(
         (<any[]>expression.value).map(v => new SQLComparisonExpression("=", text, v, this.dialect, json))
@@ -322,34 +807,53 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
    *   in the link attributes);
    * - on a map, the second segment is the key of the item: `reviewers.lead.since > 2020`, `reviewers.lead IS NULL`;
    * - `IS NULL` on the collection itself is `FALSE`: a link collection reads as an empty array or map, never null.
-   * @param path - the attribute path
+   * @param path - the attribute path relative to the owner table
    * @param target - the junction
    * @param expression - the comparison
+   * @param ownerAlias - table alias of the junction owner
+   * @param ownerTable - table plan of the junction owner
+   * @param fullPath - full attribute path from the root model, for error messages
    * @returns the condition
    * @throws WebdaError.BadRequest for a comparison the junction cannot answer
    */
   protected junctionComparison(
     path: string[],
     target: Extract<AttributeTarget, { kind: "junction" }>,
-    expression: WebdaQL.ComparisonExpression
+    expression: WebdaQL.ComparisonExpression,
+    ownerAlias: string = this.table,
+    ownerTable: TablePlan = this.mapping.table,
+    fullPath: string[] = path
   ): WebdaQL.Expression {
     const { table, relation } = target;
-    const name = this.attributeName(path);
+    const name = this.attributeName(fullPath);
     const unary = WebdaQL.UNARY_COMPARISON_OPERATORS.includes(expression.operator);
+    const jAlias = this.nextExistsAlias();
     const conditions: string[] = [];
     let rest = path.slice(1);
     if (relation.kind === "linksMap" && rest.length) {
-      conditions.push(`${this.junctionColumn(table, KEY_COLUMN)} = ${sqlValue(rest[0])}`);
+      conditions.push(`${qualifyColumn(this.sql, jAlias, KEY_COLUMN)} = ${sqlValue(rest[0])}`);
       rest = rest.slice(1);
       if (!rest.length) {
         if (!unary) {
           throw new WebdaError.BadRequest(`${name}: compare an attribute of the item or use IS [NOT] NULL`);
         }
-        return this.junctionExists(table, conditions, expression.operator === "IS NULL");
+        return this.junctionExists(
+          table,
+          conditions,
+          expression.operator === "IS NULL",
+          ownerAlias,
+          ownerTable,
+          jAlias
+        );
       }
     }
     if (!rest.length) {
       if (unary) {
+        if (ownerAlias !== this.table) {
+          return new SQLConditionExpression(
+            `${qualifyColumn(this.sql, ownerAlias, ownerTable.primaryKey[0])} ${expression.operator}`
+          );
+        }
         return new WebdaQL.BooleanExpression(expression.operator === "IS NOT NULL");
       }
       if (expression.operator !== "CONTAINS") {
@@ -357,14 +861,14 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
           `${name} is a link collection: use CONTAINS or compare an attribute of its items`
         );
       }
-      conditions.push(this.targetKeyCondition(table, relation, expression.value));
-      return this.junctionExists(table, conditions);
+      conditions.push(this.targetKeyCondition(table, relation, expression.value, jAlias));
+      return this.junctionExists(table, conditions, false, ownerAlias, ownerTable, jAlias);
     }
     if (relation.kind === "linksSimpleArray") {
       throw new WebdaError.BadRequest(`${name}: the items of ${relation.attribute} are keys, use CONTAINS`);
     }
-    conditions.push(`(${this.itemComparison(table, rest, expression, name).toString()})`);
-    return this.junctionExists(table, conditions);
+    conditions.push(`(${this.itemComparison(table, rest, expression, name, jAlias).toString()})`);
+    return this.junctionExists(table, conditions, false, ownerAlias, ownerTable, jAlias);
   }
 
   /**
@@ -382,16 +886,28 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
    * @param table - a junction table
    * @param conditions - conditions on its rows
    * @param negate - `NOT EXISTS`
+   * @param ownerAlias - alias of the owner table
+   * @param ownerTable - table plan of the owner table
+   * @param junctionAlias - optional alias for the junction table inside the subquery
    * @returns the sub-query on the junction rows of the current row
    */
-  protected junctionExists(table: TablePlan, conditions: string[], negate: boolean = false): WebdaQL.Expression {
+  protected junctionExists(
+    table: TablePlan,
+    conditions: string[],
+    negate: boolean,
+    ownerAlias: string,
+    ownerTable: TablePlan,
+    junctionAlias: string
+  ): WebdaQL.Expression {
+    const jRef = `${this.q(table.name)} AS ${this.q(junctionAlias)}`;
     const owner = table.columns
       .filter(c => c.role === "owner")
       .map(
-        c => `${this.junctionColumn(table, c.name)} = ${this.q(this.table)}.${this.q(this.columnOfField(c.keyPart!))}`
+        (c, i) =>
+          `${qualifyColumn(this.sql, junctionAlias, c.name)} = ${qualifyColumn(this.sql, ownerAlias, targetKeyColumn(ownerTable, c, i))}`
       );
     return new SQLConditionExpression(
-      `${negate ? "NOT " : ""}EXISTS (SELECT 1 FROM ${this.q(table.name)} WHERE ${[...owner, ...conditions].join(" AND ")})`
+      `${negate ? "NOT " : ""}EXISTS (SELECT 1 FROM ${jRef} WHERE ${[...owner, ...conditions].join(" AND ")})`
     );
   }
 
@@ -400,16 +916,24 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
    * @param table - a junction table
    * @param relation - its relation
    * @param value - a target key, joined for a composite key
+   * @param junctionAlias - alias for the junction table inside the subquery
    * @returns the condition on the target columns, `FALSE` when the key does not split into its parts
    */
-  protected targetKeyCondition(table: TablePlan, relation: RelationPlan, value: unknown): string {
+  protected targetKeyCondition(
+    table: TablePlan,
+    relation: RelationPlan,
+    value: unknown,
+    junctionAlias: string
+  ): string {
     const targets = table.columns.filter(c => c.role === "target");
     const key = String(value);
     const parts = targets.length === 1 ? [key] : decodePrimaryKey(key, targets.length, relation.keySeparator ?? "_");
     if (!parts) {
       return "FALSE";
     }
-    return targets.map((c, i) => `${this.junctionColumn(table, c.name)} = ${sqlValue(parts[i])}`).join(" AND ");
+    return targets
+      .map((c, i) => `${qualifyColumn(this.sql, junctionAlias, c.name)} = ${sqlValue(parts[i])}`)
+      .join(" AND ");
   }
 
   /**
@@ -418,6 +942,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
    * @param path - the attribute path inside an item
    * @param expression - the comparison
    * @param name - the attribute, for messages
+   * @param junctionAlias - alias for the junction table inside the subquery
    * @returns the comparison on a target key part, a link field or the link attributes
    * @throws WebdaError.BadRequest for a path the items do not have
    */
@@ -425,7 +950,8 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     table: TablePlan,
     path: string[],
     expression: WebdaQL.ComparisonExpression,
-    name: string
+    name: string,
+    junctionAlias: string
   ): WebdaQL.Expression {
     const [head, ...sub] = path;
     const column =
@@ -435,40 +961,44 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
       if (sub.length) {
         throw new WebdaError.BadRequest(`${name}: ${head} is not a JSON attribute`);
       }
-      return this.columnComparison(this.junctionColumn(table, column.name), column.type, expression);
+      return this.columnComparison(qualifyColumn(this.sql, junctionAlias, column.name), column.type, expression);
     }
     if (column) {
-      return this.jsonComparison(column.name, sub, expression);
+      return this.jsonComparison(column.name, sub, expression, junctionAlias);
     }
     const attributes = table.columns.find(c => c.role === "attributes");
     if (!attributes) {
       throw new WebdaError.BadRequest(`${name} is not an attribute of the items`);
     }
-    return this.jsonComparison(attributes.name, path, expression);
+    return this.jsonComparison(attributes.name, path, expression, junctionAlias);
   }
 
   /**
    * A comparison on a reference to a composite key, on its key parts: the value is split on the key separator for
    * `=`, `!=` and `IN` (a value that does not split matches nothing, or everything for `!=`); `LIKE` and the
    * ordering operators compare the joined text; `IS NULL` holds when every part is NULL
-   * @param path - the attribute path
+   * @param path - the attribute path relative to the table
    * @param target - the reference
    * @param expression - the comparison
+   * @param alias - optional table alias qualifying the reference columns
+   * @param fullPath - full attribute path from the root model, for error messages
    * @returns the condition
    * @throws WebdaError.BadRequest for `CONTAINS` or a path inside the reference
    */
   protected referenceComparison(
     path: string[],
     target: Extract<AttributeTarget, { kind: "reference" }>,
-    expression: WebdaQL.ComparisonExpression
+    expression: WebdaQL.ComparisonExpression,
+    alias?: string,
+    fullPath: string[] = path
   ): WebdaQL.Expression {
     const { columns, relation } = target;
-    const name = this.attributeName(path);
+    const name = this.attributeName(fullPath);
     if (path.length > 1 || expression.operator === "CONTAINS") {
       throw new WebdaError.BadRequest(`${name} references a composite key: compare the whole key`);
     }
     const separator = relation.keySeparator!;
-    const quoted = columns.map(c => this.q(c.name));
+    const quoted = columns.map(c => (alias ? qualifyColumn(this.sql, alias, c.name) : this.q(c.name)));
     const parts = (value: unknown): string[] | undefined => decodePrimaryKey(String(value), columns.length, separator);
     const equals = (value: unknown): WebdaQL.Expression => {
       const values = parts(value);
@@ -549,7 +1079,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
   protected selectList(): string {
     return this.mapping
       .readColumns()
-      .map(c => this.q(c))
+      .map(c => this.qualifyBaseColumn(c))
       .join(", ");
   }
 
@@ -867,49 +1397,75 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
   }
 
   /** @override */
+  override buildCountSQL(filter: WebdaQL.Expression, max: number | undefined, args: any[]): string {
+    return this.withQueryContext(true, ctx => {
+      this.planQueryJoins(ctx.planner!, filter);
+      ctx.qualifyBase = ctx.planner!.hasJoins;
+      const where = this.getFilterCondition(filter, args);
+      const from = `${this.tableRef()}${ctx.planner!.toSQL()}`;
+      if (max === undefined) {
+        return `SELECT COUNT(*) AS n FROM ${from} WHERE ${where}`;
+      }
+      if (!Number.isSafeInteger(max) || max <= 0) {
+        throw new WebdaError.BadRequest(`Invalid count max: ${max}`);
+      }
+      return `SELECT COUNT(*) AS n FROM (SELECT 1 FROM ${from} WHERE ${where} LIMIT ${max + 1}) s`;
+    });
+  }
+
+  /** @override */
   async query(queryStr: string | any): Promise<{ results: InstanceType<T>[]; continuationToken?: string }> {
     // A query object built or changed by code goes back through the grammar before any SQL is written
     const parsed = typeof queryStr === "string" ? WebdaQL.parse(queryStr) : WebdaQL.normalizeQuery(queryStr);
     WebdaQL.assertFilterQuery(parsed);
     const args: any[] = [];
-    let sql = this.getFilterCondition(parsed.filter, args);
-    const order = (parsed.orderBy ?? []).flatMap(c => this.orderKeys(this.sortKeys(c.field), c.direction));
-    const keys = this.keyColumns();
-    const start = this.startOfPage(
-      (parsed as any).continuationToken,
-      order.length > 0,
-      this.mapping.primaryKey.map((name, i) => ({
-        column: keys[i],
-        text: ["text", "varchar"].includes(this.mapping.table.columns.find(c => c.name === name)!.type.kind)
-      }))
-    );
-    const { offset, after } = start;
-    if (after) {
-      sql += ` AND ${this.afterKey(after, args)}`;
+    const built = this.withQueryContext(true, ctx => {
+      this.planQueryJoins(ctx.planner!, parsed.filter, parsed.orderBy);
+      ctx.qualifyBase = ctx.planner!.hasJoins;
+      let sql = this.getFilterCondition(parsed.filter, args);
+      const order = (parsed.orderBy ?? []).flatMap(c => this.orderKeys(this.sortKeys(c.field), c.direction));
+      const keys = this.keyColumns();
+      const start = this.startOfPage(
+        (parsed as any).continuationToken,
+        order.length > 0,
+        this.mapping.primaryKey.map((name, i) => ({
+          column: keys[i],
+          text: ["text", "varchar"].includes(this.mapping.table.columns.find(c => c.name === name)!.type.kind)
+        }))
+      );
+      const { offset, after } = start;
+      if (after) {
+        sql += ` AND ${this.afterKey(after, args)}`;
+      }
+      // The key last: a page counts the rows before it, their order must be the same each time
+      sql += ` ORDER BY ${[...order, ...start.keys].join(", ")}`;
+      if (parsed.limit === 0) {
+        return undefined;
+      }
+      const limit = parsed.limit ?? 1000;
+      sql += ` LIMIT ${limit}`;
+      if (offset) {
+        sql += ` OFFSET ${offset}`;
+      }
+      // The keys as the engine compares them: the driver can round a date or a number
+      const exact = keys.map((key, i) => `${this.sql.exactValue?.(key) ?? key} AS ${this.q(`__key${i}`)}`);
+      const statement = `SELECT ${[this.selectList(), ...(order.length ? [] : exact)].join(", ")} FROM ${this.q(this.table)}${ctx.planner!.toSQL()} WHERE ${sql}`;
+      return { statement, limit, order, start, keys };
+    });
+    if (!built) {
+      return { results: [] };
     }
-    // The key last: a page counts the rows before it, their order must be the same each time
-    sql += ` ORDER BY ${[...order, ...start.keys].join(", ")}`;
-    const limit = parsed.limit || 1000;
-    sql += ` LIMIT ${limit}`;
-    if (offset) {
-      sql += ` OFFSET ${offset}`;
-    }
-    // The keys as the engine compares them: the driver can round a date or a number
-    const exact = keys.map((key, i) => `${this.sql.exactValue?.(key) ?? key} AS ${this.q(`__key${i}`)}`);
-    const res = await this.executeRead(
-      `SELECT ${[this.selectList(), ...(order.length ? [] : exact)].join(", ")} FROM ${this.q(this.table)} WHERE ${sql}`,
-      args
-    );
+    const res = await this.executeRead(built.statement, args);
     const results = await this.toInstances(res.rows);
     const last = res.rows[res.rows.length - 1];
     return {
       results,
       continuationToken:
-        limit > results.length
+        built.limit > results.length
           ? undefined
-          : order.length
-            ? start.next(limit)
-            : keyToken(keys.map((_, i) => last[`__key${i}`]))
+          : built.order.length
+            ? built.start.next(built.limit)
+            : keyToken(built.keys.map((_, i) => last[`__key${i}`]))
     };
   }
 

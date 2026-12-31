@@ -23,7 +23,8 @@ export class GCPQueueParameters extends QueueParameters {
    */
   timeout?: number;
   /**
-   * If receiver, the usage is to call receiveMessage and deleteMessage manually
+   * If receiver, the usage is to call receiveMessage, then deleteMessage or messageFailed, manually: one message
+   * is received at a time, and the next one comes once this one is answered
    * If consumer, the usage is to call consume, the normal flow is used in parallel
    *
    * @default "consumer"
@@ -106,8 +107,26 @@ export default class GCPQueue<T = any, K extends GCPQueueParameters = GCPQueuePa
    * @param id - the ackId returned by {@link receiveMessage}
    */
   async deleteMessage(id: string): Promise<void> {
-    await this.messages[id].ackWithResponse();
+    const message = this.messages[id];
+    if (!message) {
+      throw new Error(`Message ${id} is not held by ${this.getName()}: it was acknowledged or given back`);
+    }
+    await message.ackWithResponse();
     delete this.messages[id];
+  }
+
+  /**
+   * Give back a message received with {@link receiveMessage} that could not be processed
+   *
+   * Pub/Sub delivers it again. Without an answer the client extends the lease of the message for up to 60 minutes,
+   * and in `receiver` mode, where one message is received at a time, nothing else is received meanwhile.
+   * @override
+   * @param receipt - the message
+   */
+  async messageFailed(receipt: MessageReceipt): Promise<void> {
+    const message = this.messages[receipt.ReceiptHandle];
+    delete this.messages[receipt.ReceiptHandle];
+    message?.nack();
   }
 
   /**
@@ -181,20 +200,27 @@ export default class GCPQueue<T = any, K extends GCPQueueParameters = GCPQueuePa
           clearTimeout(timeoutId);
         }
       })
-      .then(res => {
-        // Unserialize the message
-        return res.map(r => {
-          return {
-            ...r,
-            Message: this.unserialize(<string>(<unknown>r.Message), proto)
-          };
-        });
+      .then(async res => {
+        const messages: MessageReceipt<L>[] = [];
+        for (const r of res) {
+          try {
+            messages.push({ ...r, Message: this.unserialize(<string>(<unknown>r.Message), proto) });
+          } catch (err) {
+            this.metrics.errors.inc();
+            this.log("ERROR", `Message ${r.ReceiptHandle} cannot be read, it goes back to the subscription`, err);
+            await this.messageFailed(r);
+          }
+        }
+        return messages;
       });
   }
 
   /**
    * Work a queue calling the callback with every Event received
    * If the callback is called without exception the message is acknowledged
+   *
+   * An error of the subscription (it was deleted, the credentials are refused) closes it: it is logged and the
+   * consumer is rejected with it.
    * @param callback - invoked with each event received
    * @param eventPrototype - optional class to rehydrate JSON into
    * @returns a cancelable consumer handle
@@ -219,12 +245,20 @@ export default class GCPQueue<T = any, K extends GCPQueueParameters = GCPQueuePa
       }
     };
     const subscription = this.subscription;
+    let errorHandler: (err: Error) => void;
     return new CancelablePromise(
-      async () => {
+      async (_resolve, reject) => {
+        // Without a listener the error of an EventEmitter is thrown, and ends the process
+        errorHandler = err => {
+          this.log("ERROR", `${this.getName()} subscription error`, err);
+          reject(err);
+        };
+        subscription.on("error", errorHandler);
         subscription.on("message", msgHandler);
       },
       async () => {
-        this.subscription?.removeListener("message", msgHandler);
+        subscription.removeListener("message", msgHandler);
+        subscription.removeListener("error", errorHandler);
       }
     );
   }

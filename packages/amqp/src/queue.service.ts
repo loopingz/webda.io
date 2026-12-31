@@ -1,6 +1,7 @@
 import { MessageReceipt, Queue, QueueParameters, SecretString, WebdaError } from "@webda/core";
 import { CancelablePromise, JSONUtils } from "@webda/utils";
 import * as amqplib from "amqplib";
+import { randomUUID } from "node:crypto";
 import { AMQPLink, publish } from "./connection.js";
 
 /**
@@ -27,7 +28,8 @@ export class AMQPQueueParameters extends QueueParameters {
    *
    * `consume()` opens its own channel with a prefetch of `maxConsumers`: the broker pushes the messages as they
    * arrive, at most `maxConsumers` being processed at once. A message whose callback fails is requeued after
-   * the `workerDelayer` delay, so it is delivered again. Set to false to poll with `receiveMessage`.
+   * the `workerDelayer` delay, so it is delivered again: the delay follows the failures of that message in this
+   * consumer. Set to false to poll with `receiveMessage`, where the delay is the first one of `workerDelayer`.
    *
    * @default true
    */
@@ -60,6 +62,11 @@ export class AMQPQueueParameters extends QueueParameters {
     return this;
   }
 }
+
+/**
+ * Messages whose failures a consumer remembers: the oldest are forgotten, and wait the first delay again
+ */
+const MAX_TRACKED_FAILURES = 1000;
 
 /**
  * Implements a Queue stored in AMQP
@@ -196,14 +203,15 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
   /**
    * Send a message, persistent unless `persistent` is disabled
    *
-   * Resolves once the broker confirmed the message, unless `confirm` is disabled.
+   * Resolves once the broker confirmed the message, unless `confirm` is disabled. The message has an id, by which
+   * a consumer counts its failures.
    * @override
    * @param event - the event to enqueue
    */
   async sendMessage(event: T): Promise<void> {
     const channel = this.getChannel();
     const content = Buffer.from(JSONUtils.stringify(event));
-    const options = { persistent: this.parameters.persistent };
+    const options = { persistent: this.parameters.persistent, messageId: randomUUID() };
     await publish(this.link!.confirm, confirmed =>
       (channel as amqplib.ConfirmChannel).sendToQueue(this.parameters.queue, content, options, confirmed)
     );
@@ -222,12 +230,17 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
       return [];
     }
     this.receipts.set(msg, channel);
-    return [
-      {
-        ReceiptHandle: <any>msg,
-        Message: this.unserialize(msg.content.toString(), proto)
-      }
-    ];
+    const receipt: MessageReceipt<L> = { ReceiptHandle: <any>msg, Message: undefined as L };
+    try {
+      receipt.Message = this.unserialize(msg.content.toString(), proto);
+    } catch (err) {
+      // Given back like a message whose callback failed: it would stay unacknowledged until the channel closes
+      this.metrics.errors.inc();
+      this.log("ERROR", `Message ${msg.fields.deliveryTag} cannot be read, it goes back to the queue`, err);
+      await this.messageFailed(receipt);
+      return [];
+    }
+    return [receipt];
   }
 
   /**
@@ -289,7 +302,9 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
    * Work the queue, with the messages pushed by the broker when `push` is enabled
    *
    * The callback runs as each message is delivered; the message is acknowledged once it succeeds. When it fails,
-   * the message is rejected and requeued after the `workerDelayer` delay. Cancelling stops the delivery, waits
+   * or when the message cannot be read, the message is rejected and requeued after the `workerDelayer` delay.
+   * The delay grows with the failures of the message, counted by its id: a message sent without one by another
+   * producer waits the first delay each time. Cancelling stops the delivery, waits
    * for the callbacks in progress and closes the channel: the messages not acknowledged go back to the queue.
    *
    * @override
@@ -307,8 +322,20 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
     // Changes each time the consumer leaves a connection: what was started before is given up
     let run = 0;
     let retryTimer: NodeJS.Timeout | undefined;
-    // Consecutive failed messages, and failed subscriptions
-    let failures = 0;
+    // Failed deliveries by message id: the delay of a message does not depend on the failures of the others
+    const failures = new Map<string, number>();
+    const failed = (msg: amqplib.ConsumeMessage): number => {
+      const id = msg.properties?.messageId;
+      if (!id) return 1;
+      const count = (failures.get(id) ?? 0) + 1;
+      // The last one that failed is the last one forgotten
+      failures.delete(id);
+      failures.set(id, count);
+      if (failures.size > MAX_TRACKED_FAILURES) {
+        failures.delete(failures.keys().next().value!);
+      }
+      return count;
+    };
     let failedSubscriptions = 0;
     let finish: () => void;
     const processing = new Set<Promise<void>>();
@@ -325,20 +352,23 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
         this.metrics.errors.inc();
         this.log("ERROR", `Message ${msg.fields.deliveryTag}`, err);
         // Requeue later: an immediate requeue would deliver a failing message again in a tight loop
-        const timer = setTimeout(() => {
-          requeues.delete(timer);
-          try {
-            ch.nack(msg, false, true);
-          } catch {
-            // The channel is closing: the broker requeues the message
-          }
-        }, this.delayer(++failures));
+        const timer = setTimeout(
+          () => {
+            requeues.delete(timer);
+            try {
+              ch.nack(msg, false, true);
+            } catch {
+              // The channel is closing: the broker requeues the message
+            }
+          },
+          this.delayer(failed(msg))
+        );
         requeues.add(timer);
         return;
       } finally {
         end();
       }
-      failures = 0;
+      failures.delete(msg.properties?.messageId);
       try {
         ch.ack(msg);
       } catch (err) {

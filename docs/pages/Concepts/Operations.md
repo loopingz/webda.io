@@ -118,6 +118,7 @@ compiler describes each side by `T` and marks it `x-webda-stream`; the mode foll
 async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
   const auth = useContext<WebContext>().getHttpContext()?.getUniqueHeader("authorization");
   yield { frame: "welcome" };
+  // declared elsewhere: handle
   for await (const envelope of frames) yield handle(envelope, auth);
 }
 ```
@@ -691,45 +692,63 @@ the call returns. Each call keeps them for itself: several operations called at 
 Every transport ends in `callOperation`: what the sections above describe does not depend on how the call came in.
 `context.getTransport()` is the only thing that tells them apart.
 
-| Stage                          | REST and `/operations` | GraphQL                                         | gRPC       | MCP tool                 | MCP resource | CLI, cron, async job |
-| ------------------------------ | ---------------------- | ----------------------------------------------- | ---------- | ------------------------ | ------------ | -------------------- |
-| Feature flags                  | yes                    | yes                                             | yes        | yes, the tool is unknown | yes          | yes                  |
-| Permission, MFA, authorizers   | yes                    | yes                                             | yes        | yes, the tool is unknown | yes          | yes, as their caller |
-| Input sanitized and validated  | yes                    | yes, after the GraphQL types                    | yes        | yes                      | the key      | yes                  |
-| `canAct` of the model          | yes                    | yes                                             | yes        | yes                      | yes          | yes                  |
-| Events, and the audit          | yes                    | yes                                             | yes        | yes                      | yes          | yes                  |
-| Dry mode                       | yes                    | yes                                             | yes        | yes                      | a read runs  | yes                  |
-| Output checked with its schema | when asked             | writes when asked; a read has its GraphQL types | when asked | when asked               | when asked   | when asked           |
-| `@Masked` in events and logs   | yes                    | yes                                             | yes        | yes                      | yes          | yes                  |
+| Stage                          | REST and `/operations` | GraphQL                                         | gRPC       | MCP tool                 | MCP resource | CLI, cron, async job | Offline sync, per model operation       |
+| ------------------------------ | ---------------------- | ----------------------------------------------- | ---------- | ------------------------ | ------------ | -------------------- | --------------------------------------- |
+| Feature flags                  | yes                    | yes                                             | yes        | yes, the tool is unknown | yes          | yes                  | yes                                     |
+| Permission, MFA, authorizers   | yes                    | yes                                             | yes        | yes, the tool is unknown | yes          | yes, as their caller | yes, once per request without the input |
+| Input sanitized and validated  | yes                    | yes, after the GraphQL types                    | yes        | yes                      | the key      | yes                  | with the rules of the model             |
+| `canAct` of the model          | yes                    | yes                                             | yes        | yes                      | yes          | yes                  | yes                                     |
+| Events, and the audit          | yes                    | yes                                             | yes        | yes                      | yes          | yes                  | each mutation; a refused read           |
+| Dry mode                       | yes                    | yes                                             | yes        | yes                      | a read runs  | yes                  | the mutation is not written             |
+| Output checked with its schema | when asked             | writes when asked; a read has its GraphQL types | when asked | when asked               | when asked   | when asked           | no, the DTO of the model                |
+| `@Masked` in events and logs   | yes                    | yes                                             | yes        | yes                      | yes          | yes                  | yes                                     |
 
 The output is checked only when the `operationOutputValidation` parameter asks for it (`warn` or `error`), see
 [Input and output schemas](#input-and-output-schemas): it is off by default, for every transport alike.
 
 The first five columns are what the tests of the repository compare: `sample-apps/blog-system/test/transport-parity-test.ts`
-runs one scenario on a model through its REST routes, the `/operations` route, GraphQL, gRPC and MCP tools (create,
+runs one scenario through the REST routes, the `/operations` route, GraphQL, gRPC and MCP tools. On a model: create,
 read, query, update, delete, an object that does not exist, an invalid input, a query that does not parse, a refusal by
-an authorizer, a refusal by `canAct`, and each write in dry mode), then asserts that the answers and the
-`Webda.BeforeOperation`, `Webda.OperationSuccess`, `Webda.OperationFailure`, `Webda.OperationRefused` and
-`Webda.OperationDryRun` events are the same. A second test compares the read of an MCP resource with the REST read.
+an authorizer, a refusal by `canAct`, and each write in dry mode. On an operation of a service and on a streaming one
+(a GraphQL subscription, a gRPC server stream, the chunks of a REST stream and of an MCP tool): a call, a refusal by an
+authorizer, a feature flag that turns the operation off, and dry mode. It then asserts that the answers and the
+`Webda.BeforeOperation`, `Webda.OperationSuccess`, `Webda.OperationFailure`, `Webda.OperationRefused`,
+`Webda.OperationDryRun` and `Webda.OperationDisabled` events are the same, and that the events that end a call carry
+the same payload: the transport of the call (`context.getTransport()`), the address of the caller, the arguments with
+their secrets masked, and the subject. A second test compares the read of an MCP resource with the REST read.
 `packages/sdk/src/transport-parity.spec.ts` does it with the generated clients of REST, GraphQL and gRPC. The command
 line, the crons and the async jobs call `callOperation` with a context of their own, the system for the first two and
 the stored caller for a job: no test compares them with the others.
-The scenario compares the answers and the events: the feature flags, the masking and the check of the output are
-the same code for every caller, and are tested once, not per transport.
+The check of the output is the same code for every caller, and is tested once, not per transport. One difference is
+left out of the comparison: a call refused before its input is read (permission, MFA, an authorizer at its `access`
+step) reports its `Webda.OperationFailure` with the subject on a REST route, which reads the key in its path, and
+without it on the other transports.
 
 What differs, on purpose:
 
 - **How a refusal is worded.** 403 over REST, `PERMISSION_DENIED` over GraphQL and gRPC, a result starting with
   `FORBIDDEN:` for an MCP tool. A tool its caller may not call at all (permission, MFA, an authorizer that refuses
   without the input, a token scope) is not listed and answers `Unknown tool`, as a tool that does not exist: the server
-  still emits `Webda.OperationRefused` and `Webda.OperationFailure` for it, so the audit and the rules that count
-  refusals see the same call as on the other transports.
+  still emits `Webda.OperationRefused` and `Webda.OperationFailure` for it, on a context that has the transport
+  (`mcp`) and the request of the call (its address and forwarded headers), so the audit and the rules that count
+  refusals see the same call as on the other transports. It is the same for a call answered with an HTTP `403`
+  `insufficient_scope` challenge.
 - **What a dry write answers.** The `DryRunResult` over REST, gRPC and MCP, the type of the mutation over GraphQL.
+- **Offline sync does not call the model operations.** `Sync.Pull`, `Sync.Snapshot` and `Sync.Push` are operations
+  like any other. A mutation is applied by the service with the rules of the model, and a read is a query of its own:
+  for each of them the service asks the rules of the model operation it stands for (`<Model>.Create`, `.Patch`,
+  `.Delete`, `.Get`, `<Models>.Query`) with the code of the other transports, and sends the events of a call for each
+  mutation. What does not depend on the input is asked once per operation and request, a refused mutation is a
+  `FORBIDDEN` result of the push and not an error of the request, and one that runs dry is rejected with `DRY_RUN`.
+  See [the rules of the model operations](../Modules/offline/README.md#the-rules-of-the-model-operations);
+  `packages/offline/src/server/modeloperations.spec.ts` tests them, the sample application has no sync service.
 - **GraphQL calls that are not one operation each.**
   - A list with its `total` is one `<Models>.Query` call, which counts when the selection names `total`.
   - Opening a subscription is one `<Model>.Get` or `<Models>.Query` call. What it delivers afterwards is not a new
     call: the authorization is asked again as a renewal (see [Order of the checks](#order-of-the-checks)), without
     events.
+  - A subscription to a streaming operation is one call of it, authorized once: what refuses it before it starts (a
+    feature flag, the caller, the input) is the error of the subscription, with the events of a refused call.
   - A subscription to the events of a class reads nothing: it is authorized, and each event is checked for its
     subscriber.
   - `Me` calls `Auth.Me` when a service registers it, as `GET /auth/me` does: its checks, its events and its audit
@@ -852,7 +871,7 @@ If an operation has both a code flag and a configuration mapping, **all** flags 
 - **GraphQL**: Disabled operations fail subscriptions with `NOT_FOUND`; the schema stays static.
 - **gRPC**: a call to a disabled operation ends with the `NOT_FOUND` status.
 - **Async jobs**: a disabled operation cannot be scheduled (`NotFound`) and is left out of the listing. The flag is evaluated again when the job runs, so a job queued while the flag was on fails with `NotFound` once it is turned off.
-- **Audit / Events**: When a disabled operation is called, `Webda.OperationDisabled` is emitted (`{ context, operationId, flag }`) and `operation_disabled_total` is incremented. Neither `Webda.BeforeOperation` nor `Webda.OperationFailure` is emitted.
+- **Audit / Events**: When a disabled operation is called, `Webda.OperationDisabled` is emitted (`{ context, operationId, flag }`) and `operation_disabled_total` is incremented. Neither `Webda.BeforeOperation` nor `Webda.OperationFailure` is emitted. It is the same for a call a transport answers itself: an MCP tool that is not listed, a GraphQL subscription, a GraphQL query on a model no `DomainService` exposes, an offline sync. A listing emits nothing. A transport of yours that refuses such a call without `callOperation` asks `isOperationCallEnabled(context, operationId)` in place of `isOperationEnabled`.
 
 The flags themselves are evaluated by the registered `FeatureFlagProvider`s: see [Feature flags](../Modules/core/FeatureFlags.md) for the configuration-backed `Webda/FeatureFlags` service and how to plug an external provider.
 

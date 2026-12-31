@@ -124,6 +124,11 @@
             "description": "Queue to post execution to",
             "type": "string"
           },
+          "relaunchDelay": {
+            "default": 600000,
+            "description": "Milliseconds after which the scheduler sends again the message of an action that is still `QUEUED`\n\nThe message of a queued action is lost when its launcher stops before it sends it, or when the queue drops it:\nnothing else would launch the action. A worker launches an action once whatever the number of its messages,\nso a message that was only waiting in the queue is not launched twice: keep the delay above the time a message\nusually waits, or the queue gets messages for nothing. The delay doubles each time for an action, up to a day.\n0 to never send a message again.",
+            "type": "number"
+          },
           "remoteHook": {
             "description": "Status hook of another application whose jobs this one runs when it is called with them, as a Lambda function is:\n`https://api.example.com/async/status`\n\nThe jobs that report to the store or to the hook of this service do not need it, any other hook is refused",
             "type": "string"
@@ -641,6 +646,12 @@
         "__inWorker": {
           "type": "boolean"
         },
+        "__relaunchAt": {
+          "type": "number"
+        },
+        "__relaunches": {
+          "type": "number"
+        },
         "action": {
           "type": "\"STOP\" | string"
         },
@@ -841,6 +852,16 @@
               "serverOnly": true,
               "type": "string"
             },
+            "__relaunchAt": {
+              "description": "Time (ms) after which the scheduler sends the message of the action again, while it is still queued",
+              "serverOnly": true,
+              "type": "number"
+            },
+            "__relaunches": {
+              "description": "Times the scheduler sent the message of the action again since it was queued",
+              "serverOnly": true,
+              "type": "number"
+            },
             "__secretKey": {
               "critical": true,
               "description": "Secret key to post feedback",
@@ -939,6 +960,12 @@
               "serverOnly": true
             },
             "__launch": {
+              "serverOnly": true
+            },
+            "__relaunchAt": {
+              "serverOnly": true
+            },
+            "__relaunches": {
               "serverOnly": true
             },
             "__secretKey": {
@@ -1052,6 +1079,12 @@
         },
         "__inWorker": {
           "type": "boolean"
+        },
+        "__relaunchAt": {
+          "type": "number"
+        },
+        "__relaunches": {
+          "type": "number"
         },
         "action": {
           "type": "\"STOP\" | string"
@@ -1297,6 +1330,16 @@
               "serverOnly": true,
               "type": "string"
             },
+            "__relaunchAt": {
+              "description": "Time (ms) after which the scheduler sends the message of the action again, while it is still queued",
+              "serverOnly": true,
+              "type": "number"
+            },
+            "__relaunches": {
+              "description": "Times the scheduler sent the message of the action again since it was queued",
+              "serverOnly": true,
+              "type": "number"
+            },
             "__secretKey": {
               "critical": true,
               "description": "Secret key to post feedback",
@@ -1422,6 +1465,12 @@
             "__launch": {
               "serverOnly": true
             },
+            "__relaunchAt": {
+              "serverOnly": true
+            },
+            "__relaunches": {
+              "serverOnly": true
+            },
             "__secretKey": {
               "serverOnly": true,
               "critical": true
@@ -1530,6 +1579,12 @@
         },
         "__inWorker": {
           "type": "boolean"
+        },
+        "__relaunchAt": {
+          "type": "number"
+        },
+        "__relaunches": {
+          "type": "number"
         },
         "action": {
           "type": "\"STOP\" | string"
@@ -1771,6 +1826,16 @@
               "serverOnly": true,
               "type": "string"
             },
+            "__relaunchAt": {
+              "description": "Time (ms) after which the scheduler sends the message of the action again, while it is still queued",
+              "serverOnly": true,
+              "type": "number"
+            },
+            "__relaunches": {
+              "description": "Times the scheduler sent the message of the action again since it was queued",
+              "serverOnly": true,
+              "type": "number"
+            },
             "__secretKey": {
               "critical": true,
               "description": "Secret key to post feedback",
@@ -1889,6 +1954,12 @@
               "serverOnly": true
             },
             "__launch": {
+              "serverOnly": true
+            },
+            "__relaunchAt": {
+              "serverOnly": true
+            },
+            "__relaunches": {
               "serverOnly": true
             },
             "__secretKey": {

@@ -10,6 +10,7 @@ import {
   getAuthorizerOptions,
   getParentRelation,
   hasSchema,
+  isOperationCallEnabled,
   isOperationEnabled,
   keepNestedProtected,
   listOperationAuthorizers,
@@ -250,8 +251,9 @@ export async function enforceOperation(
     isGlobalContext: () => false,
     getSession: () => session
   });
-  // A disabled operation cannot be told apart from a missing one: checked first, like core checkOperation
-  if (!(await isOperationEnabled(opContext, primaryId, op))) {
+  // A disabled operation cannot be told apart from a missing one: checked first, and reported, like core
+  // checkOperation. A renewal is not a new call
+  if (!(await (renewal ? isOperationEnabled : isOperationCallEnabled)(opContext, primaryId, op))) {
     throw notFound();
   }
   try {

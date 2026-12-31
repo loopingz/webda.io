@@ -97,6 +97,56 @@ class QueueTest extends WebdaApplicationTest {
     // Gone from the queue
     assert.deepStrictEqual(await queue.receiveMessage(), []);
   }
+
+  /**
+   * A consumer goes on after a callback that fails, and after a message that cannot be read
+   *
+   * The message whose callback failed is delivered again, and the message sent after the unreadable one is
+   * delivered: neither of them ends the consumer, nor keeps the queue from delivering the next ones.
+   *
+   * @param queue - a queue that delivers a failed message again within `timeout`
+   * @param sendRaw - puts a message that is not JSON in the queue, as another producer would; a queue whose
+   * storage only takes JSON does not give it, and only the failed callback is checked
+   * @param timeout - milliseconds to wait for each delivery
+   */
+  async consumeFailures(queue, sendRaw?: (body: string) => Promise<void>, timeout: number = 10000) {
+    const seen: any[] = [];
+    const count = (step: string) => seen.filter(event => event?.step === step).length;
+    let settled: unknown;
+    const consumer = queue.consume(async event => {
+      seen.push(event);
+      if (event.step === "fails" && count("fails") === 1) {
+        throw new Error("The first delivery fails");
+      }
+    });
+    const ended = consumer.then(
+      () => (settled = "resolved"),
+      err => (settled = err)
+    );
+    const waitFor = async (check: () => boolean, what: string) => {
+      const deadline = Date.now() + timeout;
+      while (!check()) {
+        assert.strictEqual(settled, undefined, `The consumer ended: ${what}`);
+        assert.ok(Date.now() < deadline, `${what}, received ${JSON.stringify(seen)}`);
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+    };
+    try {
+      await queue.sendMessage({ step: "fails" });
+      await waitFor(() => count("fails") >= 2, "A message whose callback failed is delivered again");
+      if (sendRaw) {
+        await sendRaw("{not json");
+        await queue.sendMessage({ step: "after" });
+        await waitFor(() => count("after") >= 1, "A message sent after an unreadable one is delivered");
+      }
+      // The unreadable message never reaches the callback
+      assert.strictEqual(seen.length, count("fails") + count("after"));
+      assert.strictEqual(settled, undefined, "The consumer is still running");
+    } finally {
+      await consumer.cancel();
+      await ended;
+    }
+  }
 }
 
 export { QueueTest };

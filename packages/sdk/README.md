@@ -73,6 +73,7 @@ allowlisted `sharedImports`).
 
 ```ts fragment
 import { createClient } from "./webda"; // outDir
+// declared elsewhere: getToken, rerender
 
 const api = createClient({
   baseUrl: "https://api.example.com", // origin of the server, the REST routes carry their own prefix

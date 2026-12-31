@@ -492,6 +492,48 @@ class MemoryQueueTest extends QueueTest {
   }
 
   @test
+  async aDeadLetterQueueIsAQueueThatDoesNotLeadBack() {
+    await assert.rejects(
+      () => this.addService(MemoryQueue, { maxDeliveries: 3, deadLetterQueue: "Missing" }, "Orphan"),
+      /Orphan: deadLetterQueue 'Missing' is not a queue service/
+    );
+    // A service that is not a queue
+    await assert.rejects(
+      () => this.addService(MemoryQueue, { maxDeliveries: 3, deadLetterQueue: "Registry" }, "Misled"),
+      /Misled: deadLetterQueue 'Registry' is not a queue service/
+    );
+    // A cycle, with a queue that is created and with one that is only configured
+    const configuration = useCore().getConfiguration();
+    this.registerService(new MemoryQueue("Second", new MemoryQueueParameters().load({ deadLetterQueue: "Third" })));
+    configuration["Third"] = { type: "Webda/MemoryQueue", deadLetterQueue: "First" };
+    try {
+      await assert.rejects(
+        () => this.addService(MemoryQueue, { maxDeliveries: 3, deadLetterQueue: "Second" }, "First"),
+        /First: deadLetterQueue makes a cycle: First -> Second -> Third -> First/
+      );
+      // A cycle further in the chain is refused as well
+      await assert.rejects(
+        () => this.addService(MemoryQueue, { maxDeliveries: 3, deadLetterQueue: "Second" }, "Outside"),
+        /Outside: deadLetterQueue makes a cycle: Outside -> Second -> Third -> First -> Second/
+      );
+    } finally {
+      delete configuration["Third"];
+    }
+    // A chain that ends is accepted
+    await this.addService(MemoryQueue, {}, "Last");
+    await this.addService(MemoryQueue, { maxDeliveries: 1, deadLetterQueue: "Last" }, "Middle");
+    await this.addService(MemoryQueue, { maxDeliveries: 1, deadLetterQueue: "Middle" }, "Start");
+  }
+
+  @test
+  async aConsumerSurvivesAFailedCallbackAndAnUnreadableMessage() {
+    const queue = await this.addService(MemoryQueue, { expire: 0.05, timeout: 0.01 }, "Failing");
+    await this.consumeFailures(queue, async body => {
+      queue["_queue"]["raw"] = { Body: body, Claimed: 0, Deliveries: 0, ReceiptHandle: "raw" };
+    });
+  }
+
+  @test
   async aQueueThatCannotBeReachedDoesNotFailTheMetrics() {
     const queue = await this.addService(MemoryQueue, {}, "Unreachable");
     const logs: string[] = [];

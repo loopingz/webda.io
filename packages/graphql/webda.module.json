@@ -13,6 +13,11 @@
             "additionalProperties": false,
             "description": "What one GraphQL request may ask for. Every limit is checked before the request runs, the response size excepted",
             "properties": {
+              "addressOperations": {
+                "default": 1000,
+                "description": "Operations all the WebSockets opened without user from one address run at the same time, on one node. The address\nis the one the HTTP server resolves: behind a reverse proxy that is not declared as trusted, every client has the\naddress of the proxy",
+                "type": "number"
+              },
               "aliases": {
                 "default": 100,
                 "description": "Number of aliased fields, fragments expanded where they are spread",
@@ -73,9 +78,14 @@
                 "description": "Operations one WebSocket runs at the same time: its subscriptions, and its queries and mutations still running.\nOne more is refused with a `TOO_MANY_SUBSCRIPTIONS` error, and the socket stays open",
                 "type": "number"
               },
+              "sockets": {
+                "default": 10000,
+                "description": "WebSockets open at the same time on one node, whoever opened them. One more is refused with a `503` before it is\nopened",
+                "type": "number"
+              },
               "userOperations": {
                 "default": 1000,
-                "description": "Operations all the WebSockets of one user run at the same time, on one node. The sockets opened without user are\nnot added up",
+                "description": "Operations all the WebSockets of one user run at the same time, on one node. The sockets opened without user are\nadded up per address, see `addressOperations`",
                 "type": "number"
               }
             },

@@ -71,6 +71,7 @@ class UserService {
 class ConfigService {
   @ProcessCache({ ttl: 60000 })
   getConfig(env: string): Config {
+    // declared elsewhere: loadConfigFromDisk, performSearch
     return loadConfigFromDisk(env);
   }
 }

@@ -53,7 +53,12 @@ class McpAuthorizationOrderTest extends McpFixtureTest {
     const echo = (args: any) => answer(client.callTool({ name: "Fixture.Echo", arguments: args }));
     const { resources } = await client.listResources();
     const read = vi.spyOn(OperationContext.prototype, "getInput");
-    const authorizer: OperationAuthorizer = async () => "no";
+    const callers = new Set<string>();
+    const caller = (context: any) => `${context.getTransport()} ${context.getHttpContext()?.getClientIp()}`;
+    const authorizer: OperationAuthorizer = async context => {
+      callers.add(caller(context));
+      return "no";
+    };
     const refused: string[] = [];
     const failures: string[] = [];
     let off = () => {};
@@ -63,11 +68,13 @@ class McpAuthorizationOrderTest extends McpFixtureTest {
       assert.ok(read.mock.calls.length > 0);
       registerOperationAuthorizer(authorizer);
       const stops = [
-        useCoreEvents("Webda.OperationRefused", ({ operationId, error }) => {
+        useCoreEvents("Webda.OperationRefused", ({ operationId, error, context }) => {
+          callers.add(caller(context));
           refused.push(operationId);
           failures.push(`refused ${(error as any)?.getResponseCode()}`);
         }),
-        useCoreEvents("Webda.OperationFailure", ({ operationId, error }) => {
+        useCoreEvents("Webda.OperationFailure", ({ operationId, error, context }) => {
+          callers.add(caller(context));
           failures.push(`${operationId} ${(error as any).getResponseCode()}`);
         })
       ];
@@ -84,6 +91,8 @@ class McpAuthorizationOrderTest extends McpFixtureTest {
       // As a call refused on another transport: the audit records the failure
       assert.deepStrictEqual(failures.slice(0, 2), ["refused 403", "Fixture.Echo 403"]);
       assert.strictEqual(failures.length, 6);
+      // The probe and the report of the refusal have the transport and the address of the call
+      assert.deepStrictEqual([...callers], ["mcp 127.0.0.1"]);
       assert.doesNotMatch(await answer(client.readResource({ uri: resources[0].uri })), /First/);
       assert.strictEqual(read.mock.calls.length, 0, "no input was read");
     } finally {

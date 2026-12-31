@@ -85,6 +85,19 @@ class ValkeyQueueTest extends QueueTest {
   }
 
   @test
+  async aConsumerSurvivesAFailedCallbackAndAnUnreadableMessage() {
+    const queue = await this.makeQueue({ queue: "webda-test-queue-failures", visibilityTimeout: 0.1 });
+    await queue.__clean();
+    try {
+      await this.consumeFailures(queue, async body => {
+        await queue.client.xadd("webda-test-queue-failures", "*", "data", body);
+      });
+    } finally {
+      await queue.__clean();
+    }
+  }
+
+  @test
   async poisonMessagesAreMovedToTheDeadLetterQueue() {
     const dead = await this.makeQueue({ queue: "webda-test-queue-dead", visibilityTimeout: 0.1 }, "Dead");
     await dead.__clean();

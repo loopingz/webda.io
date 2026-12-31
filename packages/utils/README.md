@@ -47,6 +47,7 @@ import { FileUtils, JSONUtils } from "@webda/utils";
 const throttler = new Throttler(5 /* concurrency */);
 
 const ids = ["a", "b", "c", "d", "e", "f", "g", "h"];
+// declared elsewhere: processItem, checkDeploymentStatus
 await Promise.all(ids.map(id => throttler.queue(async () => processItem(id), id)));
 await throttler.wait();
 // At most 5 processItem() calls were running at any point in time

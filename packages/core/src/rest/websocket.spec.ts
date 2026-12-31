@@ -465,11 +465,21 @@ class WebSocketOperationTest extends WebdaApplicationTest {
 
   @test
   async refusesADisabledUpgradeWith404() {
-    const ws = new WebSocket(`ws://${await this.url()}/ws/flagged`);
-    const status = await new Promise<number>(resolve =>
-      ws.on("unexpected-response", (_req, res) => resolve(res.statusCode!))
-    );
-    assert.strictEqual(status, 404);
+    const disabled: string[] = [];
+    const off = useCoreEvents("Webda.OperationDisabled", ({ operationId, flag }) => {
+      disabled.push(`${operationId} ${flag}`);
+    });
+    try {
+      const ws = new WebSocket(`ws://${await this.url()}/ws/flagged`);
+      const status = await new Promise<number>(resolve =>
+        ws.on("unexpected-response", (_req, res) => resolve(res.statusCode!))
+      );
+      assert.strictEqual(status, 404);
+    } finally {
+      off();
+    }
+    // Reported as the call of a disabled operation is over HTTP
+    assert.deepStrictEqual(disabled, ["Ws.Flagged ws-disabled-flag"]);
   }
 
   @test

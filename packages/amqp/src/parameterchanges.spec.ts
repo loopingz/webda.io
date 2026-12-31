@@ -512,13 +512,19 @@ class AmqpParameterChangesTest extends WebdaApplicationTest {
 
   @test
   async publicationsAreConfirmedAndPersistent() {
-    const { both } = this.services();
+    const { both, queue } = this.services();
+    // A queue gives each message an id
+    const published = (channel: any) =>
+      channel.published.map(({ options: { messageId, ...options }, confirmed }: any) => {
+        assert.strictEqual(typeof messageId, channel === queue.channel ? "string" : "undefined");
+        return { options, confirmed };
+      });
     try {
       for (const service of both) {
         const channel = service.channel;
         assert.strictEqual(channel.confirm, true, service.getName());
         await service.sendMessage({ kept: true });
-        assert.deepStrictEqual(channel.published, [{ options: { persistent: true }, confirmed: true }]);
+        assert.deepStrictEqual(published(channel), [{ options: { persistent: true }, confirmed: true }]);
         // Refused by the broker: the sender is told
         broker.nacks = 1;
         await assert.rejects(() => service.sendMessage({ kept: false }), /message nacked/);
@@ -532,7 +538,7 @@ class AmqpParameterChangesTest extends WebdaApplicationTest {
         );
         assert.strictEqual(service.channel.confirm, false);
         await service.sendMessage({ kept: "maybe" });
-        assert.deepStrictEqual(service.channel.published, [{ options: { persistent: false }, confirmed: false }]);
+        assert.deepStrictEqual(published(service.channel), [{ options: { persistent: false }, confirmed: false }]);
         assert.deepStrictEqual(await changeParameters({}), []);
       }
     } finally {

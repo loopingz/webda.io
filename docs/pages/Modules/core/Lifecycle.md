@@ -182,6 +182,8 @@ the models that a store owns, a value that another service captured.
   `with()` callback. Compare it with the list that you expect: a new read at the start then fails the test.
 
 ```typescript fragment
+import { changeParameters, getStartReads } from "@webda/core/lib/test/index.js";
+
 @test
 async theAddressFollowsTheConfiguration() {
   assert.deepStrictEqual(getStartReads("Gate"), []);
@@ -304,6 +306,7 @@ containers:
 ```typescript fragment
 import { Service, ServiceParameters, Inject } from "@webda/core";
 import { Bean } from "@webda/core";
+import { createTransport } from "nodemailer";
 
 // An exported class: the compiler refuses an interface, it has nothing to instantiate
 export class EmailServiceParameters extends ServiceParameters {

@@ -43,7 +43,7 @@ The limit of operations of a request (`maxOperationsPerRequest`, 10 by default) 
 - a `create`, `update` or `delete` mutation of a model, allowed or refused;
 - an `@Operation()` called.
 
-A WebSocket also runs a bounded number of operations at the same time: 100 by default (`limits.socketOperations`), and 1000 for all the sockets of one user on a node (`limits.userOperations`). Each subscription keeps its listeners and checks every event of its model again, so a client that opens one more is answered a `TOO_MANY_SUBSCRIPTIONS` error for it: the socket and its other subscriptions go on. Complete a subscription to open another one.
+A WebSocket also runs a bounded number of operations at the same time: 100 by default (`limits.socketOperations`), 1000 for all the sockets of one user on a node (`limits.userOperations`), and 1000 for all the sockets opened without user from one address (`limits.addressOperations`). A node opens at most 10000 sockets (`limits.sockets`): one more is refused with a `503`, and a client retries later. Each subscription keeps its listeners and checks every event of its model again, so a client that opens one more is answered a `TOO_MANY_SUBSCRIPTIONS` error for it: the socket and its other subscriptions go on. Complete a subscription to open another one.
 
 A subscriber that reads slower than the events come does not make the server keep them all. A subscription on an object or on a list sends states: the subscriber skips to the latest one. An events subscription sends each event: once 1000 of them wait for the subscriber, it ends with an error (`OPERATION_REFUSED`, "Too many events are waiting to be read"), and the client subscribes again.
 

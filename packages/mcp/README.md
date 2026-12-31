@@ -252,6 +252,8 @@ An operation that was stopped has failed: its transaction is rolled back and `We
 It stops at its next `yield`. What it streamed is dropped at once when nobody waits for it. If it still runs `abandonDelay` seconds later, a warning names it in the log and the other callers get its place, but it counts in `maxCallerCalls` until its end: a caller cannot leave more and more of them behind. One that waits for something else can listen to the `signal` of its context, also aborted at the end of the session, to stop sooner:
 
 ```typescript fragment
+import { on } from "node:events";
+
 async *watch() {
   // Only an MCP call has a signal
   const { signal } = useContext<McpOperationContext>();

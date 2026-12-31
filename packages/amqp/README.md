@@ -88,17 +88,34 @@ The parameters of every queue (`maxConsumers`, `workerParallelism`, `workerDelay
 ## Delivery guarantees
 
 - **Sending.** Both services publish on a confirm channel: `await sendMessage()` returns once the broker took the message, and throws when the broker refused it or when the connection was lost first. Messages are persistent. With `confirm: false` a message sent just before the connection is lost disappears without an error.
-- **Failed messages.** A message whose callback fails is given back to the queue after the `workerDelayer` delay, with `push` or without, and delivered again. RabbitMQ does not limit the deliveries of a classic queue: to stop a message that always fails, declare a quorum queue with a delivery limit and a dead-letter exchange through `queueOptions`, for example `{ "arguments": { "x-queue-type": "quorum", "x-delivery-limit": 5 }, "deadLetterExchange": "dead" }`. See [Queues and poison messages](https://webda.io/docs/Modules/core/Queues).
+- **Failed messages.** A message whose callback fails, or that cannot be read (its content is not JSON), is given back to the queue after the `workerDelayer` delay, with `push` or without, and delivered again. With `push` the delay grows with the failures of that message in the consumer, whatever happens to the other messages: `sendMessage` gives each message an id (`messageId`) for that, and a message another producer sent without one waits the first delay each time, as every message does without `push`. RabbitMQ does not limit the deliveries of a classic queue: to stop a message that always fails, declare a quorum queue with a delivery limit and a dead-letter exchange through `queueOptions`, for example `{ "arguments": { "x-queue-type": "quorum", "x-delivery-limit": 5 }, "deadLetterExchange": "dead" }`. See [Queues and poison messages](https://webda.io/docs/Modules/core/Queues).
 - **Pub/sub.** A subscription is an exclusive queue that lives as long as its connection: what is published while an instance is disconnected is not delivered to it.
 
 ## Reconnection
 
-A connection that the broker or the network closes is opened again, and so is a channel that the broker closes on an error. The first attempt is immediate, the next ones wait 500 ms, doubled each time, 30 s at most, until `stop()`.
+Both services open their connection again when the broker or the network closes it, and a channel that the broker closes on an error: nothing to configure. The first attempt is immediate, the next ones wait 500 ms, doubled each time, 30 s at most, until `stop()`. The loss is logged at `WARN` and each failed attempt at `ERROR`. The delays are the `reconnectDelay(attempt)` method of the service: override it in a subclass to change them.
 
-- While disconnected, `sendMessage` and `receiveMessage` throw `AMQP_NOT_CONNECTED`. The consumers stay registered and subscribe again on the new connection; a consumer started meanwhile waits for it.
+- While disconnected, `sendMessage` and `receiveMessage` throw a `WebdaError.CodeError` whose code is `AMQP_NOT_CONNECTED`: nothing is buffered, the caller decides whether to retry. The consumers stay registered and subscribe again on the new connection; a consumer started meanwhile waits for it.
 - The messages that were being processed when the connection was lost are delivered again by the broker. With `push: false`, deleting a message received before the reconnection throws `AMQP_RECEIPT_EXPIRED`: its receipt belongs to the lost channel.
-- `AMQPPubSub` emits `PubSub.MessagesMissed` once it listens again, and `isConnected()` is false in between: a service that keeps a state up to date from the messages reads it again on this event.
+- A queue keeps its messages meanwhile. A pub/sub does not: what is published while a subscriber is away is lost for it. `AMQPPubSub` emits `PubSub.MessagesMissed` once it listens again, and `isConnected()` is false in between: a service that keeps a state up to date from the messages reads it again on this event.
 - `size()` only reads: it declares no queue. For `AMQPPubSub` it counts the messages waiting in the subscriptions of this instance.
+
+```typescript
+import { useDynamicService, WebdaError } from "@webda/core";
+import type { AMQPQueue } from "@webda/amqp";
+
+async function enqueue(job: { id: string }): Promise<boolean> {
+  try {
+    await useDynamicService<AMQPQueue>("taskQueue").sendMessage(job);
+    return true;
+  } catch (err) {
+    if (err instanceof WebdaError.CodeError && err.code === "AMQP_NOT_CONNECTED") {
+      return false; // the broker is away: keep the job and send it later
+    }
+    throw err;
+  }
+}
+```
 
 ## Usage
 
@@ -120,38 +137,6 @@ export class OrderService extends Service {
 
 // Consumer side: start a queue worker via AsyncJobService or
 // by calling queue.consume(async (msg) => { ... })
-```
-
-## Reconnection
-
-Both services open their connection again when the broker or the network closes it: nothing to configure.
-
-- The first attempt is made as soon as the consumers are detached, then after 500 ms, doubled after each failure, 30 s
-  at most between two attempts, for as long as the service runs. Each failure is logged at `ERROR`
-  (`Cannot reconnect to AMQP, attempt <n>`), the loss itself at `WARN`.
-- Meanwhile `sendMessage()` (and `receiveMessage()` of a queue) fails with a `WebdaError.CodeError` whose code is
-  `AMQP_NOT_CONNECTED`: nothing is buffered, the caller decides whether to retry.
-- The consumers started with `consume()` wait, and are subscribed again once the connection is back. A queue keeps
-  its messages meanwhile. A pub/sub does not: a message published while a subscriber was away is lost for it, and
-  `AMQPPubSub` does not emit `PubSub.MessagesMissed`. A subscriber that caches something reads it again on a
-  schedule, or uses a queue.
-- The delays are the `reconnectDelay(attempt)` method of the service: override it in a subclass to change them.
-
-```typescript
-import { useDynamicService, WebdaError } from "@webda/core";
-import type { AMQPQueue } from "@webda/amqp";
-
-async function enqueue(job: { id: string }): Promise<boolean> {
-  try {
-    await useDynamicService<AMQPQueue>("taskQueue").sendMessage(job);
-    return true;
-  } catch (err) {
-    if (err instanceof WebdaError.CodeError && err.code === "AMQP_NOT_CONNECTED") {
-      return false; // the broker is away: keep the job and send it later
-    }
-    throw err;
-  }
-}
 ```
 
 ## Reference

@@ -44,7 +44,9 @@ take two parameters:
 - A message delivered `maxDeliveries` times is not delivered again: at its next turn it is sent to `deadLetterQueue`,
   then deleted from the queue, and an `ERROR` is logged with its receipt. When the dead-letter queue cannot take it,
   the message stays in the queue and the move is tried again at its next turn.
-- `maxDeliveries` without `deadLetterQueue` is refused when the service starts, and so is a queue that names itself.
+- `maxDeliveries` without `deadLetterQueue` is refused when the service starts. So is a `deadLetterQueue` that is not
+  the name of a queue service, that names the queue itself, or that leads back to it through the dead-letter queues of
+  the other queues (`jobs` → `deadJobs` → `jobs`): the error names the chain.
 - The dead-letter queue is a queue like any other, of any type: read it with a worker, or by hand, to inspect or to send
   the messages again. Nothing consumes it by default.
 - A message that cannot be read (its content is not JSON) is logged and skipped, so the rest of its batch is delivered.

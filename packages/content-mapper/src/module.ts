@@ -2315,7 +2315,7 @@ function processModels(
       }
       const attribute = property.name;
       const where = `${name}.${attribute}`;
-      const file = relative(appPath, sourceFileOf(member).fileName);
+      const file = relative(appPath, sourceFileOf(member).fileName).replace(/\\/g, "/");
       if (!member.type) {
         const inferred = inferredRelationOf(ctx, property);
         if (inferred) {

@@ -8,7 +8,14 @@ import {
   StoreNotFoundError,
   UpdateConditionFailError
 } from "@webda/core";
-import { checkCreateWithoutPrimaryKey } from "@webda/core/lib/test/index.js";
+import {
+  checkCreateWithoutPrimaryKey,
+  checkEmptyValues,
+  checkErrors,
+  checkIncrements,
+  checkQueries,
+  checkUpserts
+} from "@webda/core/lib/test/index.js";
 import { expect, vi } from "vitest";
 import { randomUUID } from "node:crypto";
 import { addAzureModda, AzureTest } from "../../test/fixture.js";
@@ -108,5 +115,34 @@ class AzureCosmosEmulatorTest extends AzureTest {
     expect(await repository.exists("item")).toBe(false);
     await expect(repository.get("missing")).rejects.toBeInstanceOf(ModelNotFoundError);
     await store["client"].database(store.parameters.database).container(store.parameters.container).delete();
+  }
+
+  @test({ timeout: 300000 })
+  async cosmosStoreContract() {
+    const store = useDynamicService<CosmosStore>("Cosmos");
+    const repository = store.getRepository(useModel("WebdaTest/Task"));
+    try {
+      await checkQueries(repository, {
+        data: row => ({ name: row.uuid }),
+        skip: [
+          // Cosmos DB gives the documents with the same value, and the ones without the sorted field, in no order
+          // of their keys: sorting them by key needs a composite index for each sorted field
+          "ORDER BY a number ascending",
+          "ORDER BY a number descending",
+          "ORDER BY a text ascending",
+          "ORDER BY a text descending",
+          "ORDER BY a date ascending",
+          "ORDER BY a date descending",
+          "ORDER BY a nested attribute"
+        ]
+      });
+      await checkIncrements(repository, { data: index => ({ uuid: `inc${index}`, name: "increments" }) });
+      await checkEmptyValues(repository, { data: index => ({ uuid: `empty${index}`, name: "empty" }) });
+      // A write is sent again a few times when the document changed meanwhile: fewer writers than that
+      await checkUpserts(repository, { text: "name", kept: "description", concurrency: 4 });
+      await checkErrors(repository, { data: index => ({ uuid: `err${index}`, name: "errors" }) });
+    } finally {
+      await store["client"].database(store.parameters.database).container(store.parameters.container).delete();
+    }
   }
 }

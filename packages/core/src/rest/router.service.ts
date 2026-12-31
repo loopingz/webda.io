@@ -202,7 +202,8 @@ export class RouterParameters extends ServiceParameters {
    * Origins allowed to call the API from a browser (CORS), matched on the request `Origin` header
    *
    * Exact origins (`https://ui.example.com`, `http://localhost:5173`), `https://*.example.com` for the
-   * subdomains, or `"*"` for any origin. `{ "url": "https://ui.example.com" }` is the same as its url. Other CORS filters (services with the `cors-filter` capability) can
+   * subdomains, `"regex:https://pr\\d+\\.example\\.com"` for a regular expression matching the whole origin, or
+   * `"*"` for any origin. `{ "url": "https://ui.example.com" }` is the same as its url. Other CORS filters (services with the `cors-filter` capability) can
    * allow more origins.
    *
    * {@link CorsOriginFilter}

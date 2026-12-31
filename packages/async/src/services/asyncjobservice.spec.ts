@@ -1701,6 +1701,13 @@ class AsyncJobServiceTest extends AsyncTest {
     // As the route gives it
     context.getParameters().schedule = String(Date.now() + 86400000);
     await service.launchOperation(context);
+    // Without a value the operation is launched now
+    const queued = await this.newContext({ id: "my-id" });
+    await queued.newSession();
+    queued.getSession<any>().role = "hr";
+    queued.setParameters({ operationId: "User.Revoke", schedule: "" });
+    await service.launchOperation(queued);
+    assert.strictEqual(JSON.parse(queued.getOutput()).status, "QUEUED");
     // Not a timestamp: it would be stored as is and never launched
     for (const schedule of ["tomorrow", "1e400", "-5", "12.5", NaN, -1, Infinity, {}]) {
       context.getParameters().schedule = schedule;
@@ -1708,6 +1715,9 @@ class AsyncJobServiceTest extends AsyncTest {
     }
     // Not further than the session of the caller is remembered
     context.getParameters().schedule = Date.now() + 31 * 86400000;
+    await assert.rejects(() => service.launchOperation(context), /schedule must be within 2592000000ms/);
+    // A service created without the defaults of its schema has the same limit
+    service.getParameters().maxScheduleDelay = undefined;
     await assert.rejects(() => service.launchOperation(context), /schedule must be within 2592000000ms/);
     service.getParameters().maxScheduleDelay = 3600000;
     context.getParameters().schedule = Date.now() + 86400000;

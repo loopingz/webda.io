@@ -449,6 +449,10 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
     };
     class Account extends UuidModel {}
     (Account as any).Metadata = { Schemas: schemas };
+    // A model without schemas protects nothing below its attributes
+    class Bare extends UuidModel {}
+    (Bare as any).Metadata = {};
+    assert.deepStrictEqual(keepNestedProtected(Bare, { a: { b: 1 } }, { a: { b: 2, c: 3 } }), { a: { b: 1 } });
     const kept = {
       owner: "me",
       profile: {

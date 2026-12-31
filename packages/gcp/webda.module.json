@@ -4818,7 +4818,7 @@
           },
           "mode": {
             "default": "consumer",
-            "description": "If receiver, the usage is to call receiveMessage and deleteMessage manually\nIf consumer, the usage is to call consume, the normal flow is used in parallel",
+            "description": "If receiver, the usage is to call receiveMessage, then deleteMessage or messageFailed, manually: one message\nis received at a time, and the next one comes once this one is answered\nIf consumer, the usage is to call consume, the normal flow is used in parallel",
             "enum": [
               "consumer",
               "receiver"

@@ -108,6 +108,35 @@ The credentials, when there are some, are still used to sign URLs. Without crede
 be detected. Never enable `unauthenticated` against Google Cloud Storage. In your own code, pass
 `authClient: new UnauthenticatedGoogleAuth()` to a `GCSFinder` or to a GCS client to get the same behavior.
 
+## Pub/Sub queue
+
+`Webda/GoogleCloudQueue` publishes to a topic and reads one subscription that all the workers share: a message goes
+to one of them. The service creates neither: create the topic and the subscription before it starts.
+
+A message whose callback fails, or that cannot be read, is given back to Pub/Sub at once (`nack`), without any delay
+of the service. **Set a retry policy on the subscription**: without one Pub/Sub delivers the message again
+immediately, and a message that always fails is processed in a tight loop. A dead-letter topic bounds the number of
+deliveries:
+
+```bash
+gcloud pubsub subscriptions create my-app-tasks-sub --topic=my-app-tasks \
+  --ack-deadline=60 --min-retry-delay=10s --max-retry-delay=600s \
+  --dead-letter-topic=my-app-tasks-dead --max-delivery-attempts=5
+```
+
+| Parameter      | Type   | Default      | Required | Description                                                                                  |
+| -------------- | ------ | ------------ | -------- | -------------------------------------------------------------------------------------------- |
+| `topic`        | string | —            | Yes      | Topic the messages are published to                                                          |
+| `subscription` | string | —            | Yes      | Subscription the workers read                                                                |
+| `mode`         | string | `"consumer"` | No       | `consumer` for `consume()`, `receiver` to call `receiveMessage()` yourself, one message at a time |
+| `timeout`      | number | —            | No       | In `receiver` mode, milliseconds before `receiveMessage()` answers without a message         |
+| `maxConsumers` | number | `10`         | No       | Messages processed at once by `consume()`                                                    |
+
+An error of the subscription (it was deleted, the credentials are refused) is logged as an `ERROR` and closes it.
+The promise returned by `consume()` is rejected with it: call `consume()` again to open the subscription again. In
+`receiver` mode the `receiveMessage()` in progress is rejected, the next call opens the subscription again, and the
+messages received and not yet deleted are delivered again by Pub/Sub.
+
 ## Pub/Sub fan-out
 
 `Webda/GoogleCloudPubSub` publishes to a Pub/Sub topic and delivers each message to every instance: an instance creates

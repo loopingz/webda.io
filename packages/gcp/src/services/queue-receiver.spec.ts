@@ -117,10 +117,86 @@ class QueueReceiverTest extends WebdaApplicationTest {
       subscription.emit("error", new Error("Subscription deleted"));
       await assert.rejects(consumer, /Subscription deleted/);
       assert.deepStrictEqual(logs, ["ERROR GCPQueue subscription error"]);
-      await consumer.cancel();
+      // The rejected consumer left the subscription: cancel is not what removes its listeners
+      assert.strictEqual(subscription.listenerCount("message"), 0);
+      assert.strictEqual(subscription.listenerCount("error"), 0);
+
+      // The consumer started again is the only one to get the messages
+      const events: any[] = [];
+      const acks: string[] = [];
+      const restarted = queue.consume(async event => {
+        events.push(event);
+      });
+      subscription.emit("message", {
+        ackId: "once",
+        data: Buffer.from(JSON.stringify({ id: 1 })),
+        ackWithResponse: async () => acks.push("once")
+      });
+      await new Promise(resolve => setTimeout(resolve, 10));
+      assert.deepStrictEqual(events, [{ id: 1 }]);
+      assert.deepStrictEqual(acks, ["once"]);
+      const cancelled = assert.rejects(restarted, /Cancelled/);
+      await restarted.cancel();
+      await cancelled;
       assert.strictEqual(subscription.listenerCount("message"), 0);
       assert.strictEqual(subscription.listenerCount("error"), 0);
     } finally {
+      await queue.stop();
+    }
+  }
+
+  @test
+  async aSubscriptionErrorRejectsTheReceiveAndTheNextOneOpensItAgain() {
+    const queue = await this.addService(GCPQueue, { mode: "receiver", timeout: 0 });
+    const logs: string[] = [];
+    queue.log = ((level: string, ...args: any[]) => logs.push(`${level} ${args[0]}`)) as any;
+    const opened: (EventEmitter & { close: ReturnType<typeof vi.fn> })[] = [];
+    const client = queue.pubsub;
+    queue.pubsub = {
+      subscription: () => {
+        // The second close fails: the client already closed it
+        const close = vi.fn().mockRejectedValue(new Error("already closed"));
+        opened.push(Object.assign(new EventEmitter(), { close }));
+        return opened.at(-1);
+      },
+      close: async () => {}
+    } as any;
+    const message = (ackId: string) => ({ ackId, data: Buffer.from(JSON.stringify({ ackId })) });
+    try {
+      // A receive is waiting: it is rejected, it would wait forever on a closed subscription
+      let pending = queue.receiveMessage();
+      opened[0].emit("error", new Error("Subscription deleted"));
+      await assert.rejects(pending, /Subscription deleted/);
+      assert.deepStrictEqual(logs.splice(0), ["ERROR GCPQueue subscription error"]);
+      assert.strictEqual(opened[0].close.mock.calls.length, 1);
+      assert.strictEqual(opened[0].listenerCount("message"), 0);
+      assert.strictEqual(opened[0].listenerCount("error"), 0);
+      assert.strictEqual(queue.subscription, undefined);
+
+      // The next receive opens the subscription again
+      pending = queue.receiveMessage();
+      assert.strictEqual(opened.length, 2);
+      opened[1].emit("message", message("first"));
+      assert.deepStrictEqual(await pending, [{ Message: { ackId: "first" }, ReceiptHandle: "first" }]);
+
+      // No receive is waiting: the message held is forgotten, Pub/Sub delivers it again
+      opened[1].emit("error", new Error("Credentials refused"));
+      assert.deepStrictEqual(logs.splice(0), ["ERROR GCPQueue subscription error"]);
+      assert.deepStrictEqual(queue.messages, {});
+      await assert.rejects(() => queue.deleteMessage("first"), /Message first is not held by GCPQueue/);
+      pending = queue.receiveMessage();
+      assert.strictEqual(opened.length, 3);
+      opened[2].emit("message", message("again"));
+      assert.deepStrictEqual(await pending, [{ Message: { ackId: "again" }, ReceiptHandle: "again" }]);
+      // A message that came while no receive was waiting is not kept either
+      opened[2].emit("message", message("early"));
+      opened[2].emit("error", new Error("Subscription deleted"));
+      pending = queue.receiveMessage();
+      opened[3].emit("message", message("last"));
+      assert.deepStrictEqual(await pending, [{ Message: { ackId: "last" }, ReceiptHandle: "last" }]);
+    } finally {
+      queue.pubsub = client;
+      queue.subscription = undefined;
       await queue.stop();
     }
   }

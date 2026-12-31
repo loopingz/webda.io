@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-postgres -->
+[![Webda Postgres](https://i.ytimg.com/vi/eLybtYvd0ow/hqdefault.jpg)](https://www.youtube.com/watch?v=eLybtYvd0ow)
+<!-- /webda-video -->
+
 > PostgreSQL-backed Store for Webda — persists model instances as JSONB rows in Postgres with automatic table creation, view generation, and full WebdaQL query support.
 
 ## When to use it
@@ -230,7 +234,7 @@ PostgreSQL stores no NUL character (`\u0000`): a value, a key or a filter with o
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/postgres/`.
+- API reference: [webda.io/typedoc/postgres](https://webda.io/typedoc/postgres/)
 - Source: [`packages/postgres`](https://github.com/loopingz/webda.io/tree/main/packages/postgres)
 - Related: [`@webda/mongo`](../mongodb) for a document-store alternative; [`@webda/aws`](../aws) for `DynamoStore`; [`@webda/core`](../core) for the `Store` base class.
 

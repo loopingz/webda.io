@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/aws"
 ---
-
 # aws
 
 <!-- webda-video:webda-aws -->
@@ -132,6 +131,9 @@ Otherwise a proxy listed in `trustedProxies` gives the scheme (`X-Forwarded-Prot
 what its client sent. To give the public host, have the proxy write it in a header of its own on every request, and name
 this header in `hostHeader`: with CloudFront, a custom header of the origin replaces the one of the viewer.
 
+Without the public host, the pages of the site itself are another origin for the API: their requests that change something
+are refused with 403. List the origin of the site in `website` or in `csrfOrigins`.
+
 CloudFront removes the `X-Forwarded-Proto` of its viewer. The scheme the viewer used is in `CloudFront-Forwarded-Proto`,
 only when the origin request policy of the distribution adds this header: name it in `schemeHeader` once it does. It is
 not read otherwise, as the AWS documentation does not say what a distribution that does not add it does with one its
@@ -144,6 +146,6 @@ instead, and name that one.
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/aws/`.
+- API reference: [webda.io/typedoc/aws](/typedoc/aws/)
 - Source: [`packages/aws`](https://github.com/loopingz/webda.io/tree/main/packages/aws)
-- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for Store, Queue, and Binary base classes; [`@webda/async`](https://github.com/loopingz/webda.io/tree/main/packages/async) for job orchestration using SQSQueue.
+- Related: [`@webda/core`](../core/README.md) for Store, Queue, and Binary base classes; [`@webda/async`](../async/README.md) for job orchestration using SQSQueue.

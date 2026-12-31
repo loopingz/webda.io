@@ -23,7 +23,7 @@ tables and indexes. Relational stores render the same plan in their own dialect 
 
 It has no runtime dependency: no database, no logging, no Webda core. Warnings are returned in the plan.
 
-```ts
+```ts fragment
 import { blockingChanges, buildSchemaPlan, compareSchemaPlans, planHash } from "@webda/sql-schema";
 
 const plan = buildSchemaPlan(

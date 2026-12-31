@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/kubernetes"
 ---
-
 # kubernetes
 
 <!-- webda-video:webda-kubernetes -->
@@ -275,6 +274,6 @@ The informer needs the `list` and `watch` verbs on the resource.
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/kubernetes/`.
+- API reference: [webda.io/typedoc/kubernetes](/typedoc/kubernetes/)
 - Source: [`packages/kubernetes`](https://github.com/loopingz/webda.io/tree/main/packages/kubernetes)
-- Related: [`@webda/async`](https://github.com/loopingz/webda.io/tree/main/packages/async) for the job orchestration layer; [`@webda/aws`](https://github.com/loopingz/webda.io/tree/main/packages/aws) for `LambdaPackager` and `CloudFormationDeployer` as AWS equivalents; [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `Runner` base class.
+- Related: [`@webda/async`](../async/README.md) for the job orchestration layer; [`@webda/aws`](../aws/README.md) for `LambdaPackager` and `CloudFormationDeployer` as AWS equivalents; [`@webda/core`](../core/README.md) for the `Runner` base class.

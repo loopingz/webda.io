@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/async"
 ---
-
 # async
 
 <!-- webda-video:webda-async -->
@@ -235,6 +234,6 @@ the cookies of the request that launched it. Put what else it needs in the input
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/async/`.
+- API reference: [webda.io/typedoc/async](/typedoc/async/)
 - Source: [`packages/async`](https://github.com/loopingz/webda.io/tree/main/packages/async)
-- Related: [`@webda/amqp`](https://github.com/loopingz/webda.io/tree/main/packages/amqp) for a RabbitMQ-backed queue, [`@webda/aws`](https://github.com/loopingz/webda.io/tree/main/packages/aws) for SQS, [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the base `Queue` and `Store` abstractions.
+- Related: [`@webda/amqp`](../amqp/README.md) for a RabbitMQ-backed queue, [`@webda/aws`](../aws/README.md) for SQS, [`@webda/core`](../core/README.md) for the base `Queue` and `Store` abstractions.

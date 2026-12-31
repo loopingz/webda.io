@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-fs -->
+[![Webda FS](https://i.ytimg.com/vi/ADxrJ1hvaPM/hqdefault.jpg)](https://www.youtube.com/watch?v=ADxrJ1hvaPM)
+<!-- /webda-video -->
+
 > Filesystem-backed Store, Binary, and Queue implementations for Webda — ideal for local development, testing, or single-instance deployments where you want persistence without an external database.
 
 ## When to use it
@@ -57,7 +61,7 @@ pnpm add @webda/fs
 | Parameter | Type | Default | Required | Description |
 |---|---|---|---|---|
 | `folder` | string | — | Yes | Directory where each model instance is stored as one `<key>.json` file (see below) |
-| `beautify` | string \| number | — | No | Indentation passed to `JSON.stringify` (e.g. `2` for pretty-print) |
+| `beautify` | string \| number | — | No | Indentation passed to `JSON.stringify` for the files written (e.g. `2` for pretty-print). Without it a file is one line |
 
 A file holds the `@webda/serialize` envelope of the instance, not a plain object:
 `{"$serializer": {...}, "value": {...}, "__type": "MyApp/Post"}`. The fields are under `value`, and `$serializer` keeps the
@@ -103,7 +107,7 @@ export class PostService extends Service {
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/fs/`.
+- API reference: [webda.io/typedoc/fs](https://webda.io/typedoc/fs/)
 - Source: [`packages/fs`](https://github.com/loopingz/webda.io/tree/main/packages/fs)
 - Related: [`@webda/aws`](../aws) for `DynamoStore` and `S3Binary` as cloud-native replacements; [`@webda/mongo`](../mongodb) for a MongoDB-backed store; [`@webda/core`](../core) for the `Store`, `Binary`, and `Queue` base classes.
 

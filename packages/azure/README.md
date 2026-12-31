@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-azure -->
+[![Webda Azure](https://i.ytimg.com/vi/pvKNyG_2C4Q/hqdefault.jpg)](https://www.youtube.com/watch?v=pvKNyG_2C4Q)
+<!-- /webda-video -->
+
 Azure Blob storage, Cosmos DB, Service Bus, Key Vault, Monitor logging, Container Apps and Functions integrations for Webda.
 
 ## Install

@@ -14,6 +14,11 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-kubernetes -->
+
+[![Webda Kubernetes](https://i.ytimg.com/vi/04uWTd03Fjc/hqdefault.jpg)](https://www.youtube.com/watch?v=04uWTd03Fjc)
+<!-- /webda-video -->
+
 > Kubernetes integration for Webda — `KubeRunner` dispatches async jobs as Kubernetes batch Jobs, `KubernetesStore` stores models as custom resources, `KubernetesCronExporter` exports the application crons as CronJobs, and `KnativeDeployer` deploys the application as a Knative (or Cloud Run) Service.
 
 ## When to use it
@@ -212,7 +217,7 @@ by a query on them.
 
 ### KubernetesOperator (reconcile models)
 
-```typescript
+```typescript fragment
 class Tenant extends UuidModel implements Reconcilable {
   name!: string;
   ready?: boolean;
@@ -280,7 +285,7 @@ The informer needs the `list` and `watch` verbs on the resource.
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/kubernetes/`.
+- API reference: [webda.io/typedoc/kubernetes](https://webda.io/typedoc/kubernetes/)
 - Source: [`packages/kubernetes`](https://github.com/loopingz/webda.io/tree/main/packages/kubernetes)
 - Related: [`@webda/async`](../async) for the job orchestration layer; [`@webda/aws`](../aws) for `LambdaPackager` and `CloudFormationDeployer` as AWS equivalents; [`@webda/core`](../core) for the `Runner` base class.
 

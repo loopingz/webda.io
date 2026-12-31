@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/runtime"
 ---
-
 # runtime
 
 <!-- webda-video:webda-runtime -->
@@ -185,6 +184,6 @@ that is still running (server-sent events, long download). See
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/runtime/`.
+- API reference: [webda.io/typedoc/runtime](/typedoc/runtime/)
 - Source: [`packages/runtime`](https://github.com/loopingz/webda.io/tree/main/packages/runtime)
-- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the base `Service` and `Store` classes; [`@webda/amqp`](https://github.com/loopingz/webda.io/tree/main/packages/amqp) or [`@webda/gcp`](https://github.com/loopingz/webda.io/tree/main/packages/gcp) as the pub/sub backend for `ClusterService`.
+- Related: [`@webda/core`](../core/README.md) for the base `Service` and `Store` classes; [`@webda/amqp`](../amqp/README.md) or [`@webda/gcp`](../gcp/README.md) as the pub/sub backend for `ClusterService`.

@@ -14,6 +14,11 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-mcp -->
+
+[![Webda MCP](https://i.ytimg.com/vi/axSTtgNuApQ/hqdefault.jpg)](https://www.youtube.com/watch?v=axSTtgNuApQ)
+<!-- /webda-video -->
+
 > Model Context Protocol transport for Webda — exposes registered operations as MCP tools and models as MCP resources, over Streamable HTTP and stdio.
 
 ## When to use it
@@ -97,7 +102,7 @@ claude mcp add blog -- webda mcp --user <userId>
 claude mcp add --transport http blog http://localhost:18080/mcp
 ```
 
-Use `https://` when the HttpServer serves TLS. With `autoTls` (as in the [blog sample](../../sample-apps/blog-system/README.md#mcp)) the certificate is self-signed: start the MCP client with `NODE_EXTRA_CA_CERTS=<app>/.webda/dev-tls/cert.pem` so it trusts it.
+Use `https://` when the HttpServer serves TLS. With `autoTls` (as in the [blog sample](https://github.com/loopingz/webda.io/tree/main/sample-apps/blog-system/README.md#mcp)) the certificate is self-signed: start the MCP client with `NODE_EXTRA_CA_CERTS=<app>/.webda/dev-tls/cert.pem` so it trusts it.
 
 `webda mcp` keeps stdout for protocol frames: from the moment the command starts, log lines and any other stdout output go to stderr, whatever `--log-stream` says. Lines logged while the application boots (before the command starts) follow `--log-stream`; its default (`auto`) already sends them to stderr because MCP clients pipe stdout.
 
@@ -146,7 +151,7 @@ export class ApiKeyAuthenticator extends Service implements McpAuthenticator {
 `McpOAuthAuthenticator` makes the MCP endpoint an OAuth 2.1 protected resource (RFC 9728) for tokens issued by
 [`@webda/oauth`](../oauth/README.md). MCP clients discover the authorization server, register themselves, send the user
 through consent and then call with a scoped bearer token bound to this endpoint. Step-by-step client setup:
-[Connecting agents](https://github.com/loopingz/webda.io/blob/main/docs/pages/Modules/mcp/ConnectingAgents.md).
+[Connecting agents](../../docs/pages/Modules/mcp/ConnectingAgents.md).
 
 ```jsonc
 {
@@ -243,7 +248,7 @@ An operation that was stopped has failed: its transaction is rolled back and `We
 
 It stops at its next `yield`. What it streamed is dropped at once when nobody waits for it. If it still runs `abandonDelay` seconds later, a warning names it in the log and the other callers get its place, but it counts in `maxCallerCalls` until its end: a caller cannot leave more and more of them behind. One that waits for something else can listen to the `signal` of its context, also aborted at the end of the session, to stop sooner:
 
-```typescript
+```typescript fragment
 async *watch() {
   // Only an MCP call has a signal
   const { signal } = useContext<McpOperationContext>();
@@ -256,6 +261,7 @@ An operation that is not a generator runs to its end, and counts in the same way
 ## Security
 
 - Permissions apply per caller: an operation is run with the caller's session and `tools/list` is filtered to what that caller may call.
+- A tool call that streams and the notifications of an MCP session end when the session or the token of the caller does, and the call also ends when the caller loses the right to call the tool, see [Open connections](../../docs/pages/Security/CookieConfiguration.md#open-connections).
 - HTTP sessions are random ids bound to the user who created them; another user presenting the id is rejected with `403`.
 - Every HTTP request is checked against `allowedHosts` and `Origin` (request host plus `allowedOrigins`) to prevent DNS rebinding.
 - Open sessions are capped by `maxSessions`; at the cap the least recently used session is closed rather than refusing new ones, so nobody can lock the endpoint by opening sessions.

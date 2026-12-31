@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/oci"
 ---
-
 # oci
 
 <!-- webda-video:webda-oci -->

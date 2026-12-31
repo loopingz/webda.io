@@ -164,12 +164,12 @@ An error reaches the client as it would over REST: the HTTP errors of the framew
 | `exposeOperations` | `["*"]` | Operations served as GraphQL fields, with the patterns of the operation transports: `"*"`, `"Service.*"`, an exact id, `"!Id"` to exclude; `[]` serves none. An exclusion also removes the fields of a model (`"!Posts.Query"`, `"!Post.Get"`) |
 | `introspection` | `exposeGraphiQL` | Answer `__schema` and `__type`, and suggest field names in errors ([details](#introspection)) |
 | `limits` | see [Limits of a request](#limits-of-a-request) | What one request may ask for |
-| `maxOperationsPerRequest` | `10` | Most operations of a query, a mutation or one event of a subscription: objects read, lists and totals queried, model mutations, `@Operation()` calls. Raise it if your clients batch more mutations in one request ([details](./Subscriptions.md)) |
+| `maxOperationsPerRequest` | `10` | Most operations of a query, a mutation or one event of a subscription: objects read, lists and totals queried, model mutations, `@Operation()` calls. Raise it if your clients batch more mutations in one request ([details](Subscriptions.md)) |
 | `userModel` | `User` | Short name of the User model for `me` query |
 
 ### See also
 
-- [Schema Generation](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/graphql/Schema-Generation.md)
-- [Queries and Mutations](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/graphql/Queries-And-Mutations.md)
-- [Subscriptions](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/graphql/Subscriptions.md)
-- [@webda/core DomainService](https://github.com/loopingz/webda.io/tree/main/packages/core/README.md) — base class for model-serving services
+- [Schema Generation](Schema-Generation.md)
+- [Queries and Mutations](Queries-And-Mutations.md)
+- [Subscriptions](Subscriptions.md)
+- [@webda/core DomainService](../core/README.md) — base class for model-serving services

@@ -95,7 +95,7 @@ It no longer generates code: `webdac build` does, without touching your sources.
 
 ### See also
 
-- [Build reference](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/compiler/Build.md)
-- [Code generation](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/compiler/CodeGen.md)
-- [Module manifest](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/compiler/ModuleManifest.md)
-- [Extending the compiler](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/compiler/Plugins.md)
+- [Build reference](Build.md)
+- [Code generation](CodeGen.md)
+- [Module manifest](ModuleManifest.md)
+- [Extending the compiler](Plugins.md)

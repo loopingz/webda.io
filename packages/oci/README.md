@@ -14,6 +14,11 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-oci -->
+
+[![Webda OCI](https://i.ytimg.com/vi/s33Zm-EqgkY/hqdefault.jpg)](https://www.youtube.com/watch?v=s33Zm-EqgkY)
+<!-- /webda-video -->
+
 Build and push OCI container images of a Webda application without Docker.
 
 The `Webda/ContainerDeployer` adds one layer to a base image: the packaged application (the package files, its

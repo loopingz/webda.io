@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-cache -->
+[![Webda Cache](https://i.ytimg.com/vi/RLiodiA8hzY/hqdefault.jpg)](https://www.youtube.com/watch?v=RLiodiA8hzY)
+<!-- /webda-video -->
+
 > Method-level caching decorator library for Webda — annotate any method with `@ProcessCache` or `@ObjectCache` to add TTL, LRU, and statistics-aware memoization with no boilerplate.
 
 ## When to use it
@@ -51,7 +55,7 @@ An annotation is typed `CacheAnnotation`, exported by `@webda/cache`.
 
 ## Usage
 
-```typescript
+```typescript fragment
 import { ObjectCache, ProcessCache, createCacheAnnotation } from "@webda/cache";
 
 // Per-instance cache — each class instance has its own cache
@@ -96,7 +100,7 @@ const stats = ObjectCache.getStats();
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/cache/`.
+- API reference: [webda.io/typedoc/cache](https://webda.io/typedoc/cache/)
 - Source: [`packages/cache`](https://github.com/loopingz/webda.io/tree/main/packages/cache)
 - Related: [`@webda/core`](../core) for service-level caching patterns; [`@webda/decorators`](../decorators) for the underlying `createMethodDecorator` primitive used internally.
 

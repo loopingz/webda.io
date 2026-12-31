@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-graphql -->
+[![Webda GraphQL](https://i.ytimg.com/vi/I7cc028ouSQ/hqdefault.jpg)](https://www.youtube.com/watch?v=I7cc028ouSQ)
+<!-- /webda-video -->
+
 ## @webda/graphql
 
 Auto-generates a fully functional GraphQL API — queries, mutations, **and subscriptions** — from your Webda domain models. Zero hand-written SDL required.
@@ -171,6 +175,7 @@ An error reaches the client as it would over REST: the HTTP errors of the framew
 | `exposeOperations` | `["*"]` | Operations served as GraphQL fields, with the patterns of the operation transports: `"*"`, `"Service.*"`, an exact id, `"!Id"` to exclude; `[]` serves none. An exclusion also removes the fields of a model (`"!Posts.Query"`, `"!Post.Get"`) |
 | `introspection` | `exposeGraphiQL` | Answer `__schema` and `__type`, and suggest field names in errors ([details](#introspection)) |
 | `limits` | see [Limits of a request](#limits-of-a-request) | What one request may ask for |
+| `maxOperationsPerRequest` | `10` | Most operations of a query, a mutation or one event of a subscription: objects read, lists and totals queried, model mutations, `@Operation()` calls. Raise it if your clients batch more mutations in one request ([details](../../docs/pages/Modules/graphql/Subscriptions.md)) |
 | `userModel` | `User` | Short name of the User model for `me` query |
 
 ### See also

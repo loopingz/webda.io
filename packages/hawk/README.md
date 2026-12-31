@@ -14,6 +14,11 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-hawk -->
+
+[![Webda Hawk](https://i.ytimg.com/vi/syD3JKt0LDc/hqdefault.jpg)](https://www.youtube.com/watch?v=syD3JKt0LDc)
+<!-- /webda-video -->
+
 > Hawk HTTP authentication for Webda — HMAC-signed request authentication using API keys stored in a Webda Store, with optional session-bound dynamic keys.
 
 ## When to use it
@@ -76,7 +81,7 @@ pnpm add @webda/hawk
 
 ## Usage
 
-```typescript
+```typescript fragment
 // 1. Create an API key for a client
 import { ApiKey } from "@webda/hawk";
 import { Bean, Service } from "@webda/core";
@@ -107,7 +112,7 @@ const { header } = Hawk.client.header("https://api.example.com/orders", "GET", {
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/hawk/`.
+- API reference: [webda.io/typedoc/hawk](https://webda.io/typedoc/hawk/)
 - Source: [`packages/hawk`](https://github.com/loopingz/webda.io/tree/main/packages/hawk)
 - Related: [`@webda/core`](../core) for `RequestFilter`; [`@webda/async`](../async) for pairing Hawk-authenticated job callbacks.
 

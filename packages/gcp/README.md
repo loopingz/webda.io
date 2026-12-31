@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-gcp -->
+[![Webda Google Cloud](https://i.ytimg.com/vi/qCatFx5sbsY/hqdefault.jpg)](https://www.youtube.com/watch?v=qCatFx5sbsY)
+<!-- /webda-video -->
+
 > Google Cloud Platform integration bundle for Webda — Firestore Store, Cloud Storage Binary, Cloud Pub/Sub, GCP Queue, and KMS encryption service in one package.
 
 ## When to use it
@@ -30,11 +34,11 @@ pnpm add @webda/gcp
 
 ## What's inside
 
-- `GoogleCloudFireStore` — Firestore-backed Store for any Webda model ([source](./src/services/firestore.service.ts))
-- `GoogleCloudStorage` — Cloud Storage-backed Binary service for file uploads/downloads ([source](./src/services/storage.service.ts))
-- `GoogleCloudQueue` — Cloud Pub/Sub-backed Queue for reliable task delivery ([source](./src/services/queue.service.ts))
-- `GoogleCloudPubSub` — Cloud Pub/Sub fan-out pub/sub messaging ([source](./src/services/pubsub.service.ts))
-- `GoogleCloudKMS` — Cloud KMS-based encryption/decryption ([source](./src/services/kms.service.ts)); also registers the `gcp` encrypter for [configuration secrets](https://docs.webda.io/Security/ConfigurationSecrets) (`encrypt:gcp:<value>`, key from `WEBDA_GCP_KMS_KEY`)
+- `GoogleCloudFireStore` — Firestore-backed Store for any Webda model ([source](https://github.com/loopingz/webda.io/tree/main/packages/gcp/src/services/firestore.service.ts))
+- `GoogleCloudStorage` — Cloud Storage-backed Binary service for file uploads/downloads ([source](https://github.com/loopingz/webda.io/tree/main/packages/gcp/src/services/storage.service.ts))
+- `GoogleCloudQueue` — Cloud Pub/Sub-backed Queue for reliable task delivery ([source](https://github.com/loopingz/webda.io/tree/main/packages/gcp/src/services/queue.service.ts))
+- `GoogleCloudPubSub` — Cloud Pub/Sub fan-out pub/sub messaging ([source](https://github.com/loopingz/webda.io/tree/main/packages/gcp/src/services/pubsub.service.ts))
+- `GoogleCloudKMS` — Cloud KMS-based encryption/decryption ([source](https://github.com/loopingz/webda.io/tree/main/packages/gcp/src/services/kms.service.ts)); also registers the `gcp` encrypter for [configuration secrets](https://docs.webda.io/Security/ConfigurationSecrets) (`encrypt:gcp:<value>`, key from `WEBDA_GCP_KMS_KEY`)
 
 ## Quick config example
 
@@ -89,7 +93,7 @@ be detected. Never enable `unauthenticated` against Google Cloud Storage. In you
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/gcp/`.
+- API reference: [webda.io/typedoc/gcp](https://webda.io/typedoc/gcp/)
 - Source: [`packages/gcp`](https://github.com/loopingz/webda.io/tree/main/packages/gcp)
 - Related: [`@webda/core`](../core) for the `Store`, `Binary`, and `Queue` base classes; [`@webda/async`](../async) for job orchestration on top of GCPQueue; [`@webda/aws`](../aws) for the AWS equivalent.
 

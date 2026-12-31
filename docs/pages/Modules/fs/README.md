@@ -96,6 +96,6 @@ export class PostService extends Service {
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/fs/`.
+- API reference: [webda.io/typedoc/fs](/typedoc/fs/)
 - Source: [`packages/fs`](https://github.com/loopingz/webda.io/tree/main/packages/fs)
-- Related: [`@webda/aws`](https://github.com/loopingz/webda.io/tree/main/packages/aws) for `DynamoStore` and `S3Binary` as cloud-native replacements; [`@webda/mongo`](https://github.com/loopingz/webda.io/tree/main/packages/mongodb) for a MongoDB-backed store; [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `Store`, `Binary`, and `Queue` base classes.
+- Related: [`@webda/aws`](../aws/README.md) for `DynamoStore` and `S3Binary` as cloud-native replacements; [`@webda/mongo`](../mongodb/README.md) for a MongoDB-backed store; [`@webda/core`](../core/README.md) for the `Store`, `Binary`, and `Queue` base classes.

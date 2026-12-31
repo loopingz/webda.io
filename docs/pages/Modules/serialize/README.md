@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/serialize"
 ---
-
 # serialize
 
 <!-- webda-video:webda-serialize -->
@@ -87,6 +86,6 @@ is not always restored. The value of a binary type or of a list must be an array
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/serialize/`.
+- API reference: [webda.io/typedoc/serialize](/typedoc/serialize/)
 - Source: [`packages/serialize`](https://github.com/loopingz/webda.io/tree/main/packages/serialize)
-- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for `JSONUtils` which uses this package internally; [`@webda/utils`](https://github.com/loopingz/webda.io/tree/main/packages/utils) for file/YAML serialization helpers.
+- Related: [`@webda/core`](../core/README.md) for `JSONUtils` which uses this package internally; [`@webda/utils`](../utils/README.md) for file/YAML serialization helpers.

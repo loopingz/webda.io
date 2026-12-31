@@ -14,6 +14,11 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-cloudevents -->
+
+[![Webda CloudEvents](https://i.ytimg.com/vi/1WjYG0GWJew/hqdefault.jpg)](https://www.youtube.com/watch?v=1WjYG0GWJew)
+<!-- /webda-video -->
+
 > CloudEvents v1.0 producer and consumer utilities for Webda — receive CloudEvents over HTTP (`CloudEventsReceiver`), publish and consume through a Knative Eventing Broker (`KnativeBrokerPubSub`), validate, emit and subscribe with the `Subscription` filters.
 
 ## When to use it
@@ -138,7 +143,7 @@ policy:
 Override `getSinkPolicy()` to accept more or less, and call `checkSink()` when a subscription is created or updated to
 refuse a sink early (the resolved address is checked again on every delivery):
 
-```typescript
+```typescript fragment
 import { Service } from "@webda/core";
 import { checkOutboundPolicy, type OutboundPolicy } from "@webda/utils";
 
@@ -185,7 +190,7 @@ other request to an address your application did not choose.
 
 ## Usage
 
-```typescript
+```typescript fragment
 import {
   CloudEventHandler,
   CloudEventsReceiver,
@@ -240,7 +245,7 @@ await sub.emit(event as CloudEvent); // sent only when the event matches types a
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/cloudevents/`.
+- API reference: [webda.io/typedoc/cloudevents](https://webda.io/typedoc/cloudevents/)
 - Source: [`packages/cloudevents`](https://github.com/loopingz/webda.io/tree/main/packages/cloudevents)
 - Related: [`@webda/amqp`](../amqp) for AMQP-based event delivery; [`@webda/core`](../core) for the base `CoreModel` and store integration; [cloudevents SDK](https://github.com/cloudevents/sdk-javascript) which this package builds on.
 

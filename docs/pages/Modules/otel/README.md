@@ -170,6 +170,6 @@ async function expensiveOperation(): Promise<void> {
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/otel/`.
+- API reference: [webda.io/typedoc/otel](/typedoc/otel/)
 - Source: [`packages/otel`](https://github.com/loopingz/webda.io/tree/main/packages/otel)
-- Related: [`@webda/workout`](https://github.com/loopingz/webda.io/tree/main/packages/workout) for the Webda logging system whose output this module exports; [`@webda/debug`](https://github.com/loopingz/webda.io/tree/main/packages/debug) for local development tracing without an OTLP backend.
+- Related: [`@webda/workout`](../workout/README.md) for the Webda logging system whose output this module exports; [`@webda/debug`](../debug/README.md) for local development tracing without an OTLP backend.

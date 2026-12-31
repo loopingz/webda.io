@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-mock -->
+[![Webda Mock](https://i.ytimg.com/vi/yIR6VCHrleY/hqdefault.jpg)](https://www.youtube.com/watch?v=yIR6VCHrleY)
+<!-- /webda-video -->
+
 > Coherent mock-data generation for `@webda/models` classes — decorator-driven field population with deterministic seeding, multi-model graph support, and optional AI-generated text.
 
 ## When to use it
@@ -87,7 +91,7 @@ const products = await generate(Product, { count: 3, mode: "demo", ai });
 
 ### Relations and internal fields
 
-```typescript
+```typescript fragment
 class Order {
   // One existing Customer from the session pool (a new one when the pool has none)
   @Mock({ kind: "linkExisting", options: { model: Customer } }) customer!: ModelLink<Customer>;
@@ -119,7 +123,7 @@ There is no `webda mock seed` command yet: call `generateGraph()` (or `MockServi
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/mock/`.
+- API reference: [webda.io/typedoc/mock](https://webda.io/typedoc/mock/)
 - Source: [`packages/mock`](https://github.com/loopingz/webda.io/tree/main/packages/mock)
 - Related: [`@webda/models`](../models) for the `@Mock.*` decorator definitions; [`@webda/test`](../test) for the `WebdaTest` harness where mock data is typically used; [`@webda/fs`](../fs) for `FileStore` to persist generated data locally.
 

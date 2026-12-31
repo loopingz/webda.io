@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/grpc"
 ---
-
 # grpc
 
 <!-- webda-video:webda-grpc -->
@@ -166,7 +165,7 @@ The gRPC client of `@webda/sdk` sets the mask itself.
 ## Partial query results
 
 A Query RPC takes a WebdaQL filter, or `SELECT title, status WHERE ...` to get only those fields plus the primary
-key (see [Field selection](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/ql/Statements.md#field-selection)). The message types do
+key (see [Field selection](../ql/Statements.md#field-selection)). The message types do
 not change: a field that is not selected is not set, and most clients read it as its default value (`""`, `0`, `false`).
 Read only the fields you selected.
 
@@ -174,7 +173,7 @@ Read only the fields you selected.
 
 All four modes (unary, server, client and bidirectional streams) are live: messages are sent as the generator yields,
 and input messages reach the operation as they are received. Request metadata is readable through
-`useContext().getHttpContext()`. See [Operations](https://github.com/loopingz/webda.io/tree/main/docs/pages/Concepts/Operations.md#streaming-operations) for the
+`useContext().getHttpContext()`. See [Operations](../../Concepts/Operations.md#streaming-operations) for the
 signatures, and for the same `async *connect(frames)` served as a WebSocket by the REST transport.
 
 Messages are the JSON-equivalent objects of the operation: a chunk that is not an object is sent as `{ value }` and
@@ -261,6 +260,6 @@ as the same request is refused with a 400 over HTTP.
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/grpc/`.
+- API reference: [webda.io/typedoc/grpc](/typedoc/grpc/)
 - Source: [`packages/grpc`](https://github.com/loopingz/webda.io/tree/main/packages/grpc)
-- Related: [`@webda/graphql`](https://github.com/loopingz/webda.io/tree/main/packages/graphql) for the GraphQL transport; [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `OperationsTransport` base class and operation registration.
+- Related: [`@webda/graphql`](../graphql/README.md) for the GraphQL transport; [`@webda/core`](../core/README.md) for the `OperationsTransport` base class and operation registration.

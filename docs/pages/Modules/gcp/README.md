@@ -82,6 +82,6 @@ be detected. Never enable `unauthenticated` against Google Cloud Storage. In you
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/gcp/`.
+- API reference: [webda.io/typedoc/gcp](/typedoc/gcp/)
 - Source: [`packages/gcp`](https://github.com/loopingz/webda.io/tree/main/packages/gcp)
-- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `Store`, `Binary`, and `Queue` base classes; [`@webda/async`](https://github.com/loopingz/webda.io/tree/main/packages/async) for job orchestration on top of GCPQueue; [`@webda/aws`](https://github.com/loopingz/webda.io/tree/main/packages/aws) for the AWS equivalent.
+- Related: [`@webda/core`](../core/README.md) for the `Store`, `Binary`, and `Queue` base classes; [`@webda/async`](../async/README.md) for job orchestration on top of GCPQueue; [`@webda/aws`](../aws/README.md) for the AWS equivalent.

@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-amqp -->
+[![Webda AMQP](https://i.ytimg.com/vi/sU9MRTbJU7w/hqdefault.jpg)](https://www.youtube.com/watch?v=sU9MRTbJU7w)
+<!-- /webda-video -->
+
 > RabbitMQ-backed Queue and Pub/Sub services for Webda — drop-in replacements for in-memory transports when you need durable, cross-process messaging.
 
 ## When to use it
@@ -131,7 +135,7 @@ async function enqueue(job: { id: string }): Promise<boolean> {
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/amqp/`.
+- API reference: [webda.io/typedoc/amqp](https://webda.io/typedoc/amqp/)
 - Source: [`packages/amqp`](https://github.com/loopingz/webda.io/tree/main/packages/amqp)
 - Related: [`@webda/core`](../core) for the `Queue` and `PubSubService` base classes, [`@webda/async`](../async) for job orchestration on top of a queue.
 

@@ -81,6 +81,6 @@ await user.delete();                              // hard delete
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/mongodb/`.
+- API reference: [webda.io/typedoc/mongodb](/typedoc/mongodb/)
 - Source: [`packages/mongodb`](https://github.com/loopingz/webda.io/tree/main/packages/mongodb)
-- Related: [`@webda/postgres`](https://github.com/loopingz/webda.io/tree/main/packages/postgres) for a SQL-backed alternative; [`@webda/aws`](https://github.com/loopingz/webda.io/tree/main/packages/aws) for `DynamoStore`; [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `Store` base class and model CRUD API.
+- Related: [`@webda/postgres`](../postgres/README.md) for a SQL-backed alternative; [`@webda/aws`](../aws/README.md) for `DynamoStore`; [`@webda/core`](../core/README.md) for the `Store` base class and model CRUD API.

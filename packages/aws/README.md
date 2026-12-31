@@ -14,6 +14,11 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-aws -->
+
+[![Webda AWS](https://i.ytimg.com/vi/Ch9tUM02EW4/hqdefault.jpg)](https://www.youtube.com/watch?v=Ch9tUM02EW4)
+<!-- /webda-video -->
+
 > AWS integration bundle for Webda — DynamoDB Store, S3 Binary, SQS Queue, CloudWatch Logger, Secrets Manager, Lambda server, Route53, and Lambda/CloudFormation deployers in one package.
 
 ## When to use it
@@ -32,19 +37,19 @@ pnpm add @webda/aws
 
 ### Runtime services
 
-- `DynamoStore` — DynamoDB-backed Store for any Webda model ([source](./src/services/dynamodb.service.ts))
-- `S3Binary` — S3-backed Binary service for file uploads and downloads ([source](./src/services/s3binary.service.ts))
-- `SQSQueue` — SQS-backed Queue for durable task queuing ([source](./src/services/sqsqueue.service.ts))
-- `CloudWatchLogger` — Streams application logs to CloudWatch Logs ([source](./src/services/cloudwatchlogger.service.ts))
-- `AWSSecretsManager` — Resolves configuration parameters from AWS Secrets Manager ([source](./src/services/secretsmanager.service.ts))
-- `AWSCommands` — `webda aws route53 export|import|sync` and `webda aws copyTable` commands, DNS helpers in `Route53Service` ([source](./src/services/awscommands.service.ts))
-- `LambdaServer` — Adapts incoming Lambda events to Webda's HTTP context ([source](./src/services/lambdaserver.service.ts))
-- `LambdaCaller` — Invokes other Lambda functions as service calls ([source](./src/services/lambdacaller.service.ts))
+- `DynamoStore` — DynamoDB-backed Store for any Webda model ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/services/dynamodb.service.ts))
+- `S3Binary` — S3-backed Binary service for file uploads and downloads ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/services/s3binary.service.ts))
+- `SQSQueue` — SQS-backed Queue for durable task queuing ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/services/sqsqueue.service.ts))
+- `CloudWatchLogger` — Streams application logs to CloudWatch Logs ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/services/cloudwatchlogger.service.ts))
+- `AWSSecretsManager` — Resolves configuration parameters from AWS Secrets Manager ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/services/secretsmanager.service.ts))
+- `AWSCommands` — `webda aws route53 export|import|sync` and `webda aws copyTable` commands, DNS helpers in `Route53Service` ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/services/awscommands.service.ts))
+- `LambdaServer` — Adapts incoming Lambda events to Webda's HTTP context ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/services/lambdaserver.service.ts))
+- `LambdaCaller` — Invokes other Lambda functions as service calls ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/services/lambdacaller.service.ts))
 
 ### Deployers (build-time)
 
-- `CloudFormationDeployer` — Full infrastructure deployment via AWS CloudFormation ([source](./src/deployers/cloudformation.service.ts))
-- `LambdaPackager` — Bundles the application for Lambda deployment ([source](./src/deployers/lambdapackager.service.ts)); the packaged handler is [`lambda-entrypoint`](./src/deployers/lambda-entrypoint.ts)
+- `CloudFormationDeployer` — Full infrastructure deployment via AWS CloudFormation ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/deployers/cloudformation.service.ts))
+- `LambdaPackager` — Bundles the application for Lambda deployment ([source](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/deployers/lambdapackager.service.ts)); the packaged handler is [`lambda-entrypoint`](https://github.com/loopingz/webda.io/tree/main/packages/aws/src/deployers/lambda-entrypoint.ts)
 
 ## Quick config example
 
@@ -104,7 +109,7 @@ The log of the function has the value that allows a refused event, the caller do
 
 A `LambdaCaller` runs the jobs of an `AsyncJobService` with the event `Jobs.runAsyncOperationAction`, where `Jobs` is the
 name of the service. The function only runs a job that exists, see
-[Jobs run by another process](../../docs/pages/Modules/async/README.md#jobs-run-by-another-process).
+[Jobs run by another process](../async/README.md#jobs-run-by-another-process).
 
 - `webda aws package` allows this method for the services that have a `LambdaCaller` in their `runners`, when the
   parameter is not set, and logs what it allows. With another packaging, set it yourself.
@@ -152,7 +157,7 @@ instead, and name that one.
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/aws/`.
+- API reference: [webda.io/typedoc/aws](https://webda.io/typedoc/aws/)
 - Source: [`packages/aws`](https://github.com/loopingz/webda.io/tree/main/packages/aws)
 - Related: [`@webda/core`](../core) for Store, Queue, and Binary base classes; [`@webda/async`](../async) for job orchestration using SQSQueue.
 

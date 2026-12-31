@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/cloudevents"
 ---
-
 # cloudevents
 
 <!-- webda-video:webda-cloudevents -->
@@ -235,6 +234,6 @@ await sub.emit(event as CloudEvent); // sent only when the event matches types a
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/cloudevents/`.
+- API reference: [webda.io/typedoc/cloudevents](/typedoc/cloudevents/)
 - Source: [`packages/cloudevents`](https://github.com/loopingz/webda.io/tree/main/packages/cloudevents)
-- Related: [`@webda/amqp`](https://github.com/loopingz/webda.io/tree/main/packages/amqp) for AMQP-based event delivery; [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the base `CoreModel` and store integration; [cloudevents SDK](https://github.com/cloudevents/sdk-javascript) which this package builds on.
+- Related: [`@webda/amqp`](../amqp/README.md) for AMQP-based event delivery; [`@webda/core`](../core/README.md) for the base `CoreModel` and store integration; [cloudevents SDK](https://github.com/cloudevents/sdk-javascript) which this package builds on.

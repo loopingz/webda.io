@@ -14,6 +14,11 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-serialize -->
+
+[![Webda Serialize](https://i.ytimg.com/vi/1tvxfkXtqO8/hqdefault.jpg)](https://www.youtube.com/watch?v=1tvxfkXtqO8)
+<!-- /webda-video -->
+
 # @webda/serialize
 
 > Type-preserving JavaScript serializer — round-trips `Date`, `Map`, `Set`, `Buffer`, `RegExp`, `BigInt`, `NaN`, `Infinity`, circular references, and your own custom classes through `JSON.stringify` without data loss.
@@ -92,7 +97,7 @@ is not always restored. The value of a binary type or of a list must be an array
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/serialize/`.
+- API reference: [webda.io/typedoc/serialize](https://webda.io/typedoc/serialize/)
 - Source: [`packages/serialize`](https://github.com/loopingz/webda.io/tree/main/packages/serialize)
 - Related: [`@webda/core`](../core) for `JSONUtils` which uses this package internally; [`@webda/utils`](../utils) for file/YAML serialization helpers.
 

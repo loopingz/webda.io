@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-core -->
+[![Webda Core](https://i.ytimg.com/vi/xNaS_a7BxiI/hqdefault.jpg)](https://www.youtube.com/watch?v=xNaS_a7BxiI)
+<!-- /webda-video -->
+
 The runtime engine of the [webda.io](https://webda.io) framework. It manages the full lifecycle of a Webda application: loading configuration, instantiating services, routing HTTP requests, managing sessions, and providing cross-cutting concerns like logging, metrics, and caching.
 
 ## Architecture
@@ -132,7 +136,7 @@ The hooks pattern provides access to framework singletons from any point in the 
 
 Services declare dependencies with the `@Inject` decorator:
 
-```typescript
+```typescript fragment
 import { Service, Inject } from "@webda/core";
 
 class MyService extends Service {
@@ -178,7 +182,7 @@ Applications are configured via `webda.config.json` (version 4):
 
 `replaceVariables(value, replacements)` and `templateVariables(value, replacements)` substitute
 `${path.to.property}` using own properties of the replacement data. `templateVariables` also adds
-the application project information and `now`. Prefix a placeholder with `\` to keep it literal.
+the application project information and `now`. Prefix a placeholder with a backslash to keep it literal.
 
 Templates support the string transforms `.toUpperCase()`, `.toLowerCase()`, `.trim()`, `.trimStart()`,
 and `.trimEnd()`. Other JavaScript expressions, arbitrary function calls, and prototype traversal
@@ -189,7 +193,7 @@ Backticks and backslashes outside placeholders are ordinary text.
 
 Services emit typed async events. Subscribe with `on()`:
 
-```typescript
+```typescript fragment
 // Core lifecycle events
 useCoreEvents("Webda.Init.Services", () => { /* framework services ready */ });
 useCoreEvents("Webda.Request", ({ context }) => { /* new request */ });

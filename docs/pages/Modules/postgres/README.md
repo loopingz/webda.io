@@ -223,6 +223,6 @@ PostgreSQL stores no NUL character (`\u0000`): a value, a key or a filter with o
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/postgres/`.
+- API reference: [webda.io/typedoc/postgres](/typedoc/postgres/)
 - Source: [`packages/postgres`](https://github.com/loopingz/webda.io/tree/main/packages/postgres)
-- Related: [`@webda/mongo`](https://github.com/loopingz/webda.io/tree/main/packages/mongodb) for a document-store alternative; [`@webda/aws`](https://github.com/loopingz/webda.io/tree/main/packages/aws) for `DynamoStore`; [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `Store` base class.
+- Related: [`@webda/mongo`](../mongodb/README.md) for a document-store alternative; [`@webda/aws`](../aws/README.md) for `DynamoStore`; [`@webda/core`](../core/README.md) for the `Store` base class.

@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/mcp"
 ---
-
 # mcp
 
 <!-- webda-video:webda-mcp -->
@@ -139,9 +138,9 @@ export class ApiKeyAuthenticator extends Service implements McpAuthenticator {
 ### OAuth
 
 `McpOAuthAuthenticator` makes the MCP endpoint an OAuth 2.1 protected resource (RFC 9728) for tokens issued by
-[`@webda/oauth`](https://github.com/loopingz/webda.io/tree/main/packages/oauth/README.md). MCP clients discover the authorization server, register themselves, send the user
+[`@webda/oauth`](../oauth/README.md). MCP clients discover the authorization server, register themselves, send the user
 through consent and then call with a scoped bearer token bound to this endpoint. Step-by-step client setup:
-[Connecting agents](https://github.com/loopingz/webda.io/blob/main/docs/pages/Modules/mcp/ConnectingAgents.md).
+[Connecting agents](ConnectingAgents.md).
 
 ```jsonc
 {

@@ -14,6 +14,11 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-runtime -->
+
+[![Webda Runtime](https://i.ytimg.com/vi/mxvBtsk26qo/hqdefault.jpg)](https://www.youtube.com/watch?v=mxvBtsk26qo)
+<!-- /webda-video -->
+
 > Webda runtime service bundle — cluster coordination, proxy, invitation system, version endpoint, and core utility models bundled for use in any Webda deployment.
 
 ## When to use it
@@ -33,11 +38,11 @@ pnpm add @webda/runtime
 
 ### Services
 
-- `ClusterService` — Coordinates multiple Webda instances via a pub/sub channel; forwards the events that services and models list in `getClientEvents()` (static on a model) ([source](./src/services/cluster.service.ts))
-- `EchoService` — Serves a static result on a fixed route ([source](./src/services/echo.service.ts))
-- `InvitationService` — Invite users on an object, by uuid or by an address they have to prove ([source](./src/services/invitationservice.service.ts))
-- `ProxyService` — HTTP reverse proxy that forwards requests matching a URL prefix to an upstream host ([source](./src/services/proxy.service.ts))
-- `VersionService` — Exposes a `/version` endpoint returning the application version as `text/plain` ([source](./src/services/version.service.ts))
+- `ClusterService` — Coordinates multiple Webda instances via a pub/sub channel; forwards the events that services and models list in `getClientEvents()` (static on a model) ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/cluster.service.ts))
+- `EchoService` — Serves a static result on a fixed route ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/echo.service.ts))
+- `InvitationService` — Invite users on an object, by uuid or by an address they have to prove ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/invitationservice.service.ts))
+- `ProxyService` — HTTP reverse proxy that forwards requests matching a URL prefix to an upstream host ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/proxy.service.ts))
+- `VersionService` — Exposes a `/version` endpoint returning the application version as `text/plain` ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/services/version.service.ts))
 
 What `ClusterService` shares between the instances:
 
@@ -54,8 +59,8 @@ What `ClusterService` shares between the instances:
 
 ### Utility models and services
 
-- `BinaryModel` — Base model that keeps its `data` in a binary, uploaded by every write before the object is stored; the data is replaced as a whole ([source](./src/models/binarymodel.model.ts))
-- `PasswordEncryptionService` — Registers the `password` encrypter for configuration secrets ([source](./src/utils/password.service.ts))
+- `BinaryModel` — Base model that keeps its `data` in a binary, uploaded by every write before the object is stored; the data is replaced as a whole ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/models/binarymodel.model.ts))
+- `PasswordEncryptionService` — Registers the `password` encrypter for configuration secrets ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/utils/password.service.ts))
 
 ## Quick config example
 
@@ -181,9 +186,16 @@ Limit the size of the uploads on the backend.
 code, `handler` (the `url` of the proxy, or the service name without one) and `host` (the origin of the backend). The
 proxied path and its query string are never a label.
 
+### ProxyService connections
+
+A proxied upgrade (WebSocket) is one connection with the client and one with the backend: when either closes, the other
+is closed too. With `requireAuthentication`, both are cut when the session of the caller is over, and so is a response
+that is still running (server-sent events, long download). See
+[Open connections](../../docs/pages/Security/CookieConfiguration.md#open-connections).
+
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/runtime/`.
+- API reference: [webda.io/typedoc/runtime](https://webda.io/typedoc/runtime/)
 - Source: [`packages/runtime`](https://github.com/loopingz/webda.io/tree/main/packages/runtime)
 - Related: [`@webda/core`](../core) for the base `Service` and `Store` classes; [`@webda/amqp`](../amqp) or [`@webda/gcp`](../gcp) as the pub/sub backend for `ClusterService`.
 

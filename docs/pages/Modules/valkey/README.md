@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/valkey"
 ---
-
 # valkey
 
 > Store, queue and pub/sub on [Valkey](https://valkey.io) for Webda: objects and messages shared by every instance of an application, with the server you may already run as a cache.
@@ -134,4 +133,4 @@ The tests need a server: `podman run -p 6379:6379 valkey/valkey:8`, or another a
 ## Reference
 
 - Source: [`packages/valkey`](https://github.com/loopingz/webda.io/tree/main/packages/valkey)
-- Related: [`@webda/core`](../core) for the `Store`, `Queue` and `PubSubService` base classes, [`@webda/amqp`](../amqp) for the same services on RabbitMQ.
+- Related: [`@webda/core`](../core/README.md) for the `Store`, `Queue` and `PubSubService` base classes, [`@webda/amqp`](../amqp/README.md) for the same services on RabbitMQ.

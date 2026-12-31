@@ -894,18 +894,22 @@ export class MemoryRepository<
    * @param matches - the results, sorted in place
    * @param query - parsed query with orderBy
    * @param repository - gives the key of a result
+   * @param ties - the order of the keys of the results with the same values: `ascending`, or in the `direction` of
+   *   the last attribute, as a database sorting that way
    * @returns the results
    */
   private static sortMatches<T extends ModelClass>(
     matches: InstanceType<T>[],
     query: Query,
-    repository: Repository<T>
+    repository: Repository<T>,
+    ties: "ascending" | "direction" = "ascending"
   ): InstanceType<T>[] {
     const keyOf = (item: InstanceType<T>) => repository.getPrimaryKey(item as any).toString();
     const orderBys = query.orderBy!.map(o => ({
       path: o.field.split("."),
       invert: o.direction === "ASC" ? 1 : -1
     }));
+    const tie = ties === "direction" ? orderBys[orderBys.length - 1].invert : 1;
     // A date is ordered as the text a JSON store keeps for it
     const valueOf = (item: InstanceType<T>, path: string[]) => {
       const value = WebdaQL.ComparisonExpression.getAttributeValue(item, path);
@@ -918,7 +922,7 @@ export class MemoryRepository<
           return compared * orderBy.invert;
         }
       }
-      return keyOf(a) < keyOf(b) ? -1 : 1;
+      return (keyOf(a) < keyOf(b) ? -1 : 1) * tie;
     });
   }
 
@@ -930,14 +934,17 @@ export class MemoryRepository<
    * for all its pages.
    * @param query - the parsed query, with its `orderBy`
    * @param readAll - reads every match, in any order; it refuses to read more than the scan budget allows
+   * @param ties - the order of the keys of the results with the same values, the one of the database when it sorts
+   *   the other queries in the `direction` of their last attribute
    * @returns the page, with the token of the next one
    */
   protected async sortedPage(
     query: Query,
-    readAll: () => Promise<InstanceType<T>[]>
+    readAll: () => Promise<InstanceType<T>[]>,
+    ties: "ascending" | "direction" = "ascending"
   ): Promise<{ results: InstanceType<T>[]; continuationToken?: string }> {
     const matches = await sortedOnce(this, query, async () =>
-      MemoryRepository.sortMatches(await readAll(), query, this)
+      MemoryRepository.sortMatches(await readAll(), query, this, ties)
     );
     return MemoryRepository.slicePage(matches, query);
   }

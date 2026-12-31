@@ -115,17 +115,20 @@ class McpServerTest extends McpFixtureTest {
       const anonTools = (await anonClient.listTools()).tools.map(t => t.name);
       assert.ok(!anonTools.includes("Fixture.Flagged"), "Disabled tool should not appear in listTools");
       const reported: string[] = [];
-      const stops = (["Webda.OperationRefused", "Webda.OperationFailure"] as const).map(name =>
-        useCoreEvents(name, () => {
-          reported.push(name);
-        })
+      const stops = (["Webda.OperationRefused", "Webda.OperationFailure", "Webda.OperationDisabled"] as const).map(
+        name =>
+          useCoreEvents(name, ({ operationId, context }) => {
+            reported.push(`${name} ${operationId} ${context.getTransport()}`);
+          })
       );
       try {
         await assert.rejects(() => anonClient.callTool({ name: "Fixture.Flagged", arguments: {} }), /Unknown tool/);
       } finally {
         stops.forEach(stop => stop());
       }
-      assert.deepStrictEqual(reported, [], "a disabled tool does not exist: calling it is no refusal");
+      // A disabled tool does not exist: calling it is no refusal, and is reported as on the other transports. The
+      // listing reported nothing
+      assert.deepStrictEqual(reported, ["Webda.OperationDisabled Fixture.Flagged mcp"]);
 
       const betaClient = await this.connect("alice", { roles: ["beta"] });
       const betaTools = (await betaClient.listTools()).tools.map(t => t.name);

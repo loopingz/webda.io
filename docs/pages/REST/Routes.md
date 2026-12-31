@@ -6,16 +6,11 @@ To define a Route it is pretty simple.
 
 In a service define a method with a single parameter context
 
-```js title="src/myservice.ts"
-class Service {
-    ...
-    @Route("/hi", ["GET"])
-    myRoute(context: Context) {
-
-    }
-    ...
+```ts fragment title="src/myservice.ts"
+@Route("/hi", ["GET"])
+myRoute(context: WebContext) {
+  context.write("hi");
 }
-
 ```
 
 We use [uri-templates](https://www.npmjs.com/package/uri-templates) to parse uri

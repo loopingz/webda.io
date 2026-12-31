@@ -34,4 +34,23 @@ export class Publisher<T extends PublisherParameters = PublisherParameters> exte
     useLog("INFO", "Publishing post with ID:", postId);
     return { postId, status: "published" };
   }
+
+  /**
+   * Publish a post on another channel, step by step
+   * @param postId uuid of the post to publish
+   * @param channel where to publish it, with the credentials to use there
+   * @param channel.name name of the channel
+   * @param channel.token credentials of the channel
+   * @yields each step once it is done
+   */
+  @Operation()
+  async *syndicate(
+    postId: string,
+    channel: { name: string; token: string }
+  ): AsyncGenerator<{ step: string; channel: string }> {
+    setOperationSubject({ model: Post, key: postId });
+    for (const step of ["render", "send"]) {
+      yield { step, channel: channel.name };
+    }
+  }
 }

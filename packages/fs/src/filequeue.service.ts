@@ -164,13 +164,19 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
         if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
         continue;
       }
+      let body: string;
+      try {
+        body = fs.readFileSync(file).toString();
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+        // Deleted by its receiver since the folder was read: nothing to lock
+        fs.rmSync(file + ".lock", { force: true });
+        continue;
+      }
       const counter = file + ".deliveries";
       const deliveries = (fs.existsSync(counter) ? Number(fs.readFileSync(counter).toString()) : 0) + 1;
       fs.writeFileSync(counter, String(deliveries));
-      const messages = await this.deliver<L>(
-        [{ receipt: uid, deliveries, body: fs.readFileSync(file).toString() }],
-        proto
-      );
+      const messages = await this.deliver<L>([{ receipt: uid, deliveries, body }], proto);
       if (messages.length > 0) {
         return messages;
       }
@@ -209,21 +215,69 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
         continue;
       }
       const lockName = f + ".lock";
-      if (locks.has(lockName)) {
-        const lockFile = join(folder, lockName);
-        if (fs.lstatSync(lockFile).birthtimeMs < expireBefore) {
-          fs.unlinkSync(lockFile);
-        } else {
-          continue;
-        }
+      if (locks.has(lockName) && !this.releaseExpiredLock(join(folder, lockName), expireBefore)) {
+        continue;
       }
-      const birthtimeMs = fs.lstatSync(join(folder, f)).birthtimeMs;
+      // Deleted by its receiver since the folder was read
+      const birthtimeMs = fs.lstatSync(join(folder, f), { throwIfNoEntry: false })?.birthtimeMs ?? Infinity;
       if (birthtimeMs < oldestBirthtime) {
         oldestBirthtime = birthtimeMs;
         oldestUid = f.substring(0, f.length - 5);
       }
     }
     return oldestUid;
+  }
+
+  /**
+   * Tell whether a lock is older than the time a receiver keeps a message
+   *
+   * The time of its last write is the time it was taken. Where the file system does not record the creation of
+   * a file, Node.js gives the time its name or its links last changed instead, which {@link releaseExpiredLock}
+   * changes.
+   * @param lockFile - the path of the lock
+   * @param expireBefore - the time (ms) before which a lock is expired
+   * @returns true when the lock expired
+   */
+  protected lockExpired(lockFile: string, expireBefore: number): boolean {
+    return fs.lstatSync(lockFile).mtimeMs < expireBefore;
+  }
+
+  /**
+   * Remove the lock of a message once it expired
+   *
+   * Several receivers can find the same lock expired, and the first one locks the message again right after it
+   * removed the lock: a second one that removed the lock by its path would remove this new lock, and the two would
+   * get the message. The lock is renamed first, which only one receiver can do, then checked again under its new
+   * name: the lock that another receiver took in between is put back.
+   * @param lockFile - the path of the lock
+   * @param expireBefore - the time (ms) before which a lock is expired
+   * @returns true when the message is not locked anymore, false while it is
+   */
+  protected releaseExpiredLock(lockFile: string, expireBefore: number): boolean {
+    const taken = `${lockFile}.${randomUUID()}`;
+    try {
+      if (!this.lockExpired(lockFile, expireBefore)) {
+        return false;
+      }
+      fs.renameSync(lockFile, taken);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+      // Removed since the folder was read: with its message, or by another receiver that may lock it again
+      return true;
+    }
+    if (this.lockExpired(taken, expireBefore)) {
+      fs.unlinkSync(taken);
+      return true;
+    }
+    try {
+      // A link fails when the message was locked again meanwhile, where a rename would replace that lock
+      fs.linkSync(taken, lockFile);
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+    } finally {
+      fs.unlinkSync(taken);
+    }
+    return false;
   }
 
   /**

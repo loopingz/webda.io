@@ -1501,7 +1501,7 @@ class AsyncJobServiceTest extends AsyncTest {
       assert.ok(stubLaunch.callCount >= 2, `${stubLaunch.callCount} launches`);
       assert.strictEqual((await AsyncWebdaAction.ref(action.uuid).get()).status, "SCHEDULED");
       // A store that cannot be read does not end the loop
-      const query = stub((service as any).model, "query").rejects(new Error("store down"));
+      const query = stub(service as any, "launchDue").rejects(new Error("store down"));
       try {
         await run();
         assert.ok(query.callCount >= 2, `${query.callCount} reads`);
@@ -1589,6 +1589,185 @@ class AsyncJobServiceTest extends AsyncTest {
       assert.strictEqual(launched.length, 2);
     } finally {
       stubLaunch.restore();
+      delete useCore().getServices()["fake"];
+    }
+  }
+
+  @test
+  async aQueuedActionWhoseMessageIsLostIsSentAgain() {
+    const fakeService = new FakeService("fake", new ServiceParameters());
+    this.registerService(fakeService).resolve();
+    const { service, launches } = this.getServiceWithRunner(() => ({ mocked: true }));
+    // @ts-ignore
+    const queue: MemoryQueue = service.queue;
+    queue.initMetrics();
+    const parameters = service.getParameters();
+    const { relaunchDelay } = parameters;
+    parameters.relaunchDelay = 100;
+    const logs: string[] = [];
+    const log = stub(service, "log").callsFake((level: any, ...args: any[]) => {
+      if (level !== "INFO") logs.push(`${level} ${args[0]}`);
+    });
+    const send = stub(queue, "sendMessage").rejects(new Error("queue down"));
+    const sweep = () => service["launchDue"](Date.now());
+    const stored = async (uuid: string) => (await service["findJob"](uuid)).get();
+    const sent = () => send.getCalls().map(call => call.args[0]);
+    try {
+      // The launcher stopped before the message was sent
+      const action = new AsyncWebdaAction("fake", "scheduled");
+      await assert.rejects(() => service.launchAction(action), /queue down/);
+      send.resetHistory();
+      send.callThrough();
+      // Not before its delay
+      await sweep();
+      assert.deepStrictEqual(sent(), []);
+      await this.sleep(130);
+      await sweep();
+      const lost = await stored(action.uuid);
+      assert.deepStrictEqual(sent(), [{ uuid: action.uuid, type: "AsyncWebdaAction", __secretKey: lost.__secretKey }]);
+      assert.strictEqual(lost.__secretKey, action.__secretKey, "the secret of a launch does not change");
+      assert.strictEqual(lost.status, "QUEUED");
+      assert.strictEqual(lost.__relaunches, 1);
+      assert.deepStrictEqual(logs.splice(0), [
+        `WARN The action ${action.uuid} is still queued: its message is sent again (1)`
+      ]);
+      // The delay doubles: 200ms after the first time
+      await this.sleep(60);
+      await sweep();
+      assert.strictEqual(send.callCount, 1);
+      await this.sleep(180);
+      // Two schedulers find it: one sends the message
+      const read = async () => (await stored(action.uuid)).forUpdate();
+      await Promise.all((await Promise.all([read(), read(), read()])).map(copy => service["relaunchQueued"](copy)));
+      assert.strictEqual(send.callCount, 2);
+      assert.strictEqual((await stored(action.uuid)).__relaunches, 2);
+      assert.deepStrictEqual(logs.splice(0), [
+        `WARN The action ${action.uuid} is still queued: its message is sent again (2)`
+      ]);
+      // The two messages launch it once
+      await this.consumeAll(service);
+      assert.deepStrictEqual(launches, [action.uuid]);
+      assert.strictEqual((await stored(action.uuid)).__relaunchAt, 0);
+      send.resetHistory();
+
+      // A scheduler stopped after it took a scheduled action: the action has no secret yet
+      const scheduled = new AsyncWebdaAction("fake", "scheduled");
+      await service.scheduleAction(scheduled, Date.now() - 60000);
+      assert.strictEqual(await service["claimScheduled"](scheduled), true);
+      // The same for a cron tick whose action was created
+      const launch = stub(service, "launchAction").rejects(new Error("stopped"));
+      const cron = new CronDefinition("* * * * *", {}, "fake", "cron1", "", "Fake.Cron1");
+      await service.getCronExecutor(cron)({ date: new Date(60000) });
+      launch.restore();
+      logs.length = 0;
+      await sweep();
+      assert.deepStrictEqual(sent(), []);
+      await this.sleep(130);
+      await sweep();
+      const messages = sent().sort((a, b) => a.type.localeCompare(b.type));
+      assert.deepStrictEqual(
+        messages.map(({ uuid, type }) => ({ uuid, type })),
+        [
+          { uuid: `cron-${CronService.getExportId(cron)}-60`, type: "AsyncOperationAction" },
+          { uuid: scheduled.uuid, type: "AsyncWebdaAction" }
+        ]
+      );
+      for (const message of messages) {
+        const job = await stored(message.uuid);
+        assert.strictEqual(job.isJobSecret(message.__secretKey), true);
+        assert.strictEqual(job.type, message.type);
+        assert.strictEqual(job.__attempts, 0);
+        assert.strictEqual(job.__lastJobTime, 0);
+        assert.ok(job.__launch);
+      }
+      await this.consumeAll(service);
+      assert.strictEqual(launches.length, 3);
+      send.resetHistory();
+      logs.length = 0;
+
+      // A worker started the action since the scheduler read it, or it was deleted: no message
+      const started = new AsyncWebdaAction("fake", "scheduled");
+      await service.launchAction(started);
+      const deleted = new AsyncWebdaAction("fake", "scheduled");
+      await service.launchAction(deleted);
+      send.resetHistory();
+      const copies = [(await stored(started.uuid)).forUpdate(), (await stored(deleted.uuid)).forUpdate()];
+      await this.consumeAll(service);
+      await deleted.getRepository().delete(deleted.uuid);
+      await Promise.all(copies.map(copy => service["relaunchQueued"](copy)));
+      assert.deepStrictEqual(sent(), []);
+      assert.deepStrictEqual(logs, []);
+
+      // A store or a queue that fails is reported, and the next delay tries again
+      const failing = new AsyncWebdaAction("fake", "scheduled");
+      await service.launchAction(failing);
+      send.resetHistory();
+      const repository = failing.getRepository();
+      const patch = stub(repository, "patch").rejects(new Error("store down"));
+      try {
+        await service["relaunchQueued"]((await stored(failing.uuid)).forUpdate());
+      } finally {
+        patch.restore();
+      }
+      send.rejects(new Error("queue down"));
+      await service["relaunchQueued"]((await stored(failing.uuid)).forUpdate());
+      assert.deepStrictEqual(logs.splice(0), [
+        `ERROR Cannot send again the message of the queued action ${failing.uuid}`,
+        `WARN The action ${failing.uuid} is still queued: its message is sent again (1)`,
+        `ERROR Cannot send again the message of the queued action ${failing.uuid}`
+      ]);
+      assert.strictEqual((await stored(failing.uuid)).__relaunches, 1);
+
+      // Disabled
+      send.resetHistory();
+      send.callThrough();
+      parameters.relaunchDelay = 0;
+      await repository.patch(failing.uuid, { __relaunchAt: 1 } as any);
+      await sweep();
+      assert.deepStrictEqual(sent(), []);
+      // A day at most between two messages
+      parameters.relaunchDelay = 3600000;
+      const next = service["queuedFields"](30).__relaunchAt - Date.now();
+      assert.ok(next > 86399000 && next <= 86400000, `${next}ms`);
+    } finally {
+      parameters.relaunchDelay = relaunchDelay;
+      send.restore();
+      log.restore();
+      delete useCore().getServices()["fake"];
+    }
+  }
+
+  @test
+  async theSchedulerLaunchesEveryDueActionAFewAtATime() {
+    const fakeService = new FakeService("fake", new ServiceParameters());
+    this.registerService(fakeService).resolve();
+    const service = this.getValidService();
+    let running = 0;
+    let most = 0;
+    const launched = new Set<string>();
+    const launch = stub(service as any, "launchScheduled").callsFake(async (action: any) => {
+      most = Math.max(most, ++running);
+      await this.sleep(1);
+      launched.add(action.uuid);
+      running--;
+    });
+    try {
+      // More than a page of the store
+      const actions = Array.from({ length: 1005 }, () => new AsyncWebdaAction("fake", "scheduled"));
+      for (const action of actions) await service.scheduleAction(action, Date.now() - 60000);
+      // A scheduled operation has another model
+      const operation = new AsyncOperationAction("Fake.Cron1", new OperationContext());
+      await service.scheduleAction(operation, Date.now() - 60000);
+      const later = new AsyncWebdaAction("fake", "scheduled");
+      await service.scheduleAction(later, Date.now() + 3600000);
+      await service["launchDue"](Date.now());
+      assert.strictEqual(launched.size, 1006);
+      assert.ok(launched.has(operation.uuid));
+      assert.ok(!launched.has(later.uuid));
+      assert.strictEqual(launch.callCount, 1006);
+      assert.strictEqual(most, 10);
+    } finally {
+      launch.restore();
       delete useCore().getServices()["fake"];
     }
   }

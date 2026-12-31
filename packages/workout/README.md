@@ -70,6 +70,7 @@ useLog("ERROR", "Store connection failed", new Error("ECONNREFUSED"));
 // Scoped log level override (uses AsyncLocalStorage — propagates through async code)
 await useLogLevel("DEBUG", async () => {
   useLog("DEBUG", "Detailed trace", { query: "SELECT *" }); // visible
+  // declared elsewhere: runQuery, deploy
   await runQuery();
 });
 // Back to INFO level here — DEBUG no longer visible

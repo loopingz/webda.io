@@ -74,7 +74,8 @@ pnpm add @webda/hawk
   keys are read again after 10 seconds at most.
 - An entry of `origins` is an origin as browsers send it (`https://app.example.com`), compared exactly, or a regular
   expression prefixed with `regexp://` (`regexp://https://.*\.example\.com`). An entry of `permissions` is a regular
-  expression. Both must match the whole origin or URL.
+  expression. Both must match the whole origin or URL. The prefix is not the one of the `website` parameter of the
+  application, which is `regex:` (see [CORS](../../docs/pages/Security/CORS.md#the-website-parameter)).
 - The patterns are written by the owner of the key and tested against what any caller sends, so they are evaluated in
   a time proportional to the value, whatever they repeat: `(\d{1,3}\.){3}\d{1,3}` and `([a-z0-9-]+\.)*example\.com`
   are fine. In exchange a pattern has at most 512 characters, no backreference (`\1`), lookahead, lookbehind nor word

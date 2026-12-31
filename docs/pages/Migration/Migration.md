@@ -114,7 +114,7 @@ the encrypted values written since, see [Upgrade and rollback](../Concepts/Servi
 
 - Users whose session cookie is older than 7 days [log in again](#session-cookies-expire-and-can-be-ended).
 - Once you will not go back: remove `hashing.algorithm`, run `webda crypto reencrypt`, then set
-  `legacyEncryption: false` and `legacyTokens: false` (the v4 defaults). Schedule `webda crypto reencrypt` once per
+  `legacyEncryption: false` and `legacyTokens: false` (both default to `true`). Schedule `webda crypto reencrypt` once per
   [rotation period](#keys-of-the-cryptoservice-rotate-and-end).
 - End the access of the [users deleted before](#deleted-users), and ask the users to verify the
   [addresses never verified](#existing-unverified-accounts).
@@ -126,24 +126,31 @@ the encrypted values written since, see [Upgrade and rollback](../Concepts/Servi
   [former rights](#rights-of-the-service-account).
 - Only with encrypted values in YAML: move the data to a new key, and remove the former text.
 
-## Hardened-by-Default Changes in Webda 4.0
+## Security defaults to check in Webda 4.0
 
-Before `4.0.0` GA, several security-sensitive defaults were tightened so fresh deployments start hardened without extra
-configuration. If you are upgrading from Webda 3 or an early `4.0.0-rc`, note these defaults:
+Several security settings keep, by default, the value that lets an application upgraded from Webda 3 start: the
+hardened value is the one to set once the migration is over. Go through this list after the upgrade, and for a new
+application before its first deployment:
 
-| Area | Setting | New v4 Default | Previous / Upgrade Action |
+| Area | Setting | Default in v4 | What to set for production |
 | --- | --- | --- | --- |
-| **Crypto** | `CryptoService.legacyTokens` | `false` | Set `true` only during an active v3→v4 migration until legacy keys expire. |
-| **Crypto** | `CryptoService.legacyEncryption` | `false` | Set `true` only until `webda crypto reencrypt` finishes, then return to `false`. |
-| **Auth** | `Authentication.compatibility.v3` | `false` | Set `{ "v3": true }` only while migrating v3 `Ident` / `__password` rows via `webda auth migrate`. |
+| **Crypto** | `CryptoService.legacyTokens` | `true` | Set `false` once the tokens and HMACs issued by the earlier version are not needed any more: they are refused at once. An application that starts on Webda 4 sets it from its first start. |
+| **Crypto** | `CryptoService.legacyEncryption` | `true` | Set `false` once no instance of the earlier version runs and `webda crypto reencrypt` completed. An application that starts on Webda 4 sets it from its first start. |
+| **Auth** | `Authentication.compatibility.v3` | `{ "v3": true }` | Set `{ "v3": false }` once the report of `webda auth migrate` is clean, see [the migration of the authentication data](./Authentication-v3-to-v4.md). An application that starts on Webda 4 sets it from its first start. |
 | **HTTP Server** | `HttpServer.maxConnections` | `1000` | Caps concurrent connections per process; set `0` to disable the cap. |
-| **Containers** | `ContainerDeployer.user` | `"1000:1000"` | Built OCI images run as non-root by default; set `""` only if you explicitly need the base image user. |
+| **Containers** | `ContainerDeployer.user` | not set: the user of the base image, `root` for the default `node:26-slim` | Set `"1000:1000"` (the `node` user of the Node.js images) to run the image as a user that is not `root`. |
 | **Cloud Storage** | `S3Binary` / `StorageService` `allowedEndpoints` | Fail-closed (empty) | Custom S3/GCS endpoints must be listed explicitly in `allowedEndpoints` to prevent SSRF/credential leakage. |
-| **OIDC** | `OIDCVerifier` `jwks_uri` | HTTPS only for HTTPS issuers | `http://localhost` / `127.0.0.1` `jwks_uri` is only accepted when the configured `issuer` is itself loopback `http://`. |
+| **OIDC** | `OIDCVerifier` `jwks_uri` | `https://`, or `http://` for a loopback host | Nothing to set. An `http://` `jwks_uri` is accepted for `localhost`, `127.0.0.1` and `[::1]`, whatever the scheme of the issuer, and refused for any other host. |
+| **HTTP Server** | `HttpServer.trustedProxies` | `[]` | List the proxies in front of the application: a request with `X-Forwarded-*` headers from another address is answered `400`, it is not served with the headers ignored. |
 | **Passwords** | `Password` max byte length | `1024` bytes (`72` for bcrypt) | Rejects oversized passwords before KDF execution to prevent CPU/memory DoS. |
-| **License** | All `@webda/*` packages | `MIT` | Relicensed to MIT across the workspace. |
 
-See the [Production Hardening Checklist](../Security/ProductionHardening.md) for the full production verification list.
+The model that holds the keys of the `CryptoService` is `Webda/RegistryEntry`: map it to a store that every instance
+reaches.
+
+The `@webda/*` packages are published under the `LGPL-3.0-only` licence.
+
+See the [Production Hardening Checklist](../Security/ProductionHardening.md) for the security settings and
+[Running in production](../Deployments/Production.md) for the operational ones.
 
 ## Exposure of the models
 
@@ -888,6 +895,18 @@ releases of Webda 4 dropped the modifiers and the decorators, so code they accep
 `KubeRunner` gives `JOB_SECRET_KEY` to the job through a Secret owned by the Job, instead of a value of the Job. The name
 of the variable does not change. Give the service account of the application the right to create Secrets, and to delete
 Jobs, in the namespace of the Jobs: without the first one the launch fails.
+
+## `deliveries` column of the SQL queues
+
+`PostgresQueue` and `SQLiteQueue` count the deliveries of each message in a `deliveries` column of their table, and
+every receive writes it. With `autoCreateTable` (the default) the column is added to an existing table when the service
+starts. With `autoCreateTable: false`, add it before the upgrade, or every receive fails:
+
+```sql
+ALTER TABLE <table> ADD COLUMN deliveries INTEGER NOT NULL DEFAULT 0;
+```
+
+See [Limit the deliveries](../Modules/core/Queues.md#limit-the-deliveries).
 
 ## Messages of the queues and of the pub/sub
 
@@ -2167,6 +2186,110 @@ The [`InvitationService`](../Modules/runtime/InvitationService.md) changes:
 - The `emitterId` of the `ClusterService` is the one of the process, new at each start, and no longer the id of the
   machine: two processes of one host now receive the events of each other.
 
+## Leader leases, AMQP and SQS messages
+
+These changes came between two release candidates of Webda 4: check them when you upgrade from an earlier one.
+
+### Kubernetes Lease of the crons
+
+With a cluster service, `CronService` no longer follows the lease of the application: it has its own,
+[named `cron`](../Modules/core/Cluster.md#named-leases), that only the replicas running `webda cron` compete for. For
+`KubernetesClusterService` it is another Lease object, `<leaseName>-cron` (`leader-cron` by default), and a
+`MigrationStore` with `autoStart` takes `<leaseName>-migration-<store name>` the same way.
+
+**A Role exported before, when it names its Leases, names the one of the application only.** The replicas that run the crons cannot read the
+new Lease: no cron runs, and they log `Cannot acquire or renew the cluster lease leader-cron` as an `ERROR` at each
+`renewInterval`. Before you deploy the new version, export the rights again with `webda kubernetes rbac export` and
+apply the file: it names the Lease of the application and those the configured services declare.
+
+- A service of your own that leads with a named lease (`whenLeader(fn, stop, { lease: "reports" })`) lists it in
+  `getLeaderLeases()`, or the export does not know it.
+- An operation run by a cron that checked `useCluster().isLeader()` checks the lease of the application, which
+  another replica can hold: use `isLeader("cron")`.
+- `StoreClusterService` needs nothing: each named lease is one more entry of the Registry.
+
+### `acquireOrRenew` and `release` of a `ClusterService`
+
+A cluster service of your own now holds one lease per name. The two methods receive the lease they are called for,
+as `getLeaseName()` returns it (`leaseName`, or `<leaseName>-<name>`):
+
+```ts no-check
+// Before
+protected acquireOrRenew(): Promise<boolean>;
+protected release(): Promise<void>;
+```
+
+```ts fragment
+// After
+class MyClusterService extends ClusterService {
+  protected async acquireOrRenew(lease: string): Promise<boolean> {
+    return this.backend.acquire(lease, this.getInstanceId());
+  }
+
+  protected async release(lease: string): Promise<void> {
+    await this.backend.release(lease, this.getInstanceId());
+  }
+}
+```
+
+**An implementation that does not take the argument still compiles**, and answers for a single lease whatever the one
+asked: the replica that leads the application would also lead the crons without running them, or the reverse. Key
+what you store by `lease`.
+
+### AMQP: confirmed and persistent messages
+
+`sendMessage()` of `AMQPQueue` and `AMQPPubSubService` used to return as soon as the message was written to the
+socket. It now waits for the confirmation of the broker, and the messages are persistent:
+
+- `await sendMessage()` takes a round trip to the broker, and **rejects** when the broker refuses the message or when
+  the connection is lost before the confirmation: handle the rejection, the message may not be in the queue. While the
+  service reconnects it fails with `AMQP_NOT_CONNECTED`.
+- A sender that published many messages without waiting for each one now waits for them: send them in parallel
+  (`Promise.all`) rather than one after the other to keep the rate.
+- Persistent messages are written to disk by the broker when the queue is durable: they survive its restart, and cost
+  more than the transient ones.
+- `"confirm": false` and `"persistent": false` restore the former behaviour, one by one.
+- Each message of an `AMQPQueue` has a `messageId`. With `push`, the delay before a message that failed is delivered
+  again follows the failures of that message, no longer those of all the messages of the consumer.
+- A message that cannot be read is given back to the queue after the `workerDelayer` delay while polling too
+  (`push: false`): it used to stay unacknowledged until the channel closed.
+
+See [the module page](../Modules/amqp/README.md).
+
+### SQS FIFO: equal messages are all delivered
+
+For a FIFO queue, `SQSQueue.sendMessage()` set the hash of the content as `MessageDeduplicationId`: SQS dropped,
+without an error, a message equal to another one sent in the five minutes before. The id is now unique per call, so
+**two equal messages are two deliveries**; the retries of one call by the AWS client still send the same id.
+
+If you relied on SQS to drop the repeated messages, make the consumer idempotent, or leave the repetition out before
+you send. The content-based deduplication of the queue itself does not bring it back, since a message that has an id
+is not compared by its content.
+
+### Dead-letter queue of a queue
+
+`deadLetterQueue` is checked when the service starts: a name that is not a queue service, or that leads back to the
+queue through the dead-letter queues of the others, stops the start with an error naming the chain. Both used to show
+only when a message was moved. See [Queues](../Modules/core/Queues.md).
+
+### Google Cloud queue
+
+- An error of the subscription of `GoogleCloudQueue.consume()` (the subscription was deleted, the credentials are
+  refused) rejects the promise of the consumer, after an `ERROR` log: it used to end the process as an uncaught error.
+  Await the consumer, or handle its rejection, to restart it.
+- In `receiver` mode, `receiveMessage()` answers without a message that cannot be read, and gives it back to
+  Pub/Sub. `messageFailed(receipt)` is public: call it for a message you received and could not process, or nothing
+  else is received until its lease ends. `deleteMessage()` of a message that is not held throws an explicit error.
+
+### Async actions left `QUEUED`
+
+The scheduler of an `AsyncJobService` sends again the message of an action that is still `QUEUED` after
+`relaunchDelay` (10 minutes, doubled each time): an action whose launcher stopped before the message was sent is
+launched instead of staying queued forever. With a queue where the messages usually wait longer, raise it, or the
+queue receives messages that launch nothing. The scheduler also launches the scheduled operations
+(`PUT <url>/{operationId}?schedule=`), which it did not read, and every scheduled action whose time has come instead
+of the first page. See [Launch and retries](../Modules/async/README.md#launch-and-retries).
+
 ## Connections to PostgreSQL
 
 Opening a connection to PostgreSQL, for a store, a queue or a pub/sub, fails after 10 seconds instead of waiting for the
@@ -2782,6 +2905,30 @@ served in pages after reading every resource. Results without `ORDER BY` come in
 
 **File, Valkey and Kubernetes stores.** The token of a page without `ORDER BY` is the last key read, so an object
 deleted between two pages no longer makes the next page skip one. A numeric token issued before is still read.
+
+## Offline sync, GraphQL sockets and MCP: the rules of the operations
+
+**Offline sync.** `Sync.Push`, `Sync.Pull` and `Sync.Snapshot` apply the rules of the model operations they stand for
+(feature flags, permission, MFA, authorizers, `dryRun.enforce`) when the model is exposed by a `DomainService`:
+
+- a scoped token needs the model operations in its scope in addition to `Sync.*`, for example
+  `Sync.* Task.* Tasks.Query`;
+- a refused mutation is answered `rejected` with the code `FORBIDDEN`, a mutation in enforced dry mode with the new
+  code `DRY_RUN`; a refused pull or snapshot fails as a whole;
+- the audit gets one entry per mutation, and a rule that counts the calls of a model operation (fail2ban) counts the
+  pulls and the mutations;
+- an authorizer that does not read the input is asked once per operation and per request, not once per mutation.
+
+An application without authorizer, feature flag or MFA rule sees no difference.
+
+**GraphQL.** `limits.sockets` (10000) bounds the open WebSockets and `limits.addressOperations` (1000) the
+subscriptions of the anonymous sockets of one client address. Behind a proxy that is not trusted every client has the
+address of the proxy: set `trustedProxies`, or raise the limit. A subscription to a streaming operation asks the
+authorizers once, where it asked them twice.
+
+**MCP.** `sessionContext()` takes the request and returns an `McpOperationContext`, and `toolAccess()` takes that
+context in place of a session. A refused tool call is reported with the transport `mcp` and the address of the
+caller.
 
 ## Listeners of the operation events
 

@@ -65,6 +65,7 @@ import { toGitMarkers, fromGitMarkers } from "@webda/versioning";
 
 const withMarkers = toGitMarkers(mergeResult);
 // Conflicts shown as: <<<<<<< / ======= / >>>>>>>
+// declared elsewhere: openInEditor
 const edited = await openInEditor(withMarkers);
 const resolved = fromGitMarkers(edited, mergeResult);
 

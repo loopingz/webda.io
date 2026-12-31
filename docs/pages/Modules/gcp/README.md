@@ -58,6 +58,34 @@ Authentication uses Application Default Credentials. Set `GOOGLE_APPLICATION_CRE
 GOOGLE_APPLICATION_CREDENTIALS=/path/to/key.json webda serve
 ```
 
+### Firestore `ORDER BY`
+
+An `ORDER BY` gives the same results as in the other stores, a `null` or missing value first when ascending and last
+when descending, with one difference: the documents with the same values come by key in the direction of the last
+ordered field, as Firestore sorts them. After a descending field they come by descending key, where the other stores
+give them by ascending key. The order is the same whether Firestore or the store sorts.
+
+An order on one field needs no composite index: it is the query of Firestore, served by the index it keeps for each
+field. As for any Firestore query, a composite index is needed once the query also filters on another field, orders
+on several fields (declare it in `compoundIndexes`), or filters on `__type` in a collection shared by several models.
+
+| Case                                                         | What the store does                                                                                                                                                                         | Cost                                                                                                                                                             |
+| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Firestore has no index for the query                         | Reads every match and sorts them, and logs once a warning with the link of Firestore that creates the index                                                                                 | Every match is read for each page. The query of a client is refused past `maxItems` (`400`)                                                                      |
+| First page of an order on a field without filter             | Counts the documents of the query, and the ones with the ordered fields: Firestore leaves the documents without an ordered field out of an ordered query                                    | Two count aggregations, billed one read per 1000 documents counted                                                                                               |
+| Some documents lack the field, ascending order on one field  | Reads the documents without a value first, in the order of the keys, then the other ones as Firestore sorts them                                                                            | The first part reads every document of the query; within the limits of a client query, pages can be short or empty                                               |
+| Some documents lack the field, descending order on one field | Reads the documents with a value as Firestore sorts them, then the ones without a value by descending key: Firestore has no descending scan of the keys, so all of them are read and sorted | The pages of the first part cost their documents. Each page of the last part reads every document of the query; the query of a client is refused past `maxItems` |
+| Some documents lack a field, order on several ones           | Reads every match and sorts them                                                                                                                                                            | As without index                                                                                                                                                 |
+
+To keep an ordered query at the cost of its page, write the field on every document, `null` included: a field set to
+`null` is in the index, only a field that is not there is left out. A filter that Firestore applies on the ordered
+field (`rank > 0 ORDER BY rank DESC`) also skips the count: no document without the field can match. The emulator
+does not ask for composite indexes: a missing one only shows on Google Cloud, as the warning above.
+
+The continuation token of a query read in two parts starts with the part (`n` or `v`): it is refused by a query that
+is not read that way. Texts are sorted by Firestore on their UTF-8 bytes, which differs from the code units of the
+other stores for the characters above `U+FFFF` only.
+
 ### Storage emulator
 
 The GCS client authenticates every request, even on a custom `endpoint`. With an emulator such as

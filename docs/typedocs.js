@@ -3,7 +3,11 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const { githubLinks, siteLinks } = require("./readme-links");
+const { githubLinks, modulePage } = require("./readme-links");
+
+// `--check` writes nothing: it builds each module page and fails when the one of pages/Modules differs
+const check = process.argv.includes("--check");
+const problems = [];
 
 const readmeDir = fs.mkdtempSync(path.join(os.tmpdir(), "webda-typedoc-"));
 
@@ -19,9 +23,6 @@ function linkSafeReadme(packageName) {
   fs.writeFileSync(target, githubLinks(fs.readFileSync(source, "utf8"), packageName));
   return target;
 }
-
-const headerMarkup = "\n<!-- README_HEADER -->\n";
-const footerMarkup = "\n<!-- README_FOOTER -->\n";
 
 // Clean dir
 function cleanDir(dir) {
@@ -75,7 +76,8 @@ fs.readdirSync("../packages")
   )
   .map(packageName => {
     const entry = resolveEntry(packageName);
-    cleanDir(`typedoc/${packageName}`);
+    const out = check ? path.join(readmeDir, "out", packageName) : `typedoc/${packageName}`;
+    cleanDir(out);
     console.log(`Building typedoc for ${packageName}`);
     try {
       const readme = linkSafeReadme(packageName);
@@ -89,7 +91,7 @@ fs.readdirSync("../packages")
           "--plugin",
           "typedoc-plugin-markdown",
           "--out",
-          `typedoc/${packageName}`,
+          out,
           "--exclude",
           "**/*+(index|.spec|.e2e).ts",
           "--excludePrivate",
@@ -104,42 +106,34 @@ fs.readdirSync("../packages")
       );
     } catch (e) {
       console.warn(`Skipping ${packageName}: typedoc build failed`);
+      problems.push(`${packageName}: typedoc build failed`);
       return;
     }
-    if (!fs.existsSync(`typedoc/${packageName}/README.md`)) {
+    if (!fs.existsSync(`${out}/README.md`)) {
       console.warn(`Skipping ${packageName}: no README.md produced`);
+      problems.push(`${packageName}: no README.md produced`);
+      return;
+    }
+    const targetPage = `pages/Modules/${packageName}/README.md`;
+    const page = modulePage(fs.readFileSync(`${out}/README.md`, "utf8"), {
+      packageName,
+      npmName: readPackageName(packageName),
+      videoBlock: extractVideoBlock(targetPage),
+      hasPage: name => fs.existsSync(`../packages/${name}/README.md`) && fs.existsSync(`pages/Modules/${name}`)
+    });
+    if (check) {
+      if (!fs.existsSync(targetPage) || fs.readFileSync(targetPage, "utf8") !== page.site) {
+        problems.push(`${targetPage} is not the page generated from packages/${packageName}/README.md`);
+      }
       return;
     }
     if (fs.existsSync(`../packages/${packageName}/CHANGELOG.md`)) {
       console.log(`Copying CHANGELOG for ${packageName}`);
       fs.copyFileSync(`../packages/${packageName}/CHANGELOG.md`, `typedoc/${packageName}/CHANGELOG.md`);
     }
-    // Remove header and footer from the README
-    let newReadme = fs.readFileSync(`typedoc/${packageName}/README.md`, "utf8").toString();
-    if (newReadme.includes(headerMarkup)) {
-      newReadme = newReadme.substring(newReadme.indexOf(headerMarkup) + headerMarkup.length);
-    }
-    if (newReadme.includes(footerMarkup)) {
-      newReadme = newReadme.substring(0, newReadme.indexOf(footerMarkup));
-    }
-    const npmName = readPackageName(packageName);
-    const targetPage = `pages/Modules/${packageName}/README.md`;
-    // The video of a module is in its package README; the one of the page is kept for a package without it
-    const videoBlock = newReadme.includes("<!-- webda-video:") ? "" : extractVideoBlock(targetPage);
-    newReadme = `---\nsidebar_label: "${npmName}"\n---\n# ${packageName}${videoBlock}\n${newReadme}`;
-
     fs.mkdirSync(`pages/Modules/${packageName}`, { recursive: true });
-    // Without a package README, typedoc's README is its index, whose links are relative to the typedoc
-    // section: point them at the typedoc routes so the copy in pages/Modules does not break the build
-    const pageReadme = siteLinks(
-      newReadme.replace(
-        /\]\((?![a-z]+:|#|\/)([^)\s]+?)\.md(#[^)\s]*)?\)/g,
-        (_match, target, anchor) => `](/typedoc/${packageName}/${target}${anchor ?? ""})`
-      ),
-      packageName,
-      name => fs.existsSync(`../packages/${name}/README.md`) && fs.existsSync(`pages/Modules/${name}`)
-    );
-    fs.writeFileSync(targetPage, pageReadme);
+    fs.writeFileSync(targetPage, page.site);
+    let newReadme = page.typedoc;
     // Add globals to the README
     if (fs.existsSync(`typedoc/${packageName}/globals.md`)) {
       const globals = fs.readFileSync(`typedoc/${packageName}/globals.md`, "utf8").toString();
@@ -151,6 +145,17 @@ fs.readdirSync("../packages")
     console.log("Updating README for", packageName);
     fs.writeFileSync(`typedoc/${packageName}/README.md`, newReadme);
   });
+
+if (check) {
+  fs.rmSync(readmeDir, { recursive: true, force: true });
+  if (problems.length) {
+    console.error(problems.join("\n"));
+    console.error("Edit packages/<package>/README.md, then run `pnpm run update:typedoc` in docs and commit both");
+    process.exit(1);
+  }
+  console.log("The module pages are the ones generated from the package READMEs");
+  process.exit(0);
+}
 
 // Need to replace ${ in all files but for now handle a case by case
 ["typedoc/core/interfaces/KeysRegistry.md"].forEach(file => {

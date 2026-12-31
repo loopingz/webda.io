@@ -252,6 +252,56 @@ when the service stops, with their secrets [redacted](../core/Logging.md#redacti
 | `endpoint`            | string  | —             | No       | Custom endpoint (LocalStack)                                         |
 | `credentials`         | object  | the AWS environment variables | No | Static credentials. Can be encrypted with `webda config encrypt` |
 
+## CloudFormationDeployer parameters
+
+The parameters of a `Webda/CloudFormationDeployer` unit of a deployment file. The objects (`Lambda`, `APIGateway`,
+`Policy`, `Role`...) take the properties of the CloudFormation resource they create, with the ones described in the
+[API reference](/typedoc/aws/).
+
+<!-- webda-parameters: aws Webda/CloudFormationDeployer -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `accessKeyId` | string | — | AWS_ACCESS_KEY_ID to use |
+| `APIGateway` | object | — | Create an API Gateway for the Lambda function |
+| `APIGatewayBasePathMapping` | object | — | Base path mapping of the custom domain |
+| `APIGatewayDeployment` | object | — | Properties of the API Gateway deployment |
+| `APIGatewayDomain` | object | — | Custom domain of the API Gateway |
+| `APIGatewayImportOpenApi` | string | — | Import Open API to APIGateway |
+| `APIGatewayStage` | object | — | Properties of the API Gateway stage |
+| `AssetsBucket` | string | — | AssetsBucket to copy Lambda package, CloudFormation template and OpenAPI definitions |
+| `AssetsPrefix` | string | — | Prefix to use when copying to the AssetsBucket |
+| `AWSAccountId` | string | — | AWS Account Id |
+| `Certificates` | object | — | SSL certificates to create |
+| `ChangeSetType` | "CREATE" \| "IMPORT" | — | CREATE is the default |
+| `CustomResources` | any | — | Any additional CloudFormation resources |
+| `Description` | string | — | Description of the stack and the OpenAPI https://github.com/loopingz/webda.io/issues/17 |
+| `DomainName` | string | — | Default DomainName |
+| `endpoints` | object | — | Endpoints to use by differents services Usefull to test with localstack or other AWS emulations |
+| `Fargate` | object | — | Add the ECS tasks principal to the generated Role |
+| `FileName` | string | — | Name of the template on the AssetsBucket |
+| `Format` | "JSON" \| "YAML" | `"JSON"` | Format for CloudFormation template |
+| `Image` | string | — | Container image of the application, built separately (`webda container build`) |
+| `KeepPackage` | boolean | — | Keep locally the Lambda package after S3 uploads |
+| `Lambda` | object | — | Deploy a Lambda package with your application |
+| `LambdaPackager` | object | — | How to build the Lambda package |
+| `name` | string | — | Name of the unit |
+| `OpenAPIFileName` | string | — | Name of your OpenAPI inside the AssetsBucket |
+| `OpenAPITitle` | string | — | Title for your OpenAPI definition https://github.com/loopingz/webda.io/issues/17 |
+| `Policy` | object | — | Policy to create |
+| `region` | string | — | AWS_REGION to use (defaults to the `AWS_DEFAULT_REGION` environment variable, then `us-east-1`) |
+| `Resources` | any | — | Add the CloudFormation contributions of the application services (`CloudFormationContributor`) |
+| `ResourcesToImport` | any[] | — | Resources to import in the template |
+| `Role` | object | — | Role to create |
+| `secretAccessKey` | string | — | AWS_SECRET_ACCESS_KEY to use |
+| `sessionToken` | string | — | AWS_SESSION_TOKEN Token |
+| `StackName` | string | — | Name of the CloudFormation stack (defaults to the unit name) |
+| `StackOptions` | any | — | Options of the stack: Tags, NotificationARNs, ... |
+| `Statics` | object[] | — | Deploy static website |
+| `Tags` | object[] \| object | — | Default Tags to use with resources created by deployers |
+
+<!-- /webda-parameters -->
+
 ## Commands
 
 The `route53` and `copyTable` commands need no service in the configuration: the command line adds `Webda/AWSCommands`

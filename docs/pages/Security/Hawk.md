@@ -16,7 +16,9 @@ A key can restrict what it is used for:
   which must match the whole URL of the request;
 - `origins`: the origins whose pages may use the key, each one an origin as browsers send it
   (`https://app.example.com`), compared exactly, or a regular expression prefixed with `regexp://`
-  (`regexp://https://.*\.example\.com`);
+  (`regexp://https://.*\.example\.com`). The prefix is not the one of the
+  [`website` parameter](./CORS.md#the-website-parameter), which is `regex:`: an entry of `origins` written with
+  `regex:` is refused when the key is saved;
 - `whitelist`: the IPv4 or IPv6 addresses, or the subnets (`10.0.0.0/8`), the key may be used from.
 
 ```json

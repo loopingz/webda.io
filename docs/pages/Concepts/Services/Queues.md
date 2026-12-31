@@ -29,3 +29,9 @@ Every queue service takes these parameters, with the ones of its own that its mo
 | `workerDelayer`     | `{ "type": "exponential", "interval": 1000 }` | Wait between two failed attempts to process messages: `type` is `exponential` or `linear`, `interval` is in milliseconds                                      |
 | `idleDelayer`       | `{ "type": "exponential", "interval": 50 }` | Wait between two receives that return no message, for the queues that answer at once when they are empty. The time spent in the receive is deducted |
 | `maxIdleDelay`      | `250`                                      | Most milliseconds of this wait: the delay of the first message after an idle period                                                          |
+
+`MemoryQueue`, `FileQueue`, `SQLiteQueue`, `PostgresQueue` and `ValkeyQueue` also take `maxDeliveries` and
+`deadLetterQueue`, to stop delivering a message that always fails: see
+[Limit the deliveries](../../Modules/core/Queues.md#limit-the-deliveries). The queues of a broker (SQS, RabbitMQ,
+Pub/Sub, Service Bus) leave it to the broker, see
+[Queues of a broker](../../Modules/core/Queues.md#queues-of-a-broker).

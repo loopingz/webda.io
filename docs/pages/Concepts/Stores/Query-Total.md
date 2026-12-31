@@ -54,6 +54,8 @@ SDK (`@webda/sdk`): pass `count: true` to a query. The next pages of the same qu
 first page, without asking the server to count again; the offline client counts its replica:
 
 ```typescript fragment
+import { withContinuation } from "@webda/sdk/client";
+
 const page = await api.Task.query("status = 'open' LIMIT 50", { count: true });
 page.total; // { value: 1234, relation: "eq" }, undefined when the model does not allow it
 const next = await api.Task.query(withContinuation("status = 'open' LIMIT 50", page.continuationToken), {

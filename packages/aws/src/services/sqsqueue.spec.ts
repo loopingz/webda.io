@@ -121,6 +121,24 @@ class SQSQueueTest extends QueueTest {
   }
 
   @test
+  @timeout(60000)
+  async aConsumerSurvivesAFailedCallbackAndAnUnreadableMessage() {
+    const sqs = new SQS(localstackParams);
+    // Its own queue: a failed message is visible again after a second
+    await sqs.createQueue({ QueueName: "webda-test-failures", Attributes: { VisibilityTimeout: "1" } });
+    const url = `${LOCALSTACK}/000000000000/webda-test-failures`;
+    this.queue.getParameters().queue = url;
+    this.queue.getParameters().WaitTimeSeconds = 1;
+    await this.consumeFailures(
+      this.queue,
+      async body => {
+        await sqs.sendMessage({ QueueUrl: url, MessageBody: body });
+      },
+      30000
+    );
+  }
+
+  @test
   async aMessageThatCannotBeReadDoesNotHideItsBatch() {
     const mock = mockClient(SQS);
     mock.on(ReceiveMessageCommand).resolves({

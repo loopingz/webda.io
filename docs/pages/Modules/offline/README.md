@@ -159,6 +159,86 @@ whether or not the caller may read the object. It holds a cursor, so the time of
 A caller can learn that something of the model changed, when, and about how often. If that is sensitive, do not give
 these callers the permission on the `Sync.Watch` operation: their clients still sync on `syncInterval`.
 
+### The rules of the model operations
+
+When a `DomainService` exposes a synced model, a sync also asks the rules of the model operations it stands for, with
+the code every transport uses: the feature flags, the `permission` of the operation, its `maxMfaAge`, the operation
+authorizers (token scopes, IAM policies, `Fail2BanService`, your own), the `Webda.BeforeOperation` listeners and the
+dry mode. They come on top of the rules of `Sync.Pull`, `Sync.Snapshot` and `Sync.Push` themselves, and of the ones of
+the model (`canAct`, `@Restrict`) described above.
+
+| Sync                                        | Operation asked                                          |
+| ------------------------------------------- | -------------------------------------------------------- |
+| `create` mutation                           | `<Model>.Create`                                         |
+| `patch` mutation                            | `<Model>.Patch`, `<Model>.Update` for a model without it |
+| `delete` mutation                           | `<Model>.Delete`                                         |
+| Pull and snapshot, each model of the scopes | `<Models>.Query` and `<Model>.Get`                       |
+
+The operation is the one the `DomainService` registered for the model, whatever its id. Nothing is asked for an
+operation that is not registered: a model no service exposes, or an action the service does not generate. Such a model
+syncs with the rules of `Sync.*` and of the model only, and so does an application with no rule on its model
+operations. To close an action of a model on every transport, sync included, use `@Restrict`.
+
+A token with a scope needs the model operations next to the sync ones, for example `Sync.* Task.* Tasks.Query`.
+
+#### Push
+
+Each mutation goes through its operation in three steps:
+
+1. **Before anything is read**, what does not depend on the input: the feature flags, the `permission`, the second
+   factor, and the authorizers declared with `needsInput: false`. The others are asked in probe mode ("could this caller
+   call it with some input?"). This step is asked **once per operation and request**, whatever the number of
+   mutations: an authorizer that counts the calls counts one per operation in a push.
+2. The checks of the mutation, as before: `canAct`, the links, the validation, the revision.
+3. **Right before the write**, with the input: the authorizers that read the input, for each mutation, then the
+   `Webda.BeforeOperation` listeners, then the dry mode. The input holds the key fields and what is written: the
+   sanitized input of a create, the attributes a patch changes (with `_rev`), only the key for a delete. This step is
+   skipped when no authorizer reads the input.
+
+| The operation                                                | The mutation                                                                                    |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| is refused (permission, second factor, authorizer, listener) | is rejected with `FORBIDDEN` and the message of the refusal                                     |
+| is turned off by a feature flag                              | is rejected with `FORBIDDEN`, `Operation <op> is not available on <model>`, as with `@Restrict` |
+| runs dry (`dryRun.enforce`)                                  | passes every check, is not written, and is rejected with `DRY_RUN`                              |
+
+The other mutations of the request are handled. The `dryRun` mode of the operation is not read: a mutation is never
+run by a method that handles the dry mode itself.
+
+Each mutation that has a result is reported as a call of its operation, on the context of the push
+(`context.getExtension("operation")` is `Sync.Push`, the `operationId` of the event is the model operation):
+
+- `Webda.OperationSuccess` once it is applied, also with `dryRun: true` for one that ran dry, after
+  `Webda.OperationDryRun`;
+- `Webda.OperationFailure` when it is rejected or a conflict. Its error is a `Forbidden`, a `NotFound`, a `Conflict`
+  (conflict, `KEY_IN_USE`) or a `BadRequest`;
+- `Webda.OperationRefused` when a rule of the operation refused it: once per request for the first step, for each
+  mutation for the third;
+- `Webda.OperationDisabled`, once per operation and request, and no failure, as for a call of a disabled operation.
+
+The events carry the `subject` (model and key) and the `arguments` with their secrets masked: the input of a create,
+the key then the attributes written for a patch, the key for a delete. The `AuditService` records one entry per
+mutation next to the one of `Sync.Push`, and the rules of `Fail2BanService` on the model operations count each
+mutation. Nothing is sent for a malformed mutation, for the replay of a mutation a previous request applied, for a
+mutation left for the next request, nor for the delete of an object that is already gone.
+
+#### Pull and snapshot
+
+For each model of the scopes, `<Models>.Query` is asked as in the first step above, then by the authorizers that read
+the input with `{ query }`, the query of each scope. `<Model>.Get` is asked once per model, without a key: the objects
+are not submitted one by one to the authorizers. A rule that depends on the object belongs to `canAct` and
+`getPermissionQuery`.
+
+A refusal fails the whole request with the error of the model operation: `404` for an operation a feature flag turns
+off, `403`, or the error that asks for the second factor. `Webda.OperationRefused` then `Webda.OperationFailure` are
+sent for the model operation. A read that is allowed sends nothing for the model operations: the audit has the entry
+of `Sync.Pull` or `Sync.Snapshot`. `Sync.Watch` reads no object and asks nothing of the model operations.
+
+#### Cost
+
+The model operations are found in one pass over the registered operations per request. No store is read for these
+rules by the service: a push of 90 mutations makes the same repository calls with and without them, and what an
+authorizer or a listener costs is paid once per operation, or once per mutation when it reads the input.
+
 ### What is kept of a deleted object
 
 Only the callers that could read an object are told that it was deleted. The service has to ask the read permission
@@ -262,6 +342,7 @@ await client.start();
 
 const tasks = client.collection<Task>("MyApp/Task");
 await tasks.create({ title: "Write docs" });
+// declared elsewhere: render
 tasks.on("change", evt => render());
 ```
 
@@ -357,7 +438,8 @@ side. Editing an object that no longer exists on the server is such a conflict; 
 A rejected mutation carries one of these codes: `NOT_SYNCED` (model not handled by the service), `INVALID` (malformed
 mutation, unknown op, or a delta that is malformed, does not apply to the object or is past the limits), `INVALID_KEY`,
 `KEY_IN_USE` (create on an existing key the user cannot read), `NOT_FOUND` (an object the user cannot read:
-indistinguishable from a missing one), `FORBIDDEN`, `VALIDATION` (model validation failed), `BUSY` and `INTERNAL`. The
+indistinguishable from a missing one), `FORBIDDEN`, `VALIDATION` (model validation failed), `DRY_RUN` (the model operation runs dry, see
+[The rules of the model operations](#the-rules-of-the-model-operations)), `BUSY` and `INTERNAL`. The
 change stays in `error` until it is edited, deleted or discarded. When it was already edited or deleted while the refusal
 was on its way, what it holds now is sent instead.
 
@@ -391,7 +473,7 @@ replica stores the same envelope; with the `sealed` option the collections open 
 `@webda/sealed-client`:
 
 ```ts fragment
-import { sealedFields } from "@webda/offline/client";
+import { isSealed, sealedFields } from "@webda/offline/client";
 
 const client = new OfflineClient({
   ...options,
@@ -402,6 +484,7 @@ const client = new OfflineClient({
   }
 });
 const note = await notes.get(uuid); // note.content is the plaintext while the vault is unlocked
+// declared elsewhere: showLockedPlaceholder
 if (isSealed(note.content)) showLockedPlaceholder(); // the vault is locked, or the value did not open
 await notes.patch(uuid, { content: await vault.seal(value, { modelType: "MyApp/Note", uuid, field: "content" }) });
 ```

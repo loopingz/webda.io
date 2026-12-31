@@ -30,14 +30,11 @@ import {
   sanitizeQueryLiterals,
   renewMarkdownBudget,
   callOperation,
-  canCallOperation,
   CONDITIONED_QUERY,
   shareReadGroup,
   parseSubjectKey,
   parseOperationQuery,
   modelKeyInput,
-  readOperationBody,
-  isOperationEnabled,
   createOperationFilter,
   operationPatternMatches,
   getExposureRules,
@@ -473,11 +470,12 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    */
   modelFields: Record<string, GraphQLModelFields> = {};
   /**
-   * The WebSockets running operations for each user, see `limits.userOperations`
+   * The WebSockets running operations for each user (`user:<id>`, see `limits.userOperations`), and for each address
+   * the ones opened without user (`address:<address>`, see `limits.addressOperations`)
    */
   protected userSockets: Map<string, Set<SocketOperations>>;
   /**
-   * The users a WebSocket ran operations for
+   * The users, or the address, a WebSocket ran operations for
    */
   protected socketUsers: WeakMap<SocketOperations, Set<string>>;
   /**
@@ -1190,6 +1188,11 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       http.on("upgrade", (req: IncomingMessage & { webdaContext?: WebContext }, socket: Duplex, head: Buffer) => {
         runWithInstanceStorage(storage, () => {
           if (req.url !== this.parameters.url) return;
+          // Before anything is read of the request: an open socket keeps memory and a session watcher, whoever opened it
+          if (this.wss.clients.size >= this.parameters.limits.sockets) {
+            socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+            return;
+          }
           (async () => {
             const httpServer: any = Object.values(useCore().getServices()).find(
               s => (s as any)?.server === http && typeof (s as any).getContextFromRequest === "function"
@@ -1888,20 +1891,30 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     this.countOperation(context);
     const ctx = new GraphQLOperationContext(context, input, this.modelsMap[op.output] ? chunk => chunk : publicCopy);
     await ctx.init();
-    if (!(await isOperationEnabled(ctx, id, op))) {
-      throw operationError(new WebdaError.NotFound(`${id} Unknown`));
+    // One call, as for a query: the checks, their events and the method. What refuses it before the operation starts
+    // (a feature flag, the caller, the input) is the error of the subscription, what fails afterwards ends the stream
+    let started = false;
+    let refusal: unknown;
+    await new Promise<void>(resolve => {
+      const off = useCoreEvents("Webda.BeforeOperation", evt => {
+        if (evt.context !== ctx) return;
+        off();
+        started = true;
+        resolve();
+      });
+      whileSessionLives(ctx, () => callOperation(ctx, id)).then(
+        () => ctx.finish(),
+        err => {
+          if (started) return ctx.fail(err);
+          off();
+          refusal = err;
+          resolve();
+        }
+      );
+    });
+    if (!started) {
+      throw operationError(refusal);
     }
-    // Authorized before the input is read, then on the input the operation will receive: the sanitized one
-    if (
-      !(await canCallOperation(ctx, id, { step: "access" })) ||
-      !(await canCallOperation(ctx, id, { input: await readOperationBody(ctx, id), step: "input" }))
-    ) {
-      throw operationError(new WebdaError.Forbidden(`${id} PermissionDenied`));
-    }
-    whileSessionLives(ctx, () => callOperation(ctx, id)).then(
-      () => ctx.finish(),
-      err => ctx.fail(err)
-    );
     return ctx.chunks();
   }
 
@@ -2681,29 +2694,33 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
 
   /**
    * Refuse the operation a WebSocket starts when the socket, or the sockets of its user, already run too many: each
-   * subscription keeps listeners, and checks every event of its model again
+   * subscription keeps listeners, and checks every event of its model again. The sockets opened without user are added
+   * up per address
    * @param socket - the socket, as graphql-ws knows it: the operation being started is already one of its own
    * @returns the error to answer, undefined to run the operation
    */
   protected refuseSocketOperation(socket: SocketOperations): GraphQLError[] | undefined {
-    const { socketOperations, userOperations } = this.parameters.limits;
+    const { socketOperations, userOperations, addressOperations } = this.parameters.limits;
     const running = (one: SocketOperations) => Object.keys(one.subscriptions).length;
     if (running(socket) > socketOperations) {
       return [
         limitError(`A WebSocket runs at most ${socketOperations} operations at the same time`, "TOO_MANY_SUBSCRIPTIONS")
       ];
     }
-    const user = (socket.extra as { context?: WebContext } | undefined)?.context?.getCurrentUserId();
-    if (!user) return undefined;
-    const sockets = this.userSockets.get(user) ?? new Set();
-    this.userSockets.set(user, sockets.add(socket));
-    this.socketUsers.set(socket, (this.socketUsers.get(socket) ?? new Set<string>()).add(user));
+    const context = (socket.extra as { context?: WebContext } | undefined)?.context;
+    const user = context?.getCurrentUserId();
+    // Without user, the sockets of an address are added up: an anonymous caller opens as many sockets as it wants
+    const owner = user ? `user:${user}` : `address:${context?.getHttpContext()?.getClientIp() ?? ""}`;
+    const limit = user ? userOperations : addressOperations;
+    const sockets = this.userSockets.get(owner) ?? new Set();
+    this.userSockets.set(owner, sockets.add(socket));
+    this.socketUsers.set(socket, (this.socketUsers.get(socket) ?? new Set<string>()).add(owner));
     let total = 0;
     for (const one of sockets) total += running(one);
-    if (total > userOperations) {
+    if (total > limit) {
       return [
         limitError(
-          `The WebSockets of a user run at most ${userOperations} operations at the same time`,
+          `The WebSockets ${user ? "of a user" : "opened without user from an address"} run at most ${limit} operations at the same time`,
           "TOO_MANY_SUBSCRIPTIONS"
         )
       ];

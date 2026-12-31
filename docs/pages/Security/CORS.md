@@ -68,6 +68,10 @@ It is never compared with the host of the API. Three rules keep a pattern from a
 
 The application logs a warning at start for a pattern that breaks one of the last two.
 
+The prefix is `regex:` in `website` and in `csrfOrigins`. The `origins` of a [Hawk](./Hawk.md) API key write the same
+thing with another prefix, `regexp://`. Neither accepts the prefix of the other: a `regexp://` entry of `website` is
+not a pattern, and no origin matches it.
+
 The `Origin` header is sent by any caller, so a pattern is evaluated in a time proportional to the origin, whatever it
 repeats, and an origin longer than 512 characters is refused. In exchange a pattern has no backreference (`\\1`),
 lookahead, lookbehind (`(?!`, `(?<=`) nor word boundary (`\\b`): one that has is ignored, with a warning that names what

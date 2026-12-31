@@ -42,6 +42,10 @@ webda -d production package              # writes dist/webda
 webda -d production package -o build/app # any empty folder
 ```
 
+The command is the one of the `Webda/ApplicationPackager` service, which the command line adds to the application for
+this run: it takes no parameter and is not to be declared in the configuration, where it is left out of the packaged
+one.
+
 The folder contains the application files, its production `node_modules`, the deployed `webda.config.json`
 and the `.webda/packaged.json` marker. Run it with `webda serve`, without `-d`: no deployment files are
 needed and the modules are not scanned at startup. The deployment units (deployers) are not part of the

@@ -35,7 +35,10 @@ import {
   Session,
   WebContext,
   WebdaError,
+  registerOperationAuthorizer,
   registerUserResolver,
+  unregisterOperationAuthorizer,
+  useCoreEvents,
   useInstanceStorage,
   useRouter,
   useService
@@ -492,6 +495,80 @@ class GraphQLOperationsTest extends WebdaApplicationTest {
     })) as AsyncIterableIterator<any>;
     assert.deepStrictEqual(plain((await allowed.next()).value.data), { fixtureGuarded: { index: 1 } });
     await allowed.return!();
+  }
+
+  @test
+  async aSubscriptionIsOneCallOfItsOperation() {
+    const events: string[] = [];
+    const stops = (
+      ["BeforeOperation", "OperationSuccess", "OperationFailure", "OperationRefused", "OperationDisabled"] as const
+    ).map(name =>
+      useCoreEvents(`Webda.${name}`, ({ operationId }) => {
+        events.push(`${name} ${operationId}`);
+      })
+    );
+    const asked: any[][] = [];
+    const exact: any = async (_ctx: any, id: string, _op: any, { probe }: any) => {
+      if (id !== "Fixture.Ticks") return true;
+      // Another call starts meanwhile: it is not the one the subscription waits for
+      await this.run("{ fixtureVersion }");
+      return !!asked.push(["exact", id, probe]);
+    };
+    const reading: any = async (_ctx: any, id: string, _op: any, { probe, input }: any) =>
+      id !== "Fixture.Ticks" || !!asked.push(["reading", id, probe, input]);
+    registerOperationAuthorizer(exact, { needsInput: false });
+    registerOperationAuthorizer(reading);
+    const open = (source: string, user?: string) =>
+      subscribe({ schema: this.schema(), document: parse(source), contextValue: this.context(user) }) as any;
+    registerGraphQLFixture();
+    useInstanceStorage().operations["Fixture.FlaggedSub"] = {
+      ...useInstanceStorage().operations["Fixture.Guarded"],
+      id: "Fixture.FlaggedSub",
+      featureFlag: "sub-flag",
+      permission: undefined,
+      graphql: { subscription: "fixtureFlaggedSub" }
+    } as any;
+    this.service.generateSchema();
+    try {
+      // The authorizers are asked as for any call: once each before the input, once with it
+      const stream = await open("subscription { fixtureTicks(n: 1) { index } }");
+      assert.deepStrictEqual(plain((await stream.next()).value.data), { fixtureTicks: { index: 1 } });
+      fixtureState.open();
+      assert.strictEqual((await stream.next()).done, true);
+      await until(() => events.length === 4);
+      assert.deepStrictEqual(asked, [
+        ["exact", "Fixture.Ticks", false],
+        ["reading", "Fixture.Ticks", true, undefined],
+        ["reading", "Fixture.Ticks", false, { n: 1 }]
+      ]);
+      assert.deepStrictEqual(events.splice(0), [
+        "BeforeOperation Fixture.Version",
+        "OperationSuccess Fixture.Version",
+        "BeforeOperation Fixture.Ticks",
+        "OperationSuccess Fixture.Ticks"
+      ]);
+      // A refusal is the refusal and the failure of one call
+      assert.strictEqual(
+        (await open("subscription { fixtureGuarded { index } }")).errors[0].extensions.code,
+        "PERMISSION_DENIED"
+      );
+      assert.deepStrictEqual(events.splice(0), [
+        "OperationRefused Fixture.Guarded",
+        "OperationFailure Fixture.Guarded"
+      ]);
+      // A disabled operation is reported as one
+      assert.strictEqual(
+        (await open("subscription { fixtureFlaggedSub { index } }")).errors[0].extensions.code,
+        "NOT_FOUND"
+      );
+      assert.deepStrictEqual(events.splice(0), ["OperationDisabled Fixture.FlaggedSub"]);
+    } finally {
+      stops.forEach(stop => stop());
+      unregisterOperationAuthorizer(exact);
+      unregisterOperationAuthorizer(reading);
+      delete useInstanceStorage().operations["Fixture.FlaggedSub"];
+      this.service.generateSchema();
+    }
   }
 
   @test

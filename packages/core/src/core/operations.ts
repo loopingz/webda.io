@@ -27,7 +27,7 @@ import type { Service } from "../services/service.js";
 import type { Model } from "@webda/models";
 import { runWithContext, useContext } from "../contexts/execution.js";
 import { getMarkdownBudget } from "../contexts/markdownbudget.js";
-import { toOperationOutput } from "../contexts/output.js";
+import { toOperationOutputAsync } from "../contexts/output.js";
 import { checkStaticModelPermission, isModelActionAllowed, loadModelForAction } from "../models/permissions.js";
 import { OPERATION_RENEWAL } from "../session/live.js";
 import { MfaRequired, MfaStepUpRequired } from "../errors/mfa.js";
@@ -1546,7 +1546,7 @@ export type CallOperationOptions = {
  * Call an operation within the framework
  *
  * All of it runs in the context of the operation: `useContext()` is the caller in the checks, the listeners and the
- * method, whatever the transport. The result is written in its public form ({@link toOperationOutput}).
+ * method, whatever the transport. The result is written in its public form ({@link toOperationOutputAsync}).
  * When transaction participants are registered (see {@link registerOperationTransactionParticipant}), the outermost
  * operation runs in a transaction: begun after the checks and before `Webda.BeforeOperation`, committed once the
  * method resolved (a streamed result fully written) and before `Webda.OperationSuccess`, rolled back before
@@ -1718,11 +1718,11 @@ async function executeOperation(
         // The generator body runs during iteration: wait whenever the client cannot take more (backpressure)
         context.setExtension("operationStreaming", true);
         for await (const chunk of result) {
-          if (context.write(toOperationOutput(chunk)) === false) await context.drained();
+          if (context.write(await toOperationOutputAsync(chunk)) === false) await context.drained();
         }
       } else if (context.getOutput() === undefined) {
         // Normal return — write to context only if nothing written yet, built as the caller (a DTO may depend on it)
-        context.write(await toOperationOutput(result));
+        context.write(await toOperationOutputAsync(result));
       }
     }
 

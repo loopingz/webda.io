@@ -83,7 +83,7 @@ type FilterOutAttributes2<T, U> = {
 /**
  * DTO representation of a type, respecting `toDTO()` if available.
  */
-export type DTO<T> = T extends { toDTO: () => infer R } ? R : SelfDTO<T>;
+export type DTO<T> = T extends { toDTO: () => infer R } ? Awaited<R> : SelfDTO<T>;
 /**
  * Deep DTO representation of objects, converting properties recursively and respecting `toDTO()` if available.
  * If `toDTO()` is present, its return type is used directly without further recursion.

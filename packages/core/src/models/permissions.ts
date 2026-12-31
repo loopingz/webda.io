@@ -6,7 +6,7 @@ import { runWithContext } from "../contexts/execution.js";
 import { runWithScanBudget } from "../contexts/scanbudget.js";
 import { runWithQueryBudget } from "../contexts/querybudget.js";
 import type { IOperationContext } from "../contexts/icontext.js";
-import { toOperationOutput } from "../contexts/output.js";
+import { toOperationOutputAsync } from "../contexts/output.js";
 import * as WebdaError from "../errors/errors.js";
 import { excerpt } from "../errors/excerpt.js";
 import { useApplication, useModel, useParameters } from "../application/hooks.js";
@@ -1546,10 +1546,12 @@ export async function queryModelWithPermissions<T = any>(
   const total = await counting;
   const fields = client.getQuery().fields;
   // The public form is built as the caller: a model can hide fields per caller in toDTO()
-  const project = (paths: string[]): T[] =>
-    runWithContext(context as any, () => results.map((row: any) => projectFields(toOperationOutput(row), paths) as T));
+  const project = async (paths: string[]): Promise<T[]> => {
+    const rows: any[] = await runWithContext(context as any, () => toOperationOutputAsync(results));
+    return rows.map(row => projectFields(row, paths) as T);
+  };
   return {
-    results: fields === undefined ? results : project([...primaryKeyFields(model), ...fields]),
+    results: fields === undefined ? results : await project([...primaryKeyFields(model), ...fields]),
     continuationToken: token ? await sealContinuationToken(String(token), binding) : undefined,
     ...(total ? { total } : {})
   };

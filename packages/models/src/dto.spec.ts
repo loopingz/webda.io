@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { JSONUtils } from "@webda/utils";
 import { UuidModel } from "./model.model.js";
-import { toJSONData, toPublicForm } from "./dto.js";
+import { toJSONData, toPublicForm, toPublicFormAsync } from "./dto.js";
 
 /** Never in what is sent */
 const SECRET = "TOP-SECRET";
@@ -128,6 +128,104 @@ class ArrowPage extends Page {
    * @returns the page
    */
   toJSON = () => this;
+}
+
+/** Reads what it sends from elsewhere */
+class Slow extends UuidModel {
+  /** @override */
+  toDTO(): Promise<any>;
+  toDTO(): any;
+  async toDTO(): Promise<any> {
+    const { secret, ...dto } = super.toDTO() as any;
+    await new Promise(resolve => setImmediate(resolve));
+    return { ...dto, creator: { name: "Ada" } };
+  }
+}
+
+/** Its public form is itself, once it is known */
+class SlowItself extends UuidModel {
+  static Metadata: any = SERVER_ONLY;
+  /** @override */
+  toDTO(): any {
+    return Promise.resolve(this);
+  }
+}
+
+/** Its public form is the one of another asynchronous model */
+class SlowChain extends UuidModel {
+  /** @override */
+  toDTO(): any {
+    return Promise.resolve(withSecret(Slow, { uuid: "chained" }));
+  }
+}
+
+/** Cannot be sent */
+class SlowFailure extends UuidModel {
+  /** @override */
+  toDTO(): any {
+    return Promise.reject(new Error("no creator"));
+  }
+}
+
+@suite
+class AsyncPublicFormTest {
+  @test
+  async awaitsTheModelsWhereverTheyAre() {
+    const value = {
+      first: withSecret(Slow, { uuid: "a" }),
+      list: [withSecret(Slow, { uuid: "b" }), withSecret(Default, { uuid: "c" }), 3],
+      // Its default toDTO() is not called: the model it holds is awaited
+      holder: Object.assign(new Default(), { uuid: "d", inner: withSecret(Slow, { uuid: "e" }) }),
+      ["__proto__"]: withSecret(Slow, { uuid: "f" })
+    };
+    const result = await toPublicFormAsync(value);
+    assert.ok(!JSON.stringify(result).includes(SECRET));
+    const { ["__proto__"]: own, ...others } = JSON.parse(JSON.stringify(result));
+    assert.deepStrictEqual(others, {
+      first: { uuid: "a", creator: { name: "Ada" } },
+      list: [{ uuid: "b", creator: { name: "Ada" } }, { uuid: "c" }, 3],
+      holder: { uuid: "d", inner: { uuid: "e", creator: { name: "Ada" } } }
+    });
+    // An own attribute, not the prototype of the copy
+    assert.deepStrictEqual(own, { uuid: "f", creator: { name: "Ada" } });
+    assert.strictEqual(Object.getPrototypeOf(result), Object.prototype);
+  }
+
+  @test
+  async theValueItself() {
+    assert.deepStrictEqual(await toPublicFormAsync(withSecret(Slow, { uuid: "a" })), {
+      uuid: "a",
+      creator: { name: "Ada" }
+    });
+    assert.deepStrictEqual(await toPublicFormAsync(withSecret(SlowChain, { uuid: "a" })), {
+      uuid: "chained",
+      creator: { name: "Ada" }
+    });
+    assert.deepStrictEqual(await toPublicFormAsync([withSecret(SlowChain, { uuid: "a" })]), [
+      { uuid: "chained", creator: { name: "Ada" } }
+    ]);
+    // Its own public form: only its server-only attributes are removed
+    assert.deepStrictEqual(await toPublicFormAsync(withSecret(SlowItself, { uuid: "a", name: "kept" })), {
+      uuid: "a",
+      name: "kept"
+    });
+    // Nothing to wait for
+    assert.deepStrictEqual(await toPublicFormAsync({ a: [1, withSecret(Custom, { uuid: "c" })] }), {
+      a: [1, { uuid: "c" }]
+    });
+    assert.strictEqual(await toPublicFormAsync(undefined), undefined);
+    await assert.rejects(() => toPublicFormAsync([withSecret(SlowFailure, {})]), /no creator/);
+  }
+
+  @test
+  refusedWhereNothingWaits() {
+    const slow = withSecret(Slow, { uuid: "a" });
+    const message = /The toDTO\(\) of Slow is asynchronous: build the public form with toPublicFormAsync\(\)/;
+    assert.throws(() => toPublicForm(slow), message);
+    assert.throws(() => toPublicForm({ list: [slow] }), message);
+    // The default toDTO() of a model holding it
+    assert.throws(() => Object.assign(new Default(), { inner: slow }).toDTO(), message);
+  }
 }
 
 @suite

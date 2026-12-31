@@ -13,7 +13,7 @@ export const FORMER_MODEL_HOOKS: Readonly<Record<string, string>> = {
   _onSaved: "a listener of Created",
   _onUpdate: "a listener of Update and Patch",
   _onUpdated: "a listener of Updated and Patched",
-  _onGet: "toDTO() for what a client reads, nothing is called for the others",
+  _onGet: "toDTO() for what a client reads, asynchronous when it reads other objects; nothing is called otherwise",
   _onDelete: "a listener of Delete",
   _onDeleted: "a listener of Deleted",
   toStoredJSON: "@serverOnly for what clients must not read, or a serializer for another stored form"

@@ -777,11 +777,13 @@ export class SyncService extends Service<SyncServiceParameters> {
     if (key === undefined) {
       throw new WebdaError.CodeError("SYNC_MISSING_KEY", "Cannot sync an object without a complete primary key");
     }
-    return {
-      ref: { model: modelId, key },
-      rev: object._rev ?? 0,
-      object: typeof object.toDTO === "function" ? object.toDTO() : object
-    };
+    const dto = typeof object.toDTO === "function" ? object.toDTO() : object;
+    if (typeof dto?.then === "function") {
+      // Its rejection is not the one reported
+      dto.then(undefined, () => {});
+      throw new WebdaError.CodeError("SYNC_ASYNC_DTO", `${modelId} cannot be synced: its toDTO() is asynchronous`);
+    }
+    return { ref: { model: modelId, key }, rev: object._rev ?? 0, object: dto };
   }
 
   /**

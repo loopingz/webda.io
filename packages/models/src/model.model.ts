@@ -346,6 +346,9 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
    * Implemented as a JSON round-trip of its public form, so circular references
    * throw, BigInt throws and Buffers become `{ type: "Buffer", data }`.
    * A model with such fields must override `toDTO`.
+   *
+   * An override may return a promise, to read what it sends from elsewhere: the framework awaits it wherever it
+   * builds what a client receives ({@link toPublicFormAsync}).
    * @returns the DTO
    */
   toDTO(): SelfDTO<this> {

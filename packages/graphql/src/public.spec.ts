@@ -43,17 +43,25 @@ class Note extends Open {
   hiddenBook?: string;
   aliasBook?: string;
   books?: string[];
+  /** Whether the public forms are built asynchronously */
+  static slow = false;
   toDTO(): any {
     Note.forms++;
-    if (this.name === "broken") {
-      throw new Error("public form failed");
-    }
-    const { secret, hiddenBook: _hiddenBook, ...dto } = super.toDTO() as any;
-    return {
-      ...dto,
-      aliasBook: "b2",
-      ...(useContext().getCurrentUserId() === "alice" ? { secret } : {})
+    const build = () => {
+      if (this.name === "broken") {
+        throw new Error("public form failed");
+      }
+      if (this.name === "silent") {
+        return undefined;
+      }
+      const { secret, hiddenBook: _hiddenBook, ...dto } = super.toDTO() as any;
+      return {
+        ...dto,
+        aliasBook: "b2",
+        ...(useContext().getCurrentUserId() === "alice" ? { secret } : {})
+      };
     };
+    return Note.slow ? new Promise(resolve => setImmediate(resolve)).then(build) : build();
   }
 }
 
@@ -315,6 +323,34 @@ class GraphQLPublicFormTest extends WebdaApplicationTest {
       Array.from({ length: 20 }, (_, i) => this.run(source, i % 2 ? "alice" : undefined))
     );
     answers.forEach((answer, i) => assert.deepStrictEqual(answer, expected(i % 2 ? "hidden" : null)));
+  }
+
+  @test
+  async asynchronousPublicForms() {
+    Note.slow = true;
+    try {
+      const source = `{ Note(uuid: "n1") { name secret book { name } hiddenBook { name } aliasBook { name } } }`;
+      const expected = (secret: string | null) => ({
+        data: { Note: { name: "note", secret, book: { name: "one" }, hiddenBook: null, aliasBook: { name: "two" } } }
+      });
+      Note.forms = 0;
+      assert.deepStrictEqual(await this.run(source), expected(null));
+      // Awaited once per object of the answer, as the caller
+      assert.strictEqual(Note.forms, 1);
+      assert.deepStrictEqual(await this.run(source, "alice"), expected("hidden"));
+      // Rejected, or without public form
+      await Note.create({ uuid: "n2", name: "broken", secret: "hidden" } as any);
+      await Note.create({ uuid: "n3", name: "silent", secret: "hidden" } as any);
+      assert.deepStrictEqual(await this.run(`{ Note(uuid: "n2") { secret } }`), {
+        data: { Note: { secret: null } },
+        errors: ["Internal server error"]
+      });
+      assert.deepStrictEqual(await this.run(`{ Note(uuid: "n3") { name secret } }`), {
+        data: { Note: { name: null, secret: null } }
+      });
+    } finally {
+      Note.slow = false;
+    }
   }
 
   @test

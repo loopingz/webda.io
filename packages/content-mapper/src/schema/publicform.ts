@@ -80,6 +80,21 @@ export function hasGeneratedJSON(type: Type, checker: Checker, project: Project)
 }
 
 /**
+ * What a `toDTO()` sends: an asynchronous one sends what its promise resolves to.
+ * @param returned - the type the method returns
+ * @param checker - the resident checker
+ * @returns the type of the public form
+ */
+export function sentType(returned: Type, checker: Checker): Type {
+  const awaited = checker.getAwaitedType(returned);
+  // Only a type that does not compile cannot be awaited
+  /* v8 ignore start */
+  if (!awaited) return returned;
+  /* v8 ignore stop */
+  return awaited;
+}
+
+/**
  * The `toDTO()` or `toJSON()` written in a class or in a parent one.
  * @param type - the type of the class
  * @param name - the method name
@@ -104,7 +119,8 @@ export function ownSerialiser(
         checker.getTypeOfSymbolAtLocation(symbol, method),
         SignatureKind.Call
       )[0];
-      const returns = checker.getReturnTypeOfSignature(signature);
+      const returned = checker.getReturnTypeOfSignature(signature);
+      const returns = name === "toDTO" ? sentType(returned, checker) : returned;
       const known =
         method.type &&
         !mentionsThis(method.type, false) &&

@@ -10,6 +10,24 @@ const MAX_DTO_HOPS = 1000;
 let defaultDTO: unknown;
 
 /**
+ * Where the public form of a model goes, once the promise its `toDTO()` returned is settled
+ */
+class PendingDTO {
+  /** Writes the public form in the copy that waits for it */
+  set: (form: any) => void;
+
+  /**
+   * Keep the promise of a model until it is settled
+   * @param source - the model
+   * @param promise - what its `toDTO()` returned
+   */
+  constructor(
+    readonly source: any,
+    readonly promise: PromiseLike<any>
+  ) {}
+}
+
+/**
  * Tell which `toDTO()` is the default one: a model with it is its own public form, and is converted without calling it
  * @param method - `Model.prototype.toDTO`
  */
@@ -45,10 +63,12 @@ function isLeaf(value: any): boolean {
  * @param key - the key it is under, given to `toJSON()`
  * @param self - the object already known as its own public form, if any
  * @param seen - the copies already made
+ * @param pending - collects the models whose `toDTO()` returned a promise; without it, such a model is refused
  * @returns the form to walk and the model it is the attributes of, if any; or the `result` when there is nothing to walk
- * @throws Error when the public form is still another model after {@link MAX_DTO_HOPS} of them
+ * @throws Error when the public form is still another model after {@link MAX_DTO_HOPS} of them, or when a `toDTO()`
+ *   is asynchronous and nothing waits for it
  */
-function resolveForm(value: any, key: string, self: any, seen: WeakMap<object, any>): Step {
+function resolveForm(value: any, key: string, self: any, seen: WeakMap<object, any>, pending?: PendingDTO[]): Step {
   let current = value;
   for (let hops = 0; hops <= MAX_DTO_HOPS; hops++) {
     if (isLeaf(current)) {
@@ -61,6 +81,17 @@ function resolveForm(value: any, key: string, self: any, seen: WeakMap<object, a
     const isModel = typeof current.toDTO === "function";
     if (isModel && current !== self && current.toDTO !== defaultDTO) {
       const dto = current.toDTO();
+      if (typeof dto?.then === "function") {
+        if (!pending) {
+          throw new Error(
+            `The toDTO() of ${current.constructor.name} is asynchronous: build the public form with ` +
+              "toPublicFormAsync(), as the operations do with what they return"
+          );
+        }
+        const waiting = new PendingDTO(current, dto);
+        pending.push(waiting);
+        return { result: waiting };
+      }
       if (dto !== current) {
         current = dto;
         continue;
@@ -144,6 +175,11 @@ function walk(
  * @param item - its value
  */
 function setItem(copy: any, name: string, item: any): void {
+  if (item instanceof PendingDTO) {
+    item.set = form => setItem(copy, name, form);
+    // Keeps its place in the copy
+    item = undefined;
+  }
   if (name === "__proto__") {
     // An assignment would change the prototype of the copy
     Object.defineProperty(copy, name, { value: item, enumerable: true, configurable: true, writable: true });
@@ -167,18 +203,46 @@ export function toPublicForm(value: any): any {
 }
 
 /**
+ * Public form of a value, waiting for the `toDTO()` that return a promise: the one of a model that reads another
+ * object, or asks a service, to build what the caller receives
+ *
+ * The `toDTO()` of every model of the value are called first, then awaited: the models of a list are read together.
+ * Call it within the context of the caller, a DTO may depend on it.
+ * @param value - the value, never modified
+ * @returns the copy
+ * @throws Error when a `toDTO()` never ends on plain data, or what a `toDTO()` rejects with
+ */
+export async function toPublicFormAsync(value: any): Promise<any> {
+  const pending: PendingDTO[] = [];
+  let result: any;
+  const place = (form: any, set: (form: any) => void) => {
+    // Another model, asynchronous too: its public form takes the same place
+    if (form instanceof PendingDTO) form.set = set;
+    else set(form);
+  };
+  place(convertToPublicForm(value, undefined, pending), form => (result = form));
+  // The ones found in a public form are added to the list
+  for (const waiting of pending) {
+    const dto = await waiting.promise;
+    place(convertToPublicForm(dto, dto === waiting.source ? dto : undefined, pending), waiting.set);
+  }
+  return result;
+}
+
+/**
  * Public form of a value ({@link toPublicForm}), or of a model from its own `toDTO()`
  * @param value - the value, never modified
  * @param self - an object to write as its own public form, without calling its `toDTO()`
+ * @param pending - collects the models whose `toDTO()` returned a promise, see {@link toPublicFormAsync}
  * @returns the copy
- * @throws Error when a `toDTO()` never ends on plain data
+ * @throws Error when a `toDTO()` never ends on plain data, or is asynchronous without `pending`
  */
-export function convertToPublicForm(value: any, self?: any): any {
+export function convertToPublicForm(value: any, self?: any, pending?: PendingDTO[]): any {
   const seen = new WeakMap<object, any>();
   const owned: [any, any][] = [];
   const result = walk(
     value,
-    (source, key) => resolveForm(source, key, self, seen),
+    (source, key) => resolveForm(source, key, self, seen, pending),
     // Before it is filled: a circular reference gets it
     (source, copy) => seen.set(source, copy),
     (_source, copy, owner) => {

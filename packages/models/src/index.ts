@@ -35,7 +35,7 @@ export { markChanged, markWritten, saveWhen, withStoredAttributes } from "./prot
 export { decodePrimaryKey, encodePrimaryKey } from "@webda/utils";
 export * from "./visibility.js";
 export * from "./critical.js";
-export { toPublicForm } from "./dto.js";
+export { toPublicForm, toPublicFormAsync } from "./dto.js";
 export * from "./timestamps.js";
 export * from "./mock.js";
 export * from "./aggregation.js";

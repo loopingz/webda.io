@@ -48,12 +48,23 @@ function overridesPublicForm(object: any): boolean {
  * @param object - the model instance
  * @param context - the caller context
  * @param path - the path of the object in the answer
- * @returns the public form
- * @throws GraphQLError when `toDTO()` throws, an unexpected error without its details
+ * @returns the public form, or the promise of it when `toDTO()` is asynchronous
+ * @throws GraphQLError when `toDTO()` throws or rejects, an unexpected error without its details
  */
 function publicForm(object: any, context: WebContext, path: object): any {
   if (!publicForms.has(path)) {
-    publicForms.set(path, asCaller(context, () => object.toDTO()) ?? {});
+    const dto = asCaller(context, () => object.toDTO());
+    publicForms.set(
+      path,
+      typeof dto?.then === "function"
+        ? dto.then(
+            (value: any) => value ?? {},
+            (err: any) => {
+              throw operationError(err);
+            }
+          )
+        : (dto ?? {})
+    );
   }
   return publicForms.get(path);
 }
@@ -78,15 +89,18 @@ export function publicField(
       if (!hidesAttributes(source) || (relation !== undefined && !overridesPublicForm(source))) {
         return resolve(source, args, context, info);
       }
+      const read = (dto: any) => {
+        if (relation === undefined) {
+          return resolve(dto, args, context, info);
+        }
+        if (JSON.stringify(dto[relation]) === JSON.stringify(source[relation])) {
+          return resolve(source, args, context, info);
+        }
+        const value = dto[relation] ?? null;
+        return value === null ? null : resolve({ [relation]: value }, args, context, info);
+      };
       const dto = publicForm(source, context, info.path.prev!);
-      if (relation === undefined) {
-        return resolve(dto, args, context, info);
-      }
-      if (JSON.stringify(dto[relation]) === JSON.stringify(source[relation])) {
-        return resolve(source, args, context, info);
-      }
-      const value = dto[relation] ?? null;
-      return value === null ? null : resolve({ [relation]: value }, args, context, info);
+      return typeof dto.then === "function" ? dto.then(read) : read(dto);
     }
   };
 }

@@ -31,6 +31,15 @@ class RevisionsTest extends SyncTest {
   }
 
   @test
+  asynchronousPublicFormsCannotBeSynced() {
+    const slow = { uuid: "slow", toDTO: () => Promise.reject(new Error("never read")) };
+    assert.throws(
+      () => (this.sync as any).toSynced("Test/Note", slow),
+      /Test\/Note cannot be synced: its toDTO\(\) is/
+    );
+  }
+
+  @test
   async createUpdatePatchDelete() {
     const note = await Note.create({ title: "a" } as any);
     assert.strictEqual((await Note.ref(note.uuid).get())._rev, 1);

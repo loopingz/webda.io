@@ -65,7 +65,7 @@
           },
           "toolVersions#2": {
             "additionalProperties": false,
-            "description": "The version of the tools the clients in other languages are generated with, when not the tested one:\n`openapi-generator`, `buf`, `protoc` (as Maven names it, `4.29.3`) and `grpc-java`",
+            "description": "The version of the tools the clients in other languages are generated with, when not the tested one:\n`openapi-generator`, `buf`, `protoc` (as Maven names it, `4.29.3`) and `grpc-java`\n\nAnother version than the tested one is given with the SHA-256 of its file, which is downloaded and run:\n`\"1.80.0@sha256:<hex>\"`, and one digest per platform the clients are generated on, separated by commas.",
             "properties": {
               "buf": {
                 "type": "string"
@@ -134,7 +134,7 @@
           },
           "toolVersions": {
             "$ref": "#/definitions/toolVersions%232",
-            "description": "The version of the tools the clients in other languages are generated with, when not the tested one:\n`openapi-generator`, `buf`, `protoc` (as Maven names it, `4.29.3`) and `grpc-java`"
+            "description": "The version of the tools the clients in other languages are generated with, when not the tested one:\n`openapi-generator`, `buf`, `protoc` (as Maven names it, `4.29.3`) and `grpc-java`\n\nAnother version than the tested one is given with the SHA-256 of its file, which is downloaded and run:\n`\"1.80.0@sha256:<hex>\"`, and one digest per platform the clients are generated on, separated by commas."
           },
           "toolsCache": {
             "description": "The folder these tools are downloaded to (`~/.cache/webda/tools` by default)",

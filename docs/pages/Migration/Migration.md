@@ -2213,6 +2213,19 @@ accepted: these clients resync at random times within the first interval after t
 to two resyncs per client and per day. See
 [What is kept of a deleted object](../Modules/offline/README.md#what-is-kept-of-a-deleted-object).
 
+## `webda sdk generate`: the tools have a pinned digest
+
+The tools that generate a client in another language (`openapi-generator`, `buf`, `protoc`, `grpc-java`) were verified
+with a checksum downloaded from the same place as the tool. They are now compared with a SHA-256 that does not come
+with the download: the one in the sources of `@webda/sdk` for the tested versions, the one you give for another
+version.
+
+- A `toolVersions` entry that is not the tested version needs its digest: `"7.12.0"` becomes
+  `"7.12.0@sha256:<digest of the file>"`, with one digest per platform when the clients are generated on several.
+  Without it the generation fails and says so.
+- A tool already in the cache is checked too: one that was downloaded by an earlier version and is not the expected
+  file is refused, remove it from `~/.cache/webda/tools`.
+
 ## Lower defaults that were too open
 
 - **`Strict-Transport-Security` of the Lambda and Azure function servers** is now the one of every server,

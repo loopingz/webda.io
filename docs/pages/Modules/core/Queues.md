@@ -55,8 +55,12 @@ take two parameters:
 
 `PostgresQueue` and `SQLiteQueue` keep the count in a `deliveries` column, added to an existing table when the service
 starts with `autoCreateTable` (the default). With `autoCreateTable: false`, add it before upgrading:
-`ALTER TABLE <table> ADD COLUMN deliveries INTEGER NOT NULL DEFAULT 0`. `FileQueue` keeps it in a
-`<message>.json.deliveries` file next to the message, and `ValkeyQueue` reads the delivery counter of the stream.
+`ALTER TABLE <table> ADD COLUMN deliveries INTEGER NOT NULL DEFAULT 0`. `FileQueue` keeps it in the name of the lock
+of the message, `<message>.json.lock.<n>` for its delivery `n`, and `ValkeyQueue` reads the delivery counter of the
+stream.
+
+Several processes can receive from the folder of a `FileQueue`: a receiver takes a message by creating the lock of
+its next delivery, which one of them only can do, and the message is locked while that lock is younger than `expire`.
 
 ## Stop of a consumer
 

@@ -23,7 +23,7 @@ Templates are now rendered with [`@webda/templates`](../templates/README.md) ins
 Each entry of `from`, `sender`, `to`, `cc`, `bcc` and `replyTo` is exactly one mailbox: `bob@example.com`,
 `Bob <bob@example.com>` or `{ name: "Bob", address: "bob@example.com" }`. Several recipients are an array:
 
-```ts
+```ts fragment
 await mailer.send({ to: ["bob@example.com", { name: "Alice", address: "alice@example.com" }], template: "WELCOME" });
 ```
 

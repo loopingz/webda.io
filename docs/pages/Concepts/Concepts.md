@@ -104,7 +104,7 @@ This is your whole application including the `package.json` and the `webda.confi
 
 You can create a module to share some behavior between different application by defining a `webda.module.json`
 
-Webda on startup scan the node_modules for `webda.module.json`, it build its map of available ServicesType according to theses modules.
+On startup, Webda reads the `webda.module.json` of the packages that the `package.json` of the application declares as dependencies, and of their own dependencies, and builds its map of available service types from them. A module present in `node_modules` without being a declared dependency is not loaded. A packaged application reads the list written at build time and does not scan.
 
 ### Commands
 

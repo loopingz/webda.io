@@ -258,7 +258,7 @@ The others do not:
 writes the equivalent, `@Restrict.replace(...)`, as it opens what the parent closes: it reports the class and changes
 nothing. If it must stay more exposed, replace its `@Expose` by hand, and keep the one of the parent for the module:
 
-```typescript
+```typescript fragment
 @Expose({ restrict: { create: true, delete: true } })
 export class Depot extends CoreModel {}
 

@@ -144,14 +144,14 @@ never used as a fallback.
 
 A verified token gives a **stateless** session with `session.application` set:
 
-```ts
-{
+```ts fragment
+session.application = {
   principal: "internal/orders",
   issuer: "https://orders.example.com",
   subject: "app:orders",
   groups: [],
-  claims: { ... } // the verified claims
-}
+  claims: {} // the verified claims
+};
 ```
 
 `session.isApplication()` is true, `amr` is `["oidc"]` and `provider` is the issuer. An application session has **no

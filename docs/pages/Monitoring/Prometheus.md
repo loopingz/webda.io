@@ -40,18 +40,22 @@ declare the proxy, or use one of the options below.
 | `allowedSubnets` | loopback, private, shared and link-local networks | Networks (CIDR or address) the metrics are served to: a list, or a comma-separated string. An invalid one refuses the start |
 | `token` | none | When set, the scraper must also send `Authorization: Bearer <token>` |
 
-```js title="webda.config.json"
+```jsonc title="webda.config.jsonc"
 {
   "services": {
     "PrometheusService": {
       "portNumber": 9090,
       "bind": "127.0.0.1",
       "allowedSubnets": ["10.42.0.0/16"],
-      "token": "${METRICS_TOKEN}"
+      // Encrypted by `webda config encrypt`: a `${METRICS_TOKEN}` placeholder is not replaced, it would be the token
+      "token": "encrypt:pki:<metrics token>"
     }
   }
 }
 ```
+
+The parameters of a service are not interpolated with environment variables. See
+[Configuration Secrets](../Security/ConfigurationSecrets.md) for the encrypted values and the configuration sources.
 
 A dedicated port that the load balancer does not expose is the simplest setup. To serve the metrics to any address,
 set `allowedSubnets` to `["0.0.0.0/0", "::/0"]` and a `token`.

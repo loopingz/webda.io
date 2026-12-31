@@ -24,7 +24,7 @@ cd my-blog
 
 | Option         | Values                                         | Default                      |
 | -------------- | ---------------------------------------------- | ---------------------------- |
-| `--store`      | `memory`, `file`, `mongodb`, `postgres`        | `memory`                     |
+| `--store`      | `memory`, `file`, `sqlite`, `mongodb`, `postgres` | `memory`                  |
 | `--transports` | comma list of `rest`, `graphql`, `grpc`, `mcp` | `rest`                       |
 | `--namespace`  | application namespace (PascalCase)             | from the directory: `MyBlog` |
 | `--yes`, `-y`  | accept the defaults, never prompt              |                              |

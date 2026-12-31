@@ -296,9 +296,9 @@ Trigger subscribes to `broker` (`default`) and delivers the events matching `fil
 Service on `path` (`/cloudevents`), so the receiver `url` and the Trigger `path` must match. Cloud Run has no
 Knative Eventing: `triggers` are dropped with a warning, use Eventarc.
 
-```ts
+```ts fragment
 import { CloudEventHandler, CloudEventsReceiver, KnativeBrokerPubSub } from "@webda/cloudevents";
-import { Service, useService } from "@webda/core";
+import { Service, useDynamicService } from "@webda/core";
 import { CloudEvent } from "cloudevents";
 
 class Orders extends Service {
@@ -312,9 +312,9 @@ class Orders extends Service {
 }
 
 // Or at runtime, by type or predicate; the returned function unsubscribes
-const receiver = useService<CloudEventsReceiver>("CloudEventsReceiver");
-receiver.subscribe(event => event.type.startsWith("com.acme."), async event => { ... });
-await useService<KnativeBrokerPubSub>("Events").sendMessage(new CloudEvent({ type: "com.acme.order.created", source: "/orders", data: order }));
+const receiver = useDynamicService<CloudEventsReceiver>("CloudEventsReceiver");
+receiver.subscribe(event => event.type.startsWith("com.acme."), async event => { /* ... */ });
+await useDynamicService<KnativeBrokerPubSub>("Events").sendMessage(new CloudEvent({ type: "com.acme.order.created", source: "/orders", data: order }));
 ```
 
 ### Delivery contract

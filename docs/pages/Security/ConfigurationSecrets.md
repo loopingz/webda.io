@@ -41,6 +41,14 @@ access to the KMS key or to the private keys. Add `-d <deployment>` to use the e
 
 ## Where to put secrets
 
+The parameters of a service are **not interpolated**: `"password": "${DB_PASSWORD}"` gives the service the literal text
+`${DB_PASSWORD}` as its password. There is no environment variable substitution in `webda.config.jsonc`, in a
+deployment overlay or in a configuration source. Only the parameters of the deployer units of a deployment replace
+`${...}` templates (`${env.NAME}`, `${git.version}`, `${package.version}`...), when `webda deploy` runs.
+
+To take a secret from the environment of the process, load it from a configuration source that the environment
+provides (a mounted file, a ConfigMap), or encrypt it with an encrypter whose key comes from the environment.
+
 Encrypted secrets can live in any configuration file. Where to put them depends on who encrypts them and where the
 application can decrypt them:
 
@@ -248,6 +256,7 @@ module that requires a plain string.
 | `local`    | `@webda/core`    | the machine id, or the `WEBDA_MACHINE_ID` variable: not a secret          | development only: hides a value, protects none |
 | `password` | `@webda/runtime` | a password, from `WEBDA_CONFIG_PASSWORD` or a prompt                      | small teams sharing a password out of band     |
 | `gcp`      | `@webda/gcp`     | a Google Cloud KMS key, `WEBDA_GCP_KMS_KEY` to encrypt                    | production, access managed by IAM              |
+| `azure`    | `@webda/azure`   | an Azure Key Vault key (its full URL), `WEBDA_AZURE_KEY_ID` to encrypt    | production, access managed by Azure RBAC       |
 | `pki`      | `@webda/core`    | RSA key pairs: public keys in the repository, private keys in the runtime | anyone encrypts, only the application decrypts |
 | `none`     | `@webda/core`    | none, the value stays in clear text                                       | a secret field holding a public value          |
 
@@ -555,7 +564,7 @@ string, with a warning that does not contain the value. Its JSON schema stays a 
 `"x-webda-secret": true` so [`webda config encrypt`](#encrypting-every-secret-field) encrypts it, and `--check`
 reports it when it is not encrypted.
 
-```typescript
+```typescript fragment
 import { SecretString, Service, ServiceParameters } from "@webda/core";
 
 export class MyServiceParameters extends ServiceParameters {
@@ -579,13 +588,13 @@ export class MyService extends Service<MyServiceParameters> {
 To pass an option object that can hold secrets to a third-party client, use `SecretString.unwrap`: it returns a copy
 with plain values, without warnings.
 
-```typescript
+```typescript fragment
 const client = new pg.Client(SecretString.unwrap(this.parameters.postgresqlServer));
 ```
 
 A field that holds secrets with another type, like a third-party options object, is marked with the `@secret` tag:
 
-```typescript
+```typescript fragment
 export class MyServiceParameters extends ServiceParameters {
   /**
    * Options of the partner client, every string in it is a secret
@@ -618,7 +627,7 @@ so your own secret wrapper class tagged `@type string` and `@secret` is detected
 Register an encrypter as a side effect of a module your application loads, so it is available before the services
 are created. `decrypt` must throw when the data cannot be decrypted, and `encrypt` must return a single-line string.
 
-```typescript
+```typescript fragment
 import { CryptoService } from "@webda/core";
 
 CryptoService.registerEncrypter("vault", {

@@ -37,7 +37,7 @@ Models are saved in the default `Registry` store, in memory. Switching to a data
 }
 ```
 
-Credentials come from environment variables, never from the configuration file. `npm create @webda my-app -- --store postgres` sets this up with a `docker-compose.yml` and a `.env.example`. See [Stores](../../Concepts/Stores/Stores.md), [`@webda/mongodb`](../../Modules/mongodb/README.md) and [`@webda/postgres`](../../Modules/postgres/README.md).
+Credentials come from environment variables, never from the configuration file. `npm create @webda my-app -- --store postgres` sets this up with a `docker-compose.yml` and a `.env.example`. See [Stores](../../Concepts/Stores/Stores.md), [`@webda/mongo`](../../Modules/mongodb/README.md) and [`@webda/postgres`](../../Modules/postgres/README.md).
 
 ## Deployment
 
@@ -58,7 +58,7 @@ See [Deployments](../../Deployments/Deployments.md), [Kubernetes](../../Deployme
 
 ## Testing
 
-The generated `test/app.spec.ts` loads the application from `lib/` with `WebdaApplicationTest` from `@webda/core`. Get models with `useModel("MyBlog/Post")` and services with `useService("Publisher")` rather than importing them from `src/`, and run `npm test` (it builds first). The sample's `test/api-test.ts` goes further: it sends REST requests through the router as a given user, which is how the blog permissions are tested. See [`@webda/test`](../../Modules/test/README.md).
+The generated `test/app.spec.ts` loads the application from `lib/` with `WebdaApplicationTest` from `@webda/core/lib/test/index.js`. Get models with `useModel("MyBlog/Post")` and services with `useService("Publisher")` rather than importing them from `src/`, and run `npm test` (it builds first). The sample's `test/api-test.ts` goes further: it sends REST requests through the router as a given user, which is how the blog permissions are tested. See [`@webda/test`](../../Modules/test/README.md).
 
 ## More transports
 

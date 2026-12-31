@@ -76,6 +76,7 @@ types (dates, sets, binaries...) needed to load it back. Read and write the file
 
 ```typescript
 import { Bean, Binary, CoreModel, Service } from "@webda/core";
+import type { ReadOnly } from "@webda/models";
 
 export class Post extends CoreModel {
   title: string;
@@ -93,7 +94,8 @@ export class PostService extends Service {
     return Post.create({ title });
   }
 
-  async listPosts(): Promise<Post[]> {
+  // A query returns read-only objects: getForUpdate() gives the editable form of one
+  async listPosts(): Promise<ReadOnly<Post>[]> {
     return (await Post.query("")).results;
   }
 }

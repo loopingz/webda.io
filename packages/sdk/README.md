@@ -272,6 +272,9 @@ client is created); every other model keeps going through the transports.
 import { CoreModel, Shared } from "@webda/core";
 
 export class Task extends CoreModel {
+  status!: "open" | "done";
+  due!: Date;
+
   @Shared()
   isOverdue(now: Date = new Date()): boolean {
     return this.status === "open" && this.due < now;

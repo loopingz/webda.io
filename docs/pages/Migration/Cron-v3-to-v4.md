@@ -11,13 +11,8 @@ complete reference.
 Add `@Operation({ hidden: true })`, above or below `@Cron`: the transports leave the operation out, and the scheduler
 runs it like any other. In Webda 3 only the scheduler called the method, so this keeps it that way.
 
-Two packages need a fix of their own, released separately. Until your version has it:
-
-- `@webda/grpc` serves a hidden operation that its `.proto` file names, and ignores `grpc: false`. Remove the operation
-  from a `.proto` file you maintain by hand; the generated one leaves out the hidden operations.
-- the launch route of `@webda/async` serves the operations of its operations file, hidden or not. `webdac build` writes
-  every operation into `.webda/operations.json`, without `hidden`: do not set `asyncOperationDefinition` to that file,
-  but to a copy without the operation. The scheduler does not need it there.
+`@webda/grpc` does not serve a hidden operation, nor one with `grpc: false`, and the launch route of `@webda/async`
+answers as if a hidden operation did not exist.
 
 `@Operation()` alone exposes the method, without `permission` to anonymous callers too: `RESTOperationsTransport` gives
 it the default route `PUT /<service>/<method>`. `rest: false`, `graphql: false`, `mcp: false` and, with its fix,
@@ -30,11 +25,13 @@ them: do not use them to keep an operation internal. To expose one deliberately,
 The positional arguments after the description become one input object, validated against the operation input
 schema at startup (an invalid input stops the start):
 
-```typescript
+```typescript no-check
 // Webda 3
 @Cron("0 3 * * *", "Nightly reconciliation", true, "eu")
 async reconcile(full: boolean, region: string) {}
+```
 
+```typescript fragment
 // Webda 4
 @Operation({ hidden: true })
 @Cron("0 3 * * *", "Nightly reconciliation", { full: true, region: "eu" })

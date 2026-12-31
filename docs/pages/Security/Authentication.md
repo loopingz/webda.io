@@ -160,7 +160,7 @@ A model mapped to no store falls back to the application registry store. That is
 only: **multi-instance deployments must map `Webda/RefreshToken` (and the user and ident models) to a shared store**,
 otherwise a refresh token issued by one instance is unknown to the others and revocation does not reach them.
 Likewise map **`Webda/RevokedAccess`**, the denylist of revoked token families and users (see
-[`@webda/oauth`](../Modules/oauth/README.md#revocation)): on a per-instance store a revocation stays local to the
+[`@webda/oauth`](../Modules/oauth/README.md)): on a per-instance store a revocation stays local to the
 instance that performed it. Other instances notice a shared revocation within `TokenService.revocationCacheTtl`
 seconds (default 10).
 **`Webda/LoginAttempts`** holds the failed logins ([Login throttling](#login-throttling)): on a per-instance store, N
@@ -457,8 +457,10 @@ provider is a service of its own next to `Authentication`:
     "Authentication": { "type": "Webda/Authentication" },
     "google": {
       "type": "Webda/GoogleAuthentication",
-      "client_id": "${GOOGLE_CLIENT_ID}",
-      "client_secret": "${GOOGLE_CLIENT_SECRET}",
+      "client_id": "1234-web.apps.googleusercontent.com",
+      // Not interpolated: "${GOOGLE_CLIENT_SECRET}" would be sent to Google as the secret. Commit it encrypted
+      // (webda config encrypt) or load it from a configuration source, see Configuration Secrets
+      "client_secret": "encrypt:pki:<client secret>",
       "url": "/auth/google", // default "/auth/<provider>"
       "redirect_uri": "https://api.example.com/auth/google/callback", // required outside a local development
       "redirects": {
@@ -560,7 +562,7 @@ is remembered for 10 seconds. After a successful login the service emits
 `GoogleAuth.Tokens` with `{ tokens, context }`: the credentials of the code exchange, or the `tokens` (`{ id_token }`
 for a bare token) sent to `Auth.Google.Token`, where only the ID token is verified.
 
-```typescript
+```typescript fragment
 useService("google").on("GoogleAuth.Tokens", async ({ tokens, context }) => {
   // tokens.access_token, tokens.refresh_token (access_type "offline")
 });
@@ -835,7 +837,7 @@ Custom MFA factors (WebAuthn, email codes...) can be implemented by extending `S
 the `SecondFactorProvider` of its method, registered on resolve: the `MFA` behavior of every model uses it. The owner is
 a user or any object holding the behavior.
 
-```typescript
+```typescript fragment
 export class EmailCodeService extends SecondFactorService<EmailCodeParameters> {
   readonly method = "email";
 
@@ -877,8 +879,8 @@ audit, the conditions of the feature flags and those of IAM see an empty session
 Any model can hold the behavior to protect itself, e.g. a vault whose sensitive operations need a second factor. It
 declares the behavior and the attempts counters:
 
-```typescript
-export class Vault extends Model {
+```typescript fragment
+export class Vault extends UuidModel {
   mfa: MFA;
   _mfaAttempts: number = 0;
   _lastMfaAttemptAt?: number;
@@ -900,7 +902,7 @@ The domain service exposes the behavior actions of every such model, allowed by 
 "recovery"` for a recovery code only). It answers a step-up proof signed by `CryptoService`, valid 5 minutes, bound to
 the object and to the caller. The operation that needs the second factor checks it:
 
-```typescript
+```typescript fragment
 const method = await verifyMfaProof(input.proof, vault, "mfa"); // the method that verified, undefined when not valid
 if (!method) throw new WebdaError.Forbidden("Second factor required");
 ```
@@ -920,7 +922,7 @@ all other behavior actions retain the model's normal read and action permission 
 
 Successful `Confirm`, `Verify` and `Recover` actions record their server-derived operation name in the session:
 
-```typescript
+```typescript fragment
 session.mfaVerifications = {
   "User.Mfa.Verify": { method: "totp", verifiedAt: 1720000000000, owner: "Webda/User/user-123" },
   "User.PaymentMfa.Verify": { method: "totp", verifiedAt: 1720000005000, owner: "Webda/User/user-123" }
@@ -937,7 +939,7 @@ replace its token: use the returned scoped proof for object step-up, or issue a 
 
 For example, a recent payment verification can be required with:
 
-```typescript
+```typescript fragment
 const verified = ctx.getSession().mfaVerifications?.["User.PaymentMfa.Verify"];
 if (!verified || verified.owner !== `Webda/User/${user.getUUID()}` || Date.now() - verified.verifiedAt > 60000) {
   throw new WebdaError.Forbidden("Recent payment MFA required");
@@ -961,7 +963,7 @@ issued before `mfaAt` existed are therefore never fresh).
 A sensitive operation requires a recent second factor with `maxMfaAge` (a `Duration`: seconds or `"10m"`), on
 `@Operation` as on model and behavior `@Action` (use a string or number literal: the compiler reads it):
 
-```ts
+```ts fragment
 @Operation({ id: "Account.Delete", maxMfaAge: "10m", rest: { method: "delete", path: "account" } })
 async deleteAccount() {}
 ```
@@ -1080,7 +1082,7 @@ Importable from `@webda/auth` (`AccountExists`, `Throttled`, `InvalidMfaCode`, `
 `password.policy` is a regular expression (default `.{8,}`). For anything else, write a service with a
 `validate(password, user?)` method returning (a promise of) a boolean, and reference its name in `password.verifier`:
 
-```typescript
+```typescript fragment
 @Bean
 export class MyVerifier extends Service {
   async validate(password: string, user?: User): Promise<boolean> {

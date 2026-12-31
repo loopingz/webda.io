@@ -26,7 +26,7 @@ export default [webda.configs.recommended];
 
 | Rule                                    | Description                                                                                                                                                   | `recommended` | `strict` |
 | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | -------- |
-| `webda/model-extends-core-model`        | Models decorated with `@Model` must extend `CoreModel`                                                                                                        | `error`       | `error`  |
+| `webda/model-extends-core-model`        | A class of a model file (`*.model.ts` or under `models/`) must extend a model class                                                                | `error`       | `error`  |
 | `webda/model-action-decorator`          | Model actions must use the proper action decorator                                                                                                            | `error`       | `error`  |
 | `webda/no-manual-service-instantiation` | Never manually instantiate services (`new MyService()`); use DI                                                                                               | `error`       | `error`  |
 | `webda/no-service-constructor-di`       | Avoid constructor-based DI in services; use `@Inject` property injection                                                                                      | `error`       | `error`  |
@@ -53,7 +53,7 @@ __hash is a critical attribute of Password: use a method of Password, or disable
 
 Code that has to move the value as it is says so on the line, which makes these places easy to list:
 
-```typescript
+```typescript fragment
 // eslint-disable-next-line webda/no-critical-read -- key rotation moves the stored ciphertext as it is
 const { __ciphertext } = value;
 ```

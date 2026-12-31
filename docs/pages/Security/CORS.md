@@ -2,7 +2,7 @@
 
 Any service can implement `RequestFilter` and will be called for every request, or `CORSFilter` to accept the origins:
 
-```typescript
+```typescript fragment
 /** @WebdaModda */
 export class OfficeFilter extends Service implements RequestFilter {
   async checkRequest(context: WebContext, type: "AUTH"): Promise<boolean> {

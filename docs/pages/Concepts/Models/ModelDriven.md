@@ -49,7 +49,7 @@ The relationships between models can be:
 - **ModelsMapped**: Define a read-only collection of copies of the models that link to this one, filled by a relational store or kept by a mapper
 
 These relations will be compiled with additional behavior.
-Getter/setter will be added for you at compile time, the source code would also be updated by the build.
+Getter/setter are added for you at compile time, in the compiled output (`lib/`): the build never rewrites your source files.
 
 The graph of model is deduced from your models and stored in the `Relations` of each model metadata in `webda.module.json`:
 

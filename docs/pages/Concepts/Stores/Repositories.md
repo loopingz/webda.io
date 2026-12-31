@@ -16,11 +16,11 @@ that owns the model's backend.
 
 Three equivalent paths — prefer the static model methods:
 
-```typescript
+```typescript fragment
 // 1. Static methods on the model (preferred)
 const user = await User.create({ name: "Alice" });
 const result = await User.query("name = 'Alice'");
-const same = await User.ref(user.getUuid()).get();
+const same = await User.ref(user.getUUID()).get();
 
 // 2. The hook — when you need the Repository object itself
 import { useRepository } from "@webda/core";
@@ -35,15 +35,15 @@ await repo.create({ name: "Bob" });
 
 ## CRUD operations
 
-```typescript
+```typescript fragment
 // Create
 const post = await Post.create({ title: "Hello", status: "draft" });
 
 // Read: the object cannot be saved
-const fetched = await Post.ref(post.getUuid()).get();
+const fetched = await Post.ref(post.getUUID()).get();
 
 // Read to change: save() writes the paths that changed
-const editable = await Post.ref(post.getUuid()).getForUpdate();
+const editable = await Post.ref(post.getUUID()).getForUpdate();
 editable.title = "Hello again";
 await editable.save();
 
@@ -51,10 +51,10 @@ await editable.save();
 const drafts = await Post.query("status = 'draft' ORDER BY title ASC LIMIT 20");
 
 // Patch attributes or nested paths, without reading
-await Post.ref(post.getUuid()).patch({ status: "published", "meta.views": 0 });
+await Post.ref(post.getUUID()).patch({ status: "published", "meta.views": 0 });
 
 // Delete
-await Post.ref(post.getUuid()).delete();
+await Post.ref(post.getUUID()).delete();
 
 // Iterate large result sets without paginating by hand
 for await (const p of Post.iterate("status = 'published'")) {
@@ -69,7 +69,7 @@ with every repository: its `key`, the code `NOT_FOUND` and the message `Not foun
 transports: a route or an action reading a key sent by a client answers `404`, GraphQL `NOT_FOUND`, MCP resource not
 found. Webda 3 returned `undefined`: a check like `if (!item)` after `get()` is never reached.
 
-```typescript
+```typescript fragment
 // When a missing key is expected: the object, or null
 const post = await Post.ref(id).getOrNull();
 if (!post) {
@@ -96,7 +96,7 @@ key (`patch`, `incrementAttributes`, ...) throws `StoreNotFoundError`, as before
 `getMany(keys)` reads several objects by primary key and answers them in the order of the keys, with `undefined`
 where `get()` would throw a `ModelNotFoundError`. A key given twice is answered with two objects.
 
-```typescript
+```typescript fragment
 const [first, missing, second] = await Post.getRepository().getMany(["p1", "nope", "p2"]);
 // missing === undefined
 ```
@@ -113,7 +113,7 @@ The references and links **read in the same tick are grouped by themselves**: th
 and of every link to one model, asked before the pending promises are settled, become one `getMany` of its
 repository.
 
-```typescript
+```typescript fragment
 // One read of the users, not one per task
 const owners = await Promise.all(tasks.map(task => task.owner.get()));
 
@@ -158,7 +158,7 @@ operation on its key throws an `UnknownStoredTypeError`, which names the `@Webda
 value. The write is applied only when the stored value is the expected one, else it fails with an error and changes
 nothing:
 
-```typescript
+```typescript fragment
 await Task.ref(uuid).patch({ status: "running" }, "status", "queued");
 ```
 
@@ -181,7 +181,7 @@ The `save()` of a new object, a `PUT`, a GraphQL update and `saveWhole()` write 
 changed the same record, the last one writes over the other, even in the attributes it did not change. A model lists
 the attributes for which this must not happen, like a balance, a right or a counter:
 
-```typescript
+```typescript fragment
 class Account extends User {
   static WriteProtectedAttributes = [...User.WriteProtectedAttributes, "_balance"];
 }
@@ -212,7 +212,7 @@ that must be stored whatever happened meanwhile, such as a counter to clear.
 like a conditional write otherwise. The field may be nested (`"address.city"`) and `undefined` means that it is absent.
 Give a list of fields and the list of their values to check several at once: `patch()` takes the same conditions.
 
-```typescript
+```typescript fragment
 import { saveWhen } from "@webda/core";
 
 const order = await Order.ref(uuid).getForUpdate();
@@ -227,7 +227,7 @@ still holds `expected`, in one atomic operation of the store. It answers `true` 
 object is gone or holds something else, and `undefined` when the store cannot do it atomically for that path: nothing
 was written in the last two cases.
 
-```typescript
+```typescript fragment
 await useRepository(Post).compareAndSet(id, ["settings", "token"], readToken, newToken);
 ```
 
@@ -261,7 +261,7 @@ holding `/`, the keys `.` and `..` and the reserved `__name__` form; `Kubernetes
 `deleteMany` and `updateMany` run a WebdaQL `DELETE` / `UPDATE` statement and return the number of objects
 affected (`query()` and `iterate()` only take a filter):
 
-```typescript
+```typescript fragment
 await useRepository(Post).deleteMany("DELETE WHERE status = ? LIMIT 100", ["spam"]);
 await useRepository(Post).updateMany("UPDATE SET status = 'archived' WHERE createdAt < ?", [cutoff]);
 ```
@@ -283,7 +283,7 @@ ISO string.
 `Model.aggregate()` (or `useRepository(Model).aggregate()`) groups and summarizes objects without loading them in
 application code:
 
-```typescript
+```typescript fragment
 const { rows, native } = await Task.aggregate(
   {
     filter: "completed = ? AND owner.uuid = ?", // WebdaQL filter, no ORDER BY / LIMIT / OFFSET
@@ -342,7 +342,7 @@ WebdaQL also parses the same request as a `SELECT … GROUP BY` statement, see
 `Model.count()` (or `useRepository(Model).count()`) counts the objects matching a filter, natively on Memory, File,
 PostgreSQL, SQLite and MongoDB, otherwise in memory under `aggregationFallback`. `max` caps the count:
 
-```typescript
+```typescript fragment
 await Task.count("status = ?", ["open"], { max: 10000 }); // { value: 1234, relation: "eq", native: true }
 ```
 
@@ -418,7 +418,7 @@ Repository — the events fire whether the write came from `Model.create()`,
 patch is applied, and the patch data as `patch`. The keys of the patch data are attributes or dotted paths, as given
 to `patch()` or computed by the `save()` of an editable model.
 
-```typescript
+```typescript fragment
 import { useRepository } from "@webda/core";
 
 useRepository(User).on("Created", evt => {
@@ -435,7 +435,7 @@ The JSON form of an object does not have its [critical attributes](../Models/Mod
 only part of what a store writes. A repository asks for that form with `withStoredForm` of `@webda/models` (also
 exported by `@webda/core`), around the serialization of what it writes:
 
-```typescript
+```typescript fragment
 import { withStoredForm } from "@webda/models";
 
 const stored = withStoredForm(() => JSON.parse(JSON.stringify(object)));
@@ -447,8 +447,8 @@ repository of your own that serializes by itself must do it too**, for the objec
 values of `patch`, `setAttribute` and of the collections: without it, it stores an account without its password.
 `checkCriticalAttributes` of the conformance checks of the stores tests a repository:
 
-```typescript
-import { checkCriticalAttributes } from "@webda/core/lib/test";
+```typescript fragment
+import { checkCriticalAttributes } from "@webda/core/lib/test/index.js";
 
 await checkCriticalAttributes(Model => new MyRepository(Model, ["uuid"]));
 ```

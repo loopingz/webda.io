@@ -41,7 +41,7 @@ or the identifier of an account on another provider. The invited person may not 
 
 ## Model
 
-```typescript
+```typescript fragment
 import type { Invitable } from "@webda/runtime";
 
 export class Company extends UuidModel implements Invitable {

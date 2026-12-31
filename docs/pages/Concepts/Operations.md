@@ -38,7 +38,7 @@ When `rest` is omitted, `@Operation()` defaults to `PUT` at `/${operationId.toLo
 example, `Reports.exportFail` is served at `PUT /reports/exportfail`), matching the generated OpenAPI specification.
 Pass `@Operation({ rest: { method, path } })` to customize the HTTP method or preserve camelCase in the path.
 
-```ts
+```ts fragment
 @Operation({ rest: { method: "get", path: "projects/{projectId}/tasks{?status,limit?,offset?}" } })
 async listTasks(projectId: string, status: string, limit = 20, offset?: number): Promise<Task[]> {
   // ...
@@ -61,7 +61,7 @@ replace a conflicting URL parameter.
 
 For a single object or array that should occupy the whole JSON body, name its parameter explicitly:
 
-```ts
+```ts fragment
 @Operation({ rest: { method: "post", path: "projects/{projectId}/tasks", body: "task" } })
 async createTask(projectId: string, task: TaskInput): Promise<Task> {
   // POST /projects/p1/tasks with { "title": "Review" } passes that object as task
@@ -113,7 +113,7 @@ compiler describes each side by `T` and marks it `x-webda-stream`; the mode foll
 | `op(items: AsyncIterable<T>): Promise<R>`               | client | client stream       | not exposed                    | not exposed (see below)      | not exposed            |
 | `async *op(items: AsyncIterable<T>): AsyncGenerator<U>` | bidi   | bidi stream         | WebSocket on the operation URL | not exposed (see below)      | skipped                |
 
-```ts
+```ts fragment
 @Operation()
 async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
   const auth = useContext<WebContext>().getHttpContext()?.getUniqueHeader("authorization");
@@ -141,7 +141,7 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
   before it cancels, and the input looks complete when the cancellation arrives late, which a network can always cause.
   An operation that must not act on a cut input asks for an explicit last message, or a count, in its own protocol:
 
-  ```ts
+  ```ts fragment
   @Operation()
   async importRows(rows: AsyncIterable<{ row?: Row; total?: number }>) {
     const received: Row[] = [];
@@ -284,9 +284,11 @@ Each operation defines its behavior in dry mode via the `dryRun` option:
 - `"delegate"`: The operation method is executed and decides how to handle dry mode internally via `useDryRun()`.
 - `"skip"`: The method is **not** called. Input validation, permissions, and authorizers still run, and the object of a model operation is loaded and its `canAct` asked: a caller gets the refusal of the real call (`403`, `404`). Arguments have secrets masked (`SecretString` values, keys matching `password`, `secret`, `token`, `credential` or `authorization`, and fields marked `@Masked`, see below), an INFO log `DRY RUN <operationId>` is emitted, event `Webda.OperationDryRun` is fired, and a `DryRunResult` is written to the context. This is the default for mutating operations.
 
+### Masking sensitive fields
+
 `@Masked(pattern?)` marks a field as sensitive for this output, without changing the stored value. Each `X` of the pattern hides the character at that position; the result has the pattern length, padded with `?`. Without a pattern the value becomes `********`:
 
-```ts
+```ts fragment
 class Card extends UuidModel {
   @Masked("XXXX-XXXX-XXXX-____")
   number: string; // XXXX-XXXX-XXXX-3456 in a DryRunResult
@@ -299,7 +301,7 @@ It applies to class instances such as models, and to the input of the operations
 
 Example of a `"delegate"` operation:
 
-```ts
+```ts fragment
 @Operation({ dryRun: "delegate" })
 async migrate(): Promise<MigrationReport> {
   const dry = useDryRun();
@@ -529,7 +531,7 @@ object. Such a caller gets a 400 for an invalid input.
 An authorizer declares that it never looks at the input with `needsInput: false`. It is then asked once per call, with
 `probe: false`, and reading `options.input` throws: a wrong declaration refuses the call.
 
-```ts
+```ts fragment
 registerOperationAuthorizer(
   Object.assign(async context => context.getSession().isLogged() || "login required", { needsInput: false })
 );
@@ -538,7 +540,7 @@ registerOperationAuthorizer(
 Any other authorizer is asked twice for an operation with an input. In probe mode it must answer `true` when its decision
 depends on the input, and it must not count the call:
 
-```ts
+```ts fragment
 registerOperationAuthorizer(async (context, operationId, operation, { probe, input }) => {
   if (operationId !== "Billing.Refund") return true;
   if (!context.getSession().isLogged()) return "login required";
@@ -625,19 +627,19 @@ Operations can be gated by a named feature flag. When a flag evaluates to off fo
 
 In code, use `@Operation({ featureFlag: "flag-name" })` or `@Action({ featureFlag: "flag-name" })`. Setting `featureFlag: true` automatically uses the operation's id as the flag name:
 
-```ts
+```ts fragment
 @Operation({ featureFlag: "new-checkout" })
-async checkout(cart: Cart): Promise<Order> { ... }
+async checkout(cart: Cart): Promise<Order> { /* ... */ }
 
 @Operation({ featureFlag: true }) // flag name = "Orders.Export"
-async export(): Promise<Url> { ... }
+async export(): Promise<Url> { /* ... */ }
 ```
 
 Model `@Action`s support `featureFlag` as well, propagated by the compiler into operation metadata:
 
-```ts
+```ts fragment
 @Action({ featureFlag: "bulk-archive" })
-async bulkArchive() { ... }
+async bulkArchive() { /* ... */ }
 ```
 
 ### Configuration mapping

@@ -11,14 +11,14 @@ Never build a WQL query by concatenating user input: a value such as `' OR TRUE 
 
 A template literal passed directly to a query method is rewritten by `webdac` into an `escape()` call, so every interpolated value is escaped by type:
 
-```typescript
+```typescript fragment
 await Task.query(`owner = ${user} AND priority >= ${min}`);
 // compiled to: Task.query(escape(["owner = ", " AND priority >= ", ""], [user, min]))
 ```
 
 Do not put quotes around the interpolation: `escape()` adds them for strings, so the text of a value between quotes would end up outside of them. `webdac` refuses it (`webda9005`), and `escape()` throws a `WebdaQLError`:
 
-```typescript
+```typescript fragment
 await Task.query(`owner = '${user}'`); // error
 await Task.query(`owner = ${user}`);
 await Task.query(`title LIKE '%${text}%'`); // error
@@ -42,7 +42,7 @@ Use parameters in those cases.
 
 Every query entry point accepts the values separately from the query: `Model.query`, `Model.iterate`, a repository's `query` / `iterate`, and a relation's `query` / `iterate`.
 
-```typescript
+```typescript fragment
 // Positional: ? with an array, in order
 await Task.query("owner = ? AND status IN ?", [user, ["open", "late"]]);
 

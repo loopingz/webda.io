@@ -7,27 +7,19 @@ The database must exist; the store creates its tables at init (`autoCreateTable`
 
 ## Create table
 
-To create the table yourself (`"autoCreateTable": false`) run
+To create the table yourself (`"autoCreateTable": false`), run the statement the store runs:
 
 ```sql
-CREATE TABLE IF NOT EXISTS ${tableName}
+CREATE TABLE IF NOT EXISTS my_table
 (
-	uuid uuid NOT NULL,
+    uuid VARCHAR(255) NOT NULL,
     data jsonb,
-    CONSTRAINT ${tableName}_pkey PRIMARY KEY (uuid)
+    CONSTRAINT my_table_pkey PRIMARY KEY (uuid)
 );
 ```
 
-Webda do not enforce strong constraint on the uuid, to allow business type uuid like for idents
-
-```sql
-CREATE TABLE IF NOT EXISTS ${tableName}
-(
-	uuid varchar(300) NOT NULL,
-    data jsonb,
-    CONSTRAINT ${tableName}_pkey PRIMARY KEY (uuid)
-);
-```
+The key is text and not a `uuid` column: it holds the primary key of any model, a business key (the idents, a slug) or
+the joined fields of a composite key.
 
 ## Tips
 
@@ -53,7 +45,7 @@ Each row stores its model identifier in `data.__type` (read back as a non-enumer
 - Rows written by earlier releases have no `__type`. They belong to the model the table was declared for (the configured model of a single-model `table`, otherwise the model owning the table): its repository and its ancestors see them, a subclass repository does not.
 - After upgrading, stamp them once (idempotent). The table of several models, subclasses included, is left as it is: nothing tells which one wrote a row, see [Rows whose model is not known](../../Migration/Stores-v3-to-v4.md#rows-whose-model-is-not-known):
 
-  ```typescript
+  ```typescript fragment
   await useService<PostgresStore>("postgres").backfillTypes();
   ```
 

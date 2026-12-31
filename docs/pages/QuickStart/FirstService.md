@@ -10,7 +10,7 @@ Behaviour about one model belongs on the model ([My First Model](./FirstModel.md
 A service lives in `src/services/<name>.service.ts` (the build fails on a service file without that suffix), extends
 `Service` and has a parameters class.
 
-```typescript title="src/services/task.service.ts"
+```typescript fragment title="src/services/task.service.ts"
 import { Operation, Service, ServiceParameters, useLog } from "@webda/core";
 import { Task } from "../models/Task.model.js";
 
@@ -108,7 +108,7 @@ beans from starting. The ones declared under `services` still run.
 
 Webda creates the services; never instantiate one with `new`.
 
-```typescript
+```typescript fragment
 export class TaskService<T extends TaskServiceParameters = TaskServiceParameters> extends Service<T> {
   /**
    * Validate the configuration; synchronous, called before init
@@ -152,14 +152,17 @@ curl -X PUT http://localhost:18080/taskservice/summary -H "Content-Type: applica
 
 Reach one of your services by its configured name with `useDynamicService`:
 
-```typescript
+```typescript fragment
 import { useDynamicService } from "@webda/core";
 import type { TaskService } from "./task.service.js";
 
 const summary = await useDynamicService<TaskService>("TaskService").summary(projectUuid);
 ```
 
-`useService` is typed for the framework services (`Registry`, `CryptoService`...).
+`useService("TaskService")` works too, and needs no type argument: `webdac build` writes every configured service and
+every bean into the `ServicesMap` of `.webda/module.d.ts`, so the name is checked and the result is typed once the
+application is built. `useDynamicService<T>(name)` is for a name the build does not know (a name read from a
+parameter, a service of another application).
 
 Read and write data through the models (`Task.create`, `Task.ref(uuid).get()`, `Task.query(...)`), never through a
 store.

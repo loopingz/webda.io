@@ -1087,6 +1087,14 @@ export interface Leaf {
   tree?: Tree;
 }
 export type Chain = { label: string; next?: Chain; all: Record<string, Chain> };
+export type Json = string | number | boolean | null | Json[] | { [key: string]: Json };
+export type Level = "low" | "high";
+export interface Holder {
+  data?: Json;
+  /** What it holds besides */
+  more: Json;
+  level: Level;
+}
 export class Odd {
   byNumber: Record<number, string>;
   indexed: { [id: number]: string };
@@ -1182,6 +1190,30 @@ export class Odd {
     expect(Object.keys(chain.definitions!)).toEqual(["Chain", "Record<string, Chain>"]);
     expect(chain.properties!.next).toEqual({ $ref: "#/definitions/Chain" });
     expect(chain.definitions!["Record<string, Chain>"].additionalProperties).toEqual({ $ref: "#/definitions/Chain" });
+  });
+
+  it("references a union that holds itself, and writes the others where they are used", () => {
+    const json = convert("Json");
+    const self = { $ref: "#/definitions/Json" };
+    const { definitions, $schema, ...root } = json;
+    expect($schema).toBeDefined();
+    expect(Object.keys(definitions!)).toEqual(["#7", "Json"]);
+    expect(definitions!.Json).toEqual(root);
+    expect(root.anyOf).toHaveLength(6);
+    expect(root.anyOf).toEqual(
+      expect.arrayContaining([{ type: "string" }, { type: "array", items: self }, { $ref: "#/definitions/%237" }])
+    );
+    expect(definitions!["#7"]).toEqual({ type: "object", additionalProperties: self });
+
+    const holder = convert("Holder");
+    expect(holder.properties!.more).toEqual({ ...self, description: "What it holds besides" });
+    expect(holder.properties!.level).toEqual({ type: "string", enum: ["low", "high"] });
+    expect(holder.required).toEqual(["level", "more"]);
+    expect(Object.keys(holder.definitions!)).toContain("Json");
+    expect(Object.keys(holder.definitions!)).not.toContain("Level");
+    for (const reference of JSON.stringify(holder).match(/#\/definitions\/[^"]+/g)!) {
+      expect(holder.definitions).toHaveProperty([decodeURIComponent(reference.replace("#/definitions/", ""))]);
+    }
   });
 
   it("reads an object keyed by numbers as an object, and a read-only tuple as a tuple", () => {

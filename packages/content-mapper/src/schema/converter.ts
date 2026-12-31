@@ -145,6 +145,8 @@ export class SchemaConverter {
   private takenKeys = new Set<string>();
   /** The types whose shape is being read, by {@link identityOf}, with their definition key. */
   private inProgress = new Map<string, string>();
+  /** The aliases of a union that hold themselves, by {@link identityOf}: the only unions that get a definition. */
+  private recursiveUnions = new Set<string>();
   /** Fallback resolution context when a property has no declaration. */
   private targetNode: Node | undefined;
 
@@ -203,6 +205,7 @@ export class SchemaConverter {
     this.definitionKeys.clear();
     this.takenKeys.clear();
     this.inProgress.clear();
+    this.recursiveUnions.clear();
     this.targetNode = node;
 
     const root: JSONSchema7 = {};
@@ -1136,6 +1139,47 @@ export class SchemaConverter {
    * @returns keep, and whether `undefined` was a member
    */
   private union(
+    type: UnionOrIntersectionType,
+    definition: JSONSchema7,
+    path: string,
+    node: Node | undefined,
+    depth: number
+  ): PropertyOutcome {
+    // `type Json = string | Json[] | { [key: string]: Json }` holds itself: it is a reference to its definition, as
+    // an object is. An alias that does not is written where it is used.
+    const identity = type.getAliasSymbol() ? this.identityOf(type) : undefined;
+    if (identity === undefined) return this.unionBranches(type, definition, path, node, depth);
+    const open = this.inProgress.get(identity);
+    if (open !== undefined) {
+      this.recursiveUnions.add(identity);
+      this.reference(definition, open, false);
+      return KEEP;
+    }
+    const key = this.definitionKey(identity, this.checker.typeToString(type), path);
+    this.inProgress.set(identity, key);
+    let outcome: PropertyOutcome;
+    try {
+      outcome = this.unionBranches(type, definition, path, node, depth);
+    } finally {
+      this.inProgress.delete(identity);
+    }
+    if (this.recursiveUnions.has(identity)) {
+      this.definitions[key] = { ...definition };
+      this.reference(definition, key, false);
+    }
+    return outcome;
+  }
+
+  /**
+   * Convert the members of a union into `anyOf`, see {@link union}.
+   * @param type - the union
+   * @param definition - schema to populate
+   * @param path - schema path
+   * @param node - declaration context
+   * @param depth - recursion depth
+   * @returns keep, and whether `undefined` is one of the members
+   */
+  private unionBranches(
     type: UnionOrIntersectionType,
     definition: JSONSchema7,
     path: string,

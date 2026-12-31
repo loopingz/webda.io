@@ -302,7 +302,7 @@ Anything but `true` (`false`, a reason string, an error) is a refusal: HTTP 404,
 ```typescript fragment
 // sample-apps/blog-system/src/models/Post.model.ts
 import { BelongTo, Contains, ManyToMany, Model, WEBDA_PRIMARY_KEY, WEBDA_EVENTS, ModelEvents } from "@webda/models";
-import { Operation } from "@webda/core";
+import { Action } from "@webda/core";
 import type { User } from "./User";
 import type { Comment } from "./Comment";
 import type { Tag } from "./Tag";
@@ -342,7 +342,7 @@ export class Post extends Model {
   comments!: Contains<Comment>;
   tags!: ManyToMany<Tag>;
 
-  @Operation()
+  @Action()
   async publish(destination: "linkedin" | "twitter"): Promise<string> {
     return `${destination}_${this.slug}_${Date.now()}`;
   }
@@ -371,6 +371,6 @@ pnpm test
 
 - [Relationships](./Relationships.md) — `BelongTo`, `Contains`, `OneToMany`, `ManyToMany`
 - [Lifecycle](./Lifecycle.md) — save/update/delete hooks and events
-- [Actions](./Actions.md) — `@Operation` decorator
+- [Actions](./Actions.md) — `@Action` decorator
 - [Permissions](./Permissions.md) — `canAct` and access control
 - [@webda/content-mapper Validation](../content-mapper/README.md) — JSDoc constraint tags

@@ -177,13 +177,13 @@ The system context has an empty session and `getCurrentUserId()` returns `"syste
 
 ## Accessing context from model methods
 
-Model methods (like `canAct`) receive the context as a parameter. Inside `@Operation` methods, use `useContext()`:
+Model methods (like `canAct`) receive the context as a parameter. Inside `@Action` methods, use `useContext()`:
 
 ```typescript fragment
-import { Operation, useContext } from "@webda/core";
+import { Action, useContext } from "@webda/core";
 
 export class User extends UuidModel {
-  @Operation()
+  @Action()
   async changePassword(newPassword: string): Promise<void> {
     const context = useContext();
     const requestingUserId = context.getCurrentUserId();

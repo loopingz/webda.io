@@ -23,7 +23,7 @@ By the end of this tutorial you will have a **blog API** exposing the same domai
 
 | Transport | Entry point                      | Description                                                         |
 | --------- | -------------------------------- | ------------------------------------------------------------------- |
-| REST      | `http://localhost:18080/`        | CRUD routes for every model, plus every `@Operation`                |
+| REST      | `http://localhost:18080/`        | CRUD routes for every model, plus every `@Action` and `@Operation`  |
 | GraphQL   | `http://localhost:18080/graphql` | Schema generated from the models: queries, mutations, subscriptions |
 | gRPC      | `localhost:50051` (h2c)          | Services generated from the operations into `.webda/app.proto`      |
 

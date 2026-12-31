@@ -99,7 +99,7 @@ Remove the `TaskService` entry from `webda.config.json`, and the `summarizesTheT
 ```
 
 - `HttpServer` — listens on port `18080`. Add `"autoTls": true` to serve HTTPS (and HTTP/2) with a self-signed certificate, as the sample app does; this tutorial keeps plain HTTP.
-- `DomainService` — registers the operations of every model: create, get, update, patch, delete, query and the model's own `@Operation` methods.
+- `DomainService` — registers the operations of every model: create, get, update, patch, delete, query and the model's own `@Action` methods.
 - `RESTService` — exposes the registered operations as REST routes.
 
 No store is configured: models are saved in the default `Registry` store, an in-memory store persisted to `.registry`. Page 11 shows how to switch to a database.

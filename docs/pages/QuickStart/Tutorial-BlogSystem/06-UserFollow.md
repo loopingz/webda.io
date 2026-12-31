@@ -92,7 +92,7 @@ export class User extends UuidModel {
   /**
    * Follow a user: the account owner only (instance rule). `PUT /users/{uuid}/follow {target}`
    */
-  @Operation()
+  @Action()
   async follow(): Promise<true> {
     const target = await this.targetUser();
     if (target.getUUID() === this.getUUID()) {
@@ -109,7 +109,7 @@ export class User extends UuidModel {
   /**
    * Unfollow a user: the account owner only (instance rule). `PUT /users/{uuid}/unfollow {target}`
    */
-  @Operation()
+  @Action()
   async unfollow(): Promise<void> {
     const target = await this.targetUser();
     const existing = (await this.following.query(bind("following = ?", [target.getUUID()]))).results.pop();

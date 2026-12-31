@@ -28,7 +28,7 @@ Options:
   --help         Show help
 ```
 
-> **Note**: Model-specific operation commands (like `post`, `user`) are dynamically generated from the models and their `@Operation()` methods registered in the current project.
+> **Note**: Model-specific operation commands (like `post`, `user`) are dynamically generated from the models and their `@Action()` methods registered in the current project.
 
 ## `webda serve`
 
@@ -103,7 +103,7 @@ webda build
 
 ## Model operation commands
 
-For each model with `@Operation()` methods, the launcher generates a CLI subcommand. For example, in the blog-system:
+For each model with `@Action()` methods, the launcher generates a CLI subcommand. For example, in the blog-system:
 
 ```bash
 webda user login --email alice@example.com --password secret

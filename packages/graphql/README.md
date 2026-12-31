@@ -63,7 +63,7 @@ For every exposed model (e.g. `Post`) the service generates:
 | `PostsEvents` | Subscription | Stream events for all posts |
 | `PostEvents(slug)` | Subscription | Stream events for a specific post (takes the primary key) |
 
-Custom `@Operation()` methods on the model become additional mutations or queries automatically.
+Custom `@Action()` methods on the model become additional mutations or queries automatically.
 
 ### Quick usage
 

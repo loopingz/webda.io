@@ -9,7 +9,7 @@ sidebar_label: "03 — Post Model"
 
 **Files touched:** `src/models/Post.model.ts`, `src/models/User.model.ts`.
 
-**Concepts:** `WEBDA_PRIMARY_KEY` (custom primary key), `ManyToOne` and its `OneToMany` reverse side, `getProtectedAttributes`, `prepareCreate`, `getPermissionQuery`, `@Operation` on an instance method.
+**Concepts:** `WEBDA_PRIMARY_KEY` (custom primary key), `ManyToOne` and its `OneToMany` reverse side, `getProtectedAttributes`, `prepareCreate`, `getPermissionQuery`, `@Action` on an instance method.
 
 ## Walkthrough
 
@@ -18,7 +18,7 @@ sidebar_label: "03 — Post Model"
 ```typescript fragment title="src/models/Post.model.ts"
 import { ManyToOne, Model, WEBDA_PRIMARY_KEY, settable } from "@webda/models";
 import type { User } from "./User.model.js";
-import { Operation } from "@webda/core";
+import { Action } from "@webda/core";
 import type { IOperationContext } from "@webda/core";
 import { bind } from "@webda/ql";
 
@@ -148,7 +148,7 @@ export class Post extends Model {
   /**
    * Publish the post somewhere: the author only (instance rule)
    */
-  @Operation()
+  @Action()
   async publish(destination: "linkedin" | "twitter"): Promise<string> {
     return `${destination}_${this.slug}_${Date.now()}`;
   }
@@ -181,7 +181,7 @@ Related models are imported with `import type`: the compiler reads the types, an
 
 **`canAct` and `getPermissionQuery` go together.** `canAct` decides for one object. For queries, `getPermissionQuery` adds a filter to the client's query, so a list never scans the other authors' drafts. `partial: false` means the filter is the complete read rule.
 
-**`@Operation()` on an instance method** — becomes the operation `Post.Publish`, exposed as `PUT /posts/{slug}/publish`. The post is loaded from the key in the URL, `canAct(context, "publish")` is asked, then the method runs on that post.
+**`@Action()` on an instance method** — becomes the operation `Post.Publish`, exposed as `PUT /posts/{slug}/publish`. The post is loaded from the key in the URL, `canAct(context, "publish")` is asked, then the method runs on that post.
 
 An instance operation receives its typed parameters from the request body, like a static one: `publish` is called with the `destination` of `{ "destination": "linkedin" }`. To read the whole input, or the caller, use `useContext()` as `follow` does on [page 06](./06-UserFollow.md).
 

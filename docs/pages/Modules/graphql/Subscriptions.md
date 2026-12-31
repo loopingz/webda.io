@@ -175,7 +175,7 @@ export class Post extends Model {
   [WEBDA_EVENTS]: ModelEvents<this> & PostEvents<this>;
   slug: string;
 
-  @Operation()
+  @Action()
   async publish(destination: "linkedin" | "twitter"): Promise<string> {
     // ...
     return `${destination}_${this.slug}`;

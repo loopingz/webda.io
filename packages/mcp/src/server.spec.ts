@@ -11,6 +11,7 @@ import {
   unregisterFeatureFlagProvider,
   unregisterOperationAuthorizer,
   useApplication,
+  useCoreEvents,
   useInstanceStorage,
   useService,
   WebdaError
@@ -113,7 +114,18 @@ class McpServerTest extends McpFixtureTest {
       const anonClient = await this.connect();
       const anonTools = (await anonClient.listTools()).tools.map(t => t.name);
       assert.ok(!anonTools.includes("Fixture.Flagged"), "Disabled tool should not appear in listTools");
-      await assert.rejects(() => anonClient.callTool({ name: "Fixture.Flagged", arguments: {} }), /Unknown tool/);
+      const reported: string[] = [];
+      const stops = (["Webda.OperationRefused", "Webda.OperationFailure"] as const).map(name =>
+        useCoreEvents(name, () => {
+          reported.push(name);
+        })
+      );
+      try {
+        await assert.rejects(() => anonClient.callTool({ name: "Fixture.Flagged", arguments: {} }), /Unknown tool/);
+      } finally {
+        stops.forEach(stop => stop());
+      }
+      assert.deepStrictEqual(reported, [], "a disabled tool does not exist: calling it is no refusal");
 
       const betaClient = await this.connect("alice", { roles: ["beta"] });
       const betaTools = (await betaClient.listTools()).tools.map(t => t.name);

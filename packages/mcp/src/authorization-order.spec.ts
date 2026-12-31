@@ -55,15 +55,23 @@ class McpAuthorizationOrderTest extends McpFixtureTest {
     const read = vi.spyOn(OperationContext.prototype, "getInput");
     const authorizer: OperationAuthorizer = async () => "no";
     const refused: string[] = [];
+    const failures: string[] = [];
     let off = () => {};
     try {
       assert.match(await echo({ text: "hi" }), /hi/);
       assert.match(await echo({}), /InvalidInput/);
       assert.ok(read.mock.calls.length > 0);
       registerOperationAuthorizer(authorizer);
-      off = useCoreEvents("Webda.OperationRefused", ({ operationId }) => {
-        refused.push(operationId);
-      });
+      const stops = [
+        useCoreEvents("Webda.OperationRefused", ({ operationId, error }) => {
+          refused.push(operationId);
+          failures.push(`refused ${(error as any)?.getResponseCode()}`);
+        }),
+        useCoreEvents("Webda.OperationFailure", ({ operationId, error }) => {
+          failures.push(`${operationId} ${(error as any).getResponseCode()}`);
+        })
+      ];
+      off = () => stops.forEach(stop => stop());
       read.mockClear();
       const refusals = new Set([
         await echo({ text: "hi" }),
@@ -73,6 +81,9 @@ class McpAuthorizationOrderTest extends McpFixtureTest {
       assert.strictEqual(refusals.size, 1, [...refusals].join("\n"));
       assert.doesNotMatch([...refusals][0], /InvalidInput/);
       assert.deepStrictEqual(refused, ["Fixture.Echo", "Fixture.Echo", "Fixture.Echo"], "each one is reported once");
+      // As a call refused on another transport: the audit records the failure
+      assert.deepStrictEqual(failures.slice(0, 2), ["refused 403", "Fixture.Echo 403"]);
+      assert.strictEqual(failures.length, 6);
       assert.doesNotMatch(await answer(client.readResource({ uri: resources[0].uri })), /First/);
       assert.strictEqual(read.mock.calls.length, 0, "no input was read");
     } finally {

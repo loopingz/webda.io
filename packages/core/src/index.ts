@@ -261,7 +261,7 @@ export {
   OutboundError
 } from "@webda/utils";
 export type { OutboundPolicy, OutboundRequestInit, OutboundResponse, OutboundErrorCode } from "@webda/utils";
-export { SafeRegExp, SafeRegExpError } from "@webda/utils";
+export { SafeRegExp, SafeRegExpBudgetError, SafeRegExpError } from "@webda/utils";
 export type { SafeRegExpOptions } from "@webda/utils";
 // Sealed fields: only types and errors are re-exported from the root. The WebCrypto helpers live in
 // `src/sealed/index.ts` (generic names such as `concat`/`utf8` stay out of the root namespace).

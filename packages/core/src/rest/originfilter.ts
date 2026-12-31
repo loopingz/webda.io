@@ -152,6 +152,22 @@ export class CorsOriginFilter implements CORSFilter<IWebContext> {
   }
 
   /**
+   * Test a pattern on an origin. A test that is given up, for a pattern that costs too much on this origin, does not
+   * match
+   * @param pattern - the pattern
+   * @param origin - the origin
+   * @returns true when the pattern matches the whole origin
+   */
+  protected test(pattern: SafeRegExp, origin: string): boolean {
+    try {
+      return pattern.test(origin);
+    } catch (err) {
+      useLog("WARN", `CORS origin 'regex:${pattern.source}' did not match: ${err.message}`);
+      return false;
+    }
+  }
+
+  /**
    * Return true if the origin is allowed
    * @param origin - the request `Origin` header
    * @returns true if the origin is allowed
@@ -160,7 +176,7 @@ export class CorsOriginFilter implements CORSFilter<IWebContext> {
     if (!origin || origin === "null" || origin.length > MAX_ORIGIN_LENGTH) return false;
     const url = CorsOriginFilter.parse(origin);
     if (!url) return false;
-    if (this.any || this.patterns.some(pattern => pattern.test(url.origin))) return true;
+    if (this.any || this.patterns.some(pattern => this.test(pattern, url.origin))) return true;
     return this.origins.some(allowed => {
       if (allowed.protocol !== url.protocol || allowed.port !== url.port) return false;
       return allowed.wildcard ? url.hostname.endsWith(`.${allowed.hostname}`) : url.hostname === allowed.hostname;

@@ -322,6 +322,24 @@ class RouterCorsTest extends WebdaApplicationTest {
   }
 
   @test
+  async corsOriginFilterRegexThatCostsTooMuchDoesNotMatch() {
+    const logger = new MemoryLogger(useWorkerOutput(), "WARN");
+    const filter = new CorsOriginFilter(["regex:https://([a-z.]*){1600}", "https://ok.example.com"]);
+    let messages: string[];
+    try {
+      // Given up: the origin is refused, the other entries apply
+      assert.ok(!filter.matches(`https://${"a".repeat(480)}.example.com`));
+      assert.ok(filter.matches("https://a.example.com"));
+      assert.ok(filter.matches("https://ok.example.com"));
+      messages = logger.getLogs().map(l => l.log?.args.join(" "));
+    } finally {
+      logger.close();
+    }
+    assert.strictEqual(messages.length, 1, messages.join("\n"));
+    assert.match(messages[0], /CORS origin 'regex:https:.*' did not match: .* needs more than 1000000 steps/);
+  }
+
+  @test
   async corsOriginFilterRegexIsEvaluatedInBoundedTime() {
     // Doubles with each character with a backtracking engine: 788 ms for 26 labels, years for a long host
     const filter = new CorsOriginFilter("regex:https://([a-z0-9-]+\\.?)+example\\.com");

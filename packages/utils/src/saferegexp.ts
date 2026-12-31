@@ -4,6 +4,12 @@
 export class SafeRegExpError extends Error {}
 
 /**
+ * A test that {@link SafeRegExp} gave up: the value made the pattern cost more than its `maxSteps`. Nothing is known
+ * of the value, a caller that decides of an access with the test must refuse it
+ */
+export class SafeRegExpBudgetError extends SafeRegExpError {}
+
+/**
  * Limits of a {@link SafeRegExp}
  */
 export interface SafeRegExpOptions {
@@ -22,6 +28,13 @@ export interface SafeRegExpOptions {
    * @default 2048
    */
   maxLength?: number;
+  /**
+   * Most steps of one test: a step is one state of the pattern followed or tried at one character of the value, about
+   * 3 ns each. A test that needs more throws a {@link SafeRegExpBudgetError}. Only a pattern that keeps hundreds of its
+   * states in play at each character of a long value needs that many: `(a*){1000}` on 2000 `a`
+   * @default 1000000
+   */
+  maxSteps?: number;
 }
 
 /** Ranges of character codes, both ends included */
@@ -86,6 +99,38 @@ const START = 3;
 const END = 4;
 /** Instruction: the value is accepted when it is read whole */
 const MATCH = 5;
+
+/** Character codes of a set held as bits, the other ones as ranges */
+const BITMAP_CODES = 256;
+/** Nodes read for each state a pattern may have, before it is refused: more is a pattern that repeats what reads nothing */
+const NODES_PER_STATE = 16;
+
+/**
+ * Sort ranges and merge the ones that overlap or follow each other
+ * @param ranges - the ranges, in any order
+ * @param negated - whether the result is what the ranges leave out
+ * @returns sorted ranges that are apart from each other
+ */
+function normalize(ranges: Ranges, negated: boolean): Ranges {
+  const merged: Ranges = [];
+  for (const [low, high] of [...ranges].sort((a, b) => a[0] - b[0])) {
+    const last = merged[merged.length - 1];
+    if (last && low <= last[1] + 1) {
+      last[1] = Math.max(last[1], high);
+    } else {
+      merged.push([low, high]);
+    }
+  }
+  if (!negated) return merged;
+  const others: Ranges = [];
+  let from = 0;
+  for (const [low, high] of merged) {
+    if (low > from) others.push([from, low - 1]);
+    from = high + 1;
+  }
+  if (from <= 0xffff) others.push([from, 0xffff]);
+  return others;
+}
 
 /**
  * Reads a pattern into nodes
@@ -331,8 +376,9 @@ class Parser {
  *
  * `RegExp` tries the ways to match a value one after the other, and a pattern such as `(a+)+$` has a number of ways that
  * doubles with each character. This one follows all the ways at once: a test costs at most the length of the value
- * times the size of the pattern, and both are limited. So it can evaluate a pattern that was not written by the
- * developer, or one that is tested against what any caller sends.
+ * times the number of states of the pattern, whatever its character classes hold, and a test that would need more than
+ * `maxSteps` is given up with a {@link SafeRegExpBudgetError}: with the default limits, a few milliseconds. So it can
+ * evaluate a pattern that was not written by the developer, or one that is tested against what any caller sends.
  *
  * A pattern must match the whole value, each of its alternatives too: `a|b` accepts `a` and `b` only. It is case
  * sensitive and has no flag. The syntax is the one of `RegExp` without backreferences (`\1`), lookahead and
@@ -341,21 +387,35 @@ class Parser {
  */
 export class SafeRegExp {
   /** Kind of each instruction */
-  protected operations: number[] = [];
+  protected operations: number[] | Uint8Array = [];
   /** First argument of each instruction: where to continue, or the index of its set */
-  protected first: number[] = [];
+  protected first: number[] | Int32Array = [];
   /** Second argument of each instruction: the other place to continue */
-  protected second: number[] = [];
-  /** Sets of characters */
-  protected sets: { ranges: Ranges; negated: boolean }[] = [];
+  protected second: number[] | Int32Array = [];
+  /** Index of the set of each node already added, and of each set by its ranges: a set is held once */
+  protected known = new Map<Node | string, number>();
+  /** One bit for each character code below {@link BITMAP_CODES} of each set, 8 words a set */
+  protected bitmaps: number[] | Uint32Array = [];
+  /** The ranges of each set from {@link BITMAP_CODES} on, sorted and apart: low, high, low, high... */
+  protected ranges: Int32Array[] = [];
   /** Longest value tested */
   protected maxLength: number;
   /** Most instructions */
   protected maxStates: number;
+  /** Most steps of a test */
+  protected maxSteps: number;
+  /** Nodes read while compiling */
+  protected nodes = 0;
+  /** Steps of the last test */
+  protected steps = 0;
   /** Instructions already followed at the current position, by the number of the position that followed them */
   protected seen: Uint32Array;
   /** Number of the current position, across the tests */
   protected generation = 0;
+  /** Instructions still to follow */
+  protected stack: Int32Array;
+  /** Instructions waiting for a character, at the current position and at the next one */
+  protected threads: [Int32Array, Int32Array];
 
   /**
    * Compile a pattern
@@ -370,6 +430,7 @@ export class SafeRegExp {
     const maxPatternLength = options.maxPatternLength ?? 1024;
     this.maxStates = options.maxStates ?? 5000;
     this.maxLength = options.maxLength ?? 2048;
+    this.maxSteps = options.maxSteps ?? 1_000_000;
     if (typeof source !== "string") {
       throw new SafeRegExpError("A pattern must be a string");
     }
@@ -378,7 +439,16 @@ export class SafeRegExp {
     }
     this.emit(new Parser(source).parse());
     this.add(MATCH);
-    this.seen = new Uint32Array(this.operations.length);
+    this.known.clear();
+    this.operations = Uint8Array.from(this.operations);
+    this.first = Int32Array.from(this.first);
+    this.second = Int32Array.from(this.second);
+    this.bitmaps = Uint32Array.from(this.bitmaps);
+    const size = this.operations.length;
+    this.seen = new Uint32Array(size);
+    // An instruction is followed once at a position, and continues at two places at most
+    this.stack = new Int32Array(2 * size + 1);
+    this.threads = [new Int32Array(size), new Int32Array(size)];
   }
 
   /**
@@ -409,10 +479,40 @@ export class SafeRegExp {
           `it needs more than ${this.maxStates} states`
       );
     }
-    this.operations.push(operation);
-    this.first.push(first);
-    this.second.push(second);
+    this.first[this.operations.length] = first;
+    this.second[this.operations.length] = second;
+    this.operations[this.operations.length] = operation;
     return this.operations.length - 1;
+  }
+
+  /**
+   * The set of a node, held once for all the nodes with the same characters: testing a character does not depend on
+   * how the class was written
+   * @param node - the node
+   * @param node.ranges - its ranges, as written
+   * @param node.negated - whether it is the characters outside the ranges
+   * @returns the index of the set
+   */
+  protected useSet(node: { ranges: Ranges; negated: boolean }): number {
+    let index = this.known.get(node as Node);
+    if (index !== undefined) return index;
+    const ranges = normalize(node.ranges, node.negated);
+    const key = ranges.join(";");
+    index = this.known.get(key);
+    if (index === undefined) {
+      index = this.ranges.length;
+      const bitmap = [0, 0, 0, 0, 0, 0, 0, 0];
+      const above: number[] = [];
+      for (const [low, high] of ranges) {
+        for (let code = low; code <= high && code < BITMAP_CODES; code++) bitmap[code >>> 5] |= 1 << (code & 31);
+        if (high >= BITMAP_CODES) above.push(Math.max(low, BITMAP_CODES), high);
+      }
+      bitmap.forEach(word => ((this.bitmaps as number[])[this.bitmaps.length] = word >>> 0));
+      this.ranges.push(Int32Array.from(above));
+      this.known.set(key, index);
+    }
+    this.known.set(node as Node, index);
+    return index;
   }
 
   /**
@@ -420,10 +520,15 @@ export class SafeRegExp {
    * @param node - the node
    */
   protected emit(node: Node): void {
+    // A group that reads nothing adds no state: what it costs to read again and again is counted here
+    if (++this.nodes > this.maxStates * NODES_PER_STATE) {
+      throw new SafeRegExpError(
+        `The pattern '${this.source}' is too large: it repeats groups that read nothing, remove them`
+      );
+    }
     switch (node.type) {
       case "set":
-        this.sets.push(node);
-        this.add(CHAR, this.sets.length - 1);
+        this.add(CHAR, this.useSet(node));
         return;
       case "start":
         this.add(START);
@@ -478,33 +583,42 @@ export class SafeRegExp {
   /**
    * Follow an instruction up to the ones that read a character or accept the value
    * @param list - where to add them
+   * @param count - how many it already has
    * @param from - the instruction
    * @param atStart - whether no character was read yet
    * @param atEnd - whether every character was read
+   * @returns how many the list has now
    */
-  protected follow(list: number[], from: number, atStart: boolean, atEnd: boolean): void {
-    const stack = [from];
-    while (stack.length) {
-      const index = stack.pop()!;
-      if (this.seen[index] === this.generation) continue;
-      this.seen[index] = this.generation;
-      switch (this.operations[index]) {
+  protected follow(list: Int32Array, count: number, from: number, atStart: boolean, atEnd: boolean): number {
+    const { operations, first, second, seen, stack, generation } = this;
+    let size = 0;
+    let steps = 0;
+    stack[size++] = from;
+    while (size) {
+      const index = stack[--size];
+      steps++;
+      if (seen[index] === generation) continue;
+      seen[index] = generation;
+      switch (operations[index]) {
         case JUMP:
-          stack.push(this.first[index]);
+          stack[size++] = first[index];
           break;
         case SPLIT:
-          stack.push(this.second[index], this.first[index]);
+          stack[size++] = second[index];
+          stack[size++] = first[index];
           break;
         case START:
-          if (atStart) stack.push(index + 1);
+          if (atStart) stack[size++] = index + 1;
           break;
         case END:
-          if (atEnd) stack.push(index + 1);
+          if (atEnd) stack[size++] = index + 1;
           break;
         default:
-          list.push(index);
+          list[count++] = index;
       }
     }
+    this.steps += steps;
+    return count;
   }
 
   /**
@@ -518,32 +632,65 @@ export class SafeRegExp {
   }
 
   /**
+   * Whether a set has a character that is not in its bitmap
+   * @param set - the index of the set
+   * @param code - the code of the character
+   * @returns true when it has it
+   */
+  protected hasAbove(set: number, code: number): boolean {
+    const ranges = this.ranges[set];
+    let low = 0;
+    let high = ranges.length / 2 - 1;
+    while (low <= high) {
+      this.steps++;
+      const middle = (low + high) >>> 1;
+      if (code < ranges[middle * 2]) high = middle - 1;
+      else if (code > ranges[middle * 2 + 1]) low = middle + 1;
+      else return true;
+    }
+    return false;
+  }
+
+  /**
    * Whether the pattern matches a whole value
    * @param value - the value
    * @returns false when it does not, when it is not a string, and when it is longer than `maxLength`
+   * @throws SafeRegExpBudgetError when the test needs more than `maxSteps`: the value is then to be refused
    */
   test(value: string): boolean {
     if (typeof value !== "string" || value.length > this.maxLength) {
       return false;
     }
     const length = value.length;
-    let current: number[] = [];
-    let next: number[] = [];
+    const { operations, first, bitmaps } = this;
+    let [current, next] = this.threads;
+    this.steps = 0;
     this.nextGeneration();
-    this.follow(current, 0, true, length === 0);
-    for (let position = 0; position < length && current.length; position++) {
+    let count = this.follow(current, 0, 0, true, length === 0);
+    for (let position = 0; position < length && count; position++) {
       const code = value.charCodeAt(position);
       this.nextGeneration();
-      for (const index of current) {
-        if (this.operations[index] !== CHAR) continue;
-        const set = this.sets[this.first[index]];
-        if (set.ranges.some(([low, high]) => code >= low && code <= high) !== set.negated) {
-          this.follow(next, index + 1, false, position + 1 === length);
+      let following = 0;
+      for (let thread = 0; thread < count; thread++) {
+        const index = current[thread];
+        if (operations[index] !== CHAR) continue;
+        const set = first[index];
+        if (code < BITMAP_CODES ? (bitmaps[set * 8 + (code >>> 5)] >>> (code & 31)) & 1 : this.hasAbove(set, code)) {
+          following = this.follow(next, following, index + 1, false, position + 1 === length);
         }
       }
-      current = next;
-      next = [];
+      this.steps += count;
+      if (this.steps > this.maxSteps) {
+        throw new SafeRegExpBudgetError(
+          `The pattern '${this.source}' needs more than ${this.maxSteps} steps on a value of ${length} characters`
+        );
+      }
+      [current, next] = [next, current];
+      count = following;
     }
-    return current.some(index => this.operations[index] === MATCH);
+    for (let thread = 0; thread < count; thread++) {
+      if (operations[current[thread]] === MATCH) return true;
+    }
+    return false;
   }
 }

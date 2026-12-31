@@ -16,9 +16,8 @@ export class Note extends OwnerModel {
    * @param data - initial data
    */
   constructor(data?: Settable<Note>) {
-    super(data as any);
+    super(data);
+    // Raw stored data (or none) becomes a SealedField behavior linked to this record when the constructor ends
     Object.assign(this, data);
-    // Raw stored data (or none) becomes a SealedField behavior linked to this record
-    (this as any).__hydrateBehaviors?.();
   }
 }

@@ -45,9 +45,6 @@ class SdkRestE2ETest extends SampleAppTest {
     await super.tweakApp(app);
     app.addModda("WebdaDemo/SdkFixtureService", SdkFixtureService);
     app.addModda("Webda/HttpServer", HttpServer);
-    // Two models of sample-app answer what their schema does not describe: SubSubProject the private member its
-    // constructor declares, User a picture uploaded without the metadata its type requires
-    (app.getCurrentConfiguration().parameters ??= {}).operationOutputValidation = "warn";
   }
 
   async beforeAll(): Promise<void> {

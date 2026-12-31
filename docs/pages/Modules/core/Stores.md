@@ -293,6 +293,53 @@ await editable.save();
 | `@webda/aws`      | `DynamoStore`   | Amazon DynamoDB                                                |
 | `@webda/fs`       | `FileStore`     | Local filesystem                                               |
 
+## Moving the data to another store
+
+`Webda/MigrationStore` copies the objects of a store into another one while the application runs, for a change of
+database without a maintenance window.
+
+```json title="webda.config.json"
+{
+  "services": {
+    "OldStore": { "type": "Webda/FileStore", "folder": "./data/posts", "models": ["MyApp/Post"] },
+    "NewStore": { "type": "Webda/PostgresStore", "table": "posts", "models": ["MyApp/Post"] },
+    "PostsMigration": {
+      "type": "Webda/MigrationStore",
+      "source": "OldStore",
+      "target": "NewStore"
+    }
+  }
+}
+```
+
+The `MigrationStore` takes the models of both stores, unless its own `models` names them:
+
+1. While the migration is `PENDING`, `MIGRATING` or `VERIFYING`, the reads and the queries are served by `source`, and
+   each write goes to both stores.
+2. The [cluster leader](./Cluster.md) copies the existing objects in the background, by batches, then compares both
+   stores (`verify`). The copy resumes where it stopped after a restart.
+3. Once `COMPLETED`, the reads are served by `target`, and the writes still go to both. Replace the `MigrationStore` and
+   `source` by `target` in the configuration at the next deployment.
+
+| Parameter               | Type     | Default  | Description                                                                              |
+| ----------------------- | -------- | -------- | ---------------------------------------------------------------------------------------- |
+| `source`                | string   | —        | Required. Store the objects are read from                                                |
+| `target`                | string   | —        | Required. Store the objects are copied to                                                |
+| `models`                | string[] | —        | Models to migrate. Default: the ones of `source` and `target`                            |
+| `autoStart`             | boolean  | `true`   | Start or resume the copy in the background at `init()`, on the cluster leader            |
+| `batchSize`             | number   | `500`    | Objects read and copied per batch                                                        |
+| `verify`                | boolean  | `true`   | Compare the objects of `source` with `target` before the migration is `COMPLETED`        |
+| `leaseDuration`         | number   | `300000` | Milliseconds of the Registry lease that the instance running the copy holds              |
+| `statusRefreshInterval` | number   | `5000`   | Milliseconds after which the other instances read the state of the migration again       |
+
+The parameters of every store apply too.
+
+```bash
+webda migrate-store --action status   # state and counters, exit 1 when the migration is FAILED
+webda migrate-store                   # run or resume the copy in this process (--batch 1000 for another batch size)
+webda migrate-store --action force    # start again from the first object
+```
+
 ## Verify
 
 ```bash

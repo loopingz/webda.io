@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/fail2ban"
 ---
-
 # fail2ban
 
 Fail2Ban abuse detection, IP/user rate-limiting and banning, and abstracted CAPTCHA validation for Webda.

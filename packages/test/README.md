@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-test -->
+[![Webda Test](https://i.ytimg.com/vi/ookGfkvxwNQ/hqdefault.jpg)](https://www.youtube.com/watch?v=ookGfkvxwNQ)
+<!-- /webda-video -->
+
 > Test harness for Webda applications — framework-agnostic `@suite`/`@test` decorators, automatic memory-log capture on failure, and helpers for wiring up services and stores in isolation (works with Vitest, Mocha, Jest, and Bun).
 
 ## When to use it
@@ -34,7 +38,7 @@ No `webda.config.json` entry needed. Import and use decorators in your spec file
 
 ## Usage
 
-```typescript
+```typescript fragment
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import { useDynamicService } from "@webda/core";
@@ -72,7 +76,7 @@ class PostServiceTest extends WebdaApplicationTest {
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/test/`.
+- API reference: [webda.io/typedoc/test](https://webda.io/typedoc/test/)
 - Source: [`packages/test`](https://github.com/loopingz/webda.io/tree/main/packages/test)
 - Related: [`@webda/mock`](../mock) for generating test fixtures; [`@webda/workout`](../workout) for the `MemoryLogger` used to capture logs during tests; [`@webda/fs`](../fs) for `FileStore` as an in-test store backend.
 

@@ -26,6 +26,7 @@ Fail2Ban abuse detection, IP/user rate-limiting and banning, and abstracted CAPT
   - IPv4 and IPv6 exact & CIDR allowlists (`allowIps`), user allowlists (`allowUsers`), `ignoreOperations`, and `ignorePaths`.
   - Pluggable storage (`Fail2BanStorage`), defaulting to a bounded in-memory one (`CacheFail2BanStorage`).
   - Operators list and lift the bans with operations of the server or with commands, see [Operators](#operators).
+  - A banned caller is refused before the input of the operation is read, unless a CAPTCHA can lift the ban: the token may be in the input, which is then validated first. A rule with `countAllRequests` counts a call once, whatever refuses it (permission, MFA, authorizer, `canAct`) or if it runs, but neither a call with an invalid input nor one stopped by a ban. The strike is recorded before the refusal is answered; a refusal waits at most one second for a slow storage.
 
 - **CaptchaService (`Webda/CaptchaService`)**:
   - Built-in providers for **Google reCAPTCHA** (v2/v3 with `minScore` & `expectedAction`), **Cloudflare Turnstile**, and **hCaptcha**.
@@ -164,7 +165,8 @@ With several instances, or to act on the bans from the command line, keep both i
   `Webda/Fail2BanEntry` and `Webda/Fail2BanCounter` they stay in memory, and the service warns when it starts.
 - The failures and the CAPTCHA tokens of all the instances add up, with the atomic increments of the store: one write for
   each failure. The store keeps at most `maxCacheEntries` counters (the same value on every instance); a key whose place is
-  taken by another one is counted by each instance until that one expires.
+  taken by another one is counted by each instance until that one expires. The places are chosen with the keys of the
+  `CryptoService`: the instances must share them.
 - **Nothing is written for a request that did not fail.** The rules that also count those (`countAllRequests`, or
   `operations` and `paths` without `errorCodes` or `statusCodes` of 400 and more) count in the memory of each instance:
   divide their `maxAttempts` by the number of instances.

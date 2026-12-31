@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/utils"
 ---
-
 # utils
 
 <!-- webda-video:webda-utils -->
@@ -149,6 +148,6 @@ for you, not for who chose the address.
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/utils/`.
+- API reference: [webda.io/typedoc/utils](/typedoc/utils/)
 - Source: [`packages/utils`](https://github.com/loopingz/webda.io/tree/main/packages/utils)
-- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) which re-exports many of these utilities; [`@webda/workout`](https://github.com/loopingz/webda.io/tree/main/packages/workout) for logging utilities used alongside these helpers.
+- Related: [`@webda/core`](../core/README.md) which re-exports many of these utilities; [`@webda/workout`](../workout/README.md) for logging utilities used alongside these helpers.

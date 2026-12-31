@@ -18,7 +18,7 @@ export class SQLitePubSubParameters extends ServiceParameters implements SQLiteC
   /**
    * Table holding the message log
    * @default "webda_pubsub"
-   * @pattern /^[a-zA-Z_][a-zA-Z0-9_]*$/
+   * @pattern ^[a-zA-Z_][a-zA-Z0-9_]*$
    */
   table?: string;
   /**

@@ -87,7 +87,7 @@ await Task.query("owner = :owner OR reviewer = :owner", { owner: user });
 WebdaQL.bind("priority >= ? LIMIT ?", [2, 10]); // priority >= 2 LIMIT 10
 ```
 
-Placeholders are only allowed where a value is expected, values are escaped by type, and `= ?` / `!= ?` with `null` become `IS NULL` / `IS NOT NULL`. Template literals passed straight to a query method are escaped the same way at compile time by `webdac`. See [Parameters](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/ql/Parameters.md).
+Placeholders are only allowed where a value is expected, values are escaped by type, and `= ?` / `!= ?` with `null` become `IS NULL` / `IS NOT NULL`. Template literals passed straight to a query method are escaped the same way at compile time by `webdac`. See [Parameters](Parameters.md).
 
 ### NOW() time function
 
@@ -120,7 +120,7 @@ q.assignments; // [{ field: "status", value: "archived" }]
 await useRepository(Task).updateMany("UPDATE SET status = ? WHERE owner = ?", ["archived", "bob"]); // count
 ```
 
-See [Statements](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/ql/Statements.md).
+See [Statements](Statements.md).
 
 ### Aggregations
 
@@ -133,8 +133,8 @@ const q = WebdaQL.parse("SELECT status, COUNT(*) AS n, SUM(points) AS total GROU
 q.aggregation.metrics; // { n: { fn: "COUNT" }, total: { fn: "SUM", field: "points" } }
 ```
 
-See [Statements](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/ql/Statements.md#aggregation-select--group-by) and
-[Repositories](https://github.com/loopingz/webda.io/tree/main/docs/pages/Concepts/Stores/Repositories.md#aggregation).
+See [Statements](Statements.md#aggregation-select--group-by) and
+[Repositories](../../Concepts/Stores/Repositories.md#aggregation).
 
 ### Code completion
 
@@ -152,7 +152,7 @@ const { items, prefix } = getCompletions("status = 'dr", 12, { fields });
 // => items offer "'draft'", replacing range [9, 13]
 ```
 
-See [Code Completion](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/ql/Completion.md).
+See [Code Completion](Completion.md).
 
 ### API reference
 
@@ -183,9 +183,9 @@ See [Code Completion](https://github.com/loopingz/webda.io/tree/main/docs/pages/
 
 ### See also
 
-- [WQL Syntax reference](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/ql/Syntax.md)
-- [Operators](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/ql/Operators.md)
-- [Parameters](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/ql/Parameters.md) — binding values safely
-- [Statements](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/ql/Statements.md) — SELECT, DELETE, UPDATE and repository bulk operations
-- [Code Completion](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/ql/Completion.md) — autocomplete and suggestions
-- [Store Translators](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/ql/Translators.md) — how each Store backend converts WQL
+- [WQL Syntax reference](Syntax.md)
+- [Operators](Operators.md)
+- [Parameters](Parameters.md) — binding values safely
+- [Statements](Statements.md) — SELECT, DELETE, UPDATE and repository bulk operations
+- [Code Completion](Completion.md) — autocomplete and suggestions
+- [Store Translators](Translators.md) — how each Store backend converts WQL

@@ -12,7 +12,7 @@ export class SQLiteQueueParameters extends CountedQueueParameters implements SQL
   /**
    * Table backing the queue, created on init
    * @default "webda_queue"
-   * @pattern /^[a-zA-Z_][a-zA-Z0-9_]*$/
+   * @pattern ^[a-zA-Z_][a-zA-Z0-9_]*$
    */
   table?: string;
   /**

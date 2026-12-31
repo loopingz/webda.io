@@ -65,6 +65,6 @@ class PostServiceTest extends WebdaApplicationTest {
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/test/`.
+- API reference: [webda.io/typedoc/test](/typedoc/test/)
 - Source: [`packages/test`](https://github.com/loopingz/webda.io/tree/main/packages/test)
-- Related: [`@webda/mock`](https://github.com/loopingz/webda.io/tree/main/packages/mock) for generating test fixtures; [`@webda/workout`](https://github.com/loopingz/webda.io/tree/main/packages/workout) for the `MemoryLogger` used to capture logs during tests; [`@webda/fs`](https://github.com/loopingz/webda.io/tree/main/packages/fs) for `FileStore` as an in-test store backend.
+- Related: [`@webda/mock`](../mock/README.md) for generating test fixtures; [`@webda/workout`](../workout/README.md) for the `MemoryLogger` used to capture logs during tests; [`@webda/fs`](../fs/README.md) for `FileStore` as an in-test store backend.

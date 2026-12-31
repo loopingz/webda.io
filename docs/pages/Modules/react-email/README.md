@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/react-email"
 ---
-
 # react-email
 
 [react-email](https://react.email) components as Webda templates, for the `TemplateService` of `@webda/templates` (and so for the `Mailer`).

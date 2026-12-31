@@ -118,6 +118,6 @@ for (const delta of deltas) {
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/versioning/`.
+- API reference: [webda.io/typedoc/versioning](/typedoc/versioning/)
 - Source: [`packages/versioning`](https://github.com/loopingz/webda.io/tree/main/packages/versioning)
-- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `CoreModel` that this package can diff/merge; [`@webda/serialize`](https://github.com/loopingz/webda.io/tree/main/packages/serialize) for round-tripping complex model instances through JSON.
+- Related: [`@webda/core`](../core/README.md) for the `CoreModel` that this package can diff/merge; [`@webda/serialize`](../serialize/README.md) for round-tripping complex model instances through JSON.

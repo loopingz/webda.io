@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/hawk"
 ---
-
 # hawk
 
 <!-- webda-video:webda-hawk -->
@@ -115,6 +114,6 @@ const { header } = Hawk.client.header("https://api.example.com/orders", "GET", {
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/hawk/`.
+- API reference: [webda.io/typedoc/hawk](/typedoc/hawk/)
 - Source: [`packages/hawk`](https://github.com/loopingz/webda.io/tree/main/packages/hawk)
-- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for `RequestFilter`; [`@webda/async`](https://github.com/loopingz/webda.io/tree/main/packages/async) for pairing Hawk-authenticated job callbacks.
+- Related: [`@webda/core`](../core/README.md) for `RequestFilter`; [`@webda/async`](../async/README.md) for pairing Hawk-authenticated job callbacks.

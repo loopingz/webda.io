@@ -68,7 +68,7 @@ Shared infrastructure available to all services.
 - **Logger** -- Structured logging with per-service context. Backed by `@webda/workout`.
 - **Metrics** -- Prometheus integration via `prom-client`. `useMetric()` creates Counters, Gauges, and Histograms with automatic service labels.
 - **Cache** -- Decorator-based caching at four scopes: `@ProcessCache()` (global), `@InstanceCache()` (per Core), `@SessionCache()` (per session, carried by a session kept on the server), `@ContextCache()` (per request).
-- **Queue** -- Message queue consumer pattern with configurable parallelism, retry backoff, and metrics. Extend for SQS, AMQP, etc. See [Queues and poison messages](Queues.md).
+- **Queue** -- Message queue consumer pattern with configurable parallelism, retry backoff, and metrics. Extend for SQS, AMQP, etc. See [Queues and poison messages](https://webda.io/docs/Modules/core/Queues).
 - **Models** -- Model registry with built-in types: `CoreModel`, `User`, `Ident`, `OwnerModel`, `RoleModel`, `RegistryEntry`.
 - **Execution Context** -- `AsyncLocalStorage`-based context for `useContext()`, `useCurrentUser()`, `runAsSystem()`, `runWithContext()`.
 
@@ -171,7 +171,7 @@ Applications are configured via `webda.config.json` (version 4):
 
 `replaceVariables(value, replacements)` and `templateVariables(value, replacements)` substitute
 `${path.to.property}` using own properties of the replacement data. `templateVariables` also adds
-the application project information and `now`. Prefix a placeholder with `\` to keep it literal.
+the application project information and `now`. Prefix a placeholder with a backslash to keep it literal.
 
 Templates support the string transforms `.toUpperCase()`, `.toLowerCase()`, `.trim()`, `.trimStart()`,
 and `.trimEnd()`. Other JavaScript expressions, arbitrary function calls, and prototype traversal
@@ -225,13 +225,17 @@ throw new WebdaError.Redirect("Moved", "https://example.com/new-location"); // m
 
 ## Deep-dive sub-pages
 
-- [Architecture](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Architecture.md) — 6-layer overview with diagram
-- [Service Lifecycle](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Lifecycle.md) — resolve → init → run → stop
-- [Services](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Services.md) — `Service`, `@Bean`, `@Inject`, `ServiceParameters`
-- [Stores](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Stores.md) — Store contract, query interface, events
-- [Context](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Context.md) — `WebContext`, sessions, request lifecycle
-- [Routing](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Routing.md) — `@Route`, `@Operation`, REST auto-generation
-- [Events](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Events.md) — `useCoreEvents`, repository events, model and service events
-- [Errors](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Errors.md) — WebdaError hierarchy and HTTP status mapping
-- [Logging](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Logging.md) — `useLog` + `@webda/workout` integration
-- [CLI](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/CLI.md) — `webda` runtime commands
+- [Architecture](Architecture.md) — 6-layer overview with diagram
+- [Service Lifecycle](Lifecycle.md) — resolve → init → run → stop
+- [Services](Services.md) — `Service`, `@Bean`, `@Inject`, `ServiceParameters`
+- [Stores](Stores.md) — Store contract, query interface, events
+- [Context](Context.md) — `WebContext`, sessions, request lifecycle
+- [Routing](Routing.md) — `@Route`, `@Operation`, REST auto-generation
+- [Events](Events.md) — `useCoreEvents`, repository events, model and service events
+- [Errors](Errors.md) — WebdaError hierarchy and HTTP status mapping
+- [Logging](Logging.md) — `useLog` + `@webda/workout` integration
+- [CLI](CLI.md) — `webda` runtime commands
+- [Audit log](Audit.md) — `AuditService`: who called which operation, on which object
+- [Static files](StaticFiles.md) — `ResourceService`: serve a folder or a single-page application
+- [Cluster](Cluster.md) — leader election for the work that runs once
+- [Running in production](../../Deployments/Production.md) — checklist before a deployment

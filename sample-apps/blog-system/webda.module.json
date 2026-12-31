@@ -88,7 +88,8 @@
       "Configuration": "lib/services/publisher.service:PublisherParameters",
       "operations": {
         "publish": {},
-        "publishPost": {}
+        "publishPost": {},
+        "syndicate": {}
       }
     }
   },
@@ -2141,6 +2142,52 @@
         "status"
       ],
       "type": "object"
+    },
+    "Publisher.syndicate.input": {
+      "type": "object",
+      "properties": {
+        "postId": {
+          "type": "string"
+        },
+        "channel": {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "type": "string"
+            },
+            "token": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "name",
+            "token"
+          ],
+          "type": "object"
+        }
+      },
+      "required": [
+        "postId",
+        "channel"
+      ]
+    },
+    "Publisher.syndicate.output": {
+      "$schema": "http://json-schema.org/draft-07/schema#",
+      "additionalProperties": false,
+      "properties": {
+        "channel": {
+          "type": "string"
+        },
+        "step": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "channel",
+        "step"
+      ],
+      "type": "object",
+      "x-webda-stream": true
     }
   },
   "behaviors": {}

@@ -689,16 +689,22 @@ Every transport ends in `callOperation`: what the sections above describe does n
 | `@Masked` in events and logs   | yes                    | yes                                  | yes  | yes                      | yes          | yes                  | yes                                     |
 
 The first five columns are what the tests of the repository compare: `sample-apps/blog-system/test/transport-parity-test.ts`
-runs one scenario on a model through its REST routes, the `/operations` route, GraphQL, gRPC and MCP tools (create,
+runs one scenario through the REST routes, the `/operations` route, GraphQL, gRPC and MCP tools. On a model: create,
 read, query, update, delete, an object that does not exist, an invalid input, a query that does not parse, a refusal by
-an authorizer, a refusal by `canAct`, and each write in dry mode), then asserts that the answers and the
-`Webda.BeforeOperation`, `Webda.OperationSuccess`, `Webda.OperationFailure`, `Webda.OperationRefused` and
-`Webda.OperationDryRun` events are the same. A second test compares the read of an MCP resource with the REST read.
+an authorizer, a refusal by `canAct`, and each write in dry mode. On an operation of a service and on a streaming one
+(a GraphQL subscription, a gRPC server stream, the chunks of a REST stream and of an MCP tool): a call, a refusal by an
+authorizer, a feature flag that turns the operation off, and dry mode. It then asserts that the answers and the
+`Webda.BeforeOperation`, `Webda.OperationSuccess`, `Webda.OperationFailure`, `Webda.OperationRefused`,
+`Webda.OperationDryRun` and `Webda.OperationDisabled` events are the same, and that the events that end a call carry
+the same payload: the transport of the call (`context.getTransport()`), the address of the caller, the arguments with
+their secrets masked, and the subject. A second test compares the read of an MCP resource with the REST read.
 `packages/sdk/src/transport-parity.spec.ts` does it with the generated clients of REST, GraphQL and gRPC. The command
 line, the crons and the async jobs call `callOperation` with a context of their own, the system for the first two and
 the stored caller for a job: no test compares them with the others.
-The scenario compares the answers and the events: the feature flags, the masking and the check of the output are
-the same code for every caller, and are tested once, not per transport.
+The check of the output is the same code for every caller, and is tested once, not per transport. One difference is
+left out of the comparison: a call refused before its input is read (permission, MFA, an authorizer at its `access`
+step) reports its `Webda.OperationFailure` with the subject on a REST route, which reads the key in its path, and
+without it on the other transports.
 
 What differs, on purpose:
 

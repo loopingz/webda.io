@@ -26,6 +26,8 @@ import { Router, RouterParameters } from "@webda/core/lib/rest/router.service.js
 import { Session } from "@webda/core/lib/session/session.js";
 import * as WebdaError from "@webda/core/lib/errors/errors.js";
 import { createMcpServer, ResourceRegistry, ToolRegistry } from "@webda/mcp";
+// The build of graphql the application loads: a schema is only executed by the build that made it
+import { parse, subscribe } from "../node_modules/@webda/graphql/node_modules/graphql/index.js";
 
 const appDir = resolve(import.meta.dirname, "..");
 const protoFile = join(mkdtempSync(join(tmpdir(), "blog-parity-")), "app.proto");
@@ -56,11 +58,27 @@ type TransportName = (typeof TRANSPORTS)[number];
 /** A refusal, whatever the transport words it */
 type Refusal = "BadRequest" | "Forbidden" | "NotFound";
 
-/** What a transport answered: the tags read, nothing, or the kind of refusal */
-type Answer = { tags: string[] } | { done: true } | { error: Refusal | string };
+/** What a transport answered: the tags read, a value, the chunks of a stream, nothing, or the kind of refusal */
+type Answer = { tags: string[] } | { value: any } | { chunks: any[] } | { done: true } | { error: Refusal | string };
 
-/** What one step did: what the client got, and the operation events of the server */
-type Outcome = { answer: Answer; events: string[] };
+/**
+ * What one step did: what the client got, the operation events of the server, and what the events that end a call
+ * carry (the transport and the address of the caller, the masked arguments and the subject)
+ */
+type Outcome = { answer: Answer; events: string[]; calls: string[] };
+
+/** What `context.getTransport()` answers for the calls of each transport */
+const TRANSPORT_NAMES: Record<string, string> = {
+  rest: "http",
+  operations: "http",
+  graphql: "graphql",
+  grpc: "grpc",
+  mcpTool: "mcp",
+  mcpResource: "mcp"
+};
+
+/** The input of the streaming operation of the scenario: `token` is a secret */
+const CHANNEL = { name: "feed", token: "parity-secret" };
 
 /** The calls of the scenario, on one transport */
 type Calls = {
@@ -69,6 +87,10 @@ type Calls = {
   query(query: string): Promise<Answer>;
   update(slug: string, name: string): Promise<Answer>;
   delete(slug: string): Promise<Answer>;
+  /** A custom operation of a service: `Publisher.PublishPost` */
+  publish(postId: string): Promise<Answer>;
+  /** A streaming operation: `Publisher.Syndicate` */
+  syndicate(postId: string): Promise<Answer>;
 };
 
 /** The refusals, as each transport names them */
@@ -98,9 +120,9 @@ function refusal(by: "http" | "graphql" | "grpc" | "mcp", value: any): { error: 
 const seen = (...tags: any[]): Answer => ({ tags: tags.map(tag => `${tag.slug}: ${tag.name}`) });
 
 /**
- * The operations of one model (`Tag`) called through every way the application serves them: its REST routes, the
- * operations route, GraphQL, gRPC and MCP tools. Each call gives the same answer and emits the same operation events,
- * whether it succeeds, is refused, or runs dry
+ * The operations of one model (`Tag`), a custom operation and a streaming one called through every way the application
+ * serves them: its REST routes, the operations route, GraphQL, gRPC and MCP tools. Each call gives the same answer and
+ * emits the same operation events, with the same payload, whether it succeeds, is refused, is disabled or runs dry
  */
 @suite
 class BlogSystemTransportParityTest extends WebdaApplicationTest {
@@ -189,7 +211,7 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
     method: "GET" | "POST" | "PUT" | "DELETE",
     url: string,
     body?: any
-  ): Promise<{ status: number; body: any }> {
+  ): Promise<{ status: number; body: any; chunks?: any[] }> {
     const httpContext = new HttpContext("test.webda.io", method, url, "http", 80, {
       "content-type": "application/json"
     });
@@ -199,6 +221,14 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
     httpContext.setClientIp("127.0.0.1");
     const ctx = new WebContext(httpContext);
     ctx.newSession();
+    // Without a socket the chunks of a stream are written one over the other: keep them as the operation wrote them.
+    // How they are sent (NDJSON, server-sent events) is tested with the REST transport
+    const chunks: any[] = [];
+    const write = ctx.write.bind(ctx);
+    ctx.write = (chunk: any, ...rest: any[]) => {
+      if (ctx.getExtension("operationStreaming")) chunks.push(JSON.parse(JSON.stringify(chunk)));
+      return (write as any)(chunk, ...rest);
+    };
     let status = 0;
     await runWithContext(ctx, async () => {
       try {
@@ -216,7 +246,7 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
     } catch {
       // Not JSON
     }
-    return { status, body: parsed };
+    return { status, body: parsed, ...(ctx.getExtension("operationStreaming") ? { chunks } : {}) };
   }
 
   /**
@@ -254,7 +284,16 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
       tools,
       resources,
       maxOutputBytes: 65536,
-      getSession: () => session
+      getSession: () => session,
+      // The request of a call over HTTP, as the service gives it
+      getRequest: () => ({
+        hostname: "test.webda.io",
+        protocol: "http",
+        port: 80,
+        uri: "/mcp",
+        headers: {},
+        clientIp: "127.0.0.1"
+      })
     });
     const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
     await server.connect(serverTransport);
@@ -279,6 +318,8 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
     const overHttp = (res: { status: number; body: any }, read: (body: any) => Answer): Answer =>
       res.status >= 200 && res.status < 300 ? read(res.body) : refusal("http", res.status);
     const done = (): Answer => ({ done: true });
+    const value = (body: any): Answer => ({ value: body });
+    const channel = CHANNEL;
     switch (name) {
       case "rest":
         return {
@@ -287,7 +328,12 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
           query: async q => overHttp(await this.http("PUT", "/tags", { q }), body => seen(...body.results)),
           update: async (slug, tagName) =>
             overHttp(await this.http("PUT", `/tags/${segment(slug)}`, { slug, name: tagName }), seen),
-          delete: async slug => overHttp(await this.http("DELETE", `/tags/${segment(slug)}`), done)
+          delete: async slug => overHttp(await this.http("DELETE", `/tags/${segment(slug)}`), done),
+          publish: async postId => overHttp(await this.http("PUT", "/publisher/publishpost", { postId }), value),
+          syndicate: async postId => {
+            const res = await this.http("PUT", "/publisher/syndicate", { postId, channel });
+            return overHttp(res, () => ({ chunks: res.chunks! }));
+          }
         };
       case "operations": {
         const call = (id: string, input: any) => this.http("POST", `/operations/${id}`, input);
@@ -296,7 +342,12 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
           get: async slug => overHttp(await call("Tag.Get", { slug }), seen),
           query: async query => overHttp(await call("Tags.Query", { query }), body => seen(...body.results)),
           update: async (slug, tagName) => overHttp(await call("Tag.Update", { slug, name: tagName }), seen),
-          delete: async slug => overHttp(await call("Tag.Delete", { slug }), done)
+          delete: async slug => overHttp(await call("Tag.Delete", { slug }), done),
+          publish: async postId => overHttp(await call("Publisher.PublishPost", { postId }), value),
+          syndicate: async postId => {
+            const res = await call("Publisher.Syndicate", { postId, channel });
+            return overHttp(res, () => ({ chunks: res.chunks! }));
+          }
         };
       }
       case "graphql": {
@@ -321,11 +372,42 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
               { slug, tag: { slug, name: tagName } },
               data => seen(data.updateTag)
             ),
-          delete: slug => gql(`mutation ($slug: String) { deleteTag(slug: $slug) { success } }`, { slug }, done)
+          delete: slug => gql(`mutation ($slug: String) { deleteTag(slug: $slug) { success } }`, { slug }, done),
+          publish: postId =>
+            gql(
+              `mutation ($postId: String!) { publisherPublishPost(postId: $postId) { postId status } }`,
+              { postId },
+              data => value(data.publisherPublishPost)
+            ),
+          syndicate: async postId => {
+            // A subscription has no HTTP route: it is executed as the WebSocket of the service does
+            const context = new WebContext(
+              new HttpContext("test.webda.io", "POST", "/graphql").setClientIp("127.0.0.1")
+            );
+            context.newSession();
+            context.setExtension("graphql", { count: 0 });
+            const stream: any = await runWithContext(context, () =>
+              subscribe({
+                schema: (useService("GraphQLService" as any) as any).schema,
+                document: parse(
+                  `subscription ($postId: String!, $channel: PublisherSyndicateInput_channel!) {
+                    publisherSyndicate(postId: $postId, channel: $channel) { step channel }
+                  }`
+                ),
+                variableValues: { postId, channel },
+                contextValue: context
+              })
+            );
+            if (stream.errors) return refusal("graphql", stream.errors[0].extensions?.code);
+            const chunks: any[] = [];
+            for await (const event of stream) chunks.push({ ...event.data.publisherSyndicate });
+            return { chunks };
+          }
         };
       }
       case "grpc": {
         const [item, list] = [await this.grpc("TagService"), await this.grpc("TagsService")];
+        const publisher = await this.grpc("PublisherService");
         const unary = (client: any, method: string, input: any, read: (res: any) => Answer) =>
           new Promise<Answer>(resolveCall =>
             client[method](input, (err: any, res: any) => resolveCall(err ? refusal("grpc", err.code) : read(res)))
@@ -335,7 +417,17 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
           get: slug => unary(item, "Get", { slug }, seen),
           query: query => unary(list, "Query", { query }, res => seen(...(res.results ?? []))),
           update: (slug, tagName) => unary(item, "Update", { slug, name: tagName }, seen),
-          delete: slug => unary(item, "Delete", { slug }, done)
+          delete: slug => unary(item, "Delete", { slug }, done),
+          publish: postId => unary(publisher, "PublishPost", { postId }, value),
+          syndicate: postId =>
+            new Promise<Answer>(resolveCall => {
+              const chunks: any[] = [];
+              publisher
+                .Syndicate({ postId, channel })
+                .on("data", (chunk: any) => chunks.push({ step: chunk.step, channel: chunk.channel }))
+                .on("error", (err: any) => resolveCall(refusal("grpc", err.code)))
+                .on("end", () => resolveCall({ chunks }));
+            })
         };
       }
       case "mcpTool": {
@@ -355,7 +447,9 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
           get: slug => tool("Tag.Get", { slug }, seen),
           query: query => tool("Tags.Query", { query }, res => seen(...res.results)),
           update: (slug, tagName) => tool("Tag.Update", { slug, name: tagName }, seen),
-          delete: slug => tool("Tag.Delete", { slug }, done)
+          delete: slug => tool("Tag.Delete", { slug }, done),
+          publish: postId => tool("Publisher.PublishPost", { postId }, value),
+          syndicate: postId => tool("Publisher.Syndicate", { postId, channel }, res => ({ chunks: res.items }))
         };
       }
     }
@@ -365,22 +459,52 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
    * Run a step and record the operation events it emits
    * @param step - the step
    * @param transport - the transport, replaced in what is compared
+   * @param expected - what `context.getTransport()` answers for a call of this transport
    * @returns what the client got and what the server emitted
    */
-  async observe(step: () => Promise<Answer>, transport: string): Promise<Outcome> {
+  async observe(
+    step: () => Promise<Answer>,
+    transport: string,
+    expected: string = TRANSPORT_NAMES[transport]
+  ): Promise<Outcome> {
     const events: string[] = [];
-    const record =
-      (name: string) =>
-      ({ operationId, error, dryRun }: { operationId: string; error?: any; dryRun?: boolean }) => {
-        const status = error?.getResponseCode?.();
-        events.push(`${name} ${operationId}${status ? ` ${status}` : ""}${dryRun ? " dry" : ""}`);
-      };
+    const calls: string[] = [];
+    const record = (name: string) => (evt: any) => {
+      const status = evt.error?.getResponseCode?.();
+      events.push(`${name} ${evt.operationId}${status ? ` ${status}` : ""}${evt.dryRun ? " dry" : ""}`);
+      if (name === "BeforeOperation" || name === "OperationDisabled") return;
+      // A call refused before its input is read has no subject, except on a REST route, which reads it in its path
+      const refused = name === "OperationFailure" && events.includes(`OperationRefused ${evt.operationId} ${status}`);
+      // What the audit and the rules that count the calls read on the event
+      const via = evt.context.getTransport();
+      const address = evt.context
+        .getHttpContext?.()
+        ?.getClientIp?.()
+        ?.replace(/^::ffff:/, "");
+      calls.push(
+        [
+          name,
+          evt.operationId,
+          `via ${via === expected ? "its transport" : via}`,
+          `from ${address}`,
+          JSON.stringify(evt.arguments ?? null),
+          JSON.stringify((!refused && evt.subject) || null)
+        ].join(" ")
+      );
+    };
     const stops = (
-      ["BeforeOperation", "OperationSuccess", "OperationFailure", "OperationRefused", "OperationDryRun"] as const
+      [
+        "BeforeOperation",
+        "OperationSuccess",
+        "OperationFailure",
+        "OperationRefused",
+        "OperationDryRun",
+        "OperationDisabled"
+      ] as const
     ).map(name => useCoreEvents(`Webda.${name}`, record(name) as any));
     try {
       const answer = await step();
-      return JSON.parse(JSON.stringify({ answer, events }).replaceAll(transport.toLowerCase(), "<transport>"));
+      return JSON.parse(JSON.stringify({ answer, events, calls }).replaceAll(transport.toLowerCase(), "<transport>"));
     } finally {
       stops.forEach(stop => stop());
     }
@@ -480,6 +604,49 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
 
     await run({ delete: () => api.delete(slug), getDeleted: calls.get });
     assert.strictEqual(await stored(slug), undefined);
+
+    // An operation of a service, and one that streams its answer
+    const custom: Record<string, () => Promise<Answer>> = {
+      publish: () => api.publish(slug),
+      syndicate: () => api.syndicate(slug)
+    };
+    await run(custom);
+    for (const [step, operation] of [
+      ["publish", "Publisher.PublishPost"],
+      ["syndicate", "Publisher.Syndicate"]
+    ]) {
+      this.refused.add(operation);
+      try {
+        await run({ [`refused ${step}`]: custom[step] });
+      } finally {
+        this.refused.delete(operation);
+      }
+      // Turned off by a feature flag nobody enables: the operation does not exist for the caller
+      const definition: any = useInstanceStorage().operations![operation];
+      definition.featureFlag = "parity-off";
+      try {
+        await run({ [`disabled ${step}`]: custom[step] });
+      } finally {
+        delete definition.featureFlag;
+      }
+    }
+    parameters.dryRun = { enabled: true };
+    try {
+      await run({ "dry publish": custom.publish, "dry syndicate": custom.syndicate });
+    } finally {
+      parameters.dryRun = dryRun;
+    }
+    for (const step of ["dry publish", "dry syndicate"]) {
+      assert.ok(!("error" in outcomes[step].answer), `${step} over ${name}: ${JSON.stringify(outcomes[step].answer)}`);
+      outcomes[step].answer = { done: true };
+    }
+    if (name === "mcpTool") {
+      // MCP has one answer for a tool its caller cannot call, refused or disabled: it does not exist
+      for (const step of ["disabled publish", "disabled syndicate"]) {
+        assert.deepStrictEqual(outcomes[step].answer, { error: "Forbidden" }, step);
+        outcomes[step].answer = { error: "NotFound" };
+      }
+    }
     return outcomes;
   }
 
@@ -499,42 +666,92 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
     }
     const { rest } = outcomes;
     // The scenario is the expected one on REST
+    const tag = '{"model":"WebdaSample/Tag","key":"parity-<transport>"}';
+    const post = '{"model":"WebdaSample/Post","key":"parity-<transport>"}';
+    const from = "via its transport from 127.0.0.1";
     assert.deepStrictEqual(rest.create, {
       answer: { tags: ["parity-<transport>: Created"] },
-      events: ["BeforeOperation Tag.Create", "OperationSuccess Tag.Create"]
+      events: ["BeforeOperation Tag.Create", "OperationSuccess Tag.Create"],
+      calls: [`OperationSuccess Tag.Create ${from} [null,null,"Created","parity-<transport>"] ${tag}`]
     });
     assert.deepStrictEqual(rest.query, {
       answer: { tags: ["parity-<transport>: Created"] },
-      events: ["BeforeOperation Tags.Query", "OperationSuccess Tags.Query"]
+      events: ["BeforeOperation Tags.Query", "OperationSuccess Tags.Query"],
+      calls: [`OperationSuccess Tags.Query ${from} ["slug = 'parity-<transport>'",null] null`]
     });
     assert.deepStrictEqual(rest.getMissing, {
       answer: { error: "NotFound" },
-      events: ["BeforeOperation Tag.Get", "OperationFailure Tag.Get 404"]
+      events: ["BeforeOperation Tag.Get", "OperationFailure Tag.Get 404"],
+      calls: [`OperationFailure Tag.Get ${from} ["parity-<transport>-missing"] ${tag.replace('"}', '-missing"}')}`]
     });
-    assert.deepStrictEqual(rest.invalidCreate, {
-      answer: { error: "BadRequest" },
-      events: ["OperationFailure Tag.Create 400"]
-    });
-    assert.deepStrictEqual(rest.invalidQuery, {
-      answer: { error: "BadRequest" },
-      events: ["OperationFailure Tags.Query 400"]
-    });
+    assert.deepStrictEqual(rest.invalidCreate.answer, { error: "BadRequest" });
+    assert.deepStrictEqual(rest.invalidCreate.events, ["OperationFailure Tag.Create 400"]);
+    assert.deepStrictEqual(rest.invalidQuery.answer, { error: "BadRequest" });
+    assert.deepStrictEqual(rest.invalidQuery.events, ["OperationFailure Tags.Query 400"]);
     assert.deepStrictEqual(rest["refused Tag.Delete"], {
       answer: { error: "Forbidden" },
-      events: ["OperationRefused Tag.Delete 403", "OperationFailure Tag.Delete 403"]
+      events: ["OperationRefused Tag.Delete 403", "OperationFailure Tag.Delete 403"],
+      calls: [`OperationRefused Tag.Delete ${from} null null`, `OperationFailure Tag.Delete ${from} null null`]
     });
-    assert.deepStrictEqual(rest["model refuses update"], {
-      answer: { error: "Forbidden" },
-      events: ["BeforeOperation Tag.Update", "OperationFailure Tag.Update 403"]
-    });
+    assert.deepStrictEqual(rest["model refuses update"].answer, { error: "Forbidden" });
+    assert.deepStrictEqual(rest["model refuses update"].events, [
+      "BeforeOperation Tag.Update",
+      "OperationFailure Tag.Update 403"
+    ]);
     assert.deepStrictEqual(rest["dry delete"], {
       answer: { done: true },
-      events: ["BeforeOperation Tag.Delete dry", "OperationDryRun Tag.Delete", "OperationSuccess Tag.Delete dry"]
+      events: ["BeforeOperation Tag.Delete dry", "OperationDryRun Tag.Delete", "OperationSuccess Tag.Delete dry"],
+      calls: [
+        `OperationDryRun Tag.Delete ${from} ["parity-<transport>"] ${tag}`,
+        `OperationSuccess Tag.Delete ${from} ["parity-<transport>"] ${tag}`
+      ]
     });
-    assert.deepStrictEqual(rest["dry update of a missing tag"], {
-      answer: { error: "NotFound" },
-      events: ["BeforeOperation Tag.Update dry", "OperationFailure Tag.Update 404 dry"]
+    assert.deepStrictEqual(rest["dry update of a missing tag"].answer, { error: "NotFound" });
+    assert.deepStrictEqual(rest["dry update of a missing tag"].events, [
+      "BeforeOperation Tag.Update dry",
+      "OperationFailure Tag.Update 404 dry"
+    ]);
+    assert.deepStrictEqual(rest.publish, {
+      answer: { value: { postId: "parity-<transport>", status: "published" } },
+      events: ["BeforeOperation Publisher.PublishPost", "OperationSuccess Publisher.PublishPost"],
+      calls: [`OperationSuccess Publisher.PublishPost ${from} ["parity-<transport>"] ${post}`]
     });
+    // Every chunk reaches the client, and the secret of the input is masked for who listens
+    assert.deepStrictEqual(rest.syndicate, {
+      answer: {
+        chunks: [
+          { step: "render", channel: "feed" },
+          { step: "send", channel: "feed" }
+        ]
+      },
+      events: ["BeforeOperation Publisher.Syndicate", "OperationSuccess Publisher.Syndicate"],
+      calls: [
+        `OperationSuccess Publisher.Syndicate ${from} ["parity-<transport>",{"name":"feed","token":"********"}] ${post}`
+      ]
+    });
+    assert.deepStrictEqual(rest["refused syndicate"], {
+      answer: { error: "Forbidden" },
+      events: ["OperationRefused Publisher.Syndicate 403", "OperationFailure Publisher.Syndicate 403"],
+      calls: [
+        `OperationRefused Publisher.Syndicate ${from} null null`,
+        `OperationFailure Publisher.Syndicate ${from} null null`
+      ]
+    });
+    for (const [step, operation] of [
+      ["disabled publish", "Publisher.PublishPost"],
+      ["disabled syndicate", "Publisher.Syndicate"]
+    ]) {
+      assert.deepStrictEqual(rest[step], {
+        answer: { error: "NotFound" },
+        events: [`OperationDisabled ${operation}`],
+        calls: []
+      });
+    }
+    assert.deepStrictEqual(rest["dry syndicate"].events, [
+      "BeforeOperation Publisher.Syndicate dry",
+      "OperationDryRun Publisher.Syndicate",
+      "OperationSuccess Publisher.Syndicate dry"
+    ]);
     const differences: string[] = [];
     for (const name of TRANSPORTS.filter(transport => transport !== "rest")) {
       for (const step of Object.keys(rest)) {
@@ -581,8 +798,8 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
         if (refused) this.refused.add("Tag.Get");
         try {
           assert.deepStrictEqual(
-            await this.observe(() => read(slug), "resource"),
-            await this.observe(() => rest.get(slug), "resource"),
+            await this.observe(() => read(slug), "resource", "mcp"),
+            await this.observe(() => rest.get(slug), "resource", "http"),
             step
           );
         } finally {

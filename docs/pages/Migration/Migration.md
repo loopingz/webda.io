@@ -3001,6 +3001,97 @@ to stop: 30 seconds by default. After it, an error names the service and the shu
 that needs longer to end its work, or set `0` to wait without limit as before. See
 [`stop()`](../Modules/core/Lifecycle.md#5-stop-promisevoid).
 
+## Core and compiler: stop, relations, lists, actions
+
+### The time a service declares to stop
+
+`Core.stop()` gives each service the `stopTimeout` application parameter (30 seconds by default). A service whose
+`stop()` lets its own work end can need as long: the `WorkflowService` gives its running attempts its own
+`stopTimeout` (30 seconds too), and the application could stop the stores while they still ran. A service now declares
+that time with `getStopTimeout()` (0 by default), and the application waits for it that long and 5 seconds more when
+that is over its `stopTimeout`:
+
+- with the defaults the application waits **35 seconds** for a `WorkflowService`, then stops the stores (30 seconds
+  more at most). Lower the `stopTimeout` of the application when your platform kills the process sooner (Kubernetes:
+  `terminationGracePeriodSeconds`, 30 seconds by default): the services inherit the application parameters, so the
+  workflow service follows unless it sets its own;
+- a `ClusterService` has `2 * leaseDuration - renewInterval` and 5 seconds more to release its leases: more than 30
+  seconds for a `leaseDuration` over 15 seconds with the default `renewInterval`;
+- `stopTimeout: 0` still waits without limit;
+- override `getStopTimeout()` in a service of yours whose `stop()` waits for running work.
+
+See [`stop()`](../Modules/core/Lifecycle.md#5-stop-promisevoid).
+
+### A cluster lease is released once its `deregisteredFn`s settled
+
+On a clean stop, and when the last registration of a named lease is removed, the lease used to be released while the
+`deregisteredFn` of `whenLeader()` still ran: the next leader could start before the work of the former one had
+stopped. The lease is now released once they settled, `leaseDuration - renewInterval` later at most (then with the
+warning `The callbacks of the cluster lease <name> still run after <n>ms`). **A `deregisteredFn` that returns a
+promise delays the takeover by the time it takes**: return one only for what has to end before another instance
+starts, and do not wait there for something that needs the next leader. See
+[Failover](../Modules/core/Cluster.md#failover).
+
+### The sources go back after a refused configuration
+
+When a service refused a configuration that others accepted, and the sources then went back to the last
+configuration every service had accepted, the `ConfigurationService` saw nothing to apply: the services that had
+accepted the refused configuration kept it, and `getRefusedServices()` was empty. That configuration is now applied
+again, and refused services are reported and retried as for any other one.
+
+### A type that only has the name of a relation type
+
+The compiler recognised a relation by the name of the type of the attribute. It now follows the name to its
+declaration: a relation is a relation type of `@webda/models` (`ModelLink`, `BelongTo`, `ModelsMapped`, ...), under
+the name it was imported with (`import { ModelLink as Link }`), or an alias that leads to one
+(`type OwnedBy<T> = BelongTo<T>`).
+
+**A type of your application that merely has the name of a relation type is no longer a relation**: an attribute
+typed with a local `type BelongTo<T> = { id: string }` or with your own `ModelLink` class is a plain attribute, with
+no entry in the `Relations` of the model. Import the type from
+`@webda/models`, or alias it, when the attribute is meant to be a relation; rename it otherwise, and build the
+application again (`webdac build`).
+
+### The Mapper reads an object again after it wrote its lists
+
+Once the `Mapper` wrote the `ModelsMapped` lists of an object, it reads the object again and writes the lists again
+when another instance of the application changed it meanwhile. This is one more read of the object for each write
+that changes a link or a copied attribute, also with a single instance. When only one instance of the application
+writes the mapped objects, turn it off:
+
+```json
+{
+  "services": {
+    "Mapper": { "type": "Webda/Mapper", "readBack": false }
+  }
+}
+```
+
+See [ModelsMapped](../Modules/models/Relationships.md#modelsmapped--copies-of-the-models-that-link-back).
+
+### An action without its input schema does not start the application
+
+An action of a model or of a behavior that has parameters and no compiled input schema was logged as an error and
+registered without input validation. It now stops the start, as a service does, when the class is the one the module
+of the application imports: `Operation Post.Publish: its method has parameters and the application has no input
+schema 'Blog/Post.publish.input' for it`. Build the application (`webdac build`). A class defined in a test, which no
+module imports, is still logged only. A first parameter with a default value and a rest parameter now count as
+parameters, for the services too.
+
+### `takeResult` is told about a dry run
+
+`takeResult` of `callOperation()` receives a second argument, `{ dryRun }`: `true` when the call was skipped by a dry
+run and the first argument is its `DryRunResult`, not what the method returns. A GraphQL read whose operation is
+declared `dryRun: "skip"` used to resolve its fields on that report: the field now fails with the `DRY_RUN` code. The
+read operations of the models run in a dry run, and are not concerned.
+
+### Extensions of the context during a nested call
+
+An operation called on the context of its caller no longer clears the `event` extension of the context when it
+returns: the operation its transport called does. `operationStreaming` and the renewal of the authorization of a
+stream stay shared by every call on a context, see
+[Calling an operation from an operation](../Concepts/Operations.md#calling-an-operation-from-an-operation).
+
 ## Name of an uploaded file
 
 The direct upload of a binary (`POST /<models>/{uuid}/<attribute>`) reads the name, the media type and the size of the

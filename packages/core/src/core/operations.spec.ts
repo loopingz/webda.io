@@ -1766,7 +1766,9 @@ class CallOperationReturnValueTest extends WebdaApplicationTest {
     const succeeded: string[] = [];
     const stop = useCoreEvents("Webda.OperationSuccess", ({ operationId }) => void succeeded.push(operationId));
     try {
-      await callOperation(ctx, "ReturnSvc.TakenObject", { takeResult: (result, info) => void taken.push(result, info) });
+      await callOperation(ctx, "ReturnSvc.TakenObject", {
+        takeResult: (result, info) => void taken.push(result, info)
+      });
     } finally {
       stop();
     }

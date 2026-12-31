@@ -168,7 +168,9 @@ For a pull:
 `Sync.Watch` does not check the read permission of each object: a hint is sent after any write to a watched model,
 whether or not the caller may read the object. It holds a cursor, so the time of the write, and never a key or content.
 A caller can learn that something of the model changed, when, and about how often. If that is sensitive, do not give
-these callers the permission on the `Sync.Watch` operation: their clients still sync on `syncInterval`.
+these callers the permission on the `Sync.Watch` operation: their clients still sync on `syncInterval`. A caller the
+model operations do not let read a model gets no hint about it, see
+[The rules of the model operations](#the-rules-of-the-model-operations).
 
 ### The rules of the model operations
 
@@ -184,11 +186,17 @@ the model (`canAct`, `@Restrict`) described above.
 | `patch` mutation                            | `<Model>.Patch`, `<Model>.Update` for a model without it |
 | `delete` mutation                           | `<Model>.Delete`                                         |
 | Pull and snapshot, each model of the scopes | `<Models>.Query` and `<Model>.Get`                       |
+| Watch, each model of the scopes             | `<Models>.Query` and `<Model>.Get`, when it opens        |
 
-The operation is the one the `DomainService` registered for the model, whatever its id. Nothing is asked for an
-operation that is not registered: a model no service exposes, or an action the service does not generate. Such a model
-syncs with the rules of `Sync.*` and of the model only, and so does an application with no rule on its model
-operations. To close an action of a model on every transport, sync included, use `@Restrict`.
+The operation is the one the `DomainService` registered for the model, whatever its id. Nothing is asked for a model no
+service exposes: it syncs with the rules of `Sync.*` and of the model only, and so does an application with no rule on
+its model operations.
+
+A model that has operations is written through them only: a mutation whose operation the service did not register (a
+model whose actions do not include `delete`, for example) is rejected with `FORBIDDEN`,
+`Operation <op> is not available on <model>`, as with `@Restrict`, and nothing is sent for it. Reads are not closed this
+way: a model without `<Models>.Query` or `<Model>.Get` is read with the rules of the model. To close an action of a model
+on every transport, sync included, use `@Restrict`.
 
 A token with a scope needs the model operations next to the sync ones, for example `Sync.* Task.* Tasks.Query`.
 
@@ -209,6 +217,7 @@ Each mutation goes through its operation in three steps:
 | The operation                                                | The mutation                                                                                    |
 | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
 | is refused (permission, second factor, authorizer, listener) | is rejected with `FORBIDDEN` and the message of the refusal                                     |
+| asks the caller to come back later (`429`, a fail2ban ban)   | is rejected with `BUSY` and the message of the error; the next ones have no result              |
 | is turned off by a feature flag                              | is rejected with `FORBIDDEN`, `Operation <op> is not available on <model>`, as with `@Restrict` |
 | runs dry (`dryRun.enforce`)                                  | passes every check, is not written, and is rejected with `DRY_RUN`                              |
 
@@ -221,7 +230,8 @@ Each mutation that has a result is reported as a call of its operation, on the c
 - `Webda.OperationSuccess` once it is applied, also with `dryRun: true` for one that ran dry, after
   `Webda.OperationDryRun`;
 - `Webda.OperationFailure` when it is rejected or a conflict. Its error is a `Forbidden`, a `NotFound`, a `Conflict`
-  (conflict, `KEY_IN_USE`) or a `BadRequest`;
+  (conflict, `KEY_IN_USE`), a `BadRequest`, or the error an authorizer or a listener threw (`TooManyRequests` for a
+  ban);
 - `Webda.OperationRefused` when a rule of the operation refused it: once per request for the first step, for each
   mutation for the third;
 - `Webda.OperationDisabled`, once per operation and request, and no failure, as for a call of a disabled operation.
@@ -240,9 +250,13 @@ are not submitted one by one to the authorizers. A rule that depends on the obje
 `getPermissionQuery`.
 
 A refusal fails the whole request with the error of the model operation: `404` for an operation a feature flag turns
-off, `403`, or the error that asks for the second factor. `Webda.OperationRefused` then `Webda.OperationFailure` are
-sent for the model operation. A read that is allowed sends nothing for the model operations: the audit has the entry
-of `Sync.Pull` or `Sync.Snapshot`. `Sync.Watch` reads no object and asks nothing of the model operations.
+off, `403`, the error that asks for the second factor, or the error an authorizer threw (`429` for a caller fail2ban
+banned). `Webda.OperationRefused` then `Webda.OperationFailure` are sent for the model operation. A read that is
+allowed sends nothing for the model operations: the audit has the entry of `Sync.Pull` or `Sync.Snapshot`.
+
+`Sync.Watch` reads no object. It asks the same operations once, when the stream opens, and fails the same way: a
+caller that may not read a model is not told when it changes. An authorizer that counts the calls counts one
+`<Models>.Query` and one `<Model>.Get` per model each time a watch connects.
 
 #### Cost
 
@@ -454,7 +468,8 @@ indistinguishable from a missing one), `FORBIDDEN`, `VALIDATION` (model validati
 change stays in `error` until it is edited, deleted or discarded. When it was already edited or deleted while the refusal
 was on its way, what it holds now is sent instead.
 
-`BUSY` is temporary: the server had no time to parse a Markdown text, or to validate the change. The client keeps the change, sends the others and
+`BUSY` is temporary: the server had no time to parse a Markdown text, or to validate the change, or the caller is asked to
+come back later (a `429`, as for a fail2ban ban). The client keeps the change, sends the others and
 pulls, then `sync()` fails with a `ServerBusyError`, and a started client tries again after its `retry` delay. The change is in
 `error` after 5 attempts, counted across restarts; an edit starts the count again.
 

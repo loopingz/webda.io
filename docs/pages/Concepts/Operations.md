@@ -643,7 +643,9 @@ new call: the stream ends at once, without the grace of the sessions. To keep it
 
 A transport that reads or completes the input itself does it in the `prepareInput` option of `callOperation`, called
 between steps 3 and 4. To check a call without running it, use the two steps of `canCallOperation`:
-`{ step: "access" }` before the input is read, then `{ step: "input", input }`.
+`{ step: "access" }` before the input is read, then `{ step: "input", input }`. `getOperationRefusal` takes the same
+arguments and returns the error the call would throw, `undefined` when it is allowed: a transport that answers the
+call itself tells a ban (`429`) or a missing second factor from a missing permission.
 
 A transport that builds its answer from the objects themselves passes `takeResult`: it receives what the method
 returned, as it returned it, and nothing is written on the context. GraphQL reads this way: the fields of a model are
@@ -744,7 +746,9 @@ What differs, on purpose:
   for each of them the service asks the rules of the model operation it stands for (`<Model>.Create`, `.Patch`,
   `.Delete`, `.Get`, `<Models>.Query`) with the code of the other transports, and sends the events of a call for each
   mutation. What does not depend on the input is asked once per operation and request, a refused mutation is a
-  `FORBIDDEN` result of the push and not an error of the request, and one that runs dry is rejected with `DRY_RUN`.
+  `FORBIDDEN` result of the push and not an error of the request (`BUSY`, which the client sends again, when the
+  refusal is a `429`), and one that runs dry is rejected with `DRY_RUN`. A model that has operations is written
+  through them only: a mutation whose operation is not registered is rejected.
   See [the rules of the model operations](../Modules/offline/README.md#the-rules-of-the-model-operations);
   `packages/offline/src/server/modeloperations.spec.ts` tests them, the sample application has no sync service.
 - **GraphQL calls that are not one operation each.**

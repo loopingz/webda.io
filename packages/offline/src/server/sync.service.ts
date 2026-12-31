@@ -42,12 +42,11 @@ import {
   unsealContinuationToken,
   validateModelSchema,
   askCoreEvent,
-  checkOperationMfa,
   emitCoreEvent,
   isOperationCallEnabled,
   listOperationAuthorizers,
   maskArguments,
-  probeOperation,
+  getOperationRefusal,
   resolveDryRun,
   useInstanceStorage,
   waitCoreEvent
@@ -194,6 +193,10 @@ type OperationGate = {
    * The registered model operations, by synced model and method (`<model> <method>`)
    */
   ids: Map<string, string>;
+  /**
+   * The synced models a service registered operations for
+   */
+  exposed: Set<string>;
   /**
    * What each operation answered before the input: the error of a caller that may not call it
    */
@@ -1025,14 +1028,18 @@ export class SyncService extends Service<SyncServiceParameters> {
   protected openGate(): OperationGate {
     const models = new Map<unknown, string>(this.parameters.models.map(id => [useModel(id), id]));
     const ids = new Map<string, string>();
+    const exposed = new Set<string>();
     for (const [id, operation] of Object.entries<any>(useInstanceStorage().operations!)) {
       const modelId = models.get(operation.context?.model);
-      if (modelId !== undefined && MODEL_METHODS.includes(operation.method)) {
+      if (modelId === undefined) continue;
+      exposed.add(modelId);
+      if (MODEL_METHODS.includes(operation.method)) {
         ids.set(`${modelId} ${operation.method}`, id);
       }
     }
     return {
       ids,
+      exposed,
       access: new Map(),
       needsInput: listOperationAuthorizers().some(authorizer => authorizer.needsInput !== false)
     };
@@ -1047,7 +1054,8 @@ export class SyncService extends Service<SyncServiceParameters> {
    * @param options - what to ask
    * @param options.step - `access` for what is decided without the input, `input` for the authorizers that read it
    * @param options.input - the input of the `input` step
-   * @returns undefined when the caller may call it, otherwise the error of the operation: NotFound when it is disabled
+   * @returns undefined when the caller may call it, otherwise the error of the operation: NotFound when it is disabled,
+   * the `HttpError` an authorizer threw (a 429 of fail2ban), or Forbidden
    */
   protected async askOperation(
     operationId: string,
@@ -1058,16 +1066,8 @@ export class SyncService extends Service<SyncServiceParameters> {
     if (options.step === "access" && !(await isOperationCallEnabled(context, operationId, operation))) {
       return new WebdaError.NotFound(`${operationId} Unknown`);
     }
-    if ((await probeOperation(context, operationId, options)) === true) {
-      return undefined;
-    }
-    try {
-      // Told apart from the other refusals, as the operation tells it: the user can verify again
-      checkOperationMfa(context, operationId, operation);
-    } catch (err) {
-      return err as Error;
-    }
-    return new WebdaError.Forbidden(`${operationId} PermissionDenied`);
+    // The error of the operation: the second factor and a ban are told apart from a missing permission
+    return getOperationRefusal(context, operationId, options);
   }
 
   /**
@@ -1411,11 +1411,13 @@ export class SyncService extends Service<SyncServiceParameters> {
    * @param m - the mutation
    * @param call - how the mutation goes through its model operation
    * @param error - the error of the operation
-   * @returns a `FORBIDDEN` rejection: the one of `@Restrict` for a disabled operation
+   * @returns a `FORBIDDEN` rejection: the one of `@Restrict` for a disabled operation. `BUSY` for a caller that is
+   * asked to come back later (429): the mutation is not wrong, the client sends it again
    */
   protected refused(m: Mutation, call: MutationCall, error: Error): MutationResult {
     call.error = error;
     call.disabled = WebdaError.isNotFound(error);
+    if (WebdaError.getErrorStatus(error) === 429) return this.rejected(m.mutationId, BUSY, error.message);
     return this.rejected(
       m.mutationId,
       "FORBIDDEN",
@@ -1557,6 +1559,9 @@ export class SyncService extends Service<SyncServiceParameters> {
       // Before anything is read: a caller its operation refuses learns nothing
       const error = await this.askAccess(gate, call.operationId);
       if (error) return this.refused(m, call, error);
+    } else if (gate.exposed.has(modelId)) {
+      // The service that exposes the model does not offer this write: its rules cannot be asked, it is not offered here
+      return this.rejected(mutationId, "FORBIDDEN", `Operation ${m.op} is not available on ${modelId}`);
     }
     const context = useContext<OperationContext>();
     // Read before the mutation: what it uses itself is not to blame on the others
@@ -1716,6 +1721,8 @@ export class SyncService extends Service<SyncServiceParameters> {
       call.error = err as Error;
       if (WebdaError.isNotFound(err)) return this.rejected(mutationId, "NOT_FOUND", "Object not found");
       if (err instanceof WebdaError.Forbidden) return this.rejected(mutationId, "FORBIDDEN", err.message);
+      // Asked to come back later, by a `Webda.BeforeOperation` listener for example
+      if (WebdaError.getErrorStatus(err) === 429) return this.rejected(mutationId, BUSY, (err as Error).message);
       if (budgetShared && (err instanceof MarkdownTooComplex || err instanceof ValidationTooComplex) && err.shared) {
         return undefined;
       }
@@ -1734,7 +1741,8 @@ export class SyncService extends Service<SyncServiceParameters> {
    * Stream of hints telling the client to pull: only a cursor, never object data
    *
    * A hint follows any write to a watched model, whether or not the caller may read the object: it tells that
-   * something changed and when, not what. The pull applies the permissions.
+   * something changed and when, not what. The pull applies the permissions. The caller must be allowed to read the
+   * models as for a pull: their `Get` and `Query` operations are asked once, when the stream opens.
    * @param scopes - the sync scopes
    * @param _cursor - the client cursor (reserved)
    * @returns the hints
@@ -1746,7 +1754,9 @@ export class SyncService extends Service<SyncServiceParameters> {
     rest: { method: "post", path: "sync/watch" }
   })
   async *watch(scopes: SyncScope[], _cursor?: string): AsyncGenerator<WatchEvent> {
-    const models = new Set((await this.validateScopes(scopes)).map(s => s.model));
+    const validated = await this.validateScopes(scopes);
+    await this.authorizeRead(validated);
+    const models = new Set(validated.map(s => s.model));
     let pending: string | undefined;
     let last: string | undefined;
     let wake: (() => void) | undefined;

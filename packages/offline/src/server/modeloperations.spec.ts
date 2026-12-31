@@ -32,7 +32,9 @@ const NOTE_OPERATIONS: Record<string, string> = {
   "Note.Update": "modelUpdate",
   "Note.Delete": "modelDelete",
   "Note.Get": "modelGet",
-  "Notes.Query": "modelQuery"
+  "Notes.Query": "modelQuery",
+  // An action of the model: the sync has no mutation for it
+  "Note.Archive": "modelAction"
 };
 
 /** A sync asks the rules of the model operations it stands for, and tells how each mutation went */
@@ -445,14 +447,19 @@ class SyncModelOperationsTest extends SyncTest {
         this.mutation("create", key, { title: "a" }),
         // A model without a Patch operation: its patch is an Update
         this.mutation("patch", key, { title: ["a", "b"] }),
-        // No Delete operation: nothing to ask
+        // The service that exposes the model offers no Delete: neither does the sync
         this.mutation("delete", key)
       ]
     });
     assert.deepStrictEqual(
       results.map((r: any) => r.error ?? r.status),
-      ["ok", { code: "FORBIDDEN", message: "quota" }, "ok"]
+      [
+        "ok",
+        { code: "FORBIDDEN", message: "quota" },
+        { code: "FORBIDDEN", message: "Operation delete is not available on Test/Note" }
+      ]
     );
+    assert.strictEqual((await Note.query("")).results.length, 1);
     assert.deepStrictEqual(this.names(), [
       "BeforeOperation Note.Create",
       "OperationSuccess Note.Create",
@@ -460,6 +467,82 @@ class SyncModelOperationsTest extends SyncTest {
       "OperationFailure Note.Update"
     ]);
     assert.strictEqual(this.events[3][2].error.message, "quota");
+  }
+
+  @test
+  async aCallerAskedToComeBackKeepsItsMutations() {
+    this.expose();
+    let thrown: Record<string, Error> = { "Note.Patch": new WebdaError.TooManyRequests("Access temporarily blocked") };
+    this.authorizer(operationId => {
+      if (thrown[operationId]) throw thrown[operationId];
+      return true;
+    }, false);
+    const keys = [1, 2].map(i => `36000000-0000-4000-8000-00000000000${i}`);
+    for (const uuid of keys) await Note.create({ uuid, title: "a" } as any);
+    const patches = () => keys.map(key => this.mutation("patch", key, { title: ["a", "b"] }));
+    // The ban is not a refusal of the change: the first one can be sent again, the next ones have no result
+    let { results } = await this.call("Sync.Push", { mutations: [...patches(), this.mutation("delete", keys[0])] });
+    assert.deepStrictEqual(results, [
+      {
+        mutationId: patches()[0].mutationId,
+        status: "rejected",
+        error: { code: "BUSY", message: "Access temporarily blocked" }
+      }
+    ]);
+    assert.deepStrictEqual(this.names(), ["OperationRefused Note.Patch", "OperationFailure Note.Patch"]);
+    assert.ok(this.events[1][2].error instanceof WebdaError.TooManyRequests);
+    // Any other error an authorizer throws keeps its message
+    thrown = { "Note.Patch": new WebdaError.Forbidden("Read-only until Monday") };
+    ({ results } = await this.call("Sync.Push", { mutations: patches() }));
+    assert.deepStrictEqual(
+      results.map((r: any) => r.error),
+      Array(2).fill({ code: "FORBIDDEN", message: "Read-only until Monday" })
+    );
+    // A read fails with the error of the ban
+    thrown = { "Notes.Query": new WebdaError.TooManyRequests("Access temporarily blocked") };
+    const scopes = [{ model: "Test/Note" }];
+    await assert.rejects(
+      () => this.call("Sync.Pull", { scopes, cursor: this.cursor() }),
+      (err: any) => err instanceof WebdaError.TooManyRequests
+    );
+    // Asked by a listener, right before the write
+    thrown = {};
+    this.cleanups.push(
+      useCoreEvents("Webda.BeforeOperation", evt => {
+        if (evt.operationId === "Note.Patch") throw new WebdaError.TooManyRequests("Later");
+      })
+    );
+    ({ results } = await this.call("Sync.Push", { mutations: patches() }));
+    assert.deepStrictEqual(
+      results.map((r: any) => r.error),
+      [{ code: "BUSY", message: "Later" }]
+    );
+    assert.deepStrictEqual((await Note.query("")).results.map(note => note.title).sort(), ["a", "a"]);
+  }
+
+  @test
+  async aWatchAsksTheReadOperationsOfItsModels() {
+    this.expose();
+    let refuse = "Notes.Query";
+    const calls = this.authorizer(operationId => operationId !== refuse || "refused", false);
+    const watch = async () => {
+      const hints = this.sync.watch([{ model: "Test/Note" }]);
+      this.sync.getParameters().watchKeepAlive = 5;
+      try {
+        return await hints.next();
+      } finally {
+        await hints.return(undefined);
+      }
+    };
+    await assert.rejects(watch, (err: any) => err.message === "Notes.Query PermissionDenied");
+    assert.deepStrictEqual(this.names(), ["OperationRefused Notes.Query", "OperationFailure Notes.Query"]);
+    refuse = "";
+    assert.strictEqual((await watch()).value.heartbeat, true);
+    assert.deepStrictEqual(calls, [
+      ["Notes.Query", false, undefined],
+      ["Notes.Query", false, undefined],
+      ["Note.Get", false, undefined]
+    ]);
   }
 
   @test

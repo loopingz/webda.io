@@ -315,17 +315,57 @@ export async function probeOperation(
   operationId: string,
   options?: { input?: any; step?: AuthorizationStep }
 ): Promise<true | string | false> {
+  return (await askOperation(context, operationId, options)).answer;
+}
+
+/**
+ * Check a call like {@link probeOperation} with `options`, and tell why it is refused
+ *
+ * For a transport that answers a call itself and reports the refusal of the operation: a caller that is banned (429)
+ * is not told that it lacks a permission.
+ * @param context - the execution context holding the session
+ * @param operationId - the operation identifier
+ * @param options - the check to run
+ * @param options.input - the operation input
+ * @param options.step - the part of the authorizers to ask, all of them by default
+ * @returns undefined when the caller may call the operation, otherwise the error a call of it throws: the one of the
+ * second factor, the `HttpError` an authorizer threw, or `Forbidden`
+ */
+export async function getOperationRefusal(
+  context: OperationContext,
+  operationId: string,
+  options: { input?: any; step?: AuthorizationStep }
+): Promise<Error | undefined> {
+  const { answer, error } = await askOperation(context, operationId, options);
+  if (answer === true) return undefined;
+  return WebdaError.isHttpError(error) ? error : new WebdaError.Forbidden(`${operationId} PermissionDenied`);
+}
+
+/**
+ * Ask whether the context may call an operation, see {@link probeOperation}
+ * @param context - the execution context holding the session
+ * @param operationId - the operation identifier
+ * @param options - the operation input for an exact check
+ * @param options.input - the operation input
+ * @param options.step - the part of the authorizers to ask, all of them by default
+ * @returns the answer of {@link probeOperation}, and what was thrown when the answer is a refusal
+ */
+async function askOperation(
+  context: OperationContext,
+  operationId: string,
+  options?: { input?: any; step?: AuthorizationStep }
+): Promise<{ answer: true | string | false; error?: Error }> {
   const operation = useInstanceStorage().operations[operationId];
   if (!operation) {
-    return false;
+    return { answer: false };
   }
   let answer: true | string | false = false;
   try {
     if (!(await isOperationEnabled(context, operationId, operation))) {
-      return false;
+      return { answer: false };
     }
   } catch {
-    return false;
+    return { answer: false };
   }
   let error: Error | undefined;
   try {
@@ -347,7 +387,7 @@ export async function probeOperation(
   if (options && answer !== true) {
     await waitCoreEvent("Webda.OperationRefused", { context, operationId, error });
   }
-  return answer;
+  return { answer, error };
 }
 
 /**

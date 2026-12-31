@@ -2939,6 +2939,21 @@ refusal, where every refusal was a `403`: `401` without the second factor the op
 fail2ban banned. An authorizer that only refused when `probe` was `false` closed the socket with `4403`: it now
 answers the upgrade with `403`.
 
+**Offline sync.**
+
+- A mutation whose model operation is refused with a `429` (a caller fail2ban banned) is rejected with `BUSY` in place
+  of `FORBIDDEN`, and the mutations after it have no result: the client sends them again instead of parking them in
+  `error`. A pull or a snapshot fails with the `429`. Another `HttpError` thrown by an authorizer is the error of the
+  refusal, with its message, where it was `<Operation> PermissionDenied`.
+- `Sync.Watch` asks `<Models>.Query` and `<Model>.Get` of the models of its scopes when it opens, as a pull does: a
+  scoped token needs them, and a rule that counts the calls counts them at each connection.
+- A model a `DomainService` exposes is written through its operations only: a mutation whose operation is not
+  registered (a `delete` on a model whose actions do not include it) is rejected with `FORBIDDEN`, where it was
+  applied with the rules of the model. A model no service exposes syncs as before.
+
+`getOperationRefusal(context, operationId, options)` is new in `@webda/core`: `probeOperation` with the error of the
+refusal.
+
 ## Listeners of the operation events
 
 `callOperation` now waits for the listeners of its events:

@@ -1550,6 +1550,12 @@ export type CallOperationOptions = {
    * input: nothing of the request is parsed for a caller that is refused
    */
   prepareInput?: () => Promise<void>;
+  /**
+   * Receives what the method returned, as it returned it, in place of the context: nothing is written. For a transport
+   * that builds its answer from the objects themselves and gives them their public form on its own (GraphQL resolves
+   * the fields of a model on the object). A streamed result is still written chunk by chunk
+   */
+  takeResult?: (result: unknown) => void;
 };
 
 /**
@@ -1732,6 +1738,8 @@ async function executeOperation(
         for await (const chunk of result) {
           if (context.write(await toOperationOutputAsync(chunk)) === false) await context.drained();
         }
+      } else if (options.takeResult) {
+        options.takeResult(result);
       } else if (context.getOutput() === undefined) {
         // Normal return — write to context only if nothing written yet, built as the caller (a DTO may depend on it)
         context.write(await toOperationOutputAsync(result));

@@ -314,9 +314,8 @@ class BlogSystemCompositeKeyTest extends WebdaApplicationTest {
       for (const [i, input] of this.seen.entries()) {
         assert.deepStrictEqual({ ...input }, { follower: "bob", following }, transports[i]);
       }
-      // The transports that run the operation report its subject (a GraphQL read is served by the model schema and
-      // emits no operation event): the same canonical key on each
-      assert.strictEqual(this.subjects.length, transports.length - 1);
+      // Every transport runs the operation and reports its subject: the same canonical key on each
+      assert.strictEqual(this.subjects.length, transports.length);
       for (const subject of this.subjects) {
         assert.deepStrictEqual(subject, {
           model: "WebdaSample/UserFollow",

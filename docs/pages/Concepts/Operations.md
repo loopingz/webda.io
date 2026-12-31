@@ -558,6 +558,10 @@ A transport that reads or completes the input itself does it in the `prepareInpu
 between steps 3 and 4. To check a call without running it, use the two steps of `canCallOperation`:
 `{ step: "access" }` before the input is read, then `{ step: "input", input }`.
 
+A transport that builds its answer from the objects themselves passes `takeResult`: it receives what the method
+returned, as it returned it, and nothing is written on the context. GraphQL reads this way: the fields of a model are
+resolved on the object, which gets its public form field by field. The events are the ones of any other call.
+
 Over GraphQL the document is parsed before any operation is known; the arguments are sanitized and validated after the
 authorization.
 

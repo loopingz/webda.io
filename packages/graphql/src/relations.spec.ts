@@ -78,6 +78,11 @@ describe("GraphQL relation sub-queries", () => {
     assert.deepStrictEqual(subRefused, { message: "Object not found", code: "NOT_FOUND" });
     assert.deepStrictEqual(subRefused, subMissing);
     assert.strictEqual(((await service.loadModelInstance("c-public", Child as any, alice)) as any).uuid, "c-public");
+    // A key sent by a client is sanitized before it is read
+    const fromClient = await error(() => service.loadModelInstance("<b>c-public</b>", Child as any, alice));
+    assert.deepStrictEqual(fromClient, missing);
+    const sanitized = await service.loadModelInstance("<b>c-public</b>", Child as any, alice, undefined, true);
+    assert.strictEqual(sanitized.uuid, "c-public");
   });
 
   it("a parent or link attribute holding a relation object resolves its target", async () => {

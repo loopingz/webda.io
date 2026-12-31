@@ -83,7 +83,7 @@ Webda (Kubernetes `NetworkPolicy`, security groups...), otherwise anyone in the 
 
 ## Reading the certificate
 
-```typescript
+```typescript fragment
 const cert = useContext<WebContext>().getHttpContext().getClientCertificate();
 if (cert?.verified) {
   // by the CA, and within its dates
@@ -256,7 +256,7 @@ It never asks an OCSP responder. So:
   accepted certificate, also while its user is cached, so keep its answers for a while. The certificate is refused when
   it returns `true` or throws.
 
-```ts
+```ts fragment
 import { CertificateProvider } from "@webda/auth";
 import type { ClientCertificate } from "@webda/core";
 

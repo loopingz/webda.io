@@ -53,7 +53,7 @@ only):
 SDK (`@webda/sdk`): pass `count: true` to a query. The next pages of the same query reuse the total cached with the
 first page, without asking the server to count again; the offline client counts its replica:
 
-```typescript
+```typescript fragment
 const page = await api.Task.query("status = 'open' LIMIT 50", { count: true });
 page.total; // { value: 1234, relation: "eq" }, undefined when the model does not allow it
 const next = await api.Task.query(withContinuation("status = 'open' LIMIT 50", page.continuationToken), {
@@ -92,7 +92,7 @@ So a total is returned **only when `getPermissionQuery(context)` returns `{ part
 that its filter alone decides which rows the caller can read. `OwnerModel` and `SimpleUser` do. The count runs on the
 merged filter (client filter AND permission query), without `ORDER BY`, `LIMIT` or `OFFSET`.
 
-```typescript
+```typescript fragment
 class Task extends UuidModel {
   author: string;
 
@@ -123,7 +123,7 @@ The total is **omitted** (no error: the client falls back to next/previous) when
 `Repository.count(filter?, params?, { max? })` and `Model.count(…)` count without permission checks (a trusted,
 internal API), and return `{ value, relation, native }`:
 
-```typescript
+```typescript fragment
 await Task.count("status = ?", ["open"]); // { value: 1234, relation: "eq", native: true }
 await Task.count("", undefined, { max: 100 }); // { value: 100, relation: "gte", native: true }
 ```

@@ -53,9 +53,9 @@ pnpm add @webda/async
 
 | Parameter                  | Type     | Default               | Required | Description                                                                  |
 | -------------------------- | -------- | --------------------- | -------- | ---------------------------------------------------------------------------- |
-| `queue`                    | string   | `"AsyncActionsQueue"` | Yes      | Name of the Queue service to dispatch jobs through                           |
+| `queue`                    | string   | `"AsyncActionsQueue"` | No       | Name of the Queue service to dispatch jobs through                           |
 | `url`                      | string   | `"/async"`            | No       | URL prefix for the status hook endpoint                                      |
-| `runners`                  | string[] | `[]`                  | Yes      | List of Runner service names to execute jobs                                 |
+| `runners`                  | string[] | `[]`                  | No       | List of Runner service names to execute jobs                                 |
 | `localLaunch`              | boolean  | `false`               | No       | Execute jobs inline (no queue) — useful for development                      |
 | `fallbackOnFirst`          | boolean  | `false`               | No       | Use first runner if no runner matches the job type                           |
 | `concurrencyLimit`         | number   | —                     | No       | Maximum number of jobs running concurrently                                  |

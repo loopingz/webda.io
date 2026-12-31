@@ -10,7 +10,7 @@ sidebar_label: "@webda/sqlite"
 [![npm](https://img.shields.io/npm/v/@webda/sqlite)](https://www.npmjs.com/package/@webda/sqlite)
 
 `Webda/SQLiteStore`, `Webda/SQLiteQueue` and `Webda/SQLitePubSub` on Node's built-in `node:sqlite`
-(Node >= 22.13, no third-party dependency). Without a `persistence` block the database lives in memory and is lost
+(built into the Node versions Webda supports, no third-party dependency). Without a `persistence` block the database lives in memory and is lost
 on `stop()`, like `MemoryStore`; with `persistence.path` it is a single durable file.
 
 | Need                                                                             | Pick                          |
@@ -49,7 +49,6 @@ backfill` drive the expand/contract cycle. It is never the `Registry` and only s
 - `SQLitePubSub` is a message log read through cursors: delivery is at-most-once per subscriber while subscribed,
   a subscriber offline longer than `retention` misses messages (use `SQLiteQueue` for guaranteed delivery), and
   it works inside one host only (in-process wake-up, `PRAGMA data_version` polling for other processes).
-- Node 22 prints an `ExperimentalWarning` the first time `node:sqlite` is loaded; Node 24 does not.
 
 ## Transactions
 

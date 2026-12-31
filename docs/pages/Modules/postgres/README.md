@@ -144,7 +144,7 @@ export class Post extends UuidModel {
 const post = await new Post().load({ title: "Hello Postgres" }).save(); // INSERT INTO posts ...
 
 const found = await Post.ref(post.uuid).get(); // SELECT ... WHERE uuid = ?
-const results = await Post.query("title CONTAINS 'Hello'"); // filtered query
+const results = await Post.query("title LIKE 'Hello%'"); // filtered query (CONTAINS is for arrays)
 
 // The table schema uses JSONB:
 //   CREATE TABLE IF NOT EXISTS posts (

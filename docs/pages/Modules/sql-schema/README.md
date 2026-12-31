@@ -12,7 +12,7 @@ tables and indexes. Relational stores render the same plan in their own dialect 
 
 It has no runtime dependency: no database, no logging, no Webda core. Warnings are returned in the plan.
 
-```ts
+```ts fragment
 import { blockingChanges, buildSchemaPlan, compareSchemaPlans, planHash } from "@webda/sql-schema";
 
 const plan = buildSchemaPlan(
@@ -43,7 +43,7 @@ if (blockingChanges(changes).length) {
 | `ModelLink` / `RelateTo` / `ManyToOne`          | key column(s) + foreign key `ON DELETE NO ACTION`; `OneToOne` adds a unique index                                                  |
 | `ModelLinksSimpleArray`                         | junction `<table>_<attribute>` (owner key, target key, `_position`)                                                                |
 | `ModelLinksArray` / `ManyToMany` / `Contains`   | same junction + one column per link attribute (`attributes` json when none is declared)                                            |
-| `ModelLinksMap`                                 | junction keyed by (owner key, `key`)                                                                                               |
+| `ModelLinksMap`                                 | junction keyed by (owner key, `key`); the build reads the type by its name, `@webda/models` exports none yet                                                                                               |
 | `ModelRelated` / `OneToMany` / `ModelsMapped`   | no storage (a `map` relation keeps its link and attributes: the relational stores fill it on read)                                 |
 | reference to a model outside the plan           | column + index, no foreign key, `CROSS_STORE_REFERENCE` warning; a foreign key to the table `referencedTables` names for the model |
 | `@Index` / `@Unique` tags (`Relations.indexes`) | an index (unique with `@Unique`) on the attribute's column(s); attributes sharing a group name form one composite index            |

@@ -7,9 +7,9 @@ WebdaQL provides grammar-driven code completion powered by `antlr4-c3`. It deliv
 The `getCompletions` function parses an incomplete or partial query up to a caret offset and returns candidates suitable for autocomplete boxes, editor popups, or language tools.
 
 ```typescript
-import { getCompletions, fieldsFromSchema } from "@webda/ql";
+import { getCompletions, fieldsFromSchema, type CompletionField } from "@webda/ql";
 
-const fields = [
+const fields: CompletionField[] = [
   { name: "status", type: "string", enum: ["draft", "published", "archived"] },
   { name: "viewCount", type: "integer" },
   { name: "author.name", type: "string" }
@@ -26,7 +26,7 @@ const result = getCompletions("status ", 7, { fields });
 
 Evaluates completion candidates at `caret` (0-based character offset):
 
-```typescript
+```typescript fragment
 export function getCompletions(
   query: string,
   caret: number,
@@ -44,7 +44,7 @@ export function getCompletions(
 
 #### `CompletionResult`
 
-```typescript
+```typescript fragment
 export interface CompletionResult {
   items: CompletionItem[];
   prefix: string;

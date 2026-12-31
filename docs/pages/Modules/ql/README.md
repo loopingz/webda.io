@@ -15,7 +15,7 @@ A structured query language (WQL) for filtering and paginating Webda Store resul
 
 You need WQL when you call `store.query()` or a relation's `.query()` method. Every Webda Store accepts a WQL string; no raw SQL, MongoDB filter objects, or DynamoDB conditions needed.
 
-```typescript
+```typescript fragment
 // Query the User repository
 const { results } = await User.getRepository().query(`email = 'alice@example.com' LIMIT 1`);
 
@@ -80,7 +80,7 @@ const merged = WebdaQL.PrependCondition(`status = 'published' ORDER BY title LIM
 
 Never concatenate user input into a query. Pass values as parameters instead, with `?` and an array or `:name` and an object:
 
-```typescript
+```typescript fragment
 await Task.query("owner = ? AND status IN ?", [user, ["open", "late"]]);
 await Task.query("owner = :owner OR reviewer = :owner", { owner: user });
 
@@ -101,8 +101,9 @@ WebdaQL supports `NOW()` to produce dynamic numeric timestamps (milliseconds sin
 - Updates: `UPDATE SET lastLoginAt = NOW()`.
 - Dynamic evaluation: Expressions with `NOW()` evaluate dynamically at query execution or access time, allowing cached queries and operation permissions to track real time:
 
-```typescript
+```typescript fragment
 @Operation({ permission: "mfa = 'verified' AND mfaAt > NOW('-10m')" })
+async sensitiveAction() {}
 ```
 
 ### Statements: SELECT, DELETE, UPDATE
@@ -112,7 +113,7 @@ WebdaQL parses `SELECT`, `DELETE` and `UPDATE` statements; the parsed `Query` ca
 - **Field lists return partial results**: the Query operations (REST, gRPC, MCP) accept `SELECT title, owner.name WHERE ...` and return, for each result, the selected fields plus the primary key. The field list is applied to the public form of each row with `projectFields`, after the permission checks: the store still reads whole rows. GraphQL refuses a field list (its selection sets choose the fields), and so do repositories in `query()` (they return whole model instances).
 - **DELETE and UPDATE are repository-level operations**: `useRepository(Model).deleteMany("DELETE WHERE ...")` and `updateMany("UPDATE SET ... WHERE ...")` run them in bulk and return the affected count. They **bypass events, hooks, validation and `canAct`**. The Query operations refuse them with a 400, and `query()` / `iterate()` refuse them.
 
-```typescript
+```typescript fragment
 const q = WebdaQL.parse("UPDATE SET status = 'archived' WHERE owner = 'bob' LIMIT 10");
 q.type; // "UPDATE"
 q.assignments; // [{ field: "status", value: "archived" }]
@@ -127,7 +128,7 @@ A `SELECT` with aggregate functions or `GROUP BY` parses into an `AggregationQue
 same AST `toAggregationQuery()` builds from the object form used by `Model.aggregate()`. Stores translate it
 natively, or stream objects through the in-memory `Aggregator`.
 
-```typescript
+```typescript fragment
 const q = WebdaQL.parse("SELECT status, COUNT(*) AS n, SUM(points) AS total GROUP BY status ORDER BY total DESC");
 q.aggregation.metrics; // { n: { fn: "COUNT" }, total: { fn: "SUM", field: "points" } }
 ```
@@ -140,9 +141,9 @@ See [Statements](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modul
 WebdaQL provides grammar-driven code completion powered by `antlr4-c3`. `getCompletions` returns candidates for fields, keywords, operators, enum/boolean values, and parameters for a query and caret offset:
 
 ```typescript
-import { getCompletions, fieldsFromSchema } from "@webda/ql";
+import { getCompletions, fieldsFromSchema, type CompletionField } from "@webda/ql";
 
-const fields = [
+const fields: CompletionField[] = [
   { name: "status", type: "string", enum: ["draft", "published"] },
   { name: "viewCount", type: "integer" }
 ];

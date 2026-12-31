@@ -2213,6 +2213,19 @@ accepted: these clients resync at random times within the first interval after t
 to two resyncs per client and per day. See
 [What is kept of a deleted object](../Modules/offline/README.md#what-is-kept-of-a-deleted-object).
 
+## Recovery codes are longer and stored salted
+
+The recovery codes of the `MFA` behavior are now `xxxx-xxxx-xxxx-xxxx` (80 random bits, they were `xxxxx-xxxxx`, 40
+bits) and each is stored as a digest with a salt of its own, instead of a plain SHA-256 that anybody reading the
+stored values could reverse by trying every code.
+
+- The codes already issued are still accepted: nothing to migrate, nobody is locked out. They stay as weak as they
+  were against a reader of the stored values, until the user generates new codes (`mfa.recoveryCodes`). To end them
+  earlier, remove the entries of `__recoveryCodes` that do not start with `$rc1$`.
+- A form that validates the format of a recovery code must accept the new one.
+- `hashRecoveryCode(code)` returns a different value at each call: compare a code with `MFA.consumeRecoveryCode`, not
+  with the stored value.
+
 ## Direct uploads have a size limit
 
 - `maxUploadSize` of the binary services defaults to `"100 MB"`: it had no default, so a direct upload had no limit

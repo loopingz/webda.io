@@ -377,7 +377,8 @@ class AmqpParameterChangesTest extends WebdaApplicationTest {
         service.reconnectDelay = () => 5;
         // The first attempts fail: the broker is still restarting
         broker.refused = 2;
-        broker.brokenChannels = 1;
+        // One for the channel that is opened again before the connection is known to be lost
+        broker.brokenChannels = 2;
         await lost.lose();
         assert.strictEqual(service.conn, undefined);
         assert.throws(() => service.getChannel(), /AMQP service is not connected/);

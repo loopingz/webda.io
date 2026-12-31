@@ -7,6 +7,8 @@ import { FileStore, FileStoreParameters } from "./filestore.service.js";
 import { MemoryRepository, runWithInstanceStorage, UuidModel } from "@webda/core";
 import {
   checkEmptyValues,
+  checkErrors,
+  checkUpserts,
   checkFormerKeys,
   checkIncrements,
   checkQueries,
@@ -102,6 +104,14 @@ class FileBackedMapTest {
     await runWithInstanceStorage({}, async () => {
       await checkIncrements(this.store.getRepository(ContractRow as any));
       await checkEmptyValues(this.store.getRepository(ContractRow as any));
+    });
+  }
+
+  @test
+  async upsertAndErrorConformance() {
+    await runWithInstanceStorage({}, async () => {
+      await checkUpserts(this.store.getRepository(ContractRow as any));
+      await checkErrors(this.store.getRepository(ContractRow as any), { data: index => ({ uuid: `err${index}` }) });
     });
   }
 

@@ -1,3 +1,4 @@
+import { registerFixtureOperations } from "../test/clifixture.js";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { spawnSync } from "node:child_process";
@@ -331,6 +332,7 @@ class CliStrictArgumentsTest {
     const boot = async function boot(this: Core) {
       result.application = (this as any).application;
       result.debug = this.isDebug();
+      registerFixtureOperations(this);
       return this as any;
     };
     const services = new Proxy(

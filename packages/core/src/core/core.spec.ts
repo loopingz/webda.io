@@ -11,6 +11,7 @@ import { ServiceParameters } from "../services/serviceparameters.js";
 import { JSONUtils, State } from "@webda/utils";
 import { MemoryRepository, Model, useRepository } from "@webda/models";
 import { MemoryStore } from "../stores/memory.service.js";
+import { Store } from "../stores/store.js";
 import { Core } from "./core.js";
 import { useInstanceStorage } from "./instancestorage.js";
 
@@ -370,6 +371,161 @@ class CoreTest extends WebdaInternalTest {
     // Stop webda
     await this.webda.stop();
     assert.deepStrictEqual(stub.getCall(0).args.slice(0, 2), ["ERROR", `Cannot stop service Registry`]);
+  }
+
+  @test
+  async onceListenersRunOnce() {
+    const { useCoreEvents, emitCoreEvent, waitCoreEvent, askCoreEvent } = await import("../events/events.js");
+    const { AsyncEventEmitterImpl, EventEmitterUtils } = await import("../events/asynceventemitter.js");
+    const { EventEmitter } = await import("node:events");
+    let calls = 0;
+    const listener = async () => {
+      calls++;
+    };
+    const payload: any = { configuration: {}, delta: {} };
+    for (const emit of [emitCoreEvent, waitCoreEvent, askCoreEvent]) {
+      calls = 0;
+      useCoreEvents("Webda.Configuration.Applying", listener, true);
+      await emit("Webda.Configuration.Applying", payload);
+      await emit("Webda.Configuration.Applying", payload);
+      assert.strictEqual(calls, 1, emit.name);
+    }
+    // A service, and any emitter given to the helper
+    class Emitter extends AsyncEventEmitterImpl<{ ping: number }> {}
+    const emitter = new Emitter();
+    const seen: number[] = [];
+    emitter.once("ping", async value => {
+      await new Promise(resolve => setTimeout(resolve, 1));
+      seen.push(value);
+    });
+    emitter.on("ping", value => void seen.push(-value));
+    await emitter.emit("ping", 1);
+    await emitter.emit("ping", 2);
+    assert.deepStrictEqual(seen, [-1, 1, -2]);
+    assert.strictEqual(emitter.rawListeners("ping").length, 1);
+    for (const target of [emitter, new EventEmitter(), { listeners: () => [(value: number) => seen.push(value)] }]) {
+      seen.length = 0;
+      (target as any).once?.("pong", (value: number) => void seen.push(value));
+      await EventEmitterUtils.emit(target as any, "pong", 3, () => {});
+      await EventEmitterUtils.emit(target as any, "pong", 4, () => {});
+      assert.deepStrictEqual(seen, "once" in target ? [3] : [3, 4]);
+    }
+  }
+
+  @test
+  async aServiceThatIsNotConfiguredIsNotLookedForTwice() {
+    const webda: any = this.webda;
+    const logs = this.stub(webda, "log");
+    const orders = webda.initOrders.length;
+    assert.strictEqual(webda.getService("__NotConfigured"), undefined);
+    assert.strictEqual(webda.getService("__NotConfigured"), undefined);
+    // An optional dependency that is not there is no error, and is not a service to initialize
+    assert.deepStrictEqual(
+      logs.getCalls().filter((call: any) => call.args[0] === "ERROR"),
+      []
+    );
+    assert.strictEqual(webda.initOrders.length, orders);
+    assert.ok(!("__NotConfigured" in webda.services));
+  }
+
+  @test
+  async aStopDuringTheStartInitializesNoOtherService() {
+    const webda: any = this.webda;
+    const calls: string[] = [];
+    const fake = (name: string, onInit?: () => void, failingStop?: boolean) => ({
+      init: async () => {
+        calls.push(`${name}.init`);
+        onInit?.();
+      },
+      stop: async () => {
+        calls.push(`${name}.stop`);
+        if (failingStop) throw new Error("cannot stop");
+      }
+    });
+    const former = { orders: webda.initOrders, stopRequested: webda.stopRequested };
+    const logs = this.stub(webda, "log");
+    try {
+      webda.stopRequested = false;
+      // Asked to stop while the second service starts
+      webda.services.__first = fake("first");
+      webda.services.__second = fake("second", () => (webda.stopRequested = true), true);
+      webda.services.__third = fake("third");
+      webda.initOrders = ["__first", "__second", "__third"];
+      assert.strictEqual(await webda.initServices(), false);
+      assert.deepStrictEqual(calls, ["first.init", "second.init", "second.stop"]);
+      assert.ok(logs.getCalls().some((call: any) => call.args[1] === "Cannot stop service __second"));
+      // Asked before: nothing starts
+      assert.strictEqual(await webda.initServices(), false);
+      assert.deepStrictEqual(calls.splice(0), ["first.init", "second.init", "second.stop", "first.stop"]);
+      assert.ok(logs.getCalls().some((call: any) => String(call.args[1]).startsWith("Asked to stop while starting")));
+      // init() ends there
+      const stopped: any = {
+        resolve: async () => {},
+        checkServices: () => {},
+        initServices: async () => false,
+        checkOperationRules: () => assert.fail("the start went on")
+      };
+      await Core.prototype.init.call(stopped);
+      webda.stopRequested = false;
+      webda.services.__second = fake("second");
+      assert.strictEqual(await webda.initServices(), true);
+      assert.deepStrictEqual(calls, ["first.init", "second.init", "third.init"]);
+    } finally {
+      webda.stopRequested = former.stopRequested;
+      webda.initOrders = former.orders;
+      for (const name of ["__first", "__second", "__third"]) delete webda.services[name];
+    }
+  }
+
+  @test
+  async stopReachesEveryServiceAndStopsTheStoresLast() {
+    const { registerInteruptableProcess, unregisterInteruptableProcess } = await import("./instancestorage.js");
+    const order: string[] = [];
+    const services = this.webda.getServices();
+    const stores = Object.keys(services).filter(name => services[name] instanceof Store);
+    const others = Object.keys(services).filter(name => services[name] && !(services[name] instanceof Store));
+    assert.ok(stores.length > 0 && others.length > 1);
+    for (const name of [...stores, ...others]) {
+      Object.defineProperty(services[name], "stop", {
+        value: async () => {
+          // A service can still write while it stops
+          await new Promise(resolve => setTimeout(resolve, stores.includes(name) ? 0 : 5));
+          order.push(name);
+          if (name === others[0] || name === stores[0]) throw new Error(`${name} cannot stop`);
+        },
+        configurable: true
+      });
+    }
+    const failing = [
+      {
+        cancel: () => {
+          throw new Error("cannot cancel");
+        }
+      },
+      { cancel: async () => Promise.reject(new Error("cancel rejected")) }
+    ];
+    failing.forEach(registerInteruptableProcess);
+    const logs: any[][] = [];
+    this.stub(this.webda, "log").callsFake((...args: any[]) => void logs.push(args));
+    try {
+      await this.webda.stop();
+    } finally {
+      failing.forEach(unregisterInteruptableProcess);
+    }
+    // Every service was stopped, the stores once the other ones are done
+    assert.deepStrictEqual([...order].sort(), [...stores, ...others].sort());
+    assert.deepStrictEqual(order.slice(-stores.length).sort(), [...stores].sort());
+    const errors = logs.filter(args => args[0] === "ERROR").map(args => args[1]);
+    assert.deepStrictEqual(
+      errors.slice().sort(),
+      [
+        "Cannot cancel an interruptable process",
+        "Cannot cancel an interruptable process",
+        `Cannot stop service ${others[0]}`,
+        `Cannot stop service ${stores[0]}`
+      ].sort()
+    );
+    assert.strictEqual(State.getCurrentState(this.webda), "stopped");
   }
 
   /**

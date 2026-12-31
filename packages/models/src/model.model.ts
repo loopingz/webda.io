@@ -20,6 +20,7 @@ import { RepositoryStorageClassMixIn } from "./repositories/hooks.js";
 import { isStored, protectedPatch, rememberProtected, writeConditionOf } from "./protectedwrites.js";
 import { convertToPublicForm, setDefaultDTO, toJSONData } from "./dto.js";
 import {
+  changesOf,
   clearChanges,
   forUpdate,
   isForUpdate,
@@ -380,6 +381,15 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
     const data = await repo.get(target.getPrimaryKey());
     // What the object holds and the store does not stays on the object: it is still to save
     const kept = Object.keys(target).filter(key => !(key in data));
+    const changes = isLoaded(target) ? changesOf(target) : undefined;
+    if (changes && !changes.whole) {
+      // Unless the object never changed it: another writer removed it since it was read
+      const changed = new Set(Object.keys(changes.patch).map(path => path.split(".")[0]));
+      for (const key of kept.splice(0)) {
+        if (changed.has(key)) kept.push(key);
+        else delete (target as any)[key];
+      }
+    }
     Object.assign(target, data);
     for (const name of criticalAttributes(target)) {
       (target as any)[name] = (data as any)[name];

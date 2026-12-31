@@ -51,8 +51,11 @@ A third argument that is not a plain object is an error.
 - The Kubernetes templates lose `cron.args`, `cron.argsLine`, `cron.argsLineSingleQuote`, `cron.argsArray` and
   `${...cron.args}`; they gain `cron.operationId`, `cron.operationName`, `cron.inputJson` and `cron.inputb64`. The
   default CronJob and file names use the operation id.
-- `CronService.run()` and the async scheduler run the ticks on the cluster leader only. Configure a cluster service
+- `CronService.run()` runs the ticks on the cluster leader only. Configure a cluster service
   (`Webda/StoreClusterService` or `Webda/KubernetesClusterService`) when the application has several replicas; a
-  single instance is always the leader.
+  single instance is always the leader. Every instance that has the cluster service takes part in the election,
+  whether it runs `CronService.run()` or not: run it on every instance that can lead.
+- The async scheduler needs no leader: each scheduler takes a tick, or a scheduled action, with a conditional write in
+  the store of the actions, so it is launched once whatever the number of schedulers.
 - A tick runs as the system: `useContext().getCurrentUserId()` is `"system"` inside the operation. The input is
   validated and the operation authorizers run; the `permission` query and `maxMfaAge` let the system through.

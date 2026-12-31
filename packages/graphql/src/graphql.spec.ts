@@ -23,6 +23,7 @@ import {
   useApplication,
   useContext,
   useCore,
+  useCoreEvents,
   useInstanceStorage,
   useRepository,
   useService,
@@ -473,6 +474,138 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     } finally {
       repository.get = get;
       repository.getMany = getMany;
+    }
+  }
+
+  /**
+   * Record the operation events, as an audit does
+   * @returns the events seen, and what stops the recording
+   */
+  operationEvents() {
+    const seen = { before: [] as string[], success: [] as string[], failure: [] as string[], callers: [] as any[] };
+    const stops = [
+      useCoreEvents("Webda.BeforeOperation", ({ operationId }) => void seen.before.push(operationId)),
+      useCoreEvents("Webda.OperationSuccess", ({ operationId, context }) => {
+        seen.success.push(operationId);
+        seen.callers.push([context.getCurrentUserId(), context.getExtension("transport")]);
+      }),
+      useCoreEvents("Webda.OperationFailure", ({ operationId }) => void seen.failure.push(operationId))
+    ];
+    return { seen, stop: () => stops.forEach(stop => stop()) };
+  }
+
+  /**
+   * A read is the operation the other transports call: its events are emitted once per object or list read
+   */
+  @test
+  async readsAreOperations() {
+    await this.seed();
+    this.service.parameters.maxOperationsPerRequest = 100;
+    const { seen, stop } = this.operationEvents();
+    try {
+      let result = await this.gql(
+        `{ Course(uuid: "course1") { name teacher { name } classroom { name courses(query: "value > 10") { results { uuid } } } }
+           Courses(query: "value >= 30") { results { uuid } } }`,
+        "test"
+      );
+      assert.strictEqual(result.errors, undefined);
+      assert.strictEqual(result.data.Course.teacher.name, "test");
+      assert.strictEqual(result.data.Course.classroom.courses.results.length, 3);
+      assert.strictEqual(result.data.Courses.results.length, 2);
+      const expected = ["Classroom.Get", "Course.Get", "Courses.Query", "Courses.Query", "Teacher.Get"];
+      assert.deepStrictEqual([...seen.success].sort(), expected);
+      assert.deepStrictEqual([...seen.before].sort(), expected);
+      assert.deepStrictEqual(seen.failure, []);
+      assert.ok(seen.callers.every(([user, transport]) => user === "test" && transport === "graphql"));
+
+      // The elements of a list of links are read one by one, each as an operation
+      seen.success.length = 0;
+      result = await this.gql(`{ Course(uuid: "course1") { students { email } } }`, "test");
+      assert.strictEqual(result.errors, undefined);
+      assert.deepStrictEqual([...seen.success].sort(), ["Course.Get", "Person.Get", "Person.Get"]);
+
+      // A refused read fails as the operation does, once, and answers like a missing object
+      seen.success.length = seen.before.length = 0;
+      result = await this.gql(`{ Teacher(uuid: "t1") { name } }`);
+      assert.deepStrictEqual(
+        result.errors.map((error: any) => error.extensions.code),
+        ["NOT_FOUND"]
+      );
+      assert.deepStrictEqual(seen.failure, ["Teacher.Get"]);
+      assert.deepStrictEqual(seen.success, []);
+      // A list the caller may not read anything of is still a successful query
+      seen.failure.length = 0;
+      result = await this.gql(`{ Teachers { results { name } } }`);
+      assert.deepStrictEqual(result.data.Teachers.results, []);
+      assert.deepStrictEqual(seen.success, ["Teachers.Query"]);
+      // A key that is not one of the model is a missing object, and a failed read
+      seen.success.length = 0;
+      result = await this.gql(`{ Teacher { name } }`, "test");
+      assert.deepStrictEqual(
+        result.errors.map((error: any) => error.extensions.code),
+        ["NOT_FOUND"]
+      );
+      assert.deepStrictEqual(seen.failure, ["Teacher.Get"]);
+      // A query that is no filter is refused as the client's fault
+      seen.failure.length = 0;
+      result = await this.gql(`{ Teachers(query: "DELETE WHERE name = 'x'") { results { name } } }`, "test");
+      assert.deepStrictEqual(
+        result.errors.map((error: any) => error.extensions.code),
+        ["BAD_USER_INPUT"]
+      );
+      assert.deepStrictEqual(seen.failure, ["Teachers.Query"]);
+      // So is one that does not parse, before the operation starts, as over REST
+      seen.failure.length = seen.before.length = 0;
+      result = await this.gql(`{ Teachers(query: "name = ") { results { name } } }`, "test");
+      assert.deepStrictEqual(
+        result.errors.map((error: any) => [error.extensions.code, error.message]),
+        [["BAD_USER_INPUT", "Query syntax error"]]
+      );
+      assert.deepStrictEqual([seen.before, seen.failure], [[], ["Teachers.Query"]]);
+    } finally {
+      stop();
+    }
+  }
+
+  /**
+   * A relation that is not set has no target: null, not an error
+   */
+  @test
+  async unsetRelationsAreNull() {
+    await Teacher.create({ uuid: "t1", name: "test" } as any);
+    await Course.create({ uuid: "free", name: "No teacher" } as any);
+    await Course.create({ uuid: "taught", name: "Teacher", teacher: "t1" } as any);
+    await Course.create({ uuid: "dangling", name: "Gone teacher", teacher: "gone" } as any);
+    await Computer.create({ uuid: "orphan", name: "No owner" } as any);
+    const { seen, stop } = this.operationEvents();
+    try {
+      let result = await this.gql(
+        `{ Courses(query: "uuid != 'dangling'") { results { uuid teacher { name } } } }`,
+        "test"
+      );
+      assert.strictEqual(result.errors, undefined);
+      assert.deepStrictEqual(
+        result.data.Courses.results.sort((a: any, b: any) => a.uuid.localeCompare(b.uuid)),
+        [
+          { uuid: "free", teacher: null },
+          { uuid: "taught", teacher: { name: "test" } }
+        ]
+      );
+      // Nothing is read for a relation without target
+      assert.deepStrictEqual(seen.success.sort(), ["Courses.Query", "Teacher.Get"]);
+      // A parent too
+      result = await this.gql(`{ Computer(uuid: "orphan") { name owner { name } } }`, "test");
+      assert.strictEqual(result.errors, undefined);
+      assert.deepStrictEqual(result.data.Computer, { name: "No owner", owner: null });
+      // A target that no longer exists is still reported
+      result = await this.gql(`{ Course(uuid: "dangling") { uuid teacher { name } } }`, "test");
+      assert.deepStrictEqual(result.data.Course, { uuid: "dangling", teacher: null });
+      assert.deepStrictEqual(
+        result.errors.map((error: any) => [error.extensions.code, error.path.join(".")]),
+        [["NOT_FOUND", "Course.teacher"]]
+      );
+    } finally {
+      stop();
     }
   }
 
@@ -1127,6 +1260,61 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     } finally {
       await client.dispose();
     }
+  }
+
+  /**
+   * A socket, and the sockets of a user, run a bounded number of subscriptions at the same time
+   */
+  @test
+  async socketSubscriptionsAreBounded() {
+    await Course.ref("c1").create({ name: "one" } as any);
+    const subscription = { query: `subscription { Course(uuid: "c1") { name } }` };
+    const open = async (client: ReturnType<typeof createClient>) => {
+      const iterator = client.iterate(subscription);
+      try {
+        const first = await iterator.next();
+        return { iterator, name: (first.value as any)?.data?.Course?.name };
+      } catch (errors) {
+        return { iterator, codes: (errors as any[]).map(error => error.extensions?.code), message: errors[0].message };
+      }
+    };
+    const service: any = this.service;
+    const clients = [await this.client("test"), await this.client("test"), await this.client(), await this.client()];
+    try {
+      assert.deepStrictEqual(await changeParameters({ GraphQL: { limits: { socketOperations: 2 } } }), []);
+      const [first, second] = [await open(clients[0]), await open(clients[0])];
+      assert.deepStrictEqual([first.name, second.name], ["one", "one"]);
+      // One more is refused, the socket and its subscriptions go on
+      const third = await open(clients[0]);
+      assert.deepStrictEqual(third.codes, ["TOO_MANY_SUBSCRIPTIONS"]);
+      assert.match(third.message, /at most 2 operations/);
+      await Course.ref("c1").patch({ name: "two" } as any);
+      assert.strictEqual(((await first.iterator.next()).value as any).data.Course.name, "two");
+      // A completed subscription leaves its place
+      await second.iterator.return!();
+      for (let i = 0; i < 100 && (await open(clients[0])).name !== "two"; i++) {
+        await new Promise(resolve => setTimeout(resolve, 10));
+      }
+      assert.strictEqual(service.userSockets.get("test").size, 1);
+
+      // The sockets of a user are added up, the ones without user are not
+      assert.deepStrictEqual(await changeParameters({ GraphQL: { limits: { userOperations: 3 } } }), []);
+      assert.strictEqual((await open(clients[1])).name, "two");
+      assert.deepStrictEqual((await open(clients[1])).codes, ["TOO_MANY_SUBSCRIPTIONS"]);
+      assert.strictEqual(service.userSockets.get("test").size, 2);
+      for (const anonymous of [clients[2], clients[3]]) {
+        for (let i = 0; i < 3; i++) assert.strictEqual((await open(anonymous)).name, "two");
+      }
+      assert.deepStrictEqual([...service.userSockets.keys()], ["test"]);
+    } finally {
+      await Promise.all(clients.map(client => client.dispose()));
+      await changeParameters({});
+    }
+    // A closed socket is forgotten
+    for (let i = 0; i < 100 && service.userSockets.size; i++) {
+      await new Promise(resolve => setTimeout(resolve, 10));
+    }
+    assert.strictEqual(service.userSockets.size, 0);
   }
 
   @test

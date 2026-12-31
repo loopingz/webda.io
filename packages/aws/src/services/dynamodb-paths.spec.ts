@@ -150,6 +150,23 @@ class DynamoPathsTest {
   }
 
   @test
+  async anEmptyTextIsStoredButInAKeyOfAnIndex() {
+    const fake: Fake = { items: new Map(), updates: [], reads: 0, strictRemove: true };
+    const repo: any = new DynamoRepository(PathNote as any, ["uuid"], fakeClient(fake), "table", {
+      owners: { key: "owner" },
+      teams: { key: "team", sort: "rank" }
+    });
+    await repo.create({ uuid: "n", note: "", owner: "", team: "", rank: "", meta: { owner: "" } });
+    assert.deepStrictEqual(Object.keys(fake.items.get("n")).sort(), ["meta", "note", "uuid"]);
+    assert.deepStrictEqual(fake.items.get("n").meta, { owner: "" });
+    await repo.patch("n", { owner: "o", note: "text" });
+    await repo.patch("n", { owner: "", note: "", "meta.owner": "" });
+    assert.deepStrictEqual(fake.updates.at(-1), "SET #a2 = :v2, #a3.#a4 = :v4 REMOVE #a1");
+    const item = fake.items.get("n");
+    assert.deepStrictEqual([item.note, "owner" in item, item.meta.owner], ["", false, ""]);
+  }
+
+  @test
   async aPatchOfNothing() {
     const { repo, fake } = this.repository();
     await repo.create({ uuid: "n", note: "kept" });
@@ -186,8 +203,11 @@ class DynamoPathsTest {
       { path: ["gone"], value: { a: 1 } },
       { path: ["left", "a"], value: undefined }
     ]);
-    // An empty text is not stored
-    assert.deepStrictEqual(itemWrites({ "meta.text": "", note: "" }), []);
+    // An empty text is a value, a function is not
+    assert.deepStrictEqual(itemWrites({ "meta.text": "", note: "", "meta.fn": () => {} }), [
+      { path: ["note"], value: "" },
+      { path: ["meta", "text"], value: "" }
+    ]);
   }
 
   @test

@@ -4,6 +4,7 @@ import { vi } from "vitest";
 import { useDynamicService, useRepository } from "@webda/core";
 import { Note, SyncTest, Tag } from "../../test/fixture.js";
 import type { SyncService } from "./sync.service.js";
+import { SyncChange } from "./syncchange.model.js";
 
 const MINE = [{ model: "Test/Note", query: "status = 'open'" }];
 
@@ -44,6 +45,30 @@ class PullTest extends SyncTest {
     res = await this.op("Sync.Pull", { scopes: MINE, cursor: res.cursor });
     assert.ok(res.evicts.map(e => e.key).includes(a.uuid));
     assert.strictEqual(res.hasMore, false);
+  }
+
+  @test
+  async unsortedChangeLogIsRefused() {
+    const cursor = await this.start();
+    const note = await Note.create({ title: "a", status: "open" } as any);
+    await Note.create({ title: "b", status: "open" } as any);
+    await note.ref().delete();
+    await Note.create({ uuid: note.uuid, title: "again", status: "open" } as any);
+    await (Note as any).ref(note.uuid).delete();
+    // A store that skips the ORDER BY: the last entry of a page is not the latest one
+    const query = SyncChange.query.bind(SyncChange);
+    const unsorted = vi.spyOn(SyncChange, "query").mockImplementation(async (...args: any[]) => {
+      const page = await (query as any)(...args);
+      return { ...page, results: [...page.results].reverse() };
+    });
+    try {
+      await assert.rejects(() => this.op("Sync.Pull", { scopes: MINE, cursor }), /did not sort a page by seq/);
+      await assert.rejects(() => this.sync.forget("Test/Note", note.uuid), /did not sort a page by seq/);
+    } finally {
+      unsorted.mockRestore();
+    }
+    const res = await this.op("Sync.Pull", { scopes: MINE, cursor });
+    assert.strictEqual(res.upserts.length, 1);
   }
 
   @test

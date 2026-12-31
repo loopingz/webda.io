@@ -603,8 +603,9 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
         return;
       }
       // At the cap, make room by evicting the least recently used session:
-      // refusing new sessions would let anonymous callers lock out the endpoint
-      while (this.sessions.all().length >= Math.max(1, this.parameters.maxSessions)) {
+      // refusing new sessions would let anonymous callers lock out the endpoint.
+      // Only for a session being opened: any other request registers none, and is answered by the SDK transport
+      while (initializing && this.sessions.all().length >= Math.max(1, this.parameters.maxSessions)) {
         const evicted = await this.sessions.evictOldest();
         useLog("INFO", "MCP session limit reached, evicted least recently used session", evicted);
       }

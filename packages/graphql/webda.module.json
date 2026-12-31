@@ -67,6 +67,16 @@
                 "default": 10485760,
                 "description": "Size of one response, or of one message of a subscription, in bytes",
                 "type": "number"
+              },
+              "socketOperations": {
+                "default": 100,
+                "description": "Operations one WebSocket runs at the same time: its subscriptions, and its queries and mutations still running.\nOne more is refused with a `TOO_MANY_SUBSCRIPTIONS` error, and the socket stays open",
+                "type": "number"
+              },
+              "userOperations": {
+                "default": 1000,
+                "description": "Operations all the WebSockets of one user run at the same time, on one node. The sockets opened without user are\nnot added up",
+                "type": "number"
               }
             },
             "type": "object"

@@ -300,13 +300,15 @@ abstract class Service<
     type: CustomConstructor<T, [MetricConfiguration<T>]>,
     configuration: MetricConfiguration<T>
   ): T {
-    configuration.labelNames ??= [];
-    configuration.labelNames = [...configuration.labelNames, "service"];
-    // Prometheus names only allow [a-zA-Z0-9_:]: a service named after its type (`Webda/Authentication`) is valid too
-    configuration.name = `${this.getName()
-      .toLowerCase()
-      .replace(/[^a-z0-9_:]/g, "_")}_${configuration.name}`;
-    return useMetric(type, configuration);
+    // On a copy: the configuration can be a constant used for several services, or several times
+    return useMetric(type, {
+      ...configuration,
+      labelNames: [...(configuration.labelNames ?? []), "service"],
+      // Prometheus names only allow [a-zA-Z0-9_:]: a service named after its type (`Webda/Authentication`) is valid too
+      name: `${this.getName()
+        .toLowerCase()
+        .replace(/[^a-z0-9_:]/g, "_")}_${configuration.name}`
+    });
   }
 
   /**
@@ -474,7 +476,12 @@ abstract class Service<
         : `${serviceName}.${opName.substring(0, 1).toUpperCase() + opName.substring(1)}`;
       if (!this.getOperationId(opId)) continue;
       this.log("TRACE", "Adding operation", opId, "for service", this.getName());
-      const input = op.input || this.operationSchemaName(actualMethod, "input");
+      // A schema the decorator names has to exist; the one of the method is only compiled when it has something to say
+      const compiled = (side: "input" | "output") => {
+        const name = this.operationSchemaName(actualMethod, side);
+        return useApplication()?.getSchema(name) ? name : "void";
+      };
+      const input = op.input || compiled("input");
       const rest = op.rest
         ? {
             ...op.rest,
@@ -487,7 +494,7 @@ abstract class Service<
         service: this.getName(),
         method: actualMethod,
         input,
-        output: op.output || this.operationSchemaName(actualMethod, "output"),
+        output: op.output || compiled("output"),
         id: opId
       });
     }

@@ -216,7 +216,7 @@ export class PostgresDialect implements SQLDialect {
     for (const p of entries) {
       this.checkKey(p.property);
       args.push(p.value);
-      data = `jsonb_set(${data}, '{${p.property}}', (COALESCE(data->>'${p.property}','0')::int + $${args.length})::text::jsonb)::jsonb`;
+      data = `jsonb_set(${data}, '{${p.property}}', (COALESCE(data->>'${p.property}','0')::numeric + $${args.length})::text::jsonb)::jsonb`;
     }
     return this.setUpdatedAt(data, updated);
   }

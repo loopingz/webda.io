@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { StoreNotFoundError, UpdateConditionFailError, WebdaError } from "@webda/core";
-import { ScanBudget, ScanLimitError, setScanBudgetProvider } from "@webda/models";
+import { NotANumberError, ScanBudget, ScanLimitError, setScanBudgetProvider } from "@webda/models";
 import type { SQLClient, SQLDialect } from "./dialect.js";
 import { sqlValue } from "./dialect.js";
 import { SQLRepository } from "./repository.js";
@@ -64,11 +64,21 @@ class Item {
   }
 }
 
-function make(rowCount = 1, data: any = JSON.stringify({ uuid: "a", name: "found" })) {
+/** Sort keys of the `name` attribute: its type, its number, its text, then its value */
+const BY_NAME =
+  "CASE WHEN N(name) IS NULL THEN NULL WHEN N(name) IS number THEN 1 WHEN N(name) IS string THEN 2 ELSE 3 END ASC NULLS FIRST, " +
+  "CASE WHEN N(name) IS number THEN NUM(N(name)) END ASC NULLS FIRST, " +
+  "(CASE WHEN N(name) IS string THEN STR(N(name)) END) COLLATE X ASC NULLS FIRST, N(name) ASC NULLS FIRST";
+
+function make(rowCount = 1, data: any = JSON.stringify({ uuid: "a", name: "found" }), text = false) {
   const events: { q: string; values?: any[] }[] = [];
   const client: SQLClient = {
     query: async (q: string, values?: any[]) => {
       events.push({ q, values });
+      if (q.includes(" AND NOT (")) {
+        // The rows an increment left because their value is not a number
+        return { rows: text ? [{ uuid: "a" }] : [], rowCount: 0 };
+      }
       return { rows: [{ data, uuid: "a" }], rowCount };
     }
   };
@@ -151,10 +161,14 @@ describe("SQLRepository", () => {
     await repo.removeAttribute("a", "name" as any);
     expect(last().q).toBe("UPDATE items SET data = REMOVE(?1) WHERE uuid=?2");
     await repo.incrementAttributes("a", { count: 2 } as any);
-    expect(last().q).toBe("UPDATE items SET data = INC(count) WHERE uuid=?2");
+    expect(last().q).toBe(
+      "UPDATE items SET data = INC(count) WHERE uuid=?2 AND (N(count) IS NULL OR N(count) IS number)"
+    );
     expect(last().values).toEqual([2, "a"]);
     await repo.incrementAttributes("a", { count: 2 } as any, "count" as any, 1);
-    expect(last().q).toBe("UPDATE items SET data = INC(count) WHERE uuid=?2 AND K(count)=?3");
+    expect(last().q).toBe(
+      "UPDATE items SET data = INC(count) WHERE uuid=?2 AND (N(count) IS NULL OR N(count) IS number) AND K(count)=?3"
+    );
     expect(last().values).toEqual([2, "a", 1]);
     await repo.upsertItemToCollection("a", "files" as any, { v: 1 } as any, 1, "k", "v");
     expect(last().q).toMatch(
@@ -169,7 +183,9 @@ describe("SQLRepository", () => {
       await repo.removeAttribute("a", "name" as any);
       expect(last().q).toMatch(new RegExp(`^UPDATE items SET data = AT\\(REMOVE\\(\\?1\\), ${at} WHERE uuid=\\?2$`));
       await repo.incrementAttributes("a", { count: 2 } as any);
-      expect(last().q).toMatch(new RegExp(`^UPDATE items SET data = AT\\(INC\\(count\\), ${at} WHERE uuid=\\?2$`));
+      expect(last().q).toMatch(
+        new RegExp(`^UPDATE items SET data = AT\\(INC\\(count\\), ${at} WHERE uuid=\\?2 AND \\(.*\\)$`)
+      );
       await repo.upsertItemToCollection("a", "files" as any, { v: 1 } as any);
       expect(last().q).toMatch(
         new RegExp(`^UPDATE items SET data = AT\\(SETITEM\\(files, \\?1, undefined\\), ${at} WHERE uuid=\\?2$`)
@@ -226,19 +242,19 @@ describe("SQLRepository", () => {
     const { repo, last } = make();
     // Without a cheaper order, there is only one
     expect((await repo.query("ORDER BY name ASC LIMIT 1")).continuationToken).toBe("1");
-    expect(last().q).toMatch(/ ORDER BY T\(name\) ASC, uuid LIMIT 1$/);
+    expect(last().q.endsWith(` ORDER BY ${BY_NAME}, uuid LIMIT 1`)).toBe(true);
     await expect(repo.query("ORDER BY name ASC LIMIT 1 OFFSET 'o1'")).rejects.toThrow("Invalid continuation token");
 
     (repo as any).dialect.binaryText = (column: string) => `BYTES(${column})`;
     const first = await repo.query("ORDER BY name ASC LIMIT 1");
-    expect(last().q).toMatch(/ ORDER BY T\(name\) ASC, BYTES\(uuid\) LIMIT 1$/);
+    expect(last().q.endsWith(` ORDER BY ${BY_NAME}, BYTES(uuid) LIMIT 1`)).toBe(true);
     expect(first.continuationToken).toBe("o1");
     const second = await repo.query(`ORDER BY name ASC LIMIT 1 OFFSET '${first.continuationToken}'`);
-    expect(last().q).toMatch(/ ORDER BY T\(name\) ASC, BYTES\(uuid\) LIMIT 1 OFFSET 1$/);
+    expect(last().q.endsWith(` ORDER BY ${BY_NAME}, BYTES(uuid) LIMIT 1 OFFSET 1`)).toBe(true);
     expect(second.continuationToken).toBe("o2");
     // A token of the former order
     const former = await repo.query("ORDER BY name ASC LIMIT 1 OFFSET '4'");
-    expect(last().q).toMatch(/ ORDER BY T\(name\) ASC, uuid LIMIT 1 OFFSET 4$/);
+    expect(last().q.endsWith(` ORDER BY ${BY_NAME}, uuid LIMIT 1 OFFSET 4`)).toBe(true);
     expect(former.continuationToken).toBe("5");
     // Without an order, the key is read in the order of its index
     await repo.query("LIMIT 1");
@@ -323,6 +339,15 @@ describe("SQLRepository", () => {
     );
     await expect(repo.upsertItemToCollection("a", "files" as any, { v: 1 } as any)).rejects.toThrow(StoreNotFoundError);
     await expect(repo.deleteItemFromCollection("a", "files" as any, 0)).rejects.toThrow(StoreNotFoundError);
+  });
+
+  it("refuses to increment a value that is not a number", async () => {
+    const { repo, last } = make(0, undefined, true);
+    await expect(repo.incrementAttributes("a", { count: 1 } as any)).rejects.toThrow(NotANumberError);
+    expect(last().q).toBe("SELECT uuid FROM items WHERE uuid=?1 AND NOT ((N(count) IS NULL OR N(count) IS number))");
+    await expect(repo.incrementAttributes("a", { count: 1 } as any, "name" as any, "x")).rejects.toThrow(
+      NotANumberError
+    );
   });
 
   it("refuses statements while the client is disconnected", async () => {

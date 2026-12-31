@@ -8,6 +8,9 @@ import {
   checkConditionalWrites,
   checkPathPatches,
   checkCount,
+  checkEmptyValues,
+  checkIncrements,
+  checkQueries,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
   checkCompareAndSet,
@@ -252,6 +255,7 @@ export class MongoParametersTest {
 
   @test
   mapBooleanExpressions() {
+    const scalar = { $not: { $type: "array" } };
     const name = new WebdaQL.ComparisonExpression("=", "name", "a");
     // Whole-filter constants
     assert.deepStrictEqual(mapExpression(new WebdaQL.BooleanExpression(false)), { $expr: false });
@@ -264,25 +268,27 @@ export class MongoParametersTest {
     });
     // TRUE inside an AND is neutral
     assert.deepStrictEqual(mapExpression(new WebdaQL.AndExpression([name, new WebdaQL.BooleanExpression(true)])), {
-      name: "a"
+      name: { $eq: "a", ...scalar }
     });
     // Constants inside an OR
     assert.deepStrictEqual(mapExpression(new WebdaQL.OrExpression([name, new WebdaQL.BooleanExpression(false)])), {
-      $or: [{ name: "a" }, { $expr: false }]
+      $or: [{ name: { $eq: "a", ...scalar } }, { $expr: false }]
     });
   }
 
   @test
   mapComparisons() {
     const map = (q: string) => mapExpression(WebdaQL.parse(q).filter);
-    assert.deepStrictEqual(map("a = 1"), { a: 1 });
+    // A comparison is on the value itself: MongoDB would also compare each item of a list
+    const scalar = { $not: { $type: "array" } };
+    assert.deepStrictEqual(map("a = 1"), { a: { $eq: 1, ...scalar } });
     assert.deepStrictEqual(map("a.b CONTAINS 'x'"), { "a.b": { $elemMatch: { $eq: "x" } } });
-    assert.deepStrictEqual(map("a < 1"), { a: { $lt: 1 } });
-    assert.deepStrictEqual(map("a > 1"), { a: { $gt: 1 } });
-    assert.deepStrictEqual(map("a <= 1"), { a: { $lte: 1 } });
-    assert.deepStrictEqual(map("a >= 1"), { a: { $gte: 1 } });
+    assert.deepStrictEqual(map("a < 1"), { a: { $lt: 1, ...scalar } });
+    assert.deepStrictEqual(map("a > 1"), { a: { $gt: 1, ...scalar } });
+    assert.deepStrictEqual(map("a <= 1"), { a: { $lte: 1, ...scalar } });
+    assert.deepStrictEqual(map("a >= 1"), { a: { $gte: 1, ...scalar } });
     assert.deepStrictEqual(map("a != 1"), { a: { $nin: [1, null] } });
-    assert.deepStrictEqual(map("a IN [1, 2]"), { a: { $in: [1, 2] } });
+    assert.deepStrictEqual(map("a IN [1, 2]"), { a: { $in: [1, 2], ...scalar } });
     assert.deepStrictEqual(map("a LIKE 'b%'"), { a: { $regex: "^b.*\\z", $options: "s" } });
     // Anchored, every `%` followed by text placed once, punctuation literal
     assert.strictEqual(likeToMongoRegex(""), "^\\z");
@@ -294,7 +300,9 @@ export class MongoParametersTest {
     assert.deepStrictEqual(map("a IS NULL"), { a: null });
     assert.deepStrictEqual(map("a.b IS NOT NULL"), { "a.b": { $ne: null } });
     // Two conditions on the same attribute must both apply
-    assert.deepStrictEqual(map("a > 1 AND a < 5"), { $and: [{ a: { $gt: 1 } }, { a: { $lt: 5 } }] });
+    assert.deepStrictEqual(map("a > 1 AND a < 5"), {
+      $and: [{ a: { $gt: 1, ...scalar } }, { a: { $lt: 5, ...scalar } }]
+    });
     const before = Date.now();
     const res = map("count < NOW('-1h')") as any;
     const after = Date.now();
@@ -581,6 +589,20 @@ export class MongoStoreTest extends WebdaApplicationTest {
       native: true
     });
     await collection.deleteMany({});
+  }
+
+  @test
+  async queryConformance() {
+    const collection = (await this.store._connect()) as any;
+    await collection.deleteMany({});
+    await checkQueries(new MongoRepository(Item as any, ["uuid"], () => this.store._connect()) as any);
+  }
+
+  @test
+  async valueConformance() {
+    const repo = new MongoRepository(Item as any, ["uuid"], () => this.store._connect()) as any;
+    await checkIncrements(repo, { data: index => ({ uuid: `inc${index}` }) });
+    await checkEmptyValues(repo, { data: index => ({ uuid: `empty${index}` }) });
   }
 
   @test({ timeout: 120000 })

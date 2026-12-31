@@ -1,12 +1,12 @@
 import * as fs from "fs";
 import { join } from "path";
 import { randomUUID } from "crypto";
-import { Queue, QueueParameters } from "@webda/core";
+import { CountedQueue, CountedQueueParameters } from "@webda/core";
 import { JSONUtils } from "@webda/utils";
 import type { MessageReceipt } from "@webda/core";
 
 /** Configuration parameters for the filesystem-backed FIFO queue. */
-export class FileQueueParameters extends QueueParameters {
+export class FileQueueParameters extends CountedQueueParameters {
   /**
    * Number of seconds before dropping message
    *
@@ -47,7 +47,7 @@ export class FileQueueParameters extends QueueParameters {
  * @category CoreServices
  * @WebdaModda
  */
-export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParameters> extends Queue<T, K> {
+export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParameters> extends CountedQueue<T, K> {
   /**
    * Receivers waiting for a message, woken up by {@link sendMessage}
    */
@@ -112,10 +112,10 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
    */
   async receiveMessage<L>(proto?: { new (): L }): Promise<MessageReceipt<L>[]> {
     const deadline = Date.now() + (this.parameters.timeout ?? 10) * 1000;
-    let messages = this.pickMessage(proto);
+    let messages = await this.pickMessage(proto);
     while (messages.length === 0 && Date.now() < deadline) {
       await this.waitForMessage(Math.min(this.parameters.pollInterval ?? 100, deadline - Date.now()));
-      messages = this.pickMessage(proto);
+      messages = await this.pickMessage(proto);
     }
     return messages;
   }
@@ -141,12 +141,59 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
   /**
    * Lock and read the oldest message not locked
    *
+   * Each lock is a delivery, counted in a file next to the message: a message delivered `maxDeliveries` times is
+   * moved to `deadLetterQueue` instead, and the next one is read.
+   *
    * @param proto - class of the message
    * @returns the message, or an empty array when every message is locked
    */
-  protected pickMessage<L>(proto?: { new (): L }): MessageReceipt<L>[] {
+  protected async pickMessage<L>(proto?: { new (): L }): Promise<MessageReceipt<L>[]> {
+    // Messages that this call could not deliver: locked by another receiver, moved or unreadable
+    const skipped = new Set<string>();
+    for (;;) {
+      const uid = this.oldestMessage(skipped);
+      if (!uid) {
+        return [];
+      }
+      skipped.add(uid);
+      const file = this.getFile(uid);
+      try {
+        // Fails when another receiver locked the message since the folder was read
+        fs.writeFileSync(file + ".lock", "", { flag: "wx" });
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+        continue;
+      }
+      const counter = file + ".deliveries";
+      const deliveries = (fs.existsSync(counter) ? Number(fs.readFileSync(counter).toString()) : 0) + 1;
+      fs.writeFileSync(counter, String(deliveries));
+      const messages = await this.deliver<L>(
+        [{ receipt: uid, deliveries, body: fs.readFileSync(file).toString() }],
+        proto
+      );
+      if (messages.length > 0) {
+        return messages;
+      }
+    }
+  }
+
+  /**
+   * List the files of the folder
+   * @returns the names of the messages, of their locks and of their counters
+   */
+  protected listFolder(): string[] {
+    return fs.readdirSync(this.parameters.folder);
+  }
+
+  /**
+   * Find the oldest message not locked, removing the locks that expired
+   *
+   * @param skipped - messages to leave
+   * @returns the uid of the message, undefined when every message is locked
+   */
+  protected oldestMessage(skipped: Set<string>): string | undefined {
     const folder = this.parameters.folder;
-    const entries = fs.readdirSync(folder);
+    const entries = this.listFolder();
     const locks = new Set<string>();
     for (const entry of entries) {
       if (entry.endsWith(".lock")) {
@@ -154,12 +201,11 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
       }
     }
     const expireBefore = Date.now() - this.parameters.expireMs;
-    let oldestPath: string | undefined;
     let oldestUid: string | undefined;
     let oldestBirthtime = Infinity;
 
     for (const f of entries) {
-      if (!f.endsWith(".json")) {
+      if (!f.endsWith(".json") || skipped.has(f.substring(0, f.length - 5))) {
         continue;
       }
       const lockName = f + ".lock";
@@ -171,25 +217,13 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
           continue;
         }
       }
-      const filePath = join(folder, f);
-      const birthtimeMs = fs.lstatSync(filePath).birthtimeMs;
+      const birthtimeMs = fs.lstatSync(join(folder, f)).birthtimeMs;
       if (birthtimeMs < oldestBirthtime) {
         oldestBirthtime = birthtimeMs;
-        oldestPath = filePath;
         oldestUid = f.substring(0, f.length - 5);
       }
     }
-
-    if (oldestPath && oldestUid) {
-      fs.writeFileSync(oldestPath + ".lock", "");
-      return [
-        {
-          ReceiptHandle: oldestUid,
-          Message: this.unserialize(fs.readFileSync(oldestPath).toString(), proto)
-        }
-      ];
-    }
-    return [];
+    return oldestUid;
   }
 
   /**
@@ -199,9 +233,8 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
     const file = this.getFile(receipt);
     if (fs.existsSync(file)) {
       fs.unlinkSync(file);
-      if (fs.existsSync(file + ".lock")) {
-        fs.unlinkSync(file + ".lock");
-      }
+      fs.rmSync(file + ".lock", { force: true });
+      fs.rmSync(file + ".deliveries", { force: true });
     }
   }
 

@@ -222,6 +222,8 @@ export function RepositoryStorageClassMixIn<TBase extends new (...args: any[]) =
      * ```
      *
      * A JSON filter is converted to WebdaQL here, so repositories only ever receive query strings.
+     * A value that is `undefined` in a JSON filter is refused: `{ owner: undefined }` would match every object. Use
+     * `null` to match a missing value.
      * @param this - the model class constructor
      * @param query - the query string, optionally with `?` or `:name` placeholders, or a JSON filter
      * @param params - values for the placeholders: an array for `?`, an object for `:name`; or the find options of a JSON filter

@@ -262,6 +262,11 @@ The owners of an object are read before it is written (`Update`, `Patch`, `Delet
 previous object. The lists are written at system level with the collection operations of the owner repository, so the
 `PartialUpdated` event of the owner fires. A failure is logged and leaves the write of the mapped object as it is.
 
+The lists are updated for one write of an object at a time. When two writes of the same object overlap in a process,
+the object is read again after each of them and its item is removed from every owner either of them read: the lists
+end as the stored object says, whatever the order. Writes made by two processes at the same time are not ordered: run
+`webda mapper recompute` when a list is suspected.
+
 `Repository.deleteMany` and `updateMany` emit no per-object event, and data written before the attribute existed is
 not listed. Compute the lists again from the mapped objects:
 
@@ -284,8 +289,9 @@ if (wrong > 0) {
 }
 ```
 
-It reads every object of the mapped models and keeps their items in memory until the owners are written. Disable the
-service with `{ "type": "Webda/Mapper", "enabled": false }`.
+It reads every object of the mapped models and keeps their items in memory until the owners are written. An object
+whose item cannot be computed (a link without a key, for example) is logged and left out, the others are listed.
+Disable the service with `{ "type": "Webda/Mapper", "enabled": false }`.
 
 `@CascadeDelete` on the attribute deletes the mapped models with their owner.
 
@@ -371,8 +377,11 @@ Limits:
 - The cascade runs at system level: only the first delete is permission checked (`canAct`), as in SQL
 - It is best effort and event driven, not transactional; a `RESTRICT` reached deeper in a cascade fails it once the
   objects above are deleted
-- The dependents through a link array or map are found by reading every object of the dependent model: prefer single
-  links (`ManyToOne`) for large collections
+- The dependents through a list of keys are queried (`attribute CONTAINS key`). The ones through a list of links with
+  their data or through a map are found by reading every object of the dependent model: prefer single links
+  (`ManyToOne`) or lists of keys for large collections
+- `SET_NULL` removes an item of a list by its position, read just before: a list written at the same moment can lose
+  another item
 - Store-native constraints are separate: `@webda/sql-schema` derives the `ON DELETE` of its foreign keys from the
   same policies (`SET_NULL` → `SET NULL`, `NONE` → `NO ACTION`)
 

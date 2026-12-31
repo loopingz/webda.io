@@ -932,6 +932,19 @@ export const UNARY_COMPARISON_OPERATORS: readonly ComparisonOperator[] = ["IS NU
 const TEXT_OPERATORS: ReadonlySet<string> = new Set(["=", "!=", "<", "<=", ">", ">=", "LIKE"]);
 
 /**
+ * Compare two values as `=` does, for `IN` and `CONTAINS`: a number equals its text. An object is only itself
+ * @param a - a value
+ * @param b - another one
+ * @returns true when `=` would match them
+ */
+function sameValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  const primitive = (value: unknown) => value !== null && typeof value !== "object" && typeof value !== "function";
+  // ignore strong type on purpose, as `=`
+  return primitive(a) && primitive(b) && a == b;
+}
+
+/**
  * Steps of one comparison, next to the ones of its operands
  */
 const COMPARISON_STEPS = 8;
@@ -1077,12 +1090,15 @@ export class ComparisonExpression<T extends ComparisonOperator = ComparisonOpera
    *
    * @param target - object to read from
    * @param attribute - path segments (e.g. `["user", "profile", "name"]`)
-   * @returns the resolved value, or `undefined` if any segment is missing
+   * @returns the resolved value, or `undefined` if any segment is missing or read on a value that is not an object:
+   * a number or a text on the path has no attribute, and is not the value of the path either
    */
   static getAttributeValue(target: any, attribute: string[]): any {
     let res = target;
-    for (let i = 0; res && i < attribute.length; i++) {
-      const segment = attribute[i];
+    for (const segment of attribute) {
+      if (res === null || typeof res !== "object") {
+        return undefined;
+      }
       if (segment === "__proto__" || segment === "constructor" || segment === "prototype") {
         return undefined;
       }
@@ -1152,12 +1168,12 @@ export class ComparisonExpression<T extends ComparisonOperator = ComparisonOpera
         // Grammar defines the value as a stringLiteral
         return likeMatch(String(left), this.value as string, budget);
       case "IN":
-        return (this.value as value[]).includes(left);
+        return (this.value as value[]).some(item => sameValue(left, item));
       case "CONTAINS": {
         const list = listOf(left);
         if (list) {
           budget.spend(list.length);
-          return list.includes(this.value);
+          return list.some(item => sameValue(item, this.value));
         }
         return false;
       }
@@ -1581,7 +1597,7 @@ export class QueryValidator {
    * @returns the offset token
    */
   getOffset(): string {
-    return this.builder.getOffset() || "";
+    return this.query.continuationToken || this.builder.getOffset() || "";
   }
 
   /**
@@ -1664,7 +1680,7 @@ export class QueryValidator {
    * @returns the limit value
    */
   getLimit(): number {
-    return this.builder.getLimit() || 1000;
+    return this.query.limit || this.builder.getLimit() || 1000;
   }
 
   /**

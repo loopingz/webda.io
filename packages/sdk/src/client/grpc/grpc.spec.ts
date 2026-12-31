@@ -1,3 +1,4 @@
+import { getEventListeners } from "node:events";
 import { Readable } from "node:stream";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { SdkError } from "../errors.js";
@@ -210,6 +211,43 @@ describe("GrpcTransport", () => {
     await vi.waitFor(() => expect(call).toBeDefined());
     controller.abort();
     expect(call.cancelled).toBe(1);
+  });
+
+  it("stops listening to the signal of the caller once a call ended", async () => {
+    const transport = new FakeGrpcTransport({ address: "fake", protoFile: "app.proto" });
+    const { fake } = transport;
+    const controller = new AbortController();
+    const listening = () => getEventListeners(controller.signal, "abort").length;
+    // A unary call ends with its status, as grpc-js emits it
+    const calls: FakeCall[] = [];
+    const makeUnary = fake.makeUnaryRequest.bind(fake);
+    fake.makeUnaryRequest = (...args: any[]) => {
+      const call: FakeCall = (makeUnary as any)(...args);
+      calls.push(call);
+      queueMicrotask(() => call.emit("status", { code: 0, details: "" }));
+      return call;
+    };
+    for (let i = 0; i < 20; i++) {
+      expect(await transport.call(op("Echo"), { i }, { signal: controller.signal })).toEqual({ i });
+    }
+    await vi.waitFor(() => expect(listening()).toBe(0));
+    // A stream too, when it ends
+    fake.serverStream = new FakeCall([{ index: 1 }]);
+    const iterator = transport.stream(op("Ticks", "server"), {}, { signal: controller.signal })[Symbol.asyncIterator]();
+    expect((await iterator.next()).value).toEqual({ index: 1 });
+    expect(listening()).toBe(1);
+    fake.serverStream.end();
+    expect((await iterator.next()).done).toBe(true);
+    expect(listening()).toBe(0);
+    // An ended call is not cancelled by a later abort
+    controller.abort();
+    expect(calls.reduce((sum, call) => sum + call.cancelled, 0) + fake.serverStream.cancelled).toBe(0);
+    // A signal already aborted cancels the call at once
+    let late!: FakeCall;
+    fake.unary = () => {};
+    fake.makeUnaryRequest = (...args: any[]) => (late = (makeUnary as any)(...args));
+    void transport.call(op("Echo"), {}, { signal: controller.signal });
+    await vi.waitFor(() => expect(late?.cancelled).toBe(1));
   });
 
   it("refuses an rpc the proto does not have", async () => {

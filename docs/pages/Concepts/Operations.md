@@ -335,6 +335,50 @@ Dry mode can be activated via:
    ```
 3. **Programmatically**: Using the `runDryRun(fn)` helper in tests or scripts.
 
+Dry mode belongs to the execution, not to the context. Once a call is dry, everything it runs is dry: `useDryRun()` is
+`true` and nested operations stay dry inside `runAsSystem()`, `runWithContext()` or a `callOperation()` made with a new
+context such as `useSystem()`. It ends with the call: after `runDryRun(fn)` returns, or after a dry operation called
+from a real one returns, the caller is not dry.
+
+An operation listed in `exclude` runs for real when its request asks for dry mode, and so do the operations it calls on
+its own context. The `X-Webda-Dry-Run: true` response header tells that the call made by the transport ran dry: an
+operation that runs dry inside a real one (through `enforce`) does not set it.
+
+## Input and output schemas
+
+The input of an operation is validated against its input schema before the method is called, on every transport. The
+schema is the one the compiler generates from the method parameters; `@Operation({ input, output })` and
+`registerOperation()` can name another one.
+
+A schema that is named has to exist: an operation that names an unknown input or output schema is refused when it is
+registered, with an error that names the operation and the schema, and the application does not start. The usual
+cause is a `webda.module.json` that is older than the code: build the application. An operation without input or
+output uses `"void"`, which is also what a method gets when the compiler has no schema for it (no parameter, or no
+return value). A model exposed by the `DomainService` without schema is reported with a warning at start: its
+operations do not validate their input.
+
+The result of an operation is **not** validated by default: the output schema describes the response (OpenAPI,
+GraphQL, gRPC, the generated clients). Set the `operationOutputValidation` application parameter to check it:
+
+```json
+{
+  "parameters": {
+    "operationOutputValidation": "warn"
+  }
+}
+```
+
+- `"warn"`: a result that does not match its output schema is logged with the operation, the schema and the failing
+  paths, and is sent as it is.
+- `"error"`: the call fails instead (a `500` on REST) and nothing of the result is sent.
+- `"off"` or not set: no check.
+
+What is checked is the public form of the result, as JSON, against the schema named by `output` (the `Output` view of
+a model when it names a model). It costs one more pass over each result: use `"warn"` in development and in tests, and
+decide for production. Not checked: a streamed result (an async generator), bytes, what a method writes to the context
+itself, and an operation whose output is `"void"`. An output schema that cannot be compiled is reported once and
+skipped.
+
 ## Unknown input properties
 
 A property the input schema does not declare is refused with a `400` naming it, on every transport: a misnamed `query`
@@ -567,6 +611,10 @@ new call: the stream ends at once, without the grace of the sessions. To keep it
 A transport that reads or completes the input itself does it in the `prepareInput` option of `callOperation`, called
 between steps 3 and 4. To check a call without running it, use the two steps of `canCallOperation`:
 `{ step: "access" }` before the input is read, then `{ step: "input", input }`.
+
+A transport that builds its answer from the objects themselves passes `takeResult`: it receives what the method
+returned, as it returned it, and nothing is written on the context. GraphQL reads this way: the fields of a model are
+resolved on the object, which gets its public form field by field. The events are the ones of any other call.
 
 Over GraphQL the document is parsed before any operation is known; the arguments are sanitized and validated after the
 authorization.

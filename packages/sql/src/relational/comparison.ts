@@ -61,7 +61,8 @@ export function columnLiteral(value: unknown, type: ColumnType): string {
  * A WebdaQL comparison on a typed column
  *
  * Keeps the in-memory semantics of `ComparisonExpression.eval`:
- * - a value of the column type compares natively (`"n" < 2`, `"d" > '2024-01-01'`);
+ * - a value of the column type compares natively (`"n" < 2`, `"d" > '2024-01-01'`), a text by code unit whatever the
+ *   collation of the database;
  * - `=` / `!=` with a value of another type compare the text of the column, so the loose `n = '1'` still matches and
  *   `n = 'abc'` never raises a cast error; a NULL column matches neither; a time column reads as its ISO text, so a text that is
  *   not a date (`_lastUpdate = 'abc'`) matches nothing instead of raising;
@@ -104,7 +105,8 @@ export class SQLColumnComparisonExpression extends WebdaQL.ComparisonExpression 
       return this.dialect.like(this.text(column), String(this.value));
     }
     if (valueMatchesType(this.value, this.type)) {
-      return `${column} ${this.operator === "!=" ? "<>" : this.operator} ${columnLiteral(this.value, this.type)}`;
+      const ordered = TEXT_KINDS.has(this.type.kind) && ["<", "<=", ">", ">="].includes(this.operator);
+      return `${column} ${this.operator === "!=" ? "<>" : this.operator} ${columnLiteral(this.value, this.type)}${ordered ? ` ${this.dialect.binaryCollation}` : ""}`;
     }
     if (this.operator === "=" || this.operator === "!=") {
       return `${this.text(column)} ${this.operator === "=" ? "=" : "<>"} ${sqlValue(String(this.value))}`;

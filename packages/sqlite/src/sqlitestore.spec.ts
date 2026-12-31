@@ -17,6 +17,8 @@ import {
   checkCompareAndSet,
   checkCount,
   checkEmptyValues,
+  checkErrors,
+  checkUpserts,
   checkIncrements,
   checkQueries,
   checkConditionalWrites,
@@ -606,6 +608,15 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
     await repo.setupTable();
     await checkIncrements(repo as any, { data: index => ({ uuid: `inc${index}` }) });
     await checkEmptyValues(repo as any, { data: index => ({ uuid: `empty${index}` }) });
+  }
+
+  @test
+  async upsertAndErrorConformance() {
+    const repo = this.repo(Row, "upsert_rows");
+    await repo.setupTable();
+    await checkUpserts(repo as any);
+    await checkUpserts(new EventRepository(Row as any, ["uuid"], repo as any) as any);
+    await checkErrors(repo as any, { data: index => ({ uuid: `err${index}` }) });
   }
 
   @test

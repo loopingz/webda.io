@@ -102,7 +102,9 @@ export class SQLColumnComparisonExpression extends WebdaQL.ComparisonExpression 
       throw new WebdaError.BadRequest(`CONTAINS needs a JSON column: ${column} is ${this.type.kind}`);
     }
     if (this.operator === "LIKE") {
-      return this.dialect.like(this.text(column), String(this.value));
+      const like = this.dialect.like(this.text(column), String(this.value));
+      // The text of a list is its JSON: a list never matches, its items are read by CONTAINS
+      return this.type.kind === "json" ? `(${like} AND NOT ${this.dialect.isType(column, "array")})` : like;
     }
     if (valueMatchesType(this.value, this.type)) {
       const ordered = TEXT_KINDS.has(this.type.kind) && ["<", "<=", ">", ">="].includes(this.operator);

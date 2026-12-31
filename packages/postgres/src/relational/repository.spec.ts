@@ -1,5 +1,6 @@
 import {
   MemoryRepository,
+  NotANumberError,
   StoreNotFoundError,
   UpdateConditionFailError,
   WebdaError,
@@ -12,6 +13,8 @@ import {
   checkPathPatches,
   checkCount,
   checkEmptyValues,
+  checkErrors,
+  checkUpserts,
   checkIncrements,
   checkQueries,
   checkCountClassFilter,
@@ -618,7 +621,7 @@ export class RelationalRepositoryTest extends WebdaApplicationTest {
     await repo.create({ uuid: "p1", title: "T", views: 1 });
     await assert.rejects(() => repo.update({ uuid: "p1", title: "x" }, "views", 99), UpdateConditionFailError);
     await assert.rejects(() => repo.patch("p1", { title: "x" }, "views", 99), UpdateConditionFailError);
-    await assert.rejects(() => repo.patch("zz", { title: "x" }), UpdateConditionFailError);
+    await assert.rejects(() => repo.patch("zz", { title: "x" }), StoreNotFoundError);
     await assert.rejects(() => repo.removeAttribute("zz", "title"), StoreNotFoundError);
     await assert.rejects(() => repo.removeAttribute("p1", "title", "views", 99), UpdateConditionFailError);
     await assert.rejects(() => repo.delete("p1", "views", 99), UpdateConditionFailError);
@@ -675,7 +678,7 @@ export class RelationalRepositoryTest extends WebdaApplicationTest {
     assert.strictEqual(post.score, 1.5);
     assert.strictEqual(post.order, 3, "a NULL counter starts at 0");
     assert.ok(post._lastUpdate);
-    await assert.rejects(() => repo.incrementAttributes("p1", { title: 1 } as any), WebdaError.BadRequest);
+    await assert.rejects(() => repo.incrementAttributes("p1", { title: 1 } as any), NotANumberError);
     await assert.rejects(() => repo.incrementAttributes("zz", { views: 1 } as any), StoreNotFoundError);
   }
 
@@ -888,9 +891,9 @@ export class RelationalRepositoryTest extends WebdaApplicationTest {
     await assert.rejects(() => dogs.get("cat"), /Not found/);
     assert.strictEqual(await dogs.exists("cat"), false);
     assert.strictEqual(await animals.exists("rex"), true);
-    await assert.rejects(() => dogs.update({ uuid: "cat", kind: "x" }), UpdateConditionFailError);
-    await assert.rejects(() => dogs.patch("cat", { kind: "x" }), UpdateConditionFailError);
-    await assert.rejects(() => dogs.patch("cat", {}), UpdateConditionFailError);
+    await assert.rejects(() => dogs.update({ uuid: "cat", kind: "x" }), StoreNotFoundError);
+    await assert.rejects(() => dogs.patch("cat", { kind: "x" }), StoreNotFoundError);
+    await assert.rejects(() => dogs.patch("cat", {}), StoreNotFoundError);
     await assert.rejects(() => dogs.removeAttribute("cat", "kind"), StoreNotFoundError);
     await assert.rejects(() => dogs.create({ uuid: "cat" }), /Already exists/);
     await dogs.delete("cat");
@@ -927,6 +930,18 @@ export class RelationalRepositoryTest extends WebdaApplicationTest {
     await checkIncrements(this.repo(RelAggRow) as any);
     // A column holds NULL for an attribute that is null and for one that is not there
     await checkEmptyValues(this.repo(RelAggRow) as any, { skip: ["null"] });
+  }
+
+  @test
+  async upsertAndErrorConformance() {
+    await checkUpserts(this.repo(RelAggRow) as any);
+    await checkErrors(this.repo(RelAggRow) as any, {
+      data: index => ({ uuid: `err${index}` }),
+      attribute: "label",
+      removable: "kind",
+      counter: "score",
+      collection: "mixed"
+    });
   }
 
   @test
@@ -1019,7 +1034,7 @@ export class RelationalRepositoryTest extends WebdaApplicationTest {
     assert.strictEqual(repo.mapJsonAttribute(["meta", "a"]), `"meta"#>'{a}'`);
     // A patch without data only checks the row exists
     await repo.patch("p1", undefined as any);
-    await assert.rejects(() => repo.patch("zz", undefined as any), UpdateConditionFailError);
+    await assert.rejects(() => repo.patch("zz", undefined as any), StoreNotFoundError);
     // Counter list entries default to 1
     await repo.create({ uuid: "p2", title: "T", views: 1 });
     await repo.incrementAttributes("p2", [{ property: "views" }] as any);
@@ -1114,7 +1129,7 @@ export class RelationalRepositoryTest extends WebdaApplicationTest {
     const users = this.repo(RelUser);
     const posts = this.repo(RelPost);
     await users.create({ uuid: "u3", email: "a@b" });
-    await assert.rejects(() => users.create({ uuid: "u3", email: "other" }), /^Error: Already exists: u3$/);
+    await assert.rejects(() => users.create({ uuid: "u3", email: "other" }), /^AlreadyExistsError: Already exists: u3$/);
     // The `@Unique` index of the fixture
     await assert.rejects(
       () => users.create({ uuid: "u4", email: "a@b" }),

@@ -70,6 +70,47 @@ export function applyPath(object: any, path: string, value: unknown): void {
 }
 
 /**
+ * Remember what {@link applyPath}, or the write of an attribute, is about to change in an object
+ *
+ * A path changes one value: the one it names, or the first one on its way that is not an object. Only this value is
+ * kept, not a copy of the object.
+ * @param object - the object
+ * @param path - the attribute, or the path with its keys joined by dots
+ * @returns a function that puts the value back
+ */
+export function pathUndo(object: any, path: string): () => void {
+  const segments = path.split(".");
+  let holder = object;
+  for (let depth = 0; ; depth++) {
+    const segment = segments[depth];
+    // The attributes of a model may be accessors of its class
+    const top = depth === 0;
+    const had = top ? holder[segment] !== undefined : Object.hasOwn(holder, segment);
+    const previous = had ? holder[segment] : undefined;
+    const walked = previous !== null && typeof previous === "object" && !Array.isArray(previous);
+    if (depth === segments.length - 1 || !walked) {
+      const changed = holder;
+      return () => {
+        if (!had) {
+          delete changed[segment];
+          if (changed[segment] !== undefined) changed[segment] = undefined;
+        } else if (top) {
+          changed[segment] = previous;
+        } else {
+          Object.defineProperty(changed, segment, {
+            value: previous,
+            writable: true,
+            enumerable: true,
+            configurable: true
+          });
+        }
+      };
+    }
+    holder = previous;
+  }
+}
+
+/**
  * Give an object as a patch leaves it: its attributes replaced, the values named by its paths written
  *
  * For what listens to a patch before it is written, and needs the object it gives. The object and the patch are left

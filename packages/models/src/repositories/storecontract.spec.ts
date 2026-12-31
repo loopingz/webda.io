@@ -3,8 +3,21 @@ import * as assert from "node:assert";
 import { UuidModel } from "../model.model.js";
 import { MemoryRepository, TypeIndexedMap } from "./memory.js";
 import { EventRepository } from "./event.js";
-import { checkEmptyValues, checkIncrements, checkQueries, QUERY_DATASET } from "./conformance.js";
-import { NotANumberError } from "../errors.js";
+import {
+  checkEmptyValues,
+  checkErrors,
+  checkIncrements,
+  checkQueries,
+  checkUpserts,
+  QUERY_DATASET
+} from "./conformance.js";
+import {
+  AlreadyExistsError,
+  ModelNotFoundError,
+  NotANumberError,
+  StoreNotFoundError,
+  UpdateConditionFailError
+} from "../errors.js";
 import * as WebdaQL from "@webda/ql";
 
 /**
@@ -75,7 +88,7 @@ class LimitedRepository extends MemoryRepository<any> {
 
   /** @override */
   async incrementAttributes(primaryKey: any, info: any): Promise<any> {
-    const item: any = await this.get(primaryKey);
+    const item: any = await this.get(primaryKey).catch(() => ({}));
     const text = Array.isArray(info) ? undefined : Object.keys(info).find(name => typeof item[name] === "string");
     if (!this.silent || !text) {
       return super.incrementAttributes(primaryKey, info);
@@ -137,6 +150,65 @@ class StoreContractTest {
     for (const repo of this.repositories()) {
       await checkEmptyValues(repo);
     }
+  }
+
+  @test
+  async upserts() {
+    for (const repo of this.repositories()) {
+      await checkUpserts(repo);
+    }
+  }
+
+  @test
+  async errors() {
+    for (const repo of this.repositories()) {
+      await checkErrors(repo, { data: index => ({ uuid: `err${index}` }) });
+    }
+  }
+
+  @test
+  async checksCanBeSkipped() {
+    const repo = new MemoryRepository<any>(Row, ["uuid"]);
+    await checkIncrements(repo, { skip: ["null"] });
+    await checkUpserts(repo, { skip: ["sequence", "concurrent", "deletion"] });
+    await checkUpserts(repo, { skip: ["events"] });
+    const data = (index: number) => ({ uuid: `skipped${index}` });
+    await checkErrors(repo, { data, skip: ["get", "create", "delete", "patch", "missing"] });
+    await checkErrors(repo, { data, skip: ["missing"] });
+    assert.deepStrictEqual((await repo.query("")).results, []);
+  }
+
+  @test
+  async errorsOfTheStores() {
+    const repo = new MemoryRepository<any>(Row, ["uuid"]);
+    const failure = async (run: () => Promise<unknown>) => run().then(assert.fail, (err: any) => err);
+    const refused = await failure(() => repo.patch("none", { label: "a" }, "label", "b"));
+    assert.ok(refused instanceof UpdateConditionFailError);
+    assert.deepStrictEqual([refused.getCode(), refused.getResponseCode()], ["STORE_UPDATE_CONDITION_FAILED", 412]);
+    await repo.create({ uuid: "taken" });
+    const taken = await failure(() => repo.create({ uuid: "taken" }));
+    assert.ok(taken instanceof AlreadyExistsError);
+    assert.deepStrictEqual(
+      [taken.getCode(), taken.getResponseCode(), taken.message],
+      [taken.code, 409, "Already exists: taken"]
+    );
+    const missing = await failure(() => repo.patch("none", { label: "a" }));
+    assert.ok(missing instanceof StoreNotFoundError && missing instanceof ModelNotFoundError);
+    assert.deepStrictEqual([missing.getCode(), missing.getResponseCode()], ["STORE_NOTFOUND", 404]);
+    // The item of a missing object, expected without a field
+    assert.ok(
+      (await failure(() => repo.upsertItemToCollection("none", "items", { name: "a" }, 0, undefined, "a"))) instanceof
+        UpdateConditionFailError
+    );
+    assert.ok(
+      (await failure(() => repo.deleteItemFromCollection("none", "items", 0, undefined, "a"))) instanceof
+        UpdateConditionFailError
+    );
+    // Another failure of a read is not a missing object
+    (repo as any).getSync = () => {
+      throw new Error("unreadable");
+    };
+    await assert.rejects(() => repo.patch("taken", { label: "a" }), /unreadable/);
   }
 
   @test

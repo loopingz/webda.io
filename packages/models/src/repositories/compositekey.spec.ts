@@ -126,7 +126,7 @@ class CompositePrimaryKeyTest {
       await assert.rejects(() => repo.create(new Follow(key)), /Already exists/);
       // Never a second record
       assert.deepStrictEqual([...storage.keys()], [former]);
-      await assert.rejects(() => repo.delete(key, "count", 1), /Condition failed/);
+      await assert.rejects(() => repo.delete(key, "count", 1), /UpdateCondition not met/);
       await repo.delete(key, "count", 10);
       assert.strictEqual(storage.size, 0);
       assert.strictEqual(await repo.exists(key), false);

@@ -529,8 +529,12 @@ class RecoveryTest extends EmailTest {
       return ident;
     };
     const send = this.mailer.send;
+    let answered = 0;
     const burst = async (operation: string, email: string, caller?: any) => {
-      const results = await Promise.allSettled(Array.from({ length: 12 }, () => this.op(operation, { email }, caller)));
+      answered = 0;
+      const results = await Promise.allSettled(
+        Array.from({ length: 12 }, () => this.op(operation, { email }, caller).finally(() => answered++))
+      );
       await this.flush();
       return {
         mails: this.mailer.sent.splice(0).length,
@@ -552,7 +556,9 @@ class RecoveryTest extends EmailTest {
         let failures = 0;
         this.mailer.send = async () => {
           failures++;
-          await new Promise(resolve => setTimeout(resolve, 100));
+          // It fails once the requests that send nothing are answered: one that is still deciding after the failure
+          // is a next request, and may send the mail again
+          while (answered < 12 - failures) await new Promise(resolve => setTimeout(resolve, 5));
           throw new Error("smtp down");
         };
         const failed = await burst(operation, email, caller);

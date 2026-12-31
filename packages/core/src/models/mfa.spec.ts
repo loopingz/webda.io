@@ -729,6 +729,67 @@ class MfaBehaviorTest extends WebdaApplicationTest {
     }
   }
 
+  /**
+   * A code is sent by the request that writes the factor: one that loses against another sends nothing, and a code
+   * that was not sent is not left as sent
+   */
+  @test
+  async codesAreSentOnceTheFactorIsWritten() {
+    const sent: number[] = [];
+    const mode: { fail?: boolean; undo: boolean; refuse?: boolean } = { undo: true };
+    registerSecondFactor({
+      method: "deferred",
+      startEnrollment: async mfa => {
+        mfa.getFactor("deferred");
+      },
+      challenge: async mfa => {
+        const factor = mfa.getFactor("deferred");
+        const before = factor.lastUsed;
+        const code = (before ?? 0) + 1;
+        factor.lastUsed = code;
+        mfa.sendOnceWritten(
+          async () => {
+            if (mode.fail) throw new Error("carrier down");
+            sent.push(code);
+          },
+          mode.undo ? () => (factor.lastUsed = before) : undefined
+        );
+        if (mode.refuse) throw new Error("refused");
+        return { code };
+      },
+      check: async () => true
+    });
+    const { mfa } = await this.vault("vault-deferred");
+    await mfa.startEnrollment("deferred");
+    const read = async () => (await User.ref("vault-deferred").get()).mfa!;
+    const stored = async () => (await read()).getFactor("deferred").lastUsed;
+    // Read together: one writes and sends, the other is refused and sends nothing
+    const [first, second] = [await read(), await read()];
+    assert.deepStrictEqual(await first.sendChallenge("deferred"), { code: 1 });
+    await assert.rejects(
+      () => second.sendChallenge("deferred"),
+      (err: any) => err.getResponseCode() === 409
+    );
+    assert.deepStrictEqual(sent, [1]);
+    assert.strictEqual(await stored(), 1);
+    // Not sent: what the provider undoes is written again
+    mode.fail = true;
+    const third = await read();
+    await assert.rejects(() => third.sendChallenge("deferred"), /carrier down/);
+    assert.strictEqual(await stored(), 1);
+    // Without undo the written code stays
+    mode.undo = false;
+    await assert.rejects(() => third.sendChallenge("deferred"), /carrier down/);
+    assert.strictEqual(await stored(), 2);
+    // What a refused call asked to send is not sent by the next one
+    mode.fail = false;
+    mode.refuse = true;
+    await assert.rejects(() => third.sendChallenge("deferred"), /refused/);
+    mode.refuse = false;
+    assert.deepStrictEqual(await third.sendChallenge("deferred"), { code: 4 });
+    assert.deepStrictEqual(sent, [1, 4]);
+  }
+
   @test
   async verifiedSessionHasItsOwnCounter() {
     this.registerFactors();

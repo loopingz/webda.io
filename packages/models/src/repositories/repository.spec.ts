@@ -248,7 +248,7 @@ export class RepositoryTest {
           "name",
           "item2"
         ),
-      /Item write condition failed/
+      /UpdateCondition not met/
     );
     await object.refresh();
     assert.strictEqual(object.collection[0].type, "type1");
@@ -266,7 +266,7 @@ export class RepositoryTest {
     assert.strictEqual(object.collection[0].type, "type2");
     await assert.rejects(
       () => object.ref().deleteItemFromCollection("collection", 0, "name", "item2"),
-      /Item write condition failed/
+      /UpdateCondition not met/
     );
     await object.refresh();
     assert.strictEqual(object.collection[0].type, "type2");
@@ -649,7 +649,7 @@ export class CovRepositoryTest {
     // patch with condition that fails (checkCondition truthy + mismatch)
     await assert.rejects(
       () => repo.patch("cond-test", { name: "Fail" } as any, "name", "WrongValue"),
-      /Condition failed/
+      /UpdateCondition not met/
     );
 
     // update with condition that succeeds
@@ -662,7 +662,7 @@ export class CovRepositoryTest {
     // update with condition that fails
     await assert.rejects(
       () => repo.update({ uuid: "cond-test", name: "Fail", age: 10, collection: [], test: 40 } as any, "name", "Wrong"),
-      /Condition failed/
+      /UpdateCondition not met/
     );
 
     // incrementAttributes with array entry without value (covers ?? 1 fallback)
@@ -678,7 +678,7 @@ export class CovRepositoryTest {
     // incrementAttributes with failing condition
     await assert.rejects(
       () => repo.incrementAttributes("cond-test", [{ property: "age" } as any], "name", "Wrong"),
-      /Condition failed/
+      /UpdateCondition not met/
     );
   }
 

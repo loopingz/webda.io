@@ -19,6 +19,15 @@ const rejectsWith = (fn: () => Promise<unknown>, cls: { name: string }) =>
 
 const PHONE = "+15550100089";
 
+/**
+ * @returns a behavior without owner: nothing is written, so the code of a provider called directly is sent at once
+ */
+function detachedMfa(): MFA {
+  const mfa = new MFA();
+  mfa.sendOnceWritten = send => void send();
+  return mfa;
+}
+
 @suite
 class SmsMfaTest extends AuthTest {
   auth: Authentication;
@@ -228,6 +237,117 @@ class SmsMfaTest extends AuthTest {
     assert.strictEqual(await this.sms.check(user.mfa, sent), false);
   }
 
+  /**
+   * Of the requests asking for a code together, the one that writes the factor sends it: the others send nothing
+   */
+  @test
+  async simultaneousChallengesSendOneCode() {
+    const { ctx } = await this.enrolledUser();
+    const sms: any = this.sms;
+    // Every request has read the factor before any of them writes it
+    const challenge = sms.challenge.bind(sms);
+    sms.challenge = async (...args: any[]) => {
+      const result = await challenge(...args);
+      await new Promise(resolve => setTimeout(resolve, 20));
+      return result;
+    };
+    try {
+      for (const phone of [undefined, "+33612345678"]) {
+        this.sender.sent = [];
+        const results = await Promise.allSettled(
+          Array.from({ length: 8 }, () =>
+            phone
+              ? this.op("User.Mfa.Enroll", { method: "sms", input: { phone } }, ctx)
+              : this.op("User.Mfa.Challenge", { method: "sms" }, ctx)
+          )
+        );
+        if (phone) {
+          // The factor is enabled: nothing is sent to another phone
+          assert.deepStrictEqual(this.sender.sent, []);
+          continue;
+        }
+        assert.strictEqual(this.sender.sent.length, 1);
+        assert.strictEqual(results.filter(r => r.status === "fulfilled").length, 1);
+        const refused = results.filter(r => r.status === "rejected").map((r: any) => r.reason.getResponseCode?.());
+        assert.deepStrictEqual(
+          refused,
+          Array.from({ length: 7 }, () => 409)
+        );
+        // The code that was sent is the stored one
+        await this.op("User.Mfa.Verify", { method: "sms", code: this.lastCode() }, ctx);
+      }
+      // The same for the enrollment of a phone
+      const fresh = await this.registerUser();
+      this.sender.sent = [];
+      const enrollments = await Promise.allSettled(
+        Array.from({ length: 8 }, (_, i) =>
+          this.op("User.Mfa.Enroll", { method: "sms", input: { phone: `+1555010009${i}` } }, fresh.ctx)
+        )
+      );
+      assert.strictEqual(enrollments.filter(r => r.status === "fulfilled").length, 1);
+      assert.strictEqual(this.sender.sent.length, 1);
+      await this.op("User.Mfa.Confirm", { method: "sms", code: this.lastCode() }, fresh.ctx);
+    } finally {
+      delete sms.challenge;
+    }
+  }
+
+  /**
+   * A code that could not be sent is not counted as sent: the next request is not delayed, the former code stays
+   */
+  @test
+  async aCodeThatIsNotSentDoesNotDelayTheNext() {
+    const { ctx } = await this.enrolledUser();
+    await this.op("User.Mfa.Challenge", { method: "sms" }, ctx);
+    const sender: any = this.sender;
+    const resendDelay = this.sms.parameters.resendDelay;
+    const stored = async () => {
+      const user = await runAsSystem(() => this.auth.getUserModel().ref(ctx.getSession().userId!).get());
+      return user.mfa!.getFactor<any>("sms").data.get();
+    };
+    const before = await stored();
+    try {
+      sender.send = async () => {
+        throw new Error("carrier down");
+      };
+      await assert.rejects(() => this.op("User.Mfa.Challenge", { method: "sms" }, ctx), /carrier down/);
+      assert.deepStrictEqual(await stored(), before);
+      delete sender.send;
+      // Even with a delay between two codes
+      this.sms.parameters.resendDelay = "60s";
+      before.sentAt = Date.now() - 120000;
+      await runAsSystem(async () => {
+        const user = await this.auth.getUserModel().ref(ctx.getSession().userId!).getForUpdate();
+        await user.mfa!.getFactor<any>("sms").data.set(before);
+        await user.save();
+      });
+      sender.send = async () => {
+        throw new Error("carrier down");
+      };
+      await assert.rejects(() => this.op("User.Mfa.Challenge", { method: "sms" }, ctx), /carrier down/);
+      delete sender.send;
+      this.sender.sent = [];
+      await this.op("User.Mfa.Challenge", { method: "sms" }, ctx);
+      assert.strictEqual(this.sender.sent.length, 1);
+      await rejectsWith(() => this.op("User.Mfa.Challenge", { method: "sms" }, ctx), Throttled);
+      // The enrollment of a phone that gets no code leaves it pending, without code
+      const fresh = await this.registerUser();
+      sender.send = async () => {
+        throw new Error("carrier down");
+      };
+      await assert.rejects(
+        () => this.op("User.Mfa.Enroll", { method: "sms", input: { phone: PHONE } }, fresh.ctx),
+        /carrier down/
+      );
+      delete sender.send;
+      await this.op("User.Mfa.Enroll", { method: "sms", input: { phone: PHONE } }, fresh.ctx);
+      await this.op("User.Mfa.Confirm", { method: "sms", code: this.lastCode() }, fresh.ctx);
+    } finally {
+      delete sender.send;
+      this.sms.parameters.resendDelay = resendDelay;
+    }
+  }
+
   @test
   async resendIsThrottled() {
     const { ctx } = await this.registerUser();
@@ -369,7 +489,7 @@ class SmsMfaTest extends AuthTest {
     params.digits = 8;
     params.app = undefined;
     try {
-      const mfa = new MFA();
+      const mfa = detachedMfa();
       await this.sms.startEnrollment(mfa, {}, { phone: PHONE });
       const message = this.sender.sent[this.sender.sent.length - 1].message;
       const match = /^(.+): (\d{8}) \((\d{8})\)$/.exec(message);
@@ -383,7 +503,7 @@ class SmsMfaTest extends AuthTest {
       const getPackageDescription = application.getPackageDescription;
       application.getPackageDescription = () => ({});
       try {
-        await this.sms.startEnrollment(new MFA(), {}, { phone: PHONE });
+        await this.sms.startEnrollment(detachedMfa(), {}, { phone: PHONE });
         assert.match(this.sender.sent[this.sender.sent.length - 1].message, /^Webda: \d{8} /);
       } finally {
         application.getPackageDescription = getPackageDescription;
@@ -394,7 +514,7 @@ class SmsMfaTest extends AuthTest {
         assert.strictEqual(await this.sms.check(mfa, bad as any), false);
       }
       // A detached factor without phone cannot be challenged
-      await rejectsWith(() => this.sms.challenge(new MFA(), {}), MfaNotEnabled);
+      await rejectsWith(() => this.sms.challenge(detachedMfa(), {}), MfaNotEnabled);
     } finally {
       Object.assign(params, saved);
     }
@@ -404,7 +524,7 @@ class SmsMfaTest extends AuthTest {
   async confirmationRecordsPhoneVerification() {
     // Owners declaring phoneVerifiedAt get it set when the SMS factor is confirmed, not on later checks
     const owner = { phoneVerifiedAt: undefined as number | undefined };
-    const mfa = new MFA();
+    const mfa = detachedMfa();
     (mfa as any)[WEBDA_STORAGE].__parent__ = { instance: owner, attribute: "mfa" };
     await this.sms.startEnrollment(mfa, owner, { phone: PHONE });
     assert.strictEqual(await this.sms.check(mfa, this.lastCode()), true);
@@ -418,7 +538,7 @@ class SmsMfaTest extends AuthTest {
 
     // Owners without the field are left untouched
     const plain: any = {};
-    const other = new MFA();
+    const other = detachedMfa();
     (other as any)[WEBDA_STORAGE].__parent__ = { instance: plain, attribute: "mfa" };
     await this.sms.startEnrollment(other, plain, { phone: PHONE });
     assert.strictEqual(await this.sms.check(other, this.lastCode()), true);

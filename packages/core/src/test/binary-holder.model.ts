@@ -30,7 +30,6 @@ export class PhotoHolder extends UuidModel {
   constructor(data?: any) {
     super();
     Object.assign(this, { uuid: "holder" }, data);
-    (this as any).__hydrateBehaviors?.(data);
   }
 
   /**
@@ -40,7 +39,7 @@ export class PhotoHolder extends UuidModel {
    */
   async patch(data: any): Promise<this> {
     this.photos = data.photos;
-    (this as any).__hydrateBehaviors?.(data);
+    this.__hydrateBehaviors(data);
     return this;
   }
 }

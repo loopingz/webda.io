@@ -1,6 +1,7 @@
 import type { ArrayElement } from "@webda/utils";
 import type {
   AggregationResult,
+  CompletionField,
   Query as WebdaQLQuery,
   QueryParameters,
   WebdaQLStatement,
@@ -103,6 +104,18 @@ export interface CoreRepository<T extends ModelClass = ModelClass> {
    * @returns each of these records, with its key, its UID and the UID it had
    */
   formerUIDs(): AsyncGenerator<{ key: PrimaryKey<InstanceType<T>>; uid: string; former: string }>;
+
+  /**
+   * The fields a query on the model can name, read from its schemas: what a query editor completes with
+   * @returns the fields, none when the model has no schema
+   */
+  getCompletionFields(): CompletionField[];
+
+  /**
+   * The names an `UPDATE` statement can set on the model
+   * @returns the field names, undefined when the model carries no field metadata (no validation then)
+   */
+  getAllowedFields(): string[] | undefined;
 
   /**
    * Remove the primary key from the object

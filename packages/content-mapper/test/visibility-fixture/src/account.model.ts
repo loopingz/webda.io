@@ -1,4 +1,5 @@
 import { Model } from "../models/index.js";
+import { Packaged } from "../packaged/index.js";
 
 /**
  * A credential held by a model
@@ -43,4 +44,12 @@ export class Account extends Model {
   static _static: string;
   credential: Credential;
   _method() {}
+}
+
+/**
+ * A model that extends the one of a package
+ * @WebdaModel
+ */
+export class Vault extends Packaged {
+  label: string;
 }

@@ -96,21 +96,36 @@ The queries of the application (`Model.query()`, `Model.iterate()`) are not limi
 
 ## What every store does the same
 
-The stores share one set of checks (`checkQueries`, `checkIncrements` and `checkEmptyValues` in `@webda/core/lib/test`,
-beside the ones for conditional writes, patches and aggregations). Each store runs them in its tests with the same
+The stores share one set of checks (`checkQueries`, `checkIncrements`, `checkEmptyValues`, `checkUpserts` and
+`checkErrors` in `@webda/core/lib/test`, beside the ones for conditional writes, patches and aggregations). Each store runs them in its tests with the same
 expected results, so a query or a write means the same whatever holds the data:
 
 - **Filters**: `=`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, `LIKE`, `CONTAINS`, `IS NULL`, `AND` and `OR`, on an attribute
   or a nested one. A `null` or missing value only matches `IS NULL`. Texts compare by code unit and `LIKE` is case
-  sensitive. `CONTAINS` reads the items of a list; `=` and `IN` compare the value itself, not the items of a list. A
-  date compares with its ISO 8601 text.
+  sensitive. `CONTAINS` reads the items of a list; the other operators compare the value itself: a list equals no
+  text, even the one of its only item, differs from any (`!=`), and never matches `LIKE` or `IN`. A date compares
+  with its ISO 8601 text.
 - **`ORDER BY`**: a `null` or missing value first when ascending, last when descending; numbers by value (`9` before
   `10`); texts by code unit; ties by primary key. A store whose database cannot sort a query reads every match and
   sorts them itself, so the order is never skipped. For the query of a client, that is refused past `maxItems`.
 - **Paging**: following the tokens with any `LIMIT` gives each result once, in the order of the query.
 - **`incrementAttributes`**: adds to a number, whole or not, negative or above 32 bits, and counts from zero for a
-  missing attribute. On any other value it is refused (`NotANumberError`, a `409`) and nothing is written: a text is
-  never appended to, nor read as a number.
+  missing attribute and for a stored `null`. On any other value it is refused (`NotANumberError`, a `409`) and nothing
+  is written: a text is never appended to, nor read as a number.
+- **`upsert`**: creates the object when its key is free, and patches the stored one otherwise, keeping the attributes
+  it is not given. The store decides each of these writes: upserts of one key started together end as one creation
+  followed by patches (one `Created` event, then `Patched`), none fails and none is lost, and an upsert that meets a
+  deletion creates the object again.
+- **Errors**: the error of a driver never comes instead of these, exported by `@webda/core` and `@webda/models`:
+
+  | Operation                                                                                                    | Error                                                         |
+  | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+  | `get` of a missing object                                                                                    | `ModelNotFoundError` (`404`)                                  |
+  | `update`, `patch`, `setAttribute`, `removeAttribute`, an increment or a collection write of a missing object | `StoreNotFoundError`, which is a `ModelNotFoundError` (`404`) |
+  | a write or a `delete` whose condition does not hold, on an object or on a missing one                        | `UpdateConditionFailError` (`412`)                            |
+  | `create` under a key that is taken                                                                           | `AlreadyExistsError` (`409`)                                  |
+  | an increment of what is not a number                                                                         | `NotANumberError` (`409`)                                     |
+
 - **Empty values**: an empty text, `null`, an empty list and an empty object are stored and read back, in an attribute,
   in an object or in a list.
 - **`delete`** of an object that is not there is done, without error.
@@ -127,9 +142,17 @@ What a database cannot do is listed with the reason where the store runs the che
 To check a store of your own, call them on one of its repositories, empty:
 
 ```typescript fragment
-import { checkEmptyValues, checkIncrements, checkQueries } from "@webda/core/lib/test/index.js";
+import {
+  checkEmptyValues,
+  checkErrors,
+  checkIncrements,
+  checkQueries,
+  checkUpserts
+} from "@webda/core/lib/test/index.js";
 
 await checkQueries(repository);
+await checkUpserts(repository);
+await checkErrors(repository, { data: index => ({ uuid: `err${index}` }) });
 await checkIncrements(repository, { data: index => ({ uuid: `inc${index}` }) });
 await checkEmptyValues(repository, { data: index => ({ uuid: `empty${index}` }), skip: ["null"] });
 // A query the store cannot answer must fail with a clear error instead of returning other results

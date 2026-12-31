@@ -1,7 +1,7 @@
 import type { PK, PrimaryKey, PrimaryKeyType, ModelClass } from "../storable.js";
 import type { Helpers, JSONed, NumericPropertyPaths, PropertyPaths, PropertyPathType } from "../types.js";
 import { WEBDA_PRIMARY_KEY, WEBDA_EVENTS, WEBDA_LEGACY_UID } from "../storable.js";
-import { ModelNotFoundError } from "../errors.js";
+import { AlreadyExistsError, ModelNotFoundError } from "../errors.js";
 import { forUpdate, markLoaded } from "../tracking.js";
 import { ModelRefWithCreate } from "../relations.js";
 import { GET_MANY_SIZE, readOneByOne, Repository } from "./repository.js";
@@ -26,7 +26,7 @@ import type {
   MetricSpec
 } from "../aggregation.js";
 import { ModelTypeResolver, useTypeResolver, WEBDA3_ROOT_IDENTIFIER } from "../types-resolver.js";
-import { SECOND_KEY, secondKey, secondKeyPrefix } from "./secondkey.js";
+import { isAlreadyExists, SECOND_KEY, secondKey, secondKeyPrefix } from "./secondkey.js";
 import { isServerOnlyPath, serverOnlySchemas } from "../visibility.js";
 import { assignAll, spreadAll, withStoredForm } from "../critical.js";
 import { getTimestamps } from "../timestamps.js";
@@ -38,6 +38,12 @@ import type { QueryExecutionInfo, QueryMonitorOptions, QueryOperation } from "./
  * Set by `locate()` on a key that has two possible storage entries: the record found, if any
  */
 const LOCATED = Symbol("Located record");
+
+/**
+ * Number of times an upsert chooses between a creation and a patch, when concurrent writes of its key refuse the one
+ * it chose
+ */
+export const UPSERT_ATTEMPTS = 5;
 
 /**
  * Attempts to store a record once when it is created by several callers at the same time
@@ -843,7 +849,7 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
       }
       await this.delete(at);
     }
-    throw new Error(`Already exists: ${key}`);
+    throw new AlreadyExistsError(key);
   }
 
   /**
@@ -1035,14 +1041,30 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
     return this.getPrimaryKey(object).toString();
   }
 
-  /** @override */
+  /**
+   * Create the object, or patch the one stored under its key
+   *
+   * The store decides each write on its own: a creation is only applied on a free key, a patch on an existing object.
+   * An upsert whose write is refused because another one created or deleted the object meanwhile takes the other
+   * path: upserts of one key started together end as one creation followed by patches, none of them fails and none
+   * is lost.
+   * @override
+   */
   async upsert(data: Helpers<InstanceType<T>>): Promise<InstanceType<T>> {
     const key = this.getPrimaryKey(data);
-    if (await this.exists(key)) {
-      await this.patch(key, data as InstanceType<T>);
-      return forUpdate(markLoaded((await this.get(key)) as InstanceType<T>));
+    for (let attempt = 1; ; attempt++) {
+      try {
+        if (await this.exists(key)) {
+          await this.patch(key, data as InstanceType<T>);
+          return forUpdate(markLoaded((await this.get(key)) as InstanceType<T>));
+        }
+        return await this.create(data);
+      } catch (err) {
+        if (attempt >= UPSERT_ATTEMPTS || !(err instanceof ModelNotFoundError || isAlreadyExists(err))) {
+          throw err;
+        }
+      }
     }
-    return this.create(data);
   }
 
   /** @override */

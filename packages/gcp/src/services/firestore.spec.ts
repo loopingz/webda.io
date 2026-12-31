@@ -17,6 +17,8 @@ import {
   checkCompareAndSet,
   checkConditionalWrites,
   checkEmptyValues,
+  checkErrors,
+  checkUpserts,
   checkIncrements,
   checkQueries,
   checkPathPatches,
@@ -277,6 +279,13 @@ class FireStoreTest extends WebdaApplicationTest {
   async valueConformance() {
     await checkIncrements(this.sharedRepository("Test/Increments"), { data: index => ({ uuid: `inc${index}` }) });
     await checkEmptyValues(this.sharedRepository("Test/Empty"), { data: index => ({ uuid: `empty${index}` }) });
+  }
+
+  @test({ timeout: 60000 })
+  async upsertAndErrorConformance() {
+    // Transactions on one document are run again when they conflict, after a delay
+    await checkUpserts(this.sharedRepository("Test/Upserts"), { concurrency: 3, rounds: 2 });
+    await checkErrors(this.sharedRepository("Test/Errors"), { data: index => ({ uuid: `err${index}` }) });
   }
 
   @test

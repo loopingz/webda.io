@@ -6,7 +6,15 @@ import { MemoryStore, OperationContext, Store, User } from "../index.js";
 import { WebdaApplicationTest } from "../test/application.js";
 import { StoreNotFoundError, StoreParameters, UpdateConditionFailError } from "./store.js";
 import { UuidModel, registerRepository, useRepository } from "@webda/models";
-import { checkAggregation, checkCount, checkEmptyValues, checkIncrements, checkQueries } from "../test/index.js";
+import {
+  checkAggregation,
+  checkCount,
+  checkEmptyValues,
+  checkErrors,
+  checkIncrements,
+  checkQueries,
+  checkUpserts
+} from "../test/index.js";
 import { FatalInitError } from "../errors/errors.js";
 import { useCore } from "../core/hooks.js";
 import { queryModelWithPermissions } from "../models/permissions.js";
@@ -492,6 +500,13 @@ class StoreAggregationTest extends WebdaApplicationTest {
     const store = new MemoryStore("values", { models: [] } as any);
     await checkIncrements(store.getRepository(AggregationRow as any));
     await checkEmptyValues(store.getRepository(AggregationRow as any));
+  }
+
+  @test
+  async upsertAndErrorConformance() {
+    const store = new MemoryStore("upserts", { models: [] } as any);
+    await checkUpserts(store.getRepository(AggregationRow as any));
+    await checkErrors(store.getRepository(AggregationRow as any), { data: index => ({ uuid: `err${index}` }) });
   }
 
   @test

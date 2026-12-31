@@ -24,7 +24,14 @@ import { InvalidPageTokenError, keyToken, readPageToken } from "./pagetoken.js";
 import { scanBudget, ScanLimitError } from "./scanbudget.js";
 import { TypeIndexedMap } from "./typeindexedmap.js";
 
-import { ModelNotFoundError, NotANumberError, ReservedKeyError } from "../errors.js";
+import {
+  AlreadyExistsError,
+  ModelNotFoundError,
+  NotANumberError,
+  ReservedKeyError,
+  StoreNotFoundError,
+  UpdateConditionFailError
+} from "../errors.js";
 import { withStoredAttributes } from "../protectedwrites.js";
 import { applyPath, splitPatch } from "../paths.js";
 import { assignAll, withStoredForm } from "../critical.js";
@@ -254,7 +261,7 @@ export class MemoryRepository<
       throw new ReservedKeyError();
     }
     if (this.storage.has(key)) {
-      throw new Error(`Already exists: ${key}`);
+      throw new AlreadyExistsError(key);
     }
     return key;
   }
@@ -332,8 +339,7 @@ export class MemoryRepository<
     conditionField?: K | null,
     condition?: any
   ): Promise<void> {
-    const item = this.getSync(this.getPrimaryKey(data));
-    this.checkCondition(item, conditionField, condition);
+    const item = this.getWritten(this.getPrimaryKey(data), conditionField, condition);
     // Plain data (ModelRef.update) keeps the stored class: a write through a parent repository never re-types a
     // subclass row. Only an instance of a class sets its own type.
     let next: InstanceType<T>;
@@ -356,7 +362,7 @@ export class MemoryRepository<
    * @param item - The item to check
    * @param conditionField - Field to validate
    * @param condition - Expected value
-   * @throws Error if the condition does not match
+   * @throws UpdateConditionFailError if the condition does not match
    */
   protected checkCondition<K extends PropertyPaths<InstanceType<T>>>(
     item: InstanceType<T>,
@@ -364,8 +370,31 @@ export class MemoryRepository<
     condition?: any
   ) {
     if (conditionField && !this.matchesCondition(item, conditionField as string | string[], condition)) {
-      throw new Error(`Condition failed: ${conditionField as string} !== ${condition}`);
+      throw new UpdateConditionFailError(this.getUID(item), String(conditionField), condition);
     }
+  }
+
+  /**
+   * Synchronous read of the object of a write, with its condition checked
+   * @param primaryKey - key of the item
+   * @param conditionField - Field to validate
+   * @param condition - Expected value
+   * @param check - false for the condition of a collection item, checked by the caller
+   * @returns the deserialized item
+   * @throws StoreNotFoundError when there is no object, UpdateConditionFailError when a condition was given
+   */
+  protected getWritten(primaryKey: any, conditionField?: any, condition?: any, check = true): InstanceType<T> {
+    let item: InstanceType<T>;
+    try {
+      item = this.getSync(primaryKey);
+    } catch (err) {
+      if (!(err instanceof ModelNotFoundError)) throw err;
+      throw conditionField
+        ? new UpdateConditionFailError(err.key, String(conditionField), condition)
+        : new StoreNotFoundError(err.key, (this.model as any)?.Metadata?.Identifier ?? this.model?.name);
+    }
+    if (check) this.checkCondition(item, conditionField, condition);
+    return item;
   }
   /** @override */
   async patch<K extends PropertyPaths<InstanceType<T>>>(
@@ -375,8 +404,7 @@ export class MemoryRepository<
     condition?: any
   ): Promise<void> {
     // Read, check and write without yielding so the condition acts as an atomic compare-and-set
-    const item = this.getSync(primaryKey);
-    this.checkCondition(item, conditionField, condition);
+    const item = this.getWritten(primaryKey, conditionField, condition);
     let key = this.storageKey(primaryKey);
     const before = this.getUID(item);
     const { attributes, paths } = splitPatch(data);
@@ -1147,7 +1175,7 @@ export class MemoryRepository<
     const key = this.storageKey(primaryKey);
     if (conditionField) {
       // Read, check and delete without yielding so the condition acts as an atomic compare-and-delete
-      this.checkCondition(this.getSync(primaryKey), conditionField, condition);
+      this.getWritten(primaryKey, conditionField, condition);
     }
     if (this.readRow(key)) {
       this.storage.delete(key);
@@ -1197,8 +1225,7 @@ export class MemoryRepository<
     _conditionField?: K | null,
     _condition?: any
   ): Promise<void | Record<string, number>> {
-    const item = this.getSync(primaryKey);
-    this.checkCondition(item, _conditionField, _condition);
+    const item = this.getWritten(primaryKey, _conditionField, _condition);
     const entries: [string, number][] = Array.isArray(info)
       ? info.map(entry =>
           typeof entry === "string"
@@ -1234,16 +1261,18 @@ export class MemoryRepository<
    * @param index - Index of the item in the array
    * @param itemWriteConditionField - Field name to check on the item
    * @param itemWriteCondition - Expected value for the field
-   * @throws Error if the condition does not match
+   * @param primaryKey - key of the object holding the collection, for the error
+   * @throws UpdateConditionFailError if the condition does not match
    */
   protected checkItemWriteCondition(
     item: any[],
     index: number | undefined,
     itemWriteConditionField: string,
-    itemWriteCondition: any
+    itemWriteCondition: any,
+    primaryKey: any
   ): void {
     if (!this.matchesItemCondition(item, index, itemWriteConditionField, itemWriteCondition)) {
-      throw new Error("Item write condition failed");
+      throw new UpdateConditionFailError(this.getUID(primaryKey), String(itemWriteConditionField), itemWriteCondition);
     }
   }
 
@@ -1260,13 +1289,19 @@ export class MemoryRepository<
     itemWriteCondition?: any
   ): Promise<void> {
     // Read, check and write without yielding so the condition acts as an atomic compare-and-set
-    const obj = this.getSync(primaryKey);
+    const obj = this.getWritten(
+      primaryKey,
+      this.hasItemCondition(itemWriteConditionField, itemWriteCondition) && (itemWriteConditionField ?? "item"),
+      itemWriteCondition,
+      false
+    );
     (obj as any)[collection] ??= [];
     this.checkItemWriteCondition(
       obj[collection] as Array<any>,
       index as number,
       itemWriteConditionField,
-      itemWriteCondition
+      itemWriteCondition,
+      primaryKey
     );
     const arr = (obj as any)[collection] as Array<any>;
     if (typeof index === "number") {
@@ -1289,13 +1324,19 @@ export class MemoryRepository<
     itemWriteCondition?: any
   ): Promise<void> {
     // Read, check and write without yielding so the condition acts as an atomic compare-and-set
-    const obj = this.getSync(primaryKey);
+    const obj = this.getWritten(
+      primaryKey,
+      this.hasItemCondition(itemWriteConditionField, itemWriteCondition) && (itemWriteConditionField ?? "item"),
+      itemWriteCondition,
+      false
+    );
     const arr = (obj as any)[collection] as Array<any>;
     this.checkItemWriteCondition(
       obj[collection] as Array<any>,
       index as number,
       itemWriteConditionField,
-      itemWriteCondition
+      itemWriteCondition,
+      primaryKey
     );
     if (Array.isArray(arr) && index >= 0 && index < arr.length) {
       arr.splice(index, 1);
@@ -1311,8 +1352,7 @@ export class MemoryRepository<
     condition?: any
   ): Promise<void> {
     // Read, check and write without yielding so the condition acts as an atomic compare-and-set
-    const obj = this.getSync(primaryKey);
-    this.checkCondition(obj, conditionField, condition);
+    const obj = this.getWritten(primaryKey, conditionField, condition);
     delete (obj as any)[attribute as string];
     this.storage.set(this.storageKey(primaryKey), this.serializeOver(this.stampUpdate(obj)));
   }

@@ -89,10 +89,6 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
    */
   protected _timeout: NodeJS.Timeout;
   /**
-   * Callback function to call for each message
-   */
-  private callback: (event: T) => Promise<void>;
-  /**
    * Current pause instance
    */
   protected failedIterations: number;
@@ -104,11 +100,6 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
    * Delayer between two receives returning no message
    */
   protected idleDelayer: WaitDelayer;
-  /**
-   * Event prototype
-   */
-  eventPrototype: new () => T;
-
   /**
    * Receive one or several messages
    */
@@ -147,15 +138,20 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
   /**
    * Receive and process message from the queue
    *
+   * @param callback - the callback of the consumer
+   * @param eventPrototype - the event prototype of the consumer
    * @returns the result
    */
-  protected async consumerReceiveMessage(): Promise<{
+  protected async consumerReceiveMessage(
+    callback: (event: T) => Promise<void>,
+    eventPrototype?: { new (): T }
+  ): Promise<{
     speed: number;
     items: number;
   }> {
     try {
       let speed = Date.now();
-      const items = await this.receiveMessage(this.eventPrototype);
+      const items = await this.receiveMessage(eventPrototype);
       this.metrics.messages_received.inc(items.length);
       speed = Date.now() - speed;
       this.failedIterations = 0;
@@ -165,7 +161,7 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
       const msgWorker = async msg => {
         const end = this.metrics.processing_duration.startTimer();
         try {
-          await this.callback(msg.Message);
+          await callback(msg.Message);
           await this.deleteMessage(msg.ReceiptHandle);
         } catch (err) {
           this.metrics.errors.inc();
@@ -227,8 +223,6 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
    */
   consume(callback: (event: T) => Promise<void>, eventPrototype?: { new (): T }): CancelablePromise {
     this.failedIterations = 0;
-    this.callback = callback;
-    this.eventPrototype = eventPrototype;
     const consumers = new Set<CancelableLoopPromise>();
     let emptyReceives = 0;
     let cancelled = false;
@@ -240,14 +234,14 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
         idle = undefined;
       });
     const childQueueCallback = async (canceller: () => Promise<void>) => {
-      const res = await this.consumerReceiveMessage();
+      const res = await this.consumerReceiveMessage(callback, eventPrototype);
       // If an error occured or no results found, stop the child
       if (res.items <= 0) {
         await canceller();
       }
     };
     const parentQueueCallback = async (_canceller: () => Promise<void>) => {
-      const res = await this.consumerReceiveMessage();
+      const res = await this.consumerReceiveMessage(callback, eventPrototype);
       if (res.items === 0) {
         // Do not poll an empty queue in a tight loop: wait, minus the time the receive already waited
         emptyReceives++;

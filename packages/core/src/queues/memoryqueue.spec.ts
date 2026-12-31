@@ -461,6 +461,25 @@ class MemoryQueueTest extends QueueTest {
   }
 
   @test
+  async eachConsumerKeepsItsCallback() {
+    const queue = await this.addService(MemoryQueue, { expire: 1, timeout: 0.01, maxConsumers: 1 }, "Shared");
+    const seen: any[] = [];
+    const first = queue.consume(async event => {
+      seen.push(["first", event]);
+    });
+    // A second consumer of the same queue, with its own callback and prototype, that leaves
+    const second = queue.consume(async event => {
+      seen.push(["second", event]);
+    }, Title);
+    await Promise.all([second.cancel(), second.catch(() => {})]);
+    await queue.sendMessage({ title: "for the first" });
+    for (let i = 0; i < 100 && seen.length === 0; i++) await this.sleep(10);
+    await Promise.all([first.cancel(), first.catch(() => {})]);
+    assert.deepStrictEqual(seen, [["first", { title: "for the first" }]]);
+    assert.ok(!(seen[0][1] instanceof Title));
+  }
+
+  @test
   async aLimitOfDeliveriesNeedsADeadLetterQueue() {
     await assert.rejects(
       () => this.addService(MemoryQueue, { maxDeliveries: 3 }, "Unbounded"),

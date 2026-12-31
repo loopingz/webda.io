@@ -420,11 +420,23 @@ class FileQueueUnitTest {
     queue["oldestMessage"] = (skipped: Set<string>) => (skipped.has("gone") ? undefined : "gone");
     assert.deepStrictEqual(await queue.receiveMessage(), []);
     assert.ok(!fs.existsSync(queue.getFile("gone") + ".lock"));
-    // Any other failure is reported
+    // Any other failure is reported: a message that cannot be read from the disk
+    fs.mkdirSync(queue.getFile("folder"));
+    queue["oldestMessage"] = () => "folder";
+    await assert.rejects(() => queue.receiveMessage(), /EISDIR/);
+    // A lock that cannot be checked
     queue["lockExpired"] = () => {
       throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
     };
     assert.throws(() => queue["releaseExpiredLock"](lock, Date.now()), /EACCES/);
+    // A lock that cannot be put back
+    fs.writeFileSync(lock, "");
+    checks = 0;
+    queue["lockExpired"] = (file: string) => {
+      if (++checks === 2) fs.unlinkSync(file);
+      return checks === 1;
+    };
+    assert.throws(() => queue["releaseExpiredLock"](lock, Date.now()), /ENOENT/);
   }
 
   @test

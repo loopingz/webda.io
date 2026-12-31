@@ -458,6 +458,14 @@ class CoreTest extends WebdaInternalTest {
       assert.strictEqual(await webda.initServices(), false);
       assert.deepStrictEqual(calls.splice(0), ["first.init", "second.init", "second.stop", "first.stop"]);
       assert.ok(logs.getCalls().some((call: any) => String(call.args[1]).startsWith("Asked to stop while starting")));
+      // init() ends there
+      const stopped: any = {
+        resolve: async () => {},
+        checkServices: () => {},
+        initServices: async () => false,
+        checkOperationRules: () => assert.fail("the start went on")
+      };
+      await Core.prototype.init.call(stopped);
       webda.stopRequested = false;
       webda.services.__second = fake("second");
       assert.strictEqual(await webda.initServices(), true);

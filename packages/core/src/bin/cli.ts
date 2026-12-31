@@ -1557,7 +1557,10 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
 
         if (!listOperations()[call.id]) {
           // Listed by the operations file and not registered: the file is older than the code, or its service failed
-          useLog("ERROR", `Operation '${call.id}' is not registered by the application: build it and check its services`);
+          useLog(
+            "ERROR",
+            `Operation '${call.id}' is not registered by the application: build it and check its services`
+          );
           await core.stop();
           process.exit(1);
           return;

@@ -942,7 +942,11 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
       .filter(c => c.args[0] === "WARN")
       .map(c => c.args.slice(1).join(" "));
     // The models of this test are not compiled: their operations take anything
-    assert.ok(logged.includes("WebdaDemo/PermTask has no schema: its operations do not validate their input, build the application"));
+    assert.ok(
+      logged.includes(
+        "WebdaDemo/PermTask has no schema: its operations do not validate their input, build the application"
+      )
+    );
     const warnings = logged.filter(w => !w.includes("has no schema"));
     assert.ok(
       warnings.some(w => w.includes("WebdaDemo/OpenNote") && w.includes("static canAct")),

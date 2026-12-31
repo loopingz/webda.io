@@ -524,17 +524,17 @@ class RelationIntegrityTest extends WebdaApplicationTest {
     const patches: any[] = [];
     const iterate = repository.iterate;
     const patch = repository.patch;
-    repository.iterate = function (query: string, ...args: any[]) {
+    repository.iterate = (query: string, ...args: any[]) => {
       queries.push(query);
-      return iterate.call(this, query, ...args);
+      return iterate.call(repository, query, ...args);
     };
-    repository.patch = async function (key: any, data: any, ...args: any[]) {
+    repository.patch = async (key: any, data: any, ...args: any[]) => {
       patches.push(data);
       if (data["byKey.c1"] === undefined && "byKey.c1" in data) {
         // Another writer adds an entry while the link is removed
-        await patch.call(this, key, { "byKey.c3": { since: 4 } });
+        await patch.call(repository, key, { "byKey.c3": { since: 4 } });
       }
-      return patch.call(this, key, data, ...args);
+      return patch.call(repository, key, data, ...args);
     };
     try {
       await useRepository(RiCompany).delete("c1");

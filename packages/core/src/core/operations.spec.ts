@@ -282,8 +282,16 @@ class RegisterOperationTest extends WebdaApplicationTest {
       required: ["name"]
     };
     app.getSchemas()["OpService.broken.output"] = { $ref: "elsewhere.json#/definitions/Missing" };
-    registerOperation("OpService.Answer", { service: "OpService", method: "answer", output: "OpService.answer.output" });
-    registerOperation("OpService.Broken", { service: "OpService", method: "answer", output: "OpService.broken.output" });
+    registerOperation("OpService.Answer", {
+      service: "OpService",
+      method: "answer",
+      output: "OpService.answer.output"
+    });
+    registerOperation("OpService.Broken", {
+      service: "OpService",
+      method: "answer",
+      output: "OpService.broken.output"
+    });
     registerOperation("OpService.Silent", { service: "OpService", method: "answer" });
     const warnings: string[] = [];
     const listener = (msg: any) =>
@@ -319,7 +327,10 @@ class RegisterOperationTest extends WebdaApplicationTest {
       assert.strictEqual(await call("OpService.Broken"), '{"name":"ok"}');
       assert.strictEqual(await call("OpService.Broken"), '{"name":"ok"}');
       assert.strictEqual(warnings.length, 1);
-      assert.match(warnings[0], /Operation OpService.Broken: its output schema 'OpService.broken.output' cannot be used/);
+      assert.match(
+        warnings[0],
+        /Operation OpService.Broken: its output schema 'OpService.broken.output' cannot be used/
+      );
       result = Buffer.from("bytes");
       assert.strictEqual(await call("OpService.Answer"), "bytes");
     } finally {

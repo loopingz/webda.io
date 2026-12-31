@@ -550,6 +550,13 @@ class MapperTest extends WebdaApplicationTest {
       assert.deepStrictEqual((await company("c1")).staff, []);
       assert.deepStrictEqual((await company("c2")).staff, [{ uuid: "m1" }]);
       assert.strictEqual(pending.get("m1")!.overlap, true);
+      // A creation while a write of the same key is known: its object is read again too
+      await this.mapper["before"](members, "m2");
+      await MpMember.create({ uuid: "m2", employer: "c2" } as any);
+      assert.strictEqual(pending.get("m2")!.overlap, true);
+      assert.deepStrictEqual((await company("c2")).staff, [{ uuid: "m1" }, { uuid: "m2" }]);
+      await members.delete("m2");
+      pending.delete("m2");
       // Later, it is taken as failed
       now.mockReturnValue(120_000);
       await members.patch("m1", { employer: "c1" } as any);

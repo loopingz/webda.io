@@ -493,6 +493,7 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
    * @param object - the object as written, undefined once deleted, READ_AGAIN when the event does not carry it
    * @param names - the attributes the write changed, all of them when not given
    * @param read - whether the owners were read before the write ({@link before})
+   * @returns once the lists are written
    */
   protected async after(
     repository: Repository<any>,
@@ -508,7 +509,14 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
     const uid = repository.getUID(objectId);
     let writes = pending.get(uid);
     if (!writes) {
-      writes = { owners: new Map(), writes: 0, overlap: false, updates: 0, queue: Promise.resolve(), since: Date.now() };
+      writes = {
+        owners: new Map(),
+        writes: 0,
+        overlap: false,
+        updates: 0,
+        queue: Promise.resolve(),
+        since: Date.now()
+      };
       pending.set(uid, writes);
     } else if (!read) {
       // A write started before the lists hold the new object

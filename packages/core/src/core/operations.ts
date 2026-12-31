@@ -1487,11 +1487,13 @@ export function resolveDryRun(context: OperationContext, operationId: string): b
  * @returns the parameter, undefined outside an application or during bootstrap
  */
 function useDryRunParameters(): any {
+  let parameters: any;
   try {
-    return useParameters()?.dryRun;
+    parameters = useParameters()?.dryRun;
   } catch {
-    return undefined;
+    // Outside an application or during bootstrap
   }
+  return parameters;
 }
 
 /**

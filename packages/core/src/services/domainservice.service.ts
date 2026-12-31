@@ -1206,7 +1206,10 @@ export class DomainService<
       const modelSchema = app.getSchema(modelKey) ? modelKey : "void";
       const modelInput = modelSchema === "void" ? "void" : modelSchema + "?";
       if (modelSchema === "void") {
-        this.log("WARN", `${modelKey} has no schema: its operations do not validate their input, build the application`);
+        this.log(
+          "WARN",
+          `${modelKey} has no schema: its operations do not validate their input, build the application`
+        );
       }
       const actionsName = Object.keys(Metadata.Actions);
       // Generated operations an action replaces or `@Restrict` keeps out of the domain, and the creation of an

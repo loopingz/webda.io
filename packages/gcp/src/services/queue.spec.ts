@@ -136,6 +136,24 @@ class GCPQueueTest extends QueueTest {
   }
 
   @test
+  async aConsumerSurvivesAFailedCallbackAndAnUnreadableMessage() {
+    const queue = await this.getQueue("consumer");
+    await queue.pubsub.createSubscription(queue.getParameters().topic, queue.getParameters().subscription, {
+      ackDeadlineSeconds: 10,
+      // An unreadable message is given back each time: not in a tight loop
+      retryPolicy: { minimumBackoff: { seconds: 1 }, maximumBackoff: { seconds: 2 } }
+    });
+    queue.log = (() => {}) as any;
+    await this.consumeFailures(
+      queue,
+      async body => {
+        await queue.pubsub.topic(TOPIC).publishMessage({ data: Buffer.from(body) });
+      },
+      20000
+    );
+  }
+
+  @test
   async receiveError() {
     const queue = await this.getQueue("consumer");
     await assert.rejects(() => queue.receiveMessage(), /You can only use receiveMessage in 'receiver' mode/);

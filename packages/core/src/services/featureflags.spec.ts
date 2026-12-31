@@ -28,6 +28,8 @@ import {
   unregisterOperationFeatureFlag,
   getOperationFeatureFlags,
   isFeatureEnabled,
+  isOperationCallEnabled,
+  isOperationEnabled,
   FeatureFlagProvider
 } from "./featureflags.js";
 import { FeatureFlagsService } from "./featureflags.service.js";
@@ -397,6 +399,40 @@ class FeatureFlagsTest extends WebdaApplicationTest {
       offDisabled();
       offFailure();
       offBefore();
+    }
+  }
+
+  @test
+  async aCallRefusedByATransportIsReportedLikeTheOneOfCallOperation() {
+    registerOperation("FlagTest.Reported", {
+      service: "flagService",
+      method: "testAction",
+      input: "void",
+      output: "void",
+      featureFlag: "off-flag"
+    });
+    registerOperation("FlagTest.Open", { service: "flagService", method: "testAction", input: "void", output: "void" });
+    const disabled: any[] = [];
+    const off = useCoreEvents("Webda.OperationDisabled", evt => {
+      disabled.push(evt);
+    });
+    try {
+      const ctx = new TestOpContext();
+      await ctx.init();
+      // A listing reports nothing
+      assert.strictEqual(await isOperationEnabled(ctx, "FlagTest.Reported"), false);
+      assert.deepStrictEqual(disabled, []);
+      assert.strictEqual(await isOperationCallEnabled(ctx, "FlagTest.Open"), true);
+      assert.deepStrictEqual(disabled, []);
+      assert.strictEqual(await isOperationCallEnabled(ctx, "FlagTest.Reported"), false);
+      await assert.rejects(() => callOperation(ctx, "FlagTest.Reported"), WebdaError.NotFound);
+      // The same event for both
+      assert.deepStrictEqual(
+        disabled.map(evt => [evt.context === ctx, evt.operationId, evt.flag]),
+        Array(2).fill([true, "FlagTest.Reported", "off-flag"])
+      );
+    } finally {
+      off();
     }
   }
 

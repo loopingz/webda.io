@@ -10,6 +10,7 @@ import {
   registerOperationFeatureFlag,
   registerRepository,
   runWithInstanceStorage,
+  useCoreEvents,
   User,
   WebdaError
 } from "@webda/core";
@@ -17,7 +18,7 @@ import { GraphQLObjectType } from "graphql";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { GraphQLService } from "./graphql.service.js";
-import { createFromInput, loadForAction, updateFromInput } from "./mutations.js";
+import { createFromInput, enforceModelOperationPermission, loadForAction, updateFromInput } from "./mutations.js";
 
 /**
  * Opted-in model: the static form only
@@ -449,6 +450,18 @@ describe("GraphQL permissions go through the core helper", () => {
         code: "NOT_FOUND"
       });
       assert.strictEqual((await OpenDoc.query("name = 'flagged'")).results.length, 0, "nothing is created");
+      // Reported as the call of a disabled operation is on the other transports, but not when a subscription renews
+      const disabled: string[] = [];
+      const off = useCoreEvents("Webda.OperationDisabled", ({ operationId, flag }) => {
+        disabled.push(`${operationId} ${flag}`);
+      });
+      try {
+        await error(() => createFromInput(OpenDoc, { name: "flagged" }, alice));
+        await error(() => enforceModelOperationPermission(OpenDoc, alice, "create", undefined, undefined, true));
+      } finally {
+        off();
+      }
+      assert.deepStrictEqual(disabled, ["OpenDoc.Create docs-v2"]);
 
       // Mapped from configuration on an unregistered CRUD operation: a readable object is hidden
       registerOperationFeatureFlag("OpenDoc.*", "docs-v2");

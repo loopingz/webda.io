@@ -93,10 +93,23 @@ export interface GraphQLLimits {
   socketOperations: number;
   /**
    * Operations all the WebSockets of one user run at the same time, on one node. The sockets opened without user are
-   * not added up
+   * added up per address, see `addressOperations`
    * @default 1000
    */
   userOperations: number;
+  /**
+   * Operations all the WebSockets opened without user from one address run at the same time, on one node. The address
+   * is the one the HTTP server resolves: behind a reverse proxy that is not declared as trusted, every client has the
+   * address of the proxy
+   * @default 1000
+   */
+  addressOperations: number;
+  /**
+   * WebSockets open at the same time on one node, whoever opened them. One more is refused with a `503` before it is
+   * opened
+   * @default 10000
+   */
+  sockets: number;
 }
 
 /** The limits of a service that configures none */
@@ -113,7 +126,9 @@ export const DEFAULT_LIMITS: GraphQLLimits = {
   responseSize: 10 * 1024 * 1024,
   messageSize: 1024 * 1024,
   socketOperations: 100,
-  userOperations: 1000
+  userOperations: 1000,
+  addressOperations: 1000,
+  sockets: 10_000
 };
 
 /** Items a list is assumed to hold when no query gives its page size */

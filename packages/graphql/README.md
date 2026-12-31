@@ -158,7 +158,9 @@ A request is refused before anything runs (`QUERY_TOO_COMPLEX`) when it is over 
 | `responseSize` | `10485760` | Bytes of one response or of one event of a subscription: a larger one is replaced by a `RESPONSE_TOO_LARGE` error. Checked once the result is built: `cost` is what bounds the work |
 | `messageSize` | `1048576` | Bytes of one message received on the WebSocket |
 | `socketOperations` | `100` | Operations one WebSocket runs at the same time: its subscriptions, and its queries and mutations still running. One more is answered a `TOO_MANY_SUBSCRIPTIONS` error and the socket stays open |
-| `userOperations` | `1000` | Operations all the WebSockets of one user run at the same time, on one node. The sockets opened without user are not added up: bound their number where the connections are accepted |
+| `userOperations` | `1000` | Operations all the WebSockets of one user run at the same time, on one node |
+| `addressOperations` | `1000` | Operations all the WebSockets opened without user from one address run at the same time, on one node. The address is the one the HTTP server resolves: behind a reverse proxy that is not declared as trusted, every client has the address of the proxy |
+| `sockets` | `10000` | WebSockets open at the same time on one node, whoever opened them. One more is refused with a `503` before it is opened |
 
 ```json
 { "GraphQL": { "type": "Webda/GraphQLService", "limits": { "aliases": 300, "cost": 500000 } } }

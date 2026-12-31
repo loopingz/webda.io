@@ -1495,9 +1495,14 @@ const SECRET_MASK = MASKED_VALUE;
  * Mask sensitive values in an argument (passwords, tokens, SecretString, fields marked `@Masked`, etc.)
  * @param val - value to mask
  * @param seen - tracking set for circular reference protection
+ * @param input - fields to mask, with their mask, in a value that has no class of its own
  * @returns masked value
  */
-export function maskValue(val: unknown, seen = new WeakSet<object>()): unknown {
+export function maskValue(
+  val: unknown,
+  seen = new WeakSet<object>(),
+  input: Record<string, string | undefined> = {}
+): unknown {
   if (val === null || val === undefined) {
     return val;
   }
@@ -1515,10 +1520,11 @@ export function maskValue(val: unknown, seen = new WeakSet<object>()): unknown {
   }
   seen.add(val);
   if (Array.isArray(val)) {
-    return val.map(item => maskValue(item, seen));
+    return val.map(item => maskValue(item, seen, input));
   }
-  // Fields declared @Masked on the class of the value use their mask
-  const masked = getMaskedFields(val);
+  // Fields declared @Masked on the class of the value use their mask; what comes from a request has no class, and
+  // uses the ones of the model it is the input of
+  const masked = { ...input, ...getMaskedFields(val) };
   // Object.fromEntries defines own properties: no key of the input is written through, so none reaches a prototype
   return Object.fromEntries(
     Object.entries(val).map(([key, propVal]) => [
@@ -1535,10 +1541,21 @@ export function maskValue(val: unknown, seen = new WeakSet<object>()): unknown {
 /**
  * Mask secrets in an array of arguments
  * @param args - array of arguments
+ * @param model - the model the arguments are the input of: its `@Masked` fields are masked in the arguments that
+ * are not instances of a class, as the ones read from a request
  * @returns array with secrets masked
  */
-export function maskArguments(args: unknown[]): unknown[] {
-  return args.map(arg => maskValue(arg));
+export function maskArguments(args: unknown[], model?: unknown): unknown[] {
+  let type = model;
+  if (typeof type === "string") {
+    try {
+      type = useModel(type);
+    } catch {
+      // Not a model of the application: nothing more to mask
+    }
+  }
+  const input = typeof type === "function" ? getMaskedFields(type.prototype) : {};
+  return args.map(arg => maskValue(arg, new WeakSet(), input));
 }
 
 /**
@@ -1603,7 +1620,8 @@ async function executeOperation(
   let resolvedArgs: unknown[] | undefined;
   let maskedArgs: unknown[] | undefined;
   // Masked when a listener reads them: most calls have none that does
-  const masked = () => (maskedArgs ??= resolvedArgs && maskArguments(resolvedArgs));
+  const masked = () =>
+    (maskedArgs ??= resolvedArgs && maskArguments(resolvedArgs, operations[operationId]?.context?.model));
   const withArguments = <E extends object>(event: E): E & { arguments?: unknown[] } =>
     Object.defineProperty(event, "arguments", { get: masked, enumerable: true });
   let result: any;

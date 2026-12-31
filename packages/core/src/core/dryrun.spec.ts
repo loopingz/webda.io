@@ -25,6 +25,7 @@ import { useApplication } from "../application/hooks.js";
 import { runAsSystem, runWithContext, useCurrentUser, useCurrentUserId } from "../contexts/execution.js";
 import { useDryRun, runDryRun } from "../contexts/dryrun.js";
 import { useCoreEvents } from "../events/events.js";
+import { Masked } from "../models/decorator.js";
 import { AuditService } from "../services/audit.model.js";
 import { useWorkerOutput, type WorkerMessage } from "@webda/workout";
 import * as WebdaError from "../errors/errors.js";
@@ -423,6 +424,39 @@ class DryRunTest extends WebdaApplicationTest {
     assert.strictEqual(payloadArg.password, "********");
     assert.strictEqual(payloadArg.token, "********");
     assert.strictEqual(payloadArg.secretData, "********");
+  }
+
+  @test
+  async maskedFieldsOfTheModelInARequest() {
+    this.registerOps();
+    /** A model with fields that are not shown */
+    class PaymentCard {
+      @Masked("XXXX-XXXX-XXXX-____")
+      number: string = "";
+      @Masked
+      pin: string = "";
+    }
+    registerOperation("Card.Pay", {
+      service: "DryTarget",
+      method: "deleteWithArgs",
+      input: "deleteWithArgsInput",
+      output: "void",
+      dryRun: "skip",
+      context: { model: PaymentCard }
+    } as any);
+    const events: any[] = [];
+    const off = useCoreEvents("Webda.OperationDryRun", event => void events.push(event.arguments));
+    const ctx = new OperationContext();
+    // As a request gives it: an object that is not an instance of the model
+    ctx.setParameters({ uuid: "card-1", payload: { number: "1234-5678-9012-3456", pin: "0000", label: "mine" } });
+    try {
+      await runDryRun(() => callOperation(ctx, "Card.Pay"), ctx);
+    } finally {
+      off();
+    }
+    const expected = ["card-1", { number: "XXXX-XXXX-XXXX-3456", pin: "********", label: "mine" }];
+    assert.deepStrictEqual(JSON.parse(ctx.getOutput()).arguments, expected);
+    assert.deepStrictEqual(events, [expected]);
   }
 
   @test

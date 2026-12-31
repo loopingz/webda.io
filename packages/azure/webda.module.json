@@ -731,7 +731,7 @@
           },
           "requestIdHeader": {
             "default": "x-request-id",
-            "description": "Request ID header",
+            "description": "Response header that carries the id of the Functions invocation, none when empty",
             "type": "string"
           },
           "requestLimit": {
@@ -1046,7 +1046,8 @@
             "type": "string"
           },
           "deploymentTimeout": {
-            "description": "Deployment timeout",
+            "default": 600000,
+            "description": "Milliseconds the deployer waits for the package to be deployed",
             "type": "number"
           },
           "endpoint": {
@@ -1676,7 +1677,7 @@
           },
           "partitionKey": {
             "default": "/id",
-            "description": "Partition key",
+            "description": "Partition key path of the container: `/id`, or `/<field>` for a top-level field of the primary key of the model",
             "type": "string"
           },
           "slowQueryLogLevel": {

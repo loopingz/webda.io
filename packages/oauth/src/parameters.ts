@@ -240,7 +240,7 @@ export class OAuthServerParameters extends ServiceParameters {
    */
   clientMetadataTimeout: number;
   /**
-   * Client metadata cache TTL
+   * Seconds a Client ID Metadata Document is kept before it is read again
    * @default 3600
    */
   clientMetadataCacheTtl: number;
@@ -279,7 +279,7 @@ export class OAuthServerParameters extends ServiceParameters {
   consentUrl?: string;
   /** Device code entry UI; defaults to the built-in page */
   deviceUrl?: string;
-  /** Result UI; defaults to the built-in page */
+  /** Page shown at the end of the device flow; defaults to the built-in page */
   resultUrl?: string;
   /** Access token lifetime (s); defaults to TokenService */
   accessTtl?: number;
@@ -306,7 +306,7 @@ export class OAuthServerParameters extends ServiceParameters {
    */
   rememberConsent: boolean;
   /**
-   * Remember consent TTL
+   * Seconds a consent is remembered, with `rememberConsent`
    * @default 7776000
    */
   rememberConsentTtl: number;

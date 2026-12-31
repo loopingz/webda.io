@@ -101,30 +101,25 @@ const storeEvents = ["Store.PartialUpdated", "Store.Saved", "Store.PatchUpdated"
  */
 export class ClusterServiceParameters extends ServiceParameters {
   /**
-   * Pubsub
+   * Name of the pub/sub service the instances exchange their messages on
    * @default "PubSub"
    */
   pubsub: string;
   /**
-   * TTL
+   * Milliseconds after its last keep alive a member is removed from the members (defaults to twice `keepAlive`)
    * @default 2*${keepAlive}
    */
   ttl: number;
   /**
-   * Keep alive
+   * Milliseconds between two keep alive messages of this instance
    * @default 30000
    */
   keepAlive: number;
   /**
-   * Display code alert when code is out of sync
+   * Warn when a message names a service, a model or an event this instance does not have: once when not set, at
+   * each message with `true`, never with `false`
    *
-   * Can be disabled by setting it to false - in case different code is subscribing to
-   * the same pubsub
-   *
-   * If undefined it will display the alert only once
-   *
-   * true will force it to display every time
-   * @param params
+   * Set it to false when applications with different code share the pub/sub
    */
   unsyncCodeAlert?: boolean;
   /**

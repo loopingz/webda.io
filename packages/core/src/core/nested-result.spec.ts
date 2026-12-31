@@ -1,11 +1,12 @@
 import { suite, test } from "@webda/test";
+import { MemoryLogger, useWorkerOutput } from "@webda/workout";
 import * as assert from "assert";
 import { WebdaApplicationTest } from "../test/index.js";
 import { TestApplication } from "../test/objects.js";
 import { Service } from "../services/service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { OperationContext } from "../contexts/operationcontext.js";
-import { useContext } from "../contexts/execution.js";
+import { runAsSystem, useContext } from "../contexts/execution.js";
 import { useApplication } from "../application/hooks.js";
 import { callOperation, registerOperation, type CallOperationOptions } from "./operations.js";
 
@@ -45,6 +46,46 @@ class NestingService extends Service {
     return { from: "inner" };
   }
 
+  /** What each `Nest.Slow*` operation read on its context, before and after it waited */
+  seen: { [operationId: string]: unknown[] } = {};
+  /** Resolved once both `Nest.Slow*` operations run */
+  bothStarted?: { count: number; promise: Promise<void>; resolve: () => void };
+
+  async both(): Promise<unknown> {
+    const context = useContext<OperationContext>();
+    let resolve: () => void;
+    const promise = new Promise<void>(done => (resolve = done));
+    this.bothStarted = { count: 0, promise, resolve };
+    await Promise.all([callOperation(context, "Nest.SlowA"), callOperation(context, "Nest.SlowB")]);
+    // A call made once both returned is still one of this operation
+    await callOperation(context, "Nest.Inner");
+    return { from: context.getExtension("operation"), context: context.getExtension("operationContext") };
+  }
+
+  async slow(): Promise<unknown> {
+    const context = useContext<OperationContext>();
+    const operationId = context.getExtension<string>("operation");
+    const read = () => [context.getExtension("operation"), context.getExtension("operationContext").name];
+    this.seen[operationId] = read();
+    if (++this.bothStarted.count === 2) this.bothStarted.resolve();
+    await this.bothStarted.promise;
+    this.seen[operationId].push(...read());
+    return { from: operationId };
+  }
+
+  async quiet(): Promise<void> {
+    await callOperation(useContext<OperationContext>(), this.inner, this.options(this.taken));
+  }
+
+  async throughSystem(): Promise<void> {
+    await runAsSystem(() => callOperation(useContext<OperationContext>(), "Nest.Relay", { takeResult: () => {} }));
+  }
+
+  async relay(): Promise<unknown> {
+    await callOperation(this.context, "Nest.Inner");
+    return { from: "relay" };
+  }
+
   async write(): Promise<unknown> {
     this.written++;
     return { from: "write" };
@@ -75,6 +116,12 @@ class NestedOperationResultTest extends WebdaApplicationTest {
       ["Nest.Outer", "outer", {}],
       ["Nest.Delegate", "delegate", {}],
       ["Nest.Inner", "read", {}],
+      ["Nest.Both", "both", { context: { name: "both" } }],
+      ["Nest.SlowA", "slow", { context: { name: "a" } }],
+      ["Nest.SlowB", "slow", { context: { name: "b" } }],
+      ["Nest.Quiet", "quiet", {}],
+      ["Nest.ThroughSystem", "throughSystem", {}],
+      ["Nest.Relay", "relay", {}],
       ["Nest.Write", "write", {}],
       ["Nest.Stream", "stream", { generator: true }]
     ] as const) {
@@ -86,7 +133,8 @@ class NestedOperationResultTest extends WebdaApplicationTest {
       options: () => ({}),
       context: undefined,
       taken: [],
-      written: 0
+      written: 0,
+      seen: {}
     });
   }
 
@@ -146,6 +194,84 @@ class NestedOperationResultTest extends WebdaApplicationTest {
       arguments: []
     });
     assert.strictEqual(this.service.written, 0);
+  }
+
+  @test
+  async aDryCallHandsItsReportToTakeResult() {
+    const ctx = new OperationContext();
+    await ctx.init();
+    const taken: unknown[] = [];
+    await callOperation(ctx, "Nest.Write", { takeResult: result => void taken.push(result) });
+    assert.deepStrictEqual(taken, [{ dryRun: true, operationId: "Nest.Write", arguments: [] }]);
+    assert.strictEqual(ctx.getOutput(), undefined);
+    assert.strictEqual(this.service.written, 0);
+  }
+
+  @test
+  async concurrentNestedCallsKeepTheirOwnState() {
+    assert.deepStrictEqual(await this.call("Nest.Both"), { from: "Nest.Both", context: { name: "both" } });
+    assert.deepStrictEqual(this.service.seen, {
+      "Nest.SlowA": ["Nest.SlowA", "a", "Nest.SlowA", "a"],
+      "Nest.SlowB": ["Nest.SlowB", "b", "Nest.SlowB", "b"]
+    });
+  }
+
+  /**
+   * @param fn - what to run
+   * @returns the warnings about a dropped result logged meanwhile
+   */
+  async droppedResults(fn: () => Promise<unknown>): Promise<string[]> {
+    const logger = new MemoryLogger(useWorkerOutput(), "WARN");
+    try {
+      await fn();
+    } finally {
+      logger.close();
+    }
+    return logger
+      .getLogs()
+      .map(message => JSON.stringify(message))
+      .filter(line => line.includes("drops the result of"));
+  }
+
+  @test
+  async anAnswerLostInANestedCallIsReportedOnce() {
+    const logs = await this.droppedResults(async () => {
+      assert.strictEqual(await this.call("Nest.Quiet"), undefined);
+      assert.strictEqual(await this.call("Nest.Quiet"), undefined);
+    });
+    assert.strictEqual(logs.length, 1);
+    assert.match(logs[0], /Operation Nest\.Quiet answers nothing and drops the result of Nest\.Inner.*writeResult/);
+    // A dry report that went nowhere is one too
+    this.service.inner = "Nest.Write";
+    const dry = await this.droppedResults(() => this.call("Nest.Quiet"));
+    assert.strictEqual(dry.length, 1);
+    assert.match(dry[0], /drops the result of Nest\.Write/);
+  }
+
+  @test
+  async aResultThatIsUsedIsNotReported() {
+    const logs = await this.droppedResults(async () => {
+      // The caller answers
+      await this.call("Nest.Outer");
+      // The caller reads the result
+      this.service.inner = "Nest.Read2";
+      registerOperation("Nest.Read2", { service: "Nest", method: "read", input: "void", output: "void" } as any);
+      this.service.options = taken => ({ takeResult: result => taken.push(result) });
+      await this.call("Nest.Quiet");
+    });
+    assert.deepStrictEqual(logs, []);
+  }
+
+  @test
+  async aCallThroughAnotherContextIsStillNested() {
+    const ctx = new OperationContext();
+    await ctx.init();
+    this.service.context = ctx;
+    const logs = await this.droppedResults(() => callOperation(ctx, "Nest.ThroughSystem"));
+    // Nest.Inner ran on the context of Nest.ThroughSystem, two calls below it: it did not answer for it
+    assert.strictEqual(ctx.getOutput(), undefined);
+    assert.strictEqual(logs.length, 1);
+    assert.match(logs[0], /Operation Nest\.ThroughSystem answers nothing and drops the result of Nest\.Inner/);
   }
 
   @test

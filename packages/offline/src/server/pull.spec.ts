@@ -243,6 +243,53 @@ class PullTest extends SyncTest {
   }
 
   @test
+  async aChangeWrittenBehindAFullPageIsDelivered() {
+    this.sync.getParameters().overlap = "5s";
+    const base = Date.now() + 100_000;
+    const now = vi.spyOn(Date, "now").mockReturnValue(base);
+    try {
+      const cursor = await this.start();
+      for (let i = 0; i < 3; i++) await Note.create({ title: `n${i}`, status: "open" } as any);
+      // A full page, read past the settle point (now - overlap): its cursor moves to its last entry
+      now.mockReturnValue(base + 1000);
+      const first = await this.op("Sync.Pull", { scopes: MINE, cursor, limit: 3 });
+      assert.strictEqual(first.hasMore, true);
+      assert.ok(first.cursor > cursor, "a hasMore page moves the cursor forward");
+      // Another server, whose write started before these, ends it now: its entry sorts before the cursor
+      now.mockReturnValue(base - 1000);
+      (this.sync as any).lastMs = 0;
+      const late = await Note.create({ title: "late", status: "open" } as any);
+      // The client goes on, later than the overlap
+      now.mockReturnValue(base + 10_000);
+      (this.sync as any).lastMs = 0;
+      const after = await Note.create({ title: "after", status: "open" } as any);
+      const seen = new Set<string>();
+      let next = first.cursor;
+      for (let pulls = 0; pulls < 2; pulls++) {
+        let more = true;
+        let pages = 0;
+        while (more) {
+          const res = await this.op("Sync.Pull", { scopes: MINE, cursor: next, limit: 3 });
+          res.upserts.forEach(u => seen.add(u.ref.key));
+          more = res.hasMore;
+          if (more) assert.ok(res.cursor > next, "a hasMore page moves the cursor forward");
+          next = res.cursor;
+          assert.ok(++pages < 10, "paging terminates");
+        }
+      }
+      assert.ok(seen.has(after.uuid));
+      assert.ok(seen.has(late.uuid), "a change written behind a full page should be delivered");
+      // Once every page is read below the settle point, the cursor no longer comes back
+      now.mockReturnValue(base + 100_000);
+      const settled = await this.op("Sync.Pull", { scopes: MINE, cursor: next, limit: 3 });
+      const idle = await this.op("Sync.Pull", { scopes: MINE, cursor: settled.cursor, limit: 3 });
+      assert.deepStrictEqual([idle.upserts.length, idle.hasMore, idle.cursor], [0, false, settled.cursor]);
+    } finally {
+      now.mockRestore();
+    }
+  }
+
+  @test
   async rejectsBadScopes() {
     await assert.rejects(() => this.op("Sync.Pull", { scopes: [] }), /scope/i);
     await assert.rejects(() => this.op("Sync.Pull", { scopes: [{ model: "Webda/SyncChange" }] }), /not synced/);

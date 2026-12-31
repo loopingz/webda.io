@@ -2193,7 +2193,7 @@ These changes came between two release candidates of Webda 4: check them when yo
 ### Kubernetes Lease of the crons
 
 With a cluster service, `CronService` no longer follows the lease of the application: it has its own,
-[named `cron`](../Modules/core/Cluster.md#named-leases), that only the replicas running `webda cron` compete for. For
+[named `cron`](../Modules/core/Cluster.md#named-leases), that only the replicas running `CronService.run()` compete for. For
 `KubernetesClusterService` it is another Lease object, `<leaseName>-cron` (`leader-cron` by default), and a
 `MigrationStore` with `autoStart` takes `<leaseName>-migration-<store name>` the same way.
 
@@ -2274,7 +2274,7 @@ only when a message was moved. See [Queues](../Modules/core/Queues.md).
 
 ### Google Cloud queue
 
-- An error of the subscription of `GoogleCloudQueue.consume()` (the subscription was deleted, the credentials are
+- An error of the subscription of `GCPQueue.consume()` (the subscription was deleted, the credentials are
   refused) rejects the promise of the consumer, after an `ERROR` log: it used to end the process as an uncaught error.
   Await the consumer, or handle its rejection, to restart it.
 - In `receiver` mode, `receiveMessage()` answers without a message that cannot be read, and gives it back to

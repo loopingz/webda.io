@@ -26,11 +26,13 @@ a AND b OR c AND d is equivalent to (a AND b) OR (c AND d)
 
 ## Order By
 
-`ORDER BY` sorts the results the same way on every store, and is never skipped: a `null` or missing value first when
+`ORDER BY` is never skipped, and sorts the values the same way on every store: a `null` or missing value first when
 ascending and last when descending, then the numbers by value, then the texts by code unit (uppercase before lowercase,
 whatever the collation of the database), a date as its ISO 8601 text. Objects with the same values are sorted by
-primary key. See [the store contract](../../Modules/core/Stores.md#what-every-store-does-the-same) for what each store
-does when its database cannot sort a query.
+primary key, with two exceptions: Firestore sorts them by key in the direction of the last field (descending after
+`DESC`), and Cosmos DB returns them in its own order when it sorts on one field. See
+[the store contract](../../Modules/core/Stores.md#what-every-store-does-the-same) for these differences and for what
+each store does when its database cannot sort a query.
 
 ## Limit and Offset
 

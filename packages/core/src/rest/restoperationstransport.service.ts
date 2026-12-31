@@ -159,6 +159,13 @@ export class RESTOperationsTransportParameters extends OperationsTransportParame
    */
   webSocketMaxQueuedBytes?: number;
   /**
+   * Most WebSockets of bidirectional operations open at the same time on one node, the upgrades being checked included;
+   * one more is refused with a 503 before anything is read of its request
+   *
+   * @default 10000
+   */
+  webSocketMaxSockets?: number;
+  /**
    * Milliseconds between two keep-alive comments on an open `text/event-stream` response of a server-streaming
    * operation (0 disables them)
    *
@@ -216,6 +223,8 @@ export class RESTOperationsTransport<
   webSocketRoutes: Map<string, string> = new Map();
   /** Shared WebSocket server (noServer: upgrades come from the HttpServer) */
   private webSocketServer?: WebSocketServer;
+  /** WebSockets open or whose upgrade is being checked */
+  private webSockets = 0;
   /** HTTP servers the upgrade listener is already attached to */
   private webSocketServers: WeakSet<Server> = new WeakSet();
   /**
@@ -280,10 +289,15 @@ export class RESTOperationsTransport<
         const opId = this.webSocketOperationOf(req.url ?? "/");
         // Not ours (GraphQL subscriptions...): leave the socket to the other listeners
         if (!opId) return;
-        this.upgradeOperation(opId, server, req, socket, head).catch(err => {
-          useLog("ERROR", "WebSocket upgrade failed", opId, err);
-          socket.destroy();
-        });
+        // Before anything is read of the request: each socket keeps an operation running, whoever opened it
+        if (this.webSockets >= this.parameters.webSocketMaxSockets) return this.refuseUpgrade(socket, 503);
+        this.webSockets++;
+        this.upgradeOperation(opId, server, req, socket, head)
+          .catch(err => {
+            useLog("ERROR", "WebSocket upgrade failed", opId, err);
+            socket.destroy();
+          })
+          .finally(() => this.webSockets--);
       });
     });
   }

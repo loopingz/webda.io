@@ -2765,6 +2765,11 @@
             "description": "Most unconsumed messages a bidirectional operation may have queued; above it the socket closes with 4413",
             "type": "number"
           },
+          "webSocketMaxSockets": {
+            "default": 10000,
+            "description": "Most WebSockets of bidirectional operations open at the same time on one node, the upgrades being checked included;\none more is refused with a 503 before anything is read of its request",
+            "type": "number"
+          },
           "openapi": {
             "type": "object",
             "additionalProperties": true

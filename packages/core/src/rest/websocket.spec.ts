@@ -558,6 +558,50 @@ class WebSocketOperationTest extends WebdaApplicationTest {
   }
 
   @test
+  async aNodeOpensABoundedNumberOfSockets() {
+    const url = await this.url();
+    const rest = useService("RESTService" as any) as any;
+    const router = useRouter();
+    const check = router.checkRequest;
+    let release = false;
+    const attempt = (ws: WebSocket) =>
+      new Promise<number | string>(resolve =>
+        ws.once("unexpected-response", (_req, res) => resolve(res.statusCode!)).once("open", () => resolve("open"))
+      );
+    rest.parameters.webSocketMaxSockets = 2;
+    try {
+      const first = new WebSocket(`ws://${url}/ws/connect`);
+      assert.strictEqual(await attempt(first), "open");
+      // An upgrade that is still checked has its place
+      router.checkRequest = async () => {
+        await until(() => release);
+        return true;
+      };
+      const second = new WebSocket(`ws://${url}/ws/connect`);
+      const pending = attempt(second);
+      await until(() => rest.webSockets === 2);
+      router.checkRequest = check;
+      assert.strictEqual(await attempt(new WebSocket(`ws://${url}/ws/connect`)), 503);
+      release = true;
+      assert.strictEqual(await pending, "open");
+      // A socket that closes frees its place
+      const closed = watch(first).closed;
+      first.send(JSON.stringify({ frame: "bye" }));
+      await closed;
+      await until(() => rest.webSockets === 1);
+      const third = new WebSocket(`ws://${url}/ws/connect`);
+      assert.strictEqual(await attempt(third), "open");
+      second.close();
+      third.close();
+      await until(() => rest.webSockets === 0);
+    } finally {
+      release = true;
+      router.checkRequest = check;
+      delete rest.parameters.webSocketMaxSockets;
+    }
+  }
+
+  @test
   async aRefusalAfterTheUpgradeClosesTheSocket() {
     const url = await this.url();
     // What refuses once the caller is authorized comes after the upgrade is accepted

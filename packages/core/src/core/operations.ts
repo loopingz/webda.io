@@ -360,11 +360,8 @@ async function askOperation(
     return { answer: false };
   }
   let answer: true | string | false = false;
-  try {
-    if (!(await isOperationEnabled(context, operationId, operation))) {
-      return { answer: false };
-    }
-  } catch {
+  // A flag that cannot be read turns the operation off
+  if (!(await isOperationEnabled(context, operationId, operation).catch(() => false))) {
     return { answer: false };
   }
   let error: Error | undefined;

@@ -56,10 +56,16 @@ class NestingService extends Service {
     let resolve: () => void;
     const promise = new Promise<void>(done => (resolve = done));
     this.bothStarted = { count: 0, promise, resolve };
+    // What the operation keeps on its context is not cleared by the ones it calls
+    context.setExtension("event", "kept");
     await Promise.all([callOperation(context, "Nest.SlowA"), callOperation(context, "Nest.SlowB")]);
     // A call made once both returned is still one of this operation
     await callOperation(context, "Nest.Inner");
-    return { from: context.getExtension("operation"), context: context.getExtension("operationContext") };
+    return {
+      from: context.getExtension("operation"),
+      context: context.getExtension("operationContext"),
+      event: context.getExtension("event")
+    };
   }
 
   async slow(): Promise<unknown> {
@@ -210,7 +216,11 @@ class NestedOperationResultTest extends WebdaApplicationTest {
 
   @test
   async concurrentNestedCallsKeepTheirOwnState() {
-    assert.deepStrictEqual(await this.call("Nest.Both"), { from: "Nest.Both", context: { name: "both" } });
+    assert.deepStrictEqual(await this.call("Nest.Both"), {
+      from: "Nest.Both",
+      context: { name: "both" },
+      event: "kept"
+    });
     assert.deepStrictEqual(this.service.seen, {
       "Nest.SlowA": ["Nest.SlowA", "a", "Nest.SlowA", "a"],
       "Nest.SlowB": ["Nest.SlowB", "b", "Nest.SlowB", "b"]

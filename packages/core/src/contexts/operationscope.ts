@@ -34,6 +34,9 @@ export type OperationScope = {
 
 /**
  * The extensions of a context that describe the operation that runs: each call has its own
+ *
+ * `operationStreaming` and the renewal of the authorization are not among them: they describe the answer of the
+ * context, which is the one of the operation its transport called, and are read once the call returned.
  */
 export const OPERATION_SCOPED_EXTENSIONS: ReadonlySet<string> = new Set([
   "operation",

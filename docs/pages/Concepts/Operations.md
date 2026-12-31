@@ -691,6 +691,11 @@ returns (`context.getExtension("operation")`) are those of the nested operation;
 the call returns. Each call keeps them for itself: several operations called at the same time on one context
 (`Promise.all`) each read their own, and none of them answers for the caller.
 
+What describes the answer of the context stays shared by every call on it: `operationStreaming`, set once an
+operation streams its result on the context, and the renewal of the authorization of a long stream, which asks again
+for the operation the transport called and not for the ones it calls. Give each operation a context of its own when
+several of them are called at the same time on behalf of a transport, as the GraphQL service does for its fields.
+
 ## The same call on every transport
 
 Every transport ends in `callOperation`: what the sections above describe does not depend on how the call came in.

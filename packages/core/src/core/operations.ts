@@ -1862,6 +1862,8 @@ async function executeOperation(
     context.setExtension("operation", operationId);
     await checkOperation(context, operationId, options.prepareInput);
     context.setExtension("operationContext", operations[operationId].context || {});
+    // One for the context: the stream of a transport is the one of the operation it called, and the operations that
+    // one calls run under its renewal
     if (!context.getExtension(OPERATION_RENEWAL)) {
       const input = context.getExtension("operationResolvedInput");
       renewed = true;
@@ -2020,7 +2022,8 @@ async function executeOperation(
       context.setExtension(OPERATION_RENEWAL, undefined);
     }
     context.setExtension("operationDisabled", undefined);
-    context.setExtension("event", undefined);
+    // Left to the operation its transport called: one it calls does not clear what it keeps there
+    if (depth === 0) context.setExtension("event", undefined);
     context.setExtension(DECLARED_SUBJECT, callerSubject);
   }
 }

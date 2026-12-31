@@ -88,7 +88,7 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::int + $1)::text::jsonb)::jsonb, '{other}', (COALESCE(data->>'other','0')::int + $2)::text::jsonb)::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$3 AND (lower(data->>'__type') IN ('test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel'))",
+    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::numeric + $1)::text::jsonb)::jsonb, '{other}', (COALESCE(data->>'other','0')::numeric + $2)::text::jsonb)::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$3 AND (lower(data->>'__type') IN ('test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel')) AND (NULLIF(data #> '{count}', 'null'::jsonb) IS NULL OR jsonb_typeof(NULLIF(data #> '{count}', 'null'::jsonb)) = 'number') AND (NULLIF(data #> '{other}', 'null'::jsonb) IS NULL OR jsonb_typeof(NULLIF(data #> '{other}', 'null'::jsonb)) = 'number')",
     "values": [
       2,
       -1,
@@ -96,7 +96,7 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::int + $1)::text::jsonb)::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel'))",
+    "q": "UPDATE animals SET data = jsonb_set(jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::numeric + $1)::text::jsonb)::jsonb, '{_lastUpdate}', '"2026-01-01T00:00:00.000Z"'::jsonb) WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel')) AND (NULLIF(data #> '{count}', 'null'::jsonb) IS NULL OR jsonb_typeof(NULLIF(data #> '{count}', 'null'::jsonb)) = 'number')",
     "values": [
       1,
       "a",
@@ -138,7 +138,7 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     ],
   },
   {
-    "q": "UPDATE animals SET data = jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::int + $1)::text::jsonb)::jsonb WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel'))",
+    "q": "UPDATE animals SET data = jsonb_set(data, '{count}', (COALESCE(data->>'count','0')::numeric + $1)::text::jsonb)::jsonb WHERE uuid=$2 AND (lower(data->>'__type') IN ('test/animal', 'test/dog') OR data->>'__type' IS NULL OR data->>'__type' = '' OR lower(data->>'__type') IN ('webda/coremodel', 'coremodel')) AND (NULLIF(data #> '{count}', 'null'::jsonb) IS NULL OR jsonb_typeof(NULLIF(data #> '{count}', 'null'::jsonb)) = 'number')",
     "values": [
       2,
       "a",
@@ -317,13 +317,13 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     "values": [],
   },
   {
-    "q": "SELECT * FROM animals WHERE (data#>>'{a,b}' = $1) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY data#>>'{a,b}' DESC, data#>>'{n}' ASC, uuid LIMIT 5 OFFSET 10",
+    "q": "SELECT * FROM animals WHERE (data#>>'{a,b}' = $1) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY CASE WHEN NULLIF(data #> '{a,b}', 'null'::jsonb) IS NULL THEN NULL WHEN jsonb_typeof(NULLIF(data #> '{a,b}', 'null'::jsonb)) = 'number' THEN 1 WHEN jsonb_typeof(NULLIF(data #> '{a,b}', 'null'::jsonb)) = 'string' THEN 2 ELSE 3 END DESC NULLS LAST, CASE WHEN jsonb_typeof(NULLIF(data #> '{a,b}', 'null'::jsonb)) = 'number' THEN (NULLIF(data #> '{a,b}', 'null'::jsonb))::numeric END DESC NULLS LAST, (CASE WHEN jsonb_typeof(NULLIF(data #> '{a,b}', 'null'::jsonb)) = 'string' THEN NULLIF(data #> '{a,b}', 'null'::jsonb) #>> '{}' END) COLLATE "C" DESC NULLS LAST, NULLIF(data #> '{a,b}', 'null'::jsonb) DESC NULLS LAST, CASE WHEN NULLIF(data #> '{n}', 'null'::jsonb) IS NULL THEN NULL WHEN jsonb_typeof(NULLIF(data #> '{n}', 'null'::jsonb)) = 'number' THEN 1 WHEN jsonb_typeof(NULLIF(data #> '{n}', 'null'::jsonb)) = 'string' THEN 2 ELSE 3 END ASC NULLS FIRST, CASE WHEN jsonb_typeof(NULLIF(data #> '{n}', 'null'::jsonb)) = 'number' THEN (NULLIF(data #> '{n}', 'null'::jsonb))::numeric END ASC NULLS FIRST, (CASE WHEN jsonb_typeof(NULLIF(data #> '{n}', 'null'::jsonb)) = 'string' THEN NULLIF(data #> '{n}', 'null'::jsonb) #>> '{}' END) COLLATE "C" ASC NULLS FIRST, NULLIF(data #> '{n}', 'null'::jsonb) ASC NULLS FIRST, uuid LIMIT 5 OFFSET 10",
     "values": [
       "x",
     ],
   },
   {
-    "q": "SELECT * FROM items WHERE data#>>'{a,b}' = $1 ORDER BY data#>>'{a,b}' DESC, data#>>'{n}' ASC, uuid LIMIT 5 OFFSET 10",
+    "q": "SELECT * FROM items WHERE data#>>'{a,b}' = $1 ORDER BY CASE WHEN NULLIF(data #> '{a,b}', 'null'::jsonb) IS NULL THEN NULL WHEN jsonb_typeof(NULLIF(data #> '{a,b}', 'null'::jsonb)) = 'number' THEN 1 WHEN jsonb_typeof(NULLIF(data #> '{a,b}', 'null'::jsonb)) = 'string' THEN 2 ELSE 3 END DESC NULLS LAST, CASE WHEN jsonb_typeof(NULLIF(data #> '{a,b}', 'null'::jsonb)) = 'number' THEN (NULLIF(data #> '{a,b}', 'null'::jsonb))::numeric END DESC NULLS LAST, (CASE WHEN jsonb_typeof(NULLIF(data #> '{a,b}', 'null'::jsonb)) = 'string' THEN NULLIF(data #> '{a,b}', 'null'::jsonb) #>> '{}' END) COLLATE "C" DESC NULLS LAST, NULLIF(data #> '{a,b}', 'null'::jsonb) DESC NULLS LAST, CASE WHEN NULLIF(data #> '{n}', 'null'::jsonb) IS NULL THEN NULL WHEN jsonb_typeof(NULLIF(data #> '{n}', 'null'::jsonb)) = 'number' THEN 1 WHEN jsonb_typeof(NULLIF(data #> '{n}', 'null'::jsonb)) = 'string' THEN 2 ELSE 3 END ASC NULLS FIRST, CASE WHEN jsonb_typeof(NULLIF(data #> '{n}', 'null'::jsonb)) = 'number' THEN (NULLIF(data #> '{n}', 'null'::jsonb))::numeric END ASC NULLS FIRST, (CASE WHEN jsonb_typeof(NULLIF(data #> '{n}', 'null'::jsonb)) = 'string' THEN NULLIF(data #> '{n}', 'null'::jsonb) #>> '{}' END) COLLATE "C" ASC NULLS FIRST, NULLIF(data #> '{n}', 'null'::jsonb) ASC NULLS FIRST, uuid LIMIT 5 OFFSET 10",
     "values": [
       "x",
     ],

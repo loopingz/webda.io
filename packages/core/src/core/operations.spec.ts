@@ -1766,11 +1766,11 @@ class CallOperationReturnValueTest extends WebdaApplicationTest {
     const succeeded: string[] = [];
     const stop = useCoreEvents("Webda.OperationSuccess", ({ operationId }) => void succeeded.push(operationId));
     try {
-      await callOperation(ctx, "ReturnSvc.TakenObject", { takeResult: result => void taken.push(result) });
+      await callOperation(ctx, "ReturnSvc.TakenObject", { takeResult: (result, info) => void taken.push(result, info) });
     } finally {
       stop();
     }
-    assert.deepStrictEqual(taken, [{ name: "test", count: 42 }]);
+    assert.deepStrictEqual(taken, [{ name: "test", count: 42 }, { dryRun: false }]);
     // Nothing is written: the transport answers
     assert.strictEqual(ctx.getOutput(), undefined);
     assert.deepStrictEqual(succeeded, ["ReturnSvc.TakenObject"]);

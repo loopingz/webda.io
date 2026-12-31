@@ -676,8 +676,9 @@ async checkout(cart: string): Promise<Receipt> {
   answers nothing itself (it returns nothing and wrote nothing), a warning names both operations, once per pair: the
   request has an empty answer. Pass `writeResult: true`, or a `takeResult` that ignores the result when it is not
   needed.
-- A call that runs dry hands its `DryRunResult` to `takeResult`, nested or not: with `takeResult` nothing is written
-  on the context.
+- A call that a dry run skips hands its `DryRunResult` to `takeResult`, nested or not, with `{ dryRun: true }` as
+  second argument (`takeResult: (result, { dryRun }) => …`), for a caller that would take the report for what the
+  method returns: with `takeResult` nothing is written on the context.
 - `writeResult: true` asks the nested operation to answer for its caller: its result, or its `DryRunResult`, is written
   on the context, and its chunks when it streams. The caller then returns nothing.
 - A nested operation that streams its result needs somewhere to write it: without `writeResult` or a context of its own

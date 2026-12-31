@@ -201,8 +201,9 @@ class NestedOperationResultTest extends WebdaApplicationTest {
     const ctx = new OperationContext();
     await ctx.init();
     const taken: unknown[] = [];
-    await callOperation(ctx, "Nest.Write", { takeResult: result => void taken.push(result) });
-    assert.deepStrictEqual(taken, [{ dryRun: true, operationId: "Nest.Write", arguments: [] }]);
+    await callOperation(ctx, "Nest.Write", { takeResult: (result, info) => void taken.push(result, info) });
+    // The caller is told that it is a report, not what the method returns
+    assert.deepStrictEqual(taken, [{ dryRun: true, operationId: "Nest.Write", arguments: [] }, { dryRun: true }]);
     assert.strictEqual(ctx.getOutput(), undefined);
     assert.strictEqual(this.service.written, 0);
   }

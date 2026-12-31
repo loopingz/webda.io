@@ -1729,8 +1729,11 @@ export type CallOperationOptions = {
    * Receives what the method returned, as it returned it, in place of the context: nothing is written. For a transport
    * that builds its answer from the objects themselves and gives them their public form on its own (GraphQL resolves
    * the fields of a model on the object). A streamed result is still written chunk by chunk
+   *
+   * A call that a dry run skips hands its `DryRunResult` in place of a result: `info.dryRun` tells, for a caller that
+   * would take it for what the method returns
    */
-  takeResult?: (result: unknown) => void;
+  takeResult?: (result: unknown, info: { dryRun: boolean }) => void;
   /**
    * For an operation called by another one on the context of its caller: write its result on that context, as the
    * answer of the caller. Without it such a call writes nothing: what the method returned (or the report of a dry call)
@@ -1904,7 +1907,7 @@ async function executeOperation(
       };
       const streaming = getOperationStreaming(opDef);
       if (options.takeResult) {
-        options.takeResult(dryResult);
+        options.takeResult(dryResult, { dryRun: true });
       } else if (!answers) {
         noteUnusedResult(scope);
       } else {
@@ -1968,7 +1971,7 @@ async function executeOperation(
           if (context.write(await toOperationOutputAsync(chunk)) === false) await context.drained();
         }
       } else if (options.takeResult) {
-        options.takeResult(result);
+        options.takeResult(result, { dryRun: false });
       } else if (answers && context.getOutput() === undefined) {
         // Normal return — write to context only if nothing written yet, built as the caller (a DTO may depend on it)
         const output = await toOperationOutputAsync(result);

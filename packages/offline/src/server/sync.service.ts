@@ -18,6 +18,7 @@ import {
   getParentRelation,
   isInstanceRestricted,
   isModelRestricted,
+  mergePermissionQuery,
   modelDTO,
   assertVisibleFields,
   serializeSubjectKey,
@@ -33,6 +34,7 @@ import {
   useModelMetadata,
   useRepository,
   sanitizeModelInput,
+  keepNestedProtected,
   sanitizeModelText,
   sanitizeQueryLiterals,
   sealContinuationToken,
@@ -940,19 +942,24 @@ export class SyncService extends Service<SyncServiceParameters> {
   })
   async snapshot(scope: SyncScope, continuationToken?: string): Promise<SnapshotResponse> {
     const [valid] = await this.validateScopes([scope]);
-    let query = `${valid.query} LIMIT ${this.parameters.pageSize}`;
+    const context = useContext<OperationContext>();
+    const model: any = useModel(valid.model);
+    // The filter of the model for this caller, as a query of the model: without it a page of objects the caller
+    // cannot read would still give a token, which tells that they match the scope
+    const readable = mergePermissionQuery(valid.query, model.getPermissionQuery?.(context));
+    let query = `${readable} LIMIT ${this.parameters.pageSize}`;
     // The token of a store names or counts objects, readable or not: the client gets it sealed, for this scope and user
     const binding = {
       model: `Sync.Snapshot:${valid.model}`,
       query: valid.query,
-      user: useContext<OperationContext>().getCurrentUserId() || "anonymous"
+      user: context.getCurrentUserId() || "anonymous"
     };
     if (continuationToken) {
       query += escape([" OFFSET ", ""], [await unsealContinuationToken(continuationToken, binding)]);
     }
     // Not queryModelWithPermissions: it drops the token when its scan budget finds no readable row
     const res = await runWithScanBudget<Promise<any>>(new ScanBudget(), () =>
-      runWithQueryBudget<Promise<any>>(useContext(), () => (useModel(valid.model) as any).query(query))
+      runWithQueryBudget<Promise<any>>(context, () => model.query(query))
     );
     const objects: SyncedObject[] = [];
     for (const object of res.results) {
@@ -1272,7 +1279,12 @@ export class SyncService extends Service<SyncServiceParameters> {
         const changed = Object.fromEntries(
           Object.entries(data).filter(([key, value]) => !sameJson(value, before[key]))
         );
-        const payload: any = { ...removed, ...changed, _rev: m.baseRev + 1 };
+        // What a client cannot write below an attribute it replaces stays as stored
+        const payload: any = { ...removed, ...keepNestedProtected(model, changed, current), _rev: m.baseRev + 1 };
+        // The patch of a model reads a key with a dot as a path, below attributes that were not checked
+        if (Object.keys(payload).some(key => key.includes("."))) {
+          return this.rejected(mutationId, "INVALID", "A key of the patch is a path: a patch names attributes");
+        }
         try {
           // The patch of the model, as its patch operation calls it
           await write(() => current.patch(payload));

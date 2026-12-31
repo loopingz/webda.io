@@ -179,6 +179,34 @@ class PullTest extends SyncTest {
   }
 
   @test
+  async snapshotAsksTheStoreForWhatTheModelLetsRead() {
+    for (let i = 0; i < 3; i++) await Note.create({ title: `x${i}`, status: "open", owner: "bob" } as any);
+    await Note.create({ title: "mine", status: "open", owner: "carol" } as any);
+    this.sync.getParameters().pageSize = 1;
+    const scope = { model: "Test/Note", query: "status = 'open'" };
+    // The filter of the model for its reader, as a model with owners declares it
+    (Note as any).getPermissionQuery = (context: any) => ({
+      partial: false,
+      query: `owner = '${context.getCurrentUserId()}'`
+    });
+    try {
+      // A token would tell that notes of somebody else match the scope
+      assert.deepStrictEqual(await this.op("Sync.Snapshot", { scope }, "dave"), { objects: [] });
+      const first = await this.op("Sync.Snapshot", { scope }, "carol");
+      assert.deepStrictEqual(
+        first.objects.map(o => o.object.title),
+        ["mine"]
+      );
+      if (first.continuationToken) {
+        const next = await this.op("Sync.Snapshot", { scope, continuationToken: first.continuationToken }, "carol");
+        assert.deepStrictEqual(next, { objects: [] });
+      }
+    } finally {
+      delete (Note as any).getPermissionQuery;
+    }
+  }
+
+  @test
   async rejectsHiddenFields() {
     // Stored and not in the output schema: refused whether a note matches or not
     await Note.create({ title: "a", status: "open", margin: "hidden" } as any);

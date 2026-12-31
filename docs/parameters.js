@@ -58,7 +58,7 @@ function describe(description = "") {
     .split(/\n\s*\n/)[0]
     .replace(/\s+/g, " ")
     .replace(/\{@link\s+([^}\s]+)[^}]*\}/g, "`$1`")
-    .replace(/\|/g, "\\|")
+    .replace(/[\\|]/g, "\\$&")
     .replace(/([<{}])(?=(?:[^`]*`[^`]*`)*[^`]*$)/g, "\\$1")
     .trim();
 }
@@ -86,7 +86,7 @@ function parametersTable(schema, filter = {}) {
       const property = properties[name];
       const fallback = property.default === undefined ? (required.has(name) ? "required" : "—") : null;
       const value = fallback ?? `\`${JSON.stringify(property.default)}\``;
-      return `| \`${name}\` | ${typeOf(property)} | ${value.replace(/\|/g, "\\|")} | ${describe(property.description)} |`;
+      return `| \`${name}\` | ${typeOf(property)} | ${value.replace(/[\\|]/g, "\\$&")} | ${describe(property.description)} |`;
     });
   return ["| Parameter | Type | Default | Description |", "| --- | --- | --- | --- |", ...rows].join("\n");
 }

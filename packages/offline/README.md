@@ -88,6 +88,25 @@ Map `Webda/SyncChange` to a store like any model. Operations: `Sync.Pull`, `Sync
 The routes are relative to the REST transport `url`: with `"url": "/api/"`, they are `/api/sync/...` and the client
 `baseUrl` must end with `/api`.
 
+### The store of the change log
+
+A pull reads the change log once per model of its scopes, with `subjectModel = ? AND seq > ? ORDER BY seq ASC`, and a
+push looks a mutation up with `mutationId = ?`. Give the store of `Webda/SyncChange` the indexes that answer them, or
+it reads the log for each of them:
+
+| Store      | To declare                                                                                                                     |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| SQL, Mongo | an index on `subjectModel` then `seq`, another on `mutationId`                                                                 |
+| DynamoDB   | the global indexes `{ "key": "subjectModel", "sort": "seq" }` and `{ "key": "mutationId" }`, in `globalIndexes` too            |
+| Firestore  | the composite index on `subjectModel` and `seq` ascending, in `compoundIndexes` too: `{ "subjectModel": "asc", "seq": "asc" }` |
+
+The change log of a pull is read within the
+[limits of a client query](../../docs/pages/Modules/core/Stores.md#work-done-for-a-client-query) (`maxItems`, `maxTime`), shared by the
+models of its scopes. A store that has to read the log stops there: the page is then shorter and has a next one
+(`hasMore`), and a pull that reaches no entry within the limits fails with `SYNC_LOG_SCAN` instead of reading the whole
+log. A store that sorts the log itself (memory, file, DynamoDB without the index) fails the same way once the log holds
+more than `maxItems` entries.
+
 The texts of a pushed mutation are sanitized with the rules of its model, like the input of the model's own
 operations: an attribute tagged `@sanitize none` is kept as the client wrote it, `@sanitize html` and
 `@sanitize markdown` follow their mode, the others are HTML-sanitized as text. A patch is applied as the client

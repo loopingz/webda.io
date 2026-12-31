@@ -43,8 +43,17 @@ class Note extends Open {
   hiddenBook?: string;
   aliasBook?: string;
   books?: string[];
-  /** Whether the public forms are built asynchronously */
-  static slow = false;
+  /** Whether the public forms are built asynchronously: the class has a `toDTOAsync()` */
+  static set slow(enabled: boolean) {
+    if (enabled) {
+      (this.prototype as any).toDTOAsync = async function slow(this: Note) {
+        await new Promise(resolve => setImmediate(resolve));
+        return this.toDTO();
+      };
+    } else {
+      delete (this.prototype as any).toDTOAsync;
+    }
+  }
   toDTO(): any {
     Note.forms++;
     const build = () => {
@@ -61,7 +70,7 @@ class Note extends Open {
         ...(useContext().getCurrentUserId() === "alice" ? { secret } : {})
       };
     };
-    return Note.slow ? new Promise(resolve => setImmediate(resolve)).then(build) : build();
+    return build();
   }
 }
 

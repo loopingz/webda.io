@@ -35,10 +35,9 @@ class RevisionsTest extends SyncTest {
 
   @test
   async asynchronousPublicFormsAreAwaited() {
-    const toDTO = Note.prototype.toDTO;
-    (Note.prototype as any).toDTO = async function slow(this: Note) {
+    (Note.prototype as any).toDTOAsync = async function slow(this: Note) {
       await new Promise(resolve => setImmediate(resolve));
-      return { ...toDTO.call(this), summary: `summary of ${this.title}` };
+      return { ...this.toDTO(), summary: `summary of ${this.title}` };
     };
     try {
       const scopes = [{ model: "Test/Note", query: "status = 'open'" }];
@@ -68,10 +67,10 @@ class RevisionsTest extends SyncTest {
       const stale = await push("slow2", "c");
       assert.deepStrictEqual([stale.status, stale.object.summary], ["conflict", "summary of b"]);
       // A public form that cannot be built fails the request
-      (Note.prototype as any).toDTO = () => Promise.reject(new Error("unreadable"));
+      (Note.prototype as any).toDTOAsync = () => Promise.reject(new Error("unreadable"));
       await assert.rejects(() => this.op("Sync.Pull", { scopes, cursor }), /unreadable/);
     } finally {
-      Note.prototype.toDTO = toDTO;
+      delete (Note.prototype as any).toDTOAsync;
     }
   }
 

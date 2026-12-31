@@ -49,7 +49,7 @@ describe("the public form of a model", () => {
     expect(summary(schemasOf("Inherited").Output)).toEqual(["toDTO$return", ["createdAt", "label", "name", "uuid"]]);
   });
 
-  it("is what the promise of an asynchronous toDTO() resolves to", () => {
+  it("is what the promise of toDTOAsync() resolves to", () => {
     expect(summary(schemasOf("Awaited").Output)).toEqual(["toDTO$return", ["createdAt", "creator", "name", "uuid"]]);
     const { Output } = schemasOf("AwaitedHolder");
     const held: any =

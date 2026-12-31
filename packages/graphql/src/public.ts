@@ -1,4 +1,12 @@
-import { CoreModel, runWithContext, serverOnlySchemas, useModelMetadata, type WebContext } from "@webda/core";
+import {
+  CoreModel,
+  hasAsyncDTO,
+  modelDTO,
+  runWithContext,
+  serverOnlySchemas,
+  useModelMetadata,
+  type WebContext
+} from "@webda/core";
 import {
   defaultFieldResolver,
   getNamedType,
@@ -22,7 +30,7 @@ const publicForms = new WeakMap<object, any>();
 
 /**
  * Whether what a client receives of an object is not the object itself: its class, or a parent one, overrides
- * `toDTO()` or `toJSON()`, or holds a `@serverOnly` attribute at any depth
+ * `toDTO()` or `toJSON()`, has a `toDTOAsync()`, or holds a `@serverOnly` attribute at any depth
  * @param object - an object, or the prototype of a model
  * @returns true when the object must not be read directly
  */
@@ -36,24 +44,26 @@ export function hidesAttributes(object: any): boolean {
 /**
  * Whether a class decides itself of the public form of its objects
  * @param object - a model, or the prototype of a model
- * @returns true when its class, or a parent one, overrides `toDTO()` or `toJSON()`
+ * @returns true when its class, or a parent one, overrides `toDTO()` or `toJSON()`, or has a `toDTOAsync()`
  */
 function overridesPublicForm(object: any): boolean {
-  return object.toDTO !== CoreModel.prototype.toDTO || object.toJSON !== CoreModel.prototype.toJSON;
+  return (
+    hasAsyncDTO(object) || object.toDTO !== CoreModel.prototype.toDTO || object.toJSON !== CoreModel.prototype.toJSON
+  );
 }
 
 /**
- * Public form of an object, the one the other transports send: its `toDTO()`, run as the caller, once per object of
- * the answer
+ * Public form of an object, the one the other transports send: its `toDTOAsync()` or its `toDTO()`, run as the
+ * caller, once per object of the answer
  * @param object - the model instance
  * @param context - the caller context
  * @param path - the path of the object in the answer
- * @returns the public form, or the promise of it when `toDTO()` is asynchronous
- * @throws GraphQLError when `toDTO()` throws or rejects, an unexpected error without its details
+ * @returns the public form, or the promise of it for a model that has a `toDTOAsync()`
+ * @throws GraphQLError when it throws or rejects, an unexpected error without its details
  */
 function publicForm(object: any, context: WebContext, path: object): any {
   if (!publicForms.has(path)) {
-    const dto = asCaller(context, () => object.toDTO());
+    const dto = asCaller(context, () => modelDTO(object));
     publicForms.set(
       path,
       typeof dto?.then === "function"
@@ -145,7 +155,7 @@ async function publicValue(value: any, parents: object[] = [], encoded: boolean 
     return publicValue(await value, parents, encoded);
   }
   if (typeof value.toDTO === "function") {
-    return value.toDTO();
+    return modelDTO(value);
   }
   if (!encoded && typeof value.toJSON === "function") {
     return publicValue(value.toJSON(""), parents, true);

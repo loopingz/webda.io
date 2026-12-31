@@ -347,8 +347,9 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
    * throw, BigInt throws and Buffers become `{ type: "Buffer", data }`.
    * A model with such fields must override `toDTO`.
    *
-   * An override may return a promise, to read what it sends from elsewhere: the framework awaits it wherever it
-   * builds what a client receives ({@link toPublicFormAsync}).
+   * It is synchronous. A model that reads what it sends from elsewhere (another object, a service) declares a
+   * `toDTOAsync(): Promise<...>` beside it: the framework calls it instead wherever it builds what a client
+   * receives ({@link toPublicFormAsync}), and `super.toDTO()` gives it the default form to start from.
    * @returns the DTO
    */
   toDTO(): SelfDTO<this> {

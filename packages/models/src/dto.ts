@@ -10,21 +10,64 @@ const MAX_DTO_HOPS = 1000;
 let defaultDTO: unknown;
 
 /**
- * Where the public form of a model goes, once the promise its `toDTO()` returned is settled
+ * Greatest number of `toDTOAsync()` of a value running together: the ones of a page of results read what they need in
+ * one grouped read, and a larger value does not start all its reads at once
+ */
+export const MAX_CONCURRENT_DTO = 100;
+
+/**
+ * Where the public form of a model goes, once its `toDTOAsync()` is settled
  */
 class PendingDTO {
   /** Writes the public form in the copy that waits for it */
   set: (form: any) => void;
+  /** The asynchronous models whose public form led to this one */
+  hops = 0;
 
   /**
-   * Keep the promise of a model until it is settled
+   * Keep a model until its `toDTOAsync()` is called
    * @param source - the model
-   * @param promise - what its `toDTO()` returned
    */
-  constructor(
-    readonly source: any,
-    readonly promise: PromiseLike<any>
-  ) {}
+  constructor(readonly source: any) {}
+}
+
+/**
+ * Whether a value is a model whose public form is asynchronous
+ * @param value - the value
+ * @returns true when it has a `toDTOAsync()`
+ */
+export function hasAsyncDTO(value: any): boolean {
+  return typeof value?.toDTOAsync === "function";
+}
+
+/**
+ * Call the `toDTO()` of a model, which is synchronous
+ * @param model - the model
+ * @returns what it returned
+ * @throws Error when it returned a promise
+ */
+function syncDTO(model: any): any {
+  const dto = model.toDTO();
+  if (typeof dto?.then === "function") {
+    // Its rejection is not the one reported
+    dto.then(undefined, () => {});
+    throw new Error(
+      `The toDTO() of ${model.constructor.name} returned a promise: an asynchronous public form is written in ` +
+        "toDTOAsync()"
+    );
+  }
+  return dto;
+}
+
+/**
+ * What a model says its public form is, before the models it holds are converted: its `toDTOAsync()` when it has
+ * one, its `toDTO()` otherwise
+ * @param model - the model
+ * @returns the public form, or the promise of it
+ * @throws Error when `toDTO()` returned a promise
+ */
+export function modelDTO(model: any): any {
+  return hasAsyncDTO(model) ? model.toDTOAsync() : syncDTO(model);
 }
 
 /**
@@ -63,10 +106,10 @@ function isLeaf(value: any): boolean {
  * @param key - the key it is under, given to `toJSON()`
  * @param self - the object already known as its own public form, if any
  * @param seen - the copies already made
- * @param pending - collects the models whose `toDTO()` returned a promise; without it, such a model is refused
+ * @param pending - collects the models that have a `toDTOAsync()`; without it, such a model is refused
  * @returns the form to walk and the model it is the attributes of, if any; or the `result` when there is nothing to walk
- * @throws Error when the public form is still another model after {@link MAX_DTO_HOPS} of them, or when a `toDTO()`
- *   is asynchronous and nothing waits for it
+ * @throws Error when the public form is still another model after {@link MAX_DTO_HOPS} of them, when a model has a
+ *   `toDTOAsync()` and nothing waits for it, or when a `toDTO()` returned a promise
  */
 function resolveForm(value: any, key: string, self: any, seen: WeakMap<object, any>, pending?: PendingDTO[]): Step {
   let current = value;
@@ -79,19 +122,19 @@ function resolveForm(value: any, key: string, self: any, seen: WeakMap<object, a
       return { result: seen.get(current) };
     }
     const isModel = typeof current.toDTO === "function";
-    if (isModel && current !== self && current.toDTO !== defaultDTO) {
-      const dto = current.toDTO();
-      if (typeof dto?.then === "function") {
-        if (!pending) {
-          throw new Error(
-            `The toDTO() of ${current.constructor.name} is asynchronous: build the public form with ` +
-              "toPublicFormAsync(), as the operations do with what they return"
-          );
-        }
-        const waiting = new PendingDTO(current, dto);
-        pending.push(waiting);
-        return { result: waiting };
+    if (current !== self && hasAsyncDTO(current)) {
+      if (!pending) {
+        throw new Error(
+          `${current.constructor.name} has a toDTOAsync(): build the public form with toPublicFormAsync(), as the ` +
+            "operations do with what they return"
+        );
       }
+      const waiting = new PendingDTO(current);
+      pending.push(waiting);
+      return { result: waiting };
+    }
+    if (isModel && current !== self && current.toDTO !== defaultDTO) {
+      const dto = syncDTO(current);
       if (dto !== current) {
         current = dto;
         continue;
@@ -203,28 +246,44 @@ export function toPublicForm(value: any): any {
 }
 
 /**
- * Public form of a value, waiting for the `toDTO()` that return a promise: the one of a model that reads another
- * object, or asks a service, to build what the caller receives
+ * Public form of a value ({@link toPublicForm}), in which a model that has a `toDTOAsync()` is replaced by what it
+ * resolves to: the one of a model that reads another object, or a service, to build what it sends
  *
- * The `toDTO()` of every model of the value are called first, then awaited: the models of a list are read together.
- * Call it within the context of the caller, a DTO may depend on it.
+ * The `toDTOAsync()` of the models of the value are called together, {@link MAX_CONCURRENT_DTO} at a time, then
+ * awaited: the links that the models of a list read in it are one read of their repository.
  * @param value - the value, never modified
  * @returns the copy
- * @throws Error when a `toDTO()` never ends on plain data, or what a `toDTO()` rejects with
+ * @throws Error what a `toDTOAsync()` rejects with, or when a public form is always another asynchronous model
  */
 export async function toPublicFormAsync(value: any): Promise<any> {
   const pending: PendingDTO[] = [];
   let result: any;
-  const place = (form: any, set: (form: any) => void) => {
+  const place = (form: any, set: (form: any) => void, hops: number) => {
+    if (!(form instanceof PendingDTO)) {
+      set(form);
+      return;
+    }
     // Another model, asynchronous too: its public form takes the same place
-    if (form instanceof PendingDTO) form.set = set;
-    else set(form);
+    form.set = set;
+    form.hops = hops;
+    if (hops > MAX_DTO_HOPS) {
+      throw new Error(
+        `The public form of ${form.source.constructor.name} is always another model: its toDTOAsync() must resolve ` +
+          "to plain data or to itself, not to a new model"
+      );
+    }
   };
-  place(convertToPublicForm(value, undefined, pending), form => (result = form));
+  place(convertToPublicForm(value, undefined, pending), form => (result = form), 0);
   // The ones found in a public form are added to the list
-  for (const waiting of pending) {
-    const dto = await waiting.promise;
-    place(convertToPublicForm(dto, dto === waiting.source ? dto : undefined, pending), waiting.set);
+  for (let start = 0; start < pending.length;) {
+    const group = pending.slice(start, start + MAX_CONCURRENT_DTO);
+    start += group.length;
+    const forms = await Promise.all(group.map(async waiting => waiting.source.toDTOAsync()));
+    group.forEach((waiting, i) => {
+      const dto = forms[i];
+      const self = dto === waiting.source ? dto : undefined;
+      place(convertToPublicForm(dto, self, pending), waiting.set, waiting.hops + 1);
+    });
   }
   return result;
 }
@@ -233,9 +292,10 @@ export async function toPublicFormAsync(value: any): Promise<any> {
  * Public form of a value ({@link toPublicForm}), or of a model from its own `toDTO()`
  * @param value - the value, never modified
  * @param self - an object to write as its own public form, without calling its `toDTO()`
- * @param pending - collects the models whose `toDTO()` returned a promise, see {@link toPublicFormAsync}
+ * @param pending - collects the models that have a `toDTOAsync()`, see {@link toPublicFormAsync}
  * @returns the copy
- * @throws Error when a `toDTO()` never ends on plain data, or is asynchronous without `pending`
+ * @throws Error when a `toDTO()` never ends on plain data or returns a promise, or when a model has a `toDTOAsync()`
+ *   and there is no `pending`
  */
 export function convertToPublicForm(value: any, self?: any, pending?: PendingDTO[]): any {
   const seen = new WeakMap<object, any>();

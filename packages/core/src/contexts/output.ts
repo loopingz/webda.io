@@ -1,6 +1,8 @@
 import { isUtf8 } from "node:buffer";
 import { toPublicForm, toPublicFormAsync } from "@webda/models";
 
+export { hasAsyncDTO, modelDTO } from "@webda/models";
+
 /**
  * Public form of a value sent to a client, the one every transport serializes: a value with `toDTO()` (a model) is
  * replaced by its DTO, which leaves its `@serverOnly` attributes out, wherever it is in the value: in an array, an
@@ -11,15 +13,15 @@ import { toPublicForm, toPublicFormAsync } from "@webda/models";
  * Call it within the operation context: a DTO may depend on the caller.
  * @param value - the operation result or a streamed chunk
  * @returns the value to write
- * @throws Error when the `toDTO()` of a model is asynchronous: {@link toOperationOutputAsync} waits for it
+ * @throws Error when a model has a `toDTOAsync()`: {@link toOperationOutputAsync} waits for it
  */
 export function toOperationOutput(value: any): any {
   return toPublicForm(value);
 }
 
 /**
- * Public form of a value sent to a client ({@link toOperationOutput}), waiting for the models whose `toDTO()` is
- * asynchronous. What an operation returns or yields, and the results of a query, are built with it.
+ * Public form of a value sent to a client ({@link toOperationOutput}), waiting for the models that have a
+ * `toDTOAsync()`. What an operation returns or yields, and the results of a query, are built with it.
  *
  * Call it within the operation context: a DTO may depend on the caller.
  * @param value - the operation result or a streamed chunk

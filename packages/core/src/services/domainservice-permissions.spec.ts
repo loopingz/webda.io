@@ -238,15 +238,24 @@ class Dossier extends UuidModel {
     return object === undefined || object.team === "open" || context.getCurrentUserId() === "hr" ? true : "closed team";
   }
 
-  /** Whether the public forms are built asynchronously */
-  static slow = false;
+  /** Whether the public forms are built asynchronously: the class has a `toDTOAsync()` */
+  static set slow(enabled: boolean) {
+    if (enabled) {
+      (this.prototype as any).toDTOAsync = async function slow(this: Dossier) {
+        await new Promise(resolve => setImmediate(resolve));
+        return this.toDTO();
+      };
+    } else {
+      delete (this.prototype as any).toDTOAsync;
+    }
+  }
 
   toDTO(): any {
     const dto: any = super.toDTO();
     if (useContext().getCurrentUserId() !== "hr") {
       delete dto.salary;
     }
-    return Dossier.slow ? Promise.resolve(dto) : dto;
+    return dto;
   }
 }
 Dossier.registerSerializer();
@@ -1855,7 +1864,7 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     assert.deepStrictEqual(hidden.body.results, [{ uuid: "d1", title: "One" }]);
     const shown = await this.request("hr", "PUT", "/perm/dossiers", { q: "SELECT salary WHERE uuid = 'd1'" });
     assert.deepStrictEqual(shown.body.results, [{ uuid: "d1", salary: 10 }]);
-    // The same with a toDTO() returning a promise, with and without a field list
+    // The same with a toDTOAsync(), with and without a field list
     Dossier.slow = true;
     try {
       for (const [user, salary] of [

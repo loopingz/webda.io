@@ -729,43 +729,49 @@ one returns the models it holds without calling `super.toDTO()`.
 When a client decides how deep such models are nested (a tree of comments it sends, for example), limit the depth when
 you accept them: the 101st nested one makes the whole response fail, not only its own part.
 
-### Asynchronous `toDTO()`
+### `toDTOAsync()`
 
-A `toDTO()` may return a promise, to add what it reads from another object or from a service. This replaces the
-`_onGet()` hook of Webda 3: nothing it adds is stored.
+`toDTO()` is synchronous. A model that reads what it sends from another object, or from a service, declares a
+`toDTOAsync()` beside it. This replaces the `_onGet()` hook of Webda 3: nothing it adds is stored.
 
 ```typescript
 export class Post extends UuidModel {
   title!: string;
   creator!: ModelLink<User>;
 
-  toDTO(): Promise<Omit<this, "creator"> & { creator: { uuid: string; displayName: string } }>;
-  toDTO(): any;
-  async toDTO(): Promise<any> {
+  async toDTOAsync(): Promise<Omit<this, "creator"> & { creator: { uuid: string; displayName: string } }> {
     const { displayName } = await this.creator.get();
-    // The default one is synchronous, and leaves the `@serverOnly` attributes out
-    return { ...super.toDTO(), creator: { uuid: this.creator.getPrimaryKey(), displayName } };
+    // The default toDTO() leaves the `@serverOnly` attributes out
+    const dto = super.toDTO() as any;
+    return { ...dto, creator: { uuid: this.creator.getPrimaryKey(), displayName } };
   }
 }
 ```
 
-The framework awaits it wherever it builds what a client receives, as the caller: what an operation returns or yields,
-the results of a query (with or without a field list), the model operations (`get`, `create`, `update`, `patch`) over
-every transport, the GraphQL fields, the payload of a GraphQL subscription and the
-[offline sync](../../Modules/offline/README.md). The `toDTO()` of all the models of a result are called before any is
-awaited: the objects of a page are read together. The compiler reads the Output schema from what the promise resolves
-to.
+It is a method of its own, not an override: one signature declares what it resolves to, whatever the parent class
+sends, and [the same rules](#what-todto-returns) say how the compiler reads it. A class that extends `Post` and adds to
+its public form calls `await super.toDTOAsync()`.
 
-Where nothing can wait, an asynchronous `toDTO()` is refused with an error instead of sending a promise:
+When a model has one, the framework calls it instead of `toDTO()` wherever it builds what a client receives, as the
+caller: what an operation returns or yields, the results of a query (with or without a field list), the model
+operations (`get`, `create`, `update`, `patch`) over every transport, the GraphQL fields, the payload of a GraphQL
+subscription and the [offline sync](../../Modules/offline/README.md). The compiler reads the Output schema from what
+its promise resolves to, and so does the `DTO<Post>` type.
+
+The models of a result are converted together, 100 at a time (`MAX_CONCURRENT_DTO`): the `get()` of the links and
+references they read in the same tick are one `getMany` of their repository, so a page of 50 posts reads its creators
+once. A read made after another `await`, or through `repository.get()`, is not grouped.
+
+Where nothing can wait, a model that has a `toDTOAsync()` is refused with an error instead of being sent in another
+form:
 
 - `context.write(model)` called by the code of an operation: return the model, or write
   `await toOperationOutputAsync(model)` (`@webda/core`);
 - `toPublicForm()`, and the default `toDTO()` of a model that holds such a model: use `toPublicFormAsync()`
   (`@webda/models`).
 
-An awaited read per object adds up on a page of results: prefer a copy kept in the model
-([`ModelsMapped`](../../Modules/models/Relationships.md#modelsmapped--copies-of-the-models-that-link-back)) when most
-reads need it.
+Called directly, the `toDTO()` of the model is still the synchronous form, without what `toDTOAsync()` adds. A
+`toDTO()` that returns a promise is refused: write it as a `toDTOAsync()`.
 
 ## Sharing methods with the frontend
 

@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { JSONUtils } from "@webda/utils";
 import { UuidModel } from "./model.model.js";
-import { toJSONData, toPublicForm, toPublicFormAsync } from "./dto.js";
+import { hasAsyncDTO, MAX_CONCURRENT_DTO, modelDTO, toJSONData, toPublicForm, toPublicFormAsync } from "./dto.js";
 
 /** Never in what is sent */
 const SECRET = "TOP-SECRET";
@@ -132,12 +132,18 @@ class ArrowPage extends Page {
 
 /** Reads what it sends from elsewhere */
 class Slow extends UuidModel {
-  /** @override */
-  toDTO(): Promise<any>;
-  toDTO(): any;
-  async toDTO(): Promise<any> {
+  /** The ones running, and the most there were */
+  static running = 0;
+  static most = 0;
+  /**
+   * Read the creator
+   * @returns the public form
+   */
+  async toDTOAsync(): Promise<{ uuid: string; creator: { name: string } }> {
+    Slow.most = Math.max(Slow.most, ++Slow.running);
     const { secret, ...dto } = super.toDTO() as any;
     await new Promise(resolve => setImmediate(resolve));
+    Slow.running--;
     return { ...dto, creator: { name: "Ada" } };
   }
 }
@@ -145,25 +151,52 @@ class Slow extends UuidModel {
 /** Its public form is itself, once it is known */
 class SlowItself extends UuidModel {
   static Metadata: any = SERVER_ONLY;
-  /** @override */
-  toDTO(): any {
-    return Promise.resolve(this);
+  /**
+   * Nothing to add
+   * @returns itself
+   */
+  async toDTOAsync(): Promise<this> {
+    return this;
   }
 }
 
 /** Its public form is the one of another asynchronous model */
 class SlowChain extends UuidModel {
+  /**
+   * Hand over to another model
+   * @returns the model
+   */
+  async toDTOAsync(): Promise<Slow> {
+    return withSecret(Slow, { uuid: "chained" });
+  }
+}
+
+/** Its public form is always a new model */
+class SlowForever extends UuidModel {
+  /**
+   * Never plain data
+   * @returns a new model
+   */
+  async toDTOAsync(): Promise<SlowForever> {
+    return new SlowForever();
+  }
+}
+
+/** Its synchronous method is not */
+class Promised extends UuidModel {
   /** @override */
   toDTO(): any {
-    return Promise.resolve(withSecret(Slow, { uuid: "chained" }));
+    return Promise.reject(new Error("never read"));
   }
 }
 
 /** Cannot be sent */
 class SlowFailure extends UuidModel {
-  /** @override */
-  toDTO(): any {
-    return Promise.reject(new Error("no creator"));
+  /**
+   * Fail before any promise
+   */
+  toDTOAsync(): Promise<any> {
+    throw new Error("no creator");
   }
 }
 
@@ -215,16 +248,47 @@ class AsyncPublicFormTest {
     });
     assert.strictEqual(await toPublicFormAsync(undefined), undefined);
     await assert.rejects(() => toPublicFormAsync([withSecret(SlowFailure, {})]), /no creator/);
+    await assert.rejects(
+      () => toPublicFormAsync([new SlowForever()]),
+      /The public form of SlowForever is always another model: its toDTOAsync\(\) must resolve/
+    );
+  }
+
+  @test
+  async aBoundedNumberRunTogether() {
+    Slow.most = 0;
+    const page = Array.from({ length: MAX_CONCURRENT_DTO * 2 + 1 }, (_, i) => withSecret(Slow, { uuid: `u${i}` }));
+    const result = await toPublicFormAsync(page);
+    assert.deepStrictEqual(
+      result.map((item: any) => item.uuid),
+      page.map(item => item.uuid)
+    );
+    // Together, so that what they read is grouped
+    assert.strictEqual(Slow.most, MAX_CONCURRENT_DTO);
+  }
+
+  @test
+  whatAModelSaysOfItself() {
+    assert.ok(hasAsyncDTO(new Slow()) && !hasAsyncDTO(new Default()) && !hasAsyncDTO(undefined));
+    assert.ok(modelDTO(new Slow()) instanceof Promise);
+    assert.deepStrictEqual(modelDTO(withSecret(Custom, { uuid: "c" })), { uuid: "c" });
+    // toDTO() is synchronous
+    const message =
+      /The toDTO\(\) of Promised returned a promise: an asynchronous public form is written in toDTOAsync/;
+    assert.throws(() => modelDTO(new Promised()), message);
+    assert.throws(() => toPublicForm([new Promised()]), message);
   }
 
   @test
   refusedWhereNothingWaits() {
     const slow = withSecret(Slow, { uuid: "a" });
-    const message = /The toDTO\(\) of Slow is asynchronous: build the public form with toPublicFormAsync\(\)/;
+    const message = /Slow has a toDTOAsync\(\): build the public form with toPublicFormAsync\(\)/;
     assert.throws(() => toPublicForm(slow), message);
     assert.throws(() => toPublicForm({ list: [slow] }), message);
     // The default toDTO() of a model holding it
     assert.throws(() => Object.assign(new Default(), { inner: slow }).toDTO(), message);
+    // Its own toDTO() is the default one
+    assert.strictEqual((slow.toDTO() as any).uuid, "a");
   }
 }
 

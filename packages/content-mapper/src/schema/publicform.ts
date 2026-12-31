@@ -1,5 +1,6 @@
 /**
- * What a class says of its own public form: the return type it declares for its `toDTO()` or `toJSON()`.
+ * What a class says of its own public form: the return type it declares for its `toDTOAsync()`, `toDTO()` or
+ * `toJSON()`.
  *
  * The methods the framework provides say nothing of a class: the ones of the base `Model`, and the `toJSON()` the
  * content mapper generates beside the accessors (`toJSON(): any`, also found in the declarations of a built package).
@@ -79,8 +80,11 @@ export function hasGeneratedJSON(type: Type, checker: Checker, project: Project)
   );
 }
 
+/** The method a model writes its asynchronous public form in: the transports call it instead of `toDTO()`. */
+export const ASYNC_DTO = "toDTOAsync";
+
 /**
- * What a `toDTO()` sends: an asynchronous one sends what its promise resolves to.
+ * What a `toDTOAsync()` sends: what its promise resolves to.
  * @param returned - the type the method returns
  * @param checker - the resident checker
  * @returns the type of the public form
@@ -95,7 +99,8 @@ export function sentType(returned: Type, checker: Checker): Type {
 }
 
 /**
- * The `toDTO()` or `toJSON()` written in a class or in a parent one.
+ * The `toDTO()` or `toJSON()` written in a class or in a parent one. The `toDTO()` of a class that has a
+ * `toDTOAsync()` is this one.
  * @param type - the type of the class
  * @param name - the method name
  * @param checker - the resident checker
@@ -108,9 +113,10 @@ export function ownSerialiser(
   checker: Checker,
   project: Project
 ): OwnSerialiser | undefined {
+  const read = name === "toDTO" && methodOf(type, ASYNC_DTO, checker, project) ? ASYNC_DTO : name;
   let holder: Type | undefined = type;
   while (holder) {
-    const found = methodOf(holder, name, checker, project);
+    const found = methodOf(holder, read, checker, project);
     if (!found) return undefined;
     const { symbol, method, file } = found;
     if (!found.generated) {
@@ -120,7 +126,7 @@ export function ownSerialiser(
         SignatureKind.Call
       )[0];
       const returned = checker.getReturnTypeOfSignature(signature);
-      const returns = name === "toDTO" ? sentType(returned, checker) : returned;
+      const returns = read === ASYNC_DTO ? sentType(returned, checker) : returned;
       const known =
         method.type &&
         !mentionsThis(method.type, false) &&

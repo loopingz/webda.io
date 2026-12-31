@@ -18,6 +18,7 @@ import {
   getParentRelation,
   isInstanceRestricted,
   isModelRestricted,
+  modelDTO,
   assertVisibleFields,
   serializeSubjectKey,
   parseSubjectKey,
@@ -777,7 +778,7 @@ export class SyncService extends Service<SyncServiceParameters> {
     if (key === undefined) {
       throw new WebdaError.CodeError("SYNC_MISSING_KEY", "Cannot sync an object without a complete primary key");
     }
-    const dto = typeof object.toDTO === "function" ? await object.toDTO() : object;
+    const dto = typeof object.toDTO === "function" ? await modelDTO(object) : object;
     return { ref: { model: modelId, key }, rev: object._rev ?? 0, object: dto };
   }
 

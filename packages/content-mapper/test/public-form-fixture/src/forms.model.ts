@@ -24,20 +24,18 @@ export class Typed extends Plain {
   }
 }
 
-/** Declares what its asynchronous `toDTO()` resolves to. */
+/** Declares what its `toDTOAsync()` resolves to. */
 export class Awaited extends Plain {
   /**
    * Hide the secret and read the creator.
    * @returns the public form
    */
-  toDTO(): Promise<Omit<Awaited, "secret"> & { creator: string }>;
-  toDTO(): any;
-  async toDTO(): Promise<any> {
-    return {};
+  async toDTOAsync(): Promise<Omit<Awaited, "secret"> & { creator: string }> {
+    return {} as any;
   }
 }
 
-/** Holds a model whose `toDTO()` is asynchronous. */
+/** Holds a model that has a `toDTOAsync()`. */
 export class AwaitedHolder extends Dated {
   held: Awaited;
 }

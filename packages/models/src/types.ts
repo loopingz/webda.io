@@ -81,9 +81,13 @@ type FilterOutAttributes2<T, U> = {
   [K in keyof T]: T[K] extends U ? K : never;
 }[keyof T];
 /**
- * DTO representation of a type, respecting `toDTO()` if available.
+ * DTO representation of a type: what its `toDTOAsync()` resolves to if it has one, or what its `toDTO()` returns.
  */
-export type DTO<T> = T extends { toDTO: () => infer R } ? Awaited<R> : SelfDTO<T>;
+export type DTO<T> = T extends { toDTOAsync: () => infer R }
+  ? Awaited<R>
+  : T extends { toDTO: () => infer R }
+    ? R
+    : SelfDTO<T>;
 /**
  * Deep DTO representation of objects, converting properties recursively and respecting `toDTO()` if available.
  * If `toDTO()` is present, its return type is used directly without further recursion.

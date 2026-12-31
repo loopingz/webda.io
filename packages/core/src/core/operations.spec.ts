@@ -966,11 +966,20 @@ class CallerDTO {
       useContext().getCurrentUserId() === this.owner
         ? { owner: this.owner, secret: this.secret }
         : { owner: this.owner };
-    return CallerDTO.slow ? new Promise(resolve => setImmediate(() => resolve(dto))) : dto;
+    return dto;
   }
 
-  /** Whether the public forms are built asynchronously */
-  static slow = false;
+  /** Whether the public forms are built asynchronously: the class has a `toDTOAsync()` */
+  static set slow(enabled: boolean) {
+    if (enabled) {
+      (this.prototype as any).toDTOAsync = async function slow(this: CallerDTO) {
+        await new Promise(resolve => setImmediate(resolve));
+        return this.toDTO();
+      };
+    } else {
+      delete (this.prototype as any).toDTOAsync;
+    }
+  }
 }
 
 /**
@@ -1674,14 +1683,14 @@ class CallOperationReturnValueTest extends WebdaApplicationTest {
       assert.deepStrictEqual(chunks, [{ owner: "alice", secret: "s1" }, { owner: "bob" }]);
     };
     await check();
-    // A toDTO() returning a promise is awaited, as the caller
+    // A toDTOAsync() is awaited, as the caller
     CallerDTO.slow = true;
     try {
       await check();
       assert.deepStrictEqual(await toOperationOutputAsync([new CallerDTO("alice", "s1")]), [{ owner: "alice" }]);
       // Written by the operation itself: nothing waits for it
       const ctx = await this.userContext("alice");
-      assert.throws(() => ctx.write(new CallerDTO("alice", "s1")), /The toDTO\(\) of CallerDTO is asynchronous/);
+      assert.throws(() => ctx.write(new CallerDTO("alice", "s1")), /CallerDTO has a toDTOAsync\(\)/);
     } finally {
       CallerDTO.slow = false;
     }

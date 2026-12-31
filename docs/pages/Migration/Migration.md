@@ -271,17 +271,17 @@ start of the application now warn about each one, a method or an attribute that 
 (`validate = async () => {}`), with the model and what replaces it. Replace the ones that protect something before you
 deploy:
 
-| Webda 3                             | Webda 4                                                                                                                                                                  |
-| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `attributePermission(..., "WRITE")` | static [`getProtectedAttributes(context)`](../Modules/models/Permissions.md#per-caller-field-rules): it knows the caller, not the object                                 |
-| `attributePermission(..., "READ")`  | [`toDTO()`](../Modules/models/Permissions.md#exposing-fields-conditionally--dto-pattern), or `@serverOnly` for an attribute that no client reads                         |
-| `validate()`                        | the schema, `canAct()`, or a listener of `Create`, `Update` and `Patch`: the write is refused when it throws                                                             |
-| `checkAct()`                        | `canAct()`: it answers `true`, or why the action is refused, instead of throwing                                                                                         |
-| `_onSave()`, `_onSaved()`           | listeners of `Create` and `Created`; `prepareCreate(context)` when a client creates the object                                                                           |
-| `_onUpdate()`, `_onUpdated()`       | listeners of `Update` and `Patch`, of `Updated` and `Patched`                                                                                                            |
-| `_onDelete()`, `_onDeleted()`       | listeners of `Delete` and `Deleted`                                                                                                                                      |
-| `_onGet()`                          | nothing is called when an object is read; `toDTO()` for what a client reads, [asynchronous](../Concepts/Models/Models.md#asynchronous-todto) when it reads other objects |
-| `toStoredJSON()`                    | `@serverOnly` for what clients must not read, or a serializer for another stored form                                                                                    |
+| Webda 3                             | Webda 4                                                                                                                                                            |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `attributePermission(..., "WRITE")` | static [`getProtectedAttributes(context)`](../Modules/models/Permissions.md#per-caller-field-rules): it knows the caller, not the object                           |
+| `attributePermission(..., "READ")`  | [`toDTO()`](../Modules/models/Permissions.md#exposing-fields-conditionally--dto-pattern), or `@serverOnly` for an attribute that no client reads                   |
+| `validate()`                        | the schema, `canAct()`, or a listener of `Create`, `Update` and `Patch`: the write is refused when it throws                                                       |
+| `checkAct()`                        | `canAct()`: it answers `true`, or why the action is refused, instead of throwing                                                                                   |
+| `_onSave()`, `_onSaved()`           | listeners of `Create` and `Created`; `prepareCreate(context)` when a client creates the object                                                                     |
+| `_onUpdate()`, `_onUpdated()`       | listeners of `Update` and `Patch`, of `Updated` and `Patched`                                                                                                      |
+| `_onDelete()`, `_onDeleted()`       | listeners of `Delete` and `Deleted`                                                                                                                                |
+| `_onGet()`                          | nothing is called when an object is read; `toDTO()` for what a client reads, [`toDTOAsync()`](../Concepts/Models/Models.md#todtoasync) when it reads other objects |
+| `toStoredJSON()`                    | `@serverOnly` for what clients must not read, or a serializer for another stored form                                                                              |
 
 The listeners are the ones of the repository: `useRepository(Note).on("Create", async ({ object }) => { ... })`, see
 [Events](../Modules/core/Events.md#repository-events). A listener on a model does not receive the events of a subclass

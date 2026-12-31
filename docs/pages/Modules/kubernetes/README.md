@@ -187,6 +187,8 @@ from a Job, and `installCrds: true` at init (needs the rights on `customresource
 `webda kubernetes rbac export --target ./rbac.yaml --serviceAccount my-app` writes the service account (`webda` by default),
 Roles, ClusterRole and bindings the stores and operators need. The rights to install the definitions go to another account
 (`--installServiceAccount`).
+These commands, and `webda kubernetes cronExport`, need no service in the configuration: the command line adds
+`Webda/KubernetesCrdExporter` and `Webda/KubernetesCronExporter` when the module is installed.
 
 | Parameter                      | Default                           | Description                                                                                 |
 | ------------------------------ | --------------------------------- | ------------------------------------------------------------------------------------------- |

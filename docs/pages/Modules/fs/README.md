@@ -65,6 +65,30 @@ types (dates, sets, binaries...) needed to load it back. Read and write the file
 | `maxSize` | number | `10485760` | No | Maximum accepted upload size in bytes (default 10 MB) |
 | `url` | string | — | No | URL prefix for direct-download links |
 
+### SocketPubSub
+
+`Webda/SocketPubSub` is a pub/sub between the processes of one host, over a unix-domain socket: the workers of a
+cluster of Node.js processes, or a server and its command line. The first process that binds the socket is the broker
+and delivers each message to every process, the publisher included. When the broker stops, the others connect again
+after `reconnectDelay` and one of them takes its place. It does not cross hosts: use the pub/sub of a database or a
+broker for several machines.
+
+```json
+{
+  "services": {
+    "ClusterPubSub": {
+      "type": "Webda/SocketPubSub",
+      "path": "/var/run/myapp/pubsub.sock"
+    }
+  }
+}
+```
+
+| Parameter        | Type   | Default | Required | Description                                                                       |
+| ---------------- | ------ | ------- | -------- | --------------------------------------------------------------------------------- |
+| `path`           | string | —       | Yes      | Path of the socket. Every process of the application must be able to write there  |
+| `reconnectDelay` | number | `100`   | No       | Milliseconds before a client connects again when the broker stops, plus a jitter  |
+
 ## Usage
 
 ```typescript

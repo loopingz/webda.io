@@ -146,6 +146,82 @@ instead, and name that one.
 > of your gateway. Do not list them, nor set `hostHeader`, unless the gateway refuses the requests that do not come from
 > your distribution, for example with a secret header the distribution adds and the gateway or its firewall checks.
 
+## Secrets Manager as a configuration source
+
+`Webda/AWSSecretsManager` reads the configuration of the application from a secret: a JSON document with the
+`services` and `parameters` sections of a [configuration source](../../Concepts/Services/ConfigurationService.md).
+Secrets Manager does not notify its changes: the secret is read again at each `checkInterval` of the configuration
+service.
+
+```json
+{
+  "services": {
+    "AWSSecretsManager": {
+      "type": "Webda/AWSSecretsManager",
+      "region": "eu-west-1"
+    },
+    "Configuration": {
+      "type": "Webda/ConfigurationService",
+      "sources": ["AWSSecretsManager:my-app/production"],
+      "checkInterval": "10m"
+    }
+  }
+}
+```
+
+| Parameter     | Type   | Default                       | Required | Description                                                    |
+| ------------- | ------ | ----------------------------- | -------- | -------------------------------------------------------------- |
+| `region`      | string | `"us-east-1"`                 | No       | AWS region                                                     |
+| `endpoint`    | string | —                             | No       | Custom endpoint (LocalStack)                                   |
+| `credentials` | object | the AWS environment variables | No       | Static credentials. Can be encrypted with `webda config encrypt` |
+
+The service also reads and writes secrets from your code: `get(id)`, `put(id, value)`, `create(id, values)` and
+`delete(id)`, with JSON values.
+
+## CloudWatchLogger
+
+`Webda/CloudWatchLogger` sends the logs of the application to a stream of a CloudWatch Logs group. The group is created
+when it does not exist, and each process writes to its own stream. The lines are sent at the end of each request and
+when the service stops, with their secrets [redacted](../core/Logging.md#redaction).
+
+```json
+{
+  "services": {
+    "CloudWatchLogger": {
+      "type": "Webda/CloudWatchLogger",
+      "logGroupName": "/my-app/production",
+      "logLevel": "INFO"
+    }
+  }
+}
+```
+
+| Parameter             | Type    | Default       | Required | Description                                                          |
+| --------------------- | ------- | ------------- | -------- | -------------------------------------------------------------------- |
+| `logGroupName`        | string  | —             | Yes      | Log group that receives the stream                                   |
+| `logLevel`            | string  | `"INFO"`      | No       | Lowest level sent: `ERROR`, `WARN`, `INFO`, `DEBUG` or `TRACE`       |
+| `logStreamNamePrefix` | string  | —             | No       | Prefix of the name of the stream, followed by a random UUID          |
+| `singlePush`          | boolean | —             | No       | Send each line as soon as it is logged                               |
+| `kmsKeyId`            | string  | —             | No       | KMS key of the log group, when the service creates it                |
+| `tags`                | object  | —             | No       | Tags of the log group, when the service creates it                   |
+| `region`              | string  | `"us-east-1"` | No       | AWS region                                                           |
+| `endpoint`            | string  | —             | No       | Custom endpoint (LocalStack)                                         |
+| `credentials`         | object  | the AWS environment variables | No | Static credentials. Can be encrypted with `webda config encrypt` |
+
+## Commands
+
+The `route53` and `copyTable` commands need no service in the configuration: the command line adds `Webda/AWSCommands`
+when the module is installed. `aws package` is the command of a `Webda/LambdaPackager` unit of a
+[deployment](../../Deployments/AWS.md).
+
+| Command                                              | Does                                                                              |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `webda -d <deployment> aws package`                  | Packages the application as a Lambda zip, with the configuration of the deployment |
+| `webda aws route53 export --domain <d> --file <f>`   | Writes the records of a hosted zone to a `.json` or `.yml` file                   |
+| `webda aws route53 import --file <f>`                | Creates or updates the records of an exported file                                |
+| `webda aws route53 sync --file <f> [--pretend]`      | Same, and removes the records that are not in the file; `--pretend` only lists them |
+| `webda aws copyTable --sourceTable <a> --targetTable <b>` | Copies every item of a DynamoDB table into another one                       |
+
 ## Reference
 
 - API reference: [webda.io/typedoc/aws](/typedoc/aws/)

@@ -205,6 +205,61 @@ when the operation succeeds, rolled back when it throws. An operation writing se
 - **Events before commit**: repository events (`Created`, `Updated`...) are emitted when the statement runs, before
   the commit: a listener may see data that is later rolled back.
 
+## Queue and pub/sub
+
+`Webda/PostgresQueue` and `Webda/PostgresPubSub` give an application that already has a PostgreSQL database a queue and
+a pub/sub without another server.
+
+```json
+{
+  "services": {
+    "JobsQueue": {
+      "type": "Webda/PostgresQueue",
+      "table": "jobs_queue",
+      "visibilityTimeout": 60,
+      "postgresqlServer": { "host": "localhost", "database": "myapp", "user": "webda", "password": "encrypt:secret" }
+    },
+    "ClusterPubSub": {
+      "type": "Webda/PostgresPubSub",
+      "channel": "myapp_cluster",
+      "postgresqlServer": { "host": "localhost", "database": "myapp", "user": "webda", "password": "encrypt:secret" }
+    }
+  }
+}
+```
+
+The messages of the queue are the rows of a table: a receive locks a batch with `SELECT ... FOR UPDATE SKIP LOCKED`, so
+several workers never get the same message, and a message that is not deleted within `visibilityTimeout` is delivered
+again. The consumers wait on `LISTEN`/`NOTIFY` when the queue is empty, they do not poll it.
+
+| `PostgresQueue` parameter | Type    | Default         | Description                                                                                       |
+| ------------------------- | ------- | --------------- | ------------------------------------------------------------------------------------------------- |
+| `postgresqlServer`        | object  | libpq env vars  | Connection settings of `pg`. Can be encrypted with `webda config encrypt`                         |
+| `usePool`                 | boolean | `true`          | Use a `pg.Pool`, not a single connection                                                          |
+| `table`                   | string  | `"webda_queue"` | Table of the messages                                                                             |
+| `autoCreateTable`         | boolean | `true`          | Create the table at init when it is missing                                                       |
+| `visibilityTimeout`       | number  | `30`            | Seconds a received message stays hidden from the other consumers before it is delivered again     |
+| `batchSize`               | number  | `10`            | Most messages of one receive                                                                      |
+| `notify`                  | boolean | `true`          | Wake the consumers with `LISTEN`/`NOTIFY`. `false` polls the table                                |
+| `waitTimeout`             | number  | `20`            | Seconds a receive waits for a notification at most: the table is queried at least that often      |
+| `heartbeatInterval`       | number  | `15000`         | Milliseconds between two checks of the `LISTEN` connection, `0` for none                          |
+| `reconnectDelay`          | number  | `500`           | Milliseconds before the `LISTEN` connection is opened again. The consumers poll while it is down  |
+
+The parameters of [every queue](../../Concepts/Services/Queues.md#worker-parameters) apply too.
+
+A message of the pub/sub is a `NOTIFY`: it is delivered to the instances that are connected, and limited to 8 kB by
+PostgreSQL. Publish the key of a row for anything larger.
+
+| `PostgresPubSub` parameter | Type   | Default          | Description                                                                              |
+| -------------------------- | ------ | ---------------- | ---------------------------------------------------------------------------------------- |
+| `postgresqlServer`         | object | libpq env vars   | Connection settings of `pg.Client`. Can be encrypted with `webda config encrypt`         |
+| `channel`                  | string | the service name | Channel of `LISTEN`/`NOTIFY`: a PostgreSQL identifier in lower case                      |
+| `heartbeatInterval`        | number | `15000`          | Milliseconds between two checks of the `LISTEN` connection, `0` for none                 |
+| `reconnectDelay`           | number | `500`            | Milliseconds before a lost connection is opened again                                    |
+| `publishTimeout`           | number | `10000`          | Milliseconds after which a message that PostgreSQL did not accept fails                  |
+
+What happens when the connection is lost is described in [Several instances](#several-instances).
+
 ## Several instances
 
 - Instances that start at the same time on an empty database can create the same table together: the one that comes second

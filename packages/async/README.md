@@ -289,6 +289,49 @@ Of the context of an operation, the action only stores the session and the input
 the cookies of the request that launched it. Put what else it needs in the input. An event sent to a queue by
 `AsyncEvents` keeps the session of a context in its payload, and nothing else of it.
 
+## AsyncEvents
+
+`Webda/AsyncEvents` sends the events of a service or of a model to a queue, and runs their listeners in the process that
+consumes it: a slow listener (an e-mail, a call to another system) no longer delays the code that emits the event.
+
+```json
+{
+  "services": {
+    "EventsQueue": { "type": "Webda/MemoryQueue" },
+    "AsyncEvents": {
+      "type": "Webda/AsyncEvents",
+      "queues": { "default": "EventsQueue" }
+    }
+  }
+}
+```
+
+| Parameter | Type    | Default | Required | Description                                                                                            |
+| --------- | ------- | ------- | -------- | ------------------------------------------------------------------------------------------------------ |
+| `queues`  | object  | `{}`    | No       | Queue services by name. The first one is the default queue. One is required unless `sync` is set       |
+| `sync`    | boolean | `false` | No       | The service has no queue: nothing is sent, and `bindAsyncListener` throws                              |
+
+```typescript
+import { Service, useService } from "@webda/core";
+
+class Billing extends Service {
+  resolve(): this {
+    super.resolve();
+    const events = useService("AsyncEvents");
+    // The listener is registered by every process: the one that emits sends the event, the worker runs the callback
+    events.bindAsyncListener(this, "Invoice.Paid", async (payload: { invoice: string }) => {
+      this.log("INFO", "Invoice paid", payload);
+    });
+    return this;
+  }
+}
+```
+
+The process that consumes the queue calls `worker()` (or `worker("<queue name>")`) on the service once its services
+are resolved: from then on it runs the callbacks instead of sending the events. An event without a callback in the
+worker fails: deploy the same version of the application on both sides. Whoever can write in the queue is trusted: the callbacks run as the
+application, with the payload of the message.
+
 ## Reference
 
 - API reference: [webda.io/typedoc/async](https://webda.io/typedoc/async/)

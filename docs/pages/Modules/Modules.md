@@ -51,6 +51,7 @@ Plug-and-play persistence backends — swap them via configuration without touch
 | [mongodb](./mongodb/README.md) | MongoDB store with full WebdaQL translation. |
 | [postgres](./postgres/README.md) | PostgreSQL store with SQL-backed WebdaQL and connection-pool management. |
 | [sqlite](./sqlite/README.md) | SQLite store, queue and pub/sub on `node:sqlite` (in memory or file). |
+| [valkey](./valkey/README.md) | Valkey (and Redis) store, queue on streams and pub/sub, on one server or a cluster. |
 | [sql](./sql/README.md) | Engine-neutral SQL JSON document store shared by `postgres` and `sqlite`. |
 | [sql-schema](./sql-schema/README.md) | Driver-free relational schema plan (typed columns, foreign keys, junction tables) built from model metadata. |
 | [elasticsearch](./elasticsearch/README.md) | Elasticsearch indexing service that mirrors model saves to indices for full-text search. |

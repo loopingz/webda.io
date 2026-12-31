@@ -14,8 +14,10 @@ import { Operation } from "@webda/core";
 ```
 
 `@Operation()` can decorate:
-- **Instance methods** — applied to a specific model instance (e.g. `POST /posts/:slug/publish`)
-- **Static methods** — applied at the collection level (e.g. `POST /users/login`)
+- **Instance methods** — applied to a specific model instance (e.g. `PUT /posts/{slug}/publish`)
+- **Static methods** — applied at the collection level (e.g. `PUT /users/login`)
+
+The method is `PUT` unless `rest.method` says otherwise, see [URL conventions](#url-conventions).
 
 ## Instance operation example
 
@@ -33,70 +35,90 @@ export class Post extends Model {
 
   /**
    * Publish the post to a social platform.
-   * Accessible as: POST /posts/:slug/publish
+   * Accessible as: PUT /posts/{slug}/publish
    */
-  @Operation({ rest: { method: "post", path: "publish" } })
+  @Operation()
   async publish(destination: "linkedin" | "twitter"): Promise<string> {
     return `${destination}_${this.slug}_${Date.now()}`;
   }
 }
 ```
 
-Endpoint: `POST /posts/hello-world/publish`
+Endpoint: `PUT /posts/hello-world/publish`
 Request body: `{ "destination": "linkedin" }`
 Response: `"linkedin_hello-world_1714045200000"`
 
 ## Static operation example
 
-```typescript
+The static operations of the `User` model of the sample, shortened (the sample hashes the password with `scrypt`
+and emits events):
+
+```typescript fragment
 // From sample-apps/blog-system/src/models/User.model.ts
 import { Operation, useContext, WebdaError } from "@webda/core";
-import { UuidModel } from "@webda/models";
+import type { OperationContext } from "@webda/core";
+import { OneToMany, UuidModel } from "@webda/models";
+import type { ReadOnly } from "@webda/models";
+import { bind } from "@webda/ql";
+import type { UserFollow } from "./UserFollow.model.js";
 
 export class User extends UuidModel {
-  email!: string;
   username!: string;
+  /** @serverOnly */
+  __email?: string;
+  /** @serverOnly */
+  __password?: string;
+
+  following!: OneToMany<UserFollow, User, "follower">;
+
+  declare verifyPassword: (password: string) => Promise<boolean>;
+
+  static async findByEmail(email: string): Promise<ReadOnly<User> | undefined> {
+    return (await User.query(bind("__email = ?", [email]))).results.pop();
+  }
 
   /**
    * Log in with email and password.
-   * Accessible as: POST /users/login
+   * Accessible as: PUT /users/login
    */
-  @Operation({ rest: { method: "post", path: "login" } })
+  @Operation()
   static async login(email: string, password: string): Promise<boolean> {
-    const user = (await User.getRepository().query("email = ? LIMIT 1", [email])).results.pop();
-    if (!user || !user.password.verify(password)) {
+    const user = await User.findByEmail(email);
+    if (!user || !(await user.verifyPassword(password))) {
       throw new WebdaError.Forbidden("Invalid email or password");
     }
+    useContext().getSession()?.login(user.getUUID(), "email");
     return true;
   }
 
   /**
    * Log out the current user.
-   * Accessible as: POST /users/logout
+   * Accessible as: PUT /users/logout
    */
-  @Operation({ rest: { method: "post", path: "logout" } })
+  @Operation()
   static async logout(): Promise<void> {
     const context = useContext();
     if (!context.getCurrentUserId()) {
       throw new WebdaError.Unauthorized("Not authenticated");
     }
-    context.getSession()["logout"]?.();
+    context.getSession()?.logout();
   }
 
   /**
-   * Follow another user.
-   * Accessible as: POST /users/:uuid/follow
+   * Follow another user: the target is read from the input.
+   * Accessible as: PUT /users/{uuid}/follow with { "target": "<uuid>" }
    */
-  @Operation({ rest: { method: "post", path: "follow" } })
-  async follow(target: User): Promise<true> {
-    if (target.getPrimaryKey() === this.getPrimaryKey()) {
+  @Operation()
+  async follow(): Promise<true> {
+    const { target } = await useContext<OperationContext<{ target: string }>>().getInput();
+    if (target === this.getUUID()) {
       throw new WebdaError.BadRequest("Cannot follow yourself");
     }
-    const existing = (await this.following.query("followingId = ? LIMIT 1", [target.getPrimaryKey()])).results.pop();
+    // The link is queried by its attribute name: there is no `followingId` column
+    const existing = (await this.following.query(bind("following = ?", [target]))).results.pop();
     if (existing) {
       throw new WebdaError.BadRequest("Already following this user");
     }
-    this.emit("Follow", { user: this, target });
     return true;
   }
 }
@@ -116,7 +138,7 @@ have no implicit primary key.
 `rest.path` is relative to the model collection. For an instance action, missing primary key placeholders are
 prepended automatically:
 
-```ts
+```ts fragment
 @Action({ rest: { method: "post", path: "{uuid}/assign{?notify?}" } })
 async assign(userId: string, role: string, notify?: boolean): Promise<void> {
   // POST /models/id/assign?notify=true with { "userId": "u1", "role": "editor" }
@@ -140,10 +162,6 @@ These options of `@Operation()` and `@Action()` mean the same on a model or a be
 | `permission: "roles CONTAINS 'admin'"` | Query on the session, checked before the object is loaded. The `canAct` of the model is checked too: both must allow the call. |
 | `maxMfaAge: "10m"` | The second factor must be verified within this duration. |
 | `featureFlag: "beta"` | The action answers 404 when the flag is off for the caller. |
-
-Two packages need a fix of their own, released separately. Until your version has it, `@webda/grpc` ignores
-`grpc: false` and serves a hidden operation that its `.proto` file names; and the operations file `webdac build` exports
-for `@webda/async` leaves out all of these options but `featureFlag`, and its launch route serves hidden operations.
 
 The build reads the options from the source, so write literals. `webdac build` fails with a message naming the action and
 the option when it cannot read one: a variable, a spread or a cast, an empty `permission`. It does not skip the option,
@@ -185,11 +203,10 @@ WebdaSample/User.login.output
 
 Pass OpenAPI metadata to `@Operation()` to enrich the generated OpenAPI spec:
 
-```typescript
+```typescript fragment
 @Operation({
   description: "Publish the post to a social media platform",
-  rest: { method: "post", path: "publish" },
-  openapi: { post: { responses: { "200": { description: "Publication token" } } } }
+  openapi: { put: { responses: { "200": { description: "Publication token" } } } }
 })
 async publish(destination: "linkedin" | "twitter"): Promise<string> {
   // ...
@@ -227,7 +244,7 @@ context fallback. Rebuild older modules to regenerate their parameter schemas.
 cd sample-apps/blog-system
 # (server running at https://localhost:18080)
 
-curl -sk -X POST https://localhost:18080/posts/hello-world/publish \
+curl -sk -X PUT https://localhost:18080/posts/hello-world/publish \
   -H "Content-Type: application/json" \
   -d '{"destination": "linkedin"}' | jq .
 ```

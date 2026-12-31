@@ -1,5 +1,5 @@
 ---
-sidebar_label: "@webda/mongodb"
+sidebar_label: "@webda/mongo"
 ---
 # mongodb
 

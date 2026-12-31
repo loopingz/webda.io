@@ -160,14 +160,16 @@ Each field opens one subscription: the same field cannot be selected twice, even
 
 Models can define custom events (beyond the standard lifecycle events) using `WEBDA_EVENTS`. Custom events also flow through subscriptions:
 
-```typescript
+```typescript fragment
 // From Post model
 export class PostEvents<T extends Post> {
   Publish: { post: T };
 }
 
 export class Post extends Model {
+  [WEBDA_PRIMARY_KEY] = ["slug"] as const;
   [WEBDA_EVENTS]: ModelEvents<this> & PostEvents<this>;
+  slug: string;
 
   @Operation()
   async publish(destination: "linkedin" | "twitter"): Promise<string> {
@@ -361,7 +363,7 @@ export class RenewingClient {
 }
 ```
 
-```typescript
+```typescript fragment
 const client = new RenewingClient({ url: "wss://localhost:18080/graphql", getToken });
 
 const readPosts = async () => {

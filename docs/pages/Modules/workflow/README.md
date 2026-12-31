@@ -27,7 +27,7 @@ pnpm add @webda/workflow
 }
 ```
 
-```ts
+```ts fragment
 useDynamicService<WorkflowService>("WorkflowService").registerFlow({
   id: "Orders.Process",
   version: "",
@@ -82,7 +82,7 @@ Their waits are those of a user: a signal names this user, or the instance.
 - a signal that no wait takes is kept for `signalTtl`, under the same rules: a wait that comes later and needs a name does
   not take a signal without one, and logs a warning.
 
-```ts
+```ts fragment
 await workflowService.signal("payment.done", order.uuid, receipt, undefined, order.owner);
 ```
 
@@ -150,7 +150,7 @@ db.workflows.createIndex({ instance: 1, key: 1 });
 The finished instances and their tasks are kept: remove the old ones, from a cron for example. An instance removed cannot
 be retried.
 
-```ts
+```ts fragment
 await runAsSystem(async () => {
   const before = Date.now() - 90 * 86_400_000;
   const finished = "(status = 'SUCCESS' OR status = 'ERROR' OR status = 'CANCELLED') AND updatedAt < ? LIMIT 100";

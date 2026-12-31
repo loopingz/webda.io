@@ -11,7 +11,7 @@ Webda uses a **model-centric permission model**: before running an operation a c
 
 The one framework entry point is the static method, declared on the base `Model` of `@webda/models`:
 
-```typescript
+```typescript fragment
 static canAct(context: IOperationContext, action: string, object?: Model): Promise<boolean | string> | boolean | string
 ```
 
@@ -133,7 +133,7 @@ put the rule there. As a property (`canAct = async () => ...`) it only exists on
 tells which class wrote it: it must allow the action next to any static form, even one below it. The start logs a warning
 when the source of the class shows one.
 
-```typescript
+```typescript fragment
 export class Page extends UuidModel {
   title: string;
   published: boolean;
@@ -486,7 +486,7 @@ export class Document extends UuidModel {
   }
 
   async canAct(context: IOperationContext, action: string) {
-    return ResourceAcl.from(this.acl ?? []).canAct(context, action);
+    return (ResourceAcl.from(this.acl ?? []) as ResourceAcl).canAct(context, action);
   }
 
   // Changing the ACL goes through its own action, allowed by its own ACE

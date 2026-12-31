@@ -316,7 +316,7 @@ service, declared by the Core, keeps every list:
 }
 ```
 
-```typescript
+```typescript fragment
 export class Post extends UuidModel {
   /** @CascadeDelete */
   _comments!: ModelsMapped<Comment, "post", "title" | "_creator">;
@@ -338,7 +338,7 @@ See [ModelsMapped](../Modules/models/Relationships.md#modelsmapped--copies-of-th
 Webda 3 returned `undefined` from `Model.ref(key).get()` and `link.get()` when the object did not exist. Webda 4
 throws a `ModelNotFoundError`, answered as a `404`. Code like this compiles, and its check is never reached:
 
-```typescript
+```typescript fragment
 const project = await Project.ref(uuid).get();
 if (!project) {
   // Webda 3 only
@@ -355,7 +355,7 @@ Where a missing object is an expected case (create on first use, optional parent
 cannot be assigned and it has no `save()`. Code that reads, assigns and saves does not compile anymore, and its
 `save()` throws when a cast or an `any` hides it:
 
-```typescript
+```typescript fragment
 const task = await Task.ref(uuid).get();
 task.done = true; // Cannot assign to 'done' because it is a read-only property
 await task.save(); // Error: Task was read with get(): it is read-only
@@ -513,7 +513,7 @@ it. The generated operations (REST, GraphQL...) still filter.
 
 When the result goes to a caller, use `queryModelWithPermissions()`:
 
-```typescript
+```typescript fragment
 import { queryModelWithPermissions, useContext } from "@webda/core";
 import { bind } from "@webda/ql";
 
@@ -788,7 +788,7 @@ What changes:
 Webda 3 set `_creationDate` when an object was created and `_lastUpdate` on every write, on every model. Webda 4
 sets a date only on the attributes a model tags, under the name it wants:
 
-```typescript
+```typescript fragment
 export class Post extends UuidModel {
   /** @createdAt */
   _creationDate: Date;
@@ -814,7 +814,7 @@ releases of Webda 4 dropped the modifiers and the decorators, so code they accep
   an error (`TS2540`). In the constructor, `@NotEnumerable readonly closedAt: Date` can be assigned, but not a `readonly`
   attribute that a base class declares without `readonly`, with or without the `override` keyword:
 
-  ```typescript
+  ```typescript no-check
   class Task extends Model {
     closedAt: Date;
   }
@@ -854,7 +854,7 @@ anonymous instance cannot start a child flow that is not public.
   names its launcher or the instance, whoever sends it, except the launcher itself. Change every webhook, service and
   approver that signals the flow of a user:
 
-  ```ts
+  ```ts fragment
   // Before
   await workflowService.signal("payment.done", order.uuid, receipt);
   // After: the user who launched the flow, or the uuid of the instance as fourth argument
@@ -875,7 +875,7 @@ anonymous instance cannot start a child flow that is not public.
   1. update the senders of the other applications before the upgrade: an older worker ignores the name;
   2. fail when the answer has `needsName`, so that the provider of a webhook sends it again:
 
-     ```ts
+     ```ts fragment
      const { needsName } = await workflowService.signal(event, key, payload, undefined, owner);
      if (needsName) throw new WebdaError.BadRequest("The signal names nobody");
      ```
@@ -909,7 +909,7 @@ through can be answered `400 InvalidInput`. Two cases come up in a migration.
 **`/uuid must match format "uuid"`.** `UuidModel`, and so the core `User`, declares `uuid` with `@format uuid`. A
 model whose stored identifiers are not UUIDs redeclares the attribute, which drops the format:
 
-```typescript
+```typescript fragment
 export class Customer extends UuidModel {
   /** Identifier given by the billing system */
   declare uuid: string;
@@ -919,7 +919,7 @@ export class Customer extends UuidModel {
 **`must NOT have additional properties`.** An object type accepts the keys it declares and no other. Say so in the
 type when an attribute takes free keys:
 
-```typescript
+```typescript fragment
 export class Account extends UuidModel {
   // Any key
   settings: Record<string, any>;
@@ -997,7 +997,7 @@ removes nothing, and they all log in as before, with their password and linked i
 List them, and ask their users to verify their address while they are logged in (`Auth.Email.StartVerification`): nothing
 is removed.
 
-```typescript
+```typescript fragment
 await runAsSystem(async () => {
   for await (const ident of Ident.iterate("provider = 'email'")) {
     if (ident.getUser() && !ident.isVerified()) console.log(ident.providerUid, ident.getUser().toString());
@@ -1009,7 +1009,7 @@ An account that someone else took over **before** the upgrade keeps the identity
 the list, and for the ones verified by a recovery, look at the identities whose email is another one, and ask the user or
 delete them:
 
-```typescript
+```typescript fragment
 const { results } = await Ident.query("_user = ?", [userId]);
 const others = results.filter(ident => ident.provider !== "email" && ident.email !== address);
 ```
@@ -1278,8 +1278,10 @@ it) now escapes, inside each field, the characters of the separator and `%`: `("
 
   `formerUIDs()` lists them, with both forms:
 
-  ```typescript
-  for await (const { key, uid, former } of useRepository(Membership).formerUIDs()) {
+  ```typescript fragment
+  // formerUIDs() is a method of AbstractRepository (@webda/models), which every repository extends
+  const memberships = useRepository(Membership) as AbstractRepository<typeof Membership>;
+  for await (const { key, uid, former } of memberships.formerUIDs()) {
     // key: { group: "john_doe", user: "x" }, uid: "john%5Fdoe_x", former: "john_doe_x"
     for await (const badge of useRepository(Badge).iterate("membership = ?", [former])) {
       await badge.patch({ membership: uid });
@@ -1503,7 +1505,7 @@ except that a client certificate needs one.
   frees their addresses (not in an application that logs in users without an object). The refresh tokens are read too, for the
   users whose idents are already gone:
 
-```typescript
+```typescript fragment
 await runAsSystem(async () => {
   const gone = new Set<string>();
   for await (const ident of Ident.iterate("")) {
@@ -1534,7 +1536,7 @@ parameters, and each callback that it gave to `this.parameters.with()` runs agai
 move there what your `reinit()` or your `computeParameters()` computed, see
 [Configuration changes](../Modules/core/Lifecycle.md#configuration-changes).
 
-```typescript
+```typescript fragment
 resolve(): this {
   super.resolve();
   this.parameters.with(params => {
@@ -2050,7 +2052,7 @@ The [`InvitationService`](../Modules/runtime/InvitationService.md) changes:
   object received the invited addresses. Declare both attributes on the model, with the names of your configuration
   ([full example](../Modules/runtime/InvitationService.md#model)):
 
-  ```typescript
+  ```typescript fragment
   /** @serverOnly */
   membersPending: Record<string, any> = {};
   /** @serverOnly */

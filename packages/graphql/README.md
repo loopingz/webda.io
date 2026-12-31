@@ -168,6 +168,7 @@ An error reaches the client as it would over REST: the HTTP errors of the framew
 | `exposeGraphiQL` | `useCore().isDebug()` | Serve the GraphiQL explorer UI |
 | `exposeMe` | `true` | Expose `{ me { ... } }` query for current user |
 | `globalSubscription` | `true` | Expose aggregate `AggregateSubscriptions` subscription |
+| `exposeOperations` | `["*"]` | Operations served as GraphQL fields, with the patterns of the operation transports: `"*"`, `"Service.*"`, an exact id, `"!Id"` to exclude; `[]` serves none. An exclusion also removes the fields of a model (`"!Posts.Query"`, `"!Post.Get"`) |
 | `introspection` | `exposeGraphiQL` | Answer `__schema` and `__type`, and suggest field names in errors ([details](#introspection)) |
 | `limits` | see [Limits of a request](#limits-of-a-request) | What one request may ask for |
 | `userModel` | `User` | Short name of the User model for `me` query |

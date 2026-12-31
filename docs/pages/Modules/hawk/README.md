@@ -71,7 +71,7 @@ pnpm add @webda/hawk
 
 ## Usage
 
-```typescript
+```typescript fragment
 // 1. Create an API key for a client
 import { ApiKey } from "@webda/hawk";
 import { Bean, Service } from "@webda/core";

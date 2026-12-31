@@ -15,7 +15,7 @@ sidebar_label: "06 — UserFollow"
 
 ### 1. Create `src/models/UserFollow.model.ts`
 
-```typescript title="src/models/UserFollow.model.ts"
+```typescript fragment title="src/models/UserFollow.model.ts"
 import { Model, WEBDA_PRIMARY_KEY, ManyToOne } from "@webda/models";
 import type { User } from "./User.model.js";
 import type { IOperationContext } from "@webda/core";
@@ -59,18 +59,19 @@ export class UserFollow extends Model {
 
 ### 2. Add both sides and the operations on `User`
 
-```typescript title="src/models/User.model.ts (additions)"
+```typescript fragment title="src/models/User.model.ts (additions)"
 import type { UserFollow } from "./UserFollow.model.js";
 import type { OperationContext } from "@webda/core";
 
 export class UserEvents<T extends User> {
   Login: { user: T };
-  Follow: { user: T; target: User };
-  Unfollow: { user: T; target: User };
+  Follow: { user: T; target: ReadOnly<User> };
+  Unfollow: { user: T; target: ReadOnly<User> };
   Logout: { user: T };
 }
 
 export class User extends UuidModel {
+  [WEBDA_EVENTS]: ModelEvents<this> & UserEvents<this>;
   // ...
   // Self-referential relations (populated via UserFollow)
   followers!: OneToMany<UserFollow, User, "following">; // Users who follow this user
@@ -79,7 +80,7 @@ export class User extends UuidModel {
   /**
    * The user named by the operation input `{target}`
    */
-  private async targetUser(): Promise<User> {
+  private async targetUser(): Promise<ReadOnly<User>> {
     const { target } = await useContext<OperationContext<{ target: string }>>().getInput();
     try {
       return await User.ref(target).get();

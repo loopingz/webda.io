@@ -148,7 +148,7 @@ The permissions are the same as over REST: an anonymous `webda.TagService/Create
 
 :::note Notes
 - An operation returning a plain string (`Publisher.Publish`, `Version.Get`, `TestBean.TestOperation`) answers an empty message `{}` over gRPC.
-- Errors (missing object, refused permission) answer the gRPC code `Unknown` without a message.
+- Errors answer the gRPC code of their HTTP status: `INVALID_ARGUMENT` (400), `UNAUTHENTICATED` (401), `PERMISSION_DENIED` (403, a refused permission), `NOT_FOUND` (404, a missing object), `ALREADY_EXISTS` (409), `RESOURCE_EXHAUSTED` (429). A client error carries its message; a server error answers `Internal server error`.
 :::
 
 See the [@webda/grpc module](../../Modules/grpc/README.md) for the `protoFile` and `packageName` parameters.

@@ -34,7 +34,12 @@ See [Service Lifecycle](../../Modules/core/Lifecycle.md) for hook signatures, ex
 A service can declare its parameter class and the events it emits:
 
 ```typescript title="Service type parameters"
-Service<T extends ServiceParameters, E extends Events>
+import { Service, ServiceParameters } from "@webda/core";
+
+class MyParameters extends ServiceParameters {}
+type MyEvents = { "My.Done": { count: number } };
+
+class MyService extends Service<MyParameters, MyEvents> {}
 ```
 
 - `T` defines and loads configuration parameters.
@@ -46,7 +51,7 @@ Declare the parameters of a service as an exported class extending `ServiceParam
 type argument. `webdac build` reads the class and its JSDoc to generate the configuration schema. This is the only
 declaration: no `static Parameters`, no `loadParameters()`, no `createConfiguration()` on the service.
 
-```typescript title="Service parameters"
+```typescript fragment title="Service parameters"
 export class MailerParameters extends ServiceParameters {
   /**
    * SMTP host
@@ -108,7 +113,7 @@ Override `load()` in the parameters class only for what a tag cannot say: a defa
 - before `super.load(params)`, `params` holds only what was configured;
 - after it, `this` holds the configured values, literal defaults, and resolved templated defaults.
 
-```typescript title="load() for what is computed"
+```typescript fragment title="load() for what is computed"
 export class MailerParameters extends ServiceParameters {
   /**
    * @default 587
@@ -167,8 +172,8 @@ The defaults come from the schema written by `webdac build` in `webda.module.jso
 gets them once the application of the test is loaded (`WebdaApplicationTest`). A test without application calls
 `useSchemaDefaults()` first:
 
-```typescript
-import { useSchemaDefaults } from "@webda/core/lib/test";
+```typescript fragment
+import { useSchemaDefaults } from "@webda/core/lib/test/index.js";
 
 useSchemaDefaults(); // reads the webda.module.json of the working directory
 assert.strictEqual(new MailerParameters().load({}).port, 587);

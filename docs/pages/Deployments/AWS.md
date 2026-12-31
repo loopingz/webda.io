@@ -2,26 +2,26 @@
 
 ![image](http://webda.io/images/schemas/aws_deploy.png)
 
+## Deployer
+
+An AWS deployment is a unit of type `Webda/CloudFormationDeployer` in the deployment file (see the
+[tutorial](../QuickStart/Tutorial.md) for a complete example and [`@webda/aws`](../Modules/aws/README.md) for its
+parameters). It packages the application with `Webda/LambdaPackager`, uploads the package and the template to its
+`AssetsBucket`, then creates or updates a CloudFormation stack.
+
 ## Deployment Policy
 
-To be able to deploy the deployment user must have at least :
+The identity that runs `webda deploy` needs:
 
-```javascript
-{
-	"Sid": "Stmt1438583420001",
-	"Effect": "Allow",
-	"Action": [
-		"lambda:*",
-		"iam:PassRole",
-		"apigateway:*"
-	],
-	"Resource": [
-		"*"
-	]
-}
-```
+- to write to the `AssetsBucket`, which the deployer creates when it does not exist (`s3:PutObject`,
+  `s3:ListBucket`, and `s3:CreateBucket` with `s3:PutBucketTagging` for the creation);
+- to create and execute change sets on the stack (`cloudformation:CreateChangeSet`, `DescribeChangeSet`,
+  `ExecuteChangeSet`, `DeleteChangeSet`, `DescribeStacks`, `DescribeStackEvents`, `ListStackResources`, and
+  `DeleteStack` for a stack whose creation failed);
+- the rights CloudFormation uses on its behalf for the resources the template declares: the Lambda function, its IAM
+  role and policy (`iam:PassRole` included), the API Gateway and its domain.
 
-This can be restrict more and should, need to update the documentation
+Scope them to the stack, the bucket and the resource names of the deployment instead of `"Resource": "*"`.
 
 ## Package
 
@@ -49,4 +49,4 @@ CORS response headers are emitted only for the origins accepted by a CORS filter
 }
 ```
 
-Each entry is an exact origin (scheme, host and port; not a regular expression), `https://*.example.com` accepts the subdomains (not `example.com` itself) and `"*"` accepts any origin. Services declaring the `cors-filter` capability, or filters given to `useRouter().registerCORSFilter()`, can accept more origins; without `website` and without any filter, no origin is accepted. For an accepted `Origin`, the Router answers with `Access-Control-Allow-Origin` (the origin is echoed, never `*`; `Origin: null` is never accepted), `Access-Control-Allow-Credentials: true` and `Vary: Origin`; a preflight `OPTIONS` also gets `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers` and `Access-Control-Max-Age: 3600`. Other origins receive no `Access-Control-*` header. A service needing more request headers (for example tracing headers) calls `useRouter().addCorsAllowedHeaders("traceparent")`.
+Each entry is an exact origin (scheme, host and port), `https://*.example.com` accepts the subdomains (not `example.com` itself), `"regex:<pattern>"` is a regular expression matched on the whole origin (see [CORS](../Security/CORS.md)) and `"*"` accepts any origin. Services declaring the `cors-filter` capability, or filters given to `useRouter().registerCORSFilter()`, can accept more origins; without `website` and without any filter, no origin is accepted. For an accepted `Origin`, the Router answers with `Access-Control-Allow-Origin` (the origin is echoed, never `*`; `Origin: null` is never accepted), `Access-Control-Allow-Credentials: true` and `Vary: Origin`; a preflight `OPTIONS` also gets `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers` and `Access-Control-Max-Age: 3600`. Other origins receive no `Access-Control-*` header. A service needing more request headers (for example tracing headers) calls `useRouter().addCorsAllowedHeaders("traceparent")`.

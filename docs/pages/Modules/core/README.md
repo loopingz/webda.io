@@ -125,7 +125,7 @@ The hooks pattern provides access to framework singletons from any point in the 
 
 Services declare dependencies with the `@Inject` decorator:
 
-```typescript
+```typescript fragment
 import { Service, Inject } from "@webda/core";
 
 class MyService extends Service {
@@ -137,9 +137,9 @@ class MyService extends Service {
   @Inject("params:mailer", "Mailer")
   mailer: Mailer;
 
-  // Optional injection
+  // Optional injection: undefined when the application has no such service
   @Inject("NotificationService", undefined, true)
-  notifications?: NotificationService;
+  notifications?: Service;
 }
 ```
 
@@ -171,7 +171,7 @@ Applications are configured via `webda.config.json` (version 4):
 
 `replaceVariables(value, replacements)` and `templateVariables(value, replacements)` substitute
 `${path.to.property}` using own properties of the replacement data. `templateVariables` also adds
-the application project information and `now`. Prefix a placeholder with `` to keep it literal.
+the application project information and `now`. Prefix a placeholder with `\` to keep it literal.
 
 Templates support the string transforms `.toUpperCase()`, `.toLowerCase()`, `.trim()`, `.trimStart()`,
 and `.trimEnd()`. Other JavaScript expressions, arbitrary function calls, and prototype traversal
@@ -182,7 +182,7 @@ Backticks and backslashes outside placeholders are ordinary text.
 
 Services emit typed async events. Subscribe with `on()`:
 
-```typescript
+```typescript fragment
 // Core lifecycle events
 useCoreEvents("Webda.Init.Services", () => { /* framework services ready */ });
 useCoreEvents("Webda.Request", ({ context }) => { /* new request */ });
@@ -202,8 +202,8 @@ import { WebdaError } from "@webda/core";
 
 throw new WebdaError.NotFound("User not found");
 throw new WebdaError.Forbidden("Insufficient permissions");
-throw new WebdaError.BadRequest("Invalid input", "VALIDATION_ERROR");
-throw new WebdaError.Redirect("https://example.com/new-location");
+throw new WebdaError.BadRequest("Invalid input", { field: "email" }); // message, then optional details
+throw new WebdaError.Redirect("Moved", "https://example.com/new-location"); // message, then location
 ```
 
 ## Ecosystem
@@ -231,7 +231,7 @@ throw new WebdaError.Redirect("https://example.com/new-location");
 - [Stores](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Stores.md) — Store contract, query interface, events
 - [Context](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Context.md) — `WebContext`, sessions, request lifecycle
 - [Routing](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Routing.md) — `@Route`, `@Operation`, REST auto-generation
-- [Events](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Events.md) — `Core.on`, store events, `@On` decorator
+- [Events](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Events.md) — `useCoreEvents`, repository events, model and service events
 - [Errors](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Errors.md) — WebdaError hierarchy and HTTP status mapping
 - [Logging](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/Logging.md) — `useLog` + `@webda/workout` integration
 - [CLI](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/core/CLI.md) — `webda` runtime commands

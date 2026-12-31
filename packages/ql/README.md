@@ -110,6 +110,7 @@ WebdaQL supports `NOW()` to produce dynamic numeric timestamps (milliseconds sin
 
 ```typescript
 @Operation({ permission: "mfa = 'verified' AND mfaAt > NOW('-10m')" })
+async sensitiveAction() {}
 ```
 
 ### Statements: SELECT, DELETE, UPDATE
@@ -147,9 +148,9 @@ See [Statements](../../docs/pages/Modules/ql/Statements.md#aggregation-select--g
 WebdaQL provides grammar-driven code completion powered by `antlr4-c3`. `getCompletions` returns candidates for fields, keywords, operators, enum/boolean values, and parameters for a query and caret offset:
 
 ```typescript
-import { getCompletions, fieldsFromSchema } from "@webda/ql";
+import { getCompletions, fieldsFromSchema, type CompletionField } from "@webda/ql";
 
-const fields = [
+const fields: CompletionField[] = [
   { name: "status", type: "string", enum: ["draft", "published"] },
   { name: "viewCount", type: "integer" }
 ];

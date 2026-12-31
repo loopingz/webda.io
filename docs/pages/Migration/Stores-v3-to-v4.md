@@ -162,7 +162,7 @@ up the table, and read the first report before you write.
 
 When a model changed its name between versions, declare its former names:
 
-```ts
+```ts fragment
 /**
  * @WebdaModel
  * @WebdaAlias Payment
@@ -217,7 +217,7 @@ The check never stops the application.
 `webda migrate` runs the built-in `types` migration. Code can run other migrations on the same engine. Each one
 gets the same raw rows, the same resumable progress and the same lease:
 
-```ts
+```ts fragment
 const report = await store.migration("lowercase-emails", (row, context) => {
   // Memory and File stores keep Webda 4 rows as serializer envelopes: the fields are in row.data.value
   const email = row.data.value?.email ?? row.data.email;

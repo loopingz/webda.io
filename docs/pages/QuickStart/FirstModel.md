@@ -62,7 +62,7 @@ MCP). `canAct` returns `true` to allow the action, or `false` or a string explai
 
 A rule that only depends on the caller can be written as a static method instead:
 
-```typescript
+```typescript fragment
 export class Task extends UuidModel {
   static canAct(context: IOperationContext, action: string): boolean | string {
     if (action === "get") {
@@ -80,7 +80,7 @@ visible to their author.
 
 Read and write data through the model; never through a store:
 
-```typescript
+```typescript fragment
 const task = await Task.create({ title: "Write the docs", done: false });
 const same = await Task.ref(task.getUUID()).get();
 const { results } = await Task.query("done = FALSE ORDER BY title LIMIT 20");
@@ -89,6 +89,23 @@ const mine = await Task.query("title = ?", ["Write the docs"]);
 
 Queries use [WebdaQL](../Concepts/Stores/WebdaQL.md). The model is stored in the application's default store, chosen
 with `--store` when the application was created.
+
+### Reading to change
+
+`get()` and `query()` return read-only objects: assigning an attribute or calling `save()` on them does not compile.
+Read with `getForUpdate()` to change an object. Its `save()` writes only what changed:
+
+```typescript fragment
+const task = await Task.ref(uuid).getForUpdate();
+task.title = "Write the docs";
+await task.save(); // patches { title }
+
+// Without reading first
+await Task.ref(uuid).patch({ done: true });
+```
+
+A model that was read with `get()` gives its editable form with `forUpdate()`. Inside an `@Operation` of the model,
+`this` is already editable. See [Reading and saving](../Modules/models/Lifecycle.md#reading-and-saving).
 
 ## Use it from a client
 
@@ -114,7 +131,7 @@ curl -X PUT http://localhost:18080/tasks -H "Content-Type: application/json" -d 
 A method decorated with `@Operation()` becomes an operation of the model, called on the instance loaded from its key.
 It goes through `canAct` with the method name as action.
 
-```typescript
+```typescript fragment
 import { Operation } from "@webda/core";
 
 export class Task extends UuidModel {
@@ -135,7 +152,7 @@ export class Task extends UuidModel {
 
 A field typed with a relation links models together:
 
-```typescript title="src/models/Project.model.ts"
+```typescript fragment title="src/models/Project.model.ts"
 import { OneToMany, UuidModel } from "@webda/models";
 import type { Task } from "./Task.model.js";
 
@@ -145,7 +162,7 @@ export class Project extends UuidModel {
 }
 ```
 
-```typescript title="src/models/Task.model.ts"
+```typescript fragment title="src/models/Task.model.ts"
 import { BelongTo, UuidModel } from "@webda/models";
 import type { Project } from "./Project.model.js";
 

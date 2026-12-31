@@ -46,7 +46,7 @@ Results are written to `<package>/bench-results/<suite>-<backend>.json` (`WEBDA_
 Benchmarks are regular vitest files named `*.bench.ts`, so they reuse the Webda test harness (`WebdaApplicationTest`,
 `addService`). The package only provides a harness: how to create its service.
 
-```ts
+```ts fragment
 // packages/<backend>/src/<service>.bench.ts
 import { suite, test } from "@webda/test";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";

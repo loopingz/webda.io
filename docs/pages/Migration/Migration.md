@@ -2213,6 +2213,18 @@ accepted: these clients resync at random times within the first interval after t
 to two resyncs per client and per day. See
 [What is kept of a deleted object](../Modules/offline/README.md#what-is-kept-of-a-deleted-object).
 
+## Lower defaults that were too open
+
+- **`Strict-Transport-Security` of the Lambda and Azure function servers** is now the one of every server,
+  `max-age=15552000`, and is not sent to `localhost`. They sent `max-age=31536000; includeSubDomains; preload`, which
+  commits every host of the domain to HTTPS and asks browsers to ship that rule: an application that wants it sets the
+  header itself.
+- **`DebugMailer` and `DebugSmsSender` refuse to start with `NODE_ENV=production`**, and keep the last 100 messages
+  instead of all of them. Configure a real sender, or set their parameter `allowProduction` when the deployment must
+  send nothing.
+- **A `public` `OwnerModel` object** opens `download`, `downloadUrl`, `get` and `getUrl` to anyone on its `Binary` and
+  `Binaries` attributes only. These action names were open on every behavior attribute of the object.
+
 ## Jobs check the session that launched them
 
 `@webda/async`:

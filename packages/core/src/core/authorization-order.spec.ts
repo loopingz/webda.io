@@ -371,6 +371,29 @@ class AuthorizationOrderTest extends WebdaApplicationTest {
   }
 
   @test
+  async anAuthorizerIsRegisteredWithItsOptions() {
+    const calls: boolean[] = [];
+    const authorizer: OperationAuthorizer = async (_c, _i, _o, { probe }) => {
+      calls.push(probe);
+      return true;
+    };
+    // Asked once, exactly, before the input is read
+    registerOperationAuthorizer(authorizer, { needsInput: false });
+    this.authorizers.push(authorizer);
+    assert.strictEqual(authorizer.needsInput, false);
+    assert.strictEqual((await this.request("PUT", "/order/run", BODIES.valid)).status, 200);
+    assert.deepStrictEqual(calls.splice(0), [false]);
+    // Without option, what the function says is kept
+    registerOperationAuthorizer(authorizer);
+    registerOperationAuthorizer(authorizer, {});
+    assert.strictEqual(authorizer.needsInput, false);
+    // The last registration decides: in probe mode, then with the input
+    registerOperationAuthorizer(authorizer, { needsInput: true });
+    assert.strictEqual((await this.request("PUT", "/order/run", BODIES.valid)).status, 200);
+    assert.deepStrictEqual(calls, [true, false]);
+  }
+
+  @test
   async aRenewalIsTheSameQuestionAskedAgain() {
     const authorizer: OperationAuthorizer = async () => true;
     const again = { input: { n: 1 }, probe: false, renewal: true };

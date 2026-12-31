@@ -182,10 +182,28 @@ function useAuthorizers(): Set<OperationAuthorizer> {
 }
 
 /**
- * Register an operation authorizer
- * @param fn - the authorizer
+ * How an operation authorizer is asked
  */
-export function registerOperationAuthorizer(fn: OperationAuthorizer): void {
+export type OperationAuthorizerOptions = {
+  /**
+   * Whether the decision can depend on the input: `false` to be asked once, before the input is read
+   *
+   * @default true
+   */
+  needsInput?: boolean;
+};
+
+/**
+ * Register an operation authorizer
+ *
+ * The options are kept on the function, where `needsInput` can also be set directly: the last registration decides.
+ * @param fn - the authorizer
+ * @param options - how it is asked
+ */
+export function registerOperationAuthorizer(fn: OperationAuthorizer, options?: OperationAuthorizerOptions): void {
+  if (options?.needsInput !== undefined) {
+    fn.needsInput = options.needsInput;
+  }
   useAuthorizers().add(fn);
 }
 
@@ -490,6 +508,44 @@ export function validateOperationInput(operationId: string, schema: string, inpu
   } catch (err) {
     if (err instanceof ValidationError) throw invalidInput(operationId, err);
     throw err;
+  }
+}
+
+/**
+ * JSON Schema keyword of an input property holding a WebdaQL query: its syntax is checked with the input
+ */
+export const QUERY_KEYWORD = "x-webda-query";
+
+/**
+ * Parse a WebdaQL query a client wrote
+ *
+ * For a transport that needs the parsed query to prepare the input (to merge the condition of a route, to refuse a
+ * statement): the error is the one {@link callOperation} answers for an input property marked with
+ * {@link QUERY_KEYWORD}.
+ * @param query - the query
+ * @returns the parsed query
+ * @throws BadRequest `Query syntax error` when it does not parse: the query is not echoed
+ */
+export function parseOperationQuery(query: string): QueryValidator {
+  try {
+    return new QueryValidator(query);
+  } catch {
+    throw new WebdaError.BadRequest("Query syntax error");
+  }
+}
+
+/**
+ * Refuse an input whose WebdaQL queries do not parse, before the operation starts: the same answer and the same events
+ * whichever transport carries the call
+ * @param schema - the input schema: its properties marked with {@link QUERY_KEYWORD} are queries
+ * @param input - the validated input
+ * @throws BadRequest `Query syntax error`
+ */
+function refuseInvalidQueries(schema: any, input: any): void {
+  for (const [name, property] of Object.entries<any>(schema?.properties ?? {})) {
+    if (property?.[QUERY_KEYWORD] && typeof input[name] === "string") {
+      parseOperationQuery(input[name]);
+    }
   }
 }
 
@@ -1288,6 +1344,7 @@ async function checkOperation(context: OperationContext, operationId: string, pr
     coerceParametersToSchema(inputSchema, merged, params, body, operations[operationId]);
     validateOperationInput(operationId, operations[operationId].input, merged);
     refuseUnknownInput(operation, inputSchema, body);
+    refuseInvalidQueries(inputSchema, merged);
     context.setExtension("operationResolvedInput", merged);
     const options = { input: merged, probe: false };
     await authorizeCall(context, operationId, async () =>
@@ -1592,11 +1649,34 @@ export function maskArguments(args: unknown[], model?: unknown): unknown[] {
 const unusableOutputSchemas = new WeakSet<OperationDefinition>();
 
 /**
+ * The `Output` views of the models as an answer is checked against them: without their required attributes
+ */
+const modelOutputSchemas = new WeakMap<object, object>();
+
+/**
+ * The schema an object of a model is checked against when an operation answers it
+ *
+ * `<Model>.Create` accepts an object without its required attributes, on every transport: such an object is stored,
+ * and read back as it is. Only what the object holds is checked.
+ * @param view - the `Output` view of the model
+ * @returns the view, without its required attributes
+ */
+function modelOutputSchema(view: any): any {
+  let schema = modelOutputSchemas.get(view);
+  if (!schema) {
+    schema = { ...view, required: [] };
+    modelOutputSchemas.set(view, schema);
+  }
+  return schema;
+}
+
+/**
  * Check what an operation returned against its output schema, when the application asks for it with its
  * `operationOutputValidation` parameter (`warn` or `error`): it is not checked otherwise
  *
- * The schema is the one the operation names as `output`, the `Output` view for a model. What is checked is the public
- * form about to be written, as JSON. A streamed result, and what a method writes to the context itself, are not.
+ * The schema is the one the operation names as `output`, the `Output` view for a model, see
+ * {@link modelOutputSchema}. What is checked is the public form about to be written, as JSON. A streamed result, and
+ * what a method writes to the context itself, are not.
  * @param operationId - the operation identifier
  * @param operation - the operation definition
  * @param output - the public form of the result
@@ -1608,8 +1688,8 @@ function checkOperationOutput(operationId: string, operation: OperationDefinitio
     return;
   }
   const app = useApplication();
-  const schema =
-    (app.getModels()[operation.output] as any)?.Metadata?.Schemas?.Output ?? app.getSchema(operation.output);
+  const view = (app.getModels()[operation.output] as any)?.Metadata?.Schemas?.Output;
+  const schema = view ? modelOutputSchema(view) : app.getSchema(operation.output);
   // Bytes are not described by a schema
   if (!schema || unusableOutputSchemas.has(operation) || Buffer.isBuffer(output)) {
     return;
@@ -1650,6 +1730,12 @@ export type CallOperationOptions = {
    * the fields of a model on the object). A streamed result is still written chunk by chunk
    */
   takeResult?: (result: unknown) => void;
+  /**
+   * For an operation called by another one on the context of its caller: write its result on that context, as the
+   * answer of the caller. Without it such a call writes nothing: what the method returned (or the report of a dry call)
+   * goes to `takeResult`, and the caller answers for itself
+   */
+  writeResult?: boolean;
 };
 
 /**
@@ -1737,6 +1823,9 @@ async function executeOperation(
   const depth = context.getExtension<number>(OPERATION_DEPTH) ?? 0;
   const callerExtensions = OPERATION_EXTENSIONS.map(name => context.getExtension(name));
   context.setExtension(OPERATION_DEPTH, depth + 1);
+  // The body of the context is the answer of the operation its transport called: an operation called by that one
+  // gives its result to its caller
+  const answers = depth === 0 || options.writeResult === true;
 
   // The header tells how the call of the transport ran: an operation it calls on its context does not answer for it
   if (isDry && depth === 0) {
@@ -1795,10 +1884,14 @@ async function executeOperation(
         ...(subject ? { subject } : {})
       };
       const streaming = getOperationStreaming(opDef);
-      if (streaming === "server" || streaming === "bidi" || opDef.generator) {
-        context.setExtension("operationStreaming", true);
+      if (!answers) {
+        options.takeResult?.(dryResult);
+      } else {
+        if (streaming === "server" || streaming === "bidi" || opDef.generator) {
+          context.setExtension("operationStreaming", true);
+        }
+        context.write(dryResult);
       }
-      context.write(dryResult);
       // Nothing was written, the transaction still has to end: commit it like a normal call
       await transaction?.commit();
       await waitCoreEvent(
@@ -1841,6 +1934,11 @@ async function executeOperation(
     // both the method and callOperation try to write the same value).
     if (result !== undefined && result !== null) {
       if (typeof result[Symbol.asyncIterator] === "function") {
+        if (!answers) {
+          throw new Error(
+            `${operationId} streams its result: call it with its own context, or with the writeResult option`
+          );
+        }
         // AsyncGenerator — stream each yielded value; flag it so contexts
         // (e.g. MCP) can tell streamed chunks from a single written result.
         // The generator body runs during iteration: wait whenever the client cannot take more (backpressure)
@@ -1850,7 +1948,7 @@ async function executeOperation(
         }
       } else if (options.takeResult) {
         options.takeResult(result);
-      } else if (context.getOutput() === undefined) {
+      } else if (answers && context.getOutput() === undefined) {
         // Normal return — write to context only if nothing written yet, built as the caller (a DTO may depend on it)
         const output = await toOperationOutputAsync(result);
         checkOperationOutput(operationId, opDef, output);

@@ -11,10 +11,12 @@ import {
   unregisterFeatureFlagProvider,
   unregisterOperationAuthorizer,
   useApplication,
+  useCoreEvents,
   useInstanceStorage,
   useService,
   WebdaError
 } from "@webda/core";
+import { withUncheckedOutputs } from "@webda/core/lib/test/validation.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
@@ -112,7 +114,18 @@ class McpServerTest extends McpFixtureTest {
       const anonClient = await this.connect();
       const anonTools = (await anonClient.listTools()).tools.map(t => t.name);
       assert.ok(!anonTools.includes("Fixture.Flagged"), "Disabled tool should not appear in listTools");
-      await assert.rejects(() => anonClient.callTool({ name: "Fixture.Flagged", arguments: {} }), /Unknown tool/);
+      const reported: string[] = [];
+      const stops = (["Webda.OperationRefused", "Webda.OperationFailure"] as const).map(name =>
+        useCoreEvents(name, () => {
+          reported.push(name);
+        })
+      );
+      try {
+        await assert.rejects(() => anonClient.callTool({ name: "Fixture.Flagged", arguments: {} }), /Unknown tool/);
+      } finally {
+        stops.forEach(stop => stop());
+      }
+      assert.deepStrictEqual(reported, [], "a disabled tool does not exist: calling it is no refusal");
 
       const betaClient = await this.connect("alice", { roles: ["beta"] });
       const betaTools = (await betaClient.listTools()).tools.map(t => t.name);
@@ -138,7 +151,7 @@ class McpServerTest extends McpFixtureTest {
     const { tools } = await client.listTools();
     assert.ok(tools.every(t => t.outputSchema === undefined));
     // Its declared output requires `text`: an outputSchema would make the SDK client reject it
-    const result = await client.callTool({ name: "Fixture.Loose", arguments: {} });
+    const result = await withUncheckedOutputs(() => client.callTool({ name: "Fixture.Loose", arguments: {} }));
     assert.notStrictEqual(result.isError, true);
     assert.deepStrictEqual(result.structuredContent, { other: 1 });
     const noop = await client.callTool({ name: "Fixture.Noop", arguments: {} });

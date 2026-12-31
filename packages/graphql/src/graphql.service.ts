@@ -34,6 +34,7 @@ import {
   CONDITIONED_QUERY,
   shareReadGroup,
   parseSubjectKey,
+  parseOperationQuery,
   modelKeyInput,
   readOperationBody,
   isOperationEnabled,
@@ -76,6 +77,7 @@ import {
   GraphQLString,
   GraphQLType,
   GraphQLUnionType,
+  type SelectionSetNode,
   ThunkObjMap,
   printSchema
 } from "graphql";
@@ -117,6 +119,22 @@ import {
   publicCopyAsync
 } from "./operations.js";
 import { convertObjectFields, publicEvent, publicField } from "./public.js";
+
+/**
+ * Whether a field of the answer of a resolver is selected, directly or through a fragment
+ * @param info - the resolve info of the field being resolved
+ * @param name - the name of the field looked for
+ * @returns true when the selection set names it
+ */
+export function selectsField(info: Pick<GraphQLResolveInfo, "fieldNodes" | "fragments">, name: string): boolean {
+  // The document is validated: a field of an object type has a selection, and a spread names a known fragment
+  const visit = (set: SelectionSetNode): boolean =>
+    set.selections.some(node => {
+      if (node.kind === "Field") return node.name.value === name;
+      return visit(node.kind === "InlineFragment" ? node.selectionSet : info.fragments[node.name.value].selectionSet);
+    });
+  return info.fieldNodes.some(node => visit(node.selectionSet as SelectionSetNode));
+}
 
 /**
  * Key of the lazy total of a query result: the `total` field calls it only when it is selected
@@ -869,7 +887,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
               source[query.attribute],
               this.app.getModel(query.model),
               args.query || "",
-              context
+              context,
+              info
             );
             this.countOperation(context, res.results.length);
             return res;
@@ -1364,10 +1383,10 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           },
           // WebdaQL: parsed, its literals sanitized per attribute by the query
           extensions: { [RAW_ARGS]: ["query"] },
-          resolve: async (_, args, context) => {
+          resolve: async (_, args, context, info) => {
             this.countOperation(context);
             // Same permission filtering as the DomainService query operation
-            return await this.queryModel(model, args.query || "", context);
+            return await this.queryModel(model, args.query || "", context, info);
           },
           subscribe: async (_source, args, context) => {
             this.log("DEBUG", "Subscription called on", args);
@@ -1393,12 +1412,9 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           args: keyArgs,
           // Sanitized by sanitizeKey
           extensions: { [RAW_ARGS]: keyFields },
-          subscribe: async (_source, args, context) => {
-            const key = await this.sanitizeKey(model, keyOf(args), context);
-            this.log("DEBUG", "Subscription called on", key);
+          subscribe: async (_source, args, context) =>
             // The payload is keyed by the field name: the default resolver reads it from there
-            return this.registerAsyncIterator(model, key, context, this.transformName(lastSegment(i)));
-          }
+            this.registerAsyncIterator(model, keyOf(args), context, this.transformName(lastSegment(i)), true)
         };
       }
       const events = metadata.Events || [];
@@ -1440,14 +1456,13 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           extensions: { [RAW_ARGS]: keyFields },
           subscribe: async (_source, args, context, info) => {
             const subscribedEvents = this.getSubscribedEvents(info);
-            const key = await this.sanitizeKey(model, keyOf(args), context);
-            this.log("DEBUG", "Subscription called on", model, key, subscribedEvents);
             return this.registerAsyncEventIterator(
               model,
-              key,
+              keyOf(args),
               subscribedEvents,
               context,
-              this.transformName(lastSegment(i)) + "Events"
+              this.transformName(lastSegment(i)) + "Events",
+              true
             );
           }
         };
@@ -1480,7 +1495,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
             this.countOperation(context);
             const user = await context.getCurrentUser();
             // Without user there is nothing to read
-            if (user) await enforceOperation("Auth.Me", context, undefined);
+            if (user) await this.authorizeMe(context);
             if (isInstanceRestricted(user, "get", model)) throw notFound();
             return user;
           }
@@ -1911,6 +1926,24 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   }
 
   /**
+   * Read the current user as `Auth.Me`
+   *
+   * When a service registered the operation (the authentication service serves it as `GET /auth/me`), it is called:
+   * the same checks, the same events and what its method emits. Its answer is the public entry of the user, which is
+   * dropped: the fields are resolved on the user, like the ones of any object. Without the operation the caller is
+   * submitted to the same checks under its id, and no operation event is emitted.
+   * @param context - the GraphQL request context
+   * @throws GraphQLError NOT_FOUND when disabled, PERMISSION_DENIED when refused
+   */
+  protected async authorizeMe(context: WebContext): Promise<void> {
+    if (useInstanceStorage().operations?.["Auth.Me"]) {
+      await this.callReadOperation("Auth.Me", context, async () => {});
+    } else {
+      await enforceOperation("Auth.Me", context, undefined);
+    }
+  }
+
+  /**
    * Extract the list of event names from the GraphQL selection set (excluding latestEventTime)
    * @param info - GraphQL resolve info containing field selections
    * @returns array of event name strings the client subscribed to
@@ -1929,18 +1962,21 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    * @param model - the target model class
    * @param query - the client query
    * @param context - the caller context
+   * @param info - the resolve info of the field, to count with the query when `total` is selected
    * @returns the readable related objects
    */
   async queryRelated(
     related: { getQuery(query: string): string },
     model: any,
     query: string,
-    context: any
+    context: any,
+    info?: GraphQLResolveInfo
   ): Promise<QueryResultWithTotal> {
     const condition = related.getQuery("");
     const id = this.findReadOperation(model, "modelQuery");
     if (id) {
-      return this.queryThroughOperation(id, model, query, context, { merged: related.getQuery(query), condition });
+      const relation = { merged: related.getQuery(query), condition };
+      return this.queryThroughOperation(id, model, query, context, relation, info);
     }
     await enforceModelOperationPermission(model, context, "query", undefined, "access");
     this.assertFilterQuery(query);
@@ -1958,6 +1994,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    * @param relation.merged - the client query with the condition of the relation
    * @param relation.condition - the condition of the relation: written by the server, it may read what the client
    * does not see
+   * @param info - the resolve info of the field: when it selects `total`, the operation counts (its `count` input), as
+   * it does for the other transports
    * @returns the readable results
    */
   protected async queryThroughOperation(
@@ -1965,22 +2003,23 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     model: any,
     query: string,
     context: WebContext,
-    relation?: { merged: string; condition: string }
+    relation?: { merged: string; condition: string },
+    info?: GraphQLResolveInfo
   ): Promise<QueryResultWithTotal> {
+    const count = info !== undefined && selectsField(info, "total");
     const res: QueryResultWithTotal = await this.callReadOperation(id, context, async ctx => {
-      let validator: WebdaQL.QueryValidator;
-      try {
-        validator = new WebdaQL.QueryValidator(query);
-      } catch {
-        // Refused before the operation runs, with the message of the other transports: the query is not echoed
-        throw new WebdaError.BadRequest("Query syntax error");
-      }
-      this.assertNoStatement(validator);
+      this.assertNoStatement(parseOperationQuery(query));
       if (relation) {
         ctx.setExtension(CONDITIONED_QUERY, { query: relation.merged, client: query, condition: relation.condition });
       }
-      ctx.setParameters({ query: relation?.merged ?? query });
+      ctx.setParameters({ query: relation?.merged ?? query, ...(count ? { count: true } : {}) });
     });
+    if (count) {
+      const { total } = res as QueryResultWithTotal & { total?: QueryTotal };
+      Object.defineProperty(res, QUERY_TOTAL, { value: async () => total });
+      return res;
+    }
+    // Without the selection (a call made by code), the total is counted when it is read
     return this.attachTotal(res, model, query, context, relation?.condition);
   }
 
@@ -1989,13 +2028,14 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    * @param model - the model class
    * @param query - the client query
    * @param context - the caller context
+   * @param info - the resolve info of the field, to count with the query when `total` is selected
    * @returns the readable results
    * @throws GraphQLError BAD_USER_INPUT for a statement (DELETE, UPDATE, SELECT field list)
    */
-  async queryModel(model: any, query: string, context: any): Promise<QueryResultWithTotal> {
+  async queryModel(model: any, query: string, context: any, info?: GraphQLResolveInfo): Promise<QueryResultWithTotal> {
     const id = this.findReadOperation(model, "modelQuery");
     if (id) {
-      return this.queryThroughOperation(id, model, query, context);
+      return this.queryThroughOperation(id, model, query, context, undefined, info);
     }
     await enforceModelOperationPermission(model, context, "query", undefined, "access");
     this.assertFilterQuery(query);
@@ -2019,10 +2059,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   ): Promise<QueryResultWithTotal> {
     const res: QueryResultWithTotal = await queryModelWithPermissions(model, query, context, { condition }).catch(
       err => {
-        // The answer of the query operation on the other transports: the query is not echoed
-        throw err instanceof SyntaxError
-          ? new GraphQLError("Query syntax error", { extensions: { code: "BAD_USER_INPUT" } })
-          : operationError(err);
+        throw operationError(err);
       }
     );
     return this.attachTotal(res, model, query, context, condition);
@@ -2068,26 +2105,17 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   }
 
   /**
-   * Refuse a query argument that is not a filter: DELETE and UPDATE are never run from GraphQL, and a SELECT field
-   * list is refused because the selection set already chooses the fields
-   *
-   * A query that does not parse is left to the query path, which reports it as before.
+   * Refuse a query argument that is not a filter, for a model read without an operation: one that does not parse, as
+   * the input of the query operation is refused, before the authorizers see it; DELETE and UPDATE, never run from
+   * GraphQL; and a SELECT field list, because the selection set already chooses the fields
    * @param query - the client query
-   * @throws GraphQLError BAD_USER_INPUT for a DELETE, an UPDATE or a SELECT field list
+   * @throws GraphQLError BAD_USER_INPUT for a query that does not parse, a DELETE, an UPDATE or a SELECT field list
    */
   assertFilterQuery(query: string): void {
-    let validator: WebdaQL.QueryValidator;
     try {
-      validator = new WebdaQL.QueryValidator(query ?? "");
-    } catch {
-      return;
-    }
-    try {
-      this.assertNoStatement(validator);
+      this.assertNoStatement(parseOperationQuery(query ?? ""));
     } catch (err) {
-      throw new GraphQLError(err instanceof Error ? err.message : String(err), {
-        extensions: { code: "BAD_USER_INPUT" }
-      });
+      throw operationError(err);
     }
   }
 
@@ -2148,11 +2176,19 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     context: any
   ): Promise<AsyncIterator<any>> {
     // Results are always filtered with the subscriber permissions (permission query and canAct "get")
-    await enforceModelOperationPermission(model, context, "query", undefined, "access");
-    this.assertFilterQuery(query);
-    await enforceModelOperationPermission(model, context, "query", { query });
     const runQuery = () => queryModelWithPermissions(model, query, context);
-    let result = await runQuery();
+    const id = this.findReadOperation(model, "modelQuery");
+    let result: QueryResultWithTotal;
+    if (id) {
+      // Subscribing is one call of the query operation: checked and reported as on the other transports. The pages
+      // delivered after it are not new calls: the caller is asked again (whileAuthorized), nothing is reported
+      result = await this.queryThroughOperation(id, model, query, context);
+    } else {
+      await enforceModelOperationPermission(model, context, "query", undefined, "access");
+      this.assertFilterQuery(query);
+      await enforceModelOperationPermission(model, context, "query", { query });
+      result = await runQuery();
+    }
     // The subscription outlives the request: each event is its own unit of work
     const rerunQuery = () => {
       renewQueryBudget(context);
@@ -2224,13 +2260,15 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    * @param uuid - UUID of the specific instance to watch
    * @param context - web context for permission checks
    * @param identifier - optional key used as the iterator prefix (defaults to model identifier)
+   * @param sanitize - true for a key sent by the client: it is sanitized once the caller may read objects of the model
    * @returns async iterator yielding the updated model on each store change
    */
   async registerAsyncIterator(
     model: ModelDefinition<any>,
     uuid: any,
     context: any,
-    identifier?: string
+    identifier?: string,
+    sanitize: boolean = false
   ): Promise<AsyncIterator<any>> {
     const updatedCallback = async (evt: RepositoryEvent) => {
       this.log("INFO", "Event from", evt.emitterId, evt.object_id);
@@ -2257,8 +2295,11 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       Patched: updatedCallback,
       PartialUpdated: updatedCallback
     };
-    // Ensure we have the permission to get the object: a refused read answers like a missing object
-    const modelInstance = await loadForAction(model, uuid, context, "get");
+    // Subscribing is one read of the object, through its `Get` operation when it has one: a refused read answers like
+    // a missing object. The values delivered after it are not new calls
+    const modelInstance = await this.readObject(model, uuid, context, sanitize);
+    // The events name the object by its stored key: the caller is authorized, the key it sent can be sanitized
+    if (sanitize) uuid = await sanitizeInput(uuid);
     // Listen on the model's repository typed events instead of legacy Store.* events.
     const field = identifier || useModelMetadata(model as any)?.Identifier;
     const iterator = new EventIterator(
@@ -2279,6 +2320,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    * @param events - list of event names the client wants to receive
    * @param context - web context for authorization checks
    * @param identifier - key used as the iterator prefix
+   * @param sanitize - true for a key sent by the client: it is sanitized once the caller may read objects of the model
    * @returns async iterator yielding event payloads with latestEventTime
    */
   async registerAsyncEventIterator(
@@ -2286,7 +2328,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     uuid: any,
     events: string[],
     context: any,
-    identifier: string
+    identifier: string,
+    sanitize: boolean = false
   ): Promise<AsyncIterator<any>> {
     const authorized = (event: string) =>
       (useCore().getModelStore(model as any) as any)?.authorizeClientEvent?.(event, context) !== false;
@@ -2309,7 +2352,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     const eventsMap: Record<string, (evt: RepositoryEvent) => Promise<unknown>> = {};
     if (uuid !== null) {
       // Listening to an object requires reading it: a refused read answers like a missing object
-      await loadForAction(model, uuid, context, "get");
+      await this.readObject(model, uuid, context, sanitize);
+      if (sanitize) uuid = await sanitizeInput(uuid);
     } else {
       // The events hold the objects of the class: listening to them requires querying them
       await enforceModelOperationPermission(model, context, "query", { query: "" });

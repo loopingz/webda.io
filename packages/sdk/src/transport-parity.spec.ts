@@ -307,7 +307,7 @@ class TransportParityTest extends SampleAppTest {
   }
 
   /**
-   * A query that does not parse is the fault of the client everywhere, and a failure of the operation
+   * A query that does not parse is the fault of the client everywhere, refused before the operation starts
    */
   @test
   async anInvalidQueryIsRefusedOnEveryTransport() {
@@ -318,10 +318,9 @@ class TransportParityTest extends SampleAppTest {
       assert.deepStrictEqual(outcomes[name].answer, { error: 400 }, name);
       assert.strictEqual(outcomes[name].events.at(-1), "OperationFailure Companies.Query 400", name);
     }
-    // REST and GraphQL parse the query to prepare the input: it is refused before the operation starts. gRPC hands it
-    // to the operation, which starts and fails
-    assert.deepStrictEqual(outcomes.rest.events, ["OperationFailure Companies.Query 400"]);
-    assert.deepStrictEqual(outcomes.graphql.events, outcomes.rest.events);
-    assert.deepStrictEqual(outcomes.grpc.events, ["BeforeOperation Companies.Query", ...outcomes.rest.events]);
+    // The syntax is checked with the input: the operation never starts
+    for (const name of TRANSPORTS) {
+      assert.deepStrictEqual(outcomes[name].events, ["OperationFailure Companies.Query 400"], name);
+    }
   }
 }

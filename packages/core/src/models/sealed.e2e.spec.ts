@@ -317,7 +317,11 @@ class SealedEndToEndTest extends WebdaApplicationTest {
   async restKeysApiOverTheRestTransport() {
     const User: any = useModel("User");
     const Note: any = useModel("Note");
-    const created = await User.create({ uuid: "rest-user", displayName: "rest", company: "company-1" });
+    const created = await User.create({
+      uuid: "5a0f7c1e-6d2b-4c3a-9e8f-1b2c3d4e5f60",
+      displayName: "rest",
+      company: "company-1"
+    });
     const userId = String(created.getPrimaryKey());
     const calls: string[] = [];
     const fetch = this.restFetch(userId, calls);

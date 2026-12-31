@@ -437,7 +437,7 @@ class RESTOperationsTransportTest extends WebdaApplicationTest {
         canAct: async () => true,
         rename: (...args: any[]) => {
           calls.push([key, ...args]);
-          return { ok: true };
+          return { name: args[0], force: args[1] };
         }
       })
     }));
@@ -456,12 +456,12 @@ class RESTOperationsTransportTest extends WebdaApplicationTest {
           url: "/v2/classrooms/org/room/rename?force=true",
           body: { name: "new" }
         }),
-        { ok: true }
+        { name: "new", force: true }
       );
       assert.deepStrictEqual(calls, [[{ tenant: "org", slug: "room" }, "new", true]]);
       assert.deepStrictEqual(
         await this.routerHttp({ method: "GET", url: "/v2/classrooms/org/room/rename?name=other&force=false" }),
-        { ok: true }
+        { name: "other", force: false }
       );
       assert.deepStrictEqual(calls[1], [{ tenant: "org", slug: "room" }, "other", false]);
       await assert.rejects(

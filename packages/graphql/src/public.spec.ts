@@ -21,7 +21,7 @@ import { graphql, GraphQLList, GraphQLNonNull, GraphQLObjectType, parse, subscri
 import { GraphQLService } from "./graphql.service.js";
 import { AnyScalarType } from "./types/any.js";
 import { referenceKey } from "./mutations.js";
-import { publicCopy } from "./operations.js";
+import { publicCopy, publicCopyAsync } from "./operations.js";
 import { hidesAttributes, publicEvent } from "./public.js";
 
 /** Everyone may do anything: only the public form of the objects protects their attributes */
@@ -660,7 +660,7 @@ class GraphQLPublicFormTest extends WebdaApplicationTest {
       constructor: "hidden"
     };
     const cleaned = { name: "new", auth: { kind: "k" } };
-    assert.deepStrictEqual(publicEvent({ object: patch, previous: patch, patch }, Account, context), {
+    assert.deepStrictEqual(await publicEvent({ object: patch, previous: patch, patch }, Account, context), {
       object: cleaned,
       previous: cleaned,
       patch: cleaned
@@ -678,7 +678,7 @@ class GraphQLPublicFormTest extends WebdaApplicationTest {
     assert.deepStrictEqual((await answer).Events.Patched.patch, {});
     // A model whose attributes are unknown: nothing is sent
     const unknown: any = { prototype: Account.prototype, Metadata: { Schemas: { ServerOnly: SERVER_ONLY } } };
-    assert.deepStrictEqual(publicEvent({ patch }, unknown, context), { patch: {} });
+    assert.deepStrictEqual(await publicEvent({ patch }, unknown, context), { patch: {} });
   }
 
   @test
@@ -754,13 +754,13 @@ class GraphQLPublicFormTest extends WebdaApplicationTest {
     );
     // The other listeners still have the event as it was emitted
     assert.deepStrictEqual(patch, raw());
-    assert.deepStrictEqual(publicEvent({ previous: "hidden", reason: "r" }, Account, anonymous), { reason: "r" });
+    assert.deepStrictEqual(await publicEvent({ previous: "hidden", reason: "r" }, Account, anonymous), { reason: "r" });
     // An object of a class the model does not know of
-    const foreign: any = publicEvent({ object: note, patch: { secret: "hidden" } }, Book, anonymous);
+    const foreign: any = await publicEvent({ object: note, patch: { secret: "hidden" } }, Book, anonymous);
     assert.deepStrictEqual([foreign.object.name, foreign.object.secret, foreign.patch], ["note", undefined, undefined]);
     // A model without known subclasses
     const plain: any = { prototype: Book.prototype, Metadata: {} };
-    assert.deepStrictEqual(publicEvent({ patch: { name: "x" } }, plain, anonymous), { patch: { name: "x" } });
+    assert.deepStrictEqual(await publicEvent({ patch: { name: "x" } }, plain, anonymous), { patch: { name: "x" } });
     // Nothing is hidden: nothing is left out
     assert.deepStrictEqual((await emit(Book, "b1", "Patched", { patch: { secret: "visible" } }))[0], {
       object_id: "b1",
@@ -769,6 +769,16 @@ class GraphQLPublicFormTest extends WebdaApplicationTest {
     // A failing public form drops the event
     const broken = Object.assign(new Note(), { uuid: "n1", name: "broken" });
     assert.deepStrictEqual(await emit(Note, "n1", "Updated", { object: broken }), ["nothing", "nothing"]);
+    // An asynchronous public form is awaited, as the subscriber; one that rejects drops the event
+    Note.slow = true;
+    try {
+      const [slow, slowVisible] = await emit(Note, "n1", "Patched", { object: note, patch: { secret: "hidden" } });
+      assert.deepStrictEqual([slow.object.name, slow.object.secret, slow.patch], ["note", undefined, undefined]);
+      assert.strictEqual(slowVisible.object.secret, "hidden");
+      assert.deepStrictEqual(await emit(Note, "n1", "Updated", { object: broken }), ["nothing", "nothing"]);
+    } finally {
+      Note.slow = false;
+    }
   }
 
   @test
@@ -808,6 +818,20 @@ class GraphQLPublicFormTest extends WebdaApplicationTest {
     assert.deepStrictEqual(await receive("note"), ["nothing", "nothing"]);
     const broken = Object.assign(new Note(), { name: "broken" });
     assert.deepStrictEqual(await receive("note", { note: broken }), ["nothing", "nothing"]);
+    // An asynchronous public form is awaited, as the subscriber; one that rejects drops the event
+    Note.slow = true;
+    try {
+      assert.deepStrictEqual(
+        (await receive("note", { note, notes: [note] })).map(value => [value.note.secret, value.notes[0].secret]),
+        [
+          [undefined, undefined],
+          ["hidden", "hidden"]
+        ]
+      );
+      assert.deepStrictEqual(await receive("note", { note: broken }), ["nothing", "nothing"]);
+    } finally {
+      Note.slow = false;
+    }
   }
 
   @test
@@ -817,6 +841,7 @@ class GraphQLPublicFormTest extends WebdaApplicationTest {
     assert.strictEqual(publicCopy(undefined, anonymous), null);
     assert.strictEqual((publicCopy([note], anonymous) as any)[0].secret, undefined);
     assert.strictEqual((publicCopy([note], alice) as any)[0].secret, "hidden");
+    assert.strictEqual(await publicCopyAsync(undefined, anonymous), null);
   }
 
   @test

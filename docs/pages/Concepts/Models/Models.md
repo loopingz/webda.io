@@ -751,17 +751,17 @@ export class Post extends UuidModel {
 
 The framework awaits it wherever it builds what a client receives, as the caller: what an operation returns or yields,
 the results of a query (with or without a field list), the model operations (`get`, `create`, `update`, `patch`) over
-every transport, and the GraphQL fields. The `toDTO()` of all the models of a result are called before any is awaited:
-the objects of a page are read together. The compiler reads the Output schema from what the promise resolves to.
+every transport, the GraphQL fields, the payload of a GraphQL subscription and the
+[offline sync](../../Modules/offline/README.md). The `toDTO()` of all the models of a result are called before any is
+awaited: the objects of a page are read together. The compiler reads the Output schema from what the promise resolves
+to.
 
 Where nothing can wait, an asynchronous `toDTO()` is refused with an error instead of sending a promise:
 
 - `context.write(model)` called by the code of an operation: return the model, or write
   `await toOperationOutputAsync(model)` (`@webda/core`);
 - `toPublicForm()`, and the default `toDTO()` of a model that holds such a model: use `toPublicFormAsync()`
-  (`@webda/models`);
-- the payload of a GraphQL subscription to the events of the model, which is dropped and logged;
-- the [offline sync](../../Modules/offline/README.md), which refuses the model (`SYNC_ASYNC_DTO`).
+  (`@webda/models`).
 
 An awaited read per object adds up on a page of results: prefer a copy kept in the model
 ([`ModelsMapped`](../../Modules/models/Relationships.md#modelsmapped--copies-of-the-models-that-link-back)) when most

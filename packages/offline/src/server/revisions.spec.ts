@@ -20,10 +20,13 @@ class RevisionsTest extends SyncTest {
   }
 
   @test
-  objectsWithoutPrimaryKeysCannotBeSynced() {
-    assert.throws(() => (this.sync as any).toSynced("Test/Note", { title: "missing key" }), /complete primary key/);
+  async objectsWithoutPrimaryKeysCannotBeSynced() {
+    await assert.rejects(
+      () => (this.sync as any).toSynced("Test/Note", { title: "missing key" }),
+      /complete primary key/
+    );
     // A plain object (not a model instance) is sent as it is
-    assert.deepStrictEqual((this.sync as any).toSynced("Test/Note", { uuid: "plain", title: "t" }), {
+    assert.deepStrictEqual(await (this.sync as any).toSynced("Test/Note", { uuid: "plain", title: "t" }), {
       ref: { model: "Test/Note", key: "plain" },
       rev: 0,
       object: { uuid: "plain", title: "t" }
@@ -31,12 +34,45 @@ class RevisionsTest extends SyncTest {
   }
 
   @test
-  asynchronousPublicFormsCannotBeSynced() {
-    const slow = { uuid: "slow", toDTO: () => Promise.reject(new Error("never read")) };
-    assert.throws(
-      () => (this.sync as any).toSynced("Test/Note", slow),
-      /Test\/Note cannot be synced: its toDTO\(\) is/
-    );
+  async asynchronousPublicFormsAreAwaited() {
+    const toDTO = Note.prototype.toDTO;
+    (Note.prototype as any).toDTO = async function slow(this: Note) {
+      await new Promise(resolve => setImmediate(resolve));
+      return { ...toDTO.call(this), summary: `summary of ${this.title}` };
+    };
+    try {
+      const scopes = [{ model: "Test/Note", query: "status = 'open'" }];
+      const cursor = (await this.op("Sync.Pull", { scopes })).cursor;
+      const note = await Note.create({ title: "a", status: "open" } as any);
+      const pulled = await this.op("Sync.Pull", { scopes, cursor });
+      assert.deepStrictEqual(
+        pulled.upserts.map((u: any) => [u.ref.key, u.object.summary]),
+        [[note.uuid, "summary of a"]]
+      );
+      const push = async (mutationId: string, title: string) =>
+        (
+          await this.op("Sync.Push", {
+            mutations: [
+              {
+                mutationId,
+                ref: { model: "Test/Note", key: note.uuid },
+                baseRev: 1,
+                op: "patch",
+                patch: { __versioning: 1, ops: { title: ["a", title] } }
+              }
+            ]
+          })
+        ).results[0];
+      const saved = await push("slow1", "b");
+      assert.deepStrictEqual([saved.status, saved.rev, saved.object.summary], ["ok", 2, "summary of b"]);
+      const stale = await push("slow2", "c");
+      assert.deepStrictEqual([stale.status, stale.object.summary], ["conflict", "summary of b"]);
+      // A public form that cannot be built fails the request
+      (Note.prototype as any).toDTO = () => Promise.reject(new Error("unreadable"));
+      await assert.rejects(() => this.op("Sync.Pull", { scopes, cursor }), /unreadable/);
+    } finally {
+      Note.prototype.toDTO = toDTO;
+    }
   }
 
   @test

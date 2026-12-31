@@ -10,6 +10,7 @@ import {
   getOperationStreaming,
   limitMessage,
   runWithContext,
+  toOperationOutputAsync,
   toPublicChunk,
   shareMarkdownBudget
 } from "@webda/core";
@@ -113,6 +114,18 @@ export function graphqlPlacement(id: string, op: OperationDefinition): GraphQLPl
  */
 export function publicCopy(value: unknown, context: WebContext): unknown {
   return value === undefined ? null : runWithContext(context, () => toPublicChunk(value));
+}
+
+/**
+ * A value as it is sent ({@link publicCopy}), waiting for the models whose `toDTO()` is asynchronous
+ * @param value - an event
+ * @param context - the context of the caller receiving it
+ * @returns the copy (null for undefined)
+ */
+export async function publicCopyAsync(value: unknown, context: WebContext): Promise<unknown> {
+  return value === undefined
+    ? null
+    : runWithContext(context, async () => toPublicChunk(await toOperationOutputAsync(value)));
 }
 
 /**

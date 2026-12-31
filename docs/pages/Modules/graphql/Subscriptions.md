@@ -107,7 +107,7 @@ The models of a payload are sent as their `toDTO()`, built as the subscriber. Th
 
 The declared attributes are those of the `Output` schema of the model and its subclasses. A write that names an attribute by its path (`setAttribute(key, "profile.city", ...)`) is not one of them: its `patch` is empty, read the value from `object`.
 
-The other keys of an event are sent as they are: do not put in a custom event a value its subscribers may not see. An event whose `toDTO()` throws, or is asynchronous, is logged and not sent.
+The other keys of an event are sent as they are: do not put in a custom event a value its subscribers may not see. An asynchronous `toDTO()` is awaited before the event is sent, so two events fired together may reach a subscriber in another order. An event whose `toDTO()` throws or rejects is logged and not sent.
 
 Select the events you want in your subscription query:
 

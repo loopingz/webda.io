@@ -110,7 +110,8 @@ import {
   type GraphQLPlacement,
   graphqlPlacement,
   operationTypeName,
-  publicCopy
+  publicCopy,
+  publicCopyAsync
 } from "./operations.js";
 import { convertObjectFields, publicEvent, publicField } from "./public.js";
 
@@ -1468,7 +1469,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
                 (fieldsMap[n] = evt =>
                   evt === undefined || !authorized(n)
                     ? undefined
-                    : this.eventPayload(`${id}.${n}`, () => publicCopy(evt, context)))
+                    : this.eventPayload(`${id}.${n}`, () => publicCopyAsync(evt, context)))
             );
           return new EventIterator(services[i], listenAs(context, fieldsMap), id, {}).iterate();
         }
@@ -2130,9 +2131,9 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         readable = this.isEventReadable(evt, model, context, uuid === null ? "query" : undefined);
       }
       if (!(await readable)) return;
-      return this.eventPayload(`${identifier}.${eventName}`, () => ({
+      return this.eventPayload(`${identifier}.${eventName}`, async () => ({
         latestEventTime: Date.now(),
-        [eventName]: publicEvent(evt, model, context)
+        [eventName]: await publicEvent(evt, model, context)
       }));
     };
     const eventsMap: Record<string, (evt: RepositoryEvent) => Promise<unknown>> = {};
@@ -2190,15 +2191,15 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   }
 
   /**
-   * Build the payload of an event for a subscriber; an event whose models have no public form (their `toDTO()` throws)
-   * is logged and not sent
+   * Build the payload of an event for a subscriber; an event whose models have no public form (their `toDTO()` throws
+   * or rejects) is logged and not sent
    * @param name - the event, for the log
    * @param build - builds the payload
    * @returns the payload, undefined when there is nothing to send
    */
-  protected eventPayload<P>(name: string, build: () => P): P | undefined {
+  protected async eventPayload<P>(name: string, build: () => Promise<P>): Promise<P | undefined> {
     try {
-      return build();
+      return await build();
     } catch (err) {
       this.log("ERROR", `GraphQL event ${name} dropped`, err);
       return undefined;

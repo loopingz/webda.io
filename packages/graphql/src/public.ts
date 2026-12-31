@@ -11,7 +11,7 @@ import {
   type GraphQLSchema
 } from "graphql";
 import { operationError } from "./mutations.js";
-import { publicCopy } from "./operations.js";
+import { publicCopyAsync } from "./operations.js";
 import { AnyScalarType } from "./types/any.js";
 
 /**
@@ -288,11 +288,11 @@ function withoutServerOnly(data: object, model: any): object {
  * @param context - the subscriber context
  * @returns the payload to send
  */
-export function publicEvent(evt: any, model: any, context: WebContext): unknown {
+export async function publicEvent(evt: any, model: any, context: WebContext): Promise<unknown> {
   const isModel = (value: any) => typeof value?.toDTO === "function";
   const classes = [...classesOf(model), ...(isModel(evt.object) ? [evt.object.constructor] : [])];
   if (!classes.some(type => hidesAttributes(type.prototype))) {
-    return publicCopy(evt, context);
+    return publicCopyAsync(evt, context);
   }
   const overridden = classes.some(type => overridesPublicForm(type.prototype));
   const declared = declaredAttributes(classes);
@@ -305,5 +305,5 @@ export function publicEvent(evt: any, model: any, context: WebContext): unknown 
       payload[key] = classes.reduce(withoutServerOnly, known);
     }
   }
-  return publicCopy(payload, context);
+  return publicCopyAsync(payload, context);
 }

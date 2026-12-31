@@ -17,7 +17,9 @@ import {
   createSubnetChecker,
   useCore,
   useCoreEvents,
-  useInstanceStorage
+  useInstanceStorage,
+  useParameters,
+  useRouter
 } from "@webda/core";
 import { useLog, useOutput } from "@webda/workout";
 import { isIP } from "node:net";
@@ -428,6 +430,13 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
     const ignorePatterns = params.ignorePaths.map(p => new RegExp(p));
     const ignoreOperationPatterns = params.ignoreOperations.map(o => new RegExp(o));
     const captchaPatterns = params.requireCaptchaPaths.map(p => new RegExp(p));
+    if (captchaPatterns.length) {
+      useLog(
+        "WARN",
+        `${this.getName()}: requireCaptchaPaths only covers the HTTP routes. The same operation called through ` +
+          "GraphQL, gRPC, MCP or a WebSocket is not asked for a CAPTCHA: use requireCaptchaOperations"
+      );
+    }
     const captchaOperationPatterns = params.requireCaptchaOperations.map(o => new RegExp(o));
     const networks = params.allowIps.filter(entry => {
       const [address, prefix, ...rest] = entry.trim().split("/");
@@ -601,8 +610,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
     if (operationId && this.ignoreOperationPatterns.some(re => re.test(operationId))) {
       return true;
     }
-    const path = this.getRequestPath(context);
-    if (path && this.ignorePatterns.some(re => re.test(path))) {
+    if (this.matchesPath(context, this.ignorePatterns)) {
       return true;
     }
     const ip = this.extractIp(context);
@@ -617,13 +625,41 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   }
 
   /**
-   * Extract normalized request path without query string
+   * The paths of a request, without query string: the one that was sent, the one the router matched its routes with
+   * (`//auth/register` runs the route `/auth/register`), and the target of the alias the request went through
    * @param context - request or operation context
-   * @returns request path
+   * @returns the paths, none for a call that is not an HTTP request
    */
-  protected getRequestPath(context: OperationContext | IWebContext): string {
-    const uri = (context as IWebContext).getHttpContext?.()?.getRelativeUri?.() ?? "";
-    return uri.split("?")[0];
+  protected getRequestPaths(context: OperationContext | IWebContext): string[] {
+    const uri = (context as IWebContext).getHttpContext?.()?.getRelativeUri?.();
+    if (!uri) {
+      return [];
+    }
+    const router = useRouter();
+    const prefix: string = useParameters()?.routePrefix || "";
+    const alias = context.getExtension?.("routeAlias") as { target?: string } | undefined;
+    const paths = new Set<string>();
+    for (const url of [uri, alias?.target]) {
+      if (!url) continue;
+      paths.add(url.split("?")[0]);
+      const matched = router.getFinalUrl(url).split("?")[0];
+      // The patterns are written without the prefix of the routes
+      paths.add(prefix && matched.startsWith(prefix) ? matched.substring(prefix.length) : matched);
+    }
+    return [...paths];
+  }
+
+  /**
+   * Whether one of the paths of a request matches a pattern
+   * @param context - request or operation context
+   * @param patterns - the patterns
+   * @returns true when one path matches one pattern
+   */
+  protected matchesPath(context: OperationContext | IWebContext, patterns: RegExp[] | undefined): boolean {
+    if (!patterns?.length) {
+      return false;
+    }
+    return this.getRequestPaths(context).some(path => patterns.some(re => re.test(path)));
   }
 
   /**
@@ -818,7 +854,6 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
       return true;
     }
 
-    const path = this.getRequestPath(context);
     const input =
       options.input && typeof options.input === "object" ? (options.input as Record<string, unknown>) : undefined;
 
@@ -835,7 +870,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
     // 2. Enforce mandatory CAPTCHA on configured operations or paths
     if (
       this.captchaOperationPatterns.some(re => re.test(operationId)) ||
-      (path && this.captchaPatterns.some(re => re.test(path)))
+      this.matchesPath(context, this.captchaPatterns)
     ) {
       if (!this.captcha) {
         throw new WebdaError.HttpError(
@@ -975,7 +1010,6 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
   ): Promise<void> {
     const http = (context as IWebContext).getHttpContext?.();
     const method = http?.getMethod?.();
-    const path = this.getRequestPath(context);
     const operationId = meta.operationId ?? (context.getExtension?.("operation") as string | undefined);
     const statusCode = meta.error
       ? (WebdaError.getErrorStatus(meta.error) ?? 500)
@@ -1011,7 +1045,7 @@ export class Fail2BanService<T extends Fail2BanServiceParameters = Fail2BanServi
       if (rule.match.methods?.length && (!method || !rule.match.methods.includes(method))) {
         continue;
       }
-      if (pathPatterns?.length && !pathPatterns.some(re => re.test(path))) {
+      if (pathPatterns?.length && !this.matchesPath(context, pathPatterns)) {
         continue;
       }
       if (opPatterns?.length && (!operationId || !opPatterns.some(re => re.test(operationId)))) {

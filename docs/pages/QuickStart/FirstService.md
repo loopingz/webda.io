@@ -108,7 +108,11 @@ beans from starting. The ones declared under `services` still run.
 
 Webda creates the services; never instantiate one with `new`.
 
-```typescript fragment
+```typescript
+import { Service, ServiceParameters } from "@webda/core";
+
+export class TaskServiceParameters extends ServiceParameters {}
+
 export class TaskService<T extends TaskServiceParameters = TaskServiceParameters> extends Service<T> {
   /**
    * Validate the configuration; synchronous, called before init

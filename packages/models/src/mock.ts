@@ -51,16 +51,25 @@ export type MockMeta = {
 type FieldMetaMap = Record<string, MockMeta>;
 
 /**
+ * A `@Mock.*` decorator: it applies to a field (`@Mock.email email: string`) and to an auto-accessor
+ * (`@Mock.email accessor email: string`)
+ */
+export type MockDecorator = (
+  value: unknown,
+  context: ClassFieldDecoratorContext | ClassAccessorDecoratorContext
+) => void;
+
+/**
  * Write a mock-meta entry for the decorated field into the class's
  * metadata bag. Each field contributes exactly one `{ kind, options }` entry;
  * a subclass-level decorator overrides a parent's entry for the same field.
  *
  * @param kind - the `MockKind` to stash for the decorated field.
  * @param options - optional generator options, serialised verbatim in the metadata.
- * @returns a TC39 field decorator that records the meta on class metadata.
+ * @returns a TC39 decorator of a field or an `accessor` that records the meta on class metadata.
  */
-function mark(kind: MockKind, options?: Record<string, unknown>) {
-  return (_value: unknown, context: ClassFieldDecoratorContext) => {
+function mark(kind: MockKind, options?: Record<string, unknown>): MockDecorator {
+  return (_value: unknown, context: ClassFieldDecoratorContext | ClassAccessorDecoratorContext): void => {
     // Use own-property check so that a subclass field decorator does not mutate
     // the parent's shared metadata bag (TC39: Symbol.metadata is prototypally inherited).
     if (!Object.hasOwn(context.metadata, MOCK_META)) {
@@ -74,31 +83,31 @@ function mark(kind: MockKind, options?: Record<string, unknown>) {
 
 /* ─── Named scalar decorators ─────────────────────────────────────── */
 export const Mock: {
-  uuid: ReturnType<typeof mark>;
-  email: ReturnType<typeof mark>;
-  firstName: ReturnType<typeof mark>;
-  lastName: ReturnType<typeof mark>;
-  fullName: ReturnType<typeof mark>;
-  phone: ReturnType<typeof mark>;
-  url: ReturnType<typeof mark>;
-  avatar: ReturnType<typeof mark>;
-  word: ReturnType<typeof mark>;
-  percentage: ReturnType<typeof mark>;
-  recentDate: ReturnType<typeof mark>;
-  linkExisting: ReturnType<typeof mark>;
-  linkNew: ReturnType<typeof mark>;
+  uuid: MockDecorator;
+  email: MockDecorator;
+  firstName: MockDecorator;
+  lastName: MockDecorator;
+  fullName: MockDecorator;
+  phone: MockDecorator;
+  url: MockDecorator;
+  avatar: MockDecorator;
+  word: MockDecorator;
+  percentage: MockDecorator;
+  recentDate: MockDecorator;
+  linkExisting: MockDecorator;
+  linkNew: MockDecorator;
 
-  lorem(opts?: { sentences?: number; paragraphs?: number; words?: number }): ReturnType<typeof mark>;
-  integer(opts?: { min?: number; max?: number }): ReturnType<typeof mark>;
-  float(opts?: { min?: number; max?: number; precision?: number }): ReturnType<typeof mark>;
-  pastDate(opts?: { within?: "day" | "week" | "month" | "year" }): ReturnType<typeof mark>;
-  futureDate(opts?: { within?: "day" | "week" | "month" | "year" }): ReturnType<typeof mark>;
-  pick<T>(values: readonly T[]): ReturnType<typeof mark>;
-  custom(fn: (ctx: unknown) => unknown): ReturnType<typeof mark>;
-  ai(opts: { prompt: string; maxTokens?: number }): ReturnType<typeof mark>;
-  count(nOrRange: number | { min?: number; max?: number }): ReturnType<typeof mark>;
+  lorem(opts?: { sentences?: number; paragraphs?: number; words?: number }): MockDecorator;
+  integer(opts?: { min?: number; max?: number }): MockDecorator;
+  float(opts?: { min?: number; max?: number; precision?: number }): MockDecorator;
+  pastDate(opts?: { within?: "day" | "week" | "month" | "year" }): MockDecorator;
+  futureDate(opts?: { within?: "day" | "week" | "month" | "year" }): MockDecorator;
+  pick<T>(values: readonly T[]): MockDecorator;
+  custom(fn: (ctx: unknown) => unknown): MockDecorator;
+  ai(opts: { prompt: string; maxTokens?: number }): MockDecorator;
+  count(nOrRange: number | { min?: number; max?: number }): MockDecorator;
 
-  (meta: MockMeta): ReturnType<typeof mark>; // forward-compat generic form
+  (meta: MockMeta): MockDecorator; // forward-compat generic form
 } = Object.assign(
   // The generic callable form: @Mock({ kind: "myKind", … })
   (meta: MockMeta) => mark(meta.kind, meta.options),

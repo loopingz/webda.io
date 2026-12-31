@@ -4,7 +4,15 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { findProgram, generateClient, graphqlDocuments, runProgram, type ClientSources } from "./clients.js";
-import { toolOf, type ToolName } from "./tools.js";
+import { toolOf, TOOL_VERSIONS, type ToolName } from "./tools.js";
+
+/** The SHA-256 of an empty file: what the tools of these tests are */
+const EMPTY = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+const EMPTY_7_0_0 = `7.0.0@${EMPTY}`;
+/** The tested versions, as empty files */
+const EMPTY_TOOLS = Object.fromEntries(
+  Object.entries(TOOL_VERSIONS).map(([name, version]) => [name, `${version}@${EMPTY}`])
+);
 
 @suite
 class ClientsTest {
@@ -29,7 +37,7 @@ class ClientsTest {
    * @returns its path
    */
   cached(name: ToolName, version?: string): string {
-    const tool = toolOf(name, version);
+    const tool = toolOf(name, version ?? EMPTY_TOOLS[name]);
     const path = join(this.cache, name, tool.version, tool.file);
     mkdirSync(join(this.cache, name, tool.version), { recursive: true });
     writeFileSync(path, "");
@@ -71,6 +79,7 @@ class ClientsTest {
       cache: this.cache,
       run: async (command: string, args: string[]) => void this.ran.push([command, args]),
       fetcher: <any>(async (url: string) => assert.fail(`downloads ${url}`)),
+      versions: EMPTY_TOOLS,
       path: join(this.root, "bin"),
       ...more
     };
@@ -78,12 +87,12 @@ class ClientsTest {
 
   @test
   async restRunsTheOpenAPIGenerator() {
-    const jar = this.cached("openapi-generator", "7.0.0");
+    const jar = this.cached("openapi-generator", EMPTY_7_0_0);
     const outDir = join(this.root, "out");
     const files = await generateClient(
       { language: "go", transport: "rest", outDir, templates: "/templates", arguments: ["--skip-validate-spec"] },
       this.sources(),
-      this.env({ versions: { "openapi-generator": "7.0.0" } })
+      this.env({ versions: { "openapi-generator": EMPTY_7_0_0 } })
     );
     const document = join(outDir, "openapi.json");
     assert.deepStrictEqual(files, [document]);

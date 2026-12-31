@@ -62,7 +62,10 @@ MCP). `canAct` returns `true` to allow the action, or `false` or a string explai
 
 A rule that only depends on the caller can be written as a static method instead:
 
-```typescript fragment
+```typescript
+import type { IOperationContext } from "@webda/core";
+import { UuidModel } from "@webda/models";
+
 export class Task extends UuidModel {
   static canAct(context: IOperationContext, action: string): boolean | string {
     if (action === "get") {
@@ -131,10 +134,12 @@ curl -X PUT http://localhost:18080/tasks -H "Content-Type: application/json" -d 
 A method decorated with `@Operation()` becomes an operation of the model, called on the instance loaded from its key.
 It goes through `canAct` with the method name as action.
 
-```typescript fragment
+```typescript
 import { Operation } from "@webda/core";
+import { UuidModel } from "@webda/models";
 
 export class Task extends UuidModel {
+  done!: boolean;
   // ...
 
   /**

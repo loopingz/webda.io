@@ -25,7 +25,13 @@ You rarely use it directly: `webdac build` (from `@webda/compiler`) runs it for 
 | `qlValidator`    | Compile-time validation of `WebdaQLString<T>` queries, reported as TypeScript diagnostics; a sealed field in a query, in a `getPermissionQuery` or under an `@Index` / `@Unique` tag is a warning (`webda9004` in `tsc`/IDE diagnostics, logged as `WQL9004` by `webdac build`); a value interpolated between quotes (`` `name = '${name}'` ``) is an error (`webda9005`), as the rewrite adds the quotes, and so is a template with a value in a concatenation (`webda9006`), which is not rewritten |
 
 An initial value must have the declared type of the attribute, as in any class: `createdAt: Date = new Date("2020-01-01")`.
-Only an assignment is coerced.
+Only an assignment is coerced. The initial value is computed once for each instance, where the attribute is declared, as
+the one of any field: `createdAt: Date = new Date()` is the date the object was built at, it is part of `toJSON()`, and an
+attribute set to `null` or `undefined` afterwards stays empty. A class with such an attribute has a `#private` member in
+its `.d.ts`.
+
+The attribute needs its declared type: `createdAt = new Date()` is refused (`WQL9007`), as nothing would convert the text
+a stored value is restored from. Declare `createdAt: Date = new Date()`.
 
 The rest of the declaration is kept:
 
@@ -35,13 +41,17 @@ The rest of the declaration is kept:
   class, and not where it is declared again, only accepts its own type: `Date`, and not a `string`.
 - Its decorators run and are told that they decorate a field (`context.kind` is `"field"`). What `@NotEnumerable` hides
   stays hidden, unless a subclass declares the attribute again without it. With the standard decorators, what they do to
-  an instance happens where the attribute is declared, after the attributes above it. An initial value no decorator
-  changes is computed when the attribute is first read.
+  an instance happens where the attribute is declared, after the attributes above it and after its initial value.
 - An `abstract` attribute has no accessor: the one that implements it has.
 
 An attribute that cannot have its accessor is an error (`WQL9007` in `webdac build`, `webda9007` in `tsc` and the editor):
 its values would be stored without being converted. Export the class or the type the message names from the module that the
-file imports the attribute type from.
+file imports the attribute type from. A relation is converted when it is the type of the attribute, alone or with `null`
+and `undefined` (`author: ModelLink<User> | null`): among other types (`ModelLink<User> | string`,
+`ModelLink<User> | ModelLink<Group>`) it is refused with the same error.
+
+An attribute typed by a [Behavior](https://webda.io/docs/Concepts/Models/Behaviors) whose class cannot be imported in the
+file is an error too (`WQL9009`): it would not be attached to its Behavior.
 
 A `#private` member of a model is a warning (`WQL9008`): the methods that use it throw on the
 [editable form](../models/Lifecycle.md#what-the-editable-model-does-not-see) of the model, which actions run on. Declare

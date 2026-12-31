@@ -63,7 +63,14 @@ export default [
       jsdoc
     },
     files: ["**/*.ts", "**/*.tsx"],
-    ignores: ["**/*.spec.ts", "**/*.spec.tsx", "**/src/test/**", "sample-apps/*/test/**", "test/**"],
+    ignores: [
+      "**/*.spec.ts",
+      "**/*.spec.tsx",
+      "**/*.typecheck.ts",
+      "**/src/test/**",
+      "sample-apps/*/test/**",
+      "test/**"
+    ],
     rules: {
       "unused-imports/no-unused-imports": "error",
       "@typescript-eslint/no-explicit-any": "off",
@@ -112,7 +119,7 @@ export default [
     plugins: {
       "unused-imports": unusedImports
     },
-    files: ["**/*.spec.ts", "**/*.spec.tsx", "**/src/test/**", "sample-apps/*/test/**", "test/**"],
+    files: ["**/*.spec.ts", "**/*.spec.tsx", "**/*.typecheck.ts", "**/src/test/**", "sample-apps/*/test/**", "test/**"],
     rules: {
       "unused-imports/no-unused-imports": "error",
       "@typescript-eslint/no-explicit-any": "off",
@@ -141,7 +148,14 @@ export default [
   {
     ...webdaPlugin.configs.recommended,
     files: ["**/*.ts", "**/*.tsx"],
-    ignores: ["**/*.spec.ts", "**/*.spec.tsx", "**/src/test/**", "sample-apps/*/test/**", "test/**"]
+    ignores: [
+      "**/*.spec.ts",
+      "**/*.spec.tsx",
+      "**/*.typecheck.ts",
+      "**/src/test/**",
+      "sample-apps/*/test/**",
+      "test/**"
+    ]
   },
   // Must stay last: turns off any rule that conflicts with Prettier
   eslintConfigPrettier

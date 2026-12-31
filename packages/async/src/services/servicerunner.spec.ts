@@ -8,6 +8,7 @@ import {
   SimpleOperationContext,
   useApplication,
   useContext,
+  useService,
   useSystem,
   useWorkerOutput
 } from "@webda/core";
@@ -187,6 +188,45 @@ class ServiceRunnerTest extends AsyncTest {
       }
     } finally {
       registerUserResolver(undefined);
+    }
+  }
+
+  @test
+  async actionOfASessionEndedSince() {
+    const manager = useService("SessionManager");
+    const asked: (string | undefined)[] = [];
+    let active = true;
+    const isActive = stub(manager, "isActive").callsFake(async (session: Session) => {
+      asked.push(session.userId);
+      return active;
+    });
+    try {
+      for (const [status, message] of [
+        ["SUCCESS", undefined],
+        ["ERROR", "The session that launched the action is over"]
+      ]) {
+        const context = new SimpleOperationContext();
+        const session = new Session();
+        session.login("alice", "alice-ident");
+        context.setSession(session);
+        const created = new AsyncOperationAction("CalledRunner.Operation", context);
+        await created.save();
+        const action = await AsyncOperationAction.ref(created.uuid).get();
+        const launched = await this.runner.launchAction(action, {
+          JOB_HOOK: "",
+          JOB_ID: action.uuid,
+          JOB_ORCHESTRATOR: "test",
+          JOB_SECRET_KEY: ""
+        });
+        await launched.promise;
+        await action.refresh();
+        assert.deepStrictEqual([action.status, action.errorMessage], [status, message]);
+        // Logged out, revoked, or the password changed since the action was launched
+        active = false;
+      }
+      assert.deepStrictEqual(asked, ["alice", "alice"]);
+    } finally {
+      isActive.restore();
     }
   }
 

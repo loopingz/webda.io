@@ -96,6 +96,15 @@ export interface CoreRepository<T extends ModelClass = ModelClass> {
   getUID(object: any): string;
 
   /**
+   * List the records whose string key changed when the fields of composite keys were escaped
+   *
+   * The records need no migration. What was written from their former string form does: the names of their binaries,
+   * the authentication of their sealed fields, an external index.
+   * @returns each of these records, with its key, its UID and the UID it had
+   */
+  formerUIDs(): AsyncGenerator<{ key: PrimaryKey<InstanceType<T>>; uid: string; former: string }>;
+
+  /**
    * Remove the primary key from the object
    * @param object
    */

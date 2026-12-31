@@ -51,25 +51,77 @@ export function normalizeRecoveryCode(code: string): string {
     .replace(/[^a-z0-9]/g, "");
 }
 
+/** Prefix of a stored recovery code: `$rc1$<salt>$<digest>`, salt and digest in base64url */
+const RECOVERY_CODE_PREFIX = "$rc1$";
+
+/** Characters of a recovery code: 32 of them, without the ones that are mistaken for another (i, l, o, u) */
+const RECOVERY_CODE_ALPHABET = "0123456789abcdefghjkmnpqrstvwxyz";
+
+/** Characters of a recovery code: 5 bits each, 80 bits */
+const RECOVERY_CODE_LENGTH = 16;
+
 /**
- * Compute the SHA-256 hash of a normalised recovery code
+ * Digest of a normalised recovery code with its salt
  * @param code - raw recovery code
- * @returns hex hash
+ * @param salt - the salt of this stored code
+ * @returns the digest
  */
-export function hashRecoveryCode(code: string): string {
-  return crypto.createHash("sha256").update(normalizeRecoveryCode(code)).digest("hex");
+function digestRecoveryCode(code: string, salt: Buffer): Buffer {
+  return crypto.createHmac("sha256", salt).update(normalizeRecoveryCode(code)).digest();
 }
 
 /**
- * Generate a list of random human-friendly recovery codes
+ * Compute what is stored for a recovery code: a digest with a salt of its own
+ *
+ * A code has 80 random bits: no password hashing is needed to keep it from whoever reads the stored value, and the
+ * salt keeps one computation from testing several codes.
+ * @param code - raw recovery code
+ * @returns `$rc1$<salt>$<digest>`
+ */
+export function hashRecoveryCode(code: string): string {
+  const salt = crypto.randomBytes(16);
+  return `${RECOVERY_CODE_PREFIX}${salt.toString("base64url")}$${digestRecoveryCode(code, salt).toString("base64url")}`;
+}
+
+/**
+ * Whether a recovery code is the one of a stored value, in constant time
+ *
+ * A value stored before codes were salted (the SHA-256 of the code, in hex) is still recognised: its code stays
+ * usable until the codes are generated again.
+ * @param code - raw recovery code
+ * @param stored - what was stored for a code
+ * @returns true when it is
+ */
+function matchesRecoveryCode(code: string, stored: unknown): boolean {
+  if (typeof stored !== "string") {
+    return false;
+  }
+  let expected: Buffer;
+  let actual: Buffer;
+  if (stored.startsWith(RECOVERY_CODE_PREFIX)) {
+    const [salt, digest] = stored.substring(RECOVERY_CODE_PREFIX.length).split("$");
+    expected = Buffer.from(digest ?? "", "base64url");
+    actual = digestRecoveryCode(code, Buffer.from(salt, "base64url"));
+  } else {
+    expected = Buffer.from(stored, "hex");
+    actual = crypto.createHash("sha256").update(normalizeRecoveryCode(code)).digest();
+  }
+  return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+}
+
+/**
+ * Generate a list of random human-friendly recovery codes, 80 bits each
  * @param count - number of codes to generate (default 10)
- * @returns list of recovery code strings
+ * @returns list of recovery code strings, `xxxx-xxxx-xxxx-xxxx`
  */
 export function generateRecoveryCodes(count: number = 10): string[] {
   const codes: string[] = [];
   for (let i = 0; i < count; i++) {
-    const raw = crypto.randomBytes(5).toString("hex");
-    codes.push(`${raw.slice(0, 5)}-${raw.slice(5, 10)}`);
+    // 256 is a multiple of 32: every character is as likely as another
+    const raw = Array.from(crypto.randomBytes(RECOVERY_CODE_LENGTH), byte => RECOVERY_CODE_ALPHABET[byte % 32]).join(
+      ""
+    );
+    codes.push(raw.match(/.{4}/g)!.join("-"));
   }
   return codes;
 }
@@ -539,7 +591,7 @@ export class MFA {
   }
 
   /**
-   * Consume a recovery code (constant-time hash compare), does not save
+   * Consume a recovery code (constant-time compare with each stored digest), does not save
    * @param code - raw recovery code submitted by user
    * @returns true if valid and consumed
    */
@@ -547,18 +599,8 @@ export class MFA {
     if (!this.hasRecoveryCodes() || typeof code !== "string" || !code.trim()) {
       return false;
     }
-    const hash = hashRecoveryCode(code);
-    const hashBuf = Buffer.from(hash, "ascii");
-
     const codes = this.__recoveryCodes!;
-    let foundIndex = -1;
-    for (let i = 0; i < codes.length; i++) {
-      const storedBuf = Buffer.from(codes[i], "ascii");
-      if (storedBuf.length === hashBuf.length && crypto.timingSafeEqual(storedBuf, hashBuf)) {
-        foundIndex = i;
-        break;
-      }
-    }
+    const foundIndex = codes.findIndex(stored => matchesRecoveryCode(code, stored));
 
     if (foundIndex >= 0) {
       codes.splice(foundIndex, 1);

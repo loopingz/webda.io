@@ -338,6 +338,18 @@ serves a language that is not in the list), or describe each language once in th
 `toolVersions` chooses the version of each tool; without it, the versions this release was tested with are used.
 `toolsCache` moves the folder they are kept in.
 
+These tools are programs that are downloaded, then run on the machine that generates the clients. A download is only
+kept when it has the expected SHA-256, and the kept file is checked again each time it is used:
+
+- the versions this release was tested with have the SHA-256 of their files in the sources of `@webda/sdk`, for each
+  platform. Nothing published next to a download is trusted to verify it;
+- another version is given with the SHA-256 of its file, that you read from a source you trust:
+  `"buf": "1.80.0@sha256:<64 hexadecimal characters>"`. Clients generated on several platforms need one digest per
+  platform, separated by commas: `"1.80.0@sha256:<linux>,sha256:<macos>"`. A version without digest is refused;
+- a file of the cache that no longer has its digest is not run: the generation fails and names the file to remove.
+
+The cache folder and its files are created for the user alone (`0700`).
+
 ### What a REST client has
 
 A client generated from the OpenAPI document has:

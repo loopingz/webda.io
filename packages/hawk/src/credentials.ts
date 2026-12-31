@@ -1,51 +1,51 @@
+import { SafeRegExp, useLog } from "@webda/core";
+
 /**
  * Registry entry of the origins the API keys accept
  */
 export const ORIGINS_REGISTRY_ENTRY = "HawkOrigins";
 
-/** Longest pattern accepted */
-const MAX_PATTERN_LENGTH = 512;
-/** Longest value a pattern is tested against: an origin or the URL of a request; a longer one matches nothing */
-export const MAX_MATCHED_LENGTH = 512;
-/** Most unbounded repetitions (`*`, `+`, `{n,}`) in a pattern: each one multiplies the cost of a value that fails */
-const MAX_REPETITIONS = 3;
+/** Most patterns in the origins of a key, and in its permissions for one method */
+export const MAX_PATTERNS = 16;
 
 /**
- * A pattern written by the owner of an API key, tested against what a caller sends: the values too long to be an
- * origin or a URL are refused without being tested
+ * Limits of a pattern of a key and of the origin or URL it is tested against: one test reads at most 2000 states for
+ * each of 2048 characters, a few milliseconds
  */
-class BoundedRegExp extends RegExp {
-  /** @override */
-  test(value: string): boolean {
-    return typeof value === "string" && value.length <= MAX_MATCHED_LENGTH && super.test(value);
-  }
+const LIMITS = { maxPatternLength: 512, maxStates: 2000, maxLength: 2048 };
+
+/** Patterns already compiled, undefined for a refused one */
+const compiled = new Map<string, SafeRegExp | undefined>();
+
+/**
+ * Compile a pattern of an API key. It is written by the owner of the key and tested against what any caller sends, so
+ * it is evaluated in a time proportional to the value ({@link SafeRegExp}), whatever it repeats
+ * @param pattern - the pattern, that must match the whole value
+ * @returns the compiled pattern
+ * @throws SafeRegExpError when the pattern is refused, with the reason
+ */
+export function compileKeyPattern(pattern: string): SafeRegExp {
+  return new SafeRegExp(pattern, LIMITS);
 }
 
 /**
- * Compile a pattern of an API key, anchored, unless testing it could take a time that grows out of proportion with
- * the value (ReDoS): a pattern is refused when it is too long, repeats a group (`(a|aa)+`, `(a+)*`, `(ab){2}`),
- * has a backreference, or has more than three unbounded repetitions
- * @param pattern - regex source string
- * @returns compiled anchored RegExp or undefined if unsafe
+ * The compiled form of a stored pattern. A refused one is reported once in the logs and matches nothing: a key is
+ * checked when it is written, so it was stored by a former version or outside the service
+ * @param pattern - the pattern
+ * @returns the compiled pattern, undefined when it is refused
  */
-export function compileSafeAnchoredRegExp(pattern: string): RegExp | undefined {
-  if (typeof pattern !== "string" || pattern.length > MAX_PATTERN_LENGTH) {
-    return undefined;
+export function useKeyPattern(pattern: string): SafeRegExp | undefined {
+  if (!compiled.has(pattern)) {
+    // Patterns come from the keys: the ones of deleted keys are not kept for ever
+    if (compiled.size >= 10_000) compiled.clear();
+    try {
+      compiled.set(pattern, compileKeyPattern(pattern));
+    } catch (err) {
+      useLog("WARN", `An API key has a pattern that is refused and matches nothing: ${(err as Error).message}`);
+      compiled.set(pattern, undefined);
+    }
   }
-  // Without what is escaped or in a character class: `\)+` and `[)]+` repeat one character
-  const structure = pattern.replace(/\\(?:[1-9]|k<)/g, "\u0000").replace(/\\.|\[(?:\\.|[^\]\\])*\]/g, "c");
-  if (
-    structure.includes("\u0000") ||
-    /\)[*+{]/.test(structure) ||
-    (structure.match(/[*+]|\{\d+,\}/g) ?? []).length > MAX_REPETITIONS
-  ) {
-    return undefined;
-  }
-  try {
-    return new BoundedRegExp(`^(?:${pattern})$`);
-  } catch {
-    return undefined;
-  }
+  return compiled.get(pattern);
 }
 
 /**

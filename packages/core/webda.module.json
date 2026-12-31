@@ -149,8 +149,9 @@
             ]
           },
           "maxUploadSize": {
-            "description": "Maximum size accepted for a direct-to-bucket upload, undefined means no limit",
-            "returns": "the limit in bytes or undefined",
+            "default": "100 MB",
+            "description": "Maximum size accepted for a direct-to-bucket upload: the challenge must then announce a `size` within it\nMaximum size accepted for a direct-to-bucket upload (in bytes, or a size string like `\"2 GB\"`)",
+            "returns": "the limit in bytes, `\"100 MB\"` unless configured; undefined when code removed it",
             "type": [
               "string",
               "number"
@@ -1118,8 +1119,13 @@
       "Schema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
-        "description": "Interface to specify the Service parameters",
+        "description": "Parameters of the senders that send nothing (`DebugMailer`, `DebugSmsSender`)",
         "properties": {
+          "allowProduction": {
+            "default": false,
+            "description": "Start with `NODE_ENV=production`: the messages, with the codes and the links they carry, are then only logged and\nkept in memory, nobody receives them",
+            "type": "boolean"
+          },
           "type": {
             "description": "Type of the service",
             "type": "string"
@@ -1135,7 +1141,7 @@
         "type": "object",
         "title": "DebugMailer"
       },
-      "Configuration": "lib/services/serviceparameters:ServiceParameters",
+      "Configuration": "lib/services/debugsender:DebugSenderParameters",
       "operations": {}
     },
     "Webda/DebugSmsSender": {
@@ -1143,8 +1149,13 @@
       "Schema": {
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
-        "description": "Interface to specify the Service parameters",
+        "description": "Parameters of the senders that send nothing (`DebugMailer`, `DebugSmsSender`)",
         "properties": {
+          "allowProduction": {
+            "default": false,
+            "description": "Start with `NODE_ENV=production`: the messages, with the codes and the links they carry, are then only logged and\nkept in memory, nobody receives them",
+            "type": "boolean"
+          },
           "type": {
             "description": "Type of the service",
             "type": "string"
@@ -1160,7 +1171,7 @@
         "type": "object",
         "title": "DebugSmsSender"
       },
-      "Configuration": "lib/services/serviceparameters:ServiceParameters",
+      "Configuration": "lib/services/debugsender:DebugSenderParameters",
       "operations": {}
     },
     "Webda/DomainService": {
@@ -3005,7 +3016,7 @@
                 "type": "array"
               }
             ],
-            "description": "Origins, besides the API's own and the CORS ones, allowed to send a state-changing request or open a WebSocket\nwith the credentials a browser adds by itself (session cookie, client certificate)\n\nSame syntax as `website`. Unlike `website` they get no CORS header: a page of these origins can post a form to\nthe API, not read its answers.\n\n{@link CorsOriginFilter}"
+            "description": "Origins, besides the API's own and the CORS ones, allowed to send a state-changing request or open a WebSocket\nwith the credentials a browser adds by itself (session cookie, client certificate)\n\nSame syntax as `website`, without `\"*\"`. Unlike `website` they get no CORS header: a page of these origins can\npost a form to the API, not read its answers.\n\n{@link CorsOriginFilter}"
           },
           "overrideWarning": {
             "description": "Display a WARNING if a route is overriden",
@@ -3027,7 +3038,7 @@
                 "type": "array"
               }
             ],
-            "description": "Origins allowed to call the API from a browser (CORS), matched on the request `Origin` header\n\nExact origins (`https://ui.example.com`, `http://localhost:5173`), `https://*.example.com` for the\nsubdomains, `\"regex:https://pr\\\\d+\\\\.example\\\\.com\"` for a regular expression matching the whole origin, or\n`\"*\"` for any origin. `{ \"url\": \"https://ui.example.com\" }` is the same as its url. Other CORS filters (services with the `cors-filter` capability) can\nallow more origins.\n\n{@link CorsOriginFilter}"
+            "description": "Origins allowed to call the API from a browser (CORS), matched on the request `Origin` header\n\nExact origins (`https://ui.example.com`, `http://localhost:5173`), `https://*.example.com` for the\nsubdomains, `\"regex:https://pr\\\\d+\\\\.example\\\\.com\"` for a regular expression matching the whole origin, or\n`\"*\"` for any origin. The origins that are listed may send the cookies of the browser and read the answer; with\n`\"*\"` the others may call the API without them only. `{ \"url\": \"https://ui.example.com\" }` is the same as its\nurl. Other CORS filters (services with the `cors-filter` capability) can allow more origins.\n\n{@link CorsOriginFilter}"
           },
           "openapi": {
             "type": "object",
@@ -3082,7 +3093,7 @@
           },
           "leaseName": {
             "default": "leader",
-            "description": "Name of the lease",
+            "description": "Name of the lease of the application, and prefix of its named leases (`<leaseName>-<name>`)",
             "type": "string"
           },
           "renewInterval": {

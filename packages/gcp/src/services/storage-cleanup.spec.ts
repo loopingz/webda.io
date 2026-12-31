@@ -94,7 +94,8 @@ class StorageCleanupTest extends WebdaApplicationTest {
       getMetadata: async () => {
         await turn();
         const { metadata, generation, metageneration } = get();
-        return [{ metadata, generation: `${generation}`, metageneration: `${metageneration}` }];
+        // A bucket always tells the size of an object
+        return [{ size: "14", metadata, generation: `${generation}`, metageneration: `${metageneration}` }];
       },
       setMetadata: async ({ metadata }: any, options: any) => {
         await turn();

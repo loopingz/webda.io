@@ -51,7 +51,12 @@ import {
   MODEL_OPERATIONS
 } from "../models/restrict.js";
 import { ActionAccessResolver } from "../models/actionaccess.js";
-import { getReadOnlyAttributes, getServerOnlyAttributes, removeRedeclaredServerOnly } from "../models/visibility.js";
+import {
+  getReadOnlyAttributes,
+  getServerOnlyAttributes,
+  keepNestedProtected,
+  removeRedeclaredServerOnly
+} from "../models/visibility.js";
 
 /**
  * Remove from client input the attributes a client cannot write, before it reaches a model (REST, gRPC, MCP and
@@ -63,6 +68,7 @@ import { getReadOnlyAttributes, getServerOnlyAttributes, removeRedeclaredServerO
  * - Behavior-typed attributes (Metadata.Relations.behaviors) are removed: behavior state can only be changed through
  *   the behavior's own actions;
  * - `Contains` relations are removed: deleting the owner deletes what they list, so only server code writes them;
+ * - `ModelsMapped` attributes are removed: the Mapper writes them from the objects they copy;
  * - the attributes a former version stored under another name (static `getLegacyAttributes()`) are removed;
  * - the attributes of the model's static `getProtectedAttributes(context)` are removed: the caller context is
  *   passed, so a model can protect an attribute from some callers only (per-caller field write rules, see the
@@ -86,6 +92,8 @@ export function sanitizeModelInput<T = any>(model: ModelClass<any>, input: T, co
     ...getServerOnlyAttributes(model),
     ...(relations?.behaviors ?? []).map(rel => rel.attribute),
     ...(relations?.links ?? []).filter(link => link.ownership === "CONTAINS").map(link => link.attribute),
+    // Copies of other objects, written by the Mapper from what these objects hold
+    ...(relations?.maps ?? []).map(map => map.attribute),
     // Mapped to their new name when a stored record is loaded, whatever the subclass protects
     ...((model as any).getLegacyAttributes?.() ?? []),
     // Server-managed attributes (e.g. the owner of an OwnerModel) are never taken from client input
@@ -706,6 +714,8 @@ export class DomainService<
     await this.checkPermission(object, context, "update", model, operation);
     await this.checkReparent(model, object, input, context);
     await checkModelLinks(model, input, context, object);
+    // An attribute is replaced by its value: what a client cannot write below it stays
+    keepNestedProtected(model, input, object);
     return { object, input };
   }
 

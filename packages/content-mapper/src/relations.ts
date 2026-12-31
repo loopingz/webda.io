@@ -4,7 +4,7 @@
  * A relation is recognised by its type name: the written one, or the one an alias chain leads to
  * (`type OwnedBy<T> = BelongTo<T>` → `BelongTo` → `ModelParent`).
  */
-import { getJSDocTags, getTextOfJSDocComment } from "typescript/ast";
+import { getJSDocTags, getTextOfJSDocComment, SyntaxKind } from "typescript/ast";
 import type { Node } from "typescript/ast";
 import * as is from "typescript/ast/is";
 import { SymbolFlags } from "typescript/sync";
@@ -89,20 +89,51 @@ function nameOf(node: any): string {
 }
 
 /**
- * Return the type reference an alias declaration of the name stands for, undefined when it is not an alias of one
+ * Whether a member of a union is `null` or `undefined`
+ * @param node - a type node
+ * @returns true when it is
+ */
+function isEmptyTypeNode(node: any): boolean {
+  return (
+    node.kind === SyntaxKind.UndefinedKeyword ||
+    node.kind === SyntaxKind.NullKeyword ||
+    (is.isLiteralTypeNode(node) && (node as any).literal.kind === SyntaxKind.NullKeyword)
+  );
+}
+
+/**
+ * The type a nullable or optional declaration is about: `ModelLink<User>` for `ModelLink<User> | null`,
+ * `(ModelLink<User>) | undefined`, ...
+ * @param node - a type node
+ * @returns the only member that is neither `null` nor `undefined`, the node itself when there are several
+ */
+export function unwrapOptionalTypeNode(node: any): any {
+  for (;;) {
+    if (is.isParenthesizedTypeNode(node)) {
+      node = (node as any).type;
+    } else if (is.isUnionTypeNode(node)) {
+      const members = [...(node as any).types].filter(member => !isEmptyTypeNode(member));
+      if (members.length !== 1) return node;
+      node = members[0];
+    } else {
+      return node;
+    }
+  }
+}
+
+/**
+ * Return the alias declaration of the name, undefined when it is not a type alias
  * @param ctx - analysis context
  * @param typeName - a type name
- * @returns the type reference an alias declaration of the name stands for, undefined when it is not an alias of one
+ * @returns the alias declaration of the name, undefined when it is not a type alias
  */
-function aliasTargetOf(ctx: AnalysisContext, typeName: Node): any {
+function aliasDeclarationOf(ctx: AnalysisContext, typeName: Node): any {
   try {
     let symbol: any = ctx.checker.getSymbolAtLocation(typeName);
     if (symbol && symbol.flags & SymbolFlags.Alias) symbol = ctx.checker.getAliasedSymbol(symbol);
     for (const handle of symbol?.declarations ?? []) {
       const node: any = handle.resolve(ctx.project);
-      if (node && is.isTypeAliasDeclaration(node) && node.type && is.isTypeReferenceNode(node.type)) {
-        return node.type;
-      }
+      if (node && is.isTypeAliasDeclaration(node) && node.type) return node;
     }
   } catch {
     // Unresolvable: the written name is all there is
@@ -111,27 +142,124 @@ function aliasTargetOf(ctx: AnalysisContext, typeName: Node): any {
 }
 
 /**
- * Resolve the relation type of a property type, following the alias chain
- * @param ctx - analysis context
- * @param typeNode - the property type reference
- * @returns the relation type and whether the chain went through `Contains`; the written name when the chain
- * leads to no relation type
+ * The type arguments of the body of an alias, once its parameters are replaced by what the alias was given:
+ * `[Author]` for `type Owner = BelongTo<Author>`, `[B, A]` for `Swap<A, B>` with `type Swap<X, Y> = Pair<Y, X>`.
+ * @param alias - the alias declaration
+ * @param body - the type reference it stands for
+ * @param given - the type arguments the alias was written with
+ * @returns the type arguments of the body
  */
-export function resolveRelationType(ctx: AnalysisContext, typeNode: any): RelationType {
-  const written = nameOf(typeNode.typeName);
-  let name: string | undefined = written;
-  let node = typeNode;
+function substitutedArguments(alias: any, body: any, given: any[]): any[] {
+  const bound = new Map<string, any>();
+  [...(alias.typeParameters ?? [])].forEach((parameter: any, index: number) => {
+    bound.set(parameter.name.text, given[index] ?? parameter.defaultType);
+  });
+  return [...(body.typeArguments ?? [])].map((argument: any) => {
+    const isParameter =
+      is.isTypeReferenceNode(argument) && is.isIdentifier(argument.typeName) && !(argument as any).typeArguments;
+    return (isParameter && bound.get((argument.typeName as any).text)) || argument;
+  });
+}
+
+/**
+ * A relation type, with the arguments it was given
+ */
+export interface RelationReference extends RelationType {
+  /**
+   * Whether `type` is a relation type
+   */
+  relation: boolean;
+  /**
+   * The type reference, without `null` and `undefined`; undefined when the type is not a single type reference
+   */
+  node?: any;
+  /**
+   * Type arguments of the relation type, read through the aliases: the model first
+   */
+  typeArguments: any[];
+}
+
+/**
+ * Resolve the relation a property type declares, through `| null`, `| undefined`, parentheses and the alias chain
+ * @param ctx - analysis context
+ * @param typeNode - the property type
+ * @returns the relation type and its arguments; `relation` is false when the type is not a relation
+ */
+export function resolveRelation(ctx: AnalysisContext, typeNode: any): RelationReference {
+  const reference = unwrapOptionalTypeNode(typeNode);
+  if (!is.isTypeReferenceNode(reference)) return { type: "", contains: false, relation: false, typeArguments: [] };
+  const written = nameOf(reference.typeName);
+  const writtenArguments = [...((reference as any).typeArguments ?? [])];
+  let node: any = reference;
+  let typeArguments = writtenArguments;
   let contains = false;
   // Bounded: an alias cycle is a compile error anyway
-  for (let i = 0; i < 16 && name; i++) {
+  for (let i = 0; i < 16; i++) {
+    const name = nameOf(node.typeName);
     if (name === "Contains") contains = true;
     if (RELATION_TYPE_ALIASES[name] || RELATION_TYPES.has(name)) {
-      return { type: relationTypeOf(name), contains };
+      return { type: relationTypeOf(name), contains, relation: true, node: reference, typeArguments };
     }
-    node = aliasTargetOf(ctx, node.typeName);
-    name = node ? nameOf(node.typeName) : undefined;
+    const alias = aliasDeclarationOf(ctx, node.typeName);
+    const body = alias && unwrapOptionalTypeNode(alias.type);
+    if (!body || !is.isTypeReferenceNode(body)) break;
+    typeArguments = substitutedArguments(alias, body, typeArguments);
+    node = body;
   }
-  return { type: relationTypeOf(written), contains };
+  return { type: written, contains, relation: false, node: reference, typeArguments: writtenArguments };
+}
+
+/**
+ * The relation type a type is made of without being one: `ModelLink` for `ModelLink<A> | ModelLink<B>`,
+ * `ModelLink<A>[]`, `Promise<ModelLink<A>>` or an alias of one of them. Such an attribute is stored as it is given:
+ * it gets no link, no delete policy and no accessor.
+ * @param ctx - analysis context
+ * @param typeNode - a type that {@link resolveRelation} does not read as a relation
+ * @param depth - how many aliases and type arguments were crossed
+ * @returns the name of the relation type, as written; undefined when the type holds none
+ */
+export function nestedRelationOf(ctx: AnalysisContext, typeNode: any, depth: number = 0): string | undefined {
+  if (!typeNode || depth > 8) return undefined;
+  const find = (nodes: Iterable<any>) => {
+    for (const node of nodes) {
+      const found = nestedRelationOf(ctx, node, depth + 1);
+      if (found) return found;
+    }
+    return undefined;
+  };
+  if (is.isUnionTypeNode(typeNode) || is.isIntersectionTypeNode(typeNode)) return find((typeNode as any).types);
+  if (is.isTupleTypeNode(typeNode)) return find((typeNode as any).elements);
+  if (is.isArrayTypeNode(typeNode)) return nestedRelationOf(ctx, (typeNode as any).elementType, depth + 1);
+  if (
+    is.isParenthesizedTypeNode(typeNode) ||
+    is.isTypeOperatorNode(typeNode) ||
+    is.isNamedTupleMember(typeNode) ||
+    is.isOptionalTypeNode(typeNode) ||
+    is.isRestTypeNode(typeNode)
+  ) {
+    return nestedRelationOf(ctx, (typeNode as any).type, depth + 1);
+  }
+  if (!is.isTypeReferenceNode(typeNode)) return undefined;
+  const name = nameOf(typeNode.typeName);
+  if (RELATION_TYPE_ALIASES[name] || RELATION_TYPES.has(name)) return name;
+  return (
+    find((typeNode as any).typeArguments ?? []) ??
+    nestedRelationOf(ctx, aliasDeclarationOf(ctx, typeNode.typeName)?.type, depth + 1)
+  );
+}
+
+/**
+ * The names a type of string literals lists: `["a", "b"]` for `"a" | 'b'`
+ * @param node - a type node
+ * @param textOf - the text of a node, for what is not a string literal
+ * @returns the names, in the order they are written
+ */
+export function literalNamesOf(node: any, textOf: (node: any) => string): string[] {
+  if (is.isParenthesizedTypeNode(node)) return literalNamesOf((node as any).type, textOf);
+  if (is.isUnionTypeNode(node)) return [...(node as any).types].flatMap(member => literalNamesOf(member, textOf));
+  const literal = is.isLiteralTypeNode(node) ? (node as any).literal : undefined;
+  if (literal && (is.isStringLiteral(literal) || is.isNoSubstitutionTemplateLiteral(literal))) return [literal.text];
+  return [textOf(node).trim()];
 }
 
 /**

@@ -18,13 +18,13 @@ import { CacheStorage } from "@webda/cache";
 import { createHash, randomBytes } from "node:crypto";
 import * as Hawk from "hawk";
 import { ApiKey } from "./apikey.model.js";
-import { compileSafeAnchoredRegExp, ORIGINS_REGISTRY_ENTRY, type HawkCredentials } from "./credentials.js";
+import { ORIGINS_REGISTRY_ENTRY, useKeyPattern, type HawkCredentials } from "./credentials.js";
 import { HawkNonce } from "./hawknonce.model.js";
 
 /** How long an instance uses its copy of the allowed origins before reading them again (ms) */
 const ORIGINS_TTL = 10_000;
 
-export { compileSafeAnchoredRegExp, type HawkCredentials } from "./credentials.js";
+export { compileKeyPattern, type HawkCredentials } from "./credentials.js";
 
 /**
  * Contains the hawk context
@@ -97,6 +97,11 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
    * Registry entry
    */
   static RegistryEntry = ORIGINS_REGISTRY_ENTRY;
+  /**
+   * The origins of the keys are written by their owners: a page of one of them may call the API with a key, not with
+   * the cookies of its visitor
+   */
+  readonly allowCredentials = false;
   /**
    * CryptoService
    */
@@ -351,7 +356,7 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
       /**
        * Key event type definition
        */
-      type KeyEvent = "Created" | "Updated" | "Patched" | "Deleted";
+      type KeyEvent = "Create" | "Update" | "Patch" | "Created" | "Updated" | "Patched" | "Deleted";
       /**
        * Key listener type definition
        */
@@ -370,11 +375,19 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
         }
         this.origins = undefined;
       };
+      // Refuses the write of a key whose restrictions cannot be evaluated
+      const check: KeyListener = async ({ object }) => model.checkRestrictions(object!);
+      repo.on("Create", check);
+      repo.on("Update", check);
+      repo.on("Patch", check);
       repo.on("Created", update);
       repo.on("Updated", update);
       repo.on("Patched", update);
       repo.on("Deleted", remove);
       this.unsubscribeKeys = () => {
+        repo.off("Create", check);
+        repo.off("Update", check);
+        repo.off("Patch", check);
         repo.off("Created", update);
         repo.off("Updated", update);
         repo.off("Patched", update);
@@ -476,6 +489,9 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
    * @param url - the url to redirect to
    */
   async redirectWithCSRF(context: WebContext, url: string) {
+    if (typeof url !== "string" || !URL.canParse(url)) {
+      throw new WebdaError.Forbidden("Invalid redirect");
+    }
     const updatedUrl = new URL(url);
     const isAllowed = this.parameters.redirectUris.some(u => {
       const allowed = new URL(u);
@@ -550,11 +566,8 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
         return true;
       }
       // Origin can be matched by a special regexp too
-      for (const pattern of origins[key].patterns) {
-        const regex = compileSafeAnchoredRegExp(pattern);
-        if (regex && regex.test(origin)) {
-          return true;
-        }
+      if (origins[key].patterns.some((pattern: string) => useKeyPattern(pattern)?.test(origin) === true)) {
+        return true;
       }
     }
     return false;
@@ -602,7 +615,9 @@ export default class HawkService<T extends HawkServiceParameters = HawkServicePa
         if (err instanceof WebdaError.Forbidden) {
           throw err;
         }
-        throw new WebdaError.Forbidden(`Hawk error (${err instanceof Error ? err.message : String(err)})`);
+        // The reason names what the signature library compared: it stays in the logs
+        this.log("TRACE", err);
+        throw new WebdaError.Forbidden("Bad Hawk credentials");
       }
     } else if (this.model) {
       // We have an Api Key store

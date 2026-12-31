@@ -2,6 +2,10 @@
 
 `@webda/core` only keeps the mailer contracts: `AbstractMailer`, `MailerSendOptions` and the `DebugMailer` used by tests.
 
+`DebugMailer` sends nothing: it logs each message at DEBUG level and keeps the last 100 in memory (`sent`). The links
+and codes of the messages would then reach nobody, so it refuses to start with `NODE_ENV=production`, unless its
+parameter `allowProduction` is `true`.
+
 The nodemailer based `Mailer` (`Webda/Mailer`, `SES` and `smtp` transports) moved to its own module, see [`@webda/mailer`](../mailer/README.md).
 
 ## Migration

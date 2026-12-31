@@ -949,6 +949,15 @@ class AsyncJobServiceTest extends AsyncTest {
     assert.strictEqual(action.errorMessage, "Refused");
     await action.update({ status: "RUNNING" });
     await action.update({ status: "SUCCESS", results: { ok: true } });
+    // The statuses of the service are not the ones of a job, and a success is final
+    await assert.rejects(() => action.update({ status: "RUNNING" }), WebdaError.Conflict);
+    await assert.rejects(() => action.update({ results: { ok: false } }), WebdaError.Conflict);
+    assert.deepStrictEqual((await action.ref().get()).results, { ok: true });
+    for (const status of ["QUEUED", "SCHEDULED", "STARTING", "TIMEOUT", "success", 1, null, ["RUNNING"]]) {
+      const other = await new AsyncAction().save();
+      await assert.rejects(() => other.update({ status }), WebdaError.BadRequest);
+      assert.notStrictEqual((await other.ref().get()).status, status);
+    }
     const stored = await AsyncAction.ref(action.uuid).get();
     assert.strictEqual(stored.status, "SUCCESS");
     assert.strictEqual(stored.errorMessage, undefined);
@@ -1213,7 +1222,12 @@ class AsyncJobServiceTest extends AsyncTest {
       assert.strictEqual(action.status, "SUCCESS");
       assert.deepStrictEqual(action.results, { myMethod: "async", success: true, args: [] });
       const fail = sinon.stub(useCore().getServices()["mine"] as any, "myMethod");
+      // A job that succeeded reports nothing more: it does not run again
+      stub.resetHistory();
+      await assert.rejects(() => service.runAsyncOperationAction(), WebdaError.Conflict);
+      assert.strictEqual((await action.ref().get()).status, "SUCCESS");
       for (const error of [new Error("execution failed"), "non-error failure"]) {
+        await action.patch({ status: "RUNNING" });
         stub.resetHistory();
         fail.callsFake(async () => {
           throw error;
@@ -1743,6 +1757,36 @@ class AsyncJobServiceTest extends AsyncTest {
     await service.launchOperation(context);
     context.getParameters().schedule = Date.now() + 86400000;
     await service.launchOperation(context);
+    // As the route gives it
+    context.getParameters().schedule = String(Date.now() + 86400000);
+    await service.launchOperation(context);
+    // Without a value the operation is launched now
+    const queued = await this.newContext({ id: "my-id" });
+    await queued.newSession();
+    queued.getSession<any>().role = "hr";
+    queued.setParameters({ operationId: "User.Revoke", schedule: "" });
+    await service.launchOperation(queued);
+    assert.strictEqual(JSON.parse(queued.getOutput()).status, "QUEUED");
+    // Not a timestamp: it would be stored as is and never launched
+    for (const schedule of ["tomorrow", "1e400", "-5", "12.5", NaN, -1, Infinity, {}]) {
+      context.getParameters().schedule = schedule;
+      await assert.rejects(() => service.launchOperation(context), /schedule must be a timestamp/);
+    }
+    // Not further than the session of the caller is remembered
+    context.getParameters().schedule = Date.now() + 31 * 86400000;
+    await assert.rejects(() => service.launchOperation(context), /schedule must be within 2592000000ms/);
+    // A service created without the defaults of its schema has the same limit
+    service.getParameters().maxScheduleDelay = undefined;
+    await assert.rejects(() => service.launchOperation(context), /schedule must be within 2592000000ms/);
+    service.getParameters().maxScheduleDelay = 3600000;
+    context.getParameters().schedule = Date.now() + 86400000;
+    await assert.rejects(() => service.launchOperation(context), /schedule must be within 3600000ms/);
+    context.getParameters().schedule = Date.now() + 60000;
+    await service.launchOperation(context);
+    await assert.rejects(
+      () => service.scheduleAction(new AsyncWebdaAction("fake", "schedule"), NaN),
+      /scheduled at a timestamp/
+    );
     const check = sinon.stub(service, "checkOperation").callsFake(async () => {
       throw new Error("Plop");
     });

@@ -11,6 +11,7 @@ import {
   getParentRelation,
   hasSchema,
   isOperationEnabled,
+  keepNestedProtected,
   listOperationAuthorizers,
   loadModelForAction,
   modelKeyInput,
@@ -500,6 +501,8 @@ export async function updateFromInput(model: any, uuid: string, input: any, cont
   // Moving the object to another parent requires reading the new parent
   await asGraphQL(() => checkModelReparent(model, object, input, context));
   await checkLinks(model, input, context, object);
+  // An attribute is replaced by its value: what a client cannot write below it stays
+  keepNestedProtected(model, input, object);
   object.load(input);
   // A replacement of the stored object, like the REST update
   await saveWhole(object);

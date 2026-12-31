@@ -36,7 +36,7 @@ export abstract class StringPropertyFilterImplementation<T extends Filter> exten
   /**
    * @override
    */
-  match(event: CloudEvent): boolean {
+  match(event: CloudEvent<unknown>): boolean {
     // The comparison is bounded by the length of the condition, so by the size of the definition
     FilterBudget.charge(1);
     const value = Object.prototype.hasOwnProperty.call(event, this.property) ? event[this.property] : undefined;

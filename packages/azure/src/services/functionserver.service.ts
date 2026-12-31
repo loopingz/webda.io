@@ -178,8 +178,6 @@ export class AzureFunctionServer extends Service<AzureFunctionServerParameters> 
             await emitCoreEvent("Webda.Request", { context });
             if (this.parameters.requestIdHeader)
               context.setHeader(this.parameters.requestIdHeader, invocation.invocationId);
-            if (scheme === "https")
-              context.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains; preload");
             await useRouter().execute(context);
           } catch (error) {
             const status = WebdaError.getErrorStatus(error) || 500;

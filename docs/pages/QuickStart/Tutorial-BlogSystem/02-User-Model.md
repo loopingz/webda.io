@@ -141,7 +141,7 @@ export class User extends UuidModel {
   toJSON(): any;
   toJSON(): any {
     // The own fields, and the values the generated accessors hold (dates)
-    const json: any = { ...this, ...(this as any)[WEBDA_STORAGE] };
+    const json: any = { ...this, ...this[WEBDA_STORAGE] };
     delete json.email;
     let viewer: string | undefined;
     try {

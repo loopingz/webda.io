@@ -413,6 +413,47 @@ class CoreTest extends WebdaInternalTest {
   }
 
   @test
+  async aStopDuringTheStartInitializesNoOtherService() {
+    const webda: any = this.webda;
+    const calls: string[] = [];
+    const fake = (name: string, onInit?: () => void, failingStop?: boolean) => ({
+      init: async () => {
+        calls.push(`${name}.init`);
+        onInit?.();
+      },
+      stop: async () => {
+        calls.push(`${name}.stop`);
+        if (failingStop) throw new Error("cannot stop");
+      }
+    });
+    const former = { orders: webda.initOrders, stopRequested: webda.stopRequested };
+    const logs = this.stub(webda, "log");
+    try {
+      webda.stopRequested = false;
+      // Asked to stop while the second service starts
+      webda.services.__first = fake("first");
+      webda.services.__second = fake("second", () => (webda.stopRequested = true), true);
+      webda.services.__third = fake("third");
+      webda.initOrders = ["__first", "__second", "__third"];
+      assert.strictEqual(await webda.initServices(), false);
+      assert.deepStrictEqual(calls, ["first.init", "second.init", "second.stop"]);
+      assert.ok(logs.getCalls().some((call: any) => call.args[1] === "Cannot stop service __second"));
+      // Asked before: nothing starts
+      assert.strictEqual(await webda.initServices(), false);
+      assert.deepStrictEqual(calls.splice(0), ["first.init", "second.init", "second.stop", "first.stop"]);
+      assert.ok(logs.getCalls().some((call: any) => String(call.args[1]).startsWith("Asked to stop while starting")));
+      webda.stopRequested = false;
+      webda.services.__second = fake("second");
+      assert.strictEqual(await webda.initServices(), true);
+      assert.deepStrictEqual(calls, ["first.init", "second.init", "third.init"]);
+    } finally {
+      webda.stopRequested = former.stopRequested;
+      webda.initOrders = former.orders;
+      for (const name of ["__first", "__second", "__third"]) delete webda.services[name];
+    }
+  }
+
+  @test
   async stopReachesEveryServiceAndStopsTheStoresLast() {
     const { registerInteruptableProcess, unregisterInteruptableProcess } = await import("./instancestorage.js");
     const order: string[] = [];

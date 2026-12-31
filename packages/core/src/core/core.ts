@@ -717,9 +717,7 @@ export class Core implements ICore {
   async init() {
     await this.resolve();
     this.checkServices();
-    for (const service of this.initOrders) {
-      await this.initService(service);
-    }
+    if (!(await this.initServices())) return;
     this.checkOperationRules();
     this.checkInputPatterns();
     await emitCoreEvent("Webda.Init.Services", this.services);
@@ -731,6 +729,29 @@ export class Core implements ICore {
         .map(([, service]) => service)
     );
     this.scheduleRetry();
+  }
+
+  /**
+   * Initialize the services, in their order, until the application is asked to stop
+   *
+   * `stop()` stops the services while one of them may still be in its `init()`: that one is stopped again once its
+   * `init()` is done, and the next ones are not initialized.
+   * @returns false when the application was asked to stop meanwhile
+   */
+  protected async initServices(): Promise<boolean> {
+    for (const service of this.initOrders) {
+      if (!this.stopRequested) await this.initService(service);
+      if (this.stopRequested) {
+        this.log("INFO", `Asked to stop while starting: ${service} and the next services are not left initialized`);
+        try {
+          await this.services[service]?.stop();
+        } catch (err) {
+          this.log("ERROR", `Cannot stop service ${service}`, err);
+        }
+        return false;
+      }
+    }
+    return true;
   }
 
   /**

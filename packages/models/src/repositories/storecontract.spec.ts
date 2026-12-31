@@ -3,7 +3,14 @@ import * as assert from "node:assert";
 import { UuidModel } from "../model.model.js";
 import { MemoryRepository, TypeIndexedMap } from "./memory.js";
 import { EventRepository } from "./event.js";
-import { checkEmptyValues, checkIncrements, checkQueries, QUERY_DATASET } from "./conformance.js";
+import {
+  checkEmptyValues,
+  checkErrors,
+  checkIncrements,
+  checkQueries,
+  checkUpserts,
+  QUERY_DATASET
+} from "./conformance.js";
 import { NotANumberError } from "../errors.js";
 import * as WebdaQL from "@webda/ql";
 
@@ -68,7 +75,7 @@ class LimitedRepository extends MemoryRepository<any> {
 
   /** @override */
   async incrementAttributes(primaryKey: any, info: any): Promise<any> {
-    const item: any = await this.get(primaryKey);
+    const item: any = await this.get(primaryKey).catch(() => ({}));
     const text = Array.isArray(info) ? undefined : Object.keys(info).find(name => typeof item[name] === "string");
     if (!this.silent || !text) {
       return super.incrementAttributes(primaryKey, info);
@@ -116,6 +123,20 @@ class StoreContractTest {
   async emptyValues() {
     for (const repo of this.repositories()) {
       await checkEmptyValues(repo);
+    }
+  }
+
+  @test
+  async upserts() {
+    for (const repo of this.repositories()) {
+      await checkUpserts(repo);
+    }
+  }
+
+  @test
+  async errors() {
+    for (const repo of this.repositories()) {
+      await checkErrors(repo, { data: index => ({ uuid: `err${index}` }) });
     }
   }
 

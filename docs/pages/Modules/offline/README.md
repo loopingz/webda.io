@@ -114,8 +114,8 @@ The revision is the conflict rule: a patch or delete whose `baseRev` is not the 
 first write the model makes to the object is conditional on that revision, so a change made meanwhile by somebody else
 is not overwritten. A `patch()` or `delete()` override that starts with a write to an item of a collection
 (`upsertItemToCollection`, `deleteItemFromCollection`) has no such condition: these methods only take a condition on
-the item. The condition is applied by the store: the SQL and Firestore repositories ignore it on `incrementAttributes`, so do not
-start an override with an increment there.
+the item. The condition is applied by the store, on `incrementAttributes` as on the other writes of the object: every
+store passes the same check of it (`checkConditionalWrites`).
 
 A pull or a snapshot only tells a caller about objects it may read (`canAct(context, "get")`). A snapshot asks the
 store for the scope and for the `getPermissionQuery(context)` of the model, as a query of the model does: with a

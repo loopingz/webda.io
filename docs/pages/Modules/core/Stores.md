@@ -141,7 +141,7 @@ What a database cannot do is listed with the reason where the store runs the che
 
 | Store                 | Difference                                                                                                                                                                                                                                                                                                                                                                                                |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| DynamoDB              | Sorts on the sort key of the global index a query reads (`key = value ORDER BY sortKey`); any other `ORDER BY` is sorted by the store. An empty text is not stored in an attribute that is a key of a global index: the attribute is removed                                                                                                                                                              |
+| DynamoDB              | Sorts on the sort key of the global index a query reads (`key = value ORDER BY sortKey`); any other `ORDER BY` is sorted by the store. An empty text or a `null` is not stored in an attribute that is a key of a global index: the attribute is removed                                                                                                                                                  |
 | Firestore             | Sorts when it has the index; then it leaves out the documents without the sorted field, and sorts ties by key in the direction of the last field. Any other `ORDER BY` is sorted by the store                                                                                                                                                                                                             |
 | PostgreSQL, SQLite    | The relational stores keep `NULL` in a column for both `null` and a missing attribute                                                                                                                                                                                                                                                                                                                     |
 | Cosmos DB             | Sorts on one field in the database: the documents without the field are read apart (first when ascending), and the documents with the same value come in the order of Cosmos DB, not of their keys. An `ORDER BY` on several fields is sorted by the store. The query text of every check is tested on a fake of the service; the checks themselves run on the emulator in the `Azure emulators` workflow |
@@ -328,16 +328,16 @@ The `MigrationStore` takes the models of both stores, unless its own `models` na
 3. Once `COMPLETED`, the reads are served by `target`, and the writes still go to both. Replace the `MigrationStore` and
    `source` by `target` in the configuration at the next deployment.
 
-| Parameter               | Type     | Default  | Description                                                                              |
-| ----------------------- | -------- | -------- | ---------------------------------------------------------------------------------------- |
-| `source`                | string   | —        | Required. Store the objects are read from                                                |
-| `target`                | string   | —        | Required. Store the objects are copied to                                                |
-| `models`                | string[] | —        | Models to migrate. Default: the ones of `source` and `target`                            |
-| `autoStart`             | boolean  | `true`   | Start or resume the copy in the background at `init()`, on the cluster leader            |
-| `batchSize`             | number   | `500`    | Objects read and copied per batch                                                        |
-| `verify`                | boolean  | `true`   | Compare the objects of `source` with `target` before the migration is `COMPLETED`        |
-| `leaseDuration`         | number   | `300000` | Milliseconds of the Registry lease that the instance running the copy holds              |
-| `statusRefreshInterval` | number   | `5000`   | Milliseconds after which the other instances read the state of the migration again       |
+| Parameter               | Type     | Default  | Description                                                                        |
+| ----------------------- | -------- | -------- | ---------------------------------------------------------------------------------- |
+| `source`                | string   | —        | Required. Store the objects are read from                                          |
+| `target`                | string   | —        | Required. Store the objects are copied to                                          |
+| `models`                | string[] | —        | Models to migrate. Default: the ones of `source` and `target`                      |
+| `autoStart`             | boolean  | `true`   | Start or resume the copy in the background at `init()`, on the cluster leader      |
+| `batchSize`             | number   | `500`    | Objects read and copied per batch                                                  |
+| `verify`                | boolean  | `true`   | Compare the objects of `source` with `target` before the migration is `COMPLETED`  |
+| `leaseDuration`         | number   | `300000` | Milliseconds of the Registry lease that the instance running the copy holds        |
+| `statusRefreshInterval` | number   | `5000`   | Milliseconds after which the other instances read the state of the migration again |
 
 The parameters of every store apply too.
 

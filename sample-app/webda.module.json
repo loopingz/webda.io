@@ -914,6 +914,25 @@
                 "length"
               ],
               "type": "object"
+            },
+            "protectMe": {
+              "additionalProperties": false,
+              "description": "My doc",
+              "properties": {
+                "n": {
+                  "description": "Other doc",
+                  "type": "number"
+                },
+                "test": {
+                  "description": "Some doc",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "n",
+                "test"
+              ],
+              "type": "object"
             }
           },
           "description": "Test of TypeParams",
@@ -926,6 +945,10 @@
               "description": "Company",
               "type": "string"
             },
+            "myparam": {
+              "serverOnly": true,
+              "type": "string"
+            },
             "n": {
               "description": "N",
               "type": "number"
@@ -933,6 +956,11 @@
             "name": {
               "description": "Name",
               "type": "string"
+            },
+            "protectMe": {
+              "$ref": "#/definitions/protectMe",
+              "description": "My doc",
+              "serverOnly": true
             },
             "test": {
               "description": "Test",
@@ -957,6 +985,7 @@
             "company",
             "n",
             "name",
+            "protectMe",
             "test",
             "test2",
             "type",
@@ -964,6 +993,16 @@
           ],
           "type": "object",
           "$webda": "toJSON$return"
+        },
+        "ServerOnly": {
+          "properties": {
+            "myparam": {
+              "serverOnly": true
+            },
+            "protectMe": {
+              "serverOnly": true
+            }
+          }
         }
       },
       "Actions": {},
@@ -3888,6 +3927,25 @@
                 "length"
               ],
               "type": "object"
+            },
+            "protectMe": {
+              "additionalProperties": false,
+              "description": "My doc",
+              "properties": {
+                "n": {
+                  "description": "Other doc",
+                  "type": "number"
+                },
+                "test": {
+                  "description": "Some doc",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "n",
+                "test"
+              ],
+              "type": "object"
             }
           },
           "description": "Project implementation",
@@ -3900,6 +3958,10 @@
               "description": "Company",
               "type": "string"
             },
+            "myparam": {
+              "serverOnly": true,
+              "type": "string"
+            },
             "n": {
               "description": "N",
               "type": "number"
@@ -3907,6 +3969,11 @@
             "name": {
               "description": "Name",
               "type": "string"
+            },
+            "protectMe": {
+              "$ref": "#/definitions/protectMe",
+              "description": "My doc",
+              "serverOnly": true
             },
             "test": {
               "description": "Test",
@@ -3931,6 +3998,7 @@
             "company",
             "n",
             "name",
+            "protectMe",
             "test",
             "test2",
             "type",
@@ -3938,6 +4006,16 @@
           ],
           "type": "object",
           "$webda": "toJSON$return"
+        },
+        "ServerOnly": {
+          "properties": {
+            "myparam": {
+              "serverOnly": true
+            },
+            "protectMe": {
+              "serverOnly": true
+            }
+          }
         }
       },
       "Actions": {},
@@ -4554,6 +4632,25 @@
                 "length"
               ],
               "type": "object"
+            },
+            "protectMe": {
+              "additionalProperties": false,
+              "description": "My doc",
+              "properties": {
+                "n": {
+                  "description": "Other doc",
+                  "type": "number"
+                },
+                "test": {
+                  "description": "Some doc",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "n",
+                "test"
+              ],
+              "type": "object"
             }
           },
           "description": "Subclass of Project with no additional fields, used for inheritance testing.",
@@ -4566,6 +4663,10 @@
               "description": "Company",
               "type": "string"
             },
+            "myparam": {
+              "serverOnly": true,
+              "type": "string"
+            },
             "n": {
               "description": "N",
               "type": "number"
@@ -4573,6 +4674,11 @@
             "name": {
               "description": "Name",
               "type": "string"
+            },
+            "protectMe": {
+              "$ref": "#/definitions/protectMe",
+              "description": "My doc",
+              "serverOnly": true
             },
             "test": {
               "description": "Test",
@@ -4597,6 +4703,7 @@
             "company",
             "n",
             "name",
+            "protectMe",
             "test",
             "test2",
             "type",
@@ -4604,6 +4711,16 @@
           ],
           "type": "object",
           "$webda": "toJSON$return"
+        },
+        "ServerOnly": {
+          "properties": {
+            "myparam": {
+              "serverOnly": true
+            },
+            "protectMe": {
+              "serverOnly": true
+            }
+          }
         }
       },
       "Actions": {},
@@ -4885,6 +5002,25 @@
                 "length"
               ],
               "type": "object"
+            },
+            "protectMe": {
+              "additionalProperties": false,
+              "description": "My doc",
+              "properties": {
+                "n": {
+                  "description": "Other doc",
+                  "type": "number"
+                },
+                "test": {
+                  "description": "Some doc",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "n",
+                "test"
+              ],
+              "type": "object"
             }
           },
           "description": "Concrete sub-sub-project with custom actions for testing action exposure.",
@@ -4901,6 +5037,10 @@
               "description": "Company",
               "type": "string"
             },
+            "myparam": {
+              "serverOnly": true,
+              "type": "string"
+            },
             "n": {
               "description": "N",
               "type": "number"
@@ -4908,6 +5048,11 @@
             "name": {
               "description": "Name",
               "type": "string"
+            },
+            "protectMe": {
+              "$ref": "#/definitions/protectMe",
+              "description": "My doc",
+              "serverOnly": true
             },
             "test": {
               "description": "Test",
@@ -4933,6 +5078,7 @@
             "company",
             "n",
             "name",
+            "protectMe",
             "test",
             "test2",
             "type",
@@ -4940,6 +5086,16 @@
           ],
           "type": "object",
           "$webda": "toJSON$return"
+        },
+        "ServerOnly": {
+          "properties": {
+            "myparam": {
+              "serverOnly": true
+            },
+            "protectMe": {
+              "serverOnly": true
+            }
+          }
         }
       },
       "Actions": {
@@ -5214,7 +5370,7 @@
         "profilePicture": {
           "type": "Binary",
           "typeParameters": [
-            "{ width: number; height: number; }"
+            "{ width?: number; height?: number; }"
           ]
         },
         "images": {
@@ -5575,7 +5731,7 @@
               },
               "type": "object"
             },
-            "StoredBinaryInfo<{ width: number; height: number; }>": {
+            "StoredBinaryInfo<{ width?: number; height?: number; }>": {
               "WebdaBehavior": "Webda/Binary",
               "additionalProperties": false,
               "description": "The file information of a binary attached to a model, as stored and as sent to clients: without the `challenge`\n(the proof of possession, see {@link BinaryFileInfo})",
@@ -5780,10 +5936,6 @@
                   "type": "number"
                 }
               },
-              "required": [
-                "height",
-                "width"
-              ],
               "type": "object"
             }
           },
@@ -5879,8 +6031,8 @@
               "description": "Password credential"
             },
             "profilePicture": {
-              "$ref": "#/definitions/StoredBinaryInfo%3C%7B%20width%3A%20number%3B%20height%3A%20number%3B%20%7D%3E",
-              "description": "Profile picture"
+              "$ref": "#/definitions/StoredBinaryInfo%3C%7B%20width%3F%3A%20number%3B%20height%3F%3A%20number%3B%20%7D%3E",
+              "description": "Profile picture. Its metadata are optional: an upload that sends none stores `{}`"
             },
             "uuid": {
               "description": "UUID of the model",
@@ -6664,7 +6816,7 @@
               },
               "type": "object"
             },
-            "StoredBinaryInfo<{ width: number; height: number; }>": {
+            "StoredBinaryInfo<{ width?: number; height?: number; }>": {
               "WebdaBehavior": "Webda/Binary",
               "additionalProperties": false,
               "description": "The file information of a binary attached to a model, as stored and as sent to clients: without the `challenge`\n(the proof of possession, see {@link BinaryFileInfo})",
@@ -6895,10 +7047,6 @@
                   "type": "number"
                 }
               },
-              "required": [
-                "height",
-                "width"
-              ],
               "type": "object"
             }
           },
@@ -7007,8 +7155,8 @@
               "description": "Password credential"
             },
             "profilePicture": {
-              "$ref": "#/definitions/StoredBinaryInfo%3C%7B%20width%3A%20number%3B%20height%3A%20number%3B%20%7D%3E",
-              "description": "Profile picture"
+              "$ref": "#/definitions/StoredBinaryInfo%3C%7B%20width%3F%3A%20number%3B%20height%3F%3A%20number%3B%20%7D%3E",
+              "description": "Profile picture. Its metadata are optional: an upload that sends none stores `{}`"
             },
             "uuid": {
               "description": "UUID of the model",

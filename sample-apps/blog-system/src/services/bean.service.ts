@@ -138,16 +138,13 @@ export class TestBean<T extends TestBeanParameters = TestBeanParameters> extends
       const modelClass = app.getModel(model);
       if (modelClass) {
         try {
-          const repo: any = useRepository(modelClass as any);
-          if (repo && typeof repo.getCompletionFields === "function") {
-            fields = repo.getCompletionFields();
-          }
+          fields = useRepository(modelClass).getCompletionFields();
         } catch {
           // Fallback to schema reflection
         }
         if (fields.length === 0) {
-          const meta: any = (modelClass as any)?.Metadata;
-          const schema = meta?.Schemas?.Stored || meta?.Schemas?.Output || meta?.Schemas?.Input;
+          const schemas = modelClass.Metadata?.Schemas;
+          const schema = schemas?.Stored || schemas?.Output || schemas?.Input;
           if (schema) {
             fields = fieldsFromSchema(schema);
           }

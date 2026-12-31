@@ -421,6 +421,13 @@ export class CompletionTest {
     assert.strictEqual(statusField?.type, "string");
     assert.strictEqual(statusField?.description, "Post status");
 
+    // An enum of a JSON Schema holds any JSON value: the ones a query cannot compare with are left out
+    const mixed = fieldsFromSchema({
+      type: "object",
+      properties: { level: { enum: ["low", 2, true, null, { nested: 1 }, ["list"]] } }
+    });
+    assert.deepStrictEqual(mixed[0].enum, ["low", 2, true]);
+
     // Empty or non-object schema
     assert.deepStrictEqual(fieldsFromSchema({} as any), []);
     assert.deepStrictEqual(fieldsFromSchema(null as any), []);

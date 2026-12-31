@@ -16,9 +16,9 @@ export class User extends WebdaUser {
    */
   name: string;
   /**
-   * Profile picture
+   * Profile picture. Its metadata are optional: an upload that sends none stores `{}`
    */
-  profilePicture: Binary<{ width: number; height: number }>;
+  profilePicture: Binary<{ width?: number; height?: number }>;
   /**
    * Images
    */

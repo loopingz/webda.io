@@ -1,5 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
+import { readFileSync } from "node:fs";
 import { Service } from "./service.js";
 import { User } from "../models/user.model.js";
 import { WebdaApplicationTest } from "../test/application.js";
@@ -88,6 +89,15 @@ class NotificationServiceTest extends WebdaApplicationTest {
   async exception() {
     this.service.getParameters().senders.push("unknown");
     assert.throws(() => this.service.resolve(), /Unknown service 'unknown'/);
+  }
+
+  /**
+   * The services of an application are not known when the schema is built: any name is accepted
+   */
+  @test
+  schemaAcceptsAnyServiceName() {
+    const { Schema } = JSON.parse(readFileSync("webda.module.json", "utf-8")).moddas["Webda/MultiNotificationService"];
+    assert.deepStrictEqual(Schema.properties.senders.items, { type: "string" });
   }
 }
 

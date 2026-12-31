@@ -7,6 +7,8 @@ import { FileStore, FileStoreParameters } from "./filestore.service.js";
 import { MemoryRepository, runWithInstanceStorage, UuidModel } from "@webda/core";
 import {
   checkEmptyValues,
+  checkErrors,
+  checkUpserts,
   checkFormerKeys,
   checkIncrements,
   checkQueries,
@@ -102,6 +104,14 @@ class FileBackedMapTest {
     await runWithInstanceStorage({}, async () => {
       await checkIncrements(this.store.getRepository(ContractRow as any));
       await checkEmptyValues(this.store.getRepository(ContractRow as any));
+    });
+  }
+
+  @test
+  async upsertAndErrorConformance() {
+    await runWithInstanceStorage({}, async () => {
+      await checkUpserts(this.store.getRepository(ContractRow as any));
+      await checkErrors(this.store.getRepository(ContractRow as any), { data: index => ({ uuid: `err${index}` }) });
     });
   }
 
@@ -393,7 +403,9 @@ class FileBackedMapTest {
           err => err.message
         );
         assert.ok(written, name);
-        assert.match(outcome, name === "delete" ? /^done$/ : /not found/i, name);
+        // The object is gone: a condition on it no longer holds, the other writes find nothing
+        const expected = { delete: /^done$/, patch: /UpdateCondition not met/ }[name] ?? /not found/i;
+        assert.match(outcome, expected, name);
         assert.strictEqual(fs.readFileSync(file, "utf-8"), written, name);
         assert.deepStrictEqual(fs.readdirSync(this.tmpDir), ["a_b_c.json"], name);
         await elsewhere.delete(other);

@@ -9,6 +9,8 @@ import {
   checkPathPatches,
   checkCount,
   checkEmptyValues,
+  checkErrors,
+  checkUpserts,
   checkIncrements,
   checkQueries,
   checkCountClassFilter,
@@ -31,6 +33,7 @@ import {
   EventRepository,
   keyToken,
   MemoryRepository,
+  NotANumberError,
   runWithScanBudget,
   ScanBudget,
   ScanLimitError,
@@ -287,9 +290,11 @@ export class MongoParametersTest {
     assert.deepStrictEqual(map("a > 1"), { a: { $gt: 1, ...scalar } });
     assert.deepStrictEqual(map("a <= 1"), { a: { $lte: 1, ...scalar } });
     assert.deepStrictEqual(map("a >= 1"), { a: { $gte: 1, ...scalar } });
-    assert.deepStrictEqual(map("a != 1"), { a: { $nin: [1, null] } });
+    assert.deepStrictEqual(map("a != 1"), {
+      $or: [{ a: { $type: "array" } }, { a: { $nin: [1, null], $not: { $type: "array" } } }]
+    });
     assert.deepStrictEqual(map("a IN [1, 2]"), { a: { $in: [1, 2], ...scalar } });
-    assert.deepStrictEqual(map("a LIKE 'b%'"), { a: { $regex: "^b.*\\z", $options: "s" } });
+    assert.deepStrictEqual(map("a LIKE 'b%'"), { a: { $regex: "^b.*\\z", $options: "s", $not: { $type: "array" } } });
     // Anchored, every `%` followed by text placed once, punctuation literal
     assert.strictEqual(likeToMongoRegex(""), "^\\z");
     assert.strictEqual(likeToMongoRegex("abc"), "^abc\\z");
@@ -603,6 +608,25 @@ export class MongoStoreTest extends WebdaApplicationTest {
     const repo = new MongoRepository(Item as any, ["uuid"], () => this.store._connect()) as any;
     await checkIncrements(repo, { data: index => ({ uuid: `inc${index}` }) });
     await checkEmptyValues(repo, { data: index => ({ uuid: `empty${index}` }) });
+  }
+
+  @test
+  async upsertAndErrorConformance() {
+    const collection = (await this.store._connect()) as any;
+    await collection.deleteMany({});
+    const repo = new MongoRepository(Item as any, ["uuid"], () => this.store._connect()) as any;
+    await checkUpserts(repo);
+    await checkUpserts(new EventRepository(Item as any, ["uuid"], repo) as any);
+    await checkErrors(repo, { data: index => ({ uuid: `err${index}` }) });
+    // An increment that is not a number is refused before MongoDB, another error of MongoDB is not hidden
+    await repo.create({ uuid: "inc", counter: 1 });
+    await assert.rejects(() => repo.incrementAttributes("inc", { counter: "1" }), NotANumberError);
+    await assert.rejects(
+      () => repo.incrementAttributes("inc", { "a..b": 1 }),
+      (err: any) => !(err instanceof NotANumberError)
+    );
+    assert.strictEqual((await repo.get("inc")).counter, 1);
+    await repo.delete("inc");
   }
 
   @test({ timeout: 120000 })

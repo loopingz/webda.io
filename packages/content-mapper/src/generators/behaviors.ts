@@ -16,6 +16,7 @@
  * A class can be both. Author-written `toJSON` or `__hydrateBehaviors` is never
  * replaced.
  */
+import { SyntaxKind } from "typescript/ast";
 import type { SourceFile } from "typescript/ast";
 import * as is from "typescript/ast/is";
 import { classesOf, isStatic, memberName } from "../context.ts";
@@ -131,6 +132,31 @@ function declaredMembers(cls: any): Set<string> {
 }
 
 /**
+ * Whether a base class of the class has a `__hydrateBehaviors`: one that is written, as `Model` does, or one that is
+ * generated for a class of the project, which the checker does not see yet.
+ * @param ctx - analysis context
+ * @param sf - file declaring the class
+ * @param cls - the class declaration
+ * @returns true when the generated method overrides another one
+ */
+function inheritsHydration(ctx: AnalysisContext, sf: SourceFile, cls: any): boolean {
+  const heritage = cls.heritageClauses?.find((clause: any) => clause.token === SyntaxKind.ExtendsKeyword)?.types[0];
+  const type = heritage && ctx.checker.getTypeAtLocation(heritage);
+  if (!type) return false;
+  if (ctx.checker.getPropertyOfType(type, "__hydrateBehaviors")) return true;
+  const base = (type as any).getSymbol()?.valueDeclaration?.resolve(ctx.project);
+  if (!base || !is.isClassDeclaration(base)) return false;
+  const holds = (base as any).members.some(
+    (member: any) =>
+      is.isPropertyDeclaration(member) &&
+      !isStatic(member) &&
+      (member as any).type &&
+      resolveBehaviorClass(ctx, sf, (member as any).type)
+  );
+  return holds || inheritsHydration(ctx, sf, base);
+}
+
+/**
  * The `toJSON` injected into Behaviour classes.
  *
  * Copies own properties, then merges the storage slot while dropping the parent
@@ -231,6 +257,7 @@ export function behaviorsGenerator(options: BehaviorOptions = {}): Generator {
     analyze(ctx: AnalysisContext): FileEdits[] {
       const out: FileEdits[] = [];
 
+      const { noImplicitOverride } = ctx.program.getCompilerOptions();
       for (const sf of ctx.sourceFiles) {
         const edits: Edit[] = [];
         const diagnostics: GeneratedDiagnostic[] = [];
@@ -319,7 +346,8 @@ export function behaviorsGenerator(options: BehaviorOptions = {}): Generator {
             ? `${memberIndent}  (${base}.prototype as any).__hydrateBehaviors?.call(this, rawData);\n`
             : "";
           storageAnchor ??= blocks[0].start;
-          let text = `${memberIndent}protected __hydrateBehaviors(rawData?: any): void {\n${inherited}`;
+          const modifier = noImplicitOverride && inheritsHydration(ctx, sf, cls) ? "override " : "";
+          let text = `${memberIndent}protected ${modifier}__hydrateBehaviors(rawData?: any): void {\n${inherited}`;
           const origins: EditOrigin[] = [];
           for (const block of blocks) {
             origins.push({ at: text.length, length: block.text.length, start: block.start });
@@ -327,6 +355,20 @@ export function behaviorsGenerator(options: BehaviorOptions = {}): Generator {
           }
           text += `${memberIndent}}\n`;
           edits.push({ start: closePos, end: closePos, text, source: "behaviors", anchor, origins });
+
+          // What a constructor of the class assigned to these attributes is hydrated when it ends: `new` gives the
+          // same object as `load()` does. A constructor that returns before its end does it itself.
+          const constructor = cls.members.find((member: any) => member.kind === SyntaxKind.Constructor && member.body);
+          if (constructor) {
+            const end = (constructor as any).body.end - 1;
+            edits.push({
+              start: end,
+              end,
+              text: `${memberIndent}this.__hydrateBehaviors();\n${memberIndent}`,
+              source: "behaviors",
+              anchor
+            });
+          }
         }
 
         if (edits.length) {

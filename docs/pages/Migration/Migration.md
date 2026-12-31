@@ -709,6 +709,39 @@ matches the whole value, as the SQL stores always did: `name LIKE 'adm'` no long
   characters is checked when the query is parsed.
 - MongoDB receives `{ $regex, $options: "s" }` built by `likeToMongoRegex()` of `@webda/mongodb` instead of a `RegExp`.
 
+## Lists in the comparisons
+
+`CONTAINS` reads the items of a list. Every other operator compares the value itself, and a list is not a text: the
+stores disagreed on it (the queries evaluated in the process read `["a"] = 'a'` as true and compared a list as the
+text of its items, MongoDB matched an item with `!=` and `LIKE`). Now, in every store:
+
+- `tags = 'a'`, `tags IN ['a', 'b']`, `tags LIKE '%a%'` and `tags < 'b'` never match an object whose `tags` is a list:
+  write `tags CONTAINS 'a'`.
+- `tags != 'a'` matches every object whose `tags` is a list, whatever its items.
+
+## Errors of the stores
+
+Every store now throws the same errors, where some threw the one of their driver or another class:
+
+| Case                                                                          | Error                              | Before                                                                                        |
+| ----------------------------------------------------------------------------- | ---------------------------------- | --------------------------------------------------------------------------------------------- |
+| `patch`, `update`, an attribute or collection write of a missing object       | `StoreNotFoundError` (`404`)       | `UpdateConditionFailError` on MongoDB, SQL and Kubernetes, the error of the API on Kubernetes |
+| a write or a `delete` whose condition does not hold, also on a missing object | `UpdateConditionFailError` (`412`) | `StoreNotFoundError` on Firestore for a missing object, a plain `Error` in the `MemoryStore`  |
+| `create` under a key that is taken                                            | `AlreadyExistsError` (`409`)       | a plain `Error` with the same message, `Already exists: <key>`                                |
+| an increment of what is not a number                                          | `NotANumberError` (`409`)          | the error of the driver on DynamoDB and MongoDB, a `400` on the relational SQL stores         |
+
+- `StoreNotFoundError` and `UpdateConditionFailError` are now defined in `@webda/models` and still exported by
+  `@webda/core`. `StoreNotFoundError` is a `ModelNotFoundError`, so `WebdaError.isNotFound()` is true for it; neither
+  is a `WebdaError.CodeError` anymore. Their `code` is unchanged (`STORE_NOTFOUND`, `STORE_UPDATE_CONDITION_FAILED`),
+  and an operation that lets one out now answers `404` or `412` instead of `500`.
+- The message of a refused condition is `UpdateCondition not met on <key>.<field> === <value>` in every store: test
+  the class, not the message.
+- An increment counts a stored `null` as `0` in every store; DynamoDB, MongoDB and Cosmos DB refused it.
+- `upsert()` no longer fails when another writer creates or deletes the object meanwhile: it tries the other write.
+- Cosmos DB sends a write again when the document changed since it was read, instead of failing with
+  `UpdateConditionFailError`. Its continuation tokens changed: a token issued before the upgrade is refused with
+  `InvalidPageTokenError`, start the query again.
+
 ## Size of a query
 
 A query longer than 65,536 characters, nesting parentheses deeper than 64 levels or holding more than 1,024 terms
@@ -1727,6 +1760,12 @@ policies, stored ones included:
 - **Commands.** `webda fail2ban status`, `ban` and `unban` exit with `1` when the bans are in memory: they answered as if
   they had acted, but the server is another process. Use `banStorage: "store"`, or `operatorPermission` and the
   `ListBans` and `Unban` operations. See [Operators](../Modules/fail2ban/README.md#operators).
+- **CAPTCHA score.** `minScore` of the `CaptchaService` has no default any more, and requires a score when it is set:
+  an answer of the provider without a `score` is refused with the error code `missing-score`, where it passed. Remove
+  `minScore` with a provider that gives no score (reCAPTCHA v2, Turnstile, hCaptcha without scores): with
+  `provider: "cloudflare"` the service does not start. Without `minScore` nothing changes: `google` and a `verifyUrl`
+  provider refuse a score under `0.5` and accept an answer without score. The same holds for the `minScore` option of
+  `CaptchaProvider.verify()`; a score that is not a finite number counts as absent.
 - **gRPC and MCP.** The context of an operation called through gRPC or an MCP tool has the client address, and an
   operation run over MCP HTTP always has an `HttpContext` (host, path and address; headers still only those of
   `forwardHeaders`), where `getHttpContext()` was `undefined` without `forwardHeaders`.
@@ -2397,6 +2436,10 @@ stored values could reverse by trying every code.
 - The upload route of `FileBinary` checks the token before it reads the body, and reads it up to the smallest of
   `maxSize`, `maxUploadSize` and the announced `size`: a longer body is refused with `413`, a body that does not have
   the announced size with `400`. It accepted any size up to `maxSize` and stored the size it received.
+- A challenge of `FileBinary` no longer creates the folder of the announced hash: the upload creates it with the content
+  it verified, so announcing hashes stores nothing. The upload route no longer answers `412` (`No folder for hash`); a
+  valid upload token is enough. Content uploaded for an object that was deleted meanwhile is removed when no other
+  object uses it: it stayed in the folder without any usage.
 
 ## Binaries are served as downloads
 
@@ -2468,6 +2511,12 @@ with the password alone no longer lock them out.
   replayed on another instance, see [Hawk](../Security/Hawk.md#replayed-requests). It is off by default, since it
   writes one record per request.
 - The digest of the SMS codes changed: a code sent before the upgrade is refused, ask for another one.
+- An SMS code is sent after the factor is written, by the one request that wrote it: of several `Challenge` (or
+  `Enroll`) received together, one sends a code and the others answer `409` without sending, where each of them sent an
+  SMS whatever `resendDelay`. A second factor of yours that sends codes gives the sending to
+  `mfa.sendOnceWritten(send, undo)` in `startEnrollment` and `challenge` instead of sending there, see
+  [Extending SecondFactorService](../Security/Authentication.md#extending-secondfactorservice). Calling
+  `SmsMfaService.challenge()` yourself, outside the actions of the behavior, no longer sends anything.
 
 ## Client certificates
 

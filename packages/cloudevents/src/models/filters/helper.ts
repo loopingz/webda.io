@@ -91,7 +91,7 @@ export class AllFilterImplementation extends FilterImplementation<AllFilter> {
   /**
    * @override
    */
-  match(event: CloudEvent): boolean {
+  match(event: CloudEvent<unknown>): boolean {
     return FilterBudget.match(this, () => this.filters.every(filter => filter.match(event)));
   }
 }
@@ -118,7 +118,7 @@ export class AnyFilterImplementation extends FilterImplementation<AnyFilter> {
   /**
    * @override
    */
-  match(event: CloudEvent): boolean {
+  match(event: CloudEvent<unknown>): boolean {
     return FilterBudget.match(this, () => this.filters.some(filter => filter.match(event)));
   }
 }

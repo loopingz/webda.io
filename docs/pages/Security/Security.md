@@ -4,14 +4,26 @@ sidebar_position: 10
 
 # Security
 
-Webda includes some basic protection
+Webda includes some basic protection. This page gives the rules that apply everywhere; each topic has its page:
 
-HTML tags are stripped by default when reading request from context.
-It prevents [Stored XSS](https://portswigger.net/web-security/cross-site-scripting/stored)
+- [Authentication](./Authentication.md): sessions, password and OAuth providers, second factor
+- [CORS](./CORS.md) and the [HTTP server](./HttpServer.md): accepted origins, request limits, timeouts
+- [Cookies](./CookieConfiguration.md), [client certificates](./ClientCertificate.md), [Hawk](./Hawk.md) and
+  [OIDC](./OIDC.md)
+- [Configuration secrets](./ConfigurationSecrets.md): encrypted values, never `${...}` placeholders
 
-```javascript
-ctx.getRequestBody();
+## Input sanitization
+
+HTML tags are stripped from every string of the request body when it is read from the context. It prevents
+[Stored XSS](https://portswigger.net/web-security/cross-site-scripting/stored):
+
+```typescript fragment
+const input = await ctx.getInput();
 ```
+
+`getRequestBody()` is an alias kept for compatibility: it is asynchronous too. An operation input schema relaxes the
+rule for one attribute with `x-webda-sanitize` (`none`, `html` or `markdown`), and server code reads the body as
+received with `getInput({ raw: true })`.
 
 ## Permissions
 

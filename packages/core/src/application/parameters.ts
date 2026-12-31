@@ -636,27 +636,34 @@ export class Parameters {
         pending.push(watcher.running ?? Promise.resolve());
         continue;
       }
+      // Started while a change was applied, and the change was given back before it was awaited: it runs again, with
+      // the values that are back
+      const givenBack = !asynchronous && watcher.handed === true;
+      watcher.handed = false;
       if (
-        !!watcher.asynchronous !== asynchronous ||
+        (!!watcher.asynchronous !== asynchronous && !givenBack) ||
         !watcher.props.some(prop => prop === ANY_PARAMETER || changed.includes(prop))
       )
         continue;
       const teardown = watcher.teardown;
       watcher.teardown = undefined;
-      if (asynchronous) {
+      if (asynchronous || givenBack) {
         // One run at a time: the former one gives what the next one releases
         const former = watcher.running?.catch(() => {});
-        pending.push(
-          Parameters.track(
-            watcher,
-            (async () => {
-              await former;
-              await (teardown ?? watcher.teardown)?.();
-              watcher.teardown = undefined;
-              await Parameters.run(target, watcher);
-            })()
-          )
+        const run = Parameters.track(
+          watcher,
+          (async () => {
+            await former;
+            await (teardown ?? watcher.teardown)?.();
+            watcher.teardown = undefined;
+            await Parameters.run(target, watcher);
+          })()
         );
+        if (asynchronous) {
+          pending.push(run);
+        } else {
+          run.catch(err => useLog("ERROR", "Parameters.with: a callback cannot use the former parameters", err));
+        }
         continue;
       }
       const released = teardown?.();

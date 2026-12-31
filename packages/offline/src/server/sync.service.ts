@@ -28,6 +28,7 @@ import {
   useModel,
   runWithScanBudget,
   ScanBudget,
+  ScanLimitError,
   runWithQueryBudget,
   useModelId,
   useContext,
@@ -525,6 +526,67 @@ export class SyncService extends Service<SyncServiceParameters> {
       );
     }
     return entries;
+  }
+
+  /**
+   * The first entries of the change log after a seq, for some models
+   *
+   * One query per model, with an `=` on the model and a range on `seq`, sorted by it: a store answers it from an index
+   * on (`subjectModel`, `seq`) without reading the rest of the log. The queries share one scan budget, so a store that
+   * has to read the log stops when it is spent: the page then ends where the first model stopped.
+   * @param models - the models
+   * @param since - the seq to read after
+   * @param pageSize - most entries to return
+   * @returns the entries by seq, and whether more follow
+   * @throws WebdaError.CodeError `SYNC_LOG_SCAN` when the budget is spent before an entry is reached
+   */
+  protected async readChanges(
+    models: string[],
+    since: string,
+    pageSize: number
+  ): Promise<{ entries: ReadOnly<SyncChange>[]; hasMore: boolean }> {
+    const unreachable = () =>
+      new WebdaError.CodeError(
+        "SYNC_LOG_SCAN",
+        "The store of the change log reads too many entries to find the ones of a pull: index subjectModel and seq"
+      );
+    const budget = new ScanBudget();
+    let entries: ReadOnly<SyncChange>[] = [];
+    // The lowest seq at which the read of a model stopped before its page was full
+    let reached: string | undefined;
+    for (const model of models) {
+      const results: ReadOnly<SyncChange>[] = [];
+      let token: string | undefined;
+      // A store may end a page before it is full with budget left: only a spent budget stops the read of a model
+      do {
+        const left = pageSize - results.length;
+        const query = token
+          ? escape(
+              ["subjectModel = ", " AND seq > ", ` ORDER BY seq ASC LIMIT ${left} OFFSET `, ""],
+              [model, since, token]
+            )
+          : escape(["subjectModel = ", " AND seq > ", ` ORDER BY seq ASC LIMIT ${left}`], [model, since]);
+        const page = await runWithScanBudget<Promise<any>>(budget, () => SyncChange.query(query as any)).catch(err => {
+          throw err instanceof ScanLimitError ? unreachable() : err;
+        });
+        results.push(...page.results);
+        token = page.continuationToken;
+      } while (token && results.length < pageSize && !budget.exhausted);
+      entries.push(...this.inOrder(results));
+      if (results.length < pageSize && token) {
+        const stopped = results[results.length - 1]?.seq ?? since;
+        if (reached === undefined || stopped < reached) reached = stopped;
+      }
+    }
+    entries.sort((a, b) => (a.seq < b.seq ? -1 : 1));
+    if (reached !== undefined) {
+      const until = reached;
+      entries = entries.filter(entry => entry.seq <= until);
+      if (!entries.length) {
+        throw unreachable();
+      }
+    }
+    return { entries: entries.slice(0, pageSize), hasMore: reached !== undefined || entries.length >= pageSize };
   }
 
   /**
@@ -1092,11 +1154,7 @@ export class SyncService extends Service<SyncServiceParameters> {
       this.parameters.pageSize
     );
     const models = [...new Set(validated.map(s => s.model))];
-    const filter = escape(
-      ["subjectModel IN [", ...models.slice(1).map(() => ", "), "] AND seq > ", ` ORDER BY seq ASC LIMIT ${pageSize}`],
-      [...models, since]
-    );
-    const entries = this.inOrder((await SyncChange.query(filter as any)).results);
+    const { entries, hasMore } = await this.readChanges(models, since, pageSize);
     const latest = new Map<string, ReadOnly<SyncChange>>();
     for (const entry of entries) {
       latest.set(refId({ model: entry.subjectModel, key: entry.subjectKey }), entry);
@@ -1128,7 +1186,6 @@ export class SyncService extends Service<SyncServiceParameters> {
         evicts.push(ref);
       }
     }
-    const hasMore = entries.length === pageSize;
     const last = entries[entries.length - 1]?.seq ?? since;
     // An entry above the settle point may be followed by one of a lower seq, whose write is not over. The settle
     // point of the first page that went above it is kept while the pages after it are read

@@ -52,11 +52,17 @@ for await (const post of Post.iterate("status = 'published'")) {
 const tags = await collect(Tag.iterate("post = ?", [post.uuid]));
 ```
 
-Without `ORDER BY`, the token of the SQL, MongoDB and memory stores holds the last key: a page continues after it
-without reading the ones before, and objects added or removed meanwhile do not repeat or hide others. With `ORDER BY`,
-objects with the same value are sorted by primary key and the token is a number of objects: no page misses or repeats
-one while the data does not change, but each page reads and sorts the ones before it. Read a large table without
-`ORDER BY`.
+Without `ORDER BY`, the token of the SQL, MongoDB, DynamoDB, memory, file, Valkey and Kubernetes stores holds the last
+key: a page continues after it, and objects added or removed meanwhile do not repeat or hide others
+(`checkPagingUnderDeletes` in `@webda/core/lib/test` checks it on a repository). The SQL, MongoDB, DynamoDB and memory
+stores do not read the pages before it; the file, Valkey and Kubernetes stores list their keys for each page. The token
+of Firestore is a number of documents: a document deleted between two pages makes the next one miss a document. A
+`MemoryRepository` on a map of your own pages by key when the map lists its keys in order and has the two methods of
+`keyOrderPaging`; otherwise its token is a number of entries too.
+
+With `ORDER BY`, objects with the same value are sorted by primary key and the token is a number of objects: no page
+misses or repeats one while the data does not change, but each page reads and sorts the ones before it. Read a large
+table without `ORDER BY`.
 
 A token that does not belong to the query is refused with a `400`. The ones given by a former version still work.
 
@@ -73,15 +79,16 @@ filter matches. The limits apply to the whole request, refills after a permissio
 Past them the page is returned as it is, with a `continuationToken`: **a page can be empty and have a next one**. A query
 that cannot be continued is refused with a `400`, and a count becomes a lower bound (`relation: "gte"`).
 
-| Store               | What bounds the query                                                                                                                       |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| Memory, file        | items read; `ORDER BY` on more than `maxItems` objects is refused                                                                           |
-| DynamoDB            | items read, matching or not; an `ORDER BY` sorted by the store on more of them is refused                                                   |
-| Firestore           | documents read for the conditions Firestore cannot evaluate; an `ORDER BY` sorted by the store on more than `maxItems` documents is refused |
-| Cosmos DB           | pages of the service (an empty one counts for 1000 items)                                                                                   |
-| PostgreSQL, MongoDB | time: the server stops the statement (`statement_timeout`, `maxTimeMS`) and the query is refused                                            |
-| SQLite              | the page size only: a statement cannot be interrupted, index the attributes that clients filter on                                          |
-| Kubernetes          | the objects evaluated; the resources of the model are listed first                                                                          |
+| Store               | What bounds the query                                                                                                                                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Memory, file        | items read; `ORDER BY` on more than `maxItems` objects is refused                                                                                                                                                         |
+| DynamoDB            | items read, matching or not; an `ORDER BY` sorted by the store on more of them is refused. A query is a `Scan` unless a key or a global index answers it, see [`@webda/aws`](../aws/README.md#queries-of-the-dynamostore) |
+| Firestore           | documents read for the conditions Firestore cannot evaluate; an `ORDER BY` sorted by the store on more than `maxItems` documents is refused                                                                               |
+| Cosmos DB           | pages of the service (an empty one counts for 1000 items)                                                                                                                                                                 |
+| PostgreSQL, MongoDB | time: the server stops the statement (`statement_timeout`, `maxTimeMS`) and the query is refused                                                                                                                          |
+| SQLite              | the page size only: a statement cannot be interrupted, index the attributes that clients filter on                                                                                                                        |
+| Kubernetes          | the objects evaluated. Each page first lists the resources of the model that the label fields of the filter keep: a query listing more than `maxItems` of them, or for longer than `maxTime`, is refused                  |
+| Valkey              | the objects evaluated. Each page first reads the whole hash of the store, which the limits do not bound: a warning is logged when it holds more than `maxItems` objects                                                   |
 
 Change the limits for the process with `setScanLimits()`:
 
@@ -114,8 +121,8 @@ expected results, so a query or a write means the same whatever holds the data:
   is written: a text is never appended to, nor read as a number.
 - **`upsert`**: creates the object when its key is free, and patches the stored one otherwise, keeping the attributes
   it is not given. The store decides each of these writes: upserts of one key started together end as one creation
-  followed by patches (one `Created` event, then `Patched`), none fails and none is lost, and an upsert that meets a
-  deletion creates the object again.
+  followed by patches (one `Created` event, then `Patched`), none is lost, and an upsert that meets a deletion creates
+  the object again. None fails, except on Cosmos DB and Kubernetes after their retries, see the differences below.
 - **Errors**: the error of a driver never comes instead of these, exported by `@webda/core` and `@webda/models`:
 
   | Operation                                                                                                    | Error                                                         |
@@ -134,7 +141,7 @@ What a database cannot do is listed with the reason where the store runs the che
 
 | Store                 | Difference                                                                                                                                                                                                                                                                                                                                                                                                |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| DynamoDB              | Sorts on the sort key of the global index a query reads (`key = value ORDER BY sortKey`); any other `ORDER BY` is sorted by the store. An empty text is not stored in an attribute that is a key of a global index: the attribute is removed                                                                                                                                                              |
+| DynamoDB              | Sorts on the sort key of the global index a query reads (`key = value ORDER BY sortKey`); any other `ORDER BY` is sorted by the store. An empty text or a `null` is not stored in an attribute that is a key of a global index: the attribute is removed                                                                                                                                                  |
 | Firestore             | Ties come by key in the direction of the last field: descending after `DESC`. The documents without the sorted field are found by reading every document of the query, see [`@webda/gcp`](../gcp/README.md)                                                                                                                                                                                               |
 | PostgreSQL, SQLite    | The relational stores keep `NULL` in a column for both `null` and a missing attribute                                                                                                                                                                                                                                                                                                                     |
 | Cosmos DB             | Sorts on one field in the database: the documents without the field are read apart (first when ascending), and the documents with the same value come in the order of Cosmos DB, not of their keys. An `ORDER BY` on several fields is sorted by the store. The query text of every check is tested on a fake of the service; the checks themselves run on the emulator in the `Azure emulators` workflow |

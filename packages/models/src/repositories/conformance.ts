@@ -2509,6 +2509,43 @@ export async function checkQueries(repo: Repository<any>, options: QueryCheckOpt
 }
 
 /**
+ * Check the pages of a query without `ORDER BY` miss no object when others are deleted between two of them
+ *
+ * Nine objects are read three at a time. The first and the last object of a page, which its token may point at, are
+ * deleted before the next one is read: every object must still come once.
+ *
+ * The repository must hold no other object; the objects are deleted at the end.
+ * @param repo - the repository to check
+ * @param data - attributes added to the n-th object, e.g. the ones a store needs on every object
+ */
+export async function checkPagingUnderDeletes(
+  repo: Repository<any>,
+  data: (index: number) => any = () => ({})
+): Promise<void> {
+  const created: string[] = [];
+  for (let i = 0; i < 9; i++) {
+    created.push(`page${i}`);
+    await repo.create({ uuid: `page${i}`, ...data(i) } as any);
+  }
+  const seen: string[] = [];
+  let token: string | undefined;
+  do {
+    const res = await repo.query(`LIMIT 3${token ? ` OFFSET "${token}"` : ""}`.trim());
+    const keys = res.results.map(item => String(repo.getPrimaryKey(item)));
+    seen.push(...keys);
+    assert.ok(seen.length <= created.length, "no object should come twice");
+    token = res.continuationToken;
+    for (const key of new Set([keys[0], keys[keys.length - 1]])) {
+      if (key !== undefined) await repo.delete(key);
+    }
+  } while (token);
+  for (const key of created) {
+    await repo.delete(key);
+  }
+  assert.deepStrictEqual([...seen].sort(), created);
+}
+
+/**
  * Attributes and data written by {@link checkIncrements} and {@link checkEmptyValues}
  */
 export interface ValueCheckOptions {

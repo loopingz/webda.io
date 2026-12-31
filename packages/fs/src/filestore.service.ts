@@ -8,6 +8,7 @@ import {
   ModelClass,
   Repository,
   InstanceCache,
+  keyOrderPaging,
   useModelMetadata,
   Command,
   mapRawPage,
@@ -37,6 +38,11 @@ export class FileStoreParameters extends StoreParameters {
  * Keys are UUIDs; values are JSON strings of stored objects.
  */
 class FileBackedMap extends Map<string, string> {
+  /** The files are listed by name: a page of a query continues after the last file of the one before */
+  readonly placeOf = keyOrderPaging.placeOf;
+  /** See {@link placeOf} */
+  readonly after = keyOrderPaging.after;
+
   /** Create a new FileBackedMap.
    * @param parameters - the directory to store files in, and the `space` argument of JSON.stringify for the files
    * written: read at each use, so that the map follows them

@@ -65,3 +65,31 @@ export function readPageToken(token: string | undefined, size: number): PageStar
   }
   throw new InvalidPageTokenError();
 }
+
+/**
+ * Paging by key, for the map a `MemoryRepository` queries when its `keys()` come in the order of their text
+ *
+ * A map with these two methods gives the last key of a page as its token: the next page starts after it, whatever was
+ * deleted or added meanwhile. Without them a page counts the entries before it, and misses one for each entry
+ * deleted since.
+ */
+export const keyOrderPaging = {
+  /**
+   * Place of a key, written in the token of the page ending with it
+   * @param key - a key of the map
+   * @returns the place
+   */
+  placeOf(key: string): [string, number, string] {
+    return [key, 0, "key"];
+  },
+  /**
+   * Keys following a place
+   * @param keys - the keys of the map, in the order of their text
+   * @param place - returned by `placeOf`
+   * @returns the keys, undefined for a place that holds no key
+   */
+  after(keys: string[], place: unknown[]): string[] | undefined {
+    const [from] = place;
+    return typeof from === "string" ? keys.filter(key => key > from) : undefined;
+  }
+};

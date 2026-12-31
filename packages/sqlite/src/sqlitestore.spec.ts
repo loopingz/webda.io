@@ -13,6 +13,7 @@ import {
   SimpleUser
 } from "@webda/core";
 import {
+  checkPagingUnderDeletes,
   checkAggregation,
   checkCompareAndSet,
   checkCount,
@@ -586,6 +587,13 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
     const repo = this.repo(Row, "agg_rows");
     await repo.setupTable();
     await checkAggregation(repo as any, { native: true });
+  }
+
+  @test
+  async pagesSurviveDeletes() {
+    const repo = this.repo(Row, "paged_rows");
+    await repo.setupTable();
+    await checkPagingUnderDeletes(repo as any);
   }
 
   @test

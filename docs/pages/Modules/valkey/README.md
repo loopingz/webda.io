@@ -55,7 +55,7 @@ The objects of every model of the store are the fields of one [hash](https://val
 
 - **By key** (`get`, `exists`, `create`, `patch`, `delete`, increments, collections): the store reads and writes the fields of the objects involved, in one or two commands.
 - **Writes are atomic across instances.** A write is sent with the values it read, in a script that writes nothing when one of them changed; it then runs again on the new values, up to `maxRetries` times, and fails with `VALKEY_CONFLICT` after that. So conditions, increments and `create` on a taken key behave as in the other stores, without a lock.
-- **Queries read the whole hash** and are evaluated in the process, like `FileStore`: filters, sorting, aggregations and bulk statements all work, at the cost of the size of the table. Keep the store for sessions, caches and small tables, and use a database for the large ones.
+- **Queries read the whole hash** and are evaluated in the process, like `FileStore`: filters, sorting, aggregations and bulk statements all work, at the cost of the size of the table. Keep the store for sessions, caches and small tables, and use a database for the large ones. Each page of a query costs one `HGETALL` of the hash, whatever its `LIMIT` and for the query of a client too: its limits (`maxItems`, `maxTime`) stop the evaluation of the objects, not that read. A warning is logged the first time a client query reads a table holding more than `maxItems` objects.
 - With a Valkey Cluster the hash is one key: it lives on one node.
 
 The server keeps the data as its [persistence](https://valkey.io/topics/persistence/) is configured: without it, a restart of the server empties the store.

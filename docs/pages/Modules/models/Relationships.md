@@ -264,8 +264,18 @@ previous object. The lists are written at system level with the collection opera
 
 The lists are updated for one write of an object at a time. When two writes of the same object overlap in a process,
 the object is read again after each of them and its item is removed from every owner either of them read: the lists
-end as the stored object says, whatever the order. Writes made by two processes at the same time are not ordered: run
-`webda mapper recompute` when a list is suspected.
+end as the stored object says, whatever the order.
+
+Several instances of the application do not see each other's writes. Once an instance wrote the lists of an object, it
+reads the object again, and writes the lists again when another instance changed it meanwhile (`attempts` times at
+most, 3 by default; beyond it a warning names the object). An item that two instances add at the same time is kept
+once. Two instances that write the same object at the same time therefore end with the lists of what is stored. This
+costs one more read of the object for each write that changes a link or a copied attribute.
+
+One case is left: an instance removes an item from the owners it knows of, the ones the object linked to when it read
+it before its write and the ones it wrote itself. When another instance moves the object between that read and the
+write, and is done before the write, the owner it moved the object to keeps its item. Run `webda mapper recompute`
+when a list is suspected.
 
 `Repository.deleteMany` and `updateMany` emit no per-object event, and data written before the attribute existed is
 not listed. Compute the lists again from the mapped objects:

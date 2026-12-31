@@ -3082,7 +3082,7 @@
           },
           "leaseName": {
             "default": "leader",
-            "description": "Name of the lease",
+            "description": "Name of the lease of the application, and prefix of its named leases (`<leaseName>-<name>`)",
             "type": "string"
           },
           "renewInterval": {

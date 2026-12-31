@@ -10,8 +10,34 @@ import { useCoreEvents } from "../events/events.js";
 /** Callback of a leadership change */
 export type LeaderCallback = () => void | Promise<void>;
 
+/** Options of a `whenLeader` registration */
+export interface LeaderOptions {
+  /**
+   * Name of the lease the registration follows: lowercase letters, digits and `-`, 63 characters at most
+   *
+   * An instance competes for a named lease only while it has a registration on it. Without a name, the registration
+   * follows the lease of the application, that every instance with the cluster service competes for.
+   */
+  lease?: string;
+}
+
 /**
- * Instances of an application electing one leader among them
+ * Check the name of a lease: it becomes part of a Registry key or of the name of a Kubernetes object
+ * @param lease - the name given to `whenLeader` or `isLeader`
+ * @returns the name
+ * @throws Error when the name is not made of lowercase letters, digits and `-`
+ */
+export function checkLeaseName<L extends string | undefined>(lease: L): L {
+  if (lease !== undefined && !/^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/.test(lease)) {
+    throw new Error(
+      `Invalid lease name '${lease}': use lowercase letters, digits and '-', starting and ending with a letter or a digit, 63 characters at most`
+    );
+  }
+  return lease;
+}
+
+/**
+ * Instances of an application electing one leader per lease among them
  */
 export interface Cluster {
   /**
@@ -22,17 +48,20 @@ export interface Cluster {
    * @param fn - called when this instance becomes the leader
    * @param deregisteredFn - called when it loses the leadership, shuts down, or the registration is removed after `fn`
    *   ran
+   * @param options - the lease to follow, the one of the application by default
    * @returns a function removing the registration
    */
-  whenLeader(fn: LeaderCallback, deregisteredFn?: LeaderCallback): () => void;
+  whenLeader(fn: LeaderCallback, deregisteredFn?: LeaderCallback, options?: LeaderOptions): () => void;
   /**
    * Check whether this instance leads now
    *
    * Call it before a write that only the leader may do: an instance that was suspended learns that its lease expired
    * from this answer first, before its `deregisteredFn`s run.
+   * @param lease - the named lease, the one of the application by default. An instance without a `whenLeader`
+   *   registration on a named lease does not compete for it and never leads it
    * @returns whether this instance is the leader
    */
-  isLeader(): boolean;
+  isLeader(lease?: string): boolean;
   /**
    * Get the identity of this instance
    * @returns the identity of this instance
@@ -57,7 +86,7 @@ export class ClusterServiceParameters extends ServiceParameters {
    */
   instanceId?: string;
   /**
-   * Name of the lease
+   * Name of the lease of the application, and prefix of its named leases (`<leaseName>-<name>`)
    * @default "leader"
    */
   leaseName: string;
@@ -134,6 +163,14 @@ class LeaderRegistrations {
   }
 
   /**
+   * Get the number of registrations
+   * @returns the number of registrations not removed
+   */
+  get size(): number {
+    return this.registrations.size;
+  }
+
+  /**
    * Bring every registration in line with the current leadership
    * @returns once their callbacks settled
    */
@@ -161,11 +198,38 @@ class LeaderRegistrations {
   }
 }
 
+/** Election of this instance on one lease */
+interface Election {
+  /** Name given to `whenLeader`, undefined for the lease of the application */
+  name?: string;
+  /** Whether this instance leads on the lease */
+  leading: boolean;
+  /** Whether the backend may hold the lease for this instance: it is released when the instance stops competing */
+  held: boolean;
+  /**
+   * Compare the clocks with the lease
+   * @returns whether the lease may have expired for the others
+   */
+  leaseExpired: () => boolean;
+  /** Next attempt, set while the election loop of the lease runs */
+  timer?: NodeJS.Timeout;
+  /** Step down when no attempt succeeded before the deadline */
+  deadlineTimer?: NodeJS.Timeout;
+  /** `whenLeader` registrations of the lease */
+  registrations: LeaderRegistrations;
+  /** Last queued attempt or release: the calls to the backend for a lease run one after the other */
+  queue: Promise<void>;
+}
+
 /**
- * Elect one leader among the instances of an application
+ * Elect one leader per lease among the instances of an application
  *
- * The election loop acquires or renews the lease at start, then `renewInterval` after each attempt. Subclasses
- * provide the lease with {@link acquireOrRenew} and {@link release}.
+ * Every instance competes for the lease of the application, named `leaseName`. A named lease
+ * (`whenLeader(fn, stop, { lease: "cron" })`) is `<leaseName>-<name>` for the backend, and an instance competes for it
+ * only while it has a registration on it: the instances that do not run a piece of work never lead it.
+ *
+ * The election loop of a lease acquires or renews it, then `renewInterval` after each attempt. Subclasses provide the
+ * leases with {@link acquireOrRenew} and {@link release}.
  *
  * A leader stops leading before its lease can expire for the others:
  * - when an attempt fails (error, lease lost, or no answer within `leaseDuration - renewInterval`)
@@ -177,45 +241,106 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
   extends Service<T>
   implements Cluster
 {
-  /** Whether this instance holds the lease */
-  protected leading = false;
-  /**
-   * Compare the clocks with the lease
-   * @returns whether the lease may have expired for the others
-   */
-  protected leaseExpired: () => boolean = () => true;
-  /** Whether the election loop runs */
+  /** Whether the election loops run */
   protected running = false;
-  /** Next attempt */
-  protected timer?: NodeJS.Timeout;
-  /** Step down when no attempt succeeded before the deadline */
-  protected deadlineTimer?: NodeJS.Timeout;
-  /** `whenLeader` registrations */
-  protected registrations = new LeaderRegistrations(
-    () => this.leading,
-    err => this.log("ERROR", "whenLeader callback failed", err)
-  );
+  /** Elections by lease name, `""` for the lease of the application */
+  protected elections = new Map<string, Election>();
 
   /**
-   * Acquire the lease, or renew it when held
+   * Acquire a lease, or renew it when held
+   * @param lease - the lease, as {@link getLeaseName} returns it
    * @returns whether this instance holds the lease
    * @throws when the lease cannot be read or written: this instance stops leading
    */
-  protected abstract acquireOrRenew(): Promise<boolean>;
+  protected abstract acquireOrRenew(lease: string): Promise<boolean>;
 
   /**
-   * Release the held lease, so another instance takes over without waiting for its expiry
+   * Release a lease when this instance holds it, so another instance takes over without waiting for its expiry
+   * @param lease - the lease, as {@link getLeaseName} returns it
    */
-  protected abstract release(): Promise<void>;
+  protected abstract release(lease: string): Promise<void>;
 
-  /** @override */
-  whenLeader(fn: LeaderCallback, deregisteredFn?: LeaderCallback): () => void {
-    return this.registrations.add(fn, deregisteredFn);
+  /**
+   * Get the name of a lease for the backend
+   * @param name - the name given to `whenLeader`, none for the lease of the application
+   * @returns `leaseName`, or `<leaseName>-<name>`
+   */
+  getLeaseName(name?: string): string {
+    return name === undefined ? this.parameters.leaseName : `${this.parameters.leaseName}-${name}`;
+  }
+
+  /**
+   * List the leases this instance can compete for: the one of the application, the ones its services declare with
+   * `getLeaderLeases()` and the ones that have a registration
+   *
+   * An export of access rights reads it without starting the work that takes the leases.
+   * @returns their names for the backend, as {@link getLeaseName} returns them
+   */
+  getLeaseNames(): string[] {
+    const names = new Set<string>([...this.elections.values()].map(e => e.name).filter(n => n !== undefined));
+    let services: Record<string, any> = {};
+    try {
+      services = useCore().getServices();
+    } catch {
+      // No core
+    }
+    for (const service of Object.values(services)) {
+      for (const name of service.getLeaderLeases?.() ?? []) names.add(checkLeaseName(name));
+    }
+    return [this.getLeaseName(), ...[...names].sort().map(name => this.getLeaseName(name))];
+  }
+
+  /**
+   * Get the election of a lease, created at its first use
+   * @param name - the name given to `whenLeader`, none for the lease of the application
+   * @returns the election
+   */
+  protected getElection(name?: string): Election {
+    const key = checkLeaseName(name) ?? "";
+    let election = this.elections.get(key);
+    if (!election) {
+      election = {
+        name,
+        leading: false,
+        held: false,
+        leaseExpired: () => true,
+        registrations: new LeaderRegistrations(
+          () => election!.leading,
+          err => this.log("ERROR", "whenLeader callback failed", err)
+        ),
+        queue: Promise.resolve()
+      };
+      this.elections.set(key, election);
+    }
+    return election;
+  }
+
+  /**
+   * Tell whether this instance competes for a lease
+   * @param election - the election of the lease
+   * @returns true while the service runs, for a named lease only with a registration on it
+   */
+  protected competes(election: Election): boolean {
+    return this.running && (election.name === undefined || election.registrations.size > 0);
   }
 
   /** @override */
-  isLeader(): boolean {
-    return !this.leaseExpired() && this.leading;
+  whenLeader(fn: LeaderCallback, deregisteredFn?: LeaderCallback, options: LeaderOptions = {}): () => void {
+    const election = this.getElection(options.lease);
+    const remove = election.registrations.add(fn, deregisteredFn);
+    if (election.name === undefined) return remove;
+    void this.update(election);
+    return () => {
+      remove();
+      // The last registration of a named lease is gone: stop competing and release it
+      void this.update(election);
+    };
+  }
+
+  /** @override */
+  isLeader(lease?: string): boolean {
+    const election = this.elections.get(checkLeaseName(lease) ?? "");
+    return !!election && !election.leaseExpired() && election.leading;
   }
 
   /** @override */
@@ -239,42 +364,76 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
   }
 
   /**
-   * Start the election loop
-   * @returns once the first attempt is done
+   * Start the election loops: the lease of the application, and the named leases that have a registration
+   * @returns once the first attempt on each is done
    */
   async init(): Promise<this> {
     await super.init();
     this.running = true;
-    await this.attempt();
+    this.getElection();
+    await Promise.all([...this.elections.values()].map(election => this.update(election)));
     return this;
   }
 
   /**
-   * Stop the election loop, release the lease when held and call the `deregisteredFn`s
+   * Stop the election loops, release the leases held and call the `deregisteredFn`s
    */
   async stop(): Promise<void> {
     this.running = false;
-    clearTimeout(this.timer);
-    this.timer = undefined;
-    clearTimeout(this.deadlineTimer);
-    this.deadlineTimer = undefined;
-    if (this.leading) {
-      try {
-        await this.release();
-      } catch (err) {
-        this.log("ERROR", "Cannot release the cluster lease", err);
-      }
-    }
-    await this.setLeading(false);
+    const elections = [...this.elections.values()];
+    await Promise.all(elections.map(election => this.update(election)));
+    await Promise.all(elections.map(election => election.registrations.syncAll()));
     await super.stop();
   }
 
   /**
-   * Acquire or renew the lease once, then schedule the next attempt
+   * Bring the election of a lease in line with {@link competes}: start its loop, or stop it and release the lease
+   *
+   * An instance that stops competing stops leading at once; the release waits for a pending attempt.
+   * @param election - the election of the lease
+   * @returns once the first attempt, or the release, is done
+   */
+  protected update(election: Election): Promise<void> {
+    if (!this.competes(election)) {
+      clearTimeout(election.timer);
+      election.timer = undefined;
+      clearTimeout(election.deadlineTimer);
+      election.deadlineTimer = undefined;
+      void this.setLeading(election, false);
+    }
+    election.queue = election.queue.then(async () => {
+      if (!this.competes(election)) {
+        await this.releaseHeld(election);
+      } else if (!election.timer) {
+        await this.attempt(election);
+      }
+    });
+    return election.queue;
+  }
+
+  /**
+   * Release a lease that the backend may hold for this instance
+   * @param election - the election of the lease
+   */
+  protected async releaseHeld(election: Election): Promise<void> {
+    if (!election.held) return;
+    election.held = false;
+    try {
+      await this.release(this.getLeaseName(election.name));
+    } catch (err) {
+      this.log("ERROR", `Cannot release the cluster lease ${this.getLeaseName(election.name)}`, err);
+    }
+  }
+
+  /**
+   * Acquire or renew a lease once, then schedule the next attempt
    *
    * The callbacks are not awaited: a long `fn` never delays the renewals.
+   * @param election - the election of the lease, the one of the application by default
    */
-  protected async attempt(): Promise<void> {
+  protected async attempt(election: Election = this.getElection()): Promise<void> {
+    if (!this.competes(election)) return;
+    const lease = this.getLeaseName(election.name);
     const start = performance.now();
     const deadline = start + this.getLeadingWindow();
     const wallDeadline = Date.now() + this.getLeadingWindow();
@@ -282,32 +441,38 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
     const expired = () => performance.now() >= deadline || Date.now() >= wallDeadline;
     let leading = false;
     try {
-      leading = await this.withTimeout(this.acquireOrRenew());
+      leading = await this.withTimeout(this.acquireOrRenew(lease));
+      election.held = leading;
     } catch (err) {
-      this.log("ERROR", "Cannot acquire or renew the cluster lease", err);
+      // The write may have reached the backend: release it when this instance stops competing
+      election.held = true;
+      this.log("ERROR", `Cannot acquire or renew the cluster lease ${lease}`, err);
     }
-    if (!this.running) {
+    if (!this.competes(election)) {
       // Stopped during the attempt: do not keep a lease acquired meanwhile
-      if (leading) await this.release().catch(err => this.log("ERROR", "Cannot release the cluster lease", err));
+      await this.releaseHeld(election);
       return;
     }
     if (leading && expired()) {
-      this.log("WARN", "Cluster lease acquired or renewed too late, not leading on it");
+      this.log("WARN", `Cluster lease ${lease} acquired or renewed too late, not leading on it`);
       leading = false;
     }
-    clearTimeout(this.deadlineTimer);
-    this.deadlineTimer = undefined;
+    clearTimeout(election.deadlineTimer);
+    election.deadlineTimer = undefined;
     if (leading) {
-      this.leaseExpired = expired;
-      this.deadlineTimer = setTimeout(() => {
-        this.log("WARN", "Cluster lease not renewed in time, stop leading");
-        void this.setLeading(false);
+      election.leaseExpired = expired;
+      election.deadlineTimer = setTimeout(() => {
+        this.log("WARN", `Cluster lease ${lease} not renewed in time, stop leading`);
+        void this.setLeading(election, false);
       }, deadline - performance.now());
-      this.deadlineTimer.unref?.();
+      election.deadlineTimer.unref?.();
     }
-    void this.setLeading(leading);
-    this.timer = setTimeout(() => void this.attempt(), this.parameters.renewInterval);
-    this.timer.unref?.();
+    void this.setLeading(election, leading);
+    clearTimeout(election.timer);
+    election.timer = setTimeout(() => {
+      election.queue = election.queue.then(() => this.attempt(election));
+    }, this.parameters.renewInterval);
+    election.timer.unref?.();
   }
 
   /**
@@ -340,21 +505,26 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
   }
 
   /**
-   * Change the leadership, running the callbacks of the registrations
+   * Change the leadership on a lease, running the callbacks of its registrations
+   * @param election - the election of the lease
    * @param leading - whether this instance leads
    * @returns once the callbacks settled
    */
-  protected async setLeading(leading: boolean): Promise<void> {
-    if (leading !== this.leading) {
-      this.leading = leading;
-      this.log("INFO", leading ? "Leading the cluster" : "Stopped leading the cluster", this.getInstanceId());
+  protected async setLeading(election: Election, leading: boolean): Promise<void> {
+    if (leading !== election.leading) {
+      election.leading = leading;
+      this.log(
+        "INFO",
+        `${leading ? "Leading" : "Stopped leading"} the cluster lease ${this.getLeaseName(election.name)}`,
+        this.getInstanceId()
+      );
     }
-    await this.registrations.syncAll();
+    await election.registrations.syncAll();
   }
 }
 
 /**
- * Cluster of a single instance, always leader
+ * Cluster of a single instance, always leader of every lease
  */
 class LocalCluster implements Cluster {
   /**
@@ -366,12 +536,14 @@ class LocalCluster implements Cluster {
   );
 
   /** @override */
-  whenLeader(fn: LeaderCallback, deregisteredFn?: LeaderCallback): () => void {
+  whenLeader(fn: LeaderCallback, deregisteredFn?: LeaderCallback, options: LeaderOptions = {}): () => void {
+    checkLeaseName(options.lease);
     return this.registrations.add(fn, deregisteredFn);
   }
 
   /** @override */
-  isLeader(): boolean {
+  isLeader(lease?: string): boolean {
+    checkLeaseName(lease);
     return true;
   }
 
@@ -394,6 +566,8 @@ interface PendingRegistration {
    * Deregistered fn
    */
   deregisteredFn?: LeaderCallback;
+  /** Lease to follow */
+  options?: LeaderOptions;
   /** Removal of the registration once attached */
   unregister?: () => void;
   /** Removed before being attached */
@@ -416,7 +590,7 @@ function attachPending(services: object) {
   const cluster: Cluster =
     (Object.values(services).find(s => s instanceof ClusterService) as Cluster | undefined) ?? localCluster;
   for (const registration of pending.filter(r => !r.removed)) {
-    registration.unregister = cluster.whenLeader(registration.fn, registration.deregisteredFn);
+    registration.unregister = cluster.whenLeader(registration.fn, registration.deregisteredFn, registration.options);
   }
 }
 
@@ -452,24 +626,28 @@ export function useCluster(): Cluster {
 }
 
 /**
- * Run `fn` whenever this instance becomes the leader of the cluster, and `deregisteredFn` when it stops leading
+ * Run `fn` whenever this instance becomes the leader of the cluster, or of a named lease, and `deregisteredFn` when it
+ * stops leading
  *
  * Called while the Core initializes, before a cluster service exists (from a constructor, `resolve()` or `init()` of
  * a service configured before it), the registration waits for that cluster service to be resolved, or for the end of
  * the initialization to fall back to the local cluster.
  * @param fn - called when this instance becomes the leader
  * @param deregisteredFn - called when it loses the leadership or shuts down
+ * @param options - the lease to follow, the one of the application by default
  * @returns a function removing the registration
+ * @throws Error when the name of the lease is invalid
  * @see Cluster.whenLeader
  */
-export function whenLeader(fn: LeaderCallback, deregisteredFn?: LeaderCallback): () => void {
+export function whenLeader(fn: LeaderCallback, deregisteredFn?: LeaderCallback, options?: LeaderOptions): () => void {
+  checkLeaseName(options?.lease);
   const cluster = useCluster();
   const services = cluster === localCluster ? servicesBeingCreated() : undefined;
   if (!services) {
-    return cluster.whenLeader(fn, deregisteredFn);
+    return cluster.whenLeader(fn, deregisteredFn, options);
   }
   // The cluster service may come later in the configuration: wait for every service to be created
-  const registration: PendingRegistration = { fn, deregisteredFn, removed: false };
+  const registration: PendingRegistration = { fn, deregisteredFn, options, removed: false };
   if (!pendingRegistrations.has(services)) pendingRegistrations.set(services, []);
   pendingRegistrations.get(services)!.push(registration);
   if (!pendingListener) {

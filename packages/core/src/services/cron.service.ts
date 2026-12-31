@@ -128,12 +128,16 @@ class CronService extends Service {
    * Whether scanned is enabled
    */
   private _scanned: boolean = false;
-  /** Crons scheduled by {@link run}, started on the cluster leader only */
+  /** Lease of the cluster that the instance running the crons holds: only the instances running them compete for it */
+  static readonly LEASE = "cron";
+  /** Crons scheduled by {@link run}, started on the leader of the cron lease only */
   protected scheduled: CrontabEntry[] = [];
   /** node-cron tasks running while this instance leads, by cron */
   protected tasks = new Map<CrontabEntry, { stop: () => any }>();
   /** Whether this instance leads and runs the tasks */
   protected leading = false;
+  /** Number of ticks whose callback has not settled yet */
+  protected inProgress = 0;
   /** Remove the `whenLeader` registration of {@link run} */
   protected unregisterLeader?: () => void;
   /** Services running the annotations and the registered crons: {@link register} adds to their live schedule */
@@ -340,6 +344,14 @@ class CronService extends Service {
   }
 
   /**
+   * Declare the lease of the crons
+   * @returns the cron lease
+   */
+  getLeaderLeases(): string[] {
+    return [CronService.LEASE];
+  }
+
+  /**
    * Resolve the crons at startup: an invalid cron stops the application start rather than failing at its first tick
    * @returns this
    */
@@ -440,10 +452,12 @@ class CronService extends Service {
       CronService.running.add(this);
       (useInstanceStorage().crons ?? []).forEach(cron => this.addScheduled(cron));
     }
-    // Only the cluster leader runs the crons: each tick fires once across the replicas
+    // Only the leader of the cron lease runs the crons: each tick fires once across the replicas. The replicas that
+    // do not run the crons do not compete for it
     this.unregisterLeader ??= this.getCluster().whenLeader(
       () => this.startTasks(),
-      () => this.stopTasks()
+      () => this.stopTasks(),
+      { lease: CronService.LEASE }
     );
     return new CancelablePromise(undefined, () => this.stop());
   }
@@ -461,8 +475,12 @@ class CronService extends Service {
       entry,
       this.crontabSchedule(entry.cron, () => {
         // The tasks of an instance that was suspended are stopped after the first tick that was waiting
-        if (this.getCluster().isLeader()) return run();
-        this.log("WARN", `Not leading the cluster anymore: skip a tick of the cron ${entry.cron}`);
+        if (!this.getCluster().isLeader(CronService.LEASE)) {
+          this.log("WARN", `Not leading the cron lease anymore: skip a tick of the cron ${entry.cron}`);
+          return;
+        }
+        this.inProgress++;
+        return (async () => run())().finally(() => this.inProgress--);
       })
     );
   }
@@ -496,17 +514,25 @@ class CronService extends Service {
    */
   protected startTasks() {
     this.leading = true;
-    this.log("INFO", `Leading the cluster: starting ${this.scheduled.length} cron(s)`);
+    this.log("INFO", `Leading the cron lease: starting ${this.scheduled.length} cron(s)`);
     this.scheduled.forEach(entry => this.startTask(entry));
   }
 
   /**
    * Stop the tasks: this instance is not the leader anymore
+   *
+   * A tick in progress is not interrupted: it ends on an instance that does not hold the lease anymore.
    */
   protected stopTasks() {
     this.leading = false;
     if (this.tasks.size) {
-      this.log("INFO", `Not leading the cluster: stopping ${this.tasks.size} cron(s)`);
+      this.log("INFO", `Not leading the cron lease: stopping ${this.tasks.size} cron(s)`);
+    }
+    if (this.inProgress) {
+      this.log(
+        "WARN",
+        `${this.inProgress} cron run(s) in progress end without the cron lease: another instance can run the next ticks meanwhile`
+      );
     }
     this.tasks.forEach(task => task.stop());
     this.tasks.clear();

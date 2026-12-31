@@ -131,7 +131,7 @@ kubectl apply -f ./crds -f ./rbac.yaml
 Run the pods with this account (`serviceAccountName: my-app`). Without `--serviceAccount` it is `webda`; `default` is
 accepted with a warning, as every pod of the namespace that names no account has its rights.
 
-The rights are limited to the objects of the application: its own resources, and by name (`resourceNames`) its Lease and
+The rights are limited to the objects of the application: its own resources, and by name (`resourceNames`) its Leases and
 its definitions. Only `create` cannot be limited to a name in Kubernetes.
 
 The cluster can install the definitions itself. `webda kubernetes crd install`, in a Job, creates or updates them. It

@@ -26,7 +26,7 @@ export class KubernetesClusterServiceParameters extends ClusterServiceParameters
    */
   timeout?: number;
   /**
-   * Namespace of the Lease, defaults to `POD_NAMESPACE`, else the namespace of the pod's service account, else
+   * Namespace of the Leases, defaults to `POD_NAMESPACE`, else the namespace of the pod's service account, else
    * `default`
    */
   namespace?: string;
@@ -47,54 +47,63 @@ export class KubernetesClusterServiceParameters extends ClusterServiceParameters
 }
 
 /**
- * Leader election on a `coordination.k8s.io` Lease named `leaseName`
+ * Leader election on `coordination.k8s.io` Leases: `leaseName`, and `<leaseName>-<name>` per named lease
  *
  * The service account needs `get`, `create` and `update` on `leases` in the namespace, see `kubernetes rbac export`.
+ *
+ * A Lease carries the time of its last renewal by the clock of its holder, that the other instances compare with their
+ * own: the clocks of the pods must agree within `(leaseDuration - renewInterval) / 2`.
  *
  * @WebdaModda
  */
 export class KubernetesClusterService<
   T extends KubernetesClusterServiceParameters = KubernetesClusterServiceParameters
 > extends ClusterService<T> {
-  /** Lease logic, the election loop is the one of ClusterService */
-  protected elector?: LeaderElector;
+  /** Lease logic by Lease name, the election loops are the ones of ClusterService */
+  protected electors = new Map<string, LeaderElector>();
 
   /**
-   * Get the elector of the lease
+   * Get the elector of a lease
+   * @param lease - the name of the Lease
    * @returns the elector of the lease
    */
-  protected getElector(): LeaderElector {
-    this.elector ??= new LeaderElector(
-      getKubernetesApiClient(this.parameters, k8s.CoordinationV1Api),
-      {
-        name: this.parameters.leaseName,
-        namespace: this.parameters.namespace ?? "default",
-        identity: this.getInstanceId(),
-        leaseDuration: this.parameters.leaseDuration,
-        retryPeriod: this.parameters.renewInterval
-      },
-      // Unused: ClusterService runs the election loop and the callbacks
-      { onStartedLeading: () => {}, onStoppedLeading: () => {} }
-    );
-    return this.elector;
+  protected getElector(lease: string): LeaderElector {
+    let elector = this.electors.get(lease);
+    if (!elector) {
+      elector = new LeaderElector(
+        getKubernetesApiClient(this.parameters, k8s.CoordinationV1Api),
+        {
+          name: lease,
+          // Always set by the parameters
+          namespace: this.parameters.namespace!,
+          identity: this.getInstanceId(),
+          leaseDuration: this.parameters.leaseDuration,
+          retryPeriod: this.parameters.renewInterval
+        },
+        // Unused: ClusterService runs the election loops and the callbacks
+        { onStartedLeading: () => {}, onStoppedLeading: () => {} }
+      );
+      this.electors.set(lease, elector);
+    }
+    return elector;
   }
 
   /** @override */
-  protected acquireOrRenew(): Promise<boolean> {
-    return this.getElector().tryAcquireOrRenew();
+  protected acquireOrRenew(lease: string): Promise<boolean> {
+    return this.getElector(lease).tryAcquireOrRenew();
   }
 
   /** @override */
-  protected release(): Promise<void> {
-    return this.getElector().release();
+  protected release(lease: string): Promise<void> {
+    return this.getElector(lease).release();
   }
 
   /**
-   * Rights the election needs on the Kubernetes API
-   * @returns the rights on its Lease
+   * Rights the elections need on the Kubernetes API
+   * @returns the rights on the Lease of the application and on the named Leases its services declare
    */
   getRbacGrants(): RbacGrant[] {
-    const { leaseName, namespace } = this.getParameters();
-    return namedRules("coordination.k8s.io", "leases", [leaseName!]).map(rule => ({ namespace, rule }));
+    const { namespace } = this.getParameters();
+    return namedRules("coordination.k8s.io", "leases", this.getLeaseNames()).map(rule => ({ namespace, rule }));
   }
 }

@@ -21,8 +21,12 @@ class FakeCluster extends ClusterService {
   /** Number of releases */
   releases = 0;
 
+  /** Leases of the attempts and of the releases */
+  leases: string[] = [];
+
   /** @override */
-  protected async acquireOrRenew(): Promise<boolean> {
+  protected async acquireOrRenew(lease: string): Promise<boolean> {
+    this.leases.push(`acquire:${lease}`);
     this.attempts++;
     if (this.result instanceof Error) throw this.result;
     if (typeof this.result === "function") return this.result();
@@ -30,8 +34,21 @@ class FakeCluster extends ClusterService {
   }
 
   /** @override */
-  protected async release(): Promise<void> {
+  protected async release(lease: string): Promise<void> {
+    this.leases.push(`release:${lease}`);
     this.releases++;
+  }
+}
+
+/**
+ * Service declaring the leases of its leader-only work
+ */
+class LeaseUser extends Service {
+  leases = ["reports", "cron"];
+
+  /** @override */
+  getLeaderLeases(): string[] {
+    return this.leases;
   }
 }
 
@@ -42,7 +59,13 @@ class FakeCluster extends ClusterService {
 function fakeCluster(params: any = {}): FakeCluster {
   return new FakeCluster(
     "cluster",
-    new ClusterServiceParameters().load({ leaseDuration: 3000, renewInterval: 1000, instanceId: "me", ...params })
+    new ClusterServiceParameters().load({
+      leaseDuration: 3000,
+      renewInterval: 1000,
+      instanceId: "me",
+      leaseName: "leader",
+      ...params
+    })
   );
 }
 
@@ -428,11 +451,13 @@ class ClusterServiceTest extends WebdaApplicationTest {
 
     // 2. stop() when release() rejects (line 265)
     const cluster = fakeCluster();
-    (cluster as any).leading = true;
+    cluster.result = true;
+    await cluster.init();
     (cluster as any).release = async () => {
       throw new Error("release fail");
     };
     await cluster.stop();
+    assert.strictEqual(cluster.isLeader(), false);
 
     // 3. attempt() when stopped during acquireOrRenew and release() rejects (lines 288-289)
     const cluster2 = fakeCluster();
@@ -445,6 +470,188 @@ class ClusterServiceTest extends WebdaApplicationTest {
       throw new Error("release fail on stop");
     };
     await (cluster2 as any).attempt();
+    assert.strictEqual(cluster2.isLeader(), false);
+  }
+
+  @test
+  async namedLeaseIsCompetedForOnlyWithARegistration() {
+    await this.withFakeTimers(async () => {
+      const cluster = fakeCluster();
+      cluster.result = true;
+      await cluster.init();
+      await vi.advanceTimersByTimeAsync(1000);
+      // Without a registration on it, the instance neither takes nor leads the named lease
+      assert.deepStrictEqual([...new Set(cluster.leases)], ["acquire:leader"]);
+      assert.strictEqual(cluster.isLeader(), true);
+      assert.strictEqual(cluster.isLeader("cron"), false);
+      const first = recorder();
+      const second = recorder();
+      const removeFirst = cluster.whenLeader(first.fn, first.deregistered, { lease: "cron" });
+      await vi.advanceTimersByTimeAsync(0);
+      assert.ok(cluster.leases.includes("acquire:leader-cron"));
+      assert.strictEqual(cluster.isLeader("cron"), true);
+      assert.deepStrictEqual(first.calls, ["fn"]);
+      // A second registration joins the election that runs: one loop per lease
+      const removeSecond = cluster.whenLeader(second.fn, second.deregistered, { lease: "cron" });
+      await vi.advanceTimersByTimeAsync(1000);
+      assert.deepStrictEqual(second.calls, ["fn"]);
+      assert.strictEqual(cluster.leases.filter(l => l === "acquire:leader-cron").length, 2);
+      removeFirst();
+      await vi.advanceTimersByTimeAsync(0);
+      assert.deepStrictEqual(first.calls, ["fn", "deregistered"]);
+      assert.strictEqual(cluster.isLeader("cron"), true);
+      assert.strictEqual(cluster.releases, 0);
+      // The last registration is removed: the lease is released at once, the one of the application is kept
+      removeSecond();
+      assert.strictEqual(cluster.isLeader("cron"), false);
+      await vi.advanceTimersByTimeAsync(0);
+      assert.deepStrictEqual(second.calls, ["fn", "deregistered"]);
+      assert.deepStrictEqual(
+        cluster.leases.filter(l => l.startsWith("release:")),
+        ["release:leader-cron"]
+      );
+      cluster.leases = [];
+      await vi.advanceTimersByTimeAsync(3000);
+      assert.deepStrictEqual([...new Set(cluster.leases)], ["acquire:leader"]);
+      assert.strictEqual(cluster.isLeader(), true);
+      // Registering again competes again
+      const third = recorder();
+      cluster.whenLeader(third.fn, third.deregistered, { lease: "cron" });
+      await vi.advanceTimersByTimeAsync(0);
+      assert.strictEqual(cluster.isLeader("cron"), true);
+      cluster.leases = [];
+      await cluster.stop();
+      assert.deepStrictEqual([...cluster.leases].sort(), ["release:leader", "release:leader-cron"]);
+      assert.deepStrictEqual(third.calls, ["fn", "deregistered"]);
+      assert.strictEqual(cluster.isLeader("cron"), false);
+    });
+  }
+
+  @test
+  async namedLeaseRegisteredBeforeInitStartsWithTheService() {
+    await this.withFakeTimers(async () => {
+      const cluster = fakeCluster();
+      cluster.result = true;
+      const rec = recorder();
+      const remove = cluster.whenLeader(rec.fn, rec.deregistered, { lease: "cron" });
+      const removed = cluster.whenLeader(rec.fn, rec.deregistered, { lease: "other" });
+      removed();
+      await vi.advanceTimersByTimeAsync(2000);
+      assert.deepStrictEqual(cluster.leases, []);
+      await cluster.init();
+      assert.deepStrictEqual([...cluster.leases].sort(), ["acquire:leader", "acquire:leader-cron"]);
+      await vi.advanceTimersByTimeAsync(0);
+      assert.deepStrictEqual(rec.calls, ["fn"]);
+      // Losing the named lease keeps the other one
+      cluster.result = async () => cluster.leases.at(-1) !== "acquire:leader-cron";
+      await vi.advanceTimersByTimeAsync(1000);
+      assert.strictEqual(cluster.isLeader("cron"), false);
+      assert.strictEqual(cluster.isLeader(), true);
+      assert.deepStrictEqual(rec.calls, ["fn", "deregistered"]);
+      await cluster.stop();
+      // Started again, the registrations kept compete again
+      cluster.result = true;
+      await cluster.init();
+      assert.strictEqual(cluster.isLeader("cron"), true);
+      remove();
+      await cluster.stop();
+    });
+  }
+
+  @test
+  async registrationRemovedDuringAnAttemptReleasesTheLease() {
+    await this.withFakeTimers(async () => {
+      const cluster = fakeCluster();
+      await cluster.init();
+      let answer: (leading: boolean) => void = () => {};
+      cluster.result = () => new Promise<boolean>(resolve => (answer = resolve));
+      const rec = recorder();
+      const remove = cluster.whenLeader(rec.fn, rec.deregistered, { lease: "cron" });
+      await vi.advanceTimersByTimeAsync(0);
+      remove();
+      // The attempt wins after the removal: the lease is given back, nothing ran
+      answer(true);
+      cluster.result = false;
+      await vi.advanceTimersByTimeAsync(0);
+      assert.deepStrictEqual(
+        cluster.leases.filter(l => l.endsWith("-cron")),
+        ["acquire:leader-cron", "release:leader-cron"]
+      );
+      assert.strictEqual(cluster.isLeader("cron"), false);
+      assert.deepStrictEqual(rec.calls, []);
+      // Removed then added again during one attempt: one loop goes on
+      cluster.result = () => new Promise<boolean>(resolve => (answer = resolve));
+      cluster.whenLeader(rec.fn, rec.deregistered, { lease: "cron" })();
+      cluster.whenLeader(rec.fn, rec.deregistered, { lease: "cron" });
+      await vi.advanceTimersByTimeAsync(0);
+      answer(true);
+      cluster.result = true;
+      await vi.advanceTimersByTimeAsync(0);
+      assert.strictEqual(cluster.isLeader("cron"), true);
+      assert.deepStrictEqual(rec.calls, ["fn"]);
+      cluster.leases = [];
+      await vi.advanceTimersByTimeAsync(2000);
+      assert.strictEqual(cluster.leases.filter(l => l === "acquire:leader-cron").length, 2);
+      await cluster.stop();
+    });
+  }
+
+  @test
+  async aFailedAttemptIsReleasedOnStop() {
+    await this.withFakeTimers(async () => {
+      const cluster = fakeCluster();
+      // The write may have reached the backend before the error
+      cluster.result = new Error("no answer");
+      vi.spyOn(cluster as any, "log").mockImplementation(() => {});
+      await cluster.init();
+      assert.strictEqual(cluster.isLeader(), false);
+      await cluster.stop();
+      assert.deepStrictEqual(cluster.leases, ["acquire:leader", "release:leader"]);
+    });
+  }
+
+  @test
+  async invalidLeaseNames() {
+    const cluster = fakeCluster();
+    for (const lease of ["Cron", "a b", "", "-cron", "cron-", "a".repeat(64)]) {
+      assert.throws(() => cluster.whenLeader(() => {}, undefined, { lease }), /Invalid lease name/);
+      assert.throws(() => cluster.isLeader(lease), /Invalid lease name/);
+      assert.throws(() => whenLeader(() => {}, undefined, { lease }), /Invalid lease name/);
+      assert.throws(() => useCluster().isLeader(lease), /Invalid lease name/);
+      assert.throws(() => useCluster().whenLeader(() => {}, undefined, { lease }), /Invalid lease name/);
+    }
+    assert.strictEqual(cluster.getLeaseName(), "leader");
+    assert.strictEqual(cluster.getLeaseName("a".repeat(63)), `leader-${"a".repeat(63)}`);
+  }
+
+  @test
+  async localClusterLeadsEveryLease() {
+    assert.strictEqual(useCluster().isLeader("cron"), true);
+    const rec = recorder();
+    const unregister = whenLeader(rec.fn, rec.deregistered, { lease: "cron" });
+    await vi.waitFor(() => assert.deepStrictEqual(rec.calls, ["fn"]));
+    unregister();
+    await vi.waitFor(() => assert.deepStrictEqual(rec.calls, ["fn", "deregistered"]));
+  }
+
+  @test
+  async leaseNamesOfTheServices() {
+    const cluster = fakeCluster({ leaseName: "app" });
+    assert.deepStrictEqual(cluster.getLeaseNames(), ["app"]);
+    const user = new LeaseUser("leaseUser", new ServiceParameters().load({}));
+    this.registerService(user, "leaseUser");
+    // Not every registered object is a Service
+    useCore().getServices()["notAService"] = <any>{};
+    try {
+      cluster.whenLeader(() => {}, undefined, { lease: "live" });
+      assert.deepStrictEqual(cluster.getLeaseNames(), ["app", "app-cron", "app-live", "app-reports"]);
+      user.leases = ["Not Valid"];
+      assert.throws(() => cluster.getLeaseNames(), /Invalid lease name/);
+    } finally {
+      delete useCore().getServices()["leaseUser"];
+      delete useCore().getServices()["notAService"];
+    }
+    assert.deepStrictEqual(new Service("plain", new ServiceParameters().load({})).getLeaderLeases(), []);
   }
 }
 
@@ -490,7 +697,6 @@ class StoreClusterServiceTest extends WebdaApplicationTest {
    */
   crash(cluster: StoreClusterService) {
     (cluster as any).running = false;
-    clearTimeout((cluster as any).timer);
   }
 
   @test
@@ -555,11 +761,11 @@ class StoreClusterServiceTest extends WebdaApplicationTest {
   @test
   async raceOnFreeLease() {
     const clusters = this.instances("race", 2);
-    const results = await Promise.all(clusters.map(c => (c as any).acquireOrRenew()));
+    const results = await Promise.all(clusters.map(c => (c as any).acquireOrRenew("race")));
     assert.deepStrictEqual([...results].sort(), [false, true]);
     // The winner renews, the loser stays out
     const winner = clusters[results.indexOf(true)];
-    assert.strictEqual(await (winner as any).acquireOrRenew(), true);
+    assert.strictEqual(await (winner as any).acquireOrRenew("race"), true);
   }
 
   @test
@@ -607,7 +813,7 @@ class StoreClusterServiceTest extends WebdaApplicationTest {
   async leaseWithoutUntil() {
     const [cluster] = this.instances("noUntil", 1);
     await useRegistry().put("cluster:noUntil", { owner: "previous" });
-    assert.strictEqual(await (cluster as any).acquireOrRenew(), true);
+    assert.strictEqual(await (cluster as any).acquireOrRenew("noUntil"), true);
     const entry: any = await useRegistry().get("cluster:noUntil");
     assert.strictEqual(entry.owner, "instance0");
   }
@@ -619,28 +825,93 @@ class StoreClusterServiceTest extends WebdaApplicationTest {
     const patch = vi.spyOn(registry, "patch");
     try {
       // Never acquired: nothing to release
-      await (cluster as any).release();
+      await (cluster as any).release("release");
       assert.strictEqual(patch.mock.calls.length, 0);
       // Lost meanwhile, the condition fails: not ours to clear
-      assert.strictEqual(await (cluster as any).acquireOrRenew(), true);
+      assert.strictEqual(await (cluster as any).acquireOrRenew("release"), true);
       await registry.put("cluster:release", { owner: "intruder", leaseUntil: Date.now() + 60000 });
-      await (cluster as any).release();
+      await (cluster as any).release("release");
       assert.strictEqual(((await registry.get("cluster:release")) as any).owner, "intruder");
       // Lost meanwhile, on a store not raising UpdateConditionFailError
       await registry.put("cluster:release", { owner: "instance0", leaseUntil: 0 });
-      assert.strictEqual(await (cluster as any).acquireOrRenew(), true);
+      assert.strictEqual(await (cluster as any).acquireOrRenew("release"), true);
       await registry.put("cluster:release", { owner: "intruder", leaseUntil: Date.now() + 60000 });
       patch.mockRejectedValueOnce(new Error("Condition failed"));
-      await (cluster as any).release();
+      await (cluster as any).release("release");
       // Still held: any other failure is raised
       await registry.put("cluster:release", { owner: "instance0", leaseUntil: 0 });
-      assert.strictEqual(await (cluster as any).acquireOrRenew(), true);
+      assert.strictEqual(await (cluster as any).acquireOrRenew("release"), true);
       patch.mockRejectedValueOnce(new Error("Registry unavailable"));
-      await assert.rejects(() => (cluster as any).release(), /Registry unavailable/);
-      assert.strictEqual((cluster as any).leaseUntil, undefined);
+      await assert.rejects(() => (cluster as any).release("release"), /Registry unavailable/);
+      assert.strictEqual((cluster as any).leaseUntil.get("release"), undefined);
     } finally {
       patch.mockRestore();
     }
+  }
+
+  @test
+  async namedLeasesHaveTheirOwnLeader() {
+    await this.withFakeTimers(async () => {
+      const [api, worker] = this.instances("named", 2);
+      await api.init();
+      await worker.init();
+      assert.strictEqual(api.isLeader(), true);
+      // The instance leading the application does not run the work: the one that runs it leads its lease
+      const rec = recorder();
+      const remove = worker.whenLeader(rec.fn, rec.deregistered, { lease: "cron" });
+      await vi.advanceTimersByTimeAsync(0);
+      assert.strictEqual(worker.isLeader("cron"), true);
+      assert.strictEqual(worker.isLeader(), false);
+      assert.strictEqual(api.isLeader("cron"), false);
+      assert.deepStrictEqual(rec.calls, ["fn"]);
+      assert.strictEqual(((await useRegistry().get("cluster:named")) as any).owner, "instance0");
+      assert.strictEqual(((await useRegistry().get("cluster:named-cron")) as any).owner, "instance1");
+      // A second instance running the work waits for the lease
+      const other = recorder();
+      api.whenLeader(other.fn, other.deregistered, { lease: "cron" });
+      await vi.advanceTimersByTimeAsync(2000);
+      assert.strictEqual(api.isLeader("cron"), false);
+      // The work stops on its leader: the lease is free at once, taken at the next attempt of the other
+      remove();
+      await vi.advanceTimersByTimeAsync(0);
+      assert.strictEqual(((await useRegistry().get("cluster:named-cron")) as any).leaseUntil, 0);
+      await vi.advanceTimersByTimeAsync(1000);
+      assert.strictEqual(api.isLeader("cron"), true);
+      assert.deepStrictEqual(other.calls, ["fn"]);
+      assert.deepStrictEqual(rec.calls, ["fn", "deregistered"]);
+      // Stopping releases every lease held
+      await api.stop();
+      assert.strictEqual(((await useRegistry().get("cluster:named")) as any).leaseUntil, 0);
+      assert.strictEqual(((await useRegistry().get("cluster:named-cron")) as any).leaseUntil, 0);
+      await worker.stop();
+    });
+  }
+
+  @test
+  async namedLeaseOfAKilledInstanceExpires() {
+    await this.withFakeTimers(async () => {
+      const clusters = this.instances("namedKilled", 2);
+      for (const c of clusters) {
+        c.whenLeader(
+          () => {},
+          () => {},
+          { lease: "cron" }
+        );
+        await c.init();
+      }
+      assert.deepStrictEqual(
+        clusters.map(c => c.isLeader("cron")),
+        [true, false]
+      );
+      this.crash(clusters[0]);
+      await vi.advanceTimersByTimeAsync(2000);
+      assert.strictEqual(clusters[1].isLeader("cron"), false);
+      await vi.advanceTimersByTimeAsync(1000);
+      assert.strictEqual(clusters[1].isLeader("cron"), true);
+      // The killed instance, were it only suspended, knows its lease expired
+      assert.strictEqual(clusters[0].isLeader("cron"), false);
+      await clusters[1].stop();
+    });
   }
 
   @test
@@ -648,7 +919,10 @@ class StoreClusterServiceTest extends WebdaApplicationTest {
     const [cluster] = this.instances("changedError", 1);
     const spy = vi.spyOn(useRegistry(), "get").mockRejectedValue(new Error("Registry unavailable"));
     try {
-      assert.strictEqual(await (cluster as any).leaseChanged({ owner: "instance0", leaseUntil: 1 }), false);
+      assert.strictEqual(
+        await (cluster as any).leaseChanged("changedError", { owner: "instance0", leaseUntil: 1 }),
+        false
+      );
     } finally {
       spy.mockRestore();
     }

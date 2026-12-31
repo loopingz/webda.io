@@ -196,6 +196,24 @@ await Post.ref("hello-world").patch({ status: "archived", "meta.views": 0 });
 await post.patch({ "meta.reviewer": undefined }); // removes the key
 ```
 
+A method of the model patches it the same way. There the values have the type of their attribute, a `Date` for a date
+and not its string form:
+
+```typescript
+import { UuidModel } from "@webda/models";
+
+export class Task extends UuidModel {
+  title!: string;
+  done!: boolean;
+  closedAt?: Date;
+  settings!: { theme: string };
+
+  async close(): Promise<void> {
+    await this.patch({ done: true, closedAt: new Date(), "settings.theme": "dark" });
+  }
+}
+```
+
 The meaning of a patch is the same in every store:
 
 | Key                   | What is written                                                                      |

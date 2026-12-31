@@ -40,11 +40,11 @@ pnpm add -D @webda/mock
 import { Mock } from "@webda/models";
 import { generate, generateGraph } from "@webda/mock";
 
-// Annotate your model fields
+// Annotate your model fields, or their auto-accessors
 class Post {
   @Mock.word title!: string;
   @Mock.lorem({ paragraphs: 1 }) body!: string;
-  @Mock.pastDate() publishedAt!: Date;
+  @Mock.pastDate() accessor publishedAt!: Date;
 }
 
 class User {

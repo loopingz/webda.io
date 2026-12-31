@@ -1632,11 +1632,34 @@ export function maskArguments(args: unknown[]): unknown[] {
 const unusableOutputSchemas = new WeakSet<OperationDefinition>();
 
 /**
+ * The `Output` views of the models as an answer is checked against them: without their required attributes
+ */
+const modelOutputSchemas = new WeakMap<object, object>();
+
+/**
+ * The schema an object of a model is checked against when an operation answers it
+ *
+ * `<Model>.Create` accepts an object without its required attributes, on every transport: such an object is stored,
+ * and read back as it is. Only what the object holds is checked.
+ * @param view - the `Output` view of the model
+ * @returns the view, without its required attributes
+ */
+function modelOutputSchema(view: any): any {
+  let schema = modelOutputSchemas.get(view);
+  if (!schema) {
+    schema = { ...view, required: [] };
+    modelOutputSchemas.set(view, schema);
+  }
+  return schema;
+}
+
+/**
  * Check what an operation returned against its output schema, when the application asks for it with its
  * `operationOutputValidation` parameter (`warn` or `error`): it is not checked otherwise
  *
- * The schema is the one the operation names as `output`, the `Output` view for a model. What is checked is the public
- * form about to be written, as JSON. A streamed result, and what a method writes to the context itself, are not.
+ * The schema is the one the operation names as `output`, the `Output` view for a model, see
+ * {@link modelOutputSchema}. What is checked is the public form about to be written, as JSON. A streamed result, and
+ * what a method writes to the context itself, are not.
  * @param operationId - the operation identifier
  * @param operation - the operation definition
  * @param output - the public form of the result
@@ -1648,8 +1671,8 @@ function checkOperationOutput(operationId: string, operation: OperationDefinitio
     return;
   }
   const app = useApplication();
-  const schema =
-    (app.getModels()[operation.output] as any)?.Metadata?.Schemas?.Output ?? app.getSchema(operation.output);
+  const view = (app.getModels()[operation.output] as any)?.Metadata?.Schemas?.Output;
+  const schema = view ? modelOutputSchema(view) : app.getSchema(operation.output);
   // Bytes are not described by a schema
   if (!schema || unusableOutputSchemas.has(operation) || Buffer.isBuffer(output)) {
     return;

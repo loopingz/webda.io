@@ -97,6 +97,13 @@ export class User extends UuidModel {
   __roles?: string[];
 
   /**
+   * Email address as its owner reads it: derived from `__email` for the current viewer (see `toJSON`), never stored
+   * @format email
+   * @readOnly
+   */
+  declare email?: string;
+
+  /**
    * User's full name
    * @minLength 2
    * @maxLength 50

@@ -371,10 +371,26 @@ GraphQL, gRPC, the generated clients). Set the `operationOutputValidation` appli
 - `"off"` or not set: no check.
 
 What is checked is the public form of the result, as JSON, against the schema named by `output` (the `Output` view of
-a model when it names a model). It costs one more pass over each result: use `"warn"` in development and in tests, and
-decide for production. Not checked: a streamed result (an async generator), bytes, what a method writes to the context
-itself, and an operation whose output is `"void"`. An output schema that cannot be compiled is reported once and
-skipped.
+a model when it names a model). It costs one more pass over each result: use `"warn"` in development, and decide for
+production. Not checked: a streamed result (an async generator), bytes, what a method writes to the context itself, an
+operation whose output is `"void"`, and the result a transport takes to build its own answer (GraphQL, whose schema
+types each field). An output schema that cannot be compiled is reported once and skipped.
+
+An object of a model is checked on the attributes it holds, not on the ones it lacks: `<Model>.Create` accepts an object
+without its required attributes, and such an object is answered as it is stored. Its types, formats and unknown
+attributes are checked.
+
+The tests check it: `WebdaApplicationTest` sets `operationOutputValidation` to `"error"` unless the configuration of
+the test sets it, so an operation that answers something else than it declares fails the test that calls it. A test
+whose objects or stubs do not follow their schema on purpose runs its calls in `withUncheckedOutputs()`:
+
+```ts
+import { withUncheckedOutputs } from "@webda/core/lib/test/index.js";
+
+declare const callLegacyOperation: () => Promise<void>;
+
+await withUncheckedOutputs(() => callLegacyOperation());
+```
 
 ## Unknown input properties
 

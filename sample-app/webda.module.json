@@ -270,6 +270,10 @@
         },
         "description": "Parameters for the in-memory FIFO queue, including message expiration and receive timeout",
         "properties": {
+          "deadLetterQueue": {
+            "description": "Name of the queue service that receives the messages delivered `maxDeliveries` times without being deleted",
+            "type": "string"
+          },
           "expire": {
             "default": 30,
             "description": "Number of seconds before droping message",
@@ -286,6 +290,11 @@
           "maxConsumers": {
             "default": 10,
             "description": "Max number of queue consumers\nQueue will auto increase to this max number if queue is loaded\nand it will decrease to just one consumer if no messages are available",
+            "type": "number"
+          },
+          "maxDeliveries": {
+            "default": 0,
+            "description": "Number of times a message is delivered before it is moved to `deadLetterQueue`, 0 for no limit\n\nA message is delivered again each time its visibility timeout ends before it is deleted: because its callback\nfailed, or because its worker died. Without a limit, a message that always fails is delivered forever.\n`deadLetterQueue` is required with a limit.",
             "type": "number"
           },
           "maxIdleDelay": {
@@ -612,7 +621,7 @@
           "definitions": {
             "ResourceAcl": {
               "additionalProperties": false,
-              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return ResourceAcl.from(this.acl ?? []).canAct(context, action);\n}\n```",
+              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return (ResourceAcl.from(this.acl ?? []) as ResourceAcl).canAct(context, action);\n}\n```",
               "properties": {
                 "length": {
                   "description": "Gets or sets the length of the array. This is a number one higher than the highest index in the array.",
@@ -894,7 +903,7 @@
           "definitions": {
             "ResourceAcl": {
               "additionalProperties": false,
-              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return ResourceAcl.from(this.acl ?? []).canAct(context, action);\n}\n```",
+              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return (ResourceAcl.from(this.acl ?? []) as ResourceAcl).canAct(context, action);\n}\n```",
               "properties": {
                 "length": {
                   "description": "Gets or sets the length of the array. This is a number one higher than the highest index in the array.",
@@ -3868,7 +3877,7 @@
           "definitions": {
             "ResourceAcl": {
               "additionalProperties": false,
-              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return ResourceAcl.from(this.acl ?? []).canAct(context, action);\n}\n```",
+              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return (ResourceAcl.from(this.acl ?? []) as ResourceAcl).canAct(context, action);\n}\n```",
               "properties": {
                 "length": {
                   "description": "Gets or sets the length of the array. This is a number one higher than the highest index in the array.",
@@ -4534,7 +4543,7 @@
           "definitions": {
             "ResourceAcl": {
               "additionalProperties": false,
-              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return ResourceAcl.from(this.acl ?? []).canAct(context, action);\n}\n```",
+              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return (ResourceAcl.from(this.acl ?? []) as ResourceAcl).canAct(context, action);\n}\n```",
               "properties": {
                 "length": {
                   "description": "Gets or sets the length of the array. This is a number one higher than the highest index in the array.",
@@ -4865,7 +4874,7 @@
           "definitions": {
             "ResourceAcl": {
               "additionalProperties": false,
-              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return ResourceAcl.from(this.acl ?? []).canAct(context, action);\n}\n```",
+              "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return (ResourceAcl.from(this.acl ?? []) as ResourceAcl).canAct(context, action);\n}\n```",
               "properties": {
                 "length": {
                   "description": "Gets or sets the length of the array. This is a number one higher than the highest index in the array.",
@@ -5320,12 +5329,6 @@
               ],
               "type": "object"
             },
-            "EncryptedField<TotpSecret>": {
-              "WebdaBehavior": "Webda/Encrypted",
-              "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@critical`: it is never part of what is serialized, outside of a store). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
-              "type": "object"
-            },
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
@@ -5531,11 +5534,6 @@
                   "$ref": "#/definitions/mfa%24factors",
                   "description": "State of each configured second-factor method"
                 },
-                "totp": {
-                  "$ref": "#/definitions/EncryptedField%3CTotpSecret%3E",
-                  "description": "Encrypted TOTP secret field",
-                  "returns": "the encrypted TOTP field"
-                },
                 "totpEnabledAt": {
                   "description": "Timestamp when TOTP was enabled\nSet timestamp when TOTP was enabled",
                   "returns": "enabled timestamp or undefined",
@@ -5548,8 +5546,7 @@
                 }
               },
               "required": [
-                "factors",
-                "totp"
+                "factors"
               ],
               "type": "object"
             },
@@ -6393,20 +6390,6 @@
               ],
               "type": "object"
             },
-            "EncryptedField<TotpSecret>": {
-              "WebdaBehavior": "Webda/Encrypted",
-              "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@critical`: it is never part of what is serialized, outside of a store). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
-              "properties": {
-                "__ciphertext": {
-                  "critical": true,
-                  "description": "Encrypted value, never output",
-                  "serverOnly": true,
-                  "type": "string"
-                }
-              },
-              "type": "object"
-            },
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
@@ -6634,11 +6617,6 @@
                   "$ref": "#/definitions/mfa%24factors",
                   "description": "State of each configured second-factor method"
                 },
-                "totp": {
-                  "$ref": "#/definitions/EncryptedField%3CTotpSecret%3E",
-                  "description": "Encrypted TOTP secret field",
-                  "returns": "the encrypted TOTP field"
-                },
                 "totpEnabledAt": {
                   "description": "Timestamp when TOTP was enabled\nSet timestamp when TOTP was enabled",
                   "returns": "enabled timestamp or undefined",
@@ -6651,8 +6629,7 @@
                 }
               },
               "required": [
-                "factors",
-                "totp"
+                "factors"
               ],
               "type": "object"
             },
@@ -7073,14 +7050,6 @@
             }
           },
           "definitions": {
-            "EncryptedField<TotpSecret>": {
-              "properties": {
-                "__ciphertext": {
-                  "serverOnly": true,
-                  "critical": true
-                }
-              }
-            },
             "EncryptedField<any>": {
               "properties": {
                 "__ciphertext": {
@@ -7107,9 +7076,6 @@
                 },
                 "factors": {
                   "$ref": "#/definitions/mfa%24factors"
-                },
-                "totp": {
-                  "$ref": "#/definitions/EncryptedField%3CTotpSecret%3E"
                 }
               }
             },
@@ -7418,7 +7384,7 @@
       "definitions": {
         "ResourceAcl": {
           "additionalProperties": false,
-          "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return ResourceAcl.from(this.acl ?? []).canAct(context, action);\n}\n```",
+          "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return (ResourceAcl.from(this.acl ?? []) as ResourceAcl).canAct(context, action);\n}\n```",
           "properties": {
             "length": {
               "description": "Gets or sets the length of the array. This is a number one higher than the highest index in the array.",
@@ -7497,7 +7463,7 @@
       "definitions": {
         "ResourceAcl": {
           "additionalProperties": false,
-          "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return ResourceAcl.from(this.acl ?? []).canAct(context, action);\n}\n```",
+          "description": "Allow to define ACLs for the object\n\nIt is used as an attribute in the model so\nyou can add it later on to existing models; the model delegates its permissions to it:\n\n```ts\nasync canAct(context: IOperationContext, action: string) {\n  return (ResourceAcl.from(this.acl ?? []) as ResourceAcl).canAct(context, action);\n}\n```",
           "properties": {
             "length": {
               "description": "Gets or sets the length of the array. This is a number one higher than the highest index in the array.",

@@ -428,6 +428,7 @@ export class MFA {
   /**
    * Encrypted TOTP secret field
    * @returns the encrypted TOTP field
+   * @SchemaIgnore
    */
   get totp(): EncryptedField<TotpSecret> {
     return this.getFactor<TotpSecret>("totp").data;

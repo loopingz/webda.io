@@ -15,6 +15,7 @@ import {
   useService,
   WebdaError
 } from "@webda/core";
+import { withUncheckedOutputs } from "@webda/core/lib/test/validation.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ErrorCode, McpError } from "@modelcontextprotocol/sdk/types.js";
@@ -138,7 +139,7 @@ class McpServerTest extends McpFixtureTest {
     const { tools } = await client.listTools();
     assert.ok(tools.every(t => t.outputSchema === undefined));
     // Its declared output requires `text`: an outputSchema would make the SDK client reject it
-    const result = await client.callTool({ name: "Fixture.Loose", arguments: {} });
+    const result = await withUncheckedOutputs(() => client.callTool({ name: "Fixture.Loose", arguments: {} }));
     assert.notStrictEqual(result.isError, true);
     assert.deepStrictEqual(result.structuredContent, { other: 1 });
     const noop = await client.callTool({ name: "Fixture.Noop", arguments: {} });

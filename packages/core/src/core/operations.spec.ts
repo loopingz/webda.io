@@ -303,7 +303,9 @@ class RegisterOperationTest extends WebdaApplicationTest {
       return ctx.getOutput();
     };
     try {
-      // Not checked by default
+      // Not checked by default: the tests ask for it
+      assert.strictEqual(parameters.operationOutputValidation, "error");
+      delete parameters.operationOutputValidation;
       assert.strictEqual(await call("OpService.Answer"), '{"name":12}');
       parameters.operationOutputValidation = "off";
       assert.strictEqual(await call("OpService.Answer"), '{"name":12}');
@@ -333,9 +335,20 @@ class RegisterOperationTest extends WebdaApplicationTest {
       );
       result = Buffer.from("bytes");
       assert.strictEqual(await call("OpService.Answer"), "bytes");
+      // An object of a model is checked on what it holds: its Create accepts one without its required attributes
+      app.getSchemas()["Test/Answer"] = app.getSchemas()["OpService.answer.output"];
+      app.getModels()["Test/Answer"] = { Metadata: { Schemas: { Output: app.getSchemas()["Test/Answer"] } } };
+      registerOperation("OpService.Model", { service: "OpService", method: "answer", output: "Test/Answer" });
+      result = {};
+      assert.strictEqual(await call("OpService.Model"), "{}");
+      assert.strictEqual(await call("OpService.Model"), "{}");
+      result = { name: 12 };
+      await assert.rejects(() => call("OpService.Model"), /output schema 'Test\/Answer': \/name must be string/);
     } finally {
+      delete app.getSchemas()["Test/Answer"];
+      delete app.getModels()["Test/Answer"];
       useWorkerOutput().off("message", listener);
-      delete parameters.operationOutputValidation;
+      parameters.operationOutputValidation = "error";
       delete app.getSchemas()["OpService.answer.output"];
       delete app.getSchemas()["OpService.broken.output"];
     }

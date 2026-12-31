@@ -5262,12 +5262,6 @@
               ],
               "type": "object"
             },
-            "EncryptedField<TotpSecret>": {
-              "WebdaBehavior": "Webda/Encrypted",
-              "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@critical`: it is never part of what is serialized, outside of a store). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
-              "type": "object"
-            },
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
@@ -5473,11 +5467,6 @@
                   "$ref": "#/definitions/mfa%24factors",
                   "description": "State of each configured second-factor method"
                 },
-                "totp": {
-                  "$ref": "#/definitions/EncryptedField%3CTotpSecret%3E",
-                  "description": "Encrypted TOTP secret field",
-                  "returns": "the encrypted TOTP field"
-                },
                 "totpEnabledAt": {
                   "description": "Timestamp when TOTP was enabled\nSet timestamp when TOTP was enabled",
                   "returns": "enabled timestamp or undefined",
@@ -5489,9 +5478,6 @@
                   "type": "number"
                 }
               },
-              "required": [
-                "totp"
-              ],
               "type": "object"
             },
             "Partial<Record<\"password\" | \"recovery\", EscrowBlob>>": {
@@ -6214,20 +6200,6 @@
               ],
               "type": "object"
             },
-            "EncryptedField<TotpSecret>": {
-              "WebdaBehavior": "Webda/Encrypted",
-              "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@critical`: it is never part of what is serialized, outside of a store). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
-              "properties": {
-                "__ciphertext": {
-                  "critical": true,
-                  "description": "Encrypted value, never output",
-                  "serverOnly": true,
-                  "type": "string"
-                }
-              },
-              "type": "object"
-            },
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
@@ -6455,11 +6427,6 @@
                   "$ref": "#/definitions/mfa%24factors",
                   "description": "State of each configured second-factor method"
                 },
-                "totp": {
-                  "$ref": "#/definitions/EncryptedField%3CTotpSecret%3E",
-                  "description": "Encrypted TOTP secret field",
-                  "returns": "the encrypted TOTP field"
-                },
                 "totpEnabledAt": {
                   "description": "Timestamp when TOTP was enabled\nSet timestamp when TOTP was enabled",
                   "returns": "enabled timestamp or undefined",
@@ -6471,9 +6438,6 @@
                   "type": "number"
                 }
               },
-              "required": [
-                "totp"
-              ],
               "type": "object"
             },
             "Partial<Record<\"password\" | \"recovery\", EscrowBlob>>": {
@@ -6790,14 +6754,6 @@
             }
           },
           "definitions": {
-            "EncryptedField<TotpSecret>": {
-              "properties": {
-                "__ciphertext": {
-                  "serverOnly": true,
-                  "critical": true
-                }
-              }
-            },
             "EncryptedField<any>": {
               "properties": {
                 "__ciphertext": {
@@ -6824,9 +6780,6 @@
                 },
                 "factors": {
                   "$ref": "#/definitions/mfa%24factors"
-                },
-                "totp": {
-                  "$ref": "#/definitions/EncryptedField%3CTotpSecret%3E"
                 }
               }
             },
@@ -7008,12 +6961,6 @@
               ],
               "type": "object"
             },
-            "EncryptedField<TotpSecret>": {
-              "WebdaBehavior": "Webda/Encrypted",
-              "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@critical`: it is never part of what is serialized, outside of a store). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
-              "type": "object"
-            },
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
@@ -7219,11 +7166,6 @@
                   "$ref": "#/definitions/mfa%24factors",
                   "description": "State of each configured second-factor method"
                 },
-                "totp": {
-                  "$ref": "#/definitions/EncryptedField%3CTotpSecret%3E",
-                  "description": "Encrypted TOTP secret field",
-                  "returns": "the encrypted TOTP field"
-                },
                 "totpEnabledAt": {
                   "description": "Timestamp when TOTP was enabled\nSet timestamp when TOTP was enabled",
                   "returns": "enabled timestamp or undefined",
@@ -7235,9 +7177,6 @@
                   "type": "number"
                 }
               },
-              "required": [
-                "totp"
-              ],
               "type": "object"
             },
             "Partial<Record<\"password\" | \"recovery\", EscrowBlob>>": {
@@ -7948,20 +7887,6 @@
               ],
               "type": "object"
             },
-            "EncryptedField<TotpSecret>": {
-              "WebdaBehavior": "Webda/Encrypted",
-              "additionalProperties": false,
-              "description": "A model field encrypted at rest with the CryptoService\n\nOnly the ciphertext is stored (`__ciphertext`, `@critical`: it is never part of what is serialized, outside of a store). The value is\nJSON-serialised and encrypted with a key derived from the current symmetric key (AES-256-GCM, random nonce), so\ntampering is detected. The ciphertext is bound to the model, the key of the record and the attribute: copied\ninto another record or another attribute, it does not decrypt.\n\nValues encrypted before a key rotation still decrypt while the CryptoService keeps the old key. A value read\nwith an old key is encrypted again, and replaced in the store when the field is an attribute of a stored model, only\nif it still holds the value read: a newer value is never overwritten. A read changes nothing else: a value in the\nformat of a previous version, bound to a former name of the model, or not bound to its record (it was set before the\nrecord had a key) stays as it is until it is set again or `webda crypto reencrypt` runs, which also encrypts the\nvalues nobody reads.\n\n```typescript\nclass MyModel extends UuidModel {\n  secret: EncryptedField<{ apiKey: string }>;\n}\nawait model.secret.set({ apiKey: \"...\" });\nawait model.save();\nconst { apiKey } = await model.secret.get();\n```",
-              "properties": {
-                "__ciphertext": {
-                  "critical": true,
-                  "description": "Encrypted value, never output",
-                  "serverOnly": true,
-                  "type": "string"
-                }
-              },
-              "type": "object"
-            },
             "EncryptedField<any>": {
               "WebdaBehavior": "Webda/Encrypted",
               "additionalProperties": false,
@@ -8189,11 +8114,6 @@
                   "$ref": "#/definitions/mfa%24factors",
                   "description": "State of each configured second-factor method"
                 },
-                "totp": {
-                  "$ref": "#/definitions/EncryptedField%3CTotpSecret%3E",
-                  "description": "Encrypted TOTP secret field",
-                  "returns": "the encrypted TOTP field"
-                },
                 "totpEnabledAt": {
                   "description": "Timestamp when TOTP was enabled\nSet timestamp when TOTP was enabled",
                   "returns": "enabled timestamp or undefined",
@@ -8205,9 +8125,6 @@
                   "type": "number"
                 }
               },
-              "required": [
-                "totp"
-              ],
               "type": "object"
             },
             "Partial<Record<\"password\" | \"recovery\", EscrowBlob>>": {
@@ -8508,14 +8425,6 @@
             }
           },
           "definitions": {
-            "EncryptedField<TotpSecret>": {
-              "properties": {
-                "__ciphertext": {
-                  "serverOnly": true,
-                  "critical": true
-                }
-              }
-            },
             "EncryptedField<any>": {
               "properties": {
                 "__ciphertext": {
@@ -8542,9 +8451,6 @@
                 },
                 "factors": {
                   "$ref": "#/definitions/mfa%24factors"
-                },
-                "totp": {
-                  "$ref": "#/definitions/EncryptedField%3CTotpSecret%3E"
                 }
               }
             },

@@ -75,7 +75,9 @@ export class ContainerDeployerParameters extends ServiceParameters {
    */
   labels: Record<string, string>;
   /**
-   * User the container runs as, the base image one by default
+   * User the container runs as; set to `""` to keep the base image user
+   *
+   * @default "1000:1000"
    */
   user?: string;
   /**
@@ -142,6 +144,7 @@ export class ContainerDeployerParameters extends ServiceParameters {
   load(params: any = {}): this {
     super.load(params);
     this.tags ??= ["${git.version}"];
+    this.user ??= "1000:1000";
     this.entrypoint ??= ["node", `${this.workdir.replace(/\/+$/, "")}/node_modules/@webda/core/lib/bin/cli.js`];
     this.output ??= ".webda/oci/${deployer.name}";
     this.package ??= {};

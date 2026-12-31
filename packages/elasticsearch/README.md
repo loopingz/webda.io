@@ -67,6 +67,7 @@ pnpm add @webda/elasticsearch
 | `indexes.<n>.model`               | string | —           | Yes      | Fully qualified model name to index (e.g. `"MyApp/Post"`)                                                            |
 | `indexes.<n>.dateSplit.frequency` | string | `"monthly"` | No       | Time-based index split: `yearly`, `monthly`, `weekly`, `daily`, or `hourly`                                          |
 | `indexes.<n>.dateSplit.attribute` | string | —           | No       | Model attribute containing the date used for index partitioning                                                      |
+| `maxSearchSize`                   | number | `1000`      | No       | Maximum number of hits returned by `search()`                                                                        |
 
 The service registers no route: search the indexes from your code with `search(index, query, from?, context?)`, which
 returns the hits loaded as instances of the index model, as the caller (the current context by default):

@@ -587,6 +587,7 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
     }
     const sessionId = http.getUniqueHeader("mcp-session-id");
     let entry: McpSessionEntry | undefined;
+    let newlyCreated = false;
     if (sessionId) {
       entry = this.sessions.get(sessionId);
       if (!entry) {
@@ -598,21 +599,30 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
         return;
       }
     } else {
-      const initializing = Array.isArray(parsedBody)
-        ? parsedBody.some(m => isInitializeRequest(m))
-        : isInitializeRequest(parsedBody);
-      if (!initializing && parsedBody !== undefined) {
-        jsonRpcError(ctx, 400, -32000, "Bad Request: Mcp-Session-Id header is required");
+      const initializing =
+        http.getMethod() === "POST" &&
+        parsedBody !== undefined &&
+        (Array.isArray(parsedBody) ? parsedBody.some(m => isInitializeRequest(m)) : isInitializeRequest(parsedBody));
+      if (!initializing) {
+        if (http.getMethod() === "POST" && parsedBody === undefined) {
+          jsonRpcError(ctx, 400, -32700, "Parse error: Invalid JSON");
+        } else {
+          jsonRpcError(ctx, 400, -32000, "Bad Request: Mcp-Session-Id header is required");
+        }
         return;
       }
-      // At the cap, make room by evicting the least recently used session:
-      // refusing new sessions would let anonymous callers lock out the endpoint.
-      // Only for a session being opened: any other request registers none, and is answered by the SDK transport
-      while (initializing && this.sessions.all().length >= Math.max(1, this.parameters.maxSessions)) {
-        const evicted = await this.sessions.evictOldest();
+      // At the cap, make room by evicting the least recently used session without letting anonymous
+      // callers evict authenticated users' sessions
+      while (this.sessions.all().length >= Math.max(1, this.parameters.maxSessions)) {
+        const evicted = await this.sessions.evictOldest(Boolean(userId));
+        if (!evicted) {
+          jsonRpcError(ctx, 429, -32000, "MCP session limit reached");
+          return;
+        }
         useLog("INFO", "MCP session limit reached, evicted least recently used session", evicted);
       }
       entry = await this.createHttpSession(ctx, userId, origin);
+      newlyCreated = true;
     }
     this.checkForChanges();
     entry.allowedOrigins!.splice(0, Infinity, ...this.getAllowedOrigins(entry.origin));
@@ -660,6 +670,9 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
     } finally {
       stop();
       deliver!();
+      if (newlyCreated && !entry.id) {
+        await Promise.allSettled([entry.transport.close(), entry.server.close()]);
+      }
     }
   }
 

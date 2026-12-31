@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import * as fs from "fs";
 import * as path from "path";
 import {
@@ -108,12 +109,25 @@ class FileBackedMap extends Map<string, string> {
    */
   get(key: string): string | undefined {
     const p = this.filePath(key);
-    if (p === undefined || !fs.existsSync(p)) return undefined;
-    return fs.readFileSync(p, "utf-8");
+    if (p === undefined) return undefined;
+    let fd: number;
+    try {
+      fd = fs.openSync(p, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code;
+      if (code === "ENOENT" || code === "ELOOP") return undefined;
+      throw err;
+    }
+    try {
+      if (!fs.fstatSync(fd).isFile()) return undefined;
+      return fs.readFileSync(fd, "utf-8");
+    } finally {
+      fs.closeSync(fd);
+    }
   }
 
   /**
-   * Write a JSON string value to the file for the given key.
+   * Write a JSON string value atomically to the file for the given key.
    *
    * @param key - the storage key
    * @param value - the JSON string to write
@@ -126,7 +140,25 @@ class FileBackedMap extends Map<string, string> {
     if (p === undefined) {
       throw new WebdaError.BadRequest("Invalid object identifier");
     }
-    fs.writeFileSync(p, content, "utf-8");
+    try {
+      if (fs.lstatSync(p).isSymbolicLink()) {
+        throw new WebdaError.BadRequest("Refusing to follow symbolic link");
+      }
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
+    }
+    const tmp = `${p}.${process.pid}.${randomBytes(8).toString("hex")}.tmp`;
+    try {
+      fs.writeFileSync(tmp, content, { encoding: "utf-8", flag: "wx" });
+      fs.renameSync(tmp, p);
+    } catch (err) {
+      try {
+        fs.unlinkSync(tmp);
+      } catch {
+        /* temp cleanup best effort */
+      }
+      throw err;
+    }
     return this;
   }
 

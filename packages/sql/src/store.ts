@@ -293,20 +293,37 @@ export abstract class SQLStore<K extends SQLStoreParameters = SQLStoreParameters
    * @param model - the model class to resolve the table for
    * @returns the table name
    */
+  /**
+   * Validate a SQL table identifier (optional `schema.table` form) before interpolating into DDL/DML
+   * @param name - table identifier
+   * @returns validated table identifier
+   */
+  protected validateTableName(name: string): string {
+    if (name && !/^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?$/.test(name)) {
+      throw new Error(`Invalid SQL table identifier: ${name}`);
+    }
+    return name;
+  }
+
+  /**
+   * Resolve the SQL table name for a given model class
+   * @param model - model class
+   * @returns validated table identifier
+   */
   resolveTable(model: ModelClass): string {
     const meta = useModelMetadata(model);
     if (!meta) {
-      return this.parameters.table!;
+      return this.validateTableName(this.parameters.table!);
     }
     // Explicit per-model override
     if (this.parameters.tables?.[meta.Identifier]) {
-      return this.parameters.tables[meta.Identifier];
+      return this.validateTableName(this.parameters.tables[meta.Identifier]);
     }
     if (this.parameters.table) {
-      return this.parameters.table;
+      return this.validateTableName(this.parameters.table);
     }
     // Default derivation
-    return meta.Identifier.toLowerCase().replace(/\//g, "_");
+    return this.validateTableName(meta.Identifier.toLowerCase().replace(/\//g, "_"));
   }
 
   /**

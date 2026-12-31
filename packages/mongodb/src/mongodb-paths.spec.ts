@@ -204,4 +204,25 @@ class MongoPathsTest {
     // A value that looks like an expression is data
     assert.deepStrictEqual(pipeline({}, [pathStage(["a", "b"], { $type: "$a" })]), { a: { b: { $type: "$a" } } });
   }
+
+  @test
+  async limitZeroAndDefaultLimit() {
+    let queried = false;
+    const cursor = {
+      sort: () => cursor,
+      skip: () => cursor,
+      limit: () => cursor,
+      toArray: async () => []
+    };
+    const repo: any = new MongoRepository(PathNote as any, ["uuid"], async () => ({
+      find: () => {
+        queried = true;
+        return cursor;
+      }
+    }));
+    assert.deepStrictEqual(await repo.query("LIMIT 0"), { results: [] });
+    assert.strictEqual(queried, false);
+    assert.deepStrictEqual(await repo.query(""), { results: [], continuationToken: undefined });
+    assert.strictEqual(queried, true);
+  }
 }

@@ -545,12 +545,16 @@ export abstract class AWSDeployer<T extends AWSDeployerParameters = AWSDeployerP
    * @returns the policy statements
    */
   getARNPolicy(accountId: string, region: string): any[] {
+    const fnName = (this.resources as any)?.LambdaName;
+    const logArn = fnName
+      ? `arn:aws:logs:${region}:${accountId}:log-group:/aws/lambda/${fnName}:*`
+      : `arn:aws:logs:${region}:${accountId}:log-group:/aws/lambda/*`;
     return [
       {
         Sid: "WebdaLog",
         Effect: "Allow",
         Action: ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
-        Resource: ["arn:aws:logs:" + region + ":" + accountId + ":*"]
+        Resource: [logArn]
       }
     ];
   }

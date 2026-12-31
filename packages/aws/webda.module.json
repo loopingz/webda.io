@@ -130,6 +130,11 @@
         },
         "description": "AWS SecretsManager parameters",
         "properties": {
+          "allowWrite": {
+            "default": false,
+            "description": "Grant write actions (`CreateSecret`, `PutSecretValue`, `DeleteSecret`) in the generated IAM policy",
+            "type": "boolean"
+          },
           "credentials": {
             "$ref": "#/definitions/credentials",
             "description": "Static credentials, default to the AWS environment variables\n\nCan be encrypted with `webda config encrypt`"
@@ -141,6 +146,10 @@
           "region": {
             "default": "us-east-1",
             "description": "AWS region",
+            "type": "string"
+          },
+          "secretPrefix": {
+            "description": "Optional secret name prefix to scope the generated IAM policy resource ARN",
             "type": "string"
           },
           "type": {
@@ -1479,7 +1488,7 @@
             "type": "boolean"
           },
           "allowedEndpoints": {
-            "description": "Optional allowlist of endpoints selectable through `?endpoint=` in content URLs",
+            "description": "Allowlist of endpoints selectable through `?endpoint=` in content URLs.\nURL-selected endpoints are rejected unless matched against this list.",
             "items": {
               "type": "string"
             },

@@ -1,4 +1,5 @@
 import {
+  CopyObjectCommand,
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
@@ -111,6 +112,23 @@ class S3BinaryChallengeTest extends WebdaApplicationTest {
       this.keys = this.keys.filter(k => k !== p.Key);
       return {};
     });
+    this.mock.on(CopyObjectCommand).callsFake(async p => {
+      const sourcePath = decodeURIComponent(p.CopySource.replace(new RegExp(`^${Bucket}/`), ""));
+      const src = this.objects.get(sourcePath);
+      if (!src) {
+        throw Object.assign(new Error("NoSuchKey"), { name: "NoSuchKey", $metadata: { httpStatusCode: 404 } });
+      }
+      if (p.IfNoneMatch === "*" && this.keys.includes(p.Key)) {
+        throw Object.assign(new Error("PreconditionFailed"), {
+          name: "PreconditionFailed",
+          $metadata: { httpStatusCode: 412 }
+        });
+      }
+      this.written.push(p.Key);
+      if (!this.keys.includes(p.Key)) this.keys.push(p.Key);
+      this.objects.set(p.Key, { ...src });
+      return {};
+    });
     registerRepository(User as any, new MemoryRepository(User as any, ["uuid"]) as any);
     registerRepository(ImageUser as any, new MemoryRepository(ImageUser as any, ["uuid"]) as any);
     this.binary = this.registerService(
@@ -130,8 +148,9 @@ class S3BinaryChallengeTest extends WebdaApplicationTest {
    */
   uploaded(content: string, size?: number) {
     const Body = Buffer.from(content);
-    const key = this.binary._getKey(crypto.createHash("md5").update(Body).digest("hex"));
-    this.keys.push(key);
+    const lastPutCall = (this.binary.getSignedUrl as any).mock.calls.filter((c: any[]) => c[1] === "putObject").at(-1);
+    const key = lastPutCall ? lastPutCall[0] : this.binary._getKey(crypto.createHash("md5").update(Body).digest("hex"));
+    if (!this.keys.includes(key)) this.keys.push(key);
     this.objects.set(key, { ContentLength: size ?? Body.length, Body });
   }
 
@@ -365,9 +384,10 @@ class S3BinaryChallengeTest extends WebdaApplicationTest {
       (e: any) => e.getResponseCode() === 400
     );
     assert.ok(
-      this.deleted.some(k => k.endsWith(`${file.hash}/data`)),
-      "unused data removed"
+      this.deleted.some(k => k.includes("_staging/")),
+      "staged upload removed"
     );
+    assert.ok(!this.keys.includes(this.binary._getKey(file.hash)), "unverified data never written to hash key");
     assert.ok(this.deleted.some(k => k.includes(`_pending/${file.hash}/`)));
     assert.ok(!this.written.some(k => k.includes("proof_")));
     assert.deepStrictEqual(await this.images(user.getUUID()), []);
@@ -474,7 +494,7 @@ class S3BinaryChallengeTest extends WebdaApplicationTest {
     this.uploaded(content);
     await assert.rejects(
       () => this.binary.completeUpload(attacker, "images", file.hash),
-      (e: any) => e.getResponseCode() === 400
+      (e: any) => e.getResponseCode() === 412
     );
     assert.deepStrictEqual(await this.images(attacker.getUUID()), []);
     assert.ok(!this.written.some(k => k.includes("proof_")), "no proof from a client value");
@@ -506,27 +526,65 @@ class S3BinaryChallengeTest extends WebdaApplicationTest {
   @test
   async poisonedProofDoesNotBlockHonestHolders() {
     const { file, info } = await this.file("existing");
-    this.uploaded("existing");
-    this.keys.push(this.binary._getKey(file.hash, "vproof_bogus"));
+    const dataKey = this.binary._getKey(file.hash);
+    const body = Buffer.from("existing");
+    this.keys.push(dataKey, this.binary._getKey(file.hash, "vproof_bogus"));
+    this.objects.set(dataKey, { ContentLength: body.length, Body: body });
     // Another object uses the data: a rejected completion keeps it
     this.keys.push(this.binary._getKey(file.hash, "WebdaDemo-ImageUser_images_someone"));
     const guesser = await ImageUser.create({ uuid: "s3-guess" } as any);
     const res = await this.binary.putRedirectUrl(guesser, "images", { ...info, challenge: "guess" });
     assert.strictEqual(res?.method, "PUT");
+    // Without uploading bytes to its own staging key, the guesser gets 412 and never probes existing data
     await assert.rejects(
       () => this.binary.completeUpload(guesser, "images", file.hash),
-      (e: any) => e.getResponseCode() === 400
+      (e: any) => e.getResponseCode() === 412
     );
     assert.deepStrictEqual(await this.images(guesser.getUUID()), []);
     const holder = await ImageUser.create({ uuid: "s3-honest" } as any);
     const upload = await this.binary.putRedirectUrl(holder, "images", info);
     assert.strictEqual(upload?.method, "PUT", "the bogus proof does not match");
+    this.uploaded("existing");
     await this.binary.completeUpload(holder, "images", file.hash);
     assert.strictEqual((await this.images(holder.getUUID()))[0].hash, file.hash);
     // Several proofs now: the real one dedupes at once
     const next = await ImageUser.create({ uuid: "s3-next" } as any);
     assert.strictEqual(await this.binary.putRedirectUrl(next, "images", info), undefined);
     assert.strictEqual((await this.images(next.getUUID())).length, 1);
+  }
+
+  @test
+  async collisionCannotOverwriteExistingData() {
+    const original = Buffer.from("victim-bytes");
+    const hash = crypto.createHash("md5").update(original).digest("hex");
+    const originalChallenge = crypto.createHash("md5").update("WEBDA").update(original).digest("hex");
+    const dataKey = this.binary._getKey(hash);
+    this.keys.push(dataKey, this.binary._getKey(hash, `vproof_${originalChallenge}`));
+    this.objects.set(dataKey, { ContentLength: original.length, Body: original });
+
+    const attacker = await ImageUser.create({ uuid: "s3-collider" } as any);
+    const fakeChallenge = crypto.createHash("md5").update("WEBDA").update("evil-bytes").digest("hex");
+    const res = await this.binary.putRedirectUrl(attacker, "images", {
+      hash,
+      challenge: fakeChallenge,
+      size: 10,
+      name: "evil.bin",
+      mimetype: "application/octet-stream"
+    } as any);
+    assert.strictEqual(res?.method, "PUT");
+    const signedKey = (this.binary.getSignedUrl as any).mock.calls.at(-1)[0];
+    assert.ok(signedKey.includes("_staging/"), "direct PUT targets staging, never existing <hash>/data");
+    // Simulate a chosen-prefix MD5 collision where staged bytes hash to the same MD5 but a different challenge
+    this.uploaded("evil-bytes");
+    vi.spyOn(this.binary as any, "hashStoredKey").mockImplementation(async (key: string) =>
+      key === signedKey ? { hash, challenge: fakeChallenge } : { hash, challenge: originalChallenge }
+    );
+    await assert.rejects(
+      () => this.binary.completeUpload(attacker, "images", hash),
+      (e: any) => e.getResponseCode() === 409
+    );
+    assert.strictEqual(this.objects.get(dataKey)?.Body?.toString(), "victim-bytes");
+    assert.ok(!this.keys.includes(signedKey), "staging object deleted on conflict");
   }
 
   @test
@@ -652,25 +710,28 @@ class S3BinaryChallengeTest extends WebdaApplicationTest {
   @test
   async sweepRemovesStalePending() {
     const stale = await this.pending("stale");
+    const staleStaging = (this.binary.getSignedUrl as any).mock.calls.at(-1)[0];
     this.uploaded("stale");
     const fresh = await this.pending("fresh");
+    const freshStaging = (this.binary.getSignedUrl as any).mock.calls.at(-1)[0];
     this.uploaded("fresh");
     const used = await this.pending("used");
     this.uploaded("used");
+    this.keys.push(this.binary._getKey(used.file.hash));
     this.keys.push(this.binary._getKey(used.file.hash, "WebdaDemo-ImageUser_images_someone"));
     this.age(stale.file.hash, 25);
     this.age(fresh.file.hash, 1);
     this.age(used.file.hash, 25);
     assert.strictEqual(await this.binary.sweepPending(Date.now()), 2);
     assert.ok(this.deleted.some(k => k.includes(`_pending/${stale.file.hash}/`)));
-    assert.ok(this.deleted.includes(this.binary._getKey(stale.file.hash)), "unused data removed");
+    assert.ok(this.deleted.includes(staleStaging), "stale staging object removed");
     assert.ok(this.deleted.some(k => k.includes(`_pending/${used.file.hash}/`)));
     assert.ok(!this.deleted.includes(this.binary._getKey(used.file.hash)), "used data kept");
     assert.ok(
       this.keys.some(k => k.includes(`_pending/${fresh.file.hash}/`)),
       "recent upload kept"
     );
-    assert.ok(this.keys.includes(this.binary._getKey(fresh.file.hash)));
+    assert.ok(this.keys.includes(freshStaging));
     // The swept upload cannot complete any more
     await assert.rejects(
       () => this.binary.completeUpload(stale.user, "images", stale.file.hash),
@@ -1227,5 +1288,95 @@ class S3BinaryChallengeTest extends WebdaApplicationTest {
     assert.strictEqual((await this.images(user.getUUID())).length, 1);
     // Nothing is pending anymore: complete again does nothing
     await complete();
+  }
+
+  @test
+  async stagingPromotionRacesLegacyPendingAndCloudFormation() {
+    const putData = (hash: string, bytes: string) => {
+      const k = this.binary._getKey(hash);
+      if (!this.keys.includes(k)) this.keys.push(k);
+      this.objects.set(k, { Body: Buffer.from(bytes), ContentLength: bytes.length });
+    };
+    const stageFor = (user: any, hash: string, bytes: string) => {
+      const pKey = (this.binary as any).getPendingKey(user, "images", hash);
+      const sKey = this.pendingInfo(pKey).stagingKey as string;
+      if (!this.keys.includes(sKey)) this.keys.push(sKey);
+      this.objects.set(sKey, { Body: Buffer.from(bytes), ContentLength: bytes.length });
+      return sKey;
+    };
+
+    // 1. Legacy pending marker without stagingKey completes against `<hash>/data` directly
+    const legacyUser = await ImageUser.create({ uuid: "legacy-stage-user" } as any);
+    const { file: legacyFile, info: legacyInfo } = await this.file("legacy-no-stage");
+    await (this.binary as any).putPendingMarker(legacyUser, "images", legacyInfo);
+    putData(legacyFile.hash, "legacy-no-stage");
+    await this.binary.completeUpload(legacyUser, "images", legacyFile.hash);
+    assert.strictEqual((await this.images(legacyUser.getUUID())).length, 1);
+
+    // 2. Missing staging object when object was concurrently linked removes stale pending marker and returns
+    const linkedUser = await ImageUser.create({ uuid: "concurrent-linked-user" } as any);
+    const staleCopy = await ImageUser.ref(linkedUser.getUUID()).get();
+    const { file: linkedFile, info: linkedInfo } = await this.file("already-linked-race");
+    await this.binary.putRedirectUrl(linkedUser, "images", linkedInfo);
+    putData(linkedFile.hash, "already-linked-race");
+    await this.binary.uploadSuccess(linkedUser, "images", linkedFile.toBinaryFileInfo());
+    // Staging key was never uploaded, staleCopy is not yet linked locally, but fresh repo record is linked
+    await this.binary.completeUpload(staleCopy as any, "images", linkedFile.hash);
+
+    // 3. copyObject 412 race: matching existing object succeeds; colliding object fails with 409; other error rethrows
+    const origCopy = this.binary._s3.copyObject.bind(this.binary._s3);
+
+    const raceUser1 = await ImageUser.create({ uuid: "race-match-user" } as any);
+    const { file: raceFile1, info: raceInfo1 } = await this.file("race-match");
+    await this.binary.putRedirectUrl(raceUser1, "images", raceInfo1);
+    stageFor(raceUser1, raceFile1.hash, "race-match");
+    vi.spyOn(this.binary._s3, "copyObject").mockImplementationOnce(async () => {
+      putData(raceFile1.hash, "race-match");
+      throw Object.assign(new Error("Precondition"), { $metadata: { httpStatusCode: 412 } });
+    });
+    await this.binary.completeUpload(raceUser1, "images", raceFile1.hash);
+    assert.strictEqual((await this.images(raceUser1.getUUID())).length, 1);
+
+    const raceUser2 = await ImageUser.create({ uuid: "race-conflict-user" } as any);
+    const { file: raceFile2, info: raceInfo2 } = await this.file("race-conflict");
+    await this.binary.putRedirectUrl(raceUser2, "images", raceInfo2);
+    stageFor(raceUser2, raceFile2.hash, "race-conflict");
+    vi.spyOn(this.binary._s3, "copyObject").mockImplementationOnce(async () => {
+      putData(raceFile2.hash, "different-bytes");
+      throw Object.assign(new Error("Precondition"), { name: "PreconditionFailed" });
+    });
+    await assert.rejects(
+      () => this.binary.completeUpload(raceUser2, "images", raceFile2.hash),
+      (err: any) => err.getResponseCode() === 409
+    );
+
+    const raceUser3 = await ImageUser.create({ uuid: "race-err-user" } as any);
+    const { file: raceFile3, info: raceInfo3 } = await this.file("race-error");
+    await this.binary.putRedirectUrl(raceUser3, "images", raceInfo3);
+    stageFor(raceUser3, raceFile3.hash, "race-error");
+    vi.spyOn(this.binary._s3, "copyObject").mockRejectedValueOnce(new Error("s3 internal failure"));
+    await assert.rejects(() => this.binary.completeUpload(raceUser3, "images", raceFile3.hash), /s3 internal failure/);
+    this.binary._s3.copyObject = origCopy;
+
+    // 4. Staged upload completes cleanly when existing `<hash>/data` already has a matching vproof marker
+    const existingProofUser = await ImageUser.create({ uuid: "existing-proof-user" } as any);
+    const { file: proofFile, info: proofInfo } = await this.file("already-proven-bytes");
+    await this.binary.putRedirectUrl(existingProofUser, "images", proofInfo);
+    stageFor(existingProofUser, proofFile.hash, "already-proven-bytes");
+    putData(proofFile.hash, "already-proven-bytes");
+    const proofKey = this.binary._getKey(proofFile.hash, `vproof_${proofFile.challenge}`);
+    this.keys.push(proofKey);
+    this.objects.set(proofKey, { Body: Buffer.alloc(0), ContentLength: 0 });
+    await this.binary.completeUpload(existingProofUser, "images", proofFile.hash);
+    assert.strictEqual((await this.images(existingProofUser.getUUID())).length, 1);
+
+    // 5. getCloudFormation emits PublicAccessBlockConfiguration and BucketEncryption
+    const cf = this.binary.getCloudFormation({ getDefaultTags: () => [] } as any);
+    const bucketProps = cf[`${this.binary.getName()}Bucket`].Properties;
+    assert.strictEqual(bucketProps.PublicAccessBlockConfiguration.BlockPublicAcls, true);
+    assert.strictEqual(
+      bucketProps.BucketEncryption.ServerSideEncryptionConfiguration[0].ServerSideEncryptionByDefault.SSEAlgorithm,
+      "AES256"
+    );
   }
 }

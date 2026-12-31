@@ -3,7 +3,7 @@ import { StoreNotFoundError, UpdateConditionFailError, UuidModel } from "@webda/
 import { checkPathPatches } from "@webda/core/lib/test/index.js";
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
-import { DynamoRepository, itemWrites } from "./dynamodb.service.js";
+import { DynamoRepository, DynamoStore, DynamoStoreParameters, itemWrites } from "./dynamodb.service.js";
 
 /** Model with the attributes of the checks */
 class PathNote extends UuidModel {
@@ -262,5 +262,57 @@ class DynamoPathsTest {
       () => repo.patch("m", { "meta.a": 1 }),
       err => err === failure
     );
+  }
+
+  @test
+  async arrayIndexValidationLimitZeroAndPolicy() {
+    const { repo } = this.repository();
+    // Valid non-negative integer array index segment vs negative/non-integer segments
+    await assert.rejects(() => repo.compareAndSet("n", ["items", -1], "a", "b"), /Invalid array index segment/);
+    await assert.rejects(() => repo.compareAndSet("n", ["items", 1.5], "a", "b"), /Invalid array index segment/);
+    await repo.create({ uuid: "cas", meta: { items: ["a"] } });
+    (repo as any).client.update = async () => ({});
+    assert.strictEqual(await repo.compareAndSet("cas", ["meta", "items", 0], "a", "b"), true);
+
+    // LIMIT 0 short-circuits without hitting DynamoDB; default limit & GSI key condition use #k0/:k0
+    const queries: any[] = [];
+    const queryRepo = new DynamoRepository(
+      PathNote as any,
+      ["uuid"],
+      {
+        scan: async (p: any) => {
+          queries.push(p);
+          return { Items: [] };
+        },
+        query: async (p: any) => {
+          queries.push(p);
+          return { Items: [] };
+        }
+      } as any,
+      "table",
+      { byNote: { key: "note" } }
+    );
+    const empty = await queryRepo.query("LIMIT 0");
+    assert.deepStrictEqual(empty.results, []);
+    assert.strictEqual(empty.continuationToken, undefined);
+    assert.strictEqual(queries.length, 0);
+    await queryRepo.query("");
+    await queryRepo.query("note = 'hello'");
+    assert.strictEqual(queries.at(-1).KeyConditionExpression, "#k0 = :k0");
+    assert.strictEqual(queries.at(-1).ExpressionAttributeNames["#k0"], "note");
+
+    // DynamoStore IAM policy includes /index/* only when globalIndexes is configured
+    const plainStore = new DynamoStore("D", new DynamoStoreParameters().load({ table: "items" }));
+    assert.deepStrictEqual(plainStore.getARNPolicy("123", "us-east-1").Resource, [
+      "arn:aws:dynamodb:us-east-1:123:table/items"
+    ]);
+    const indexedStore = new DynamoStore(
+      "D",
+      new DynamoStoreParameters().load({ table: "items", globalIndexes: { byNote: { partitionKey: "note" } } })
+    );
+    assert.deepStrictEqual(indexedStore.getARNPolicy("123", "us-east-1").Resource, [
+      "arn:aws:dynamodb:us-east-1:123:table/items",
+      "arn:aws:dynamodb:us-east-1:123:table/items/index/*"
+    ]);
   }
 }

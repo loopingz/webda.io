@@ -946,13 +946,13 @@
             "type": "number"
           },
           "legacyEncryption": {
-            "default": true,
-            "description": "Decrypt the values in the format of the previous versions, which are bound to no record\n\nSet it to `false` once no instance of a previous version runs and `webda crypto reencrypt` completed.",
+            "default": false,
+            "description": "Decrypt the values in the format of the previous versions, which are bound to no record\n\nEnable during a rolling upgrade from v3 and disable again once `webda crypto reencrypt` completed.",
             "type": "boolean"
           },
           "legacyTokens": {
-            "default": true,
-            "description": "Accept the tokens and HMACs in the format of the previous versions, for the keys created by them\n\nThey are accepted until those keys end their lifespan. `false` refuses them now.",
+            "default": false,
+            "description": "Accept the tokens and HMACs in the format of the previous versions, for the keys created by them\n\nEnable during a rolling upgrade from v3 and disable again once legacy keys end their lifespan.",
             "type": "boolean"
           },
           "retireWithoutReencryption": {
@@ -1706,7 +1706,8 @@
             "type": "number"
           },
           "maxConnections": {
-            "description": "Connections accepted at the same time, the next ones are refused\n\nNo limit by default: the right value depends on the instance, and a limit set too low refuses legitimate clients.",
+            "default": 1000,
+            "description": "Connections accepted at the same time, the next ones are refused; 0 removes the limit",
             "type": "number"
           },
           "maxRequestsPerSocket": {

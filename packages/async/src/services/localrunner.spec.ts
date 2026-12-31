@@ -192,4 +192,30 @@ class LocalRunnerTest extends AsyncTest {
       spawn.restore();
     }
   }
+
+  @test
+  async logChunkPersistFailureIsLogged() {
+    const child = new FakeChildProcess();
+    const runner = this.newRunner({ autoStatus: true });
+    // @ts-expect-error
+    const spawn = stub(runner, "spawn").returns(child);
+    const log = stub(runner, "log");
+    const action = await this.newAction();
+    const upsert = stub(action.getRepository(), "upsertItemToCollection");
+    upsert.onFirstCall().rejects(new Error("log write failed"));
+    upsert.callThrough();
+    try {
+      await runner.launchAction(action, this.getJobInfo(action));
+      child.stdout.emit("data", "lost chunk");
+      child.stdout.emit("data", "kept chunk");
+      await this.sleep(20);
+      await action.refresh();
+      assert.deepStrictEqual(action.logs, ["kept chunk"]);
+      assert.ok(log.getCalls().some(c => c.args[0] === "WARN" && c.args[3] === "failed to persist log chunk"));
+    } finally {
+      upsert.restore();
+      log.restore();
+      spawn.restore();
+    }
+  }
 }

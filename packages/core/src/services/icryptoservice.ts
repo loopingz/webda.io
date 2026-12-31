@@ -68,17 +68,17 @@ export class CryptoServiceParameters extends ServiceParameters {
   /**
    * Accept the tokens and HMACs in the format of the previous versions, for the keys created by them
    *
-   * They are accepted until those keys end their lifespan. `false` refuses them now.
+   * Enable during a rolling upgrade from v3 and disable again once legacy keys end their lifespan.
    *
-   * @default true
+   * @default false
    */
   legacyTokens?: boolean;
   /**
    * Decrypt the values in the format of the previous versions, which are bound to no record
    *
-   * Set it to `false` once no instance of a previous version runs and `webda crypto reencrypt` completed.
+   * Enable during a rolling upgrade from v3 and disable again once `webda crypto reencrypt` completed.
    *
-   * @default true
+   * @default false
    */
   legacyEncryption?: boolean;
   /**
@@ -186,6 +186,8 @@ export class CryptoServiceParameters extends ServiceParameters {
     this.asymetricOptions.publicKeyEncoding.type ??= "spki";
     this.jwt ??= {};
     this.jwt.algorithm ??= "HS256";
+    this.legacyTokens ??= false;
+    this.legacyEncryption ??= false;
     return this;
   }
 }

@@ -344,6 +344,39 @@ class HttpServerTest extends WebdaApplicationTest {
       assert.strictEqual(plain.statusCode, 308);
       assert.strictEqual(plain.headers.location, `https://localhost:${port}/some/page?x=1`);
 
+      // Plain HTTP/1.0 without Host header falls back to localhost
+      const noHost = await rawRequest(port, "GET /no-host HTTP/1.0\r\n\r\n");
+      assert.match(noHost, /Location: https:\/\/localhost\/no-host/i);
+
+      // Configured website array (both URL and bare host) restricts redirect Host header
+      (tlsServer as any).parameters.website = ["https://app.example.com", "plain.example.com", "regex:.*"];
+      const evilHost = await httpRequest({
+        hostname: "127.0.0.1",
+        port,
+        path: "//evil.example/path",
+        method: "GET",
+        headers: { Host: "evil.example.com" }
+      });
+      assert.strictEqual(evilHost.statusCode, 308);
+      assert.strictEqual(evilHost.headers.location, "https://app.example.com/evil.example/path");
+      const allowedHost = await httpRequest({
+        hostname: "127.0.0.1",
+        port,
+        path: "/ok",
+        method: "GET",
+        headers: { Host: "plain.example.com" }
+      });
+      assert.strictEqual(allowedHost.statusCode, 308);
+      assert.strictEqual(allowedHost.headers.location, "https://plain.example.com/ok");
+      // Single string website and non-leading-slash proxy-form request target
+      (tlsServer as any).parameters.website = "https://single.example.com";
+      const proxyForm = await rawRequest(
+        port,
+        "GET http://evil.example/abs HTTP/1.1\r\nHost: single.example.com\r\nConnection: close\r\n\r\n"
+      );
+      assert.match(proxyForm, /Location: https:\/\/single\.example\.com\/\r\n/i);
+      delete (tlsServer as any).parameters.website;
+
       // TLS connections still reach the application
       const secure = await new Promise<{ statusCode: number; body: string }>((resolve, reject) => {
         const req = https.request(

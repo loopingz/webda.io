@@ -93,4 +93,11 @@ class ZipTest {
     const entries = Array.from({ length: 0x10000 }, (_, i) => ({ target: `${i}`, content: "" }));
     assert.throws(() => writeZip(join(this.dir, "big.zip"), entries), /Too many files for a zip archive: 65536/);
   }
+
+  @test
+  rejectsUnsafeTargets() {
+    for (const target of ["", "a\0b", "a\\b", "/abs", "a/../escape"]) {
+      assert.throws(() => writeZip(join(this.dir, "bad.zip"), [{ target, content: "x" }]), /Unsafe zip entry target/);
+    }
+  }
 }

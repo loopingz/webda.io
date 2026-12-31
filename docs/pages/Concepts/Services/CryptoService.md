@@ -424,8 +424,8 @@ Every parameter of the `CryptoService`; the sections above describe them.
 | `keysFile` | string | — | JSON file holding the keys, typically a mounted Kubernetes secret, instead of the registry |
 | `keysMigration` | string \| boolean | — | Accept the keys stored in clear, or wrapped by another encrypter, and wrap them at start |
 | `keysRefresh` | number | `60` | Number of seconds between two reads of the stored keys, to learn the rotations of the other instances |
-| `legacyEncryption` | boolean | `true` | Decrypt the values in the format of the previous versions, which are bound to no record |
-| `legacyTokens` | boolean | `true` | Accept the tokens and HMACs in the format of the previous versions, for the keys created by them |
+| `legacyEncryption` | boolean | `false` | Decrypt the values in the format of the previous versions, which are bound to no record |
+| `legacyTokens` | boolean | `false` | Accept the tokens and HMACs in the format of the previous versions, for the keys created by them |
 | `retireWithoutReencryption` | boolean | `false` | Remove a key past `keyLifespan` even if `webda crypto reencrypt` did not report that the data encrypted with it was re-encrypted |
 | `symetricCipher` | string | `"aes-256-ctr"` | Cipher of the values encrypted by the previous versions, only used to read them |
 | `symetricKeyLength` | number | `256` | Symetric key length |

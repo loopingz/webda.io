@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import * as fs from "fs";
-import { join, resolve, sep } from "path";
+import { dirname, join, relative, resolve, sep } from "path";
 import { Readable } from "stream";
 import {
   BinaryFile,
@@ -129,7 +129,7 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
   @Inject("CryptoService")
   cryptoService: CryptoService;
   /**
-   * Validate that url is safe and under folder
+   * Validate that url is safe and under folder (resolving symlinks on existing directories/files)
    * @param url - URL to validate
    * @returns resolved absolute path
    */
@@ -137,8 +137,16 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     const { key } = parseContentUrl(url);
     const absPath = resolve(key);
     const absFolder = resolve(this.parameters.folder);
-    const folderWithSep = absFolder + sep;
-    if (!absPath.startsWith(folderWithSep)) {
+    const resolveReal = (p: string) => {
+      let ancestor = p;
+      while (!fs.existsSync(ancestor)) {
+        ancestor = dirname(ancestor);
+      }
+      return join(fs.realpathSync(ancestor), relative(ancestor, p));
+    };
+    const folderWithSep = resolveReal(absFolder) + sep;
+    const checkTarget = resolveReal(absPath);
+    if (!checkTarget.startsWith(folderWithSep)) {
       throw new ContentNotFoundError(`Path traversal rejected: ${url}`);
     }
     return absPath;
@@ -293,15 +301,20 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
   async downloadBinaryLink(ctx: WebContext<any, any, { hash: string }>) {
     const { hash } = ctx.getParameters();
     // Verify token: it must be a download token for this hash (an upload token does not download)
+    let dt: { hash: string; method?: string; mimetype?: string };
     try {
-      const dt = await this.cryptoService.jwtVerify(ctx.parameter("token"), { purpose: BINARY_TOKEN_PURPOSE });
+      dt = await this.cryptoService.jwtVerify(ctx.parameter("token"), { purpose: BINARY_TOKEN_PURPOSE });
       if (dt.hash !== hash || dt.method !== "GET") {
         throw new WebdaError.Forbidden("Wrong hash");
       }
     } catch (err) {
       throw new WebdaError.Forbidden("Incorrect JWT");
     }
-    await streamBinary(ctx, { mimetype: ctx.parameter("content-type") }, await this.get({ hash } as BinaryMap));
+    await streamBinary(
+      ctx,
+      { mimetype: dt.mimetype ?? ctx.parameter("content-type") },
+      await this.get({ hash } as BinaryMap)
+    );
   }
 
   /**
@@ -342,13 +355,16 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
    * @returns the signed download URL
    */
   async getSignedUrlFromMap(map: BinaryMap, expires: number, context: WebContext): Promise<string> {
+    const mimetype = safeMediaType(map.mimetype);
     return `${context
       .getHttpContext()
       .getAbsoluteUrl(this.parameters.url + "/download/data/" + map.hash)}?token=${await this.getToken(
       map.hash,
       "GET",
-      expires
-    )}&content-type=${encodeURIComponent(safeMediaType(map.mimetype))}&content-disposition=attachment`;
+      expires,
+      undefined,
+      mimetype
+    )}&content-type=${encodeURIComponent(mimetype)}&content-disposition=attachment`;
   }
 
   /**
@@ -393,16 +409,21 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
    * @param method - HTTP method (PUT or GET)
    * @param expiresIn - token TTL in seconds
    * @param target - for an upload token, what to attach once the content is stored and verified
+   * @param mimetype - MIME type bound into download tokens
    * @returns the signed JWT token
    */
   async getToken(
     hash: string | undefined,
     method: "PUT" | "GET",
     expiresIn: number = 60,
-    target?: UploadTarget
+    target?: UploadTarget,
+    mimetype?: string
   ): Promise<string> {
     checkHash(hash);
-    return this.cryptoService.jwtSign(target ? { hash, method, target } : { hash, method }, {
+    const payload: Record<string, any> = { hash, method };
+    if (target) payload.target = target;
+    if (mimetype) payload.mimetype = mimetype;
+    return this.cryptoService.jwtSign(payload, {
       expiresIn,
       purpose: BINARY_TOKEN_PURPOSE
     });
@@ -581,11 +602,34 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     }
     const write = () => {
       fs.mkdirSync(this._getPath(result.hash), { recursive: true });
+      const dataPath = this._getPath(result.hash, "data");
+      let existed = false;
       try {
         // Exclusive creation cannot follow a symlink or overwrite a concurrent upload.
-        fs.writeFileSync(this._getPath(result.hash, "data"), body as any, { flag: "wx" });
+        fs.writeFileSync(dataPath, body as any, { flag: "wx" });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
+        existed = true;
+      }
+      if (existed && !this.challenge(result.hash, result.challenge)) {
+        let fd: number;
+        try {
+          fd = fs.openSync(dataPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+        } catch (err) {
+          if ((err as NodeJS.ErrnoException).code === "ELOOP") {
+            throw new WebdaError.Conflict("Stored binary is a symbolic link");
+          }
+          throw err;
+        }
+        let stored: Buffer;
+        try {
+          stored = fs.readFileSync(fd);
+        } finally {
+          fs.closeSync(fd);
+        }
+        if (!stored.equals(Buffer.from(body as any))) {
+          throw new WebdaError.Conflict("Stored binary proof does not match");
+        }
       }
       this._touch(this._getPath(result.hash, this.proofMarker(result.challenge)));
     };
@@ -762,11 +806,19 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     this._touch(marker);
     try {
       const map = await file.get();
-      await new Promise((resolve, reject) => {
-        map
-          .pipe(fs.createWriteStream(this._getPath(hash, "data")))
-          .on("error", reject)
-          .on("finish", resolve);
+      const dataPath = this._getPath(hash, "data");
+      await new Promise<void>((resolve, reject) => {
+        const ws = fs.createWriteStream(dataPath, { flags: "wx" });
+        ws.on("error", err => {
+          if ((err as NodeJS.ErrnoException).code === "EEXIST") {
+            map.resume();
+            resolve();
+            return;
+          }
+          reject(err);
+        });
+        ws.on("finish", () => resolve());
+        map.on("error", reject).pipe(ws);
       });
     } catch (err) {
       fs.rmSync(marker, { force: true });
@@ -790,7 +842,27 @@ export class FileBinary<T extends FileBinaryParameters = FileBinaryParameters> e
     const marker = this._getPath(hash, this.usageMarker({ model: storeName, attribute: property, uuid }));
     const write = async () => {
       // The data may be missing although the folder exists (left by a version that created it on the challenge)
-      if (fs.existsSync(this._getPath(hash, "data"))) {
+      const dataPath = this._getPath(hash, "data");
+      let existingBytes: Buffer | undefined;
+      try {
+        const fd = fs.openSync(dataPath, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
+        try {
+          existingBytes = fs.readFileSync(fd);
+        } finally {
+          fs.closeSync(fd);
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== "ENOENT") {
+          throw err;
+        }
+      }
+      if (existingBytes !== undefined) {
+        if (!this.challenge(hash, challenge)) {
+          const existing = await new MemoryBinaryFile(existingBytes).getHashes();
+          if (existing.hash === hash && existing.challenge !== challenge) {
+            throw new WebdaError.Conflict("Stored binary proof does not match");
+          }
+        }
         this._touch(this._getPath(hash, this.proofMarker(challenge)));
         this._touch(marker);
       } else {

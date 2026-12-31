@@ -1,4 +1,4 @@
-import { ANTLRInputStream, CommonTokenStream } from "antlr4ts";
+import { ANTLRErrorListener, ANTLRInputStream, CommonTokenStream, RecognitionException, Recognizer } from "antlr4ts";
 import { AbstractParseTreeVisitor } from "antlr4ts/tree/index.js";
 import { CloudEvent } from "cloudevents";
 import { FilterImplementation } from "./abstract.js";
@@ -729,7 +729,7 @@ export class BinaryAdditiveExpression extends Expression {
    * @override
    */
   toString(): string {
-    return `${this.left.toString()} + ${this.right.toString()}`;
+    return `${this.left.toString()} ${this.operator} ${this.right.toString()}`;
   }
 }
 
@@ -861,11 +861,11 @@ export class ValueExpression extends Expression {
  */
 export class CESQLExpressionBuilder extends AbstractParseTreeVisitor<Expression> implements CESQLParserVisitor<any> {
   /**
-   * By default accepting it
-   * @returns the default value expression
+   * Fail closed on unhandled or empty AST nodes (visitChildren initializes result with defaultResult)
+   * @returns a false value expression
    */
-  protected defaultResult() {
-    return new ValueExpression(true);
+  protected defaultResult(): Expression {
+    return new ValueExpression(false);
   }
 
   /**
@@ -1094,11 +1094,36 @@ export class SqlFilterImplementation extends FilterImplementation<SqlFilter> {
     if (typeof definition.sql !== "string" || definition.sql.length > SqlFilterImplementation.MAX_LENGTH) {
       throw new Error(`A sql filter is a string of at most ${SqlFilterImplementation.MAX_LENGTH} characters`);
     }
+    const throwingListener: ANTLRErrorListener<any> = {
+      /**
+       * Reject invalid CESQL tokens or grammar instead of silently recovering
+       * @param _recognizer - ANTLR recognizer
+       * @param _offendingSymbol - offending token
+       * @param line - 1-based line number
+       * @param charPositionInLine - 0-based column offset
+       * @param msg - ANTLR syntax diagnostic
+       * @param _e - recognition exception
+       */
+      syntaxError<T>(
+        _recognizer: Recognizer<T, any>,
+        _offendingSymbol: T | undefined,
+        line: number,
+        charPositionInLine: number,
+        msg: string,
+        _e: RecognitionException | undefined
+      ) {
+        throw new Error(`Invalid CESQL syntax at ${line}:${charPositionInLine}: ${msg}`);
+      }
+    };
     this.lexer = new CESQLParserLexer(new ANTLRInputStream(definition.sql));
+    this.lexer.removeErrorListeners();
+    this.lexer.addErrorListener(throwingListener);
     const tokenStream = new CommonTokenStream(this.lexer);
     SqlFilterImplementation.checkComplexity(tokenStream);
     this.cost = tokenStream.getTokens().length * SqlFilterImplementation.TOKEN_STEPS;
     const parser = new CESQLParserParser(tokenStream);
+    parser.removeErrorListeners();
+    parser.addErrorListener(throwingListener);
 
     // Parse the input, where `compilationUnit` is whatever entry point you defined
     this.tree = parser.cesql();

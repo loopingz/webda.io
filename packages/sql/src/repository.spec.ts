@@ -485,9 +485,43 @@ describe("SQLRepository", () => {
     const customExpr = Object.create(WebdaQL.Expression.prototype);
     expect(repo.duplicateExpression(customExpr)).toBe(customExpr);
     await repo.query("name = 'x' ORDER BY a.b ASC OFFSET '5'");
+    expect(await repo.query("LIMIT 0")).toEqual({ results: [], continuationToken: undefined });
+    expect(repo.buildCountSQL(new WebdaQL.AndExpression([]), 5, [])).toContain("LIMIT 6");
+    await repo.deleteMany("DELETE WHERE name = 'x'");
+    expect(
+      (repo as any).buildAggregationSQL(
+        WebdaQL.toAggregationQuery({ groupBy: ["status"], metrics: { n: { count: "*" } } }),
+        "1=1",
+        []
+      ).sql
+    ).toContain("WHERE 1=1 AND");
     expect(() => repo.buildCountSQL(new WebdaQL.AndExpression([]), 0, [])).toThrow("Invalid count max: 0");
     expect(() => (repo as any).getStatementCondition({ filter: new WebdaQL.AndExpression([]), limit: -1 }, [])).toThrow(
       "Invalid LIMIT: -1"
+    );
+
+    // SQLStore.resolveTable validation and precedence
+    const { SQLStore } = await import("./store.js");
+    const { runWithInstanceStorage } = await import("@webda/core");
+    const makeStore = (parameters: any) => Object.assign(Object.create(SQLStore.prototype), { parameters });
+    class Unregistered {}
+    class NamedModel {
+      static Metadata = { Identifier: "App/Named", PrimaryKey: ["uuid"], Subclasses: [] };
+    }
+    await runWithInstanceStorage(
+      { application: { getModel: () => ({}), getModelId: () => "Unregistered" } } as any,
+      async () => {
+        expect(makeStore({ table: "fallback_tbl" }).resolveTable(Unregistered as any)).toBe("fallback_tbl");
+        expect(makeStore({ table: "" }).resolveTable(Unregistered as any)).toBe("");
+        expect(makeStore({ tables: { "App/Named": "public.custom_tbl" } }).resolveTable(NamedModel as any)).toBe(
+          "public.custom_tbl"
+        );
+        expect(makeStore({ table: "shared_tbl" }).resolveTable(NamedModel as any)).toBe("shared_tbl");
+        expect(makeStore({}).resolveTable(NamedModel as any)).toBe("app_named");
+        expect(() => makeStore({ table: "bad; DROP TABLE users" }).resolveTable(NamedModel as any)).toThrow(
+          /Invalid SQL table identifier/
+        );
+      }
     );
 
     // executeAggregation maxGroups exceeded

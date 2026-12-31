@@ -417,7 +417,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     let size = accepts ? Math.max(limit, FILTERED_PAGE) : limit;
     let page = await (offset ? query.offset(offset) : query).limit(size).get();
     // The documents skipped by an offset are read, and billed, too
-    if (accepts) budget?.take(offset);
+    if (offset > 0) budget?.take(offset);
     for (;;) {
       if (accepts) budget?.take(page.docs.length);
       for (const doc of page.docs) {
@@ -804,7 +804,10 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     }
     const typedToken = typed === "t";
     const offset: number = parseInt(skipped || "0");
-    const limit = parsedQuery.limit || 1000;
+    const limit = parsedQuery.limit ?? 1000;
+    if (limit === 0) {
+      return { results: [], filter: true, continuationToken: undefined };
+    }
     let query: FirebaseFirestore.Query<FirebaseFirestore.DocumentData> = this.firestore.collection(this.collection);
     const filter = new WebdaQL.AndExpression([]);
     let rangeAttribute: string | undefined;
@@ -1223,7 +1226,9 @@ export default class FireStore<K extends FireStoreParameters = FireStoreParamete
    * @override
    */
   async stop(): Promise<void> {
-    await this.firestore?.terminate().catch(() => {
+    const client = this.firestore;
+    this.firestore = undefined as any;
+    await client?.terminate().catch(() => {
       /* already terminated */
     });
     await super.stop();

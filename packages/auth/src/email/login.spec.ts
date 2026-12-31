@@ -330,9 +330,24 @@ class EmailLoginTest extends EmailTest {
 
   @test
   async customPolicyFromConfig() {
-    this.email.getParameters().password.policy = "^magic$";
-    this.email.resolve();
-    await this.op("Auth.Email.Register", { email: "m@x.com", password: "magic" });
+    const originalPolicy = this.email.getParameters().password.policy;
+    try {
+      this.email.getParameters().password.policy = "^magic$";
+      this.email.resolve();
+      await this.op("Auth.Email.Register", { email: "m@x.com", password: "magic" });
+      const { usePasswordPolicy } = await import("@webda/core");
+      assert.strictEqual(await usePasswordPolicy().validate("a".repeat(5000)), false);
+      assert.strictEqual(await usePasswordPolicy().validate(123 as any), false);
+      this.email.getParameters().password.policy = "^(a+)+$";
+      this.email.resolve();
+      await assert.rejects(
+        () => usePasswordPolicy().validate("a".repeat(32) + "!"),
+        /Password policy evaluation timed out/
+      );
+    } finally {
+      this.email.getParameters().password.policy = originalPolicy;
+      this.email.resolve();
+    }
   }
 
   @test

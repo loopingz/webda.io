@@ -53,7 +53,12 @@ class AwsParameterChangesTest extends WebdaApplicationTest {
         Store: { type: "Webda/DynamoStore", table: "table", models: ["WebdaTest/Task"], ...credentials("a") },
         Caller: { type: "Webda/LambdaCaller", arn: "arn", ...credentials("a") },
         Server: { type: "Webda/LambdaServer" },
-        Binary: { type: "Webda/S3Binary", bucket: "bucket", ...credentials("a") },
+        Binary: {
+          type: "Webda/S3Binary",
+          bucket: "bucket",
+          allowedEndpoints: ["http://localhost:9000"],
+          ...credentials("a")
+        },
         Queue: { type: "Webda/SQSQueue", queue: "queue", ...credentials("a") },
         Sms: { type: "Webda/SnsSmsSender", ...credentials("a") }
       }

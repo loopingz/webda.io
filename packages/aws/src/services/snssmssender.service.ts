@@ -81,16 +81,24 @@ export class SnsSmsSender<T extends SnsSmsSenderParameters = SnsSmsSenderParamet
   }
 
   /**
-   * IAM statement for the deployers: publishing to a phone number has no resource ARN
-   * @returns the policy statement
+   * IAM statements for the deployers: allow direct SMS publishing while denying topic ARN publishes
+   * @returns the policy statements
    */
   getARNPolicy() {
-    return {
-      Sid: this.constructor.name + this.getName(),
-      Effect: "Allow",
-      Action: ["sns:Publish"],
-      Resource: ["*"]
-    };
+    return [
+      {
+        Sid: this.constructor.name + this.getName(),
+        Effect: "Allow",
+        Action: ["sns:Publish"],
+        Resource: ["*"]
+      },
+      {
+        Sid: this.constructor.name + this.getName() + "DenyTopics",
+        Effect: "Deny",
+        Action: ["sns:Publish"],
+        Resource: ["arn:aws:sns:*:*:*"]
+      }
+    ];
   }
 
   /**

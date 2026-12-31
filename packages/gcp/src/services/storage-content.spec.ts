@@ -215,6 +215,7 @@ class GCSStorageContentTest extends WebdaApplicationTest {
   @test
   async unauthenticatedModeKeepsCredentialsButSendsPlainRequests() {
     this.storage.parameters.unauthenticated = true;
+    this.storage.parameters.allowedEndpoints = ["http://127.0.0.1:4443"];
     this.storage.parameters.credentials = { client_email: "default@example.test", private_key: "default-key" };
     this.storage.parameters.credentialProfiles = {
       source: { credentials: { client_email: "source@example.test", private_key: "source-key" } }
@@ -237,6 +238,7 @@ class GCSStorageContentTest extends WebdaApplicationTest {
 
   @test
   async credentialProfilesSelectIndependentGcsClientsForTransfers() {
+    this.storage.parameters.allowedEndpoints = ["http://127.0.0.1:4443"];
     this.storage.parameters.credentialProfiles = {
       source: {
         projectId: "source-project",
@@ -317,13 +319,46 @@ class GCSStorageContentTest extends WebdaApplicationTest {
   @test
   urlEndpointCreatesCachedGcsClientWithProtocolAndPort() {
     const getRealBucket = Storage.prototype.getStorageBucket.bind(this.storage);
-    const first = getRealBucket(TEST_BUCKET, "http://127.0.0.1:4443");
+    // Endpoints are denied by default until explicitly listed in allowedEndpoints
+    assert.throws(
+      () => getRealBucket(TEST_BUCKET, "http://127.0.0.1:4443"),
+      /GCS content endpoint is not in allowedEndpoints/
+    );
+    assert.throws(
+      () => getRealBucket(TEST_BUCKET, "https://user:pass@storage.example.com"),
+      /Invalid GCS content endpoint URL/
+    );
+    assert.throws(() => getRealBucket(TEST_BUCKET, "ftp://storage.example.com"), /Invalid GCS content endpoint URL/);
+    assert.throws(() => getRealBucket(TEST_BUCKET, "not a url"), /Invalid GCS content endpoint URL/);
+
+    this.storage.parameters.allowedEndpoints = [
+      "not-a-valid-url",
+      "http://127.0.0.1:4443/",
+      "http://127.0.0.1:4444",
+      "https://storage.example.com:8443/base"
+    ];
+    assert.throws(
+      () => getRealBucket(TEST_BUCKET, "https://attacker.example.com"),
+      /GCS content endpoint is not in allowedEndpoints/
+    );
+    assert.throws(
+      () => getRealBucket(TEST_BUCKET, "https://storage.example.com:8443/other"),
+      /GCS content endpoint is not in allowedEndpoints/
+    );
+    const first = getRealBucket(TEST_BUCKET, "http://127.0.0.1:4443///");
     const again = getRealBucket(TEST_BUCKET, "http://127.0.0.1:4443");
     const secure = getRealBucket(TEST_BUCKET, "https://storage.example.com:8443");
     assert.strictEqual(first.storage, again.storage);
     assert.strictEqual((first.storage as any).baseUrl, "http://127.0.0.1:4443/storage/v1");
     assert.strictEqual((secure.storage as any).baseUrl, "https://storage.example.com:8443/storage/v1");
     assert.notStrictEqual(first.storage, secure.storage);
+    // Client cache is capped at 32 entries
+    const many = Array.from({ length: 34 }, (_, i) => `http://127.0.0.1:${5100 + i}`);
+    this.storage.parameters.allowedEndpoints = [...this.storage.parameters.allowedEndpoints, ...many];
+    for (const ep of many) {
+      getRealBucket(TEST_BUCKET, ep);
+    }
+    assert.strictEqual((this.storage as any).contentClients.size, 32);
     this.storage.parameters.endpoint = "https://storage.example.com:8443";
     assert.strictEqual(
       (getRealBucket(TEST_BUCKET, "https://storage.example.com:8443").storage as any).baseUrl,

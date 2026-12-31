@@ -469,7 +469,10 @@ export function toDns1123Label(name: string): string {
 export function deepMerge<T extends Record<string, any>>(target: T, source: Record<string, any> = {}): T {
   const result: Record<string, any> = { ...target };
   for (const [key, value] of Object.entries(source)) {
-    const current = result[key];
+    if (key === "__proto__" || key === "constructor" || key === "prototype") {
+      continue;
+    }
+    const current = Object.prototype.hasOwnProperty.call(result, key) ? result[key] : undefined;
     if (
       value !== null &&
       typeof value === "object" &&

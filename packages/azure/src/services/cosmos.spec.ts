@@ -800,4 +800,28 @@ class CosmosTest extends AzureTest {
       expect(cosmosQuery({ filter } as any).query).toBe(`SELECT * FROM c WHERE ${expected}`);
     }
   }
+
+  @test async limitZeroUninitializedClientAndStop() {
+    const store = useDynamicService<CosmosStore>("Cosmos");
+    const repo = store.getRepository(useModel("WebdaTest/Task"));
+    expect(await repo.query("LIMIT 0")).toEqual({ results: [] });
+
+    // Repository accessed before store.init() throws ServiceUnavailable
+    const uninit = new CosmosStore(
+      "UninitCosmos",
+      new CosmosStoreParameters().load({
+        endpoint: "https://example.documents.azure.com:443/",
+        key: "key",
+        database: "db",
+        container: "items"
+      })
+    );
+    const uninitRepo = uninit.getRepository(useModel("WebdaTest/Task"));
+    await expect(uninitRepo.get("missing")).rejects.toThrow(/CosmosStore is not initialized/);
+
+    // stop() disposes and clears client reference
+    await store.stop();
+    expect((store as any).client).toBeUndefined();
+    await store.init();
+  }
 }

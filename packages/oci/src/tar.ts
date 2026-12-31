@@ -168,9 +168,15 @@ export function comparePaths(a: string, b: string): number {
 export function withDirectories(entries: TarEntry[], directoryMode: number = 0o755): TarEntry[] {
   const byPath = new Map<string, TarEntry>();
   for (const entry of entries) {
+    if (entry.path.includes("\0") || entry.path.includes("\\")) {
+      throw new Error(`Unsafe archive path '${entry.path}'`);
+    }
     const path = trimSlashes(entry.path);
     if (!path) {
       continue;
+    }
+    if (path.split("/").includes("..")) {
+      throw new Error(`Unsafe archive path '${entry.path}'`);
     }
     if (byPath.has(path)) {
       throw new Error(`Duplicate entry '${path}' in the archive`);

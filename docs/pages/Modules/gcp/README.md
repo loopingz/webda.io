@@ -4,6 +4,7 @@ sidebar_label: "@webda/gcp"
 # gcp
 
 <!-- webda-video:webda-gcp -->
+
 [![Webda Google Cloud](https://i.ytimg.com/vi/qCatFx5sbsY/hqdefault.jpg)](https://www.youtube.com/watch?v=qCatFx5sbsY)
 <!-- /webda-video -->
 
@@ -154,9 +155,9 @@ worker only must process a message.
 }
 ```
 
-| Parameter             | Type   | Default | Required | Description                                                                   |
-| --------------------- | ------ | ------- | -------- | ----------------------------------------------------------------------------- |
-| `topic`               | string | —       | Yes      | Topic the messages are published to                                           |
+| Parameter             | Type   | Default | Required | Description                                                                    |
+| --------------------- | ------ | ------- | -------- | ------------------------------------------------------------------------------ |
+| `topic`               | string | —       | Yes      | Topic the messages are published to                                            |
 | `subscriptionOptions` | object | —       | No       | Options of the subscriptions the service creates (`CreateSubscriptionOptions`) |
 
 ## Cloud KMS
@@ -176,9 +177,10 @@ configuration secrets when it is installed: no service is needed to decrypt a `c
 }
 ```
 
-| Parameter    | Type   | Default             | Required | Description                                    |
-| ------------ | ------ | ------------------- | -------- | ---------------------------------------------- |
-| `defaultKey` | string | `WEBDA_GCP_KMS_KEY` | No       | Key used by `encrypt()` when it is given none  |
+| Parameter     | Type     | Default             | Required | Description                                                                               |
+| ------------- | -------- | ------------------- | -------- | ----------------------------------------------------------------------------------------- |
+| `defaultKey`  | string   | `WEBDA_GCP_KMS_KEY` | No       | Key used by `encrypt()` when it is given none                                             |
+| `allowedKeys` | string[] | —                   | No       | Additional KMS key resource names permitted during `decrypt()` (for key rotation pinning) |
 
 ## Reference
 

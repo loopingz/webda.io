@@ -468,12 +468,17 @@ test("SQLFilter COV", () => {
     expect(new SqlFilterImplementation({ sql: "subject + 3 = 4 OR topic * 3 > 3" }).query.toString()).toBe(
       "subject + 3 = 4 OR topic * 3 > 3"
     );
-    expect(new SqlFilterImplementation({ sql: 'subject NOT IN ["TEST", "TEST2"]' }).query.toString()).toBe(
+    expect(new SqlFilterImplementation({ sql: 'subject NOT IN ("TEST", "TEST2")' }).query.toString()).toBe(
       'subject NOT IN ("TEST","TEST2")'
     );
-    expect(new SqlFilterImplementation({ sql: 'subject IN [topic, "TEST2"]' }).query.toString()).toBe(
+    expect(new SqlFilterImplementation({ sql: 'subject IN (topic, "TEST2")' }).query.toString()).toBe(
       'subject IN (topic,"TEST2")'
     );
+    // Malformed CESQL syntax must fail closed instead of silently recovering to TRUE
+    expect(() => new SqlFilterImplementation({ sql: 'subject NOT IN ["TEST", "TEST2"]' })).toThrow(
+      /Invalid CESQL syntax/
+    );
+    expect(() => new SqlFilterImplementation({ sql: "subject === 'x'" })).toThrow(/Invalid CESQL syntax/);
     expect(new SqlFilterImplementation({ sql: 'UPPER(subject) LIKE "W?BDA"' }).query.toString()).toBe(
       'UPPER(subject) LIKE "W?BDA"'
     );

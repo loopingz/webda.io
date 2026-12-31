@@ -103,10 +103,10 @@ class S3BinaryTest extends WebdaAwsTest {
     const file = new MemoryBinaryFile(Buffer.from("redirect"), { name: "r.txt" });
     await file.getHashes();
     const info = file.toBinaryFileInfo();
-    // Nothing uploaded yet: get a signed PUT url
+    // Nothing uploaded yet: get a signed PUT url to a staging key
     let res = await this.binary.putRedirectUrl(user, "images", info);
     assert.strictEqual(res.method, "PUT");
-    assert.ok(res.url.includes(`/${Bucket}/${file.hash}/data?`));
+    assert.ok(res.url.includes(`/${Bucket}/_staging/`), res.url);
     assert.strictEqual(res.headers["Content-MD5"], Buffer.from(file.hash, "hex").toString("base64"));
     assert.strictEqual((user as any).images, undefined, "attached only once the upload is complete");
     // Pending but no data yet: still need to upload, completing is refused
@@ -116,8 +116,9 @@ class S3BinaryTest extends WebdaAwsTest {
       () => this.binary.completeUpload(user as any, "images", file.hash),
       (e: any) => e.getResponseCode() === 412
     );
-    // Uploaded: completing verifies the object and attaches it
-    await this.binary.putObject(this.binary._getKey(file.hash), "redirect");
+    // Uploaded to staging: completing verifies the object, promotes it to <hash>/data, and attaches it
+    const stagingKey = new URL(res.url).pathname.slice(`/${Bucket}/`.length);
+    await this.binary.putObject(stagingKey, "redirect");
     await this.binary.completeUpload(user as any, "images", file.hash);
     assert.strictEqual((user as any).images.hash, file.hash);
     // Data is there with the right challenge: no upload needed
@@ -141,10 +142,21 @@ class S3BinaryTest extends WebdaAwsTest {
     const policies = this.binary.getARNPolicy("plop");
     assert.strictEqual(policies.Resource[0], "arn:aws:s3:::webda-test");
     assert.strictEqual(policies.Resource[1], "arn:aws:s3:::webda-test/*");
+    assert.ok(!policies.Action.includes("s3:PutBucketAcl"));
+    assert.ok(!policies.Action.includes("s3:PutObjectAcl"));
     assert.deepStrictEqual(this.binary.getCloudFormation({ getDefaultTags: tags => tags ?? [] }), {
       binaryBucket: {
         Type: "AWS::S3::Bucket",
         Properties: {
+          PublicAccessBlockConfiguration: {
+            BlockPublicAcls: true,
+            BlockPublicPolicy: true,
+            IgnorePublicAcls: true,
+            RestrictPublicBuckets: true
+          },
+          BucketEncryption: {
+            ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: "AES256" } }]
+          },
           BucketName: "webda-test",
           Tags: []
         }

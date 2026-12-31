@@ -56,6 +56,13 @@ class FireStoreErrorsTest extends WebdaApplicationTest {
     requests.length = 0;
     assert.strictEqual((await repo.find(WebdaQL.parse("LIMIT 3"))).results.length, 3);
     assert.deepStrictEqual(requests, [3]);
+    // LIMIT 0 returns immediately without querying; omitted LIMIT defaults to 1000
+    assert.deepStrictEqual(await repo.find(WebdaQL.parse("LIMIT 0")), {
+      results: [],
+      filter: true,
+      continuationToken: undefined
+    });
+    assert.strictEqual((await repo.find(WebdaQL.parse(""))).results.length, 450);
   }
 
   @test
@@ -310,5 +317,15 @@ class FireStoreErrorsTest extends WebdaApplicationTest {
     };
     const found = await finder.find("gs://my-bucket/", { filterPattern: /\.json$/ });
     assert.deepStrictEqual(found, ["gs://my-bucket/keep.json"]);
+
+    // 5. FireStore.stop() clears client reference and swallows terminate error
+    const stopStore = new FireStore("fs-stop", new FireStoreParameters().load({ collection: "c" }));
+    stopStore.firestore = {
+      terminate: async () => {
+        throw new Error("already closed");
+      }
+    } as any;
+    await stopStore.stop();
+    assert.strictEqual(stopStore.firestore, undefined);
   }
 }

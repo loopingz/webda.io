@@ -410,4 +410,21 @@ class PasswordTest extends WebdaApplicationTest {
     await detached.change("current-pass", "another-pass");
     assert.ok(await detached.verify("another-pass"));
   }
+
+  @test
+  async setRejectsNonStringAndOversizedAndEscrowRequiresRevision() {
+    const pwd = new Password();
+    await assert.rejects(() => pwd.set(123 as any), PasswordPolicyError);
+    await assert.rejects(() => pwd.set("a".repeat(5000)), /at most 1024 bytes/);
+    const user = await this.createUser();
+    (user as any).keys = { isSetup: () => true, hasEscrow: (k: string) => k === "password" };
+    await assert.rejects(
+      () => user.password.changeFrom("net", "current-pass", "another-pass"),
+      WebdaError.PreconditionFailed
+    );
+    await assert.rejects(
+      () => user.password.changeFrom("net", "wrong-pass", "another-pass", { "keys.__revision": 1 }),
+      WebdaError.Forbidden
+    );
+  }
 }

@@ -95,6 +95,7 @@ describe("relational stores of several instances", () => {
 
   it("write the attributes of a patch without a transaction", async () => {
     const { repository, ran } = recorded({});
+    expect((repository as any).tableRef()).toBe("docs");
     await repository.patch("a", { tags: { only: 1 }, __type: "Other" });
     await repository.patch("a", undefined);
     expect(ran).toEqual([

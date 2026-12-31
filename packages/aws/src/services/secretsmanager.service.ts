@@ -1,5 +1,5 @@
 import { DeleteSecretRequest, SecretsManager } from "@aws-sdk/client-secrets-manager";
-import { ConfigurationProvider, SecretString, Service, ServiceParameters } from "@webda/core";
+import { ConfigurationProvider, SecretString, Service, ServiceParameters, WebdaError } from "@webda/core";
 import { AWSServiceParameters, getAWSClientConfig, loadAWSParameters } from "./aws-parameters.js";
 
 /**
@@ -25,6 +25,15 @@ export class AWSSecretsManagerParameters extends ServiceParameters implements AW
    * @default "us-east-1"
    */
   region?: string;
+  /**
+   * Optional secret name prefix to scope the generated IAM policy resource ARN
+   */
+  secretPrefix?: string;
+  /**
+   * Grant write actions (`CreateSecret`, `PutSecretValue`, `DeleteSecret`) in the generated IAM policy
+   * @default false
+   */
+  allowWrite?: boolean;
 
   /**
    * @override
@@ -150,6 +159,9 @@ export default class AWSSecretsManager<T extends AWSSecretsManagerParameters = A
     const res = await this._client.getSecretValue({
       SecretId
     });
+    if (res.SecretString === undefined) {
+      throw new WebdaError.CodeError("SECRET_NOT_STRING", `Secret '${SecretId}' does not contain a SecretString`);
+    }
     return JSON.parse(res.SecretString);
   }
 
@@ -160,11 +172,16 @@ export default class AWSSecretsManager<T extends AWSSecretsManagerParameters = A
    */
   getARNPolicy(accountId: string) {
     const region = this.parameters.region || "us-east-1";
+    const prefix = this.parameters.secretPrefix ? `${this.parameters.secretPrefix}*` : "*";
+    const actions = ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"];
+    if (this.parameters.allowWrite) {
+      actions.push("secretsmanager:CreateSecret", "secretsmanager:PutSecretValue", "secretsmanager:DeleteSecret");
+    }
     return {
       Sid: this.constructor.name + this.getName(),
       Effect: "Allow",
-      Action: ["secretsmanager:*"],
-      Resource: ["arn:aws:secretsmanager:" + region + ":" + accountId + ":secret:*"]
+      Action: actions,
+      Resource: [`arn:aws:secretsmanager:${region}:${accountId}:secret:${prefix}`]
     };
   }
 }

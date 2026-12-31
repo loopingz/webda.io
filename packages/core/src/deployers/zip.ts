@@ -88,6 +88,15 @@ export function writeZip(zipPath: string, entries: ZipEntry[]): number {
   };
   try {
     for (const entry of entries) {
+      if (
+        !entry.target ||
+        entry.target.includes("\0") ||
+        entry.target.includes("\\") ||
+        entry.target.startsWith("/") ||
+        entry.target.split("/").includes("..")
+      ) {
+        throw new Error(`Unsafe zip entry target: ${entry.target}`);
+      }
       const data = entry.source !== undefined ? readFileSync(entry.source) : Buffer.from(entry.content ?? "");
       const deflated = deflateRawSync(data);
       // Store the file if compression does not help

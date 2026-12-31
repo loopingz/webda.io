@@ -872,6 +872,14 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     return bindValues(this.dialect, args, () => this.duplicateExpression(filter).toString());
   }
 
+  /**
+   * SQL table reference interpolated into queries; overridden by relational repositories to quote the identifier
+   * @returns the table reference
+   */
+  protected tableRef(): string {
+    return this.table;
+  }
+
   /** @override — use SQL WHERE clause instead of in-memory scan */
   async query(queryStr: string | any): Promise<{ results: InstanceType<T>[]; continuationToken?: string }> {
     const WebdaQLMod = await import("@webda/ql");
@@ -896,12 +904,15 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     }
     // The key last: a page counts the rows before it, their order must be the same each time
     sql += ` ORDER BY ${[...order, ...keys].join(", ")}`;
-    const limit = (parsed as any).limit || 1000;
+    const limit = (parsed as any).limit ?? 1000;
+    if (limit === 0) {
+      return { results: [], continuationToken: undefined };
+    }
     sql += ` LIMIT ${limit}`;
     if (offset) {
       sql += ` OFFSET ${offset}`;
     }
-    const res = await this.executeRead(`SELECT * FROM ${this.table} WHERE ${sql}`, args);
+    const res = await this.executeRead(`SELECT * FROM ${this.tableRef()} WHERE ${sql}`, args);
     const results = res.rows.map(r => this.fromJSON(this.dialect.decode(r.data)));
     return {
       results,
@@ -1055,7 +1066,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
       sortKeys[alias] ??= [`"m${i}"`];
     });
     const filter = this.filterSQL(query.filter, args);
-    let sql = `SELECT ${columns.join(", ")} FROM ${this.table} WHERE ${where ? `${where} AND (${filter})` : filter}`;
+    let sql = `SELECT ${columns.join(", ")} FROM ${this.tableRef()} WHERE ${where ? `${where} AND (${filter})` : filter}`;
     if (groupColumns.length) {
       sql += ` GROUP BY ${groupColumns.join(", ")}`;
     }
@@ -1127,12 +1138,12 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   buildCountSQL(filter: WebdaQL.Expression, max: number | undefined, args: any[]): string {
     const where = this.getFilterCondition(filter, args);
     if (max === undefined) {
-      return `SELECT COUNT(*) AS n FROM ${this.table} WHERE ${where}`;
+      return `SELECT COUNT(*) AS n FROM ${this.tableRef()} WHERE ${where}`;
     }
     if (!Number.isSafeInteger(max) || max <= 0) {
       throw new Error(`Invalid count max: ${max}`);
     }
-    return `SELECT COUNT(*) AS n FROM (SELECT 1 FROM ${this.table} WHERE ${where} LIMIT ${max + 1}) s`;
+    return `SELECT COUNT(*) AS n FROM (SELECT 1 FROM ${this.tableRef()} WHERE ${where} LIMIT ${max + 1}) s`;
   }
 
   /** @override COUNT(*) over the data JSON column */
@@ -1164,7 +1175,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     // The WHERE is kept on the outer statement: a row that stopped matching since the sub-select is left alone
     const columns = this.keyColumns();
     const keys = columns.length === 1 ? columns[0] : `(${columns.join(", ")})`;
-    return `${where} AND ${keys} IN (SELECT ${columns.join(", ")} FROM ${this.table} WHERE ${where} LIMIT ${statement.limit})`;
+    return `${where} AND ${keys} IN (SELECT ${columns.join(", ")} FROM ${this.tableRef()} WHERE ${where} LIMIT ${statement.limit})`;
   }
 
   /**
@@ -1175,7 +1186,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     const parsed = await this.parseStatement("DELETE", statement, params);
     const args: any[] = [];
     const condition = this.getStatementCondition(parsed, args);
-    return (await this.execute(`DELETE FROM ${this.table} WHERE ${condition}`, args)).rowCount;
+    return (await this.execute(`DELETE FROM ${this.tableRef()} WHERE ${condition}`, args)).rowCount;
   }
 
   /**
@@ -1189,10 +1200,10 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   async updateMany(statement: string | WebdaQL.Query, params?: WebdaQL.QueryParameters): Promise<number> {
     const parsed = await this.parseStatement("UPDATE", statement, params);
     const values: any[] = [];
-    const data = this.dialect.bulkAssign(this.table, parsed.assignments!, values);
+    const data = this.dialect.bulkAssign(this.tableRef(), parsed.assignments!, values);
     return (
       await this.execute(
-        `UPDATE ${this.table} SET data = ${data} WHERE ${this.getStatementCondition(parsed, values)}`,
+        `UPDATE ${this.tableRef()} SET data = ${data} WHERE ${this.getStatementCondition(parsed, values)}`,
         values
       )
     ).rowCount;

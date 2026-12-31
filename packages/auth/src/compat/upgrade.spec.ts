@@ -11,6 +11,12 @@ class CustomIdent extends Ident {}
 
 @suite
 class V3UpgradeTest extends EmailTest {
+  /** @override */
+  async beforeEach() {
+    await super.beforeEach();
+    this.auth.getParameters().compatibility = { v3: true };
+  }
+
   /**
    * @returns the raw storage of the auth store
    */

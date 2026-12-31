@@ -95,6 +95,11 @@ export class StorageParameters extends CloudBinaryParameters {
    * Specify endpoint for GCS
    */
   endpoint?: string;
+  /**
+   * Allowlist of endpoints selectable through `?endpoint=` in content URLs.
+   * URL-selected endpoints are rejected unless matched against this list.
+   */
+  allowedEndpoints?: string[];
   /** Default service account credentials, otherwise application default credentials are used. */
   credentials?: StorageOptions["credentials"];
   /** Path to the default service account key file. */
@@ -510,6 +515,19 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
   }
 
   /**
+   * Strip trailing slashes from an endpoint URL in linear time
+   * @param value - URL string
+   * @returns URL string without trailing slashes
+   */
+  protected stripTrailingSlashes(value: string): string {
+    let end = value.length;
+    while (end > 0 && value.charCodeAt(end - 1) === 47) {
+      end--;
+    }
+    return end === value.length ? value : value.slice(0, end);
+  }
+
+  /**
    * Return the Google Bucket directly
    *
    * @param bucket - name of the bucket default to the one predefined
@@ -521,7 +539,35 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
     if (!endpoint && !credential) {
       return this.storage.bucket(bucket);
     }
-    const cacheKey = JSON.stringify([endpoint, credential]);
+    let normalizedEndpoint = endpoint;
+    if (endpoint) {
+      let parsed: URL;
+      try {
+        parsed = new URL(endpoint);
+      } catch {
+        throw new WebdaError.BadRequest("Invalid GCS content endpoint URL");
+      }
+      if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.username || parsed.password) {
+        throw new WebdaError.BadRequest("Invalid GCS content endpoint URL");
+      }
+      normalizedEndpoint = this.stripTrailingSlashes(endpoint);
+      const allowed = this.parameters.allowedEndpoints;
+      const isAllowed =
+        Array.isArray(allowed) &&
+        allowed.some(entry => {
+          const clean = this.stripTrailingSlashes(entry);
+          if (clean === normalizedEndpoint) return true;
+          try {
+            return new URL(clean).origin === parsed.origin && parsed.pathname === "/";
+          } catch {
+            return false;
+          }
+        });
+      if (!isAllowed) {
+        throw new WebdaError.BadRequest("GCS content endpoint is not in allowedEndpoints");
+      }
+    }
+    const cacheKey = JSON.stringify([normalizedEndpoint, credential]);
     let storage = this.contentClients.get(cacheKey);
     if (!storage) {
       let authOptions: Pick<StorageOptions, "credentials" | "keyFilename" | "projectId"> = {
@@ -536,10 +582,14 @@ export default class Storage<T extends StorageParameters = StorageParameters> ex
         authOptions = SecretString.unwrap(this.parameters.credentialProfiles![credential]);
         authOptions.projectId ??= this.parameters.projectId;
       }
-      storage = this.createClient(authOptions, endpoint ?? this.parameters.endpoint);
+      storage = this.createClient(authOptions, normalizedEndpoint ?? this.parameters.endpoint);
       // The SDK gives STORAGE_EMULATOR_HOST priority for baseUrl even when
       // apiEndpoint is explicit. A URL-selected endpoint must win for this client.
-      if (endpoint) storage.baseUrl = `${endpoint}/storage/v1`;
+      if (normalizedEndpoint) storage.baseUrl = `${normalizedEndpoint}/storage/v1`;
+      // Cap cached clients so distinct combinations cannot grow memory unboundedly
+      if (this.contentClients.size >= 32) {
+        this.contentClients.delete(this.contentClients.keys().next().value!);
+      }
       this.contentClients.set(cacheKey, storage);
     }
     return storage.bucket(bucket);

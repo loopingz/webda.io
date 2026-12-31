@@ -173,9 +173,9 @@ export class HttpServerParameters extends ServiceParameters {
    */
   upgradeTimeout?: number;
   /**
-   * Connections accepted at the same time, the next ones are refused
+   * Connections accepted at the same time, the next ones are refused; 0 removes the limit
    *
-   * No limit by default: the right value depends on the instance, and a limit set too low refuses legitimate clients.
+   * @default 1000
    */
   maxConnections?: number;
   /**
@@ -312,6 +312,7 @@ export class HttpServerParameters extends ServiceParameters {
   ): this {
     super.load(params);
     this.requestLimit ??= 10 * 1024 * 1024;
+    this.maxConnections ??= 1000;
     this.trustedProxies = parseTrustedProxies(params.trustedProxies);
     this.clientAuth ??= this.clientCa ? "optional" : "none";
     this.healthPath ??= process.env.WEBDA_HEALTH_PATH || undefined;
@@ -867,7 +868,8 @@ export class HttpServer<
     const bodyTimeout = getBodyTimeout(params.requestTimeout);
     server.requestTimeout = bodyTimeout === 0 || bodyTimeout > requestTimeout ? bodyTimeout : requestTimeout;
     for (const limit of SERVER_LIMITS) {
-      const value = params[limit] ?? limits[limit];
+      const raw = params[limit];
+      const value = limit === "maxConnections" && raw === 0 ? undefined : (raw ?? limits[limit]);
       if (server[limit] !== value) {
         server[limit] = value!;
       }
@@ -1377,6 +1379,34 @@ export class HttpServer<
   }
 
   /**
+   * Allowed `Host` values for {@link redirectPlainHttp}, derived from configured website origins.
+   * Empty map when no website is configured (e.g. local dev server).
+   * @returns map of lowercase `host[:port]` to canonical `host[:port]`
+   */
+  protected getAllowedRedirectHosts(): Map<string, string> {
+    const hosts = new Map<string, string>();
+    let raw = (this.parameters as any)?.website;
+    if (raw === undefined) {
+      try {
+        raw = (useCore()?.getConfiguration()?.parameters as any)?.website;
+      } catch {
+        // Outside an InstanceStorage context (e.g. standalone unit test)
+      }
+    }
+    const entries = Array.isArray(raw) ? raw : raw ? [raw] : [];
+    for (const entry of entries) {
+      if (typeof entry !== "string" || entry.startsWith("regex:")) continue;
+      try {
+        const u = new URL(entry.includes("://") ? entry : `https://${entry}`);
+        hosts.set(u.host.toLowerCase(), u.host);
+      } catch {
+        // Ignore unparseable pattern entries
+      }
+    }
+    return hosts;
+  }
+
+  /**
    * Accept plain HTTP on a TLS port. TLS handshakes go to the TLS server as
    * before; anything else gets a 308 redirect to the same URL over https,
    * where a browser typing `localhost:<port>` would otherwise get an empty
@@ -1396,9 +1426,16 @@ export class HttpServer<
     const handshake = listeners[0] as (socket: Socket) => void;
     const redirect = (this.redirectServer = createServer((req, res) => {
       this.limitUnreadBody(req, res);
-      const safeHost = /^[a-zA-Z0-9.:-]+$/.test(req.headers.host!) ? req.headers.host : "localhost";
-      const safePath = (req.url ?? "/").replace(/^\/+/, "/");
-      res.writeHead(308, { Location: `https://${safeHost}${safePath}` });
+      const rawHost = req.headers.host ?? "";
+      const validSyntax = /^[a-zA-Z0-9.:-]+$/.test(rawHost);
+      const allowedHosts = this.getAllowedRedirectHosts();
+      const matchedAllowed = allowedHosts.size > 0 ? allowedHosts.get(rawHost.toLowerCase()) : undefined;
+      const safeHost =
+        matchedAllowed ??
+        (validSyntax && allowedHosts.size === 0 ? rawHost : (allowedHosts.values().next().value ?? "localhost"));
+      const rawPath = req.url ?? "/";
+      const safePath = rawPath.startsWith("/") ? rawPath.replace(/^[/\\]+/, "/") : "/";
+      res.writeHead(308, { Location: `https://${safeHost}${safePath}`, "Cache-Control": "no-store" });
       res.end();
     }));
     // It never listens, so nothing else ends a connection that stops sending

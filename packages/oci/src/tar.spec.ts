@@ -57,6 +57,12 @@ class TarTest {
         ]),
       /Duplicate/
     );
+    for (const unsafe of ["a\0b", "a\\b", "a/../b"]) {
+      assert.throws(
+        () => withDirectories([{ path: unsafe, type: "file", mode: 0o644, content: Buffer.from("") }]),
+        /Unsafe archive path/
+      );
+    }
   }
 
   @test

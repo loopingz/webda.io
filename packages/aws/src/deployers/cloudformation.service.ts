@@ -532,6 +532,15 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
       this.template.Resources[`${resPrefix}Bucket`] = {
         Type: "AWS::S3::Bucket",
         Properties: {
+          PublicAccessBlockConfiguration: {
+            BlockPublicAcls: true,
+            BlockPublicPolicy: true,
+            IgnorePublicAcls: true,
+            RestrictPublicBuckets: true
+          },
+          BucketEncryption: {
+            ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: "AES256" } }]
+          },
           ...Bucket,
           BucketName: DomainName,
           Tags: this.getDefaultTags(Bucket.Tags)

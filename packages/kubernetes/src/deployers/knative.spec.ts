@@ -125,6 +125,11 @@ class KnativeDeployerTest extends WebdaApplicationTest {
     // The base is not modified
     assert.deepStrictEqual(base, { a: { b: 1, c: [1, 2] }, d: "x", e: null });
     assert.deepStrictEqual(deepMerge(base), base);
+    // Prototype pollution keys are ignored
+    const malicious = JSON.parse('{"__proto__":{"polluted":true},"constructor":{"x":1},"prototype":{"y":2},"z":9}');
+    const safe = deepMerge({ a: 1 }, malicious);
+    assert.deepStrictEqual(safe, { a: 1, z: 9 });
+    assert.strictEqual(({} as any).polluted, undefined);
   }
 
   @test

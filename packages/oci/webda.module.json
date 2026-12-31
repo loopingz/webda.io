@@ -228,7 +228,8 @@
             "type": "string"
           },
           "user": {
-            "description": "User the container runs as, the base image one by default",
+            "default": "1000:1000",
+            "description": "User the container runs as; set to `\"\"` to keep the base image user",
             "type": "string"
           },
           "workdir": {

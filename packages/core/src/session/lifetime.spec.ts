@@ -303,19 +303,25 @@ class SessionLifetimeTest extends WebdaApplicationTest {
     const legacy = { userId: "u1", identUsed: "a@b.c:email", mfa: "none", amr: ["pwd"] };
     // No expiry and no identifier: accepted while it is younger than the idle lifetime, then given both
     const crypto = useCrypto();
-    delete crypto.keys[crypto.current].v;
-    const { id, keys } = await crypto.getCurrentKeys();
-    const sign = (claims: object) => jwt.sign(claims, keys.symetric, { algorithm: "HS256", keyid: `S${id}` });
-    const cookie = sign(legacy);
-    const next = await this.request(cookie);
-    assert.ok(next.session.isLogged());
-    assert.ok(next.session.sid);
-    // When its user logged in is unknown: it lives from now on, but is not a recent login
-    assert.strictEqual(next.session.authAt, undefined);
-    assert.ok(Date.now() - next.session.firstSeenAt! < 60000);
-    assert.ok(this.claims(next.cookie).exp);
-    const old = sign({ ...legacy, iat: Math.floor((Date.now() - 8 * DAY) / 1000) });
-    assert.ok(!(await this.load(old)).isLogged());
+    const prevLegacyTokens = crypto.getParameters().legacyTokens;
+    crypto.getParameters().legacyTokens = true;
+    try {
+      delete crypto.keys[crypto.current].v;
+      const { id, keys } = await crypto.getCurrentKeys();
+      const sign = (claims: object) => jwt.sign(claims, keys.symetric, { algorithm: "HS256", keyid: `S${id}` });
+      const cookie = sign(legacy);
+      const next = await this.request(cookie);
+      assert.ok(next.session.isLogged());
+      assert.ok(next.session.sid);
+      // When its user logged in is unknown: it lives from now on, but is not a recent login
+      assert.strictEqual(next.session.authAt, undefined);
+      assert.ok(Date.now() - next.session.firstSeenAt! < 60000);
+      assert.ok(this.claims(next.cookie).exp);
+      const old = sign({ ...legacy, iat: Math.floor((Date.now() - 8 * DAY) / 1000) });
+      assert.ok(!(await this.load(old)).isLogged());
+    } finally {
+      crypto.getParameters().legacyTokens = prevLegacyTokens;
+    }
   }
 
   @test

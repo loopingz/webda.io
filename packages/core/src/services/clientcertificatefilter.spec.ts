@@ -62,6 +62,15 @@ class ClientCertificateFilterTest {
     );
     assert.strictEqual(await single.checkRequest(context("/admin/users", true)), true);
     assert.strictEqual(await single.checkRequest(context("/users", true)), false);
+    const slow = new ClientCertificateFilter(
+      "slow",
+      new ClientCertificateFilterParameters().load({ paths: ["^/(a+)+$"] })
+    );
+    slow.resolve();
+    await assert.rejects(
+      () => slow.checkRequest(context("/" + "a".repeat(32) + "!", true)),
+      /Client certificate path pattern evaluation timed out/
+    );
   }
 }
 

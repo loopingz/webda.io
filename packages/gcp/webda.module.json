@@ -194,6 +194,13 @@
         "additionalProperties": false,
         "description": "Parameters for the KMS Service",
         "properties": {
+          "allowedKeys": {
+            "description": "Additional KMS key resource names permitted during {@link GCPKMSService.decrypt} (for key rotation).\nWhen `defaultKey` or `allowedKeys` is configured, ciphertexts targeting any other key are rejected.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "defaultKey": {
             "description": "Encryption key to use by default (falls back to the `WEBDA_GCP_KMS_KEY` environment variable)",
             "type": "string"
@@ -683,10 +690,6 @@
           },
           "Blob": {
             "additionalProperties": false,
-            "type": "object"
-          },
-          "Blob$2": {
-            "additionalProperties": false,
             "description": "The **`Blob`** interface represents a blob, which is a file-like object of immutable, raw data; they can be read as text or binary data, or converted into a ReadableStream so its methods can be used for processing the data.\n\n[MDN Reference](https://developer.mozilla.org/docs/Web/API/Blob)",
             "type": "object"
           },
@@ -1053,11 +1056,6 @@
           },
           "FormData": {
             "additionalProperties": false,
-            "description": "Provides a way to easily construct a set of key/value pairs representing form fields and their values, which can then be easily sent using fetch().",
-            "type": "object"
-          },
-          "FormData$2": {
-            "additionalProperties": false,
             "description": "The **`FormData`** interface provides a way to construct a set of key/value pairs representing form fields and their values, which can be sent using the fetch(), XMLHttpRequest.send() or navigator.sendBeacon() methods. It uses the same format a form would use if the encoding type were set to \"multipart/form-data\".\n\n[MDN Reference](https://developer.mozilla.org/docs/Web/API/FormData)",
             "type": "object"
           },
@@ -1138,7 +1136,7 @@
                     "$ref": "#/definitions/ReadableStream%3Cany%3E"
                   },
                   {
-                    "$ref": "#/definitions/Blob%242"
+                    "$ref": "#/definitions/Blob"
                   },
                   {
                     "$ref": "#/definitions/ArrayBufferView%3CArrayBuffer%3E"
@@ -1150,10 +1148,10 @@
                     "type": "string"
                   },
                   {
-                    "$ref": "#/definitions/FormData%242"
+                    "$ref": "#/definitions/FormData"
                   },
                   {
-                    "$ref": "#/definitions/URLSearchParams%242"
+                    "$ref": "#/definitions/URLSearchParams"
                   }
                 ],
                 "description": "A BodyInit object or null to set request's body."
@@ -1227,13 +1225,7 @@
                     "$ref": "#/definitions/URLSearchParams"
                   },
                   {
-                    "$ref": "#/definitions/Blob%242"
-                  },
-                  {
                     "$ref": "#/definitions/File"
-                  },
-                  {
-                    "$ref": "#/definitions/FormData%242"
                   },
                   {
                     "$ref": "#/definitions/ReadableStream%3Cany%3E"
@@ -1243,9 +1235,6 @@
                   },
                   {
                     "$ref": "#/definitions/ArrayBufferView%3CArrayBufferLike%3E"
-                  },
-                  {
-                    "$ref": "#/definitions/URLSearchParams%242"
                   },
                   {
                     "$ref": "#/definitions/subscriptionOptions%232%263%24gaxOpts%232%24resumableUpload%232%24auth%232%24transporter%24defaults%24data%2331"
@@ -3776,10 +3765,6 @@
           },
           "URLSearchParams": {
             "additionalProperties": false,
-            "type": "object"
-          },
-          "URLSearchParams$2": {
-            "additionalProperties": false,
             "description": "The **`URLSearchParams`** interface defines utility methods to work with the query string of a URL.\n\n[MDN Reference](https://developer.mozilla.org/docs/Web/API/URLSearchParams)",
             "type": "object"
           },
@@ -3857,6 +3842,12 @@
             "type": "object"
           },
           "subscriptionOptions#2&2$messageTransforms#3[]$aiInference#3$unstructuredInference#3$parameters#3$fields#3": {
+            "additionalProperties": {
+              "$ref": "#/definitions/IValue"
+            },
+            "type": "object"
+          },
+          "subscriptionOptions#2&2$messageTransforms#3[]$aiInference#3$unstructuredInference#3$parameters#3$fields#3$[key: string]$structValue#3$fields#3": {
             "additionalProperties": {
               "$ref": "#/definitions/IValue"
             },
@@ -5069,10 +5060,6 @@
           },
           "Blob": {
             "additionalProperties": false,
-            "type": "object"
-          },
-          "Blob$2": {
-            "additionalProperties": false,
             "description": "The **`Blob`** interface represents a blob, which is a file-like object of immutable, raw data; they can be read as text or binary data, or converted into a ReadableStream so its methods can be used for processing the data.\n\n[MDN Reference](https://developer.mozilla.org/docs/Web/API/Blob)",
             "type": "object"
           },
@@ -5269,11 +5256,6 @@
           },
           "FormData": {
             "additionalProperties": false,
-            "description": "Provides a way to easily construct a set of key/value pairs representing form fields and their values, which can then be easily sent using fetch().",
-            "type": "object"
-          },
-          "FormData$2": {
-            "additionalProperties": false,
             "description": "The **`FormData`** interface provides a way to construct a set of key/value pairs representing form fields and their values, which can be sent using the fetch(), XMLHttpRequest.send() or navigator.sendBeacon() methods. It uses the same format a form would use if the encoding type were set to \"multipart/form-data\".\n\n[MDN Reference](https://developer.mozilla.org/docs/Web/API/FormData)",
             "type": "object"
           },
@@ -5354,7 +5336,7 @@
                     "$ref": "#/definitions/ReadableStream%3Cany%3E"
                   },
                   {
-                    "$ref": "#/definitions/Blob%242"
+                    "$ref": "#/definitions/Blob"
                   },
                   {
                     "$ref": "#/definitions/ArrayBufferView%3CArrayBuffer%3E"
@@ -5366,10 +5348,10 @@
                     "type": "string"
                   },
                   {
-                    "$ref": "#/definitions/FormData%242"
+                    "$ref": "#/definitions/FormData"
                   },
                   {
-                    "$ref": "#/definitions/URLSearchParams%242"
+                    "$ref": "#/definitions/URLSearchParams"
                   }
                 ],
                 "description": "A BodyInit object or null to set request's body."
@@ -5443,13 +5425,7 @@
                     "$ref": "#/definitions/URLSearchParams"
                   },
                   {
-                    "$ref": "#/definitions/Blob%242"
-                  },
-                  {
                     "$ref": "#/definitions/File"
-                  },
-                  {
-                    "$ref": "#/definitions/FormData%242"
                   },
                   {
                     "$ref": "#/definitions/ReadableStream%3Cany%3E"
@@ -5459,9 +5435,6 @@
                   },
                   {
                     "$ref": "#/definitions/ArrayBufferView%3CArrayBufferLike%3E"
-                  },
-                  {
-                    "$ref": "#/definitions/URLSearchParams%242"
                   },
                   {
                     "$ref": "#/definitions/credentialProfiles%232%24%5Bkey%3A%20string%5D%24credentials%235%24transporterOptions%232%24data%2331"
@@ -6435,10 +6408,6 @@
           },
           "URLSearchParams": {
             "additionalProperties": false,
-            "type": "object"
-          },
-          "URLSearchParams$2": {
-            "additionalProperties": false,
             "description": "The **`URLSearchParams`** interface defines utility methods to work with the query string of a URL.\n\n[MDN Reference](https://developer.mozilla.org/docs/Web/API/URLSearchParams)",
             "type": "object"
           },
@@ -6988,6 +6957,13 @@
         },
         "description": "Configuration for {@link Storage}",
         "properties": {
+          "allowedEndpoints": {
+            "description": "Allowlist of endpoints selectable through `?endpoint=` in content URLs.\nURL-selected endpoints are rejected unless matched against this list.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "bucket": {
             "description": "Bucket to store binaries in",
             "type": "string"

@@ -439,7 +439,7 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     const upload = await this.newContext(content);
     upload.setParameters({ hash, token: res!.url.split("token=")[1] });
     try {
-      await this.binary.storeBinary(upload);
+      await assert.rejects(() => this.binary.storeBinary(upload), WebdaError.Conflict);
     } finally {
       stub.mockRestore();
       syncBuiltinESMExports();
@@ -706,6 +706,24 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     );
     const query = new URL(link, "http://test.webda.io").searchParams;
     assert.strictEqual(query.get("content-type"), "image/svg+xml; charset=utf-8");
+    // Signed download tokens bind their mimetype in the JWT: query spoofing is ignored
+    {
+      const ctx: WebContext = await this.newContext();
+      ctx.setParameters({ hash, token: query.get("token"), "content-type": "text/html" });
+      let headers: any;
+      const out = Object.assign(new PassThrough(), {
+        writeHead: (_code: number, sentHeaders: any) => {
+          Object.entries(sentHeaders).forEach(([name, value]) => http.validateHeaderValue(name, value as string));
+          headers = sentHeaders;
+        }
+      });
+      out.resume();
+      (ctx as any)._stream = out;
+      await this.binary.downloadBinaryLink(ctx);
+      assert.strictEqual(headers["Content-Type"], "image/svg+xml; charset=utf-8");
+    }
+    // Legacy download token without signed mimetype still sanitizes query parameter safely
+    const legacyToken = await this.binary.getToken(hash, "GET", 60);
     for (const [sent, served] of [
       [query.get("content-type"), "image/svg+xml; charset=utf-8"],
       ["text/html\r\nSet-Cookie: a=b", "application/octet-stream"],
@@ -713,7 +731,7 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
       [undefined, "application/octet-stream"]
     ]) {
       const ctx: WebContext = await this.newContext();
-      ctx.setParameters({ hash, token: query.get("token"), "content-type": sent });
+      ctx.setParameters({ hash, token: legacyToken, "content-type": sent });
       let headers: any;
       const out = Object.assign(new PassThrough(), {
         writeHead: (_code: number, sentHeaders: any) => {
@@ -1217,5 +1235,99 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     await this.binary.delete(stored, "profile");
     assert.strictEqual(await this.binary.getUsageCount(hash), 0);
     assert.ok(!fs.existsSync(this.binary._getPath(hash)));
+  }
+
+  @test
+  async securityEdgeCasesForCheckPathAndCollisions() {
+    // 1. checkPath when parameters.folder does not yet exist
+    const origFolder = this.binary.getParameters().folder;
+    const missingFolder = path.join(os.tmpdir(), `webda-missing-${Date.now()}`);
+    this.binary.getParameters().folder = missingFolder;
+    try {
+      const ok = (this.binary as any).checkPath(`file://${missingFolder}/sub/data`);
+      assert.strictEqual(ok, path.resolve(missingFolder, "sub", "data"));
+    } finally {
+      this.binary.getParameters().folder = origFolder;
+    }
+
+    // 2. storeBinary: existing data with mismatched bytes triggers 409 Conflict, unexpected openSync error propagates
+    const user = await ImageUser.create({ displayName: "collision" } as any);
+    const content = "binary-collision-test";
+    const { hash, challenge } = await this.hashes(content);
+    const res = await this.binary.putRedirectUrl(
+      user,
+      "images",
+      { hash, challenge, size: content.length, name: "c.txt" } as any,
+      await this.newContext()
+    );
+    const token = res!.url.split("token=")[1];
+    const hashDir = this.binary._getPath(hash);
+    const dataPath = this.binary._getPath(hash, "data");
+    fs.mkdirSync(hashDir, { recursive: true });
+    fs.writeFileSync(dataPath, "different-stored-bytes");
+
+    const upload1 = await this.newContext(content);
+    upload1.setParameters({ hash, token });
+    await assert.rejects(() => this.binary.storeBinary(upload1), WebdaError.Conflict);
+
+    const eacces = Object.assign(new Error("denied"), { code: "EACCES" });
+    const origOpen = fsMutable.openSync;
+    const openSpy = vi.spyOn(fsMutable, "openSync").mockImplementation((p: any, flags: any, ...rest: any[]) => {
+      if (p === dataPath && typeof flags === "number" && (flags & fs.constants.O_CREAT) === 0) throw eacces;
+      return (origOpen as any)(p, flags, ...rest);
+    });
+    syncBuiltinESMExports();
+    try {
+      const upload2 = await this.newContext(content);
+      upload2.setParameters({ hash, token });
+      await assert.rejects(
+        () => this.binary.storeBinary(upload2),
+        err => err === eacces
+      );
+      // 3. store(): unexpected openSync error propagates
+      await assert.rejects(
+        () => this.binary.store(user, "images", new MemoryBinaryFile(Buffer.from(content), { name: "c.txt" })),
+        err => err === eacces
+      );
+    } finally {
+      openSpy.mockRestore();
+      syncBuiltinESMExports();
+    }
+
+    // 4. _store(): EEXIST resolves gracefully; non-EEXIST stream error rejects
+    await this.binary._store(new MemoryBinaryFile(Buffer.from(content), { name: "c.txt" }), user, "images");
+    const wsSpy = vi.spyOn(fsMutable, "createWriteStream").mockImplementationOnce(() => {
+      const ws = new PassThrough();
+      queueMicrotask(() => ws.destroy(eacces));
+      return ws as any;
+    });
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(
+        () => this.binary._store(new MemoryBinaryFile(Buffer.from(content), { name: "c.txt" }), user, "images"),
+        err => err === eacces
+      );
+    } finally {
+      wsSpy.mockRestore();
+      syncBuiltinESMExports();
+    }
+
+    // 5. store(): colliding hash with different challenge rejects with 409 Conflict; different hash passes branch
+    fs.writeFileSync(dataPath, content);
+    const verifiedSpy = vi
+      .spyOn(this.binary as any, "verifiedHashes")
+      .mockResolvedValueOnce({ hash, challenge: "0".repeat(32) });
+    try {
+      const fakeFile = new MemoryBinaryFile(Buffer.from(content), { name: "c.txt" });
+      fakeFile.hash = hash;
+      fakeFile.challenge = "0".repeat(32);
+      await assert.rejects(() => this.binary.store(user, "images", fakeFile), WebdaError.Conflict);
+    } finally {
+      verifiedSpy.mockRestore();
+    }
+
+    // Existing file has different hash than directory -> existing.hash === hash is false
+    fs.writeFileSync(dataPath, "other-bytes-different-hash");
+    await this.binary.store(user, "images", new MemoryBinaryFile(Buffer.from(content), { name: "c.txt" }));
   }
 }

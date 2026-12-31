@@ -1,8 +1,11 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import * as fs from "fs";
+import fsMutable from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import * as path from "path";
 import * as os from "os";
+import { vi } from "vitest";
 import { FileStore, FileStoreParameters } from "./filestore.service.js";
 import { MemoryRepository, runWithInstanceStorage, UuidModel } from "@webda/core";
 import {
@@ -446,6 +449,78 @@ class FileBackedMapTest {
         uuid: "tabs",
         name: "a"
       });
+    });
+  }
+
+  @test
+  async symlinksDirectoriesAndWriteFailures() {
+    await runWithInstanceStorage({}, async () => {
+      const MockModel: any = class MockModel {};
+      MockModel.Metadata = { Identifier: "Test/SymlinkModel", PrimaryKey: ["uuid"], Subclasses: [] };
+      const storage = (this.store.getRepository(MockModel) as any).repository.storage;
+      const folder = path.join(this.tmpDir, "sec");
+      fs.mkdirSync(folder);
+      const map = new (storage.constructor as any)({ folder });
+
+      // Directory with .json extension is ignored by get()
+      fs.mkdirSync(path.join(folder, "dir.json"));
+      assert.strictEqual(map.get("dir"), undefined);
+
+      // Symlink is ignored by get() and refused by set()
+      if (process.platform !== "win32") {
+        const target = path.join(this.tmpDir, "target.json");
+        fs.writeFileSync(target, '{"ok":true}');
+        fs.symlinkSync(target, path.join(folder, "sym.json"));
+        assert.strictEqual(map.get("sym"), undefined);
+        assert.throws(() => map.set("sym", '{"x":1}'), /Refusing to follow symbolic link/);
+      }
+
+      // Unexpected openSync error propagates from get()
+      const eacces = Object.assign(new Error("permission denied"), { code: "EACCES" });
+      const openSpy = vi.spyOn(fsMutable, "openSync").mockImplementation(() => {
+        throw eacces;
+      });
+      syncBuiltinESMExports();
+      try {
+        assert.throws(
+          () => map.get("any"),
+          err => err === eacces
+        );
+      } finally {
+        openSpy.mockRestore();
+        syncBuiltinESMExports();
+      }
+
+      // Unexpected lstatSync error propagates from set()
+      const lstatSpy = vi.spyOn(fsMutable, "lstatSync").mockImplementation(() => {
+        throw eacces;
+      });
+      syncBuiltinESMExports();
+      try {
+        assert.throws(
+          () => map.set("any", "{}"),
+          err => err === eacces
+        );
+      } finally {
+        lstatSpy.mockRestore();
+        syncBuiltinESMExports();
+      }
+
+      // Atomic rename failure cleans up temp file and rethrows
+      const renameSpy = vi.spyOn(fsMutable, "renameSync").mockImplementation(() => {
+        throw eacces;
+      });
+      syncBuiltinESMExports();
+      try {
+        assert.throws(
+          () => map.set("atomic", "{}"),
+          err => err === eacces
+        );
+        assert.strictEqual(fs.readdirSync(folder).filter(f => f.endsWith(".tmp")).length, 0);
+      } finally {
+        renameSpy.mockRestore();
+        syncBuiltinESMExports();
+      }
     });
   }
 }

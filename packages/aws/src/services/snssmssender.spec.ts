@@ -24,12 +24,20 @@ class SnsSmsSenderTest {
         }
       });
       assert.strictEqual(await sender.client.config.region(), "eu-west-1");
-      assert.deepStrictEqual(sender.getARNPolicy(), {
-        Sid: "SnsSmsSendersms",
-        Effect: "Allow",
-        Action: ["sns:Publish"],
-        Resource: ["*"]
-      });
+      assert.deepStrictEqual(sender.getARNPolicy(), [
+        {
+          Sid: "SnsSmsSendersms",
+          Effect: "Allow",
+          Action: ["sns:Publish"],
+          Resource: ["*"]
+        },
+        {
+          Sid: "SnsSmsSendersmsDenyTopics",
+          Effect: "Deny",
+          Action: ["sns:Publish"],
+          Resource: ["arn:aws:sns:*:*:*"]
+        }
+      ]);
 
       // Sender ID and origination number are sent when configured
       const branded = new SnsSmsSender(

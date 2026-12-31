@@ -80,7 +80,7 @@ class CloudWatchLoggerTest extends WebdaAwsTest {
   @test
   aws() {
     assert.deepStrictEqual(this.service.getARNPolicy("plop"), {
-      Action: ["logs:*"],
+      Action: ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
       Effect: "Allow",
       Resource: [
         "arn:aws:logs:us-east-1:plop:log-group:webda-test",
@@ -123,5 +123,10 @@ class CloudWatchLoggerTextTest {
     const service = new CloudWatchLogger("CloudWatchLogger", new CloudWatchLoggerParameters().load({}));
     service._log("INFO", { toString: () => "Bearer CANARY123" }, undefined, "end");
     assert.strictEqual(service._bufferedLogs[0].message, "[INFO] Bearer [REDACTED:credential] undefined end");
+    assert.deepStrictEqual(service.getARNPolicy("123").Action, [
+      "logs:CreateLogGroup",
+      "logs:CreateLogStream",
+      "logs:PutLogEvents"
+    ]);
   }
 }

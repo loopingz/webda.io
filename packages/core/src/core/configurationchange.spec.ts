@@ -596,10 +596,12 @@ class ConfigurationChangeTest extends WebdaApplicationTest {
     assert.strictEqual(server.isProxyTrusted("10.1.1.1"), true);
     assert.strictEqual(node.maxConnections, 12);
     assert.strictEqual(node.requestTimeout, 0);
-    // Removed from the configuration, the limits of Node.js are back
+    // Removed from the configuration, the defaults are back
     await this.change("Web", {});
-    assert.strictEqual(node.maxConnections, undefined);
+    assert.strictEqual(node.maxConnections, 1000);
     assert.strictEqual(node.requestTimeout, 300000);
+    await this.change("Web", { maxConnections: 0 });
+    assert.strictEqual(node.maxConnections, undefined);
     server["server"] = undefined as any;
     assert.deepStrictEqual(await this.change("Web", { port: 1234 }), []);
     assert.strictEqual(server.getParameters().port, 1234);

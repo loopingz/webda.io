@@ -98,6 +98,50 @@ The services of a database share its single connection, so:
 }
 ```
 
+The parameters of `Webda/SQLiteQueue`:
+
+<!-- webda-parameters: sqlite Webda/SQLiteQueue -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `autoCreateTable` | boolean | `true` | Create the queue table on init |
+| `batchSize` | number | `10` | Messages per receiveMessage |
+| `busyTimeout` | number | `5000` | PRAGMA busy_timeout in ms |
+| `database` | object | — | Services giving the same database name share one handle |
+| `deadLetterQueue` | string | — | Name of the queue service that receives the messages delivered `maxDeliveries` times without being deleted |
+| `idleDelayer` | object | `{"interval":50,"type":"exponential"}` | Delayer between two receives of the main consumer while the queue returns no message |
+| `maxConsumers` | number | `10` | Max number of queue consumers Queue will auto increase to this max number if queue is loaded and it will decrease to just one consumer if no messages are available |
+| `maxDeliveries` | number | `0` | Number of times a message is delivered before it is moved to `deadLetterQueue`, 0 for no limit |
+| `maxIdleDelay` | number | `250` | Maximum delay between two receives while the queue stays empty, in milliseconds |
+| `persistence` | object | — | Omitted: in-memory queue, lost on stop(); set: file database, messages survive restarts |
+| `pragmas` | object | — | Extra PRAGMAs run on open |
+| `table` | string | `"webda_queue"` | Table backing the queue, created on init |
+| `visibilityTimeout` | number | `30` | Seconds a received but not deleted message stays invisible before being delivered again |
+| `waitTime` | number | `1` | Seconds an empty receiveMessage waits for a message before returning (long polling): a message sent by this process ends the wait at once, one written by another process is seen at the end of it |
+| `workerDelayer` | object | — | Delayer between two failed attempts to process messages |
+| `workerParallelism` | boolean | `true` | Define if worker should process multi message received in // |
+
+<!-- /webda-parameters -->
+
+The parameters of `Webda/SQLitePubSub`:
+
+<!-- webda-parameters: sqlite Webda/SQLitePubSub -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `autoCreateTable` | boolean | `true` | Create the table on init |
+| `batchSize` | number | `100` | Max messages fetched per poll |
+| `busyTimeout` | number | `5000` | PRAGMA busy_timeout in ms |
+| `channel` | string | — | Channel name (defaults to the service name lowercased) |
+| `database` | object | — | Services giving the same database name share one handle |
+| `persistence` | object | — | Omitted: in-process only (services sharing `database.name`); set: file shared by the processes of one host |
+| `pollInterval` | number | `100` | Poll interval in ms for messages written by other processes |
+| `pragmas` | object | — | Extra PRAGMAs run on open |
+| `retention` | number | `60` | Seconds a message is kept for slow consumers before being purged |
+| `table` | string | `"webda_pubsub"` | Table holding the message log |
+
+<!-- /webda-parameters -->
+
 <!-- README_FOOTER -->
 
 ## Sponsors

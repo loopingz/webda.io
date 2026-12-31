@@ -72,6 +72,53 @@ Fail2Ban abuse detection, IP/user rate-limiting and banning, and abstracted CAPT
 }
 ```
 
+## Parameters
+
+`Webda/Fail2BanService`:
+
+<!-- webda-parameters: fail2ban Webda/Fail2BanService -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `allowIps` | string[] | `[]` | IP addresses or CIDR ranges, IPv4 or IPv6, exempt from Fail2Ban (e.g. `["127.0.0.1", "10.0.0.0/8", "fd00::/8"]`) |
+| `allowUsers` | string[] | `[]` | Authenticated user IDs exempt from Fail2Ban |
+| `authenticationFailureEvents` | string[] | `["Authentication.LoginFailed","Authentication.MfaFailed"]` | Events of the other services that report an authentication failure: their `context` is counted by the rules with `match.authenticationFailure` |
+| `banStorage` | "memory" \| "store" | `"memory"` | Where the bans and the strikes are kept: in the memory of each process, for an application with one instance (with N instances, a client has N times more attempts), or in the stores of the `Webda/Fail2BanEntry` and `Webda/Fail2BanCounter` models, shared by the instances and the commands. The rules that also count requests that did not fail (`countAllRequests`) always count in memory |
+| `captchaService` | string | — | Optional name of the `CaptchaService` bean to use (auto-injected by default) |
+| `enabled` | boolean | `true` | Enable or disable Fail2Ban enforcement |
+| `ignoreOperations` | string[] | `[]` | Regular expressions of operation IDs ignored by Fail2Ban (e.g. `["^Health\\\\."]`) |
+| `ignorePaths` | string[] | `[]` | Regular expressions of request paths ignored by Fail2Ban (e.g. `["^/health$"]`) |
+| `ipv6PrefixLength` | number | `64` | Length of the IPv6 prefix counted and banned as one client, between 16 and 128. `128` tracks each address |
+| `maxCacheEntries` | number | `50000` | Maximum number of counters, and of bans, kept by the default in-memory storage. Over it, the least recently written one is dropped |
+| `maxCaptchaFailures` | number | `5` | Number of refused CAPTCHA tokens after which a `captcha` ban is no longer liftable until it expires. Tokens being checked count too |
+| `operatorPermission` | string | — | WebdaQL query on the session of the callers allowed to list and lift the bans of the running server with the `ListBans` and `Unban` operations. Unset, these operations do not exist |
+| `requireCaptchaOperations` | string[] | `[]` | Regular expressions of operation IDs that always require a valid CAPTCHA token |
+| `requireCaptchaPaths` | string[] | `[]` | Regular expressions of request paths that always require a valid CAPTCHA token |
+| `rules` | object[] | — | Abuse detection and rate-limiting rules |
+
+<!-- /webda-parameters -->
+
+`Webda/CaptchaService`:
+
+<!-- webda-parameters: fail2ban Webda/CaptchaService -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `expectedAction` | string | — | Expected action name when validating action-bound tokens |
+| `format` | "form" \| "json" | — | Request format for custom HTTP providers (`"form"` or `"json"`) |
+| `maxTokenLength` | number | `10000` | Longest token sent to the provider, in characters. A longer one is refused without calling it |
+| `minScore` | number | — | Minimum score (0.0 - 1.0) the answer of the provider must carry, for a score provider such as Google reCAPTCHA v3. When set, an answer without a score is refused (error code `missing-score`), so do not set it with a provider that gives none (reCAPTCHA v2, hCaptcha without scores); it is refused at start with `cloudflare`, whose answers never carry one. |
+| `provider` | string | `"google"` | Active CAPTCHA provider (`"google"`, `"cloudflare"`, `"hcaptcha"`, or a custom registered name) |
+| `secret` | string | — | Server-side secret key for the configured provider |
+| `siteKey` | string | — | Client-side site key (advertised in challenge responses and sent to providers like hCaptcha) |
+| `timeoutMs` | number | `5000` | Verification HTTP timeout in milliseconds |
+| `tokenBodyFields` | string[] | `["captchaToken","g-recaptcha-response","cf-turnstile-response","h-captcha-response"]` | JSON/form body field names checked for the CAPTCHA token |
+| `tokenHeader` | string | `"x-captcha-token"` | HTTP header checked for the CAPTCHA token |
+| `tokenQueryParam` | string | — | Optional query parameter name checked for the CAPTCHA token |
+| `verifyUrl` | string | — | Override verification URL (useful for custom providers, proxies, or testing) |
+
+<!-- /webda-parameters -->
+
 ## Default rule and authentication failures
 
 Without `rules`, one rule applies: `auth-bruteforce` bans an address for 15 minutes after 10 authentication

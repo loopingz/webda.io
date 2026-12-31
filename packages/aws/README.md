@@ -219,17 +219,114 @@ when the service stops, with their secrets [redacted](../../docs/pages/Modules/c
 }
 ```
 
-| Parameter             | Type    | Default       | Required | Description                                                          |
-| --------------------- | ------- | ------------- | -------- | -------------------------------------------------------------------- |
-| `logGroupName`        | string  | —             | Yes      | Log group that receives the stream                                   |
-| `logLevel`            | string  | `"INFO"`      | No       | Lowest level sent: `ERROR`, `WARN`, `INFO`, `DEBUG` or `TRACE`       |
-| `logStreamNamePrefix` | string  | —             | No       | Prefix of the name of the stream, followed by a random UUID          |
-| `singlePush`          | boolean | —             | No       | Send each line as soon as it is logged                               |
-| `kmsKeyId`            | string  | —             | No       | KMS key of the log group, when the service creates it                |
-| `tags`                | object  | —             | No       | Tags of the log group, when the service creates it                   |
-| `region`              | string  | `"us-east-1"` | No       | AWS region                                                           |
-| `endpoint`            | string  | —             | No       | Custom endpoint (LocalStack)                                         |
-| `credentials`         | object  | the AWS environment variables | No | Static credentials. Can be encrypted with `webda config encrypt` |
+<!-- webda-parameters: aws Webda/CloudWatchLogger -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `CloudFormation` | any | — | CloudFormation customization |
+| `CloudFormationSkip` | boolean | — | Skip CloudFormation on deploy |
+| `credentials` | object | — | Static credentials, default to the AWS environment variables |
+| `endpoint` | string | — | Custom endpoint (localstack, minio, ...) |
+| `kmsKeyId` | string | — | KMS key to use when creating the log group |
+| `logGroupName` | string | required | logGroupName to send logStream to |
+| `logLevel` | "ERROR" \| "WARN" \| "INFO" \| "DEBUG" \| "TRACE" | `"INFO"` | Minimum level of logs to send |
+| `logStreamNamePrefix` | string | — | Prefix of the log stream name, a random uuid is appended |
+| `region` | string | `"us-east-1"` | AWS region |
+| `singlePush` | boolean | — | Send each log line as soon as it is produced |
+| `tags` | any | — | Tags to add when creating the log group |
+
+<!-- /webda-parameters -->
+
+## Parameters of the store, the binary, the queue and the packager
+
+`Webda/DynamoStore`:
+
+<!-- webda-parameters: aws Webda/DynamoStore except=noCache -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `aggregationFallback` | "allow" \| "warn" \| "deny" | `"warn"` | What to do when an aggregation on this store cannot run natively and must stream every matching object through memory |
+| `CloudFormation` | any | — | CloudFormation customization |
+| `CloudFormationSkip` | boolean | — | Skip CloudFormation on deploy |
+| `credentials` | object | — | Static credentials, default to the AWS environment variables |
+| `endpoint` | string | — | Custom endpoint (localstack, minio, ...) |
+| `globalIndexes` | object | `{}` | Additional global indexes |
+| `groupReads` | boolean | `true` | Read with one request the links and references to the models of this store that are resolved in the same tick |
+| `maxGroups` | number | `10000` | Maximum number of groups an aggregation may produce without LIMIT (or in memory) |
+| `models` | string[] | `["Webda/RegistryEntry"]` | Models managed by this Store. |
+| `region` | string | `"us-east-1"` | AWS region |
+| `scanPage` | number | — | Number of items read per page when the table is emptied (`__clean`, used by tests) |
+| `slowQueryLogLevel` | "ERROR" \| "WARN" \| "INFO" \| "DEBUG" \| "TRACE" | `"WARN"` | Log level used for slow queries |
+| `slowQueryMaxLength` | number | `1024` | Maximum length of the query string written to logs / events (longer queries are truncated) |
+| `slowQueryThreshold` | number | `30000` | Duration in ms above which a query is considered slow. Set to 0 to disable slow query detection. |
+| `strict` | boolean | `false` | Allow to load object that does not have the type data |
+| `table` | string | required | Table name |
+| `tables` | object | `{}` | Per-model table name overrides, keyed by model identifier |
+| `typeCheck` | object | — | Startup check of the stored types: one WARN listing the legacy, untyped and unknown types found |
+
+<!-- /webda-parameters -->
+
+`Webda/S3Binary`:
+
+<!-- webda-parameters: aws Webda/S3Binary -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `allowedEndpoints` | string[] | — | Optional allowlist of endpoints selectable through `?endpoint=` in content URLs |
+| `bucket` | string | required | Bucket to store the binaries in |
+| `CloudFormation` | any | — | CloudFormation customization |
+| `CloudFormationSkip` | boolean | — | Skip CloudFormation on deploy |
+| `contentStorage` | object | — | Content storage |
+| `credentialProfiles` | object | — | Named credentials selectable through `?credential=<name>` in content URLs. |
+| `credentials` | object | — | Static credentials, default to the AWS environment variables |
+| `endpoint` | string | — | Custom endpoint (localstack, minio, ...) |
+| `forcePathStyle` | boolean | `false` | Use path style url (required by localstack/minio) |
+| `maxBinaries` | number | `100` | Maximum number of binaries a collection attribute (`Binaries`) holds, when the attribute of the model does not declare its own with `@maxItems` |
+| `maxFileSize` | string \| number | `"10 MB"` | Define the maximum filesize to accept as direct upload (in bytes, or a size string like `"10M"` / `"10 MB"`) Get the max file size in bytes |
+| `maxUploadSize` | string \| number | `"100 MB"` | Maximum size accepted for a direct-to-bucket upload: the challenge must then announce a `size` within it Maximum size accepted for a direct-to-bucket upload (in bytes, or a size string like `"2 GB"`) |
+| `models` | object | `{"*":["*"]}` | Define the map of models * indicates all models |
+| `pendingTimeout` | number | `86400` | Seconds a direct upload stays pending before its marker (and its data, when unused) is swept |
+| `prefix` | string | `""` | Prefix |
+| `region` | string | `"us-east-1"` | AWS region |
+| `urlExpiry` | number | `30` | Lifetime in seconds of the signed URLs |
+
+<!-- /webda-parameters -->
+
+`Webda/SQSQueue`:
+
+<!-- webda-parameters: aws Webda/SQSQueue -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `CloudFormation` | any | — | Any additional CloudFormation parameters |
+| `CloudFormationSkip` | boolean | `false` | Skip CloudFormation on deploy |
+| `credentials` | object | — | Static credentials, default to the AWS environment variables |
+| `endpoint` | string | — | Custom endpoint (localstack, minio, ...) |
+| `idleDelayer` | object | `{"interval":50,"type":"exponential"}` | Delayer between two receives of the main consumer while the queue returns no message |
+| `maxConsumers` | number | `10` | Max number of queue consumers Queue will auto increase to this max number if queue is loaded and it will decrease to just one consumer if no messages are available |
+| `maxIdleDelay` | number | `250` | Maximum delay between two receives while the queue stays empty, in milliseconds |
+| `MessageGroupId` | string | — | MessageGroupId to pass to send and receive |
+| `queue` | string | `""` | Queue URL |
+| `region` | string | `"us-east-1"` | AWS region |
+| `WaitTimeSeconds` | number | `20` | Time to wait pending for an item |
+| `workerDelayer` | object | — | Delayer between two failed attempts to process messages |
+| `workerParallelism` | boolean | `true` | Define if worker should process multi message received in // |
+
+<!-- /webda-parameters -->
+
+`Webda/LambdaPackager`, the unit of a deployment that `webda aws package` runs:
+
+<!-- webda-parameters: aws Webda/LambdaPackager -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `customAwsSdk` | boolean | `false` | The application includes its own aws-sdk v2 |
+| `entrypoint` | string | — | File to add as `entrypoint.js` at the root of the package |
+| `name` | string | — | Name of the unit |
+| `package` | object | — | How to select the files of the application |
+| `zipPath` | string | — | Path of the zip to create |
+
+<!-- /webda-parameters -->
 
 ## CloudFormationDeployer parameters
 

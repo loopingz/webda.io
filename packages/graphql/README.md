@@ -194,6 +194,7 @@ An error reaches the client as it would over REST: the HTTP errors of the framew
 | `limits` | see [Limits of a request](#limits-of-a-request) | What one request may ask for |
 | `maxOperationsPerRequest` | `10` | Most operations of a query, a mutation or one event of a subscription: objects read, lists and totals queried, model mutations, `@Operation()` calls. Raise it if your clients batch more mutations in one request ([details](../../docs/pages/Modules/graphql/Subscriptions.md)) |
 | `userModel` | `User` | Short name of the User model for `me` query |
+| `nameTransfomer` | `PascalCase` | Case of the names of the models in the fields of the schema: `camelCase`, `PascalCase`, `snake_case`... |
 
 ### See also
 

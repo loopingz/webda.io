@@ -69,6 +69,28 @@ const STATUS_NAMES = [
 ];
 
 /**
+ * Cancel a call when the signal of its caller aborts, for as long as the call lasts: a signal used for many calls does
+ * not keep a listener, and the call, for each of them
+ * @param signal - the signal of the caller
+ * @param call - the call of grpc-js
+ * @param call.cancel - cancels the call
+ * @param call.on - listens to the call: it emits `status` once, when it ends
+ */
+function cancelOnAbort(
+  signal: AbortSignal | undefined,
+  call: { cancel(): void; on(event: "status", listener: () => void): unknown }
+): void {
+  if (!signal) return;
+  if (signal.aborted) {
+    call.cancel();
+    return;
+  }
+  const abort = () => call.cancel();
+  signal.addEventListener("abort", abort, { once: true });
+  call.on("status", () => signal.removeEventListener("abort", abort));
+}
+
+/**
  * Return the SdkError
  * @param err - a gRPC error (`ServiceError`: code, details)
  * @returns the SdkError
@@ -280,7 +302,7 @@ export class GrpcTransport implements Transport {
           {},
           callback
         );
-        ctx.signal?.addEventListener("abort", () => call.cancel());
+        cancelOnAbort(ctx.signal, call);
         (async () => {
           for await (const message of toIterable(input)) call.write(messageOf(message));
           call.end();
@@ -299,7 +321,7 @@ export class GrpcTransport implements Transport {
         {},
         callback
       );
-      ctx.signal?.addEventListener("abort", () => call.cancel());
+      cancelOnAbort(ctx.signal, call);
     });
   }
 
@@ -324,7 +346,7 @@ export class GrpcTransport implements Transport {
       metadata,
       {}
     );
-    ctx.signal?.addEventListener("abort", () => call.cancel());
+    cancelOnAbort(ctx.signal, call);
     yield* messagesOf(call);
   }
 
@@ -343,7 +365,7 @@ export class GrpcTransport implements Transport {
         metadata,
         {}
       );
-      ctx.signal?.addEventListener("abort", () => call.cancel());
+      cancelOnAbort(ctx.signal, call);
       return call;
     });
     let resolveClosed!: () => void;

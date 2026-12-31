@@ -367,8 +367,8 @@ The compiler writes an input schema for every method it exposes, even without pa
 and no input schema is therefore one the module does not know yet. It is never registered in silence:
 
 - a service whose class the module declares does not start: `Operation Orders.Refund: its method has parameters and
-  the application has no input schema 'Orders.refund.input' for it, its input is not validated: build the application
-  (webdac build), its webda.module.json is older than its code`;
+the application has no input schema 'Orders.refund.input' for it, its input is not validated: build the application
+(webdac build), its webda.module.json is older than its code`;
 - an action of a model or of a behavior, and a service class the module does not declare (a class defined in a test),
   log the same message as an error, once, and are registered without input validation as before.
 
@@ -614,10 +614,9 @@ An authorizer declares that it never looks at the input with `needsInput: false`
 import { registerOperationAuthorizer } from "@webda/core";
 import type { OperationContext } from "@webda/core";
 
-registerOperationAuthorizer(
-  async (context: OperationContext) => context.getSession().isLogged() || "login required",
-  { needsInput: false }
-);
+registerOperationAuthorizer(async (context: OperationContext) => context.getSession().isLogged() || "login required", {
+  needsInput: false
+});
 ```
 
 The option is kept on the function as its `needsInput` property, which can also be set directly
@@ -730,10 +729,10 @@ line, the crons and the async jobs call `callOperation` with a context of their 
 the stored caller for a job. The scenario runs that call with the session of its caller and no request: the events
 carry the transport `internal` and no address, and nothing else differs. The launch of a job, its queue and its runner
 are tested in `packages/async`, and the system context, which passes the permissions, is not part of the comparison.
-The check of the output is the same code for every caller, and is tested once, not per transport. A call that fails
-before its input is validated (permission, MFA, an authorizer at its `access` step, an invalid input) reports its
-`Webda.OperationFailure` without subject on every transport: the key a REST route has in its path is not validated
-either.
+The check of the output is the same code for every caller, and is tested once, not per transport. One difference is
+left out of the comparison: a call refused before its input is read (permission, MFA, an authorizer at its `access`
+step) reports its `Webda.OperationFailure` with the subject on a REST route, which reads the key in its path, and
+without it on the other transports.
 
 What differs, on purpose:
 

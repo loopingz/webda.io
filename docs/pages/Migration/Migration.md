@@ -2963,11 +2963,6 @@ after `Webda.OperationRefused`, and an operation a feature flag turns off emits 
 the error of the operation: `401` for a missing second factor and the status an authorizer throws (`429`), where both
 were a `403`.
 
-**Subject of a failed call.** `Webda.OperationFailure` has no `subject` when the call fails before its input is
-validated (a refusal by the permission, the second factor or an authorizer before the input, an invalid input), on
-every transport. A REST route reported the key of its path there, and the other transports nothing: an audit rule that
-read the subject of a refused REST call now reads it in the request (`context.getHttpContext()`).
-
 `getOperationRefusal(context, operationId, options)` is new in `@webda/core`: `probeOperation` with the error of the
 refusal.
 

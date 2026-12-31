@@ -511,6 +511,8 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
       const status = evt.error?.getResponseCode?.();
       events.push(`${name} ${evt.operationId}${status ? ` ${status}` : ""}${evt.dryRun ? " dry" : ""}`);
       if (name === "BeforeOperation" || name === "OperationDisabled") return;
+      // A call refused before its input is read has no subject, except on a REST route, which reads it in its path
+      const refused = name === "OperationFailure" && events.includes(`OperationRefused ${evt.operationId} ${status}`);
       // What the audit and the rules that count the calls read on the event
       const via = evt.context.getTransport();
       // A job has no request: its caller has no address, which is all that tells its events from the ones of a request
@@ -528,7 +530,7 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
           `via ${via === expected ? "its transport" : via}`,
           `from ${address}`,
           JSON.stringify(evt.arguments ?? null),
-          JSON.stringify(evt.subject ?? null)
+          JSON.stringify((!refused && evt.subject) || null)
         ].join(" ")
       );
     };

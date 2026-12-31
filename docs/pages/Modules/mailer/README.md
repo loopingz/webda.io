@@ -56,6 +56,50 @@ the ones of the mailer:
 `auth.pass` can be encrypted with `webda config encrypt`. Without `templates`, `templatesEngine` and a
 `TemplateService`, the templates are read from `./templates`.
 
+The other parameters choose the transport and are given to nodemailer as they are: its defaults apply to the ones that
+are not set.
+
+<!-- webda-parameters: mailer Webda/Mailer except=sender,templates,templatesEngine,templateService,emailTemplateOptions -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `args` | string[] | — | Extra arguments for the sendmail command |
+| `auth` | any | — | Authentication data for the transport (`auth.pass` can be encrypted with `webda config encrypt`) |
+| `authMethod` | string | — | Preferred authentication method |
+| `buffer` | boolean | — | Return a Buffer instead of a stream for streamTransport |
+| `connectionTimeout` | number | — | Milliseconds to wait for the connection to establish |
+| `dkim` | any | — | DKIM configuration options |
+| `dnsTimeout` | number | — | Milliseconds to wait for DNS resolution |
+| `greetingTimeout` | number | — | Milliseconds to wait for the greeting after connection is established |
+| `host` | string | — | SMTP server hostname or IP address |
+| `ignoreTLS` | boolean | — | Turns off STARTTLS support if true |
+| `jsonTransport` | boolean | — | Return a JSON string representation of the message |
+| `localAddress` | string | — | Local interface to bind to for network connections |
+| `maxConnections` | number | — | Count of maximum simultaneous connections to make against the SMTP server |
+| `maxMessages` | number | — | Limits the message count to be sent using a single connection |
+| `name` | string | — | Optional hostname of the client, used for identifying to the server |
+| `newline` | string | — | Line ending style ("unix" or "windows") for sendmail or stream transport |
+| `opportunisticTLS` | boolean | — | Attempts to upgrade the connection to TLS when advertised by the server |
+| `path` | string | — | Path to the sendmail command |
+| `pool` | boolean | — | Use pooled connections instead of creating a new connection for every email |
+| `port` | number | — | SMTP port to connect to (defaults to 587 if secure is false or 465 if true) |
+| `proxy` | string | — | Proxy URL for SMTP connections |
+| `rateDelta` | number | — | Defines the time measuring period in milliseconds for rate limiting |
+| `rateLimit` | number | — | Limits the message count to be sent in rateDelta time |
+| `requireTLS` | boolean | — | Forces the client to use STARTTLS if true |
+| `secure` | boolean | — | If true the connection uses TLS when connecting to server; if false then TLS is used if server supports the STARTTLS extension |
+| `sendmail` | boolean | — | Use sendmail transport |
+| `service` | string | — | Well-known service name for nodemailer |
+| `SES` | any | — | SES AWS Bean if transport === "ses" |
+| `skipEncoding` | boolean | — | Skip JSON encoding in jsonTransport |
+| `socketTimeout` | number | — | Milliseconds of inactivity to allow before timing out the socket |
+| `streamTransport` | boolean | — | Return a stream instead of sending the message |
+| `tls` | any | — | Additional node.js TLSSocket options to be passed to the socket constructor |
+| `transport` | string | — | Define the type of transport to use |
+| `url` | string | — | Connection URL for SMTP configuration |
+
+<!-- /webda-parameters -->
+
 ## Templates
 
 A template is a folder with one file per part, rendered by [`@webda/templates`](../templates/README.md):

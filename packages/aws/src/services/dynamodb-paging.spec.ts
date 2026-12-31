@@ -35,7 +35,12 @@ function table(size: number) {
     requests.push({ read: page.length });
     const last = page.at(-1);
     const key = last && { uuid: last.uuid, ...(params.IndexName && { team: last.team, n: last.n }) };
-    const wanted = params.FilterExpression && Object.values(params.ExpressionAttributeValues).at(-1);
+    // "L" is the type CONTAINS asks of its attribute
+    const wanted =
+      params.FilterExpression &&
+      Object.values(params.ExpressionAttributeValues)
+        .filter(value => value !== "L")
+        .at(-1);
     return {
       Items: page.filter(
         i => wanted === undefined || (typeof wanted === "string" ? i.tags.includes(wanted) : i.n === wanted)

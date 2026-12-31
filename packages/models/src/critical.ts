@@ -280,7 +280,8 @@ export function defineCritical(type: { prototype: any }, names: readonly string[
       if (storedForms === 0 || json === null || typeof json !== "object" || Array.isArray(json)) {
         return json;
       }
-      return copyCritical(json === this ? { ...this } : json, this, all);
+      // On a copy: what the class returned can be an object it keeps, which would then hold the secrets for good
+      return copyCritical({ ...json }, this, all);
     }
   });
 }

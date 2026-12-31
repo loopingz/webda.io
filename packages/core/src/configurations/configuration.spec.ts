@@ -132,7 +132,11 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
     });
     try {
       // @ts-ignore
-      await Promise.all([service.onSourceChange(), service.onSourceChange()]);
+      const first = service.onSourceChange();
+      // Asked once the first one started
+      await Promise.resolve();
+      // @ts-ignore
+      await Promise.all([first, service.onSourceChange()]);
     } finally {
       mock.restore();
       log.restore();
@@ -142,6 +146,69 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
     assert.strictEqual(errors.length, 1);
     assert.match(String(errors[0][1]), /Configuration refresh failed, the current configuration is kept/);
     assert.strictEqual(auth.getParameters().email!.text, "Plop");
+  }
+
+  @test
+  async aConfigurationThatFailsToApplyIsTriedAgain() {
+    const service: any = this.webda.getService<ConfigurationService>("ConfigurationService");
+    const auth = useDynamicService<any>("SampleService");
+    const provider = useService<TestConfigurationProvider>("ConfigurationProvider");
+    const former = auth.getParameters().email!.text;
+    const errors: any[][] = [];
+    const log = stub(service, "log").callsFake((...args: any[]) => {
+      if (args[0] === "ERROR") errors.push(args);
+    });
+    // An encrypter that is not available for the first check
+    let decrypts = 0;
+    const decrypt = stub(service, "decryptConfiguration").callsFake(async (configuration: any) => {
+      if (++decrypts === 1) throw new Error("encrypter unavailable");
+      return configuration;
+    });
+    // A listener is awaited: the configuration is applied after it
+    const loaded: string[] = [];
+    service.on("Configuration.Loaded", async () => {
+      await new Promise(resolve => setTimeout(resolve, 5));
+      loaded.push(auth.getParameters().email!.text);
+    });
+    try {
+      provider.configurations.test = { services: { SampleService: { email: { text: "Retried" } } } };
+      await service.onSourceChange();
+      assert.strictEqual(errors.length, 1);
+      assert.strictEqual(auth.getParameters().email!.text, former);
+      // The same configuration at the next check: it is applied
+      await service.onSourceChange();
+      assert.strictEqual(auth.getParameters().email!.text, "Retried");
+      assert.strictEqual(decrypts, 2);
+      assert.deepStrictEqual(loaded, [former, former]);
+      // And only once
+      await service.onSourceChange();
+      assert.strictEqual(decrypts, 2);
+
+      // The checks asked while one waits for its source are done as one
+      let release: () => void;
+      const hung = new Promise<void>(resolve => (release = resolve));
+      let reads = 0;
+      const load = stub(service, "loadConfiguration").callsFake(async () => {
+        reads++;
+        await hung;
+        return service.configuration;
+      });
+      try {
+        const checks = [service.onSourceChange(), service.onSourceChange()];
+        await new Promise(resolve => setTimeout(resolve, 5));
+        assert.strictEqual(reads, 1);
+        // The source may have changed since the running check read it: one more check, not one for each
+        checks.push(service.onSourceChange(), service.onSourceChange(), service.onSourceChange());
+        release!();
+        await Promise.all(checks);
+        assert.strictEqual(reads, 2);
+      } finally {
+        load.restore();
+      }
+    } finally {
+      decrypt.restore();
+      log.restore();
+    }
   }
 
   @test

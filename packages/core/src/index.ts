@@ -61,6 +61,7 @@ export {
   SECOND_KEY_PREFIX,
   secondKeyPrefix,
   InvalidKeyError,
+  NotANumberError,
   MAX_KEY_LENGTH,
   applyPatch,
   applyPath,

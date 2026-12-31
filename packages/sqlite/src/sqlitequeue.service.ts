@@ -1,4 +1,4 @@
-import { MessageReceipt, Queue, QueueParameters } from "@webda/core";
+import { CountedMessage, CountedQueue, CountedQueueParameters, MessageReceipt } from "@webda/core";
 import type { SQLDatabase } from "@webda/sql";
 import { JSONUtils } from "@webda/utils";
 import type { SQLiteConnectionParameters, SQLitePersistence } from "./connection.js";
@@ -8,7 +8,7 @@ import type { SQLiteHandle } from "./dbregistry.js";
 /**
  * Configuration for {@link SQLiteQueueService}
  */
-export class SQLiteQueueParameters extends QueueParameters implements SQLiteConnectionParameters {
+export class SQLiteQueueParameters extends CountedQueueParameters implements SQLiteConnectionParameters {
   /**
    * Table backing the queue, created on init
    * @default "webda_queue"
@@ -64,10 +64,10 @@ export class SQLiteQueueParameters extends QueueParameters implements SQLiteConn
  *
  * @WebdaModda SQLiteQueue
  */
-export default class SQLiteQueueService<T = any, K extends SQLiteQueueParameters = SQLiteQueueParameters> extends Queue<
-  T,
-  K
-> {
+export default class SQLiteQueueService<
+  T = any,
+  K extends SQLiteQueueParameters = SQLiteQueueParameters
+> extends CountedQueue<T, K> {
   /**
    * Handle
    */
@@ -149,8 +149,13 @@ export default class SQLiteQueueService<T = any, K extends SQLiteQueueParameters
   protected async ensureTable(): Promise<void> {
     // AUTOINCREMENT: ids are never reused, receipts stay unique
     await this.client.query(
-      `CREATE TABLE IF NOT EXISTS ${this.table} (id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL CHECK (json_valid(payload)), created_at INTEGER NOT NULL, locked_until INTEGER)`
+      `CREATE TABLE IF NOT EXISTS ${this.table} (id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL CHECK (json_valid(payload)), created_at INTEGER NOT NULL, locked_until INTEGER, deliveries INTEGER NOT NULL DEFAULT 0)`
     );
+    // A table created before the deliveries were counted
+    const columns = await this.client.rows(`SELECT name FROM pragma_table_info(?1)`, [this.table]);
+    if (!columns.some(column => column.name === "deliveries")) {
+      await this.client.query(`ALTER TABLE ${this.table} ADD COLUMN deliveries INTEGER NOT NULL DEFAULT 0`);
+    }
     await this.client.query(`CREATE INDEX IF NOT EXISTS ${this.table}_visible_idx ON ${this.table} (locked_until, id)`);
   }
 
@@ -188,35 +193,31 @@ export default class SQLiteQueueService<T = any, K extends SQLiteQueueParameters
    * @returns the locked batch, oldest first
    */
   async receiveMessage<L>(proto?: { new (): L }): Promise<MessageReceipt<L>[]> {
-    let rows = await this.lockBatch();
-    if (rows.length === 0 && this.parameters.waitTime! > 0) {
+    let messages = await this.deliver<L>(await this.lockBatch(), proto);
+    if (messages.length === 0 && this.parameters.waitTime! > 0) {
       // The statements are synchronous: without a wait, an idle consumer loop would never yield to the event loop
       await this.waitForMessage(this.parameters.waitTime! * 1000);
-      rows = await this.lockBatch();
+      messages = await this.deliver<L>(await this.lockBatch(), proto);
     }
-    return rows.map(row => {
-      const payload = JSONUtils.parse(row.payload);
-      return {
-        ReceiptHandle: String(row.id),
-        Message: proto ? this.fillEvent(new proto(), payload) : (payload as L)
-      };
-    });
+    return messages;
   }
 
   /**
-   * Lock a batch of visible messages, oldest first
-   * @returns the locked rows
+   * Lock a batch of visible messages, oldest first, and count this delivery of each
+   * @returns the locked messages
    */
-  protected async lockBatch(): Promise<{ id: number; payload: string }[]> {
+  protected async lockBatch(): Promise<CountedMessage[]> {
     const client = this.client;
     const now = this.now();
     // One statement, atomic: a single writer at a time, so each row goes to exactly one receiver per window
     const rows = await client.rows(
-      `UPDATE ${this.table} SET locked_until = ?1 + ?2 WHERE id IN (SELECT id FROM ${this.table} WHERE locked_until IS NULL OR locked_until < ?1 ORDER BY id LIMIT ?3) RETURNING id, payload`,
+      `UPDATE ${this.table} SET locked_until = ?1 + ?2, deliveries = deliveries + 1 WHERE id IN (SELECT id FROM ${this.table} WHERE locked_until IS NULL OR locked_until < ?1 ORDER BY id LIMIT ?3) RETURNING id, payload, deliveries`,
       [now, this.parameters.visibilityTimeout! * 1000, this.parameters.batchSize]
     );
     // RETURNING order is unspecified
-    return rows.sort((a, b) => Number(a.id) - Number(b.id));
+    return rows
+      .sort((a, b) => Number(a.id) - Number(b.id))
+      .map(row => ({ receipt: String(row.id), deliveries: Number(row.deliveries), body: row.payload }));
   }
 
   /**

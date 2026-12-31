@@ -61,7 +61,25 @@ import { useContext } from "../contexts/execution.js";
 import { useOperationTransaction } from "../core/transactions.js";
 
 // A read of the store runs for its caller: the links of two contexts, or of two transactions, are not read together
-setReadGroupScope(() => [useContext(), useOperationTransaction()]);
+/**
+ * Holds, on a context, what its reads are grouped with when it is not the context itself
+ */
+const READ_GROUP = Symbol.for("webda.readGroup");
+
+/**
+ * Group the reads of a context with those of the request it serves: a transport that runs several operations for one
+ * request, each with its own context (GraphQL), still reads their objects together
+ * @param context - the context of one operation
+ * @param request - the context of the request
+ */
+export function shareReadGroup(context: object, request: object): void {
+  context[READ_GROUP] = request[READ_GROUP] ?? request;
+}
+
+setReadGroupScope(() => {
+  const context = useContext();
+  return [context?.[READ_GROUP] ?? context, useOperationTransaction()];
+});
 
 /** Error thrown when an item is not found in a store */
 export class StoreNotFoundError extends WebdaError.CodeError {

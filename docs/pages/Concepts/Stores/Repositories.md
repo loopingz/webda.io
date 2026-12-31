@@ -128,6 +128,10 @@ key is refused, rejects alone with the error it had before. A read alone in its 
 Reads are grouped per repository, and only between callers of the same execution context and of the same
 transaction. `repository.get(key)` itself is never grouped.
 
+A transport that runs several operations for one request, each with its own context, groups their reads with
+`shareReadGroup(operationContext, requestContext)`: GraphQL does, so the targets of the links of a list are still one
+read of the store.
+
 A store turns the grouping off with `groupReads`, which follows a change of the configuration:
 
 ```jsonc

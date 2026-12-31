@@ -1,5 +1,6 @@
 import { stripVTControlCharacters } from "node:util";
 import { Core } from "../core/core.js";
+import { initWithFixtureOperations, registerFixtureOperations } from "../test/clifixture.js";
 import { useDryRun } from "../contexts/dryrun.js";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
@@ -925,12 +926,9 @@ class CliApplicationConfigurationTest {
         observed.push(useDryRun());
       }
     };
-    const init = vi.spyOn(Core.prototype, "init").mockResolvedValue(undefined as any);
+    const init = vi.spyOn(Core.prototype, "init").mockImplementation(initWithFixtureOperations);
     const stop = vi.spyOn(Core.prototype, "stop").mockResolvedValue(undefined);
     const services = vi.spyOn(Core.prototype, "getServices").mockReturnValue({ Runner: service } as any);
-    const get = vi
-      .spyOn(Core.prototype, "getService")
-      .mockImplementation((name: any) => (name === "Runner" ? (service as any) : undefined));
     const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as any);
     try {
       writeFileSync(join(app, "package.json"), JSON.stringify({ name: "mini", version: "1.0.0", type: "module" }));
@@ -945,7 +943,8 @@ class CliApplicationConfigurationTest {
         JSON.stringify({
           operations: {
             "Runner.Hello": { id: "Runner.Hello", input: "void", output: "void" },
-            "Runner.WithInput": { id: "Runner.WithInput", input: "message", output: "void" }
+            "Runner.WithInput": { id: "Runner.WithInput", input: "message", output: "void" },
+            "Runner.Missing": { id: "Runner.Missing", input: "void", output: "void" }
           },
           schemas: { message: { type: "object", properties: { value: { type: "string" } } } }
         })
@@ -960,13 +959,15 @@ class CliApplicationConfigurationTest {
       });
       await new Promise<void>(resolve => setImmediate(resolve));
       assert.deepStrictEqual(observed, [false, true, true]);
+      // Listed by the operations file, registered by no service: refused, nothing is called in its place
+      await runCli({ appPath: app, argv: ["runner", "missing", "--console-patch=false"] });
+      await new Promise<void>(resolve => setImmediate(resolve));
       assert.deepStrictEqual(
         exit.mock.calls.map(call => call[0]),
-        [0, 0, 0]
+        [0, 0, 0, 1]
       );
     } finally {
       exit.mockRestore();
-      get.mockRestore();
       services.mockRestore();
       stop.mockRestore();
       init.mockRestore();
@@ -1518,7 +1519,7 @@ export class MyBean {
     const origDebug = console.debug;
     const origTrace = console.trace;
     const exit = vi.spyOn(process, "exit").mockImplementation((() => undefined) as any);
-    const init = vi.spyOn(Core.prototype, "init").mockResolvedValue(undefined as any);
+    const init = vi.spyOn(Core.prototype, "init").mockImplementation(initWithFixtureOperations);
     const stop = vi.spyOn(Core.prototype, "stop").mockResolvedValue(undefined);
     const beanInstance = {
       runCmd: async () => 0,
@@ -1675,6 +1676,7 @@ class CliOperationEdgeCasesTest {
     let application: Application;
     const init = vi.spyOn(Core.prototype, "init").mockImplementation(async function init(this: Core) {
       application = (this as any).application;
+      registerFixtureOperations(this);
       return this as any;
     });
     const stop = vi.spyOn(Core.prototype, "stop").mockResolvedValue(undefined);
@@ -1756,7 +1758,7 @@ class CliOperationEdgeCasesTest {
         }
       ])
     );
-    const init = vi.spyOn(Core.prototype, "init").mockResolvedValue(undefined as any);
+    const init = vi.spyOn(Core.prototype, "init").mockImplementation(initWithFixtureOperations);
     const stop = vi.spyOn(Core.prototype, "stop").mockResolvedValue(undefined);
     const services = vi
       .spyOn(Core.prototype, "getServices")
@@ -1820,6 +1822,7 @@ class CliOperationEdgeCasesTest {
     let application: Application;
     const init = vi.spyOn(Core.prototype, "init").mockImplementation(async function init(this: Core) {
       application = (this as any).application;
+      registerFixtureOperations(this);
       return this as any;
     });
     const stop = vi.spyOn(Core.prototype, "stop").mockResolvedValue(undefined);

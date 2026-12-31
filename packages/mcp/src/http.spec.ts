@@ -798,6 +798,22 @@ class McpHttpTest extends McpFixtureTest {
       assert.strictEqual(stale.status, 404);
       // the more recent one keeps working
       assert.ok((await recent.client.listTools()).tools.length > 0);
+      // Only a session being opened makes room: a request that opens none evicts nobody
+      const live = service.sessions.all().map((entry: any) => entry.id);
+      for (const request of [
+        { method: "GET", headers: { ...HEADERS, accept: "text/event-stream" } },
+        { method: "DELETE", headers: HEADERS },
+        { method: "POST", headers: HEADERS, body: "" },
+        { method: "POST", headers: HEADERS, body: "{not json" }
+      ]) {
+        const refused = await fetch(await this.url(), request);
+        assert.ok(refused.status >= 400 && refused.status < 500, `${request.method} ${refused.status}`);
+        await refused.body?.cancel();
+      }
+      assert.deepStrictEqual(
+        service.sessions.all().map((entry: any) => entry.id),
+        live
+      );
     } finally {
       service.parameters.maxSessions = previous;
     }

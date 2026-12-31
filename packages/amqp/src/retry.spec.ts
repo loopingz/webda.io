@@ -9,14 +9,14 @@ import { AMQPQueue, AMQPQueueParameters } from "./queue.service.js";
  * @param service - the service
  */
 function checkReleased(service: any) {
-  assert.strictEqual(service.conn, undefined);
+  assert.strictEqual(service.link, undefined);
   assert.strictEqual(service.closed, 1);
 }
 
 /** A queue whose broker opened the connection, then refused the channel */
 class RetriedQueue extends AMQPQueue {
   closed = 0;
-  conn: any = { close: async () => this.closed++ };
+  link: any = { stop: () => {}, close: async () => this.closed++ };
 
   /** @override */
   async init(): Promise<this> {
@@ -28,7 +28,7 @@ class RetriedQueue extends AMQPQueue {
 /** The same for a pub/sub */
 class RetriedPubSub extends AMQPPubSubService {
   closed = 0;
-  conn: any = { close: async () => this.closed++ };
+  link: any = { stop: () => {}, close: async () => this.closed++ };
 
   /** @override */
   async init(): Promise<this> {

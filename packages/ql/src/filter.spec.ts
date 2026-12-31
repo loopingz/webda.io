@@ -34,10 +34,16 @@ class FilterTest {
 
   @test
   handlesUndefinedNestedAndEmpty() {
-    assert.strictEqual(toWebdaQL({ a: undefined, b: 2 }), "b = 2");
-    assert.strictEqual(toWebdaQL({ $or: undefined, b: 2 }), "b = 2");
-    assert.strictEqual(toWebdaQL({ a: { $gte: undefined, $lt: 10 } }), "a < 10");
-    assert.strictEqual(toWebdaQL({ address: { city: "Paris", zip: undefined } }), 'address.city = "Paris"');
+    // A missing value never widens the filter to every object
+    assert.throws(() => toWebdaQL({ owner: undefined }), /Filter value of 'owner' is undefined/);
+    assert.throws(() => toWebdaQL({ a: undefined, b: 2 }), WebdaQLError);
+    assert.throws(() => toWebdaQL({ $or: undefined, b: 2 }), /Filter value of '\$or' is undefined/);
+    assert.throws(() => toWebdaQL({ a: { $eq: undefined } }), /Filter value of 'a.\$eq' is undefined/);
+    assert.throws(() => toWebdaQL({ a: { $gte: undefined, $lt: 10 } }), WebdaQLError);
+    assert.throws(() => toWebdaQL({ address: { city: "Paris", zip: undefined } }), /'address.zip' is undefined/);
+    assert.throws(() => toWebdaQL({ a: { $in: [1, undefined] } }), /undefined in a filter list/);
+    assert.throws(() => toWebdaQL({ a: [undefined] }), /undefined in a filter list/);
+    assert.strictEqual(toWebdaQL({ owner: null }), "owner IS NULL");
     assert.strictEqual(toWebdaQL({ a: { b: { c: 1 } } }), "a.b.c = 1");
     assert.throws(() => toWebdaQL({ a: {} }), /Empty filter object/);
     assert.throws(() => toWebdaQL({ a: { b: {} } }), /Empty filter object/);
@@ -76,7 +82,6 @@ class FilterTest {
     assert.throws(() => toWebdaQL({ $nor: [{ a: 1 }] } as any), /Unknown filter operator '\$nor'/);
     assert.throws(() => toWebdaQL({ a: { $exists: "yes" } } as any), /\$exists must be a boolean/);
     assert.throws(() => toWebdaQL({ a: { $gt: null } } as any), /null is only supported with/);
-    // A nested object whose fields are all undefined holds no condition
-    assert.throws(() => toWebdaQL({ a: { b: undefined } }), /Empty filter object for 'a'/);
+    assert.throws(() => toWebdaQL({ a: { b: undefined } }), /Filter value of 'a.b' is undefined/);
   }
 }

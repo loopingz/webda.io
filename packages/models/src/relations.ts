@@ -65,6 +65,15 @@ export function assignNonSymbols(target: any, source: any) {
 }
 
 /**
+ * Whether a link points to something: `0` and `false` are keys a repository accepts
+ * @param key - the key of the link
+ * @returns false for a key that was never set, or emptied
+ */
+function hasKey<K>(key: K | undefined | null): key is K {
+  return key !== undefined && key !== null && key !== "";
+}
+
+/**
  * Answer `null` for an object that does not exist
  * @param read - the read of the object
  * @returns the object, or null when the read fails on a `ModelNotFoundError`
@@ -139,7 +148,7 @@ export class ModelRef<T extends Storable> {
    * @returns the primary key value
    */
   getPrimaryKey(): PrimaryKeyType<T> {
-    if (!this[RelationKey]) {
+    if (!hasKey(this[RelationKey])) {
       throw new Error("Relation key is not initialized");
     }
     return this[RelationKey];
@@ -612,7 +621,7 @@ export class ModelLink<T extends Storable> implements ModelLinker {
    */
   async get<P extends HydratePath<T>>(options?: HydrateOptions<T, P>): Promise<ReadOnly<T>> {
     const key = this[RelationKey];
-    if (!key) {
+    if (!hasKey(key)) {
       throw new Error("Relation key is not initialized");
     }
     return markLoaded(
@@ -633,7 +642,7 @@ export class ModelLink<T extends Storable> implements ModelLinker {
    * @returns the linked model instance, or null
    */
   async getOrNull<P extends HydratePath<T>>(options?: HydrateOptions<T, P>): Promise<ReadOnly<T> | null> {
-    if (!this[RelationKey]) {
+    if (!hasKey(this[RelationKey])) {
       return null;
     }
     return nullIfNotFound(this.get(options));
@@ -680,7 +689,7 @@ export class ModelLink<T extends Storable> implements ModelLinker {
    * @returns the string representation
    */
   toString(): string {
-    if (!this[RelationKey]) {
+    if (!hasKey(this[RelationKey])) {
       throw new Error("Relation key is not initialized");
     }
     return this[RelationKey].toString();
@@ -691,7 +700,7 @@ export class ModelLink<T extends Storable> implements ModelLinker {
    * @returns the primary key value
    */
   toJSON(): PrimaryKeyType<T> {
-    if (!this[RelationKey]) {
+    if (!hasKey(this[RelationKey])) {
       throw new Error("Relation key is not initialized");
     }
     return this[RelationKey];
@@ -702,7 +711,7 @@ export class ModelLink<T extends Storable> implements ModelLinker {
    * @returns the primary key value
    */
   getPrimaryKey(): PrimaryKeyType<T> {
-    if (!this[RelationKey]) {
+    if (!hasKey(this[RelationKey])) {
       throw new Error("Relation key is not initialized");
     }
     return this[RelationKey];
@@ -1113,9 +1122,13 @@ class ModelRefCustom<T extends Storable, K> extends ModelRef<T> {
    * @returns the relation data
    */
   toJSON(): any {
-    // Return the relation data which should already include the primary key
-    // along with any additional custom properties
-    return this[RelationData];
+    const data = this[RelationData];
+    if (data === null || typeof data !== "object") {
+      return data;
+    }
+    // The properties, copied from the data at construction (the primary key with them), are what the application
+    // reads and changes: the data would be the values the reference was built with
+    return Object.fromEntries(Object.entries(this));
   }
 }
 
@@ -1461,7 +1474,7 @@ export class ModelRefCustomMap<T extends Storable, K> extends ModelRefCustom<T, 
    * @returns the relation data
    */
   toJSON(): any {
-    return this[RelationData] || {};
+    return (this[RelationData] && super.toJSON()) || {};
   }
 }
 

@@ -1,6 +1,6 @@
 import { randomUUID } from "crypto";
 import { JSONUtils } from "@webda/utils";
-import { type MessageReceipt, Queue, QueueParameters } from "./queueservice.js";
+import { type MessageReceipt, CountedQueue, CountedQueueParameters } from "./queueservice.js";
 
 /**
  * Queue map interface
@@ -10,7 +10,7 @@ interface QueueMap {
 }
 
 /** Parameters for the in-memory FIFO queue, including message expiration and receive timeout */
-export class MemoryQueueParameters extends QueueParameters {
+export class MemoryQueueParameters extends CountedQueueParameters {
   /**
    * Number of seconds before droping message
    *
@@ -44,7 +44,7 @@ export class MemoryQueueParameters extends QueueParameters {
  * @category CoreServices
  * @WebdaModda
  */
-export class MemoryQueue<T = any, K extends MemoryQueueParameters = MemoryQueueParameters> extends Queue<T, K> {
+export class MemoryQueue<T = any, K extends MemoryQueueParameters = MemoryQueueParameters> extends CountedQueue<T, K> {
   /**
    * Queue
    */
@@ -74,6 +74,7 @@ export class MemoryQueue<T = any, K extends MemoryQueueParameters = MemoryQueueP
     this._queue[uid] = {
       Body: JSONUtils.stringify(params, undefined, 0),
       Claimed: 0,
+      Deliveries: 0,
       ReceiptHandle: uid
     };
     const pendingRead = this.pendingReads.shift();
@@ -83,19 +84,25 @@ export class MemoryQueue<T = any, K extends MemoryQueueParameters = MemoryQueueP
   }
 
   /**
-   * @override
+   * Claim the first message that is visible
+   * @param proto - optional prototype to rehydrate the message into
+   * @returns the message, or an empty array when none is visible
    */
-  getItem<L>(proto?: { new (): L }): MessageReceipt<L>[] {
+  async getItem<L>(proto?: { new (): L }): Promise<MessageReceipt<L>[]> {
     const time = Date.now();
     for (const i in this._queue) {
-      if (this._queue[i].Claimed < time - this.parameters.expireMs) {
-        this._queue[i].Claimed = time;
-        return [
-          {
-            ReceiptHandle: this._queue[i].ReceiptHandle,
-            Message: this.unserialize(this._queue[i].Body, proto)
-          }
-        ];
+      const item = this._queue[i];
+      if (item.Claimed < time - this.parameters.expireMs) {
+        item.Claimed = time;
+        item.Deliveries++;
+        const messages = await this.deliver<L>(
+          [{ receipt: item.ReceiptHandle, deliveries: item.Deliveries, body: item.Body }],
+          proto
+        );
+        // Moved to the dead-letter queue, or unreadable: the next one
+        if (messages.length > 0) {
+          return messages;
+        }
       }
     }
     return [];
@@ -105,7 +112,7 @@ export class MemoryQueue<T = any, K extends MemoryQueueParameters = MemoryQueueP
    * @override
    */
   async receiveMessage<L>(proto?: { new (): L }): Promise<MessageReceipt<L>[]> {
-    const items = this.getItem<L>(proto);
+    const items = await this.getItem<L>(proto);
     if (items.length > 0) {
       return items;
     }
@@ -124,7 +131,7 @@ export class MemoryQueue<T = any, K extends MemoryQueueParameters = MemoryQueueP
         resolve();
       });
     });
-    return this.getItem();
+    return this.getItem(proto);
   }
 
   /**

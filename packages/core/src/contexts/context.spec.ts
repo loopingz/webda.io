@@ -282,14 +282,6 @@ class ContextAppTest extends WebdaAsyncStorageTest {
   }
 
   @test
-  getRequest() {
-    // Need to finish this
-    const req = this.ctx.getRequest();
-    // cov
-    req.setTimeout(1, () => {});
-  }
-
-  @test
   getResponseSize() {
     // @ts-ignore
     this.ctx._body = "PLOP";

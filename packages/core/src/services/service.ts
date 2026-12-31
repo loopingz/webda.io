@@ -300,13 +300,15 @@ abstract class Service<
     type: CustomConstructor<T, [MetricConfiguration<T>]>,
     configuration: MetricConfiguration<T>
   ): T {
-    configuration.labelNames ??= [];
-    configuration.labelNames = [...configuration.labelNames, "service"];
-    // Prometheus names only allow [a-zA-Z0-9_:]: a service named after its type (`Webda/Authentication`) is valid too
-    configuration.name = `${this.getName()
-      .toLowerCase()
-      .replace(/[^a-z0-9_:]/g, "_")}_${configuration.name}`;
-    return useMetric(type, configuration);
+    // On a copy: the configuration can be a constant used for several services, or several times
+    return useMetric(type, {
+      ...configuration,
+      labelNames: [...(configuration.labelNames ?? []), "service"],
+      // Prometheus names only allow [a-zA-Z0-9_:]: a service named after its type (`Webda/Authentication`) is valid too
+      name: `${this.getName()
+        .toLowerCase()
+        .replace(/[^a-z0-9_:]/g, "_")}_${configuration.name}`
+    });
   }
 
   /**

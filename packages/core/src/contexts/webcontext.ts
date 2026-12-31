@@ -113,7 +113,7 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
   /**
    * Cookies to send back
    */
-  _cookie: Map<string, Cookie>;
+  _cookie: Record<string, Cookie>;
   /**
    * Headers
    */
@@ -276,17 +276,15 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
    */
   cookie(param, value, options = undefined) {
     /** @ignore */
-    if (this._cookie === undefined) {
-      this._cookie = new Map();
-    }
+    this._cookie ??= {};
     this._cookie[param] = { name: param, value, options };
   }
 
   /**
    * Get all cookies set on the response
-   * @returns the result map
+   * @returns the cookies by name, undefined when none was set
    */
-  getResponseCookies(): Map<string, Cookie> {
+  getResponseCookies(): Record<string, Cookie> | undefined {
     return this._cookie;
   }
 
@@ -435,34 +433,6 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
       return this.getStreamedOutput() ?? false;
     }
     return this._body;
-  }
-
-  /**
-   * Retrieve a http.IncomingMessage valid from Context
-   *
-   * Need more testing
-   * @returns the result
-   */
-  getRequest(): http.IncomingMessage {
-    const stream = Readable.from([JSON.stringify(this.getRequestBody())]);
-    return <http.IncomingMessage>(<unknown>{
-      httpVersionMajor: 1,
-      httpVersionMinor: 0,
-      headers: this.headers,
-      httpVersion: "1.0",
-      method: this.getHttpContext().getMethod(),
-      rawHeaders: [], // TODO Regenerate headers based on the map
-      rawTrailers: [],
-      setTimeout: (msec, callback) => {
-        setTimeout(callback, msec);
-      },
-      socket: undefined,
-      statusCode: 200,
-      trailers: {},
-      url: this.getHttpContext().getUrl(),
-      connection: undefined,
-      ...stream
-    });
   }
 
   /**

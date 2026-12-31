@@ -847,7 +847,9 @@ What changes:
 Webda 3 set `_creationDate` when an object was created and `_lastUpdate` on every write, on every model. Webda 4
 sets a date only on the attributes a model tags, under the name it wants:
 
-```typescript fragment
+```typescript
+import { UuidModel } from "@webda/models";
+
 export class Post extends UuidModel {
   /** @createdAt */
   _creationDate: Date;
@@ -980,7 +982,9 @@ through can be answered `400 InvalidInput`. Two cases come up in a migration.
 **`/uuid must match format "uuid"`.** `UuidModel`, and so the core `User`, declares `uuid` with `@format uuid`. A
 model whose stored identifiers are not UUIDs redeclares the attribute, which drops the format:
 
-```typescript fragment
+```typescript
+import { UuidModel } from "@webda/models";
+
 export class Customer extends UuidModel {
   /** Identifier given by the billing system */
   declare uuid: string;

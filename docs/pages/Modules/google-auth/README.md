@@ -88,7 +88,9 @@ Google manages the address: `@gmail.com`, or the domain of the Workspace account
 existing account is not opened (`ACCOUNT_EXISTS`: log in, then link), and `allowedEmailDomains` refuses the login.
 Google credentials are stored encrypted on the ident (`await ident.tokens.get()`) and published after each login:
 
-```typescript fragment
+```typescript
+import { useService } from "@webda/core";
+
 useService("google").on("GoogleAuth.Tokens", async ({ tokens, context }) => {
   // tokens.access_token, tokens.refresh_token (access_type "offline")
 });

@@ -133,7 +133,10 @@ put the rule there. As a property (`canAct = async () => ...`) it only exists on
 tells which class wrote it: it must allow the action next to any static form, even one below it. The start logs a warning
 when the source of the class shows one.
 
-```typescript fragment
+```typescript
+import { UuidModel } from "@webda/models";
+import { IOperationContext } from "@webda/core";
+
 export class Page extends UuidModel {
   title: string;
   published: boolean;

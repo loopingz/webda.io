@@ -97,7 +97,9 @@ Every log record goes through a filter before any logger reads it — console, f
 to a parent process by `Fork`, and any logger built on `WorkerLogger` or on the `message` event. It is on by default and
 needs no configuration.
 
-```typescript fragment
+```typescript
+import { useLog } from "@webda/workout";
+
 useLog("INFO", "login", { user: "bob", password: "hunter2" }, "card 4111 1111 1111 1111");
 // → login { user: 'bob', password: '[REDACTED:secret]' } card [REDACTED:card]
 ```

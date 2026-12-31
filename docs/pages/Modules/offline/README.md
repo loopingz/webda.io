@@ -32,7 +32,8 @@ pnpm add @webda/offline
 
 ## Server
 
-```ts fragment
+```ts
+import { CoreModel } from "@webda/core";
 import type { Syncable } from "@webda/offline";
 
 // src/task.model.ts

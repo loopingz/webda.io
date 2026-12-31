@@ -492,7 +492,10 @@ Action are using the method `PUT` by default.
 
 `@Action` is the decorator of the methods of a model or of a behavior, and `@Operation` the one of the methods of a service: see [Model Actions](../../Modules/models/Actions.md#action-decorator).
 
-```ts fragment title="src/mymodel.ts"
+```ts title="src/mymodel.ts"
+import { UuidModel } from "@webda/models";
+import { Action, IOperationContext } from "@webda/core";
+
 class MyModel extends UuidModel {
   @Action()
   async export(): Promise<string> {
@@ -528,7 +531,9 @@ export class MFA {
 }
 ```
 
-```ts fragment title="src/models/user.ts"
+```ts title="src/models/user.ts"
+import { CoreModel, MFA } from "@webda/core";
+
 class User extends CoreModel {
   mfa: MFA;
 }

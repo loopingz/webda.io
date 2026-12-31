@@ -164,7 +164,10 @@ Each field opens one subscription: the same field cannot be selected twice, even
 
 Models can define custom events (beyond the standard lifecycle events) using `WEBDA_EVENTS`. Custom events also flow through subscriptions:
 
-```typescript fragment
+```typescript
+import { Model, ModelEvents, WEBDA_EVENTS, WEBDA_PRIMARY_KEY } from "@webda/models";
+import { Action } from "@webda/core";
+
 // From Post model
 export class PostEvents<T extends Post> {
   Publish: { post: T };

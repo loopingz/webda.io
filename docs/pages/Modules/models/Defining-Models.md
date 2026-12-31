@@ -74,7 +74,9 @@ When `getPrimaryKey()` is called on a composite-key model, it returns an object 
 
 All standard `@webda/content-mapper` JSDoc tags are recognized and embedded in the JSON Schema, which the runtime validates against incoming payloads:
 
-```typescript fragment
+```typescript
+import { UuidModel } from "@webda/models";
+
 export class User extends UuidModel {
   /**
    * Unique username
@@ -131,7 +133,9 @@ Tag an attribute `@sanitize <mode>` to say what kind of text it holds:
 | `html` | The HTML, restricted to an allowlist of formatting tags (see below) | Rich text from a WYSIWYG editor |
 | `markdown` | The Markdown source as written, without raw HTML nor unsafe link schemes (see below) | Markdown rendered by a CommonMark renderer. Needs two packages installed in the application (see below) |
 
-```typescript fragment
+```typescript
+import { UuidModel } from "@webda/models";
+
 export class Team extends UuidModel {
   /**
    * Shown as text, never as HTML

@@ -42,7 +42,9 @@ parse("SELECT name, profile.email WHERE age > 18").fields; // ["name", "profile.
 A `SELECT` with aggregate functions or a `GROUP BY` is an aggregation, parsed into the same AST as the object form
 of [`Model.aggregate()`](../../Concepts/Stores/Repositories.md#aggregation):
 
-```typescript fragment
+```typescript
+import { parse } from "@webda/ql";
+
 const q = parse(
   "SELECT status, owner.uuid, COUNT(*) AS n, COUNT(DISTINCT tag) AS tags, SUM(points) AS total, " +
     "AVG(points) AS mean, MIN(createdAt) AS first, MAX(points) AS top " +

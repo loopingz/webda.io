@@ -38,8 +38,8 @@ interface WebContext {
 
 From any service method or operation handler, use `useContext()`:
 
-```typescript fragment
-import { useContext, useCurrentUser } from "@webda/core";
+```typescript
+import { Bean, Route, Service, useContext, useCurrentUser, WebContext } from "@webda/core";
 
 @Bean
 export class MyService extends Service {

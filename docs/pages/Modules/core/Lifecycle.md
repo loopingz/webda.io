@@ -239,7 +239,9 @@ A service is critical when `isCritical()` returns `true`: the stores, `CryptoSer
 `TokenService`, `AuditService`, `Fail2BanService` and the services that filter the requests (`checkRequest()`). Override it
 in a service that protects the application in another way:
 
-```typescript fragment
+```typescript
+import { Service } from "@webda/core";
+
 export class Quota extends Service {
   /** @override */
   isCritical(): boolean {
@@ -303,7 +305,7 @@ containers:
 
 ## Complete example
 
-```typescript fragment
+```typescript
 import { Service, ServiceParameters, Inject } from "@webda/core";
 import { Bean } from "@webda/core";
 import { createTransport } from "nodemailer";

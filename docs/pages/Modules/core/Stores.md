@@ -126,8 +126,8 @@ What a database cannot do is listed with the reason where the store runs the che
 
 To check a store of your own, call them on one of its repositories, empty:
 
-```typescript
-import { checkEmptyValues, checkIncrements, checkQueries } from "@webda/core/lib/test";
+```typescript fragment
+import { checkEmptyValues, checkIncrements, checkQueries } from "@webda/core/lib/test/index.js";
 
 await checkQueries(repository);
 await checkIncrements(repository, { data: index => ({ uuid: `inc${index}` }) });

@@ -406,6 +406,38 @@ class RelationsTest {
     // @ts-expect-error - "name" is not a link of Staff
     const wrong: ModelsMapped<Staff, "name", "name"> = [];
     assert.deepStrictEqual(wrong, []);
+
+    // A copied link is its JSON form: the key of its target, or its stored data
+    class Member extends UuidModel {
+      sponsor?: ModelLink<TestSimpleModel>;
+      partners: ModelLinksSimpleArray<TestSimpleModel>;
+      clients: ModelLinksArray<TestSimpleModel, { since: number }>;
+      rivals: Record<string, ModelRefCustomMap<TestSimpleModel, { since: number }>>;
+      hired: Date;
+      employer: ModelLink<TestSimpleModel>;
+    }
+    const members: ModelsMapped<Member, "employer", "sponsor" | "partners" | "clients" | "rivals" | "hired"> = [
+      {
+        uuid: "m1",
+        partners: ["c2"],
+        clients: [{ uuid: "c2", since: 1 }],
+        rivals: { c3: { since: 2 } },
+        hired: new Date(0)
+      },
+      { uuid: "m2", sponsor: "c2", partners: [], clients: [], rivals: {}, hired: new Date(0) }
+    ];
+    const sponsor: string | undefined = members[1].sponsor;
+    assert.strictEqual(sponsor, "c2");
+    assert.strictEqual(members[0].clients[0].since, 1);
+    assert.strictEqual(members[0].hired.getTime(), 0);
+    const read = () => {
+      // @ts-expect-error - a key, not a link
+      members[1].sponsor.get();
+      // @ts-expect-error - a link is not what an item holds
+      const link: ModelsMapped<Member, "employer", "sponsor">[number]["sponsor"] = new ModelLink(TestSimpleModel);
+      return link;
+    };
+    assert.ok(read);
   }
 
   @test

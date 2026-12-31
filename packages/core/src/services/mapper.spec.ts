@@ -1,6 +1,16 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { EventRepository, MemoryRepository, registerRepository, useRepository, UuidModel } from "@webda/models";
+import {
+  EventRepository,
+  MemoryRepository,
+  ModelLink,
+  ModelLinksArray,
+  ModelLinksSimpleArray,
+  ModelRefCustomMap,
+  registerRepository,
+  useRepository,
+  UuidModel
+} from "@webda/models";
 import { changeParameters, WebdaApplicationTest } from "../test/index.js";
 import { TestApplication } from "../test/objects.js";
 import { useApplication } from "../application/hooks.js";
@@ -29,6 +39,11 @@ class MpMember extends UuidModel {
   byKey?: Record<string, any>;
   view?: string;
   alien?: string;
+  sponsor?: ModelLink<MpCompany>;
+  partners?: ModelLinksSimpleArray<MpCompany>;
+  clients?: ModelLinksArray<MpCompany, { since: number }>;
+  rivals?: Record<string, ModelRefCustomMap<MpCompany, { since: number }>>;
+  hired?: Date;
 }
 class MpManager extends MpMember {}
 class MpChild extends UuidModel {
@@ -69,6 +84,8 @@ class FlakyRepository extends EventRepository<any> {
 
 const NS = "WebdaTest";
 const MEMBER = `${NS}/MpMember`;
+/** Attributes of a member copied in `fans`: a link of each kind, and a date */
+const COPIED = ["sponsor", "partners", "clients", "rivals", "hired"];
 const MODELS: [string, any, any][] = [
   [
     "MpCompany",
@@ -82,7 +99,7 @@ const MODELS: [string, any, any][] = [
           targetAttributes: ["name", "role", "rank", "uuid"]
         },
         { attribute: "crew", model: MEMBER, targetLink: "companies", targetAttributes: ["uuid"] },
-        { attribute: "fans", model: MEMBER, targetLink: "byKey", targetAttributes: ["name", "uuid"] },
+        { attribute: "fans", model: MEMBER, targetLink: "byKey", targetAttributes: ["name", ...COPIED, "uuid"] },
         { attribute: "kids", model: `${NS}/MpChild`, targetLink: "company", targetAttributes: ["uuid"] },
         // An unknown model lists nothing
         { attribute: "ghosts", model: `${NS}/MpNobody`, targetLink: "company", targetAttributes: ["uuid"] }
@@ -97,7 +114,11 @@ const MODELS: [string, any, any][] = [
       links: [
         { attribute: "employer", model: `${NS}/MpCompany`, type: "LINK" },
         { attribute: "companies", model: `${NS}/MpCompany`, type: "LINKS_ARRAY" },
-        { attribute: "byKey", model: `${NS}/MpCompany`, type: "LINKS_MAP" }
+        { attribute: "byKey", model: `${NS}/MpCompany`, type: "LINKS_MAP" },
+        { attribute: "sponsor", model: `${NS}/MpCompany`, type: "LINK" },
+        { attribute: "partners", model: `${NS}/MpCompany`, type: "LINKS_SIMPLE_ARRAY" },
+        { attribute: "clients", model: `${NS}/MpCompany`, type: "LINKS_ARRAY" },
+        { attribute: "rivals", model: `${NS}/MpCompany`, type: "LINKS_MAP" }
       ]
     }
   ],
@@ -284,6 +305,50 @@ class MapperTest extends WebdaApplicationTest {
     assert.deepStrictEqual((await company("3")).crew, [{ uuid: "m1" }]);
     assert.deepStrictEqual((await company("c2")).fans, [{ uuid: "m1", name: "Ada" }]);
     assert.deepStrictEqual((await company("c1")).fans, []);
+  }
+
+  @test
+  async copiedLinksKeepTheirKeys() {
+    await MpCompany.create({ uuid: "c1" } as any);
+    const companies = useRepository(MpCompany);
+    const sponsor = new ModelLink(MpCompany);
+    sponsor.set("c2");
+    const hired = new Date("2026-01-02T03:04:05.000Z");
+    const member = {
+      uuid: "m1",
+      byKey: { c1: {} },
+      sponsor,
+      partners: new ModelLinksSimpleArray(MpCompany, ["c2", "c3"] as any),
+      clients: new ModelLinksArray(companies as any, [{ uuid: "c2", since: 1 }] as any),
+      rivals: { c3: new ModelRefCustomMap("c3" as any, companies as any, { since: 2 }) },
+      hired
+    };
+    const expected = {
+      uuid: "m1",
+      sponsor: "c2",
+      partners: ["c2", "c3"],
+      clients: [{ uuid: "c2", since: 1 }],
+      rivals: { c3: { since: 2 } },
+      hired: hired.toISOString()
+    };
+    await repo(MpMember).create(member as any);
+    assert.deepStrictEqual((await company("c1")).fans, [expected]);
+    // What is not a link is copied as it is
+    assert.ok((await repo(MpCompany).get("c1")).fans[0].hired instanceof Date);
+
+    // The same links are the same item
+    const writes = writesOf(MpCompany);
+    await repo(MpMember).update(member as any);
+    assert.deepStrictEqual(writes, []);
+
+    // An item written without its key is corrected
+    await repo(MpCompany).patch("c1", { fans: [{ ...expected, hired, sponsor: {} }] } as any);
+    await repo(MpMember).update(member as any);
+    assert.deepStrictEqual((await company("c1")).fans, [expected]);
+
+    sponsor.set("c3");
+    await repo(MpMember).update(member as any);
+    assert.strictEqual((await company("c1")).fans[0].sponsor, "c3");
   }
 
   @test

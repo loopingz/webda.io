@@ -103,6 +103,7 @@ describe("behaviours on a hand-written project", () => {
   let tmpDir: string;
   let session: ReturnType<typeof openSession>;
   let edits: Record<string, string[]>;
+  let diagnostics: Record<string, string[]>;
 
   beforeAll(() => {
     tmpDir = realpathSync(mkdtempSync(join(tmpdir(), "content-mapper-behaviors-")));
@@ -139,10 +140,21 @@ describe("behaviours on a hand-written project", () => {
         `/** @WebdaBehavior */\nexport class Inherited extends Own {\n  extra: string;\n}\n` +
         `export class Manual {\n  own: Own;\n  protected __hydrateBehaviors(): void {}\n}\n`
     );
+    writeFileSync(
+      join(tmpDir, "src", "alone.ts"),
+      `import type { Private } from "./hub";\nexport class Alone {\n  only: Private;\n  protected toJSON() {}\n}\n`
+    );
+    writeFileSync(
+      join(tmpDir, "src", "comment.ts"),
+      `// The values are kept under WEBDA_STORAGE\n/** @WebdaBehavior */\nexport class Commented {\n  value: string;\n}\n`
+    );
     session = openSession(join(tmpDir, "tsconfig.json"), tmpDir);
     edits = {};
+    diagnostics = {};
     for (const file of behaviorsGenerator({ storageModule: "./runtime.js" }).analyze(session.ctx)) {
-      edits[file.fileName.slice(join(tmpDir, "src").length + 1)] = file.edits.map(edit => edit.text);
+      const name = file.fileName.slice(join(tmpDir, "src").length + 1);
+      edits[name] = file.edits.map(edit => edit.text);
+      diagnostics[name] = (file.diagnostics ?? []).map(diagnostic => `${diagnostic.code}: ${diagnostic.messageText}`);
     }
   });
 
@@ -175,11 +187,24 @@ describe("behaviours on a hand-written project", () => {
     expect(holder.join("\n")).toContain(`{ instance: this, attribute: "first" }`);
   });
 
-  it("skips a behaviour-typed property whose class cannot be made a value", () => {
+  it("refuses a behaviour-typed property whose class cannot be made a value", () => {
     const holder = edits["holder.ts"].join("\n");
     expect(holder).not.toContain(`attribute: "second"`);
     expect(holder).not.toContain("Hidden");
     expect(holder).not.toContain(`attribute: "third"`);
+    // An unresolved type is the error of TypeScript
+    expect(diagnostics["holder.ts"]).toEqual([
+      "9009: 'second' is not attached to its Behavior: 'Hidden' cannot be imported in this file. Export it from the " +
+        "module that the file imports the attribute type from"
+    ]);
+    expect(diagnostics["slots.ts"]).toEqual([]);
+    // Nothing else to generate in the file
+    expect(edits["alone.ts"]).toEqual([]);
+    expect(diagnostics["alone.ts"]).toHaveLength(1);
+  });
+
+  it("imports the storage key of a file that only names it in a comment", () => {
+    expect(edits["comment.ts"]).toContain(`import { WEBDA_STORAGE } from "./runtime.js";\n`);
   });
 
   it("refuses names that are not identifiers or come from an unresolved module", () => {

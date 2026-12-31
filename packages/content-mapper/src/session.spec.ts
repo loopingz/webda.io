@@ -208,7 +208,7 @@ describe("constructor arguments and initialisers", () => {
     }
   });
 
-  it("relocates an initialiser into the getter instead of dropping the field", () => {
+  it("assigns an initialiser once, where the field was, instead of dropping it", () => {
     const session = new WarmSession({
       configFile,
       cwd: fixture,
@@ -219,8 +219,11 @@ describe("constructor arguments and initialisers", () => {
       const file = join(fixture, "src", "generic.model.ts");
       const out = session.transform(file, readFileSync(file, "utf8"));
       expect(out.text).toContain("get seenAt(): Date");
-      // the author's default survives as a fallback on read
-      expect(out.text).toContain('if (this[WEBDA_STORAGE]["seenAt"] == null) return new Date(0);');
+      // The author's default is stored when the instance is built, not returned by each read
+      expect(out.text).toMatch(/get seenAt\(\): Date \{\s+return this\[WEBDA_STORAGE\]\["seenAt"\];\s+\}/);
+      expect(out.text).toMatch(
+        /#__webda_seenAt_initial:\s+undefined = void \(\(this as any\)\["seenAt"\] = \(\(\): Date => \{\s+return new Date\(0\);\s+\}\)\(\)\);/
+      );
     } finally {
       session.dispose();
     }

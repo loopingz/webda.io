@@ -77,6 +77,17 @@ export class ValueImports {
   }
 
   /**
+   * Whether `name` is a value this file imports or declares. Its text is not asked: a comment can hold the name.
+   * @param name - the identifier
+   * @returns true when the file binds it
+   */
+  binds(name: string): boolean {
+    const importing = this.importOf(name);
+    if (importing?.typeOnly) this.promote(importing);
+    return !!importing || !!this.ctx.checker.resolveName(name, SymbolFlags.Value, this.sf as never);
+  }
+
+  /**
    * Ensure `name` can be used in a type position in this file.
    *
    * The type-level twin of {@link ensure}: a setter's parameter type is

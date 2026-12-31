@@ -189,6 +189,11 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
   }
 
   /** @override */
+  computesAttribute(attribute: string): boolean {
+    return this.mapping.mapped().has(attribute);
+  }
+
+  /** @override */
   protected fieldText(field: string): string {
     return this.mapExpressionAttribute(field.split("."));
   }

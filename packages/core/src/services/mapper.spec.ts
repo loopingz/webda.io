@@ -1,0 +1,541 @@
+import { suite, test } from "@webda/test";
+import * as assert from "assert";
+import { EventRepository, MemoryRepository, registerRepository, useRepository, UuidModel } from "@webda/models";
+import { changeParameters, WebdaApplicationTest } from "../test/index.js";
+import { TestApplication } from "../test/objects.js";
+import { useApplication } from "../application/hooks.js";
+import { useCore } from "../core/hooks.js";
+import type { Application } from "../application/application.js";
+import { Mapper } from "./mapper.service.js";
+
+/*
+ * Test models: plain attributes holding the keys, the relations are declared by the metadata given to addModel
+ */
+class MpCompany extends UuidModel {
+  name?: string;
+  staff?: any[];
+  crew?: any[];
+  fans?: any[];
+  kids?: any[];
+}
+class MpSubsidiary extends MpCompany {}
+class MpMember extends UuidModel {
+  name?: string;
+  role?: string;
+  rank?: number;
+  visits?: number;
+  employer?: any;
+  companies?: any[];
+  byKey?: Record<string, any>;
+  view?: string;
+  alien?: string;
+}
+class MpManager extends MpMember {}
+class MpChild extends UuidModel {
+  company?: string;
+}
+class MpView extends UuidModel {
+  members?: any[];
+}
+/** A model without a primary key: no store registers a repository for it */
+class MpAlien {
+  uuid?: string;
+}
+
+/**
+ * A repository whose store can fail, or that computes its attributes
+ */
+class FlakyRepository extends EventRepository<any> {
+  /** `get` calls that succeed before the next ones fail */
+  gets = Infinity;
+  /** collection writes that fail before the next ones succeed */
+  failures = 0;
+  computes = false;
+
+  computesAttribute(attribute: string): boolean {
+    return this.computes || super.computesAttribute(attribute);
+  }
+
+  async get(key: any): Promise<any> {
+    if (this.gets-- <= 0) throw new Error("store down");
+    return super.get(key);
+  }
+
+  async upsertItemToCollection(...args: any[]): Promise<void> {
+    if (this.failures-- > 0) throw new Error("the list moved");
+    return (super.upsertItemToCollection as any)(...args);
+  }
+}
+
+const NS = "WebdaTest";
+const MEMBER = `${NS}/MpMember`;
+const MODELS: [string, any, any][] = [
+  [
+    "MpCompany",
+    MpCompany,
+    {
+      maps: [
+        {
+          attribute: "staff",
+          model: MEMBER,
+          targetLink: "employer",
+          targetAttributes: ["name", "role", "rank", "uuid"]
+        },
+        { attribute: "crew", model: MEMBER, targetLink: "companies", targetAttributes: ["uuid"] },
+        { attribute: "fans", model: MEMBER, targetLink: "byKey", targetAttributes: ["name", "uuid"] },
+        { attribute: "kids", model: `${NS}/MpChild`, targetLink: "company", targetAttributes: ["uuid"] },
+        // An unknown model lists nothing
+        { attribute: "ghosts", model: `${NS}/MpNobody`, targetLink: "company", targetAttributes: ["uuid"] }
+      ]
+    }
+  ],
+  ["MpSubsidiary", MpSubsidiary, {}],
+  [
+    "MpMember",
+    MpMember,
+    {
+      links: [
+        { attribute: "employer", model: `${NS}/MpCompany`, type: "LINK" },
+        { attribute: "companies", model: `${NS}/MpCompany`, type: "LINKS_ARRAY" },
+        { attribute: "byKey", model: `${NS}/MpCompany`, type: "LINKS_MAP" }
+      ]
+    }
+  ],
+  ["MpManager", MpManager, {}],
+  ["MpChild", MpChild, { parent: { attribute: "company", model: `${NS}/MpCompany` } }],
+  // The link is not declared by the mapped model: a single one
+  [
+    "MpView",
+    MpView,
+    { maps: [{ attribute: "members", model: MEMBER, targetLink: "view", targetAttributes: ["uuid"] }] }
+  ],
+  [
+    "MpAlien",
+    MpAlien,
+    { maps: [{ attribute: "staff", model: MEMBER, targetLink: "alien", targetAttributes: ["uuid"] }] }
+  ]
+];
+
+for (const [name, clazz] of MODELS) {
+  clazz.registerSerializer?.(true, `${NS}/${name}`);
+}
+
+/**
+ * Register the test models, with their relations, in the application
+ * @param app - the application
+ */
+function addModels(app: Application): void {
+  for (const [name, clazz, relations] of MODELS) {
+    // An ancestor is compiled as an identifier, and replaced by its class once loaded
+    const ancestors = clazz === MpManager ? [MpMember] : clazz === MpSubsidiary ? [`${NS}/MpCompany`] : [];
+    app.addModel(`${NS}/${name}`, clazz, {
+      Identifier: `${NS}/${name}`,
+      Ancestors: ancestors,
+      Subclasses: [],
+      Relations: relations,
+      PrimaryKey: clazz === MpAlien ? undefined : ["uuid"],
+      Events: [],
+      Schemas: {},
+      Actions: {},
+      Import: "",
+      Plural: name + "s",
+      Reflection: {}
+    } as any);
+  }
+}
+
+/**
+ * One event repository per model; a subclass shares the storage of its ancestor
+ */
+function registerRepositories(): void {
+  const companies = new Map<string, string>();
+  const members = new Map<string, string>();
+  for (const [, clazz] of MODELS) {
+    if (clazz === MpAlien) continue;
+    const storage =
+      clazz === MpCompany || clazz === MpSubsidiary
+        ? companies
+        : clazz === MpMember || clazz === MpManager
+          ? members
+          : undefined;
+    registerRepository(
+      clazz,
+      new FlakyRepository(clazz, ["uuid"], new MemoryRepository(clazz, ["uuid"], undefined, storage)) as any
+    );
+  }
+}
+
+/**
+ * @param model - a model
+ * @returns its repository
+ */
+function repo(model: any): FlakyRepository {
+  return useRepository(model) as any;
+}
+
+/**
+ * @param uuid - a company
+ * @returns the company as stored
+ */
+async function company(uuid: string): Promise<any> {
+  return JSON.parse(JSON.stringify(await repo(MpCompany).get(uuid)));
+}
+
+/**
+ * Count the writes of a repository
+ * @param model - the model
+ * @returns the events emitted after a write
+ */
+function writesOf(model: any): string[] {
+  const writes: string[] = [];
+  for (const event of ["Patched", "PartialUpdated", "Updated"]) {
+    useRepository(model).on(event as any, () => {
+      writes.push(event);
+    });
+  }
+  return writes;
+}
+
+@suite
+class MapperTest extends WebdaApplicationTest {
+  getTestConfiguration(): string | undefined {
+    return process.cwd() + "/../../sample-app";
+  }
+
+  protected async buildWebda() {
+    const core = await super.buildWebda();
+    addModels(useApplication<Application>());
+    return core;
+  }
+
+  /**
+   * @returns the service declared by the Core
+   */
+  get mapper(): Mapper {
+    return useCore().getService<Mapper>("Mapper");
+  }
+
+  async beforeEach() {
+    await super.beforeEach();
+    registerRepositories();
+    this.mapper.hookRepositories();
+    // Idempotent: an item is written once
+    this.mapper.hookRepositories();
+  }
+
+  @test
+  async declaredByTheCore() {
+    assert.ok(this.mapper instanceof Mapper);
+    assert.strictEqual(this.mapper.getParameters().enabled, true);
+    assert.strictEqual(this.mapper.getParameters().attempts, 3);
+    assert.strictEqual(this.mapper.isCritical(), true);
+    assert.deepStrictEqual(this.mapper.mappedOf("Unknown"), []);
+    assert.deepStrictEqual(this.mapper.ownedOf("Unknown"), []);
+    // An entry of the application models can be undefined
+    this.mapper["buildIndex"]({ ...useApplication().getModels(), Broken: undefined } as any);
+    assert.strictEqual(this.mapper.ownedOf(`${NS}/MpSubsidiary`).length, 4);
+    assert.strictEqual(this.mapper.mappedOf(`${NS}/MpManager`).length, 5);
+  }
+
+  @test
+  async aNewOwnerStartsEmpty() {
+    await MpCompany.create({ uuid: "c1", name: "one" } as any);
+    assert.deepStrictEqual(await company("c1"), { uuid: "c1", name: "one", staff: [], crew: [], fans: [], kids: [] });
+    await MpSubsidiary.create({ uuid: "c2", staff: [{ uuid: "kept" }] } as any);
+    const subsidiary = await company("c2");
+    assert.deepStrictEqual(subsidiary.staff, [{ uuid: "kept" }]);
+    assert.deepStrictEqual(subsidiary.kids, []);
+    // Created from plain data
+    await repo(MpCompany).create({ uuid: "c3" } as any);
+    assert.ok(await repo(MpCompany).exists("c3"));
+  }
+
+  @test
+  async createdObjectsAreListed() {
+    await MpCompany.create({ uuid: "c1" } as any);
+    await MpMember.create({ uuid: "m1", name: "Ada", role: "cto", visits: 3, employer: "c1" } as any);
+    await MpManager.create({ uuid: "m2", name: "Bob", employer: "c1" } as any);
+    await MpMember.create({ uuid: "m3", name: "Nobody" } as any);
+    await MpMember.create({ uuid: "m4", employer: "missing" } as any);
+    await MpChild.create({ uuid: "k1", company: "c1" } as any);
+    const c1 = await company("c1");
+    assert.deepStrictEqual(c1.staff, [
+      { uuid: "m1", name: "Ada", role: "cto" },
+      { uuid: "m2", name: "Bob" }
+    ]);
+    assert.deepStrictEqual(c1.kids, [{ uuid: "k1" }]);
+    assert.deepStrictEqual(c1.crew, []);
+  }
+
+  @test
+  async everyKindOfLink() {
+    for (const uuid of ["c1", "c2", "3"]) await MpCompany.create({ uuid } as any);
+    await MpMember.create({
+      uuid: "m1",
+      name: "Ada",
+      // A reference, twice the same owner, a number and what is not a key
+      employer: { getPrimaryKey: () => "c1" },
+      companies: ["c1", { uuid: "c2" }, "c1", 3, null],
+      byKey: { c2: { since: 1 } }
+    } as any);
+    assert.deepStrictEqual((await company("c1")).staff, [{ uuid: "m1", name: "Ada" }]);
+    assert.deepStrictEqual((await company("c1")).crew, [{ uuid: "m1" }]);
+    assert.deepStrictEqual((await company("c2")).crew, [{ uuid: "m1" }]);
+    assert.deepStrictEqual((await company("3")).crew, [{ uuid: "m1" }]);
+    assert.deepStrictEqual((await company("c2")).fans, [{ uuid: "m1", name: "Ada" }]);
+    assert.deepStrictEqual((await company("c1")).fans, []);
+  }
+
+  @test
+  async updatesMoveAndRefreshTheItem() {
+    await MpCompany.create({ uuid: "c1" } as any);
+    await MpCompany.create({ uuid: "c2" } as any);
+    await MpMember.create({ uuid: "m0", name: "Zed", employer: "c1" } as any);
+    const member = await MpMember.create({ uuid: "m1", name: "Ada", employer: "c1" } as any);
+    const writes = writesOf(MpCompany);
+
+    // Nothing changed for the owner
+    await repo(MpMember).update(member as any);
+    assert.deepStrictEqual(writes, []);
+
+    member.name = "Ada L.";
+    await repo(MpMember).update(member as any);
+    assert.deepStrictEqual((await company("c1")).staff, [
+      { uuid: "m0", name: "Zed" },
+      { uuid: "m1", name: "Ada L." }
+    ]);
+
+    member.employer = "c2";
+    await repo(MpMember).update(member as any);
+    assert.deepStrictEqual((await company("c1")).staff, [{ uuid: "m0", name: "Zed" }]);
+    assert.deepStrictEqual((await company("c2")).staff, [{ uuid: "m1", name: "Ada L." }]);
+
+    // The owners could not be read before the write: the item is still written
+    repo(MpMember).gets = 0;
+    await repo(MpMember).update({ uuid: "m1", name: "Plain", employer: "c2" } as any);
+    repo(MpMember).gets = Infinity;
+    assert.deepStrictEqual((await company("c2")).staff, [{ uuid: "m1", name: "Plain" }]);
+  }
+
+  @test
+  async patchesReadTheOwnersOnlyWhenNeeded() {
+    await MpCompany.create({ uuid: "c1" } as any);
+    await MpCompany.create({ uuid: "c2" } as any);
+    await MpMember.create({ uuid: "m1", name: "Ada", employer: "c1" } as any);
+    const writes = writesOf(MpCompany);
+
+    // Not copied: the object is not read
+    repo(MpMember).gets = 1;
+    await repo(MpMember).patch("m1", { visits: 2 } as any);
+    assert.deepStrictEqual(writes, []);
+    repo(MpMember).gets = Infinity;
+
+    await repo(MpMember).patch("m1", { role: "cto" } as any);
+    assert.deepStrictEqual((await company("c1")).staff, [{ uuid: "m1", name: "Ada", role: "cto" }]);
+    await repo(MpMember).patch("m1", { employer: "c2" } as any);
+    assert.deepStrictEqual((await company("c1")).staff, []);
+    assert.deepStrictEqual((await company("c2")).staff, [{ uuid: "m1", name: "Ada", role: "cto" }]);
+  }
+
+  @test
+  async partialUpdates() {
+    await MpCompany.create({ uuid: "c1" } as any);
+    await MpCompany.create({ uuid: "c2" } as any);
+    await MpMember.create({ uuid: "m1", name: "Ada", role: "cto", rank: 1, visits: 1, employer: "c1" } as any);
+    const members = repo(MpMember);
+    const writes = writesOf(MpCompany);
+
+    await members.incrementAttribute("m1", "visits" as any);
+    await members.incrementAttributes("m1", { visits: 1 } as any);
+    assert.deepStrictEqual(writes, []);
+    await members.incrementAttribute("m1", { property: "rank", value: 2 } as any);
+    assert.deepStrictEqual((await company("c1")).staff, [{ uuid: "m1", name: "Ada", role: "cto", rank: 3 }]);
+    await members.removeAttribute("m1", "role" as any);
+    assert.deepStrictEqual((await company("c1")).staff, [{ uuid: "m1", name: "Ada", rank: 3 }]);
+
+    await members.upsertItemToCollection("m1", "companies" as any, "c2" as any);
+    await members.upsertItemToCollection("m1", "companies" as any, "c1" as any);
+    assert.deepStrictEqual((await company("c2")).crew, [{ uuid: "m1" }]);
+    await members.deleteItemFromCollection("m1", "companies" as any, 0);
+    assert.deepStrictEqual((await company("c2")).crew, []);
+    assert.deepStrictEqual((await company("c1")).crew, [{ uuid: "m1" }]);
+
+    await members.removeAttribute("m1", "employer" as any);
+    assert.deepStrictEqual((await company("c1")).staff, []);
+
+    // Gone once written: left to its Deleted event
+    await members.patch("m1", { employer: "c1" } as any);
+    members.gets = 1;
+    await members.removeAttribute("m1", "rank" as any);
+    members.gets = Infinity;
+    assert.deepStrictEqual((await company("c1")).staff, [{ uuid: "m1", name: "Ada", rank: 3 }]);
+  }
+
+  @test
+  async deletedObjectsAreRemoved() {
+    await MpCompany.create({ uuid: "c1" } as any);
+    await MpMember.create({ uuid: "m1", employer: "c1", companies: ["c1"] } as any);
+    await MpMember.create({ uuid: "m2", employer: "c1" } as any);
+    await MpMember.create({ uuid: "m3", employer: "c1" } as any);
+    await repo(MpMember).delete("m1");
+    assert.deepStrictEqual((await company("c1")).staff, [{ uuid: "m2" }, { uuid: "m3" }]);
+    assert.deepStrictEqual((await company("c1")).crew, []);
+
+    // The owners could not be read before the delete: the item stays until the lists are computed again
+    repo(MpMember).gets = 0;
+    await repo(MpMember).delete("m2");
+    repo(MpMember).gets = Infinity;
+    assert.deepStrictEqual((await company("c1")).staff, [{ uuid: "m2" }, { uuid: "m3" }]);
+    assert.strictEqual(await this.mapper.recompute(), 1);
+    assert.deepStrictEqual((await company("c1")).staff, [{ uuid: "m3" }]);
+
+    // Already removed from the list
+    await repo(MpCompany).patch("c1", { staff: [] } as any);
+    await repo(MpMember).delete("m3");
+    assert.deepStrictEqual((await company("c1")).staff, []);
+  }
+
+  @test
+  async computedAndUnstoredOwnersAreLeftAlone() {
+    repo(MpView).computes = true;
+    await MpView.create({ uuid: "v1" } as any);
+    await MpMember.create({ uuid: "m1", view: "v1", alien: "a1" } as any);
+    const view = JSON.parse(JSON.stringify(await repo(MpView).get("v1")));
+    assert.deepStrictEqual(view, { uuid: "v1" });
+    assert.strictEqual(await this.mapper.recompute(), 0);
+
+    repo(MpView).computes = false;
+    assert.strictEqual(await this.mapper.recompute(`${NS}/MpView`, true), 1);
+    assert.strictEqual(await this.mapper.recompute(`${NS}/MpChild`), 0);
+    assert.strictEqual(await this.mapper.recompute(MEMBER), 1);
+    assert.deepStrictEqual((await repo(MpView).get("v1")).members, [{ uuid: "m1" }]);
+  }
+
+  @test
+  async aListThatMovesIsReadAgain() {
+    await MpCompany.create({ uuid: "c1" } as any);
+    const logs: string[] = [];
+    const log = this.mapper.log;
+    this.mapper.log = (level: any, ...args: any[]) => void logs.push(`${level} ${args[0]}`);
+    try {
+      repo(MpCompany).failures = 2;
+      await MpMember.create({ uuid: "m1", employer: "c1" } as any);
+      assert.deepStrictEqual((await company("c1")).staff, [{ uuid: "m1" }]);
+      assert.deepStrictEqual(logs, []);
+
+      // The write of the object is kept, the list is corrected later
+      repo(MpCompany).failures = 3;
+      await MpMember.create({ uuid: "m2", employer: "c1" } as any);
+      repo(MpCompany).failures = 0;
+      assert.ok(await repo(MpMember).exists("m2"));
+      assert.deepStrictEqual(logs, [
+        `WARN ${NS}/MpCompany.staff is not up to date for ${MEMBER} "m2": run 'webda mapper recompute'`
+      ]);
+      assert.deepStrictEqual((await company("c1")).staff, [{ uuid: "m1" }]);
+    } finally {
+      this.mapper.log = log;
+    }
+  }
+
+  @test
+  async recompute() {
+    await MpCompany.create({ uuid: "c1" } as any);
+    await MpCompany.create({ uuid: "c2" } as any);
+    await MpMember.create({ uuid: "m1", name: "Ada", employer: "c1", companies: ["c1", "c2"] } as any);
+    await MpManager.create({ uuid: "m2", name: "Bob", employer: "c1" } as any);
+    assert.strictEqual(await this.mapper.recompute(), 0);
+
+    // Written without the service, or in another order
+    await repo(MpCompany).patch("c1", {
+      staff: [
+        { uuid: "m2", name: "Bob" },
+        { uuid: "m1", name: "Ada" }
+      ]
+    } as any);
+    assert.strictEqual(await this.mapper.recompute(), 0);
+    await repo(MpCompany).patch("c1", { staff: [{ uuid: "m9" }, { uuid: "m1", name: "Old" }] } as any);
+    await repo(MpCompany).removeAttribute("c2", "crew" as any);
+
+    assert.strictEqual(await this.mapper.recomputeCommand(undefined, true), 0);
+    assert.strictEqual(await this.mapper.recompute(undefined, true), 2);
+    assert.strictEqual((await company("c1")).staff.length, 2);
+    assert.strictEqual((await company("c1")).staff[0].uuid, "m9");
+
+    assert.strictEqual(await this.mapper.recomputeCommand(), 0);
+    assert.deepStrictEqual((await company("c1")).staff, [
+      { uuid: "m1", name: "Ada" },
+      { uuid: "m2", name: "Bob" }
+    ]);
+    assert.deepStrictEqual((await company("c2")).crew, [{ uuid: "m1" }]);
+    assert.strictEqual(await this.mapper.recompute(), 0);
+  }
+}
+
+@suite
+class MapperWithoutModuleTest extends WebdaApplicationTest {
+  getTestConfiguration(): string | undefined {
+    return process.cwd() + "/../../sample-app";
+  }
+
+  async tweakApp(app: TestApplication) {
+    await super.tweakApp(app);
+    // An application not loading the @webda/core module
+    delete app.getModdas()["Webda/Mapper"];
+  }
+
+  @test
+  async declaredFromTheClass() {
+    const service = useCore().getService<Mapper>("Mapper");
+    assert.ok(service instanceof Mapper);
+    assert.strictEqual(service.getParameters().enabled, true);
+  }
+}
+
+@suite
+class MapperDisabledTest extends WebdaApplicationTest {
+  getTestConfiguration(): string | undefined {
+    return process.cwd() + "/../../sample-app";
+  }
+
+  async tweakApp(app: TestApplication) {
+    await super.tweakApp(app);
+    app.getCurrentConfiguration().services.Mapper = { type: "Webda/Mapper", enabled: false };
+  }
+
+  protected async buildWebda() {
+    const core = await super.buildWebda();
+    addModels(useApplication<Application>());
+    return core;
+  }
+
+  async beforeEach() {
+    await super.beforeEach();
+    registerRepositories();
+    useCore().getService<Mapper>("Mapper").hookRepositories();
+  }
+
+  @test
+  async theListsAreKeptOnceEnabled() {
+    await MpCompany.create({ uuid: "c1" } as any);
+    await MpMember.create({ uuid: "m1", employer: "c1" } as any);
+    assert.strictEqual((await company("c1")).staff, undefined);
+    try {
+      assert.deepStrictEqual(await changeParameters({ Mapper: { enabled: true } }), []);
+      await MpCompany.create({ uuid: "c2" } as any);
+      await MpMember.create({ uuid: "m2", employer: "c2" } as any);
+      assert.deepStrictEqual((await company("c2")).staff, [{ uuid: "m2" }]);
+      // An owner created without its lists
+      await MpMember.create({ uuid: "m0", employer: "c1" } as any);
+      assert.deepStrictEqual((await company("c1")).staff, [{ uuid: "m0" }]);
+    } finally {
+      await changeParameters({});
+    }
+    // Every listener is silent again
+    await MpCompany.create({ uuid: "c3" } as any);
+    await MpMember.create({ uuid: "m3", employer: "c3" } as any);
+    await repo(MpMember).patch("m3", { employer: "c2" } as any);
+    await repo(MpMember).delete("m3");
+    assert.strictEqual((await company("c3")).staff, undefined);
+    assert.deepStrictEqual((await company("c2")).staff, [{ uuid: "m2" }]);
+  }
+}

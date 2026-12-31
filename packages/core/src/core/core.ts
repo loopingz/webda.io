@@ -31,6 +31,7 @@ import { ConfigurationService } from "../configurations/configuration.service.js
 import { CryptoService, SecretString } from "../services/cryptoservice.service.js";
 import { isConfigurationObject } from "../application/configurationobject.js";
 import { findMaskedSecrets, getSecretSchemas, MASKED_SECRET } from "../services/secretscheck.js";
+import { Mapper, MapperParameters } from "../services/mapper.service.js";
 import { RelationIntegrity, RelationIntegrityParameters } from "../services/relationintegrity.service.js";
 import { installConfigurationFactories } from "../application/application.js";
 import { createHmac, randomBytes } from "node:crypto";
@@ -1336,6 +1337,8 @@ export class Core implements ICore {
    *
    * - `RelationIntegrity`: applies the delete policies of the relations; configure it with
    *   `{"type": "Webda/RelationIntegrity", "enabled": false}` to disable it
+   * - `Mapper`: keeps the `ModelsMapped` attributes of the stores that do not compute them; configure it with
+   *   `{"type": "Webda/Mapper", "enabled": false}` to disable it
    */
   registerDefaultServices() {
     const defaults: Record<string, { type: string; service: any; parameters: new () => any }> = {
@@ -1343,6 +1346,11 @@ export class Core implements ICore {
         type: "Webda/RelationIntegrity",
         service: RelationIntegrity,
         parameters: RelationIntegrityParameters
+      },
+      Mapper: {
+        type: "Webda/Mapper",
+        service: Mapper,
+        parameters: MapperParameters
       }
     };
     for (const [serviceName, { type, service, parameters }] of Object.entries(defaults)) {

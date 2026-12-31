@@ -109,6 +109,7 @@ export default defineConfig({
       "src/services/notificationservice.spec.ts",
       "src/services/prometheus.spec.ts",
       "src/services/resource-unit.spec.ts",
+      "src/services/mapper.spec.ts",
       "src/services/relationintegrity.spec.ts",
       "src/services/command.spec.ts",
       "src/services/servicecommands.spec.ts",

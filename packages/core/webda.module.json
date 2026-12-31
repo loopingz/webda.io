@@ -1815,6 +1815,58 @@
       "Configuration": "lib/configurations/kubernetesconfiguration.service:KubernetesConfigurationParameters",
       "operations": {}
     },
+    "Webda/Mapper": {
+      "Import": "lib/services/mapper.service:Mapper",
+      "Schema": {
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "Mapper parameters",
+        "properties": {
+          "attempts": {
+            "default": 3,
+            "description": "Attempts to write an item of a list that changes at the same time",
+            "type": "number"
+          },
+          "enabled": {
+            "default": true,
+            "description": "Keep the `ModelsMapped` attributes up to date",
+            "type": "boolean"
+          },
+          "type": {
+            "description": "Type of the service",
+            "type": "string"
+          },
+          "openapi": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "type"
+        ],
+        "type": "object",
+        "title": "Mapper"
+      },
+      "Configuration": "lib/services/mapper.service:MapperParameters",
+      "commands": {
+        "mapper recompute": {
+          "description": "Compute the ModelsMapped attributes again from the objects linking to their owners",
+          "method": "recomputeCommand",
+          "args": {
+            "model": {
+              "type": "string",
+              "description": "Only the attributes this model declares or is listed by, all of them otherwise"
+            },
+            "dryRun": {
+              "type": "boolean",
+              "default": false,
+              "description": "Count the owners to correct, write nothing"
+            }
+          }
+        }
+      },
+      "operations": {}
+    },
     "Webda/MemoryLogger": {
       "Import": "lib/loggers/memory.service:MemoryLoggerService",
       "Schema": {

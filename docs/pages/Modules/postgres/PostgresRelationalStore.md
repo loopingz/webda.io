@@ -214,14 +214,16 @@ Per-version views, `schemaPerVersion` and the dual-write trigger of the design a
 
 ## Mapped attributes
 
-A `ModelsMapped<Post, "author", "title">` is a denormalized copy kept by a `ModelMapper` on the document stores. When
+A `ModelsMapped<Post, "author", "title">` is a denormalized copy kept by the
+[`Mapper` service](../models/Relationships.md#modelsmapped--copies-of-the-models-that-link-back) on the document stores. When
 the mapped model (`Post`) is listed in the same relational store and its link (`author`, a reference or a link
 collection) targets this model, the store **fills the attribute on read** instead: one statement per attribute and per
 page of rows selects the rows of the mapped model (and of its subclasses) linking to each owner, in primary key order,
 and each item holds the mapped attributes and the `uuid` of the row (a composite key is joined). The attribute is
 never written (a value given on `create` / `patch` is ignored) and cannot be filtered: query the mapped model instead.
-Do not attach a `ModelMapper` to these models. A link collection of the mapped model is not copied into the items. A
-`ModelsMapped` whose model is served by another store keeps the previous behaviour (stored in `_extra`).
+The `Mapper` service leaves these attributes alone (`Repository.computesAttribute()` returns `true` for them). A link
+collection of the mapped model is not copied into the items. A `ModelsMapped` whose model is served by another store
+is stored in `_extra` and kept by the `Mapper` service.
 
 ## Promoting a model from the JSONB store
 

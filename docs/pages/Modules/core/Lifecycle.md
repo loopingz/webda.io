@@ -233,7 +233,7 @@ A protection that is configured never disappears in silence: the application ref
 
 ### Critical services
 
-A service is critical when `isCritical()` returns `true`: the stores, `CryptoService`, `RelationIntegrity`, `IAMService`,
+A service is critical when `isCritical()` returns `true`: the stores, `CryptoService`, `RelationIntegrity`, `Mapper`, `IAMService`,
 `TokenService`, `AuditService`, `Fail2BanService` and the services that filter the requests (`checkRequest()`). Override it
 in a service that protects the application in another way:
 

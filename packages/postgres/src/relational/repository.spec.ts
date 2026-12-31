@@ -437,6 +437,9 @@ export class RelationalRepositoryTest extends WebdaApplicationTest {
       { uuid: "pet4", name: "old" }
     ]);
     assert.strictEqual(o1.litter, undefined, "an owner has no litter");
+    // Read from the mapped model: no service has to keep them
+    assert.strictEqual(owners.computesAttribute("pets"), true);
+    assert.strictEqual(owners.computesAttribute("name"), false);
     const b1: any = await owners.get("b1");
     assert.ok(b1 instanceof RelBreeder);
     assert.deepStrictEqual(b1.pets, [{ uuid: "pet2", name: "tom" }]);

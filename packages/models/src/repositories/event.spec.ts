@@ -123,6 +123,12 @@ class EventClearTest {
   }
 
   @test
+  async storesEveryAttribute() {
+    const repo = new EventRepository(SubClassModel, ["uuid"], new MemoryRepository(SubClassModel, ["uuid"]));
+    assert.strictEqual(repo.computesAttribute("name"), false);
+  }
+
+  @test
   async createEventsUseGeneratedPrimaryKey() {
     const repo = new EventRepository(SubClassModel, ["uuid"], new MemoryRepository(SubClassModel, ["uuid"]));
     const ids: Record<string, any> = {};

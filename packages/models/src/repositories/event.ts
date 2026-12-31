@@ -774,6 +774,11 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
   }
 
   /** @override */
+  computesAttribute(attribute: string): boolean {
+    return this.repository.computesAttribute(attribute);
+  }
+
+  /** @override */
   async exists(uuid: PrimaryKeyType<InstanceType<T>>): Promise<boolean> {
     await this.checkExistingKey(uuid);
     return (await this.findRecord(uuid)) !== undefined;

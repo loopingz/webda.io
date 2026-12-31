@@ -489,8 +489,8 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
       // The entry of a record is followed by its key, a new one has nothing to keep
       quotas: { disk: { limit: 100, used: 7 }, net: { limit: 5, used: 0 }, cpu: "all" },
       either: { limit: 2, used: 9 },
-      // The items of a list are not matched
-      tags: [{ limit: 2 }],
+      // An item of a list is the stored one at the same place
+      tags: [{ limit: 2, used: 5 }],
       loop: { b: 2 },
       gone: { b: 2 }
     });
@@ -528,6 +528,153 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
     assert.deepStrictEqual(keepNestedProtected(Account, { profile: {} }, undefined), { profile: {} });
     assert.deepStrictEqual(keepNestedProtected(class {}, { profile: {} }, kept), { profile: {} });
     assert.deepStrictEqual(keepNestedProtected(undefined, { profile: {} }, kept), { profile: {} });
+  }
+
+  @test
+  itemsOfAListKeepWhatTheServerWrote() {
+    const schemas = {
+      Stored: {
+        properties: {
+          steps: { type: "array", items: { $ref: "#/definitions/Quota" } },
+          members: { type: "array", items: { $ref: "#/definitions/Member" } },
+          groups: { type: "object", additionalProperties: { type: "array", items: { $ref: "#/definitions/Quota" } } },
+          grid: { type: "array", items: { type: "array", items: { $ref: "#/definitions/Quota" } } },
+          boxes: { type: "array", items: { $ref: "#/definitions/Box" } },
+          bags: { type: "array", items: { type: "object", additionalProperties: { $ref: "#/definitions/Quota" } } },
+          either: { anyOf: [{ type: "string" }, { type: "array", items: { $ref: "#/definitions/Quota" } }] },
+          names: { type: "array", items: { type: "string" } },
+          pair: { type: "array", items: [{ type: "string" }, { type: "number" }] },
+          plain: { type: "array", items: { properties: { label: { type: "string" } } } }
+        },
+        definitions: {
+          Quota: { properties: { limit: { type: "number" }, used: { type: "number", readOnly: true } } },
+          Member: {
+            properties: { uuid: { type: "string" }, role: { type: "string" }, verified: { serverOnly: true } }
+          },
+          Box: {
+            properties: { inner: { $ref: "#/definitions/Quota" }, list: { $ref: "#/definitions/Quota" } },
+            additionalProperties: { $ref: "#/definitions/Quota" }
+          }
+        }
+      }
+    };
+    class Board extends UuidModel {}
+    (Board as any).Metadata = { Schemas: schemas };
+    const refused = (item: number, attribute: string) => (err: Error) =>
+      err instanceof WebdaError.BadRequest &&
+      err.message.startsWith(`'${attribute}': the item ${item} holds values only the server writes`);
+
+    // An item is the stored one at the same place: it keeps what a client cannot write, a new item has nothing to keep
+    const steps = [{ limit: 1, used: 5 }, { limit: 2, used: 6 }, { limit: 3 }];
+    assert.deepStrictEqual(
+      keepNestedProtected(
+        Board,
+        { steps: [{ limit: 9 }, { limit: 8, used: 0 }, { limit: 7 }, { limit: 6 }] },
+        { steps }
+      ),
+      { steps: [{ limit: 9, used: 5 }, { limit: 8, used: 6 }, { limit: 7 }, { limit: 6 }] }
+    );
+    // An item that holds nothing of the server is removed or replaced like before
+    assert.deepStrictEqual(keepNestedProtected(Board, { steps: [{ limit: 9 }, { limit: 8 }] }, { steps }), {
+      steps: [
+        { limit: 9, used: 5 },
+        { limit: 8, used: 6 }
+      ]
+    });
+    assert.deepStrictEqual(keepNestedProtected(Board, { steps: [{ limit: 9 }, { limit: 8 }, "text"] }, { steps }), {
+      steps: [{ limit: 9, used: 5 }, { limit: 8, used: 6 }, "text"]
+    });
+    // One that does would lose it: the write is refused
+    assert.throws(() => keepNestedProtected(Board, { steps: [{ limit: 9 }] }, { steps }), refused(1, "steps"));
+    assert.throws(() => keepNestedProtected(Board, { steps: [] }, { steps }), refused(0, "steps"));
+    assert.throws(() => keepNestedProtected(Board, { steps: ["text", { limit: 8 }] }, { steps }), refused(0, "steps"));
+    assert.throws(
+      () => keepNestedProtected(Board, { steps: [] }, { steps }),
+      (err: Error) => !err.message.includes("with the same")
+    );
+    // Nothing stored, or not a list: nothing to keep
+    assert.deepStrictEqual(keepNestedProtected(Board, { steps: [{ limit: 1, used: 2 }] }, {}), {
+      steps: [{ limit: 1, used: 2 }]
+    });
+    assert.deepStrictEqual(keepNestedProtected(Board, { steps: [{ limit: 1 }] }, { steps: "none" }), {
+      steps: [{ limit: 1 }]
+    });
+
+    // With a key, an item is the stored one at the same place with the same key
+    const members = [
+      { uuid: "a", role: "owner", verified: true },
+      { uuid: "b", role: "guest" }
+    ];
+    assert.deepStrictEqual(
+      keepNestedProtected(
+        Board,
+        { members: [{ uuid: "a", role: "admin", verified: false }, { uuid: "c" }] },
+        { members }
+      ),
+      { members: [{ uuid: "a", role: "admin", verified: true }, { uuid: "c" }] }
+    );
+    for (const written of [[{ uuid: "b", role: "guest" }], [{ uuid: "z", role: "owner" }], [{ role: "owner" }]]) {
+      assert.throws(
+        () => keepNestedProtected(Board, { members: written }, { members }),
+        (err: Error) => refused(0, "members")(err) && err.message.includes("with the same 'uuid'")
+      );
+    }
+
+    // In the lists of a record, below the items, and in one of the forms of an attribute
+    assert.deepStrictEqual(
+      keepNestedProtected(
+        Board,
+        { groups: { g1: [{ limit: 5 }], g2: [{ limit: 6 }] }, either: [{ limit: 7 }] },
+        { groups: { g1: [{ limit: 1, used: 2 }] }, either: [{ limit: 1, used: 3 }] }
+      ),
+      { groups: { g1: [{ limit: 5, used: 2 }], g2: [{ limit: 6 }] }, either: [{ limit: 7, used: 3 }] }
+    );
+    assert.throws(
+      () => keepNestedProtected(Board, { groups: { g1: [] } }, { groups: { g1: [{ limit: 1, used: 2 }] } }),
+      refused(0, "g1")
+    );
+    assert.throws(
+      () => keepNestedProtected(Board, { either: [] }, { either: [{ limit: 1, used: 3 }] }),
+      refused(0, "either")
+    );
+    const boxes = [{ inner: { limit: 1, used: 4 }, list: "text", other: { limit: 1 } }];
+    assert.deepStrictEqual(keepNestedProtected(Board, { boxes: [{ inner: { limit: 2 } }] }, { boxes }), {
+      boxes: [{ inner: { limit: 2, used: 4 } }]
+    });
+    assert.throws(() => keepNestedProtected(Board, { boxes: [] }, { boxes }), refused(0, "boxes"));
+    assert.throws(
+      () => keepNestedProtected(Board, { boxes: [] }, { boxes: [{ extra: { limit: 1, used: 4 } }] }),
+      refused(0, "boxes")
+    );
+    assert.deepStrictEqual(
+      keepNestedProtected(Board, { boxes: [] }, { boxes: [{ inner: { limit: 1 }, extra: { limit: 1 }, list: [1] }] }),
+      { boxes: [] }
+    );
+    assert.throws(
+      () => keepNestedProtected(Board, { bags: [] }, { bags: [{ disk: { limit: 1, used: 4 } }] }),
+      refused(0, "bags")
+    );
+    assert.deepStrictEqual(
+      keepNestedProtected(Board, { bags: [{ disk: { limit: 2 } }] }, { bags: [{ disk: { limit: 1, used: 4 } }] }),
+      { bags: [{ disk: { limit: 2, used: 4 } }] }
+    );
+    // The items of a list of lists are not matched: a list that holds something of the server is not replaced
+    assert.deepStrictEqual(keepNestedProtected(Board, { grid: [[{ limit: 2 }]] }, { grid: [[{ limit: 1 }], "text"] }), {
+      grid: [[{ limit: 2 }]]
+    });
+    assert.throws(
+      () => keepNestedProtected(Board, { grid: [[{ limit: 2 }]] }, { grid: [[{ limit: 1, used: 1 }]] }),
+      refused(0, "grid")
+    );
+    // Lists that hold nothing of the server are replaced
+    assert.deepStrictEqual(
+      keepNestedProtected(
+        Board,
+        { names: ["c"], pair: ["d", 2], plain: [{ label: "new" }], unknown: [{ a: 1 }] },
+        { names: ["a", "b"], pair: ["a", 1], plain: [{ label: "old" }, { label: "gone" }], unknown: [{ b: 2 }, 3] }
+      ),
+      { names: ["c"], pair: ["d", 2], plain: [{ label: "new" }], unknown: [{ a: 1 }] }
+    );
   }
 
   @test

@@ -164,6 +164,43 @@ export class InvalidKeyError extends Error {
 }
 
 /**
+ * An increment met a value that is not a number
+ *
+ * An increment adds to a number, or counts from zero for an attribute that is not there. Any other stored value is
+ * left as it is: a text is never appended to, nor read as a number. It answers a request with a 409
+ * (`getResponseCode()`).
+ */
+export class NotANumberError extends Error {
+  /** Error code, as a Webda `CodeError` */
+  readonly code = "NOT_A_NUMBER";
+
+  /**
+   * Create the error of a refused increment
+   * @param attribute - the attribute that cannot be incremented
+   */
+  constructor(attribute: string) {
+    super(`Cannot increment '${attribute}': its value or its increment is not a number`);
+    this.name = "NotANumberError";
+  }
+
+  /**
+   * Return the error code, as a Webda `CodeError`
+   * @returns the error code
+   */
+  getCode(): string {
+    return this.code;
+  }
+
+  /**
+   * HTTP status of a request failing on it
+   * @returns 409
+   */
+  getResponseCode(): number {
+    return 409;
+  }
+}
+
+/**
  * Text of one value of a primary key, as the repositories store it
  *
  * A key is text, a number, a boolean, a bigint, a date, or a link to an object, read through its key. Any other

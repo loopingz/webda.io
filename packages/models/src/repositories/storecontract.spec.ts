@@ -1,0 +1,175 @@
+import { suite, test } from "@webda/test";
+import * as assert from "node:assert";
+import { UuidModel } from "../model.model.js";
+import { MemoryRepository, TypeIndexedMap } from "./memory.js";
+import { EventRepository } from "./event.js";
+import { checkEmptyValues, checkIncrements, checkQueries, QUERY_DATASET } from "./conformance.js";
+import { NotANumberError } from "../errors.js";
+import * as WebdaQL from "@webda/ql";
+
+/**
+ * Schemaless model for the conformance datasets
+ */
+class Row extends UuidModel {
+  /**
+   * @param data - initial data
+   */
+  constructor(data?: any) {
+    super(data);
+    Object.assign(this, data);
+  }
+}
+Row.registerSerializer();
+(Row as any).Metadata = { Identifier: "Test/ContractRow", Subclasses: [] };
+
+/**
+ * A backend that filters and pages but does not sort: its ordered queries are sorted by the repository
+ */
+class UnsortedRepository extends MemoryRepository<any> {
+  /** @override */
+  async query(query: any): Promise<{ results: any[]; continuationToken?: string }> {
+    const parsed = typeof query === "string" ? WebdaQL.parse(query) : query;
+    if (!parsed.orderBy?.length) {
+      return super.query(query);
+    }
+    return this.sortedPage(parsed, async () => {
+      const all: any[] = [];
+      let token: string | undefined;
+      do {
+        const page = await super.query(`${parsed.filter.toString()} LIMIT 3${token ? ` OFFSET "${token}"` : ""}`);
+        // In the order of the backend, which is not the one asked
+        all.unshift(...page.results);
+        token = page.continuationToken;
+      } while (token);
+      return all;
+    });
+  }
+}
+
+/**
+ * A backend that refuses what it cannot do, and one that skips it
+ */
+class LimitedRepository extends MemoryRepository<any> {
+  /** Skip the ORDER BY where it should be refused */
+  silent = false;
+
+  /** @override */
+  async query(query: any): Promise<{ results: any[]; continuationToken?: string }> {
+    const parsed = typeof query === "string" ? WebdaQL.parse(query) : query;
+    if ((parsed.orderBy?.length ?? 0) < 2) {
+      return super.query(query);
+    }
+    if (!this.silent) {
+      throw new Error("ORDER BY on several attributes is not supported");
+    }
+    parsed.orderBy = undefined;
+    return super.query(parsed);
+  }
+
+  /** @override */
+  async incrementAttributes(primaryKey: any, info: any): Promise<any> {
+    const item: any = await this.get(primaryKey);
+    const text = Array.isArray(info) ? undefined : Object.keys(info).find(name => typeof item[name] === "string");
+    if (!this.silent || !text) {
+      return super.incrementAttributes(primaryKey, info);
+    }
+    // As a store appending to a text
+    await super.patch(primaryKey, { [text]: item[text] + info[text] } as any);
+  }
+
+  /** @override */
+  async patch(primaryKey: any, data: any, ...condition: any[]): Promise<void> {
+    // As a store that does not write an empty text
+    const kept = this.silent ? Object.fromEntries(Object.entries(data).filter(([, value]) => value !== "")) : data;
+    return super.patch(primaryKey, kept, ...condition);
+  }
+}
+
+@suite
+class StoreContractTest {
+  /**
+   * @returns the repositories a store is built from
+   */
+  repositories(): any[] {
+    return [
+      new MemoryRepository(Row, ["uuid"]),
+      new EventRepository(Row, ["uuid"], new MemoryRepository(Row, ["uuid"], "_", new TypeIndexedMap())),
+      new UnsortedRepository(Row, ["uuid"])
+    ];
+  }
+
+  @test
+  async queries() {
+    for (const repo of this.repositories()) {
+      await checkQueries(repo);
+    }
+  }
+
+  @test
+  async increments() {
+    for (const repo of this.repositories()) {
+      await checkIncrements(repo);
+    }
+  }
+
+  @test
+  async emptyValues() {
+    for (const repo of this.repositories()) {
+      await checkEmptyValues(repo);
+    }
+  }
+
+  @test
+  async aRefusedQueryIsNotASkippedOne() {
+    const refused = { "ORDER BY two attributes": /ORDER BY on several attributes is not supported/ };
+    await checkQueries(new LimitedRepository(Row, ["uuid"]), {
+      refused,
+      data: row => ({ extra: row.uuid }),
+      pageSizes: [2]
+    });
+    // A store that skips the ORDER BY fails the check, whether it is declared refused or not
+    const silent = new LimitedRepository(Row, ["uuid"]);
+    silent.silent = true;
+    await assert.rejects(() => checkQueries(silent, { refused }), /ORDER BY two attributes: should be refused/);
+    for (const row of QUERY_DATASET) await silent.delete(row.uuid);
+    await assert.rejects(() => checkQueries(silent), /ORDER BY two attributes/);
+    for (const row of QUERY_DATASET) await silent.delete(row.uuid);
+    await checkQueries(silent, { skip: ["ORDER BY two attributes"] });
+  }
+
+  @test
+  async aStoreThatDiffersFailsTheChecks() {
+    const silent = new LimitedRepository(Row, ["uuid"]);
+    silent.silent = true;
+    await assert.rejects(() => checkIncrements(silent), /an increment of a text should be refused/);
+    await checkIncrements(silent, { skip: ["text"], counter: "count", text: "name", data: i => ({ uuid: `i${i}` }) });
+    await checkIncrements(silent, { skip: ["number", "float", "large", "missing", "text"] });
+    await assert.rejects(() => checkEmptyValues(silent), /text: a patch should store it/);
+    await checkEmptyValues(new LimitedRepository(Row, ["uuid"]), {
+      skip: ["nested"],
+      text: "name",
+      any: "value",
+      object: "holder",
+      data: i => ({ uuid: `e${i}` })
+    });
+  }
+
+  @test
+  async incrementOfWhatIsNotANumber() {
+    const repo: any = new MemoryRepository(Row, ["uuid"]);
+    await repo.create({ uuid: "n", text: "5", flag: true, none: null, nested: { text: "a" } });
+    for (const info of [{ text: 1 }, { flag: 1 }, { "nested.text": 1 }, { count: "1" }]) {
+      await assert.rejects(
+        () => repo.incrementAttributes("n", info),
+        (err: any) =>
+          err instanceof NotANumberError && err.getCode() === "NOT_A_NUMBER" && err.getResponseCode() === 409
+      );
+    }
+    // Nothing of a refused increment is written
+    await assert.rejects(() => repo.incrementAttributes("n", { count: 1, text: 1 }), NotANumberError);
+    assert.strictEqual((await repo.get("n")).count, undefined);
+    // A null counts from zero, as a missing attribute
+    await repo.incrementAttributes("n", { none: 2, count: 3 });
+    assert.deepStrictEqual([(await repo.get("n")).none, (await repo.get("n")).count], [2, 3]);
+  }
+}

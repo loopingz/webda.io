@@ -1,5 +1,10 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { SyntaxKind } from "typescript/ast";
+import * as is from "typescript/ast/is";
 import { describe, expect, it } from "vitest";
+import { openSession } from "./context.ts";
 import {
   backfillRelations,
   literalNamesOf,
@@ -22,6 +27,120 @@ describe("resolveRelation", () => {
       throw new Error("unresolvable");
     };
     expect(resolveRelation({ checker } as any, typeNode)).toEqual(plain);
+  });
+});
+
+describe("relation types are the ones of @webda/models", () => {
+  /**
+   * Read the attributes of the `Post` model of an application
+   * @param source - the source of its model file
+   * @param read - receives the analysis context and the type node of each attribute
+   */
+  function withPost(source: string, read: (ctx: any, types: Record<string, any>) => void): void {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "content-mapper-relations-")));
+    try {
+      const models = join(dir, "node_modules", "@webda", "models");
+      mkdirSync(models, { recursive: true });
+      mkdirSync(join(dir, "src"));
+      writeFileSync(join(models, "package.json"), JSON.stringify({ name: "@webda/models", types: "index.d.ts" }));
+      writeFileSync(
+        join(models, "index.d.ts"),
+        `export class Model {}\n` +
+          `export class ModelLink<T> { target?: T }\n` +
+          `export class ModelParent<T> { target?: T }\n` +
+          `export class ModelLinksArray<T, K = object> { items?: (T & K)[] }\n` +
+          `export type BelongTo<T> = ModelParent<T>;\n` +
+          `export type Contains<T> = ModelLinksArray<T>;\n`
+      );
+      writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "relations-app", type: "module" }));
+      writeFileSync(
+        join(dir, "tsconfig.json"),
+        JSON.stringify({
+          compilerOptions: { module: "nodenext", moduleResolution: "nodenext", strict: false, noEmit: true, types: [] },
+          include: ["src/**/*"]
+        })
+      );
+      writeFileSync(join(dir, "src", "post.model.ts"), source);
+      writeFileSync(join(dir, "src", "local.ts"), `export interface ModelParent<T> { up: T }\n`);
+      const session = openSession(join(dir, "tsconfig.json"), dir);
+      try {
+        const file = session.ctx.sourceFiles.find(f => f.fileName.endsWith("post.model.ts"))!;
+        const post: any = file.statements.find(s => is.isClassDeclaration(s) && (s as any).name?.text === "Post");
+        const types: Record<string, any> = {};
+        for (const member of post.members) types[member.name.text] = member.type;
+        read(session.ctx, types);
+      } finally {
+        session.dispose();
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  it("reads a relation type imported under another name", () => {
+    withPost(
+      `import { Model, ModelLink as Link, BelongTo as Owner, Contains as Holds } from "@webda/models";\n` +
+        `import * as models from "@webda/models";\n` +
+        `type Maybe<T> = Link<T> | null;\n` +
+        `export class User extends Model {}\n` +
+        `export class Post extends Model {\n` +
+        `  author: Link<User>;\n` +
+        `  blog: Owner<User>;\n` +
+        `  editors: Holds<User>;\n` +
+        `  reviewer: models.ModelLink<User>;\n` +
+        `  reader: Maybe<User>;\n` +
+        `  readers: Link<User>[];\n` +
+        `}\n`,
+      (ctx, types) => {
+        const read = (name: string) => {
+          const { type, contains, relation, typeArguments } = resolveRelation(ctx, types[name]);
+          return { type, contains, relation, model: typeArguments[0]?.typeName?.text };
+        };
+        expect(read("author")).toEqual({ type: "ModelLink", contains: false, relation: true, model: "User" });
+        expect(read("blog")).toEqual({ type: "ModelParent", contains: false, relation: true, model: "User" });
+        expect(read("editors")).toEqual({ type: "ModelLinksArray", contains: true, relation: true, model: "User" });
+        expect(read("reviewer")).toEqual({ type: "ModelLink", contains: false, relation: true, model: "User" });
+        expect(read("reader")).toEqual({ type: "ModelLink", contains: false, relation: true, model: "User" });
+        // Not a relation, and reported as holding one under the name it is written with
+        expect(read("readers").relation).toBe(false);
+        expect(nestedRelationOf(ctx, types.readers)).toBe("Link");
+      }
+    );
+  });
+
+  it("does not read another type that has the name of a relation type", () => {
+    withPost(
+      `import { Model, ModelLink as Reference } from "@webda/models";\n` +
+        `import type { ModelParent } from "./local.js";\n` +
+        `import type { ModelLinksMap } from "./missing.js";\n` +
+        `export class User extends Model {}\n` +
+        `class ModelLink<T> { cached?: T }\n` +
+        `interface ModelLinksArray<T> { list: T[] }\n` +
+        `type BelongTo<T> = { owner: T };\n` +
+        `type Contains<T> = Reference<T>;\n` +
+        `export class Post extends Model {\n` +
+        `  cache: ModelLink<User>;\n` +
+        `  list: ModelLinksArray<User>;\n` +
+        `  owner: BelongTo<User>;\n` +
+        `  parent: ModelParent<User>;\n` +
+        `  caches: ModelLink<User>[];\n` +
+        `  author: Contains<User>;\n` +
+        `  unknown: ModelLinksMap<User>;\n` +
+        `}\n`,
+      (ctx, types) => {
+        for (const name of ["cache", "list", "owner", "parent"]) {
+          expect(resolveRelation(ctx, types[name]).relation, name).toBe(false);
+          expect(nestedRelationOf(ctx, types[name]), name).toBeUndefined();
+        }
+        expect(nestedRelationOf(ctx, types.caches)).toBeUndefined();
+        // An alias of the application named as a relation alias is followed to what it stands for
+        const author = resolveRelation(ctx, types.author);
+        expect([author.type, author.relation, author.contains]).toEqual(["ModelLink", true, false]);
+        // A type the program does not have is read as it is written: the build reports the import
+        expect(resolveRelation(ctx, types.unknown).type).toBe("ModelLinksMap");
+        expect(resolveRelation(ctx, types.unknown).relation).toBe(true);
+      }
+    );
   });
 });
 

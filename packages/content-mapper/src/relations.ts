@@ -1,14 +1,17 @@
 /**
  * Relation kinds and delete policies, shared by `buildRelations` (discovery) and `processModels` (module generation).
  *
- * A relation is recognised by its type name: the written one, or the one an alias chain leads to
- * (`type OwnedBy<T> = BelongTo<T>` → `BelongTo` → `ModelParent`).
+ * A relation is recognised by the declaration its type name refers to: a relation type of `@webda/models`, whatever
+ * the name it was imported under (`import { ModelLink as Link }`), or the one an alias chain leads to
+ * (`type OwnedBy<T> = BelongTo<T>` → `BelongTo` → `ModelParent`). Another type that has the name of a relation type
+ * is not one.
  */
 import { getJSDocTags, getTextOfJSDocComment, SyntaxKind } from "typescript/ast";
 import type { Node } from "typescript/ast";
 import * as is from "typescript/ast/is";
 import { SymbolFlags } from "typescript/sync";
 import type { AnalysisContext } from "./plan.ts";
+import { packageOf } from "./module-discovery.ts";
 
 /**
  * Delete policies a relation can declare with `@OnDelete <POLICY>`
@@ -121,6 +124,28 @@ export function unwrapOptionalTypeNode(node: any): any {
   }
 }
 
+/** The package that declares the relation types */
+const RELATION_PACKAGE = "@webda/models";
+
+/**
+ * The declarations a type name refers to, through the name it was imported under
+ * @param ctx - analysis context
+ * @param typeName - a type name
+ * @returns its declarations, none when the name cannot be resolved
+ */
+function declarationsOf(ctx: AnalysisContext, typeName: Node): any[] {
+  try {
+    let symbol: any = ctx.checker.getSymbolAtLocation(typeName);
+    if (symbol && symbol.flags & SymbolFlags.Alias) symbol = ctx.checker.getAliasedSymbol(symbol);
+    return [...(symbol?.declarations ?? [])]
+      .map((handle: any) => handle.resolve(ctx.project))
+      .filter((node: any) => node !== undefined);
+  } catch {
+    // Unresolvable: the written name is all there is
+    return [];
+  }
+}
+
 /**
  * Return the alias declaration of the name, undefined when it is not a type alias
  * @param ctx - analysis context
@@ -128,15 +153,31 @@ export function unwrapOptionalTypeNode(node: any): any {
  * @returns the alias declaration of the name, undefined when it is not a type alias
  */
 function aliasDeclarationOf(ctx: AnalysisContext, typeName: Node): any {
-  try {
-    let symbol: any = ctx.checker.getSymbolAtLocation(typeName);
-    if (symbol && symbol.flags & SymbolFlags.Alias) symbol = ctx.checker.getAliasedSymbol(symbol);
-    for (const handle of symbol?.declarations ?? []) {
-      const node: any = handle.resolve(ctx.project);
-      if (node && is.isTypeAliasDeclaration(node) && node.type) return node;
-    }
-  } catch {
-    // Unresolvable: the written name is all there is
+  return declarationsOf(ctx, typeName).find((node: any) => is.isTypeAliasDeclaration(node) && node.type);
+}
+
+/**
+ * The relation type, or relation alias, a type name refers to
+ *
+ * The name is the one of the declaration in `@webda/models`: `ModelLink` for `Link` after
+ * `import { ModelLink as Link } from "@webda/models"`. A type of another package that has the name of a relation type
+ * is not one. A name the program cannot resolve is read as it is written.
+ * @param ctx - analysis context
+ * @param typeName - a type name
+ * @returns `ModelLink`, `BelongTo`, ...; undefined when the name refers to another type
+ */
+function relationNameOf(ctx: AnalysisContext, typeName: Node): string | undefined {
+  const isRelationName = (name: unknown): name is string =>
+    typeof name === "string" && (RELATION_TYPE_ALIASES[name] !== undefined || RELATION_TYPES.has(name));
+  const declarations = declarationsOf(ctx, typeName);
+  if (!declarations.length) {
+    const written = nameOf(typeName);
+    return isRelationName(written) ? written : undefined;
+  }
+  for (const declaration of declarations) {
+    const declared = declaration.name?.text;
+    const fileName = declaration.getSourceFile?.()?.fileName;
+    if (isRelationName(declared) && fileName && packageOf(fileName) === RELATION_PACKAGE) return declared;
   }
   return undefined;
 }
@@ -195,9 +236,9 @@ export function resolveRelation(ctx: AnalysisContext, typeNode: any): RelationRe
   let contains = false;
   // Bounded: an alias cycle is a compile error anyway
   for (let i = 0; i < 16; i++) {
-    const name = nameOf(node.typeName);
+    const name = relationNameOf(ctx, node.typeName);
     if (name === "Contains") contains = true;
-    if (RELATION_TYPE_ALIASES[name] || RELATION_TYPES.has(name)) {
+    if (name) {
       return { type: relationTypeOf(name), contains, relation: true, node: reference, typeArguments };
     }
     const alias = aliasDeclarationOf(ctx, node.typeName);
@@ -240,8 +281,7 @@ export function nestedRelationOf(ctx: AnalysisContext, typeNode: any, depth: num
     return nestedRelationOf(ctx, (typeNode as any).type, depth + 1);
   }
   if (!is.isTypeReferenceNode(typeNode)) return undefined;
-  const name = nameOf(typeNode.typeName);
-  if (RELATION_TYPE_ALIASES[name] || RELATION_TYPES.has(name)) return name;
+  if (relationNameOf(ctx, typeNode.typeName)) return nameOf(typeNode.typeName);
   return (
     find((typeNode as any).typeArguments ?? []) ??
     nestedRelationOf(ctx, aliasDeclarationOf(ctx, typeNode.typeName)?.type, depth + 1)

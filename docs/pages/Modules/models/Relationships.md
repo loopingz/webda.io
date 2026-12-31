@@ -21,6 +21,11 @@ sidebar_label: Relationships
 
 See [Delete policies](#delete-policies) for what happens to the dependents of a deleted model.
 
+`webdac build` reads a relationship from the type an attribute is declared with: one of these types of
+`@webda/models`, under the name you imported it with (`import { ModelLink as Link } from "@webda/models"`), or an
+alias of your own that stands for one (`type OwnedBy<T> = BelongTo<T>`). A type of your application that only has the
+name of one of them (`class ModelLink<T>`) is not a relationship: it is stored as any other attribute.
+
 ## BelongTo — The parent of a model
 
 `BelongTo<T>` (an alias of `ModelParent<T>`) stores the primary key of the model this one belongs to. A model has

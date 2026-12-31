@@ -37,6 +37,28 @@ To check how many types of objects are stored in a Store you can run
 select count(data->>'__type'),data->>'__type' from registry group by data->>'__type';
 ```
 
+## Ordered queries
+
+`ORDER BY` sorts a JSON attribute by its type, then its number, then its text in the `C` collation (see
+[the store contract](../core/Stores.md#what-every-store-does-the-same)): the text of a number would sort `10` before
+`9`. To serve an ordered query from an index, index these expressions, `NULLS FIRST`:
+
+```sql
+CREATE INDEX tasks_by_priority ON tasks (
+  (CASE WHEN NULLIF(data #> '{priority}', 'null'::jsonb) IS NULL THEN NULL
+        WHEN jsonb_typeof(NULLIF(data #> '{priority}', 'null'::jsonb)) = 'number' THEN 1
+        WHEN jsonb_typeof(NULLIF(data #> '{priority}', 'null'::jsonb)) = 'string' THEN 2 ELSE 3 END) NULLS FIRST,
+  (CASE WHEN jsonb_typeof(NULLIF(data #> '{priority}', 'null'::jsonb)) = 'number'
+        THEN (NULLIF(data #> '{priority}', 'null'::jsonb))::numeric END) NULLS FIRST,
+  ((CASE WHEN jsonb_typeof(NULLIF(data #> '{priority}', 'null'::jsonb)) = 'string'
+         THEN NULLIF(data #> '{priority}', 'null'::jsonb) #>> '{}' END) COLLATE "C") NULLS FIRST,
+  (NULLIF(data #> '{priority}', 'null'::jsonb)) NULLS FIRST
+);
+```
+
+An index on `(data#>>'{priority}')` no longer serves `ORDER BY priority`, nor a `<` or `>` comparison of a text, which
+is made in the `C` collation: index `((data#>>'{name}') COLLATE "C")` for those.
+
 ## Transactions
 
 `"transaction": "operation"` (with `"usePool": true`) runs every statement of an operation in one transaction:

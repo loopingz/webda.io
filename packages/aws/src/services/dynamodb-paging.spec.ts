@@ -70,7 +70,8 @@ describe("DynamoRepository paging", () => {
   });
 
   it("continues after the last item returned, on the table and on an index", async () => {
-    for (const filter of ["tags CONTAINS 't3'", "label LIKE 't3%'", "team = 'a' AND label LIKE 't3%'"]) {
+    // The index is read by a query that compares its sort key
+    for (const filter of ["tags CONTAINS 't3'", "label LIKE 't3%'", "team = 'a' AND n >= 0 AND label LIKE 't3%'"]) {
       const { repo } = table(600);
       const seen: number[] = [];
       let token: string | undefined;

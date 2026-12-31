@@ -62,6 +62,8 @@ export interface DynamoGlobalIndexes {
     key: string;
     /**
      * Range key of the index
+     *
+     * An item without it is not in the index: the index is read only by a query that compares this attribute
      */
     sort?: string;
   };
@@ -387,8 +389,8 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   }
 
   /**
-   * The attributes that are a key of a global index: DynamoDB refuses an empty string there, the attribute is then
-   * not stored and the item is not in the index
+   * The attributes that are a key of a global index: DynamoDB refuses an empty string or a null there, the attribute
+   * is then not stored and the item is not in the index
    * @returns the names of the attributes
    */
   protected indexKeys(): string[] {
@@ -409,7 +411,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   ): any {
     const item = cleanObject(data);
     for (const name of this.indexKeys()) {
-      if (item[name] === "") delete item[name];
+      if (item[name] === "" || item[name] === null) delete item[name];
     }
     const own = item[KEY_ATTRIBUTE];
     item[KEY_ATTRIBUTE] = key;
@@ -870,7 +872,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       const all = itemWrites(data ?? {})
         .filter(({ path: [name] }) => name !== KEY_ATTRIBUTE && name !== TYPE_ATTRIBUTE && !this.pks.includes(name))
         .map(write =>
-          write.value === "" && write.path.length === 1 && indexKeys.includes(write.path[0])
+          (write.value === "" || write.value === null) && write.path.length === 1 && indexKeys.includes(write.path[0])
             ? { path: write.path, value: undefined }
             : write
         );
@@ -1481,6 +1483,9 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
 
   /**
    * The condition a request reads the items of one key with: an `=` on the hash key of the table, or of a global index
+   *
+   * An item without the sort key of a global index is not in that index. The index is read only when the filter also
+   * compares its sort key, which no such item matches: any other query on its hash key is a Scan.
    * @param filter - the filter of the query
    * @returns the condition and the index it reads, undefined when the query is a Scan
    */
@@ -1498,9 +1503,19 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       ) {
         continue;
       }
-      const index = Object.keys(this.globalIndexes)
-        .filter(name => this.globalIndexes[name].key === child.attribute[0])
-        .pop();
+      const compared = (sort: string) =>
+        children.some(
+          other =>
+            other instanceof WebdaQL.ComparisonExpression &&
+            other.operator !== "IS NULL" &&
+            other.attribute.length === 1 &&
+            other.attribute[0] === sort
+        );
+      const indexes = Object.entries(this.globalIndexes)
+        .filter(([, { key, sort }]) => key === child.attribute[0] && (sort === undefined || compared(sort)))
+        .map(([name, { sort }]) => ({ name, sort }));
+      // The one whose sort key is compared takes the comparison as a key condition, and sorts
+      const index = (indexes.filter(({ sort }) => sort !== undefined).pop() ?? indexes.pop())?.name;
       if (index || child.attribute[0] === KEY_ATTRIBUTE) {
         return { node: child, index };
       }

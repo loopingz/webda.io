@@ -43,7 +43,7 @@ const plugin: ESLint.Plugin & {
 } = {
   meta: {
     name: "@webda/eslint-plugin",
-    version: "4.0.0-rc.1"
+    version: "4.0.0-rc.2"
   },
   rules,
   configs: {} as {

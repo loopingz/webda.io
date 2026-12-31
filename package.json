@@ -15,7 +15,6 @@
     "gh-pages": "^6.3.0",
     "glob": "^15.0.9",
     "husky": "^9.1.7",
-    "jsonpath": "^1.3.0",
     "lint-staged": "^17.7.1",
     "merge-stream": "^2.0.0",
     "mocha": "^12.0.3",
@@ -28,7 +27,7 @@
     "vitest": "^5.1.2"
   },
   "author": "loopingz",
-  "license": "LGPL-3.0-only",
+  "license": "MIT",
   "bugs": {
     "url": "https://github.com/loopingz/webda.io/issues"
   },
@@ -55,10 +54,10 @@
     "init": "husky",
     "release-as": "./scripts/release-as.sh",
     "format": "prettier --check \"{packages,sample-app,sample-apps}/**/*.{ts,tsx}\"",
-    "format:fix": "prettier --write \"{packages,sample-app,sample-apps}/**/*.{ts,tsx}\""
+    "format:fix": "prettier --write \"{packages,sample-app,sample-apps}/**/*.{ts,tsx}\"",
+    "check:deps": "node scripts/check-unused-deps.mjs"
   },
   "webda": {
-    "randomLink": "./test.json",
     "namespace": "Webda"
   },
   "type": "module",

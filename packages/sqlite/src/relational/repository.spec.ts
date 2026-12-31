@@ -480,7 +480,8 @@ export class SQLiteRelationalRepositoryTest extends WebdaApplicationTest {
     assert.deepStrictEqual(await this.uuids(refs, "pair > 'x_y'"), ["r2"]);
     assert.deepStrictEqual(await this.uuids(refs, "pair < 1"), []);
     await assert.rejects(() => refs.query("pair CONTAINS 'x'"), WebdaError.BadRequest);
-    await assert.rejects(() => refs.query("pair.a = 'x'"), WebdaError.BadRequest);
+    assert.deepStrictEqual(await this.uuids(refs, "pair.a = 'x'"), ["r1", "r2"]);
+    assert.deepStrictEqual(await this.uuids(refs, "pair.b = 'z'"), ["r2"]);
     await assert.rejects(() => refs.query("ORDER BY pair ASC"), WebdaError.BadRequest);
   }
 
@@ -522,8 +523,10 @@ export class SQLiteRelationalRepositoryTest extends WebdaApplicationTest {
     assert.deepStrictEqual((await this.rows("rel_owner", `"uuid" = 'o1'`))[0]._extra, {});
     await owners.patch("o1", { pets: [] } as any);
     assert.strictEqual(((await owners.get("o1")) as any).pets.length, 2);
-    // A mapped attribute is not filterable
-    await assert.rejects(() => owners.query("pets.name = 'rex'"), WebdaError.BadRequest);
+    // A mapped attribute can be filtered via a sub-path (correlated EXISTS), but not compared directly or ordered by
+    assert.deepStrictEqual(await this.uuids(owners, "pets.name = 'rex'"), ["o1"]);
+    await assert.rejects(() => owners.query("pets = 'rex'"), WebdaError.BadRequest);
+    await assert.rejects(() => owners.query("ORDER BY pets ASC"), WebdaError.BadRequest);
     // Through a junction without targetAttributes: the keys; a self map; a composite reference
     assert.deepStrictEqual(((await this.repo(RelTag).get("t2")) as any).posts, [{ uuid: "p1" }]);
     const nodes = this.repo(RelNode);

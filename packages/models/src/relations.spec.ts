@@ -226,6 +226,16 @@ class RelationsTest {
 
     // ModelLink without key set
     const link = new ModelLink(TestSimpleModel);
+    // 0 and false are keys
+    for (const key of [0, false]) {
+      const numbered: any = new ModelLink(TestSimpleModel).set(key as any);
+      assert.strictEqual(numbered.getPrimaryKey(), key);
+      assert.strictEqual(numbered.toJSON(), key);
+      assert.strictEqual(numbered.toString(), String(key));
+      assert.strictEqual(new ModelRef(key as any, undefined as any).getPrimaryKey(), key);
+      assert.strictEqual(await numbered.getOrNull(), null);
+    }
+    assert.strictEqual(await new ModelLink(TestSimpleModel).set("").getOrNull(), null);
     assert.throws(() => link.getPrimaryKey(), /Relation key is not initialized/);
     assert.throws(() => link.toJSON(), /Relation key is not initialized/);
     assert.throws(() => link.toString(), /Relation key is not initialized/);

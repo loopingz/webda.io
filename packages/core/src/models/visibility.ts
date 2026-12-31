@@ -133,6 +133,20 @@ function holdsAttributes(value: any): boolean {
 }
 
 /**
+ * Read an attribute of the stored object: a computed attribute that cannot be read holds nothing to keep
+ * @param stored - the stored object
+ * @param name - the attribute
+ * @returns its value, undefined when its getter throws
+ */
+function storedValue(stored: any, name: string): any {
+  try {
+    return stored[name];
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Give back to the input of an update what the stored object holds, below its attributes, in the properties a client
  * cannot write: the ones a schema of the model marks `serverOnly` or `readOnly`, at any depth
  *
@@ -168,20 +182,21 @@ export function keepNestedProtected<T = any>(model: any, input: T, stored: any):
       for (const [name, property] of Object.entries<any>(properties)) {
         const isProtected = [property?.serverOnly, property?.readOnly, property?.readonly].includes(true);
         if (isProtected && !top) {
-          if (kept[name] !== undefined) {
-            given[name] = kept[name];
+          const value = storedValue(kept, name);
+          if (value !== undefined) {
+            given[name] = value;
           } else {
             delete given[name];
           }
-        } else if (!isProtected && holdsAttributes(given[name]) && holdsAttributes(kept[name])) {
-          pending.push([given[name], kept[name], property, root, false]);
+        } else if (!isProtected && holdsAttributes(given[name])) {
+          const value = storedValue(kept, name);
+          if (holdsAttributes(value)) pending.push([given[name], value, property, root, false]);
         }
       }
       if (node.additionalProperties && typeof node.additionalProperties === "object") {
         for (const name of Object.keys(given).filter(key => !Object.hasOwn(properties, key))) {
-          if (holdsAttributes(given[name]) && holdsAttributes(kept[name])) {
-            pending.push([given[name], kept[name], node.additionalProperties, root, false]);
-          }
+          const value = holdsAttributes(given[name]) ? storedValue(kept, name) : undefined;
+          if (holdsAttributes(value)) pending.push([given[name], value, node.additionalProperties, root, false]);
         }
       }
     }

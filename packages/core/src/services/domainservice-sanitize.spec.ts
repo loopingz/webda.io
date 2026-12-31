@@ -498,6 +498,30 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
     assert.deepStrictEqual(keepNestedProtected(Account, fresh, { profile: { name: "stored" } }), {
       profile: { name: "client" }
     });
+    // A computed attribute of the stored object that cannot be read holds nothing to keep
+    const unreadable = (name: string) =>
+      Object.defineProperty({}, name, {
+        enumerable: true,
+        get() {
+          throw new Error("unreadable");
+        }
+      });
+    assert.deepStrictEqual(
+      keepNestedProtected(
+        Account,
+        { profile: { name: "client" }, quotas: { disk: { limit: 1 } } },
+        Object.assign(unreadable("profile"), { quotas: unreadable("disk") })
+      ),
+      { profile: { name: "client" }, quotas: { disk: { limit: 1 } } }
+    );
+    assert.deepStrictEqual(
+      keepNestedProtected(
+        Account,
+        { profile: { name: "client", verifiedAt: "now" } },
+        { profile: unreadable("verifiedAt") }
+      ),
+      { profile: { name: "client" } }
+    );
     // Nothing to follow
     assert.strictEqual(keepNestedProtected(Account, "text", kept), "text");
     assert.deepStrictEqual(keepNestedProtected(Account, { profile: {} }, undefined), { profile: {} });

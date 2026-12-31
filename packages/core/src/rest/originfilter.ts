@@ -25,6 +25,22 @@ interface AllowedOrigin {
 }
 
 /**
+ * Whether a pattern ends by repeating any character (`.*`, `.+`, `[^/]*`), closing groups and the end anchor apart
+ * @param source - the pattern
+ * @returns true when what follows the written domain is free
+ */
+function endsWithWildcard(source: string): boolean {
+  let end = source.endsWith("$") ? source.length - 1 : source.length;
+  while (source[end - 1] === ")") end--;
+  if (source[end - 1] === "?") end--;
+  if (source[end - 1] !== "*" && source[end - 1] !== "+") return false;
+  const repeated = source.substring(0, end - 1);
+  if (repeated.endsWith(".")) return true;
+  const negated = repeated.lastIndexOf("[^");
+  return negated !== -1 && repeated.indexOf("]", negated + 2) === repeated.length - 1;
+}
+
+/**
  * CORS filter on the request `Origin` header
  *
  * Each entry is an origin compared exactly (scheme, host, port; host case-insensitively): `https://ui.example.com`,
@@ -88,7 +104,7 @@ export class CorsOriginFilter implements CORSFilter<IWebContext> {
           );
         }
         // `https://example\.com.*` accepts https://example.com.evil.test
-        if (/(?:\.|\[\^[^\]]*\])[*+]\??\)*\$?$/.test(source)) {
+        if (endsWithWildcard(source)) {
           useLog(
             "WARN",
             `CORS origin '${entry}' ends with a wildcard: it accepts any domain that starts like yours, ` +

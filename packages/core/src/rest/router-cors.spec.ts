@@ -349,22 +349,26 @@ class RouterCorsTest extends WebdaApplicationTest {
         "regex:(https|http)://[a-z]+\\.example\\.com",
         "regex:(?:http|https)://a\\.example\\.com",
         "regex:http://localhost:\\d+",
+        "regex:https://example\\.com(:\\d*)",
+        "regex:https://[^.]+\\.example\\.com:8*",
         // Reported
         "regex:.*\\.example\\.com",
         "regex:https://example\\.com.*",
         "regex:(https://example\\.com[^/]+)$",
+        "regex:https://example\\.com.+?",
         "regex:https://(?!evil).*\\.example\\.com"
       ]);
       messages = logger.getLogs().map(l => l.log?.args.join(" "));
     } finally {
       logger.close();
     }
-    assert.strictEqual(messages.length, 4, messages.join("\n"));
+    assert.strictEqual(messages.length, 5, messages.join("\n"));
     assert.match(messages[0], /'regex:\.\*\\\.example\\\.com' does not start with its scheme/);
     assert.match(messages[1], /'regex:https:\/\/example\\\.com\.\*' ends with a wildcard/);
     assert.match(messages[2], /ends with a wildcard/);
+    assert.match(messages[3], /ends with a wildcard/);
     // What cannot be evaluated in bounded time allows nothing
-    assert.match(messages[3], /Ignoring invalid CORS origin.*Lookahead and lookbehind are not supported/);
+    assert.match(messages[4], /Ignoring invalid CORS origin.*Lookahead and lookbehind are not supported/);
     assert.ok(!filter.matches("https://good.example.com.evil.test"));
     // A pattern that is reported still applies, as written
     assert.ok(filter.matches("http://a.example.com"));

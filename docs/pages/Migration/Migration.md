@@ -2213,6 +2213,21 @@ accepted: these clients resync at random times within the first interval after t
 to two resyncs per client and per day. See
 [What is kept of a deleted object](../Modules/offline/README.md#what-is-kept-of-a-deleted-object).
 
+## Jobs check the session that launched them
+
+`@webda/async`:
+
+- A job launched by a user runs with the session of that user, stored when the job was launched. Only the deletion of
+  the user was checked when the job ran. The session is now checked again: a job whose caller logged out, was revoked
+  or changed its password since ends in error, `The session that launched the action is over`. A job that must
+  outlive the session of who asked for it has to run as the system (a `@Cron`, or an action launched by the
+  application itself).
+- `?schedule=` of `PUT <url>/{operationId}` must be a timestamp in milliseconds, at most `maxScheduleDelay` ahead (30
+  days by default): `400` otherwise. Any value was stored, and one that was not a number left an action that was
+  never launched. `scheduleAction()` refuses a timestamp that is not a number.
+- The status hook only takes the statuses a job reports (`RUNNING`, `SUCCESS`, `ERROR`), and nothing for a job that
+  succeeded (`409`): a job that reported a success and is run again without being launched again is refused.
+
 ## Recovery codes are longer and stored salted
 
 The recovery codes of the `MFA` behavior are now `xxxx-xxxx-xxxx-xxxx` (80 random bits, they were `xxxxx-xxxxx`, 40

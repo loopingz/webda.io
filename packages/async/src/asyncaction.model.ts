@@ -11,10 +11,12 @@ import {
   SimpleOperationContext,
   WebContext,
   WebdaError,
+  runAsSystem,
   useContext,
   useLog,
   useParameters,
-  useRouter
+  useRouter,
+  useService
 } from "@webda/core";
 import { WorkerLogLevel } from "@webda/workout";
 import * as crypto from "node:crypto";
@@ -280,11 +282,22 @@ export default class AsyncAction extends CoreModel {
 
   /**
    * Update the action with a status report
+   *
+   * The other statuses belong to the service that launches the jobs: a job cannot queue itself again, and once it
+   * succeeded its results are not replaced.
    * @param body - the status report
    * @param time - the job time header
    * @returns this
+   * @throws BadRequest for a status a job does not report
+   * @throws Conflict once the job succeeded
    */
   public async update(body: any, time?: string) {
+    if (body.status !== undefined && !REPORTED_STATUS.includes(body.status)) {
+      throw new WebdaError.BadRequest("A job reports that it is RUNNING, a SUCCESS or an ERROR");
+    }
+    if (this.status === "SUCCESS") {
+      throw new WebdaError.Conflict("The job has succeeded: it reports nothing more");
+    }
     if (body.logs && Array.isArray(body.logs)) {
       this.logs ??= [];
       this.logs.push(...body.logs);
@@ -549,6 +562,11 @@ export class AsyncOperationAction extends AsyncAction {
 }
 
 /**
+ * The statuses a job reports about itself
+ */
+const REPORTED_STATUS = ["RUNNING", "SUCCESS", "ERROR"];
+
+/**
  * What is stored of a context: a request also holds headers and cookies, which never leave the process
  */
 export interface StoredContext {
@@ -616,14 +634,26 @@ export function getActionOperationContext(context: any, system: boolean = false)
 }
 
 /**
- * Refuse to run an action as a user deleted since it was launched
+ * Refuse to run an action as a user deleted since it was launched, or with a session that ended since: a logout, a
+ * revocation of the session or of its user, a password change
+ *
+ * The session of an action is the one of the request that launched it, as it was then. It is asked to the session
+ * manager as for a connection that stays open: an action does not outlive what a new request of its caller would
+ * be refused. The roles are read again from the user when the operation is called.
  * @param context - context of the action
- * @throws Forbidden when the user is gone
+ * @throws Forbidden when the user is gone or the session is over
+ * @throws any error when the session manager cannot tell
  */
 export async function checkActionUser(context: OperationContext): Promise<void> {
   const session = context.getSession();
-  if (session && (await isUserGone(session))) {
+  if (!session || session.userId === undefined) {
+    return;
+  }
+  if (await isUserGone(session)) {
     throw new WebdaError.Forbidden("The user who launched the action does not exist anymore");
+  }
+  if (!(await runAsSystem(() => useService("SessionManager").isActive(session)))) {
+    throw new WebdaError.Forbidden("The session that launched the action is over");
   }
 }
 

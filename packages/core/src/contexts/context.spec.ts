@@ -487,9 +487,23 @@ class ContextAppTest extends WebdaAsyncStorageTest {
     ctx.setHeader("test", "plip");
     (await ctx.getOutputStream()).write("plop");
     assert.strictEqual(ctx.getOutput(), "plop");
+    // Reading the output does not empty it, and what is written later is added
+    assert.strictEqual(ctx.getOutput(), "plop");
+    (await ctx.getOutputStream()).write("!");
+    assert.strictEqual(ctx.getOutput(), "plop!");
+    ctx.resetResponse();
+    assert.strictEqual(ctx.getOutput(), undefined);
 
     // cov
     const http = new HttpContext("test.webda.io", "GET", "/");
+    ctx = new WebContextMock(http);
+    // Read by a check, then by the transport, then sent
+    assert.strictEqual(ctx.getResponseBody(), false);
+    (await ctx.getOutputStream()).write("streamed");
+    assert.strictEqual(ctx.getOutput(), "streamed");
+    assert.strictEqual(ctx.getResponseBody().toString(), "streamed");
+    await ctx.end();
+    assert.strictEqual(ctx.getResponseBody(), "streamed");
     ctx = new WebContextMock(http);
     await ctx.getRawInput();
     ctx.getRawStream();

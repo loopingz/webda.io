@@ -94,6 +94,11 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
   @NotEnumerable
   _stream: Writable;
   /**
+   * What was read from the in-memory output stream
+   */
+  @NotEnumerable
+  private _streamed?: Buffer;
+  /**
    * Get an extension of the context
    * @param name of the extension
    * @returns extension object
@@ -152,10 +157,27 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
    * @returns the result string
    */
   getOutput(): string {
-    if (this._stream instanceof WritableStreamBuffer && (<WritableStreamBuffer>this._stream).size()) {
-      return (<WritableStreamBuffer>this._stream).getContents().toString();
+    const streamed = this.getStreamedOutput();
+    if (streamed) {
+      return streamed.toString();
     }
     return Buffer.isBuffer(this._body) ? this._body.toString() : this._body;
+  }
+
+  /**
+   * Read what was written to the in-memory output stream
+   *
+   * Reading the stream empties it: what is read is kept, so the output can be read again, by a check then by the
+   * transport for example.
+   * @returns everything written to the stream so far, undefined when it is not in memory or when nothing was written
+   */
+  protected getStreamedOutput(): Buffer | undefined {
+    const stream = this._stream;
+    if (stream instanceof WritableStreamBuffer && (<WritableStreamBuffer>stream).size()) {
+      const contents = <Buffer>(<WritableStreamBuffer>stream).getContents();
+      this._streamed = this._streamed ? Buffer.concat([this._streamed, contents]) : contents;
+    }
+    return this._streamed;
   }
 
   /**
@@ -308,6 +330,7 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
    * Create a buffer stream
    */
   createStream() {
+    this._streamed = undefined;
     this._stream = new WritableStreamBuffer({
       initialSize: 100 * 1024,
       incrementAmount: 100 * 1024

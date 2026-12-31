@@ -394,8 +394,9 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
     this._ended = (async () => {
       await this.saveSession();
       await super.end();
-      if (this._stream instanceof WritableStreamBuffer && (<WritableStreamBuffer>this._stream).size()) {
-        this._body = textOrBytes(<Buffer>(<WritableStreamBuffer>this._stream).getContents());
+      const streamed = this.getStreamedOutput();
+      if (streamed) {
+        this._body = textOrBytes(streamed);
         this.statusCode = this.statusCode < 300 ? 200 : this.statusCode;
       }
       // Flush headers and body to the HTTP response stream
@@ -431,7 +432,7 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
    */
   getResponseBody() {
     if (!this._body && this._stream instanceof WritableStreamBuffer) {
-      return (<WritableStreamBuffer>this._stream).getContents();
+      return this.getStreamedOutput() ?? false;
     }
     return this._body;
   }

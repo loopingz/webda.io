@@ -35,4 +35,5 @@ the positional cron arguments: use `cron.inputJson` or `cron.inputb64`.
 :::
 
 A CronJob fires once per schedule, so the exported jobs do not need a cluster leader. Inside the application,
-`CronService.run()` and the async scheduler only run the ticks on the [cluster leader](../../Modules/core/Cluster.md).
+`CronService.run()` only runs the ticks on the replica holding the `cron` [lease of the cluster](../../Modules/core/Cluster.md#named-leases),
+and the async scheduler takes each tick with a conditional write in its store.

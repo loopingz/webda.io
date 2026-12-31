@@ -337,6 +337,16 @@ abstract class Service<
   async clusterEventsMissed(): Promise<void> {}
 
   /**
+   * Return the named leases this service takes with `whenLeader(fn, stop, { lease })` when its leader-only work runs
+   *
+   * The cluster service lists them without starting that work: the export of the Kubernetes rights reads them.
+   * @returns the lease names
+   */
+  getLeaderLeases(): string[] {
+    return [];
+  }
+
+  /**
    * Whether the service runs in a reduced state that an operator should look at, such as with data that it cannot
    * refresh. The health check of the `HttpServer` tells it without its name, and still answers 200
    * @returns true when it does

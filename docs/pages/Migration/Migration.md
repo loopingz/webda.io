@@ -2764,6 +2764,30 @@ the application uses the Kubernetes API. Before you deploy:
 `Filters_Number`). The schemas keep only the keywords of OpenAPI 3.0: `const` is an `enum` of one value, a type that
 accepts `null` is `nullable`. A client generated from the former document has to be generated again.
 
+## Offline sync, GraphQL sockets and MCP: the rules of the operations
+
+**Offline sync.** `Sync.Push`, `Sync.Pull` and `Sync.Snapshot` apply the rules of the model operations they stand for
+(feature flags, permission, MFA, authorizers, `dryRun.enforce`) when the model is exposed by a `DomainService`:
+
+- a scoped token needs the model operations in its scope in addition to `Sync.*`, for example
+  `Sync.* Task.* Tasks.Query`;
+- a refused mutation is answered `rejected` with the code `FORBIDDEN`, a mutation in enforced dry mode with the new
+  code `DRY_RUN`; a refused pull or snapshot fails as a whole;
+- the audit gets one entry per mutation, and a rule that counts the calls of a model operation (fail2ban) counts the
+  pulls and the mutations;
+- an authorizer that does not read the input is asked once per operation and per request, not once per mutation.
+
+An application without authorizer, feature flag or MFA rule sees no difference.
+
+**GraphQL.** `limits.sockets` (10000) bounds the open WebSockets and `limits.addressOperations` (1000) the
+subscriptions of the anonymous sockets of one client address. Behind a proxy that is not trusted every client has the
+address of the proxy: set `trustedProxies`, or raise the limit. A subscription to a streaming operation asks the
+authorizers once, where it asked them twice.
+
+**MCP.** `sessionContext()` takes the request and returns an `McpOperationContext`, and `toolAccess()` takes that
+context in place of a session. A refused tool call is reported with the transport `mcp` and the address of the
+caller.
+
 ## Listeners of the operation events
 
 `callOperation` now waits for the listeners of its events:

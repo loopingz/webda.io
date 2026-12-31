@@ -418,8 +418,8 @@ side. Editing an object that no longer exists on the server is such a conflict; 
 A rejected mutation carries one of these codes: `NOT_SYNCED` (model not handled by the service), `INVALID` (malformed
 mutation, unknown op, or a delta that is malformed, does not apply to the object or is past the limits), `INVALID_KEY`,
 `KEY_IN_USE` (create on an existing key the user cannot read), `NOT_FOUND` (an object the user cannot read:
-indistinguishable from a missing one), `FORBIDDEN`, `VALIDATION` (model validation failed), `DRY_RUN` (the model operation
-runs dry, see [The rules of the model operations](#the-rules-of-the-model-operations)), `BUSY` and `INTERNAL`. The
+indistinguishable from a missing one), `FORBIDDEN`, `VALIDATION` (model validation failed), `DRY_RUN` (the model operation runs dry, see
+[The rules of the model operations](#the-rules-of-the-model-operations)), `BUSY` and `INTERNAL`. The
 change stays in `error` until it is edited, deleted or discarded. When it was already edited or deleted while the refusal
 was on its way, what it holds now is sent instead.
 

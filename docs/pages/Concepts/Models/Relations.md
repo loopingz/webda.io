@@ -10,7 +10,7 @@ These relation attributes are self-managed and should not be modified directly.
 A relation is read from the declared type of the attribute. The type is the relation, alone or with `null` and
 `undefined`, directly or behind a type alias:
 
-```typescript
+```typescript fragment
 type Owner = BelongTo<User>;
 
 export class Post extends UuidModel {

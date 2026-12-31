@@ -14,6 +14,11 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-google-auth -->
+
+[![Webda Google Auth](https://i.ytimg.com/vi/niItiNBpBvM/hqdefault.jpg)](https://www.youtube.com/watch?v=niItiNBpBvM)
+<!-- /webda-video -->
+
 > "Sign in with Google" (OpenID Connect) provider for [`@webda/auth`](../auth): adds `GET /auth/google`, its callback
 > and the `Auth.Google.Token` operation; logins go through the `Authentication` service (linking, registration,
 > sessions, tokens).
@@ -94,7 +99,7 @@ Google manages the address: `@gmail.com`, or the domain of the Workspace account
 existing account is not opened (`ACCOUNT_EXISTS`: log in, then link), and `allowedEmailDomains` refuses the login.
 Google credentials are stored encrypted on the ident (`await ident.tokens.get()`) and published after each login:
 
-```typescript
+```typescript fragment
 useService("google").on("GoogleAuth.Tokens", async ({ tokens, context }) => {
   // tokens.access_token, tokens.refresh_token (access_type "offline")
 });

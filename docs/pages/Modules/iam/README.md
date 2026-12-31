@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/iam"
 ---
-
 # iam
 
 <!-- webda-video:webda-iam -->

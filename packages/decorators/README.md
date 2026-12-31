@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-decorators -->
+[![Webda Decorators](https://i.ytimg.com/vi/1mIfSWiyWw0/hqdefault.jpg)](https://www.youtube.com/watch?v=1mIfSWiyWw0)
+<!-- /webda-video -->
+
 ## @webda/decorators
 
 Utility factories for authoring TC39-standard decorators that work both with and without parentheses — the dual-mode pattern used throughout the Webda framework.

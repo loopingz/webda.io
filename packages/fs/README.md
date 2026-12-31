@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-fs -->
+[![Webda FS](https://i.ytimg.com/vi/ADxrJ1hvaPM/hqdefault.jpg)](https://www.youtube.com/watch?v=ADxrJ1hvaPM)
+<!-- /webda-video -->
+
 > Filesystem-backed Store, Binary, and Queue implementations for Webda — ideal for local development, testing, or single-instance deployments where you want persistence without an external database.
 
 ## When to use it
@@ -54,10 +58,10 @@ pnpm add @webda/fs
 
 ### FileStore parameters
 
-| Parameter  | Type             | Default | Required | Description                                                                        |
-| ---------- | ---------------- | ------- | -------- | ---------------------------------------------------------------------------------- |
-| `folder`   | string           | —       | Yes      | Directory where each model instance is stored as one `<key>.json` file (see below) |
-| `beautify` | string \| number | —       | No       | Indentation passed to `JSON.stringify` (e.g. `2` for pretty-print)                 |
+| Parameter  | Type             | Default | Required | Description                                                                                                             |
+| ---------- | ---------------- | ------- | -------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `folder`   | string           | —       | Yes      | Directory where each model instance is stored as one `<key>.json` file (see below)                                      |
+| `beautify` | string \| number | —       | No       | Indentation passed to `JSON.stringify` for the files written (e.g. `2` for pretty-print). Without it a file is one line |
 
 A file holds the `@webda/serialize` envelope of the instance, not a plain object:
 `{"$serializer": {...}, "value": {...}, "__type": "MyApp/Post"}`. The fields are under `value`, and `$serializer` keeps the
@@ -75,6 +79,31 @@ types (dates, sets, binaries...) needed to load it back. Read and write the file
 A challenge (`attachChallenge`) stores nothing for the hash it announces: the folder of a content is created by the
 upload, once the token is checked and the bytes match the announced hash. Content uploaded for an object that was
 deleted meanwhile is removed when no other object uses it.
+
+### SocketPubSub
+
+`Webda/SocketPubSub` is a pub/sub between the processes of one host, over a unix-domain socket: the workers of a
+cluster of Node.js processes, or a server and its command line. The first process that binds the socket is the broker
+and delivers each message to every process, the publisher included. When the broker stops, the others connect again
+after `reconnectDelay` and one of them takes its place. It does not cross hosts: use the pub/sub of a database or a
+broker for several machines.
+
+```json
+{
+  "services": {
+    "ClusterPubSub": {
+      "type": "Webda/SocketPubSub",
+      "path": "/var/run/myapp/pubsub.sock"
+    }
+  }
+}
+```
+
+| Parameter        | Type   | Default | Required | Description                                                                       |
+| ---------------- | ------ | ------- | -------- | --------------------------------------------------------------------------------- |
+| `path`           | string | —       | Yes      | Path of the socket. Every process of the application must be able to write there  |
+| `reconnectDelay` | number | `100`   | No       | Milliseconds before a client connects again when the broker stops, plus a jitter  |
+
 
 ## Usage
 
@@ -107,7 +136,7 @@ export class PostService extends Service {
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/fs/`.
+- API reference: [webda.io/typedoc/fs](https://webda.io/typedoc/fs/)
 - Source: [`packages/fs`](https://github.com/loopingz/webda.io/tree/main/packages/fs)
 - Related: [`@webda/aws`](../aws) for `DynamoStore` and `S3Binary` as cloud-native replacements; [`@webda/mongo`](../mongodb) for a MongoDB-backed store; [`@webda/core`](../core) for the `Store`, `Binary`, and `Queue` base classes.
 

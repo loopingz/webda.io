@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/workout"
 ---
-
 # workout
 
 <!-- webda-video:webda-workout -->
@@ -247,6 +246,6 @@ once until it can be written again.
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/workout/`.
+- API reference: [webda.io/typedoc/workout](/typedoc/workout/)
 - Source: [`packages/workout`](https://github.com/loopingz/webda.io/tree/main/packages/workout)
-- Related: [`@webda/otel`](https://github.com/loopingz/webda.io/tree/main/packages/otel) which exports workout logs to an OTLP collector; [`@webda/debug`](https://github.com/loopingz/webda.io/tree/main/packages/debug) which buffers workout logs for the debug dashboard; [`@webda/test`](https://github.com/loopingz/webda.io/tree/main/packages/test) which uses `MemoryLogger` to capture logs on test failure.
+- Related: [`@webda/otel`](../otel/README.md) which exports workout logs to an OTLP collector; [`@webda/debug`](../debug/README.md) which buffers workout logs for the debug dashboard; [`@webda/test`](../test/README.md) which uses `MemoryLogger` to capture logs on test failure.

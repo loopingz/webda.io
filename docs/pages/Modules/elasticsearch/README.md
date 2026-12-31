@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/elasticsearch"
 ---
-
 # elasticsearch
 
 <!-- webda-video:webda-elasticsearch -->
@@ -104,6 +103,6 @@ export class PostSearchService extends Service {
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/elasticsearch/`.
+- API reference: [webda.io/typedoc/elasticsearch](/typedoc/elasticsearch/)
 - Source: [`packages/elasticsearch`](https://github.com/loopingz/webda.io/tree/main/packages/elasticsearch)
-- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `Store` base class and model events; [`@webda/aws`](https://github.com/loopingz/webda.io/tree/main/packages/aws) for `DynamoStore` as a primary store to pair with.
+- Related: [`@webda/core`](../core/README.md) for the `Store` base class and model events; [`@webda/aws`](../aws/README.md) for `DynamoStore` as a primary store to pair with.

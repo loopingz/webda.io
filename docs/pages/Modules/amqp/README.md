@@ -46,6 +46,8 @@ pnpm add @webda/amqp
 | `confirm` | boolean | `true` | No | `sendMessage` resolves once the broker confirmed the message, and rejects when it did not. `false` sends without waiting |
 | `persistent` | boolean | `true` | No | Send persistent messages: with a durable queue they survive a restart of the broker |
 
+The parameters of every queue (`maxConsumers`, `workerParallelism`, `workerDelayer`, `idleDelayer`, `maxIdleDelay`) apply, see [Queues](../../Concepts/Services/Queues.md#worker-parameters).
+
 ### AMQPPubSubService
 
 ```json
@@ -143,6 +145,6 @@ async function enqueue(job: { id: string }): Promise<boolean> {
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/amqp/`.
+- API reference: [webda.io/typedoc/amqp](/typedoc/amqp/)
 - Source: [`packages/amqp`](https://github.com/loopingz/webda.io/tree/main/packages/amqp)
-- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `Queue` and `PubSubService` base classes, [`@webda/async`](https://github.com/loopingz/webda.io/tree/main/packages/async) for job orchestration on top of a queue.
+- Related: [`@webda/core`](../core/README.md) for the `Queue` and `PubSubService` base classes, [`@webda/async`](../async/README.md) for job orchestration on top of a queue.

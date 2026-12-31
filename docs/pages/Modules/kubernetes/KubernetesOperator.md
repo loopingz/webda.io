@@ -68,6 +68,8 @@ Run it with `webda kubernetes operator`, or set `autoStart: true` to start it wi
 | `leaseDuration`, `leaseRetryPeriod` | `15000`, `5000`                 | Validity of the Lease and period of its renewal                   |
 | `autoStart`                         | `false`                         | Start at init                                                     |
 | `maxRetries`                        | `5`                             | Attempts of a status or finalizer write on conflicts              |
+| `config`, `context`                 | in-cluster, else kubeconfig     | Access to the cluster for the Lease, as for the [store](./KubernetesStore.md) |
+| `timeout`                           | `10000`                         | Milliseconds before a request to the Kubernetes API is aborted    |
 
 ## Behavior
 

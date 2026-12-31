@@ -89,6 +89,6 @@ const stats = ObjectCache.getStats();
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/cache/`.
+- API reference: [webda.io/typedoc/cache](/typedoc/cache/)
 - Source: [`packages/cache`](https://github.com/loopingz/webda.io/tree/main/packages/cache)
-- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for service-level caching patterns; [`@webda/decorators`](https://github.com/loopingz/webda.io/tree/main/packages/decorators) for the underlying `createMethodDecorator` primitive used internally.
+- Related: [`@webda/core`](../core/README.md) for service-level caching patterns; [`@webda/decorators`](../decorators/README.md) for the underlying `createMethodDecorator` primitive used internally.

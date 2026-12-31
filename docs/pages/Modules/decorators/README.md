@@ -96,7 +96,7 @@ console.log(meta["expose"]); // ["name", "usr_id"]
 
 ### See also
 
-- [Catalog of built-in decorators](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/decorators/Catalog.md)
-- [Writing custom decorators](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/decorators/Custom.md)
-- [@webda/core](https://github.com/loopingz/webda.io/tree/main/packages/core/README.md) — `@Bean`, `@Inject`, `@Route`, `@Operation`
-- [@webda/models](https://github.com/loopingz/webda.io/tree/main/packages/models/README.md) — relation types (`BelongTo`, `Contains`...)
+- [Catalog of built-in decorators](Catalog.md)
+- [Writing custom decorators](Custom.md)
+- [@webda/core](../core/README.md) — `@Bean`, `@Inject`, `@Route`, `@Operation`
+- [@webda/models](../models/README.md) — relation types (`BelongTo`, `Contains`...)

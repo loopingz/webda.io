@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-mongodb -->
+[![Webda MongoDB](https://i.ytimg.com/vi/WbnMr1OhmRM/hqdefault.jpg)](https://www.youtube.com/watch?v=WbnMr1OhmRM)
+<!-- /webda-video -->
+
 > MongoDB-backed Store for Webda — persists any model to MongoDB using the JSONB document model, with full query, pagination, and update-condition support.
 
 ## When to use it
@@ -61,7 +65,7 @@ Set the connection URL via the `WEBDA_MONGO_URL` environment variable (recommend
 
 | Parameter | Type | Default | Required | Description |
 |---|---|---|---|---|
-| `mongoUrl` | string | `$WEBDA_MONGO_URL` | Yes | MongoDB connection string (falls back to `WEBDA_MONGO_URL` env variable) |
+| `mongoUrl` | string | `$WEBDA_MONGO_URL` | Yes, unless `WEBDA_MONGO_URL` is set | MongoDB connection string. Can be encrypted with `webda config encrypt` |
 | `collection` | string | — | Yes | MongoDB collection name to store model documents in |
 | `database` | string | — | No | MongoDB database name (uses default from connection string if omitted) |
 | `options` | object | `{}` | No | Additional `MongoClientOptions` passed to the driver |
@@ -88,7 +92,7 @@ await user.delete();                              // hard delete
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/mongodb/`.
+- API reference: [webda.io/typedoc/mongodb](https://webda.io/typedoc/mongodb/)
 - Source: [`packages/mongodb`](https://github.com/loopingz/webda.io/tree/main/packages/mongodb)
 - Related: [`@webda/postgres`](../postgres) for a SQL-backed alternative; [`@webda/aws`](../aws) for `DynamoStore`; [`@webda/core`](../core) for the `Store` base class and model CRUD API.
 

@@ -63,7 +63,7 @@ __hash is a critical attribute of Password: use a method of Password, or disable
 
 Code that has to move the value as it is says so on the line, which makes these places easy to list:
 
-```typescript
+```typescript fragment
 // eslint-disable-next-line webda/no-critical-read -- key rotation moves the stored ciphertext as it is
 const { __ciphertext } = value;
 ```

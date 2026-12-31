@@ -14,6 +14,11 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-workout -->
+
+[![Webda Workout](https://i.ytimg.com/vi/0nue8aKIZWY/hqdefault.jpg)](https://www.youtube.com/watch?v=0nue8aKIZWY)
+<!-- /webda-video -->
+
 > Structured logging and terminal interaction framework for Webda — `useLog()` for structured log emission, progress indicators, grouped output, `MemoryLogger` for test capture, and scoped log-level overrides via `AsyncLocalStorage`.
 
 ## When to use it
@@ -48,7 +53,7 @@ LOG_LEVEL=DEBUG node your-app.js
 
 ## Usage
 
-```typescript
+```typescript fragment
 import { useLog, useLogLevel, useWorkerOutput, ConsoleLogger, MemoryLogger } from "@webda/workout";
 
 // Initialize a logger backend once (e.g. in your app entry point)
@@ -91,7 +96,7 @@ Every log record goes through a filter before any logger reads it — console, f
 to a parent process by `Fork`, and any logger built on `WorkerLogger` or on the `message` event. It is on by default and
 needs no configuration.
 
-```typescript
+```typescript fragment
 useLog("INFO", "login", { user: "bob", password: "hunter2" }, "card 4111 1111 1111 1111");
 // → login { user: 'bob', password: '[REDACTED:secret]' } card [REDACTED:card]
 ```
@@ -221,7 +226,7 @@ This is a measure, not a proof: a pattern can pass and still be slow on a text t
 once it runs. Prefer patterns with fixed lengths and without alternatives that start alike.
 
 In a Webda application the same options are the `redaction` parameter of a logger service, see
-[Logging](https://github.com/loopingz/webda.io/blob/main/docs/pages/Modules/core/Logging.md#redaction).
+[Logging](../../docs/pages/Modules/core/Logging.md#redaction).
 
 ### What it cannot do
 
@@ -252,7 +257,7 @@ once until it can be written again.
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/workout/`.
+- API reference: [webda.io/typedoc/workout](https://webda.io/typedoc/workout/)
 - Source: [`packages/workout`](https://github.com/loopingz/webda.io/tree/main/packages/workout)
 - Related: [`@webda/otel`](../otel) which exports workout logs to an OTLP collector; [`@webda/debug`](../debug) which buffers workout logs for the debug dashboard; [`@webda/test`](../test) which uses `MemoryLogger` to capture logs on test failure.
 

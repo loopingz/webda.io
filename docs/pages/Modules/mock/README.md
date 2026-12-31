@@ -112,6 +112,6 @@ There is no `webda mock seed` command yet: call `generateGraph()` (or `MockServi
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/mock/`.
+- API reference: [webda.io/typedoc/mock](/typedoc/mock/)
 - Source: [`packages/mock`](https://github.com/loopingz/webda.io/tree/main/packages/mock)
-- Related: [`@webda/models`](https://github.com/loopingz/webda.io/tree/main/packages/models) for the `@Mock.*` decorator definitions; [`@webda/test`](https://github.com/loopingz/webda.io/tree/main/packages/test) for the `WebdaTest` harness where mock data is typically used; [`@webda/fs`](https://github.com/loopingz/webda.io/tree/main/packages/fs) for `FileStore` to persist generated data locally.
+- Related: [`@webda/models`](../models/README.md) for the `@Mock.*` decorator definitions; [`@webda/test`](../test/README.md) for the `WebdaTest` harness where mock data is typically used; [`@webda/fs`](../fs/README.md) for `FileStore` to persist generated data locally.

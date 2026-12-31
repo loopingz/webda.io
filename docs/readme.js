@@ -2,7 +2,6 @@ const fs = require("fs");
 
 const header = fs.readFileSync("README.header.md", "utf8");
 const footer = fs.readFileSync("README.footer.md", "utf8");
-
 function updateReadme(content, package, isRoot = false) {
   // A private package (the repository root) is not on npm: no npm badge
   let template = package.private ? header.replace(/^\[!\[npm\].*\n/m, "") : header;

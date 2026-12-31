@@ -14,6 +14,11 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-grpc -->
+
+[![Webda gRPC](https://i.ytimg.com/vi/7U8lNqhHHcY/hqdefault.jpg)](https://www.youtube.com/watch?v=7U8lNqhHHcY)
+<!-- /webda-video -->
+
 > gRPC transport for Webda — exposes registered operations as gRPC services over HTTP/2, with auto-generated `.proto` files from the operation registry.
 
 ## When to use it
@@ -51,6 +56,7 @@ pnpm add @webda/grpc
 | --------------------------- | ------ | -------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `protoFile`                 | string | `".webda/app.proto"` | No       | Path where the generated `.proto` file is written and loaded from                                                                  |
 | `packageName`               | string | `"webda"`            | No       | Protobuf package name used in the generated `.proto`                                                                               |
+| `operations` | string[] | `["*"]` | No | Operations served, with wildcards and exclusions: `["*", "!User.Delete"]` |
 | `maxQueuedMessages`         | number | `1000`               | No       | Most unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED`               |
 | `maxQueuedBytes`            | number | `16777216`           | No       | Most bytes of unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED`      |
 | `requestTimeout`            | number | `60000`              | No       | Milliseconds a unary or server-streaming call has to send its request message; `0` disables                                        |
@@ -68,7 +74,7 @@ pnpm add @webda/grpc
 
 ## Usage
 
-```typescript
+```typescript fragment
 // 1. Annotate operations in your model/service:
 import { Operation } from "@webda/core";
 
@@ -266,7 +272,7 @@ as the same request is refused with a 400 over HTTP.
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/grpc/`.
+- API reference: [webda.io/typedoc/grpc](https://webda.io/typedoc/grpc/)
 - Source: [`packages/grpc`](https://github.com/loopingz/webda.io/tree/main/packages/grpc)
 - Related: [`@webda/graphql`](../graphql) for the GraphQL transport; [`@webda/core`](../core) for the `OperationsTransport` base class and operation registration.
 

@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-compiler -->
+[![Webda Compiler](https://i.ytimg.com/vi/d9KX6ShMKVc/hqdefault.jpg)](https://www.youtube.com/watch?v=d9KX6ShMKVc)
+<!-- /webda-video -->
+
 ## @webda/compiler
 
 The build toolchain for Webda applications. It compiles on TypeScript 7.1 through `@webda/content-mapper`, generates the module manifest (`webda.module.json`) and JSON Schemas for all models and service parameters, and can migrate sources written for older Webda versions.
@@ -71,6 +75,28 @@ Migration modules available:
 | `visibility` | Adds `@readOnly` to the `_` attributes of models and `@serverOnly` to the `__` ones |
 
 It no longer generates code: `webdac build` does, without touching your sources.
+
+#### `webdac lint`
+
+Checks the configuration of the application against what `webdac build` found (run the build first): it reads
+`webda.config.json` and the `webda.module.json` of the application and of its dependencies, and starts nothing.
+
+```bash
+webdac lint                 # exit 1 on an error
+webdac lint --strict        # exit 1 on a warning too
+webdac lint --format json   # for a CI report
+```
+
+| Rule                               | Severity | Reported when                                                             |
+| ---------------------------------- | -------- | ------------------------------------------------------------------------- |
+| `config/no-deprecated-store-model` | error    | A store still uses `model` or `additionalModels`, replaced by `models`    |
+| `config/unknown-model-reference`   | error    | The `models` of a service name a model that does not exist                |
+| `config/unknown-service-type`      | warn     | The `type` of a service is in no module                                   |
+| `config/store-missing-models`      | warn     | A store has no `models`                                                   |
+| `module/orphan-model`              | warn     | A model is in the `models` of no store                                    |
+| `project/missing-module`           | warn     | There is no `webda.module.json`: the models and operations are not checked |
+| `module/untyped-operation`         | info     | The input of an operation is an object without properties                 |
+| `module/service-missing-schema`    | info     | A service has no schema for its parameters                                |
 
 ### `webda.module.json` format
 

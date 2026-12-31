@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/runtime"
 ---
-
 # runtime
 
 <!-- webda-video:webda-runtime -->
@@ -183,8 +182,38 @@ is closed too. With `requireAuthentication`, both are cut when the session of th
 that is still running (server-sent events, long download). See
 [Open connections](../../Security/CookieConfiguration.md#open-connections).
 
+### EchoService
+
+`Webda/EchoService` answers a fixed content on `GET <url>`: a `robots.txt`, a verification file, a static JSON
+document. A `result` that is not a string is sent as JSON.
+
+```json
+{
+  "services": {
+    "Robots": {
+      "type": "Webda/EchoService",
+      "url": "/robots.txt",
+      "mime": "text/plain",
+      "result": "User-agent: *\nDisallow: /"
+    }
+  }
+}
+```
+
+| Parameter | Type             | Default | Required | Description                       |
+| --------- | ---------------- | ------- | -------- | --------------------------------- |
+| `url`     | string           | —       | Yes      | Route that serves the content     |
+| `result`  | string \| object | —       | Yes      | Content of the answer             |
+| `mime`    | string           | —       | No       | `Content-Type` header of the answer |
+
+### PasswordEncryptionService
+
+`Webda/PasswordEncryptionService` has no parameter. Installing `@webda/runtime` is enough to use the `password`
+[encrypter](../../Security/ConfigurationSecrets.md#encrypters) of the configuration secrets
+(`encrypt:password:<value>`): the password is read from `WEBDA_CONFIG_PASSWORD`, or asked once on the terminal.
+
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/runtime/`.
+- API reference: [webda.io/typedoc/runtime](/typedoc/runtime/)
 - Source: [`packages/runtime`](https://github.com/loopingz/webda.io/tree/main/packages/runtime)
-- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the base `Service` and `Store` classes; [`@webda/amqp`](https://github.com/loopingz/webda.io/tree/main/packages/amqp) or [`@webda/gcp`](https://github.com/loopingz/webda.io/tree/main/packages/gcp) as the pub/sub backend for `ClusterService`.
+- Related: [`@webda/core`](../core/README.md) for the base `Service` and `Store` classes; [`@webda/amqp`](../amqp/README.md) or [`@webda/gcp`](../gcp/README.md) as the pub/sub backend for `ClusterService`.

@@ -1,11 +1,9 @@
 ---
 sidebar_label: "@webda/offline"
 ---
-
 # offline
 
 <!-- webda-video:webda-offline -->
-
 [![Webda Offline and Versioning](https://i.ytimg.com/vi/flddyZOW6ZU/hqdefault.jpg)](https://www.youtube.com/watch?v=flddyZOW6ZU)
 <!-- /webda-video -->
 
@@ -62,7 +60,7 @@ export class Task extends CoreModel implements Syncable {
 
 | Parameter        | Default | Description                                                                                   |
 | ---------------- | ------- | --------------------------------------------------------------------------------------------- |
-| `models`         |         | Models to sync, each must implement `Syncable`                                                |
+| `models`         | `[]` | Models to sync, each must implement `Syncable`                                                |
 | `retention`      | `30d`   | Age of the pruned change-log entries, with what they keep of deleted objects                  |
 | `resyncInterval` | `1d`    | Time after which a client is made to resync, see [below](#when-a-client-is-not-told)          |
 | `maxScopes`      | `20`    | Scopes accepted per request                                                                   |

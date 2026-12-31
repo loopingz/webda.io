@@ -133,6 +133,10 @@ class LeaderRegistrations {
    * Registrations
    */
   protected registrations = new Set<Registration>();
+  /**
+   * Callbacks of the registrations removed that have not settled yet
+   */
+  protected leaving = new Set<Promise<void>>();
 
   /**
    * Create a new LeaderRegistrations instance
@@ -158,7 +162,9 @@ class LeaderRegistrations {
       if (!registration.active) return;
       registration.active = false;
       this.registrations.delete(registration);
-      void this.sync(registration);
+      const left = this.sync(registration);
+      this.leaving.add(left);
+      void left.then(() => this.leaving.delete(left));
     };
   }
 
@@ -172,10 +178,10 @@ class LeaderRegistrations {
 
   /**
    * Bring every registration in line with the current leadership
-   * @returns once their callbacks settled
+   * @returns once their callbacks settled, the ones of the registrations removed meanwhile included
    */
   async syncAll(): Promise<void> {
-    await Promise.all([...this.registrations].map(r => this.sync(r)));
+    await Promise.all([...[...this.registrations].map(r => this.sync(r)), ...this.leaving]);
   }
 
   /**
@@ -219,6 +225,11 @@ interface Election {
   registrations: LeaderRegistrations;
   /** Last queued attempt or release: the calls to the backend for a lease run one after the other */
   queue: Promise<void>;
+  /**
+   * Call to the backend of an attempt that timed out, until it answers: no other attempt is sent before `until`,
+   * when the call is given up
+   */
+  late?: { call: Promise<void>; until: number };
 }
 
 /**
@@ -232,7 +243,9 @@ interface Election {
  * leases with {@link acquireOrRenew} and {@link release}.
  *
  * A leader stops leading before its lease can expire for the others:
- * - when an attempt fails (error, lease lost, or no answer within `leaseDuration - renewInterval`)
+ * - when an attempt fails (error, lease lost, or no answer within `leaseDuration - renewInterval`). The call of an
+ *   attempt that did not answer in time is not abandoned: no other attempt is sent to the backend until it answers,
+ *   or twice `leaseDuration` after it started, and a lease it acquired after this instance stopped competing is released
  * - when no attempt succeeded before its deadline: the start of the last successful attempt plus
  *   `(leaseDuration + renewInterval) / 2`. The lease, written after that start, outlives the deadline by at least
  *   `(leaseDuration - renewInterval) / 2`; an attempt that succeeds after its own deadline counts as failed.
@@ -376,39 +389,74 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
   }
 
   /**
-   * Stop the election loops, release the leases held and call the `deregisteredFn`s
+   * Stop the election loops, call the `deregisteredFn`s and release the leases held
+   *
+   * A lease is released once the `deregisteredFn`s of its registrations settled, see {@link update}. An attempt that
+   * timed out and has not answered yet is awaited for `renewInterval` at most, to release what it acquired.
    */
   async stop(): Promise<void> {
     this.running = false;
     const elections = [...this.elections.values()];
     await Promise.all(elections.map(election => this.update(election)));
     await Promise.all(elections.map(election => election.registrations.syncAll()));
+    const late = elections.map(election => election.late?.call).filter(call => call !== undefined);
+    if (late.length) {
+      await this.settledWithin(Promise.all(late), this.parameters.renewInterval);
+    }
     await super.stop();
   }
 
   /**
    * Bring the election of a lease in line with {@link competes}: start its loop, or stop it and release the lease
    *
-   * An instance that stops competing stops leading at once; the release waits for a pending attempt.
+   * An instance that stops competing stops leading at once. The release waits for a pending attempt, then for the
+   * `deregisteredFn`s of the lease: the next leader does not start while the work of this one stops. They are awaited
+   * for `leaseDuration - renewInterval` at most, the time after which the lease can expire on its own.
    * @param election - the election of the lease
    * @returns once the first attempt, or the release, is done
    */
   protected update(election: Election): Promise<void> {
+    let stopped: Promise<void> | undefined;
     if (!this.competes(election)) {
       clearTimeout(election.timer);
       election.timer = undefined;
       clearTimeout(election.deadlineTimer);
       election.deadlineTimer = undefined;
-      void this.setLeading(election, false);
+      stopped = this.setLeading(election, false);
     }
     election.queue = election.queue.then(async () => {
       if (!this.competes(election)) {
+        const timeout = this.parameters.leaseDuration - this.parameters.renewInterval;
+        if (election.held && !(await this.settledWithin(stopped ?? election.registrations.syncAll(), timeout))) {
+          this.log(
+            "WARN",
+            `The callbacks of the cluster lease ${this.getLeaseName(election.name)} still run after ${timeout}ms: ` +
+              "the lease is released, the next leader can start before they end"
+          );
+        }
         await this.releaseHeld(election);
       } else if (!election.timer) {
         await this.attempt(election);
       }
     });
     return election.queue;
+  }
+
+  /**
+   * Wait for a promise, for a time at most
+   * @param promise - what to wait for, it does not reject
+   * @param timeoutMs - the time to wait at most
+   * @returns whether the promise settled in time
+   */
+  protected settledWithin(promise: Promise<unknown>, timeoutMs: number): Promise<boolean> {
+    let timeout: NodeJS.Timeout;
+    return Promise.race([
+      promise.then(() => true),
+      new Promise<boolean>(resolve => {
+        timeout = setTimeout(() => resolve(false), timeoutMs);
+        timeout.unref?.();
+      })
+    ]).finally(() => clearTimeout(timeout));
   }
 
   /**
@@ -440,17 +488,25 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
     // The first of both: the clock of the system can be moved back, the other one may not count a suspension
     const expired = () => performance.now() >= deadline || Date.now() >= wallDeadline;
     let leading = false;
-    try {
-      leading = await this.withTimeout(this.acquireOrRenew(lease));
-      election.held = leading;
-    } catch (err) {
-      // The write may have reached the backend: release it when this instance stops competing
-      election.held = true;
-      this.log("ERROR", `Cannot acquire or renew the cluster lease ${lease}`, err);
+    if (election.late && start < election.late.until) {
+      // Two writes for one lease would race: the one that comes back last would decide what this instance holds
+      this.log("WARN", `The former attempt on the cluster lease ${lease} has not answered yet: no other one is sent`);
+    } else {
+      let answered = false;
+      let call: Promise<boolean> | undefined;
+      try {
+        call = this.acquireOrRenew(lease).finally(() => (answered = true));
+        leading = await this.withTimeout(call);
+        election.held = leading;
+      } catch (err) {
+        // The write may have reached the backend: release it when this instance stops competing
+        election.held = true;
+        this.log("ERROR", `Cannot acquire or renew the cluster lease ${lease}`, err);
+        if (call && !answered) this.followLateAttempt(election, call, start + 2 * this.parameters.leaseDuration);
+      }
     }
     if (!this.competes(election)) {
-      // Stopped during the attempt: do not keep a lease acquired meanwhile
-      await this.releaseHeld(election);
+      // Stopped during the attempt: the release queued by what stopped it runs next, once the callbacks settled
       return;
     }
     if (leading && expired()) {
@@ -473,6 +529,28 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
       election.queue = election.queue.then(() => this.attempt(election));
     }, this.parameters.renewInterval);
     election.timer.unref?.();
+  }
+
+  /**
+   * Follow the call to the backend of an attempt that timed out: until it answers no other attempt is sent, and what
+   * it acquired once this instance stopped competing is released
+   * @param election - the election of the lease
+   * @param call - the call that has not answered
+   * @param until - time of `performance.now()` after which another attempt is sent anyway
+   */
+  protected followLateAttempt(election: Election, call: Promise<boolean>, until: number): void {
+    const late = { call: undefined as Promise<void>, until };
+    election.late = late;
+    late.call = call
+      .catch(() => undefined)
+      .then(() => {
+        if (election.late === late) election.late = undefined;
+        if (this.competes(election)) return;
+        // Whatever it answered, the lease may be written: the release of the stop could not see it
+        election.held = true;
+        election.queue = election.queue.then(() => (this.competes(election) ? undefined : this.releaseHeld(election)));
+        return election.queue;
+      });
   }
 
   /**

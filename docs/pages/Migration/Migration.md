@@ -1823,10 +1823,21 @@ JSON. A string that JSON does not accept, with a line break or `\d`, is refused:
 
 ## Patterns with alternatives
 
-`RegExpValidator`, `RegExpStringValidator` and `OriginFilter` compare a pattern with the whole value. In a pattern such as
+`RegExpValidator` and `RegExpStringValidator` compare a pattern with the whole value. In a pattern such as
 `https://a\.com|https://b\.com`, this was not true for each alternative: `https://a.com.example.org` was accepted. If you
 relied on it, write the longer pattern: `https://a\.com.*|https://b\.com`. The login redirects (`authorized_uris`) and
 the CORS filter of `website` do not use these patterns.
+
+`OriginFilter` and `WebsiteOriginFilter` are removed: they also compared their entries with the host of the API, which
+accepts the pages of every site. Use the `website` and `csrfOrigins` parameters, or `CorsOriginFilter`.
+
+## Origins of `website` and `csrfOrigins`
+
+- `"*"` in `website` no longer gives `Access-Control-Allow-Credentials`: any site may call the API, without the cookies
+  nor the client certificate of its visitor. List the origins that use the session. `"*"` is ignored in `csrfOrigins`.
+  See [CORS](../Security/CORS.md#any-origin).
+- A `regex:` entry is evaluated in a time proportional to the origin: one with a backreference, a lookahead, a
+  lookbehind or a word boundary is ignored with a warning. An `Origin` header longer than 512 characters is refused.
 
 ## Binary hashes name the stored content
 
@@ -2255,6 +2266,19 @@ with the password alone no longer lock them out.
 - The Hawk service reads the key on each request: a replaced secret or a deleted key is refused at once on every
   instance. `getApiKey()` lost its second parameter, which was only there to skip the cache, and `checkNonce()` returns
   a promise: update the classes overriding them.
+- An entry of `origins` of an `ApiKey` without the `regexp://` prefix is an origin compared exactly, for a signed
+  request as for a preflight: it was read as a regular expression by the signed requests, so `https://app.example.com`
+  also accepted `https://appxexample.com`. Prefix the regular expressions with `regexp://`, and write the origins as
+  browsers send them, without a trailing `/`.
+- The patterns of an `ApiKey` are evaluated in a time proportional to the value, and checked when the key is written
+  (`400` with the reason): no backreference, lookahead, lookbehind nor word boundary, at most 512 characters, at most 16
+  origins and 16 patterns per method. A URL up to 2048 characters is tested, repeated groups are accepted. See
+  [Hawk](../Security/Hawk.md#patterns). `compileSafeAnchoredRegExp` is replaced by `compileKeyPattern`, that throws
+  instead of returning `undefined`.
+- The origins of the keys get no `Access-Control-Allow-Credentials` any more, and a signed request of such an origin
+  that carries a cookie is refused, unless it is a `GET` or a `HEAD`: a key is used without the session of the visitor. List an origin that needs the
+  session in `website`. See [Hawk](../Security/Hawk.md#origins-and-cookies).
+- An IPv6 address in the `whitelist` of an `ApiKey` is that address only: it was read as its `/32`.
 - With several instances, set the `nonceModel` parameter of the Hawk service to `Webda/HawkNonce` to reject a request
   replayed on another instance, see [Hawk](../Security/Hawk.md#replayed-requests). It is off by default, since it
   writes one record per request.

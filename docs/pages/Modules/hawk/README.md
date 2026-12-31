@@ -62,10 +62,23 @@ pnpm add @webda/hawk
   request, removed after the window, and refuses the requests while the store fails.
 - The key is read on each request: a replaced secret or a deleted key is refused at once. The allowed origins of the
   keys are read again after 10 seconds at most.
-- The `origins` and `permissions` of a key are regular expressions, matched against the whole origin or URL. One
-  that could take too long to test is ignored: more than 512 characters, a repeated group (`(a|b)+`), a
-  backreference, or more than three unbounded repetitions (`*`, `+`, `{n,}`). An origin or a URL longer than 512
-  characters matches no pattern.
+- An entry of `origins` is an origin as browsers send it (`https://app.example.com`), compared exactly, or a regular
+  expression prefixed with `regexp://` (`regexp://https://.*\.example\.com`). An entry of `permissions` is a regular
+  expression. Both must match the whole origin or URL.
+- The patterns are written by the owner of the key and tested against what any caller sends, so they are evaluated in
+  a time proportional to the value, whatever they repeat: `(\d{1,3}\.){3}\d{1,3}` and `([a-z0-9-]+\.)*example\.com`
+  are fine. In exchange a pattern has at most 512 characters, no backreference (`\1`), lookahead, lookbehind nor word
+  boundary (`\b`), and its bounded repetitions are limited (`.{0,512}` four times is too large). A key has at most 16
+  origins and 16 patterns per method. An origin or a URL longer than 2048 characters matches no pattern.
+- A key is checked when it is written: a pattern that is refused, an entry of `origins` that is not an origin, an
+  unknown method in `permissions`, or an entry of `whitelist` that is not an address nor a subnet answers `400` with
+  the reason, and nothing is stored. A pattern stored before this check, and refused now, matches nothing and is
+  reported once in the logs.
+- An entry of `whitelist` is an IPv4 or IPv6 address, or a subnet (`10.0.0.0/8`, `2001:db8::/32`).
+- The origins of the keys never get `Access-Control-Allow-Credentials`: a page of one of them calls the API with the
+  key, without the cookies of its visitor. A signed request of such a page that carries a cookie or a client
+  certificate is refused (`403`) when it can change something (any method but `GET` and `HEAD`), unless its origin
+  is also in `website` or `csrfOrigins`.
 - The `Server-Authorization` response header always carries the payload hash, an empty body included: verify it with
   `Hawk.client.authenticate(res, credentials, artifacts, { payload, required: true })`.
 

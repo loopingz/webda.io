@@ -190,7 +190,7 @@
               "type": "string"
             },
             "origins": {
-              "description": "Authorize those origins only (regexp)",
+              "description": "Authorize those origins only: an origin as browsers send it (`https://app.example.com`), compared exactly, or\na regexp that must match the whole origin, prefixed with `regexp://`. At most 16, see\n{@link ApiKey.checkRestrictions}\n\nA browser page of one of them may call the API with the key, never with the cookies of its visitor",
               "items": {
                 "type": "string"
               },
@@ -198,7 +198,7 @@
             },
             "permissions": {
               "$ref": "#/definitions/Partial%3CRecord%3C%22DELETE%22%20%7C%20%22GET%22%20%7C%20%22OPTIONS%22%20%7C%20%22POST%22%20%7C%20%22PUT%22%2C%20string%5B%5D%3E%3E",
-              "description": "Retriction on URL to apply to the key\n\nSplit per method, each item of the array contains\na regexp to validate the url used"
+              "description": "Retriction on URL to apply to the key\n\nSplit per method, each item of the array contains a regexp that must match the whole url used, its query\nstring included. At most 16 per method, see {@link ApiKey.checkRestrictions}"
             },
             "public": {
               "default": false,
@@ -211,7 +211,7 @@
               "type": "string"
             },
             "whitelist": {
-              "description": "If defined the key is only usable from these ips\n\nSupport of DNS is not yet ready",
+              "description": "If defined the key is only usable from these ips: IPv4 or IPv6 addresses, or subnets (`10.0.0.0/8`)\n\nSupport of DNS is not yet ready",
               "items": {
                 "type": "string"
               },
@@ -281,7 +281,7 @@
               "type": "string"
             },
             "origins": {
-              "description": "Authorize those origins only (regexp)",
+              "description": "Authorize those origins only: an origin as browsers send it (`https://app.example.com`), compared exactly, or\na regexp that must match the whole origin, prefixed with `regexp://`. At most 16, see\n{@link ApiKey.checkRestrictions}\n\nA browser page of one of them may call the API with the key, never with the cookies of its visitor",
               "items": {
                 "type": "string"
               },
@@ -289,7 +289,7 @@
             },
             "permissions": {
               "$ref": "#/definitions/Partial%3CRecord%3C%22DELETE%22%20%7C%20%22GET%22%20%7C%20%22OPTIONS%22%20%7C%20%22POST%22%20%7C%20%22PUT%22%2C%20string%5B%5D%3E%3E",
-              "description": "Retriction on URL to apply to the key\n\nSplit per method, each item of the array contains\na regexp to validate the url used"
+              "description": "Retriction on URL to apply to the key\n\nSplit per method, each item of the array contains a regexp that must match the whole url used, its query\nstring included. At most 16 per method, see {@link ApiKey.checkRestrictions}"
             },
             "public": {
               "default": false,
@@ -302,7 +302,7 @@
               "type": "string"
             },
             "whitelist": {
-              "description": "If defined the key is only usable from these ips\n\nSupport of DNS is not yet ready",
+              "description": "If defined the key is only usable from these ips: IPv4 or IPv6 addresses, or subnets (`10.0.0.0/8`)\n\nSupport of DNS is not yet ready",
               "items": {
                 "type": "string"
               },
@@ -387,7 +387,7 @@
               "type": "string"
             },
             "origins": {
-              "description": "Authorize those origins only (regexp)",
+              "description": "Authorize those origins only: an origin as browsers send it (`https://app.example.com`), compared exactly, or\na regexp that must match the whole origin, prefixed with `regexp://`. At most 16, see\n{@link ApiKey.checkRestrictions}\n\nA browser page of one of them may call the API with the key, never with the cookies of its visitor",
               "items": {
                 "type": "string"
               },
@@ -395,7 +395,7 @@
             },
             "permissions": {
               "$ref": "#/definitions/Partial%3CRecord%3C%22DELETE%22%20%7C%20%22GET%22%20%7C%20%22OPTIONS%22%20%7C%20%22POST%22%20%7C%20%22PUT%22%2C%20string%5B%5D%3E%3E",
-              "description": "Retriction on URL to apply to the key\n\nSplit per method, each item of the array contains\na regexp to validate the url used"
+              "description": "Retriction on URL to apply to the key\n\nSplit per method, each item of the array contains a regexp that must match the whole url used, its query\nstring included. At most 16 per method, see {@link ApiKey.checkRestrictions}"
             },
             "public": {
               "default": false,
@@ -408,7 +408,7 @@
               "type": "string"
             },
             "whitelist": {
-              "description": "If defined the key is only usable from these ips\n\nSupport of DNS is not yet ready",
+              "description": "If defined the key is only usable from these ips: IPv4 or IPv6 addresses, or subnets (`10.0.0.0/8`)\n\nSupport of DNS is not yet ready",
               "items": {
                 "type": "string"
               },

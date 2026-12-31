@@ -9,13 +9,62 @@ import {
   useUserResolver
 } from "@webda/core";
 import { createChecker } from "is-in-subnet";
-import { compileSafeAnchoredRegExp, ORIGINS_REGISTRY_ENTRY, type HawkCredentials } from "./credentials.js";
+import {
+  compileKeyPattern,
+  MAX_PATTERNS,
+  ORIGINS_REGISTRY_ENTRY,
+  useKeyPattern,
+  type HawkCredentials
+} from "./credentials.js";
 import { randomBytes } from "node:crypto";
 
 /**
  * Subnet checkers per key, kept out of the model attributes
  */
 const checkers = new WeakMap<ApiKey, (address: string) => boolean>();
+
+/** Prefix of an origin that is a pattern */
+const PATTERN_PREFIX = "regexp://";
+/** Methods a key can be restricted on: a PATCH is checked as a PUT */
+const METHODS = ["GET", "PUT", "DELETE", "POST", "OPTIONS"];
+
+/**
+ * An address or a subnet of a whitelist as a subnet: a lone address is the subnet of that address only
+ * @param entry - the address or subnet
+ * @returns the subnet
+ */
+function toSubnet(entry: string): string {
+  if (entry.includes("/")) return entry;
+  return `${entry}/${entry.includes(":") ? 128 : 32}`;
+}
+
+/**
+ * Check a list of patterns of a key
+ * @param name - what the list is, for the error
+ * @param patterns - the patterns
+ * @param prefix - what a pattern starts with: the other entries are then read by `exact`
+ * @param exact - refuses an entry that is not a pattern
+ * @throws BadRequest for a list that is too long and for a refused pattern, with the reason
+ */
+function checkPatterns(name: string, patterns: unknown, prefix: string = "", exact?: (entry: string) => void): void {
+  if (!Array.isArray(patterns) || patterns.some(pattern => typeof pattern !== "string")) {
+    throw new WebdaError.BadRequest(`${name} must be a list of strings`);
+  }
+  if (patterns.length > MAX_PATTERNS) {
+    throw new WebdaError.BadRequest(`${name} has more than ${MAX_PATTERNS} entries`);
+  }
+  for (const pattern of patterns as string[]) {
+    if (exact && !pattern.startsWith(prefix)) {
+      exact(pattern);
+      continue;
+    }
+    try {
+      compileKeyPattern(pattern.substring(prefix.length));
+    } catch (err) {
+      throw new WebdaError.BadRequest(`${name}: ${(err as Error).message}`);
+    }
+  }
+}
 
 /**
  * Api Key to use with hawk
@@ -45,8 +94,8 @@ export default class ApiKey extends OwnerModel {
   /**
    * Retriction on URL to apply to the key
    *
-   * Split per method, each item of the array contains
-   * a regexp to validate the url used
+   * Split per method, each item of the array contains a regexp that must match the whole url used, its query
+   * string included. At most 16 per method, see {@link ApiKey.checkRestrictions}
    */
   permissions?: Partial<Record<"GET" | "PUT" | "DELETE" | "POST" | "OPTIONS", string[]>>;
   /**
@@ -59,12 +108,16 @@ export default class ApiKey extends OwnerModel {
    */
   __secret: string;
   /**
-   * Authorize those origins only (regexp)
+   * Authorize those origins only: an origin as browsers send it (`https://app.example.com`), compared exactly, or
+   * a regexp that must match the whole origin, prefixed with `regexp://`. At most 16, see
+   * {@link ApiKey.checkRestrictions}
+   *
+   * A browser page of one of them may call the API with the key, never with the cookies of its visitor
    */
   origins?: string[];
 
   /**
-   * If defined the key is only usable from these ips
+   * If defined the key is only usable from these ips: IPv4 or IPv6 addresses, or subnets (`10.0.0.0/8`)
    *
    * Support of DNS is not yet ready
    */
@@ -91,6 +144,60 @@ export default class ApiKey extends OwnerModel {
   prepareCreate(context: IOperationContext): void {
     super.prepareCreate(context);
     this.hadUser = context?.getSession?.()?.hadUser;
+  }
+
+  /**
+   * Check the restrictions of a key before they are stored: a refused one would make the key match nothing
+   *
+   * A pattern is evaluated in a time proportional to the origin or the URL: it has at most 512 characters, no
+   * backreference, lookahead, lookbehind nor word boundary, and its bounded repetitions are limited
+   * @param data - the key, or the attributes written to it
+   * @param data.origins - the origins
+   * @param data.permissions - the permissions
+   * @param data.whitelist - the addresses
+   * @throws BadRequest with what is refused and why
+   */
+  static checkRestrictions(data: { origins?: unknown; permissions?: unknown; whitelist?: unknown }): void {
+    const { origins, permissions, whitelist } = data ?? {};
+    if (origins !== undefined && origins !== null) {
+      checkPatterns("origins", origins, PATTERN_PREFIX, origin => {
+        let parsed: string | undefined;
+        try {
+          parsed = new URL(origin).origin;
+        } catch {
+          // Reported below
+        }
+        if (parsed !== origin) {
+          throw new WebdaError.BadRequest(
+            `origins: '${origin}' is not an origin as browsers send it (https://app.example.com, without path ` +
+              `nor default port); prefix a regular expression with ${PATTERN_PREFIX}`
+          );
+        }
+      });
+    }
+    if (permissions !== undefined && permissions !== null) {
+      if (typeof permissions !== "object" || Array.isArray(permissions)) {
+        throw new WebdaError.BadRequest("permissions must be an object of patterns by method");
+      }
+      for (const [method, patterns] of Object.entries(permissions)) {
+        if (!METHODS.includes(method)) {
+          throw new WebdaError.BadRequest(`permissions: unknown method '${method}' (${METHODS.join(", ")})`);
+        }
+        checkPatterns(`permissions.${method}`, patterns);
+      }
+    }
+    if (whitelist !== undefined && whitelist !== null) {
+      if (!Array.isArray(whitelist) || whitelist.some(entry => typeof entry !== "string")) {
+        throw new WebdaError.BadRequest("whitelist must be a list of strings");
+      }
+      for (const entry of whitelist as string[]) {
+        try {
+          createChecker([toSubnet(entry)]);
+        } catch {
+          throw new WebdaError.BadRequest(`whitelist: '${entry}' is not an address nor a subnet`);
+        }
+      }
+    }
   }
 
   /**
@@ -148,16 +255,12 @@ export default class ApiKey extends OwnerModel {
       return true;
     }
 
-    // Returns TRUE as soon as we found a matching authorized regexp
-    for (const x in this.origins) {
-      const pattern = compileSafeAnchoredRegExp(this.origins[x].replace(/^regexp:\/\//, ""));
-      if (pattern && pattern.test(origin)) {
-        return true;
-      }
-    }
-
-    // Origins constraints are not validated
-    return false;
+    // An origin is compared exactly, like a preflight does, unless it is written as a pattern
+    return this.origins.some(entry =>
+      entry.startsWith(PATTERN_PREFIX)
+        ? useKeyPattern(entry.substring(PATTERN_PREFIX.length))?.test(origin) === true
+        : entry === origin
+    );
   }
 
   /**
@@ -174,7 +277,7 @@ export default class ApiKey extends OwnerModel {
     if (this.whitelist) {
       let checker = checkers.get(this);
       if (!checker) {
-        checker = createChecker(this.whitelist.map(c => (c.indexOf("/") < 0 ? `${c}/32` : c)));
+        checker = createChecker(this.whitelist.map(toSubnet));
         checkers.set(this, checker);
       }
       if (!checker(ctx.getClientIp())) {
@@ -192,13 +295,8 @@ export default class ApiKey extends OwnerModel {
     if (!permissions) {
       return false;
     }
-    for (const pattern of permissions) {
-      const regex = compileSafeAnchoredRegExp(pattern);
-      if (regex && regex.test(ctx.getUrl())) {
-        return true;
-      }
-    }
-    return false;
+    const url = ctx.getUrl();
+    return permissions.some(pattern => useKeyPattern(pattern)?.test(url) === true);
   }
 
   /**
@@ -223,8 +321,10 @@ export default class ApiKey extends OwnerModel {
     if (this.origins !== undefined && this.origins.length > 0) {
       await useRegistry().put(ORIGINS_REGISTRY_ENTRY, {
         [`key_${this.uuid}`]: {
-          statics: this.origins.filter((l: string) => !l.startsWith("regexp://")),
-          patterns: this.origins.filter((l: string) => l.startsWith("regexp://")).map((l: string) => l.substring(9))
+          statics: this.origins.filter((l: string) => !l.startsWith(PATTERN_PREFIX)),
+          patterns: this.origins
+            .filter((l: string) => l.startsWith(PATTERN_PREFIX))
+            .map((l: string) => l.substring(PATTERN_PREFIX.length))
         }
       });
     } else if (await useRegistry().exists(ORIGINS_REGISTRY_ENTRY)) {

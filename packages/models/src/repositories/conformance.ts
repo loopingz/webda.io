@@ -10,6 +10,13 @@ import { UuidModel } from "../model.model.js";
 import { markChanged, saveWhen } from "../protectedwrites.js";
 import { WEBDA_STORAGE } from "../storable.js";
 import { defineCritical } from "../critical.js";
+import {
+  AlreadyExistsError,
+  ModelNotFoundError,
+  NotANumberError,
+  StoreNotFoundError,
+  UpdateConditionFailError
+} from "../errors.js";
 
 /**
  * Options of {@link checkCreateWithoutPrimaryKey}
@@ -2292,6 +2299,14 @@ export const QUERY_CASES: { name: string; query: string; uuids: string[]; ordere
   { name: "CONTAINS an item of a list", query: "mixed CONTAINS 'a'", uuids: ["q01", "q04", "q09"] },
   { name: "equality on a list is not CONTAINS", query: "mixed = 'c'", uuids: [] },
   { name: "IN on a list is not CONTAINS", query: "mixed IN ['c', 'z']", uuids: [] },
+  { name: "a list of one item is not this item", query: "mixed = 'a'", uuids: [] },
+  { name: "IN on a list of one item", query: "mixed IN ['a', 'z']", uuids: [] },
+  {
+    name: "a list differs from a text",
+    query: "mixed != 'a'",
+    uuids: ["q01", "q02", "q03", "q04", "q07", "q09", "q10"]
+  },
+  { name: "LIKE on a list never matches", query: "mixed LIKE '%a%'", uuids: [] },
   { name: "IS NULL leaves an empty text out", query: "label IS NULL", uuids: [] },
   { name: "AND", query: "kind = 'bug' AND done = TRUE", uuids: ["q01", "q07"] },
   { name: "OR", query: "kind = 'chore' OR score = 100", uuids: ["q03", "q05"] },
@@ -2533,10 +2548,10 @@ export interface ValueCheckOptions {
  * Check an increment means the same in a store as in every other one
  *
  * An increment adds to a number, whole or not, below zero or above 32 bits, and counts from zero for an attribute that
- * is not there. It is refused on a value that is not a number, which is left as it was: a text is never appended to,
- * nor read as a number.
+ * is not there or holds `null`. It is refused with a `NotANumberError` on any other value, which is left as it was
+ * with the other attributes of the increment: a text is never appended to, nor read as a number.
  *
- * Checks: `number`, `missing`, `float`, `large`, `text`.
+ * Checks: `number`, `missing`, `float`, `large`, `text`, `null`.
  * @param repo - the repository to check
  * @param options - the attributes to write
  */
@@ -2582,17 +2597,35 @@ export async function checkIncrements(repo: Repository<any>, options: ValueCheck
   }
   key = await seed({ [counter]: 1, [text]: "5" });
   if (runs("text")) {
-    await assert.rejects(() => add(key, { [text]: 1 }), Error, "an increment of a text should be refused");
+    await assert.rejects(() => add(key, { [text]: 1 }), NotANumberError, "an increment of a text should be refused");
     assert.strictEqual(await read(key, text), "5", "a refused increment should leave the text");
+    await assert.rejects(
+      () => add(key, { [counter]: 1, [text]: 1 }),
+      NotANumberError,
+      "an increment of a number and a text should be refused"
+    );
+    assert.strictEqual(await read(key), 1, "a refused increment should write none of its attributes");
   }
   await repo.delete(key);
+  if (runs("null")) {
+    key = await seed({ [counter]: null, [text]: "null" });
+    await add(key, { [counter]: 2 });
+    assert.strictEqual(await read(key), 2, "an increment should count from zero for a null");
+    await add(key, { [counter]: 0.5 });
+    assert.strictEqual(await read(key), 2.5, "an increment should add to the number that replaced a null");
+    await repo.delete(key);
+  }
   if (runs("missing")) {
     key = await seed({ [text]: "none" });
     await add(key, { [counter]: 2 });
     assert.strictEqual(await read(key), 2, "an increment should count from zero for a missing attribute");
     await repo.delete(key);
   }
-  await assert.rejects(() => add(key, { [counter]: 1 }), Error, "an increment of a missing object should fail");
+  await assert.rejects(
+    () => add(key, { [counter]: 1 }),
+    StoreNotFoundError,
+    "an increment of a missing object should fail"
+  );
   // Nothing is left to delete: a delete sent twice is done
   await repo.delete(key);
 }
@@ -2644,4 +2677,256 @@ export async function checkEmptyValues(repo: Repository<any>, options: ValueChec
     assert.deepStrictEqual(await read(key, attributes), values, `${name}: an update should store it`);
     await repo.delete(key);
   }
+}
+
+/**
+ * Attributes and data written by {@link checkUpserts}
+ */
+export interface UpsertCheckOptions {
+  /**
+   * Data of the n-th object, with its primary key and without the attributes below
+   *
+   * @default `{ uuid: "upsert<n>" }`
+   */
+  data?: (index: number) => any;
+  /**
+   * Text attribute written by every upsert
+   * @default "label"
+   */
+  text?: string;
+  /**
+   * Text attribute only written by the first upsert of an object
+   * @default "kind"
+   */
+  kept?: string;
+  /**
+   * Number of upserts started together
+   * @default 8
+   */
+  concurrency?: number;
+  /**
+   * Number of keys the concurrent upserts are run on
+   * @default 3
+   */
+  rounds?: number;
+  /**
+   * Names of the checks to skip, each with the reason written where it is listed
+   */
+  skip?: string[];
+}
+
+/**
+ * Check an upsert means the same in a store as in every other one
+ *
+ * An upsert creates the object when its key is free, and patches the stored one otherwise: the attributes it does
+ * not give are kept. Upserts of one key started together all succeed and leave one object, holding what one of them
+ * wrote, and an upsert that follows is the one read. An upsert started with a deletion never fails. Through an
+ * `EventRepository`, the upserts started together emit one `Created` and a `Patched` for each of the others.
+ *
+ * Checks: `sequence`, `concurrent`, `deletion`, `events`.
+ *
+ * The repository must hold no other object.
+ * @param repo - the repository to check
+ * @param options - the attributes to write
+ */
+export async function checkUpserts(repo: Repository<any>, options: UpsertCheckOptions = {}): Promise<void> {
+  const text = options.text ?? "label";
+  const kept = options.kept ?? "kind";
+  const concurrency = options.concurrency ?? 8;
+  const data = options.data ?? ((index: number) => ({ uuid: `upsert${index}` }));
+  const runs = (name: string) => !options.skip?.includes(name);
+  const read = async (key: any) => (await repo.get(key)) as any;
+  const count = async () => (await repo.query("")).results.length;
+  const failures = (outcomes: PromiseSettledResult<unknown>[]) =>
+    outcomes.filter(({ status }) => status === "rejected").map((outcome: any) => String(outcome.reason));
+  let index = 0;
+
+  if (runs("sequence")) {
+    const seed = data(index++);
+    const key = repo.getPrimaryKey(seed);
+    const created: any = await repo.upsert({ ...seed, [text]: "first", [kept]: "kept" });
+    assert.deepStrictEqual(
+      [created[text], created[kept]],
+      ["first", "kept"],
+      "an upsert should return what it creates"
+    );
+    assert.strictEqual(String(repo.getPrimaryKey(created)), String(key), "an upsert should create under its key");
+    assert.deepStrictEqual([(await read(key))[text], (await read(key))[kept]], ["first", "kept"]);
+    const patched: any = await repo.upsert({ ...seed, [text]: "second" });
+    assert.deepStrictEqual(
+      [patched[text], patched[kept]],
+      ["second", "kept"],
+      "an upsert of an existing object should return it with the attributes it did not give"
+    );
+    assert.deepStrictEqual(
+      [(await read(key))[text], (await read(key))[kept]],
+      ["second", "kept"],
+      "an upsert of an existing object should keep the attributes it does not give"
+    );
+    assert.strictEqual(await count(), 1, "upserts of one key should leave one object");
+    await repo.delete(key);
+  }
+
+  if (runs("concurrent")) {
+    for (let round = 0; round < (options.rounds ?? 3); round++) {
+      const seed = data(index++);
+      const key = repo.getPrimaryKey(seed);
+      const events = { Created: 0, Patched: 0 };
+      const listened = runs("events") && repo instanceof EventRepository;
+      const listeners = { Created: () => void events.Created++, Patched: () => void events.Patched++ };
+      if (listened) {
+        repo.on("Created" as never, listeners.Created);
+        repo.on("Patched" as never, listeners.Patched);
+      }
+      const outcomes = await Promise.allSettled(
+        Array.from({ length: concurrency }, (_, n) => repo.upsert({ ...seed, [text]: `w${n}`, [kept]: "kept" }))
+      );
+      if (listened) {
+        repo.off("Created" as never, listeners.Created);
+        repo.off("Patched" as never, listeners.Patched);
+      }
+      assert.deepStrictEqual(failures(outcomes), [], "no upsert started with others of its key should fail");
+      assert.strictEqual(await count(), 1, "upserts started together should leave one object");
+      const stored = await read(key);
+      assert.match(String(stored[text]), /^w\d+$/, "the object should hold what one of the upserts wrote");
+      assert.strictEqual(stored[kept], "kept");
+      if (listened) {
+        assert.deepStrictEqual(
+          events,
+          { Created: 1, Patched: concurrency - 1 },
+          "upserts started together should emit one creation, and a patch for each of the others"
+        );
+      }
+      await repo.upsert({ ...seed, [text]: "last" });
+      assert.strictEqual((await read(key))[text], "last", "the last upsert should be the one read");
+      assert.strictEqual(await count(), 1);
+      await repo.delete(key);
+    }
+  }
+
+  if (runs("deletion")) {
+    const seed = data(index++);
+    const key = repo.getPrimaryKey(seed);
+    for (let round = 0; round < (options.rounds ?? 3); round++) {
+      await repo.upsert({ ...seed, [text]: "start" });
+      const outcomes = await Promise.allSettled([
+        ...Array.from({ length: concurrency }, (_, n) => repo.upsert({ ...seed, [text]: `w${n}` })),
+        repo.delete(key)
+      ]);
+      assert.deepStrictEqual(failures(outcomes), [], "no upsert started with a deletion should fail");
+      assert.ok((await count()) <= 1, "upserts started with a deletion should leave one object at most");
+    }
+    await repo.delete(key);
+  }
+}
+
+/**
+ * Check a store fails with the same errors as every other one, never with the one of its driver
+ *
+ * - `get` of a missing object: `ModelNotFoundError`
+ * - a write of a missing object (`update`, `patch`, `setAttribute`, `removeAttribute`, `incrementAttributes`,
+ *   `upsertItemToCollection`, `deleteItemFromCollection`): `StoreNotFoundError`, which is a `ModelNotFoundError`
+ * - a write or a `delete` whose condition does not hold, on an object or on a missing one:
+ *   `UpdateConditionFailError`
+ * - `create` under a key that is taken: `AlreadyExistsError`
+ * - `delete` of a missing object, without condition: done
+ *
+ * The names of the writes can be skipped, with `get`, `create` and `missing` (the conditional writes of a missing
+ * object).
+ * @param repo - the repository to check
+ * @param options - the attributes to write
+ */
+export async function checkErrors(repo: Repository<any>, options: WriteCheckOptions = {}): Promise<void> {
+  const attribute: any = options.attribute ?? "note";
+  const removable: any = options.removable ?? "extra";
+  const counter: any = options.counter ?? "counter";
+  const collection: any = options.collection ?? "items";
+  const runs = (name: string) => !options.skip?.includes(name);
+  let index = 0;
+  const seed = async () => {
+    const created: any = await repo.create({
+      ...options.data?.(index++),
+      [attribute]: "start",
+      [removable]: "here",
+      [counter]: 1,
+      [collection]: [{ name: "a" }, { name: "b" }]
+    });
+    return { key: repo.getPrimaryKey(created), stored: JSON.parse(JSON.stringify(await repo.get(created))) };
+  };
+  const is =
+    (type: new (...args: any[]) => Error, what: string) =>
+    (err: any): boolean => {
+      assert.ok(err instanceof type, `${what} should fail with a ${type.name}, not with ${err?.name}: ${err?.message}`);
+      return true;
+    };
+  // Each write takes its condition; the ones of a collection are on the item
+  const writes: Record<string, (key: any, stored: any, condition: any[]) => Promise<unknown>> = {
+    update: (_key, stored, condition) => repo.update({ ...stored, [attribute]: "w" }, ...(condition as [])),
+    patch: (key, _stored, condition) => repo.patch(key, { [attribute]: "w" }, ...(condition as [])),
+    setAttribute: (key, _stored, condition) => repo.setAttribute(key, attribute, "w" as never, ...(condition as [])),
+    removeAttribute: (key, _stored, condition) => repo.removeAttribute(key, removable, ...(condition as [])),
+    incrementAttributes: (key, _stored, condition) =>
+      repo.incrementAttributes(key, { [counter]: 1 } as any, ...(condition as [])),
+    upsertItemToCollection: (key, _stored, condition) =>
+      repo.upsertItemToCollection(
+        key,
+        collection,
+        { name: "w" } as never,
+        1,
+        ...((condition.length ? ["name", "other"] : []) as [])
+      ),
+    deleteItemFromCollection: (key, _stored, condition) =>
+      repo.deleteItemFromCollection(key, collection, 1, ...((condition.length ? ["name", "other"] : []) as []))
+  };
+  const refused = [attribute, "other"];
+
+  const existing = await seed();
+  const missing = await seed();
+  await repo.delete(missing.key);
+  if (runs("get")) {
+    await assert.rejects(() => repo.get(missing.key), is(ModelNotFoundError, "get of a missing object"));
+  }
+  if (runs("create")) {
+    await assert.rejects(
+      () => repo.create({ ...existing.stored }),
+      is(AlreadyExistsError, "create under a key that is taken")
+    );
+  }
+  for (const [name, write] of Object.entries(writes)) {
+    if (!runs(name)) continue;
+    await assert.rejects(
+      () => write(missing.key, missing.stored, []),
+      is(StoreNotFoundError, `${name} of a missing object`)
+    );
+    assert.strictEqual(await repo.exists(missing.key), false, `${name} should not create a missing object`);
+    await assert.rejects(
+      () => write(existing.key, existing.stored, refused),
+      is(UpdateConditionFailError, `${name} with a condition that does not hold`)
+    );
+    if (runs("missing")) {
+      await assert.rejects(
+        () => write(missing.key, missing.stored, refused),
+        is(UpdateConditionFailError, `${name} of a missing object with a condition`)
+      );
+    }
+  }
+  if (runs("delete")) {
+    await assert.rejects(
+      () => repo.delete(existing.key, ...(refused as [])),
+      is(UpdateConditionFailError, "delete with a condition that does not hold")
+    );
+    if (runs("missing")) {
+      await assert.rejects(
+        () => repo.delete(missing.key, ...(refused as [])),
+        is(UpdateConditionFailError, "delete of a missing object with a condition")
+      );
+    }
+    await repo.delete(missing.key);
+  }
+  assert.deepStrictEqual(
+    JSON.parse(JSON.stringify(await repo.get(existing.key))),
+    existing.stored,
+    "a refused write should leave the object as it was"
+  );
+  await repo.delete(existing.key);
 }

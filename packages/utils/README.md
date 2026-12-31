@@ -14,6 +14,11 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-utils -->
+
+[![Webda Utils](https://i.ytimg.com/vi/BizguOmklpE/hqdefault.jpg)](https://www.youtube.com/watch?v=BizguOmklpE)
+<!-- /webda-video -->
+
 > Common utility library for Node.js — `Throttler` for concurrent promise queues, `Duration` for human-readable time parsing, `FileUtils`/`JSONUtils`/`YAMLUtils` for filesystem and config helpers, `Debounce`, `WaitFor`, and more.
 
 ## When to use it
@@ -34,7 +39,7 @@ pnpm add @webda/utils
 
 ## Usage
 
-```typescript
+```typescript fragment
 import { Throttler, Duration } from "@webda/utils";
 import { FileUtils, JSONUtils } from "@webda/utils";
 
@@ -114,7 +119,7 @@ The decorator factories `createClassDecorator`, `createPropertyDecorator` and
 A webhook, a subscription sink, a metadata document: an address typed by a user or sent by a third party is requested
 by your server, from inside your network. `outboundRequest` (Node only) sends it under an `OutboundPolicy`:
 
-```typescript
+```typescript fragment
 import { checkOutboundUrl, outboundRequest, OutboundError } from "@webda/utils";
 
 // When the address is stored: scheme, credentials, host list, and the address when the host is one
@@ -154,7 +159,7 @@ for you, not for who chose the address.
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/utils/`.
+- API reference: [webda.io/typedoc/utils](https://webda.io/typedoc/utils/)
 - Source: [`packages/utils`](https://github.com/loopingz/webda.io/tree/main/packages/utils)
 - Related: [`@webda/core`](../core) which re-exports many of these utilities; [`@webda/workout`](../workout) for logging utilities used alongside these helpers.
 

@@ -21,7 +21,9 @@ themselves with `registerTemplateEngine(name, engine)`.
 
 ## Multi-part files
 
-An engine defining `parts(path, options?): Promise<string[]>` is multi-part: one file provides several parts (for example `html`, `subject` and `text`). The renderer lists them with `parts()` and calls `load(path, { ...options, part })` for each one, with no `partials`.
+An engine defining `parts(path, options?): Promise<string[]>` is multi-part: one file provides several parts (for example `html`, `subject` and `text`). The renderer lists them with `parts()` and calls `load(path, { part })` for each one, with no `partials`.
+
+A compiled template is cached by file and shared by every call: `compile` and `load` receive the partials of the folders or the part, and the options of a call (`locale`, `partials`…) are the second argument of the function they return.
 
 For a part `NAME/part`, per locale candidate, the lookup order is:
 

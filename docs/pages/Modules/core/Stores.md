@@ -96,40 +96,64 @@ The queries of the application (`Model.query()`, `Model.iterate()`) are not limi
 
 ## What every store does the same
 
-The stores share one set of checks (`checkQueries`, `checkIncrements` and `checkEmptyValues` in `@webda/core/lib/test`,
-beside the ones for conditional writes, patches and aggregations). Each store runs them in its tests with the same
+The stores share one set of checks (`checkQueries`, `checkIncrements`, `checkEmptyValues`, `checkUpserts` and
+`checkErrors` in `@webda/core/lib/test`, beside the ones for conditional writes, patches and aggregations). Each store runs them in its tests with the same
 expected results, so a query or a write means the same whatever holds the data:
 
 - **Filters**: `=`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, `LIKE`, `CONTAINS`, `IS NULL`, `AND` and `OR`, on an attribute
   or a nested one. A `null` or missing value only matches `IS NULL`. Texts compare by code unit and `LIKE` is case
-  sensitive. `CONTAINS` reads the items of a list; `=` and `IN` compare the value itself, not the items of a list. A
-  date compares with its ISO 8601 text.
+  sensitive. `CONTAINS` reads the items of a list; the other operators compare the value itself: a list equals no
+  text, even the one of its only item, differs from any (`!=`), and never matches `LIKE` or `IN`. A date compares
+  with its ISO 8601 text.
 - **`ORDER BY`**: a `null` or missing value first when ascending, last when descending; numbers by value (`9` before
   `10`); texts by code unit; ties by primary key. A store whose database cannot sort a query reads every match and
   sorts them itself, so the order is never skipped. For the query of a client, that is refused past `maxItems`.
 - **Paging**: following the tokens with any `LIMIT` gives each result once, in the order of the query.
 - **`incrementAttributes`**: adds to a number, whole or not, negative or above 32 bits, and counts from zero for a
-  missing attribute. On any other value it is refused (`NotANumberError`, a `409`) and nothing is written: a text is
-  never appended to, nor read as a number.
+  missing attribute and for a stored `null`. On any other value it is refused (`NotANumberError`, a `409`) and nothing
+  is written: a text is never appended to, nor read as a number.
+- **`upsert`**: creates the object when its key is free, and patches the stored one otherwise, keeping the attributes
+  it is not given. The store decides each of these writes: upserts of one key started together end as one creation
+  followed by patches (one `Created` event, then `Patched`), none fails and none is lost, and an upsert that meets a
+  deletion creates the object again.
+- **Errors**: the error of a driver never comes instead of these, exported by `@webda/core` and `@webda/models`:
+
+  | Operation                                                                                                    | Error                                                         |
+  | ------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+  | `get` of a missing object                                                                                    | `ModelNotFoundError` (`404`)                                  |
+  | `update`, `patch`, `setAttribute`, `removeAttribute`, an increment or a collection write of a missing object | `StoreNotFoundError`, which is a `ModelNotFoundError` (`404`) |
+  | a write or a `delete` whose condition does not hold, on an object or on a missing one                        | `UpdateConditionFailError` (`412`)                            |
+  | `create` under a key that is taken                                                                           | `AlreadyExistsError` (`409`)                                  |
+  | an increment of what is not a number                                                                         | `NotANumberError` (`409`)                                     |
+
 - **Empty values**: an empty text, `null`, an empty list and an empty object are stored and read back, in an attribute,
   in an object or in a list.
 - **`delete`** of an object that is not there is done, without error.
 
 What a database cannot do is listed with the reason where the store runs the checks:
 
-| Store              | Difference                                                                                                                                                                                                                                   |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| DynamoDB           | Sorts on the sort key of the global index a query reads (`key = value ORDER BY sortKey`); any other `ORDER BY` is sorted by the store. An empty text is not stored in an attribute that is a key of a global index: the attribute is removed |
-| Firestore          | Ties come by key in the direction of the last field: descending after `DESC`. The documents without the sorted field are found by reading every document of the query, see [`@webda/gcp`](../gcp/README.md)                                  |
-| PostgreSQL, SQLite | The relational stores keep `NULL` in a column for both `null` and a missing attribute                                                                                                                                                        |
-| Cosmos DB          | Its checks run on a fake of the service: filters and `ORDER BY` are the ones of Cosmos DB                                                                                                                                                    |
+| Store                 | Difference                                                                                                                                                                                                                                                                                                                                                                                                |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DynamoDB              | Sorts on the sort key of the global index a query reads (`key = value ORDER BY sortKey`); any other `ORDER BY` is sorted by the store. An empty text is not stored in an attribute that is a key of a global index: the attribute is removed                                                                                                                                                              |
+| Firestore             | Ties come by key in the direction of the last field: descending after `DESC`. The documents without the sorted field are found by reading every document of the query, see [`@webda/gcp`](../gcp/README.md)                                                                                                                                                                                               |
+| PostgreSQL, SQLite    | The relational stores keep `NULL` in a column for both `null` and a missing attribute                                                                                                                                                                                                                                                                                                                     |
+| Cosmos DB             | Sorts on one field in the database: the documents without the field are read apart (first when ascending), and the documents with the same value come in the order of Cosmos DB, not of their keys. An `ORDER BY` on several fields is sorted by the store. The query text of every check is tested on a fake of the service; the checks themselves run on the emulator in the `Azure emulators` workflow |
+| Cosmos DB, Kubernetes | A write is read, changed and written under the version that was read, and sent again up to 5 times when the object changed meanwhile: with more writers of one object than that, one of them fails with `UpdateConditionFailError` (Cosmos DB) or the conflict of the API (Kubernetes)                                                                                                                    |
 
 To check a store of your own, call them on one of its repositories, empty:
 
 ```typescript fragment
-import { checkEmptyValues, checkIncrements, checkQueries } from "@webda/core/lib/test/index.js";
+import {
+  checkEmptyValues,
+  checkErrors,
+  checkIncrements,
+  checkQueries,
+  checkUpserts
+} from "@webda/core/lib/test/index.js";
 
 await checkQueries(repository);
+await checkUpserts(repository);
+await checkErrors(repository, { data: index => ({ uuid: `err${index}` }) });
 await checkIncrements(repository, { data: index => ({ uuid: `inc${index}` }) });
 await checkEmptyValues(repository, { data: index => ({ uuid: `empty${index}` }), skip: ["null"] });
 // A query the store cannot answer must fail with a clear error instead of returning other results
@@ -268,6 +292,53 @@ await editable.save();
 | `@webda/sqlite`   | `SQLiteStore`   | SQLite on `node:sqlite`, in memory or a file (on `@webda/sql`) |
 | `@webda/aws`      | `DynamoStore`   | Amazon DynamoDB                                                |
 | `@webda/fs`       | `FileStore`     | Local filesystem                                               |
+
+## Moving the data to another store
+
+`Webda/MigrationStore` copies the objects of a store into another one while the application runs, for a change of
+database without a maintenance window.
+
+```json title="webda.config.json"
+{
+  "services": {
+    "OldStore": { "type": "Webda/FileStore", "folder": "./data/posts", "models": ["MyApp/Post"] },
+    "NewStore": { "type": "Webda/PostgresStore", "table": "posts", "models": ["MyApp/Post"] },
+    "PostsMigration": {
+      "type": "Webda/MigrationStore",
+      "source": "OldStore",
+      "target": "NewStore"
+    }
+  }
+}
+```
+
+The `MigrationStore` takes the models of both stores, unless its own `models` names them:
+
+1. While the migration is `PENDING`, `MIGRATING` or `VERIFYING`, the reads and the queries are served by `source`, and
+   each write goes to both stores.
+2. The [cluster leader](./Cluster.md) copies the existing objects in the background, by batches, then compares both
+   stores (`verify`). The copy resumes where it stopped after a restart.
+3. Once `COMPLETED`, the reads are served by `target`, and the writes still go to both. Replace the `MigrationStore` and
+   `source` by `target` in the configuration at the next deployment.
+
+| Parameter               | Type     | Default  | Description                                                                        |
+| ----------------------- | -------- | -------- | ---------------------------------------------------------------------------------- |
+| `source`                | string   | —        | Required. Store the objects are read from                                          |
+| `target`                | string   | —        | Required. Store the objects are copied to                                          |
+| `models`                | string[] | —        | Models to migrate. Default: the ones of `source` and `target`                      |
+| `autoStart`             | boolean  | `true`   | Start or resume the copy in the background at `init()`, on the cluster leader      |
+| `batchSize`             | number   | `500`    | Objects read and copied per batch                                                  |
+| `verify`                | boolean  | `true`   | Compare the objects of `source` with `target` before the migration is `COMPLETED`  |
+| `leaseDuration`         | number   | `300000` | Milliseconds of the Registry lease that the instance running the copy holds        |
+| `statusRefreshInterval` | number   | `5000`   | Milliseconds after which the other instances read the state of the migration again |
+
+The parameters of every store apply too.
+
+```bash
+webda migrate-store --action status   # state and counters, exit 1 when the migration is FAILED
+webda migrate-store                   # run or resume the copy in this process (--batch 1000 for another batch size)
+webda migrate-store --action force    # start again from the first object
+```
 
 ## Verify
 

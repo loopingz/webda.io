@@ -9,6 +9,8 @@ Choose a deployment target, prepare the application configuration, and package t
 Deploy to [Azure Container Apps or Functions](./Azure.md), [AWS](./AWS.md), [Docker](./Docker.md),
 [Kubernetes](./Kubernetes/Kubernetes.md), or [Knative and Cloud Run](./Knative.md).
 
+Before the application takes real traffic, go through the [production checklist](./Production.md).
+
 ## Deployment files
 
 A deployment is a `deployments/<name>.(json|jsonc|yaml|yml)` file. `webdac build` generates its JSON schema in

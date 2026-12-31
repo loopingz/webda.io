@@ -263,18 +263,14 @@ class LikeTest {
     assert.ok(steps(`a IN [${list.join(", ")}]`, { a: -1 }, false) >= 1000);
     assert.ok(steps("a CONTAINS 'x'", { a: list }, false) >= 1000);
     assert.strictEqual(steps("a CONTAINS 'x'", { a: 1 }, false) < 30, true);
-    // A stored list compares as its text, written again for each term
-    for (const operator of ["=", "<", "LIKE"]) {
-      assert.ok(steps(`a ${operator} 'x'`, { a: list }, operator === "<") >= list.toString().length, operator);
+    // A stored list is not a text: it only differs from one, and is not read
+    for (const operator of ["=", "<", "<=", ">", ">=", "LIKE", "!="]) {
+      assert.ok(steps(`a ${operator} 'x'`, { a: list }, operator === "!=") < 30, operator);
     }
-    assert.ok(steps("a = '1,,2,3,x'", { a: [1, null, [2, [3]], "x"] }, true) < 200);
-    for (const value of [[], [undefined], [[]], [[], []], [1, [], [null, 2]], [["a", ["b"]], "c"], [true, {}]]) {
-      assert.ok(steps(escape(["a = ", ""], [value.toString()]), { a: value }, true) < 200, JSON.stringify(value));
+    for (const value of [["x"], [], [["x"]], [1, null, [2, [3]], "x"]]) {
+      assert.ok(steps(escape(["a = ", ""], [value.toString()]), { a: value }, false) < 30, JSON.stringify(value));
+      assert.ok(steps("a LIKE '%'", { a: value }, false) < 30, JSON.stringify(value));
     }
-    // The steps of a nested list grow with its depth, not with its square
-    let nested: any = [];
-    for (let i = 0; i < 50000; i++) nested = [nested];
-    assert.ok(steps("a = 'x'", { a: nested }, false) <= 5 * 50000);
     // Objects compare as JavaScript does
     assert.ok(steps("a = '[object Object]'", { a: {} }, true) < 200);
     assert.ok(steps("a > 4", { a: { valueOf: () => 5 } }, true) < 200);

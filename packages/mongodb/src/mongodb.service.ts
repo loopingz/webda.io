@@ -1,10 +1,12 @@
 import {
+  AlreadyExistsError,
   Command,
   RawRowNotFound,
   EventRepository,
   InstanceCache,
   MemoryRepository,
   ModelNotFoundError,
+  NotANumberError,
   scanBudget,
   ScanLimitError,
   SecretString,
@@ -207,12 +209,12 @@ export function mapExpression(expression: WebdaQL.Expression): any {
       case ">=":
         return scalar({ $gte: expression.value });
       case "!=":
-        // `$ne` alone also matches a missing or null field
-        return { [attribute]: { $nin: [expression.value, null] } };
+        // `$ne` alone also matches a missing or null field; a list differs from any value, whatever its items
+        return { $or: [{ [attribute]: { $type: "array" } }, scalar({ $nin: [expression.value, null] })] };
       case "IN":
         return scalar({ $in: expression.value });
       case "LIKE":
-        return { [attribute]: { $regex: likeToMongoRegex(<string>expression.value), $options: "s" } };
+        return scalar({ $regex: likeToMongoRegex(<string>expression.value), $options: "s" });
       case "IS NULL":
         // Matches documents where the field is null or missing
         return { [attribute]: null };
@@ -528,7 +530,7 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
           await (await this.getCollection()).insertOne(this.toDocument(item, key));
         } catch (err) {
           if (typeof err === "object" && err !== null && "code" in err && err.code === 11000) {
-            throw new Error(`Already exists: ${key}`);
+            throw new AlreadyExistsError(key);
           }
           throw err;
         }
@@ -550,7 +552,9 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
         { $replaceWith: { $mergeObjects: [{ $literal: document }, { __type: this.keptTypeExpression(__type) }] } }
       ]);
       if (res.matchedCount === 0) {
-        throw new UpdateConditionFailError(key as any, conditionField as string, condition);
+        throw conditionField
+          ? new UpdateConditionFailError(key as any, conditionField as string, condition)
+          : new StoreNotFoundError(key as any, this.getCollectionName());
       }
     });
   }
@@ -584,7 +588,9 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
         await this.getCollection()
       ).updateOne(this.getFilter(located, conditionField, condition), stages);
       if (res.matchedCount === 0) {
-        throw new UpdateConditionFailError(key as any, conditionField as string, condition);
+        throw conditionField
+          ? new UpdateConditionFailError(key as any, conditionField as string, condition)
+          : new StoreNotFoundError(key as any, this.getCollectionName());
       }
     });
   }
@@ -703,9 +709,37 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
           $inc[property] = value as number;
         }
       }
-      const res = await (
-        await this.getCollection()
-      ).updateOne(this.getFilter(located, conditionField, condition), this.withUpdateDate({ $inc }));
+      const numbers = Object.entries($inc).filter(([, value]) => typeof value !== "number");
+      if (numbers.length) {
+        throw new NotANumberError(numbers.map(([property]) => property).join(", "));
+      }
+      const filter = this.getFilter(located, conditionField, condition);
+      const collection = await this.getCollection();
+      const res = await collection.updateOne(filter, this.withUpdateDate({ $inc })).catch(async err => {
+        // TypeMismatch: an attribute holds something else than a number
+        if (err?.code !== 14 || Object.keys($inc).some(property => property.split(".").some(k => k.startsWith("$")))) {
+          throw err;
+        }
+        // A null counts from zero, as a missing attribute: any other value refuses the increment
+        const numeric = ["missing", "null", "int", "long", "double", "decimal"];
+        const added = Object.entries($inc).map(([property, value]) => [
+          property,
+          { $add: [{ $ifNull: [`$${property}`, 0] }, value] }
+        ]);
+        const counted = await collection.updateOne(
+          {
+            $and: [
+              filter,
+              { $expr: { $and: Object.keys($inc).map(property => ({ $in: [{ $type: `$${property}` }, numeric] })) } }
+            ]
+          },
+          [{ $set: { ...Object.fromEntries(added), ...this.withUpdateDate({}).$set } }]
+        );
+        if (counted.matchedCount === 0 && (await collection.countDocuments(filter, { limit: 1 }))) {
+          throw new NotANumberError(Object.keys($inc).join(", "));
+        }
+        return counted;
+      });
       if (res.matchedCount === 0) {
         if (conditionField) {
           throw new UpdateConditionFailError(key as any, conditionField as string, condition);

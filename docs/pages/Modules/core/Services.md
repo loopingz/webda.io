@@ -129,7 +129,7 @@ export class ReportService extends Service {
 - `input` is the operation input, a plain object validated against the operation input schema
   (`ReportService.reconcile.input` here).
 - An invalid input, or a `@Cron` on a method without `@Operation`, stops the application start: `CronService.init()`
-  throws a `WebdaError.FatalInitError`, so `Core.init()` rejects and the command (`webda serve`, `webda cron`) exits
+  throws a `WebdaError.FatalInitError`, so `Core.init()` rejects and the command (`webda serve`, `webda async scheduler`) exits
   non-zero. Commands that do not init the services (`kubernetes cronExport`) fail the same way when they read the
   crons. A cron whose operation is disabled by configuration is skipped with a warning.
 - The operation is also served by the transports, as any other: set the `permission` it requires, or
@@ -137,9 +137,12 @@ export class ReportService extends Service {
 - Each tick calls `callOperation(useSystem(input), operationId)`: the call runs as the system and gets input
   validation, the operation authorizers and the `Webda.Operation*` events. A failed tick is logged, the next ones
   still run.
-- `CronService.run()` (`webda cron`) schedules the ticks on the instance holding the `cron`
-  [lease of the cluster](./Cluster.md#named-leases) only: with several replicas and a cluster service, a tick runs
-  once, and only the replicas running the crons compete for that lease.
+- The ticks are scheduled by a process you run, `webda serve` schedules none: `webda async scheduler` of an
+  [`AsyncJobService`](../async/README.md) with `includeCron`, the CronJobs written by
+  [`webda kubernetes cronExport`](../../Deployments/Kubernetes/Kubernetes.md), the timers of the Azure deployers, or
+  your own call to `CronService.run()`. `CronService.run()` schedules them on the instance holding the `cron`
+  [lease of the cluster](./Cluster.md#named-leases) only, and only the replicas running the crons compete for it; the
+  async scheduler takes each tick in its store. With several replicas, a tick runs once.
 - An operation can have several crons. Crons from other sources (a stored workflow for example) are added with
   `CronService.register(operationId, { cron, description, input })`, with the same validation, at any time: a running
   `CronService` schedules them at once. Registering the same cron again keeps one. `CronService.unregister(id)`

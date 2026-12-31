@@ -167,7 +167,7 @@ class SdkManifestTest extends SampleAppTest {
     assert.ok(manifest.schemas[user.schema].properties!.name);
     assert.ok(manifest.schemas[user.inputSchema]);
     // Local definitions are hoisted into the flat schemas
-    assert.ok(manifest.schemas["StoredBinaryInfo<{ width: number; height: number; }>"]);
+    assert.ok(manifest.schemas["StoredBinaryInfo<{ width?: number; height?: number; }>"]);
     assert.ok(manifest.schemas["WebdaDemo/SubSubProject.action.input"]);
     assert.ok(manifest.schemas["WebdaDemo/Company.queryResult"]);
     assert.ok(manifest.schemas["WebdaDemo/Company.primaryKey"]);

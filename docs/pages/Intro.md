@@ -15,6 +15,7 @@ Build TypeScript applications around your domain models. Webda provides services
 | Understand the architecture      | [Core concepts](./Concepts/Concepts.md)                                 |
 | Add application behavior         | [My First Service](./QuickStart/FirstService.md)                        |
 | Configure Kubernetes             | [ConfigMaps and Secrets](./Deployments/Kubernetes/ConfigMap.md)         |
+| Go to production                 | [Running in production](./Deployments/Production.md)                    |
 | Find a term                      | [Glossary](./Glossary.md)                                               |
 
 ## Four building blocks

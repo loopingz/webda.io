@@ -46,6 +46,8 @@ pnpm add @webda/amqp
 | `confirm` | boolean | `true` | No | `sendMessage` resolves once the broker confirmed the message, and rejects when it did not. `false` sends without waiting |
 | `persistent` | boolean | `true` | No | Send persistent messages: with a durable queue they survive a restart of the broker |
 
+The parameters of every queue (`maxConsumers`, `workerParallelism`, `workerDelayer`, `idleDelayer`, `maxIdleDelay`) apply, see [Queues](../../Concepts/Services/Queues.md#worker-parameters).
+
 ### AMQPPubSubService
 
 ```json
@@ -75,7 +77,7 @@ pnpm add @webda/amqp
 ## Delivery guarantees
 
 - **Sending.** Both services publish on a confirm channel: `await sendMessage()` returns once the broker took the message, and throws when the broker refused it or when the connection was lost first. Messages are persistent. With `confirm: false` a message sent just before the connection is lost disappears without an error.
-- **Failed messages.** A message whose callback fails is given back to the queue after the `workerDelayer` delay, with `push` or without, and delivered again. RabbitMQ does not limit the deliveries of a classic queue: to stop a message that always fails, declare a quorum queue with a delivery limit and a dead-letter exchange through `queueOptions`, for example `{ "arguments": { "x-queue-type": "quorum", "x-delivery-limit": 5 }, "deadLetterExchange": "dead" }`. See [Queues and poison messages](../core/Queues.md).
+- **Failed messages.** A message whose callback fails is given back to the queue after the `workerDelayer` delay, with `push` or without, and delivered again. RabbitMQ does not limit the deliveries of a classic queue: to stop a message that always fails, declare a quorum queue with a delivery limit and a dead-letter exchange through `queueOptions`, for example `{ "arguments": { "x-queue-type": "quorum", "x-delivery-limit": 5 }, "deadLetterExchange": "dead" }`. See [Queues and poison messages](https://webda.io/docs/Modules/core/Queues).
 - **Pub/sub.** A subscription is an exclusive queue that lives as long as its connection: what is published while an instance is disconnected is not delivered to it.
 
 ## Reconnection
@@ -143,6 +145,6 @@ async function enqueue(job: { id: string }): Promise<boolean> {
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/amqp/`.
+- API reference: [webda.io/typedoc/amqp](/typedoc/amqp/)
 - Source: [`packages/amqp`](https://github.com/loopingz/webda.io/tree/main/packages/amqp)
-- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `Queue` and `PubSubService` base classes, [`@webda/async`](https://github.com/loopingz/webda.io/tree/main/packages/async) for job orchestration on top of a queue.
+- Related: [`@webda/core`](../core/README.md) for the `Queue` and `PubSubService` base classes, [`@webda/async`](../async/README.md) for job orchestration on top of a queue.

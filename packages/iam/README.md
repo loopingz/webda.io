@@ -14,6 +14,11 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-iam -->
+
+[![Webda IAM](https://i.ytimg.com/vi/7tmG2XbUAl4/hqdefault.jpg)](https://www.youtube.com/watch?v=7tmG2XbUAl4)
+<!-- /webda-video -->
+
 AWS-IAM-like policies for Webda operations, evaluated with [Casbin](https://casbin.org).
 
 Policies allow or deny operations (by operation id glob) for principals, with optional conditions on the caller,
@@ -59,6 +64,14 @@ the context and the operation input. A matching `deny` always wins; with no matc
   }
 }
 ```
+
+With the default naming, `Task.*` covers the operations on one task (`Task.Get`, `Task.Patch`...) and `Tasks.*` the
+query (`Tasks.Query`): name both.
+
+> `r.ctx.input` is what the caller sends, not the stored object. A condition such as
+> `r.ctx.input.status != 'archived'` does not protect archived tasks: a `Get`, a `Delete` or a `Patch` that does not send
+> `status` satisfies it. A rule on the state of an object belongs in the
+> [`canAct`](../../docs/pages/Modules/models/Permissions.md) of its model. Use `r.ctx.input` for a value the input schema requires.
 
 > With `scope: ["*"]`, **every** operation needs an allow, including login operations for anonymous callers:
 > attach a policy to `anonymous` for them, or narrow `scope`.
@@ -252,11 +265,15 @@ IAM is an operation authorizer: it governs **only** calls that go through `callO
 | Plain `@Route` / `addRoute` handlers, direct service calls | **no**                                                                  |
 
 - **GraphQL** enforces operation permissions on model CRUD (`enforceModelOperationPermission` / `callModelOperation`) and on `@Operation()` fields (`callOperation`), running every registered `OperationAuthorizer` including `IAMService`. An IAM deny on e.g. `Task.Delete` refuses `deleteTask` with `PERMISSION_DENIED`. You can still exclude IAM models from the GraphQL schema as defense in depth: `"models": ["*", "!Webda/IAMPolicy", "!Webda/IAMPolicyAttachment"]` on the GraphQL service (and any subclass you expose).
+- **Streamed input** (gRPC client and bidirectional streams, operations served as a WebSocket): the policies are
+  evaluated once, before the first message, without `input`. The messages are not evaluated, and a condition that reads
+  an attribute of `input` has no result (above).
 - **Async jobs** execute through `callOperation` with a fresh context that carries no session: under IAM the job runs
   as `anonymous`. The submission is checked with the caller's identity; for the execution, either keep the job
   operations out of `scope`, or attach a policy allowing them to `anonymous` (which also opens them to anonymous
   callers on other transports).
-- A **system context** (`runAsSystem`, user id `system`) has no loadable user: in-scope operations are refused.
+- A **system context** (`runAsSystem`, user id `system`) is not a caller: its operations are allowed without asking the
+  policies.
 - Framework models stay internal unless the application namespace resolves to them, so `IAMPolicy` /
   `IAMPolicyAttachment` are only exposed as operations when your application exposes them (namespace `Webda` or a
   subclass in your namespace). Their operation ids (`IAMPolicy.*`, `IAMPolicies.*`, ...) are always in scope. A
@@ -291,6 +308,8 @@ Without an `IAMService` (or while it is stopped / not loaded), every operation o
 
 `canCallOperation(context, operationId)` (MCP tool lists, async operation lists) asks in probe mode: an allow that
 depends on the input lists the operation; the actual call is always checked with its input.
+
+A call is asked the same way before its input is read: a caller that no input could allow gets a 403 whatever it sent.
 
 ## Breaking change: `canCallOperation` is async
 

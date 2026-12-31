@@ -65,6 +65,28 @@ Migration modules available:
 
 It no longer generates code: `webdac build` does, without touching your sources.
 
+#### `webdac lint`
+
+Checks the configuration of the application against what `webdac build` found (run the build first): it reads
+`webda.config.json` and the `webda.module.json` of the application and of its dependencies, and starts nothing.
+
+```bash
+webdac lint                 # exit 1 on an error
+webdac lint --strict        # exit 1 on a warning too
+webdac lint --format json   # for a CI report
+```
+
+| Rule                               | Severity | Reported when                                                             |
+| ---------------------------------- | -------- | ------------------------------------------------------------------------- |
+| `config/no-deprecated-store-model` | error    | A store still uses `model` or `additionalModels`, replaced by `models`    |
+| `config/unknown-model-reference`   | error    | The `models` of a service name a model that does not exist                |
+| `config/unknown-service-type`      | warn     | The `type` of a service is in no module                                   |
+| `config/store-missing-models`      | warn     | A store has no `models`                                                   |
+| `module/orphan-model`              | warn     | A model is in the `models` of no store                                    |
+| `project/missing-module`           | warn     | There is no `webda.module.json`: the models and operations are not checked |
+| `module/untyped-operation`         | info     | The input of an operation is an object without properties                 |
+| `module/service-missing-schema`    | info     | A service has no schema for its parameters                                |
+
 ### `webda.module.json` format
 
 ```json
@@ -95,7 +117,7 @@ It no longer generates code: `webdac build` does, without touching your sources.
 
 ### See also
 
-- [Build reference](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/compiler/Build.md)
-- [Code generation](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/compiler/CodeGen.md)
-- [Module manifest](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/compiler/ModuleManifest.md)
-- [Extending the compiler](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/compiler/Plugins.md)
+- [Build reference](Build.md)
+- [Code generation](CodeGen.md)
+- [Module manifest](ModuleManifest.md)
+- [Extending the compiler](Plugins.md)

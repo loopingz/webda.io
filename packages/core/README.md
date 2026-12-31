@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-core -->
+[![Webda Core](https://i.ytimg.com/vi/xNaS_a7BxiI/hqdefault.jpg)](https://www.youtube.com/watch?v=xNaS_a7BxiI)
+<!-- /webda-video -->
+
 The runtime engine of the [webda.io](https://webda.io) framework. It manages the full lifecycle of a Webda application: loading configuration, instantiating services, routing HTTP requests, managing sessions, and providing cross-cutting concerns like logging, metrics, and caching.
 
 ## Architecture
@@ -29,7 +33,7 @@ Responsible for discovering modules, loading configuration, and bootstrapping th
 - **Application** -- Scans the project, parses `webda.config.json`, discovers installed Moddas (service types) and Models, and caches everything for fast startup.
 - **UnpackedApplication** -- Development-oriented variant that auto-discovers `webda.module.json` files and creates default services (Router, Registry, CryptoService, SessionManager) when missing.
 - **Configuration** -- Defines the `UnpackedConfiguration` schema (version 4) with service definitions, global parameters, and application settings.
-- **Runner** -- Orchestrates startup: creates Core from Application, initializes all services, and registers SIGINT for graceful shutdown.
+- **Runner** -- Orchestrates startup: creates Core from Application, initializes all services, and registers SIGINT and SIGTERM for graceful shutdown.
 - **Application Hooks** -- `useApplication()`, `useModel()`, `useModelId()`, `useParameters()` for accessing application state from anywhere in the call stack.
 
 ### Core Runtime
@@ -132,7 +136,7 @@ The hooks pattern provides access to framework singletons from any point in the 
 
 Services declare dependencies with the `@Inject` decorator:
 
-```typescript
+```typescript fragment
 import { Service, Inject } from "@webda/core";
 
 class MyService extends Service {
@@ -178,7 +182,7 @@ Applications are configured via `webda.config.json` (version 4):
 
 `replaceVariables(value, replacements)` and `templateVariables(value, replacements)` substitute
 `${path.to.property}` using own properties of the replacement data. `templateVariables` also adds
-the application project information and `now`. Prefix a placeholder with `\` to keep it literal.
+the application project information and `now`. Prefix a placeholder with a backslash to keep it literal.
 
 Templates support the string transforms `.toUpperCase()`, `.toLowerCase()`, `.trim()`, `.trimStart()`,
 and `.trimEnd()`. Other JavaScript expressions, arbitrary function calls, and prototype traversal
@@ -189,7 +193,7 @@ Backticks and backslashes outside placeholders are ordinary text.
 
 Services emit typed async events. Subscribe with `on()`:
 
-```typescript
+```typescript fragment
 // Core lifecycle events
 useCoreEvents("Webda.Init.Services", () => { /* framework services ready */ });
 useCoreEvents("Webda.Request", ({ context }) => { /* new request */ });
@@ -242,6 +246,10 @@ throw new WebdaError.Redirect("Moved", "https://example.com/new-location"); // m
 - [Errors](../../docs/pages/Modules/core/Errors.md) — WebdaError hierarchy and HTTP status mapping
 - [Logging](../../docs/pages/Modules/core/Logging.md) — `useLog` + `@webda/workout` integration
 - [CLI](../../docs/pages/Modules/core/CLI.md) — `webda` runtime commands
+- [Audit log](../../docs/pages/Modules/core/Audit.md) — `AuditService`: who called which operation, on which object
+- [Static files](../../docs/pages/Modules/core/StaticFiles.md) — `ResourceService`: serve a folder or a single-page application
+- [Cluster](../../docs/pages/Modules/core/Cluster.md) — leader election for the work that runs once
+- [Running in production](../../docs/pages/Deployments/Production.md) — checklist before a deployment
 
 <!-- README_FOOTER -->
 

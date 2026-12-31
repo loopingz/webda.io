@@ -19,7 +19,7 @@ export class PostgresPubSubParameters extends ServiceParameters {
   /**
    * Channel name passed to LISTEN / NOTIFY. Must be a valid Postgres
    * identifier (lowercased, no quoting). Defaults to the service name.
-   * @pattern /^[a-z_][a-z0-9_]*$/
+   * @pattern ^[a-z_][a-z0-9_]*$
    * @example "myapp_events"
    * @example "user_notifications"
    * @example "cache_invalidation"

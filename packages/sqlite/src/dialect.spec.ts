@@ -37,6 +37,7 @@ async function where(query: string, ...values: string[]): Promise<string> {
 
 const T = (p: string) =>
   `(CASE json_type(data, '${p}') WHEN 'true' THEN 'true' WHEN 'false' THEN 'false' ELSE CAST(data ->> '${p}' AS TEXT) END)`;
+const LIST = (p: string) => `json_type(data -> '${p}') = 'array'`;
 const NUM = (p: string) =>
   `(CASE WHEN json_type(data -> '${p}') IN ('integer', 'real') THEN data -> '${p}' ->> '$' END)`;
 
@@ -92,12 +93,14 @@ describe("SQLiteDialect query translation", () => {
   });
 
   it("translates a LIKE prefix to a case-sensitive GLOB, any other pattern to the function of the client", async () => {
-    expect(await where("s LIKE 'o''brien%'", "o'brien*")).toBe(`${T("$.s")} GLOB ?1`);
-    expect(await where("s LIKE 'a*'", "a[*]")).toBe(`${T("$.s")} GLOB ?1`);
-    expect(await where("s LIKE '%'", "*")).toBe(`${T("$.s")} GLOB ?1`);
-    expect(await where("s LIKE '%o''brien%'", "%o'brien%")).toBe(`webda_like(${T("$.s")}, ?1)`);
-    expect(await where("s LIKE 'a_'", "a_")).toBe(`webda_like(${T("$.s")}, ?1)`);
-    expect(await where("s LIKE 'a%b'", "a%b")).toBe(`webda_like(${T("$.s")}, ?1)`);
+    expect(await where("s LIKE 'o''brien%'", "o'brien*")).toBe(`(${T("$.s")} GLOB ?1 AND NOT ${LIST("$.s")})`);
+    expect(await where("s LIKE 'a*'", "a[*]")).toBe(`(${T("$.s")} GLOB ?1 AND NOT ${LIST("$.s")})`);
+    expect(await where("s LIKE '%'", "*")).toBe(`(${T("$.s")} GLOB ?1 AND NOT ${LIST("$.s")})`);
+    expect(await where("s LIKE '%o''brien%'", "%o'brien%")).toBe(
+      `(webda_like(${T("$.s")}, ?1) AND NOT ${LIST("$.s")})`
+    );
+    expect(await where("s LIKE 'a_'", "a_")).toBe(`(webda_like(${T("$.s")}, ?1) AND NOT ${LIST("$.s")})`);
+    expect(await where("s LIKE 'a%b'", "a%b")).toBe(`(webda_like(${T("$.s")}, ?1) AND NOT ${LIST("$.s")})`);
   });
 
   it("binds the values, whatever they hold", async () => {

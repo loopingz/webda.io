@@ -108,8 +108,51 @@ The credentials, when there are some, are still used to sign URLs. Without crede
 be detected. Never enable `unauthenticated` against Google Cloud Storage. In your own code, pass
 `authClient: new UnauthenticatedGoogleAuth()` to a `GCSFinder` or to a GCS client to get the same behavior.
 
+## Pub/Sub fan-out
+
+`Webda/GoogleCloudPubSub` publishes to a Pub/Sub topic and delivers each message to every instance: an instance creates
+its own subscription, named `<service name>-<machine id>`, when it starts to consume. Use `GoogleCloudQueue` when one
+worker only must process a message.
+
+```json
+{
+  "services": {
+    "ClusterPubSub": {
+      "type": "Webda/GoogleCloudPubSub",
+      "topic": "my-app-events"
+    }
+  }
+}
+```
+
+| Parameter             | Type   | Default | Required | Description                                                                   |
+| --------------------- | ------ | ------- | -------- | ----------------------------------------------------------------------------- |
+| `topic`               | string | —       | Yes      | Topic the messages are published to                                           |
+| `subscriptionOptions` | object | —       | No       | Options of the subscriptions the service creates (`CreateSubscriptionOptions`) |
+
+## Cloud KMS
+
+The package registers the `gcp` [encrypter](../../Security/ConfigurationSecrets.md#encrypters) of the
+configuration secrets when it is installed: no service is needed to decrypt a `crypt:gcp:...` value. Declare
+`Webda/GoogleCloudKMS` to encrypt and decrypt from your code, with `encrypt(data, key?)` and `decrypt(data)`.
+
+```json
+{
+  "services": {
+    "KMS": {
+      "type": "Webda/GoogleCloudKMS",
+      "defaultKey": "projects/my-project/locations/global/keyRings/my-ring/cryptoKeys/my-key"
+    }
+  }
+}
+```
+
+| Parameter    | Type   | Default             | Required | Description                                    |
+| ------------ | ------ | ------------------- | -------- | ---------------------------------------------- |
+| `defaultKey` | string | `WEBDA_GCP_KMS_KEY` | No       | Key used by `encrypt()` when it is given none  |
+
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/gcp/`.
+- API reference: [webda.io/typedoc/gcp](/typedoc/gcp/)
 - Source: [`packages/gcp`](https://github.com/loopingz/webda.io/tree/main/packages/gcp)
-- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `Store`, `Binary`, and `Queue` base classes; [`@webda/async`](https://github.com/loopingz/webda.io/tree/main/packages/async) for job orchestration on top of GCPQueue; [`@webda/aws`](https://github.com/loopingz/webda.io/tree/main/packages/aws) for the AWS equivalent.
+- Related: [`@webda/core`](../core/README.md) for the `Store`, `Binary`, and `Queue` base classes; [`@webda/async`](../async/README.md) for job orchestration on top of GCPQueue; [`@webda/aws`](../aws/README.md) for the AWS equivalent.

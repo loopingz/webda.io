@@ -53,7 +53,7 @@ Plug-and-play persistence backends — swap them via configuration without touch
 | [sqlite](./sqlite/README.md) | SQLite store, queue and pub/sub on `node:sqlite` (in memory or file). |
 | [sql](./sql/README.md) | Engine-neutral SQL JSON document and relational store shared by `postgres` and `sqlite`. |
 | [sql-schema](./sql-schema/README.md) | Driver-free relational schema plan (typed columns, foreign keys, junction tables) built from model metadata. |
-| [@webda/valkey](https://github.com/loopingz/webda.io/tree/main/packages/valkey) | Valkey/Redis-compatible store, queue, pub/sub, and distributed lock backend. |
+| [@webda/valkey](./valkey/README.md) | Valkey/Redis-compatible store, queue, pub/sub, and distributed lock backend. |
 | [elasticsearch](./elasticsearch/README.md) | Elasticsearch indexing service that mirrors model saves to indices for full-text search. |
 | [aws](./aws/README.md) | AWS integrations including **DynamoStore** (DynamoDB), **S3Binary**, and CloudFormation/Lambda deployers. |
 | [gcp](./gcp/README.md) | Google Cloud integrations including **FireStore** persistence, Cloud Storage binaries, Pub/Sub, queues and KMS. |

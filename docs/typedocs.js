@@ -3,28 +3,20 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 
-const repoUrl = "https://github.com/loopingz/webda.io/tree/main";
+const { githubLinks, siteLinks } = require("./readme-links");
+
 const readmeDir = fs.mkdtempSync(path.join(os.tmpdir(), "webda-typedoc-"));
 
 /**
- * Copy a package README with its relative links turned into GitHub URLs.
- *
- * typedoc copies every relatively linked file into `_media`, and a link to a directory
- * (`](../core)`) copies the whole directory, node_modules included: hundreds of thousands
- * of files per package, which made the docs build run for hours.
+ * Copy a package README with its relative links turned into GitHub URLs, see githubLinks.
  * @param {string} packageName - folder under ../packages
  * @returns {string|undefined} the rewritten README path, or undefined when the package has none
  */
 function linkSafeReadme(packageName) {
   const source = `../packages/${packageName}/README.md`;
   if (!fs.existsSync(source)) return undefined;
-  const base = `packages/${packageName}/`;
-  const content = fs.readFileSync(source, "utf8").replace(/\]\((\.{1,2}\/[^)\s]*)\)/g, (_match, target) => {
-    const resolved = path.posix.normalize(base + target);
-    return `](${repoUrl}/${resolved})`;
-  });
   const target = path.join(readmeDir, `${packageName}.md`);
-  fs.writeFileSync(target, content);
+  fs.writeFileSync(target, githubLinks(fs.readFileSync(source, "utf8"), packageName));
   return target;
 }
 
@@ -132,15 +124,20 @@ fs.readdirSync("../packages")
     }
     const npmName = readPackageName(packageName);
     const targetPage = `pages/Modules/${packageName}/README.md`;
-    const videoBlock = extractVideoBlock(targetPage);
+    // The video of a module is in its package README; the one of the page is kept for a package without it
+    const videoBlock = newReadme.includes("<!-- webda-video:") ? "" : extractVideoBlock(targetPage);
     newReadme = `---\nsidebar_label: "${npmName}"\n---\n# ${packageName}${videoBlock}\n${newReadme}`;
 
     fs.mkdirSync(`pages/Modules/${packageName}`, { recursive: true });
     // Without a package README, typedoc's README is its index, whose links are relative to the typedoc
     // section: point them at the typedoc routes so the copy in pages/Modules does not break the build
-    const pageReadme = newReadme.replace(
-      /\]\((?![a-z]+:|#|\/)([^)\s]+?)\.md(#[^)\s]*)?\)/g,
-      (_match, target, anchor) => `](/typedoc/${packageName}/${target}${anchor ?? ""})`
+    const pageReadme = siteLinks(
+      newReadme.replace(
+        /\]\((?![a-z]+:|#|\/)([^)\s]+?)\.md(#[^)\s]*)?\)/g,
+        (_match, target, anchor) => `](/typedoc/${packageName}/${target}${anchor ?? ""})`
+      ),
+      packageName,
+      name => fs.existsSync(`../packages/${name}/README.md`) && fs.existsSync(`pages/Modules/${name}`)
     );
     fs.writeFileSync(targetPage, pageReadme);
     // Add globals to the README

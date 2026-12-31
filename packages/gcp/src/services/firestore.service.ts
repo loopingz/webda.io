@@ -10,6 +10,7 @@ import {
   Transaction
 } from "@google-cloud/firestore";
 import {
+  AlreadyExistsError,
   Command,
   RawRowNotFound,
   EventRepository,
@@ -481,7 +482,9 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
       await this.firestore.runTransaction(async t => {
         const data = (await t.get(ref)).data();
         if (!this.isDocumentOf(located, data)) {
-          throw new StoreNotFoundError(ref.id as any, this.collection);
+          throw conditionField
+            ? new UpdateConditionFailError(ref.id as any, String(conditionField), condition)
+            : new StoreNotFoundError(ref.id as any, this.collection);
         }
         if (conditionField && !this.matchesCondition(giveDatesBack(data), conditionField, condition)) {
           throw new UpdateConditionFailError(ref.id as any, String(conditionField), condition);
@@ -563,7 +566,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
         );
       } catch (err) {
         if (typeof err === "object" && err !== null && "code" in err && err.code === ALREADY_EXISTS) {
-          throw new Error(`Already exists: ${this.getPrimaryKey(item).toString()}`);
+          throw new AlreadyExistsError(this.getPrimaryKey(item).toString());
         }
         throw err;
       }
@@ -606,16 +609,9 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
         t.delete(ref);
       });
     } catch (err) {
+      // Deleting a missing document is not an error, unless it had to hold a value
       if (!(err instanceof StoreNotFoundError)) {
         throw err;
-      }
-      // Deleting a missing document is not an error, unless it had to hold a value
-      if (conditionField) {
-        throw new UpdateConditionFailError(
-          this.getDocumentRef(primaryKey).id as any,
-          String(conditionField),
-          condition
-        );
       }
     }
   }
@@ -718,6 +714,11 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
       if (change(items, stored)) {
         t.update(ref, { [prop]: items, ...this.updateDate() });
       }
+    }).catch(err => {
+      // The condition of an item does not hold without its object
+      throw err instanceof StoreNotFoundError && this.hasItemCondition(field, expected)
+        ? new UpdateConditionFailError(err.key as any, String(field), expected)
+        : err;
     });
   }
 

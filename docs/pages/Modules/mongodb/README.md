@@ -54,7 +54,7 @@ Set the connection URL via the `WEBDA_MONGO_URL` environment variable (recommend
 
 | Parameter | Type | Default | Required | Description |
 |---|---|---|---|---|
-| `mongoUrl` | string | `$WEBDA_MONGO_URL` | Yes | MongoDB connection string (falls back to `WEBDA_MONGO_URL` env variable) |
+| `mongoUrl` | string | `$WEBDA_MONGO_URL` | Yes, unless `WEBDA_MONGO_URL` is set | MongoDB connection string. Can be encrypted with `webda config encrypt` |
 | `collection` | string | — | Yes | MongoDB collection name to store model documents in |
 | `database` | string | — | No | MongoDB database name (uses default from connection string if omitted) |
 | `options` | object | `{}` | No | Additional `MongoClientOptions` passed to the driver |
@@ -81,6 +81,6 @@ await user.delete();                              // hard delete
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/mongodb/`.
+- API reference: [webda.io/typedoc/mongodb](/typedoc/mongodb/)
 - Source: [`packages/mongodb`](https://github.com/loopingz/webda.io/tree/main/packages/mongodb)
-- Related: [`@webda/postgres`](https://github.com/loopingz/webda.io/tree/main/packages/postgres) for a SQL-backed alternative; [`@webda/aws`](https://github.com/loopingz/webda.io/tree/main/packages/aws) for `DynamoStore`; [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `Store` base class and model CRUD API.
+- Related: [`@webda/postgres`](../postgres/README.md) for a SQL-backed alternative; [`@webda/aws`](../aws/README.md) for `DynamoStore`; [`@webda/core`](../core/README.md) for the `Store` base class and model CRUD API.

@@ -1,4 +1,10 @@
-import { MemoryRepository, StoreNotFoundError, UpdateConditionFailError, withStoredForm } from "@webda/core";
+import {
+  AlreadyExistsError,
+  MemoryRepository,
+  StoreNotFoundError,
+  UpdateConditionFailError,
+  withStoredForm
+} from "@webda/core";
 import type { CountResult, ModelClass } from "@webda/core";
 import {
   keyToken,
@@ -560,7 +566,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
       } catch (err) {
         // unique violation on the primary key: the object exists, never overwrite it
         if (this.dialect.isUniqueViolation(err)) {
-          throw new Error(`Already exists: ${key}`);
+          throw new AlreadyExistsError(key);
         }
         throw err;
       }
@@ -586,7 +592,9 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
       }
       const res = await this.execute(q, args);
       if (res.rowCount === 0) {
-        throw new UpdateConditionFailError(key as any, conditionField as string, condition);
+        throw conditionField
+          ? new UpdateConditionFailError(key as any, conditionField as string, condition)
+          : new StoreNotFoundError(key as any, this.table);
       }
     });
   }
@@ -607,7 +615,9 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
       }
       const res = await this.execute(q, args);
       if (res.rowCount === 0) {
-        throw new UpdateConditionFailError(key as any, conditionField as string, condition);
+        throw conditionField
+          ? new UpdateConditionFailError(key as any, conditionField as string, condition)
+          : new StoreNotFoundError(key as any, this.table);
       }
     });
   }

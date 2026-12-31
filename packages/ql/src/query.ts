@@ -964,32 +964,6 @@ function operandSteps(raw: unknown): number {
 }
 
 /**
- * Text of a list, as `Array.prototype.toString` writes it: the items of the nested lists joined by commas. Not
- * recursive, the depth of a stored list is not bounded here; its items and its length are taken from the budget.
- * @param list - the list
- * @param budget - the steps left
- * @returns the text
- */
-function listText(list: unknown[], budget: EvaluationBudget): string {
-  const texts: string[] = [];
-  const pending: unknown[] = [list];
-  while (pending.length) {
-    const item = pending.pop();
-    if (Array.isArray(item) && item.length) {
-      budget.spend(item.length * LIST_VALUE_STEPS);
-      for (let i = item.length - 1; i >= 0; i--) {
-        pending.push(item[i]);
-      }
-      continue;
-    }
-    const text = item === undefined || item === null ? "" : String(item);
-    budget.spend(text.length);
-    texts.push(text);
-  }
-  return texts.join();
-}
-
-/**
  * The list a value is stored as
  * @param value - an array, or an object that serializes as one (a list of links)
  * @returns the list, undefined when the value is not one
@@ -1008,13 +982,9 @@ function listOf(value: any): unknown[] | undefined {
 /**
  * Primitive a stored object compares as in JavaScript
  * @param value - the object
- * @param budget - the steps left
  * @returns the primitive, or the object itself when it defines its own conversion (a Date)
  */
-function primitiveOf(value: any, budget: EvaluationBudget): unknown {
-  if (Array.isArray(value)) {
-    return listText(value, budget);
-  }
+function primitiveOf(value: any): unknown {
   if (typeof value[Symbol.toPrimitive] === "function") {
     return value;
   }
@@ -1147,8 +1117,12 @@ export class ComparisonExpression<T extends ComparisonOperator = ComparisonOpera
     if (left === undefined || left === null) {
       return this.operator === "IS NULL";
     }
+    if (Array.isArray(left) && TEXT_OPERATORS.has(this.operator)) {
+      // A list is not a text, whatever it holds: it only differs from one. Its items are read by CONTAINS
+      return this.operator === "!=";
+    }
     if (typeof left === "object" && TEXT_OPERATORS.has(this.operator)) {
-      left = primitiveOf(left, budget);
+      left = primitiveOf(left);
     }
     switch (this.operator) {
       case "=":

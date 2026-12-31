@@ -420,7 +420,8 @@ export class DomainService<
         query: {
           type: "string",
           description: QUERY_DESCRIPTION,
-          "x-webda-sanitize": "none"
+          "x-webda-sanitize": "none",
+          "x-webda-query": true
         },
         count: {
           type: "boolean"
@@ -796,17 +797,9 @@ export class DomainService<
     if (query !== undefined && query !== null && typeof query !== "string") {
       throw new WebdaError.BadRequest("Query must be a string");
     }
-    return runWithContext(context, async () => {
-      try {
-        return await queryModelWithPermissions(model, client, context, { count: count === true, condition });
-      } catch (err) {
-        if (err instanceof SyntaxError) {
-          this.log("INFO", "Query syntax error");
-          throw new WebdaError.BadRequest("Query syntax error");
-        }
-        throw err;
-      }
-    });
+    return runWithContext(context, () =>
+      queryModelWithPermissions(model, client, context, { count: count === true, condition })
+    );
   }
 
   /**

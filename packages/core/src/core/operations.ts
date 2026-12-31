@@ -494,6 +494,44 @@ export function validateOperationInput(operationId: string, schema: string, inpu
 }
 
 /**
+ * JSON Schema keyword of an input property holding a WebdaQL query: its syntax is checked with the input
+ */
+export const QUERY_KEYWORD = "x-webda-query";
+
+/**
+ * Parse a WebdaQL query a client wrote
+ *
+ * For a transport that needs the parsed query to prepare the input (to merge the condition of a route, to refuse a
+ * statement): the error is the one {@link callOperation} answers for an input property marked with
+ * {@link QUERY_KEYWORD}.
+ * @param query - the query
+ * @returns the parsed query
+ * @throws BadRequest `Query syntax error` when it does not parse: the query is not echoed
+ */
+export function parseOperationQuery(query: string): QueryValidator {
+  try {
+    return new QueryValidator(query);
+  } catch {
+    throw new WebdaError.BadRequest("Query syntax error");
+  }
+}
+
+/**
+ * Refuse an input whose WebdaQL queries do not parse, before the operation starts: the same answer and the same events
+ * whichever transport carries the call
+ * @param schema - the input schema: its properties marked with {@link QUERY_KEYWORD} are queries
+ * @param input - the validated input
+ * @throws BadRequest `Query syntax error`
+ */
+function refuseInvalidQueries(schema: any, input: any): void {
+  for (const [name, property] of Object.entries<any>(schema?.properties ?? {})) {
+    if (property?.[QUERY_KEYWORD] && typeof input[name] === "string") {
+      parseOperationQuery(input[name]);
+    }
+  }
+}
+
+/**
  * The model operations whose input is the model itself: its own schema says whether it is open
  */
 const MODEL_BODY_METHODS = ["modelCreate", "modelUpdate", "modelPatch"];
@@ -1288,6 +1326,7 @@ async function checkOperation(context: OperationContext, operationId: string, pr
     coerceParametersToSchema(inputSchema, merged, params, body, operations[operationId]);
     validateOperationInput(operationId, operations[operationId].input, merged);
     refuseUnknownInput(operation, inputSchema, body);
+    refuseInvalidQueries(inputSchema, merged);
     context.setExtension("operationResolvedInput", merged);
     const options = { input: merged, probe: false };
     await authorizeCall(context, operationId, async () =>

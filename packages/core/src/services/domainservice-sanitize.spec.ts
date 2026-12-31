@@ -27,6 +27,7 @@ import { removeRedeclaredServerOnly } from "../models/visibility.js";
 import { queryModelWithPermissions, sanitizeQueryLiterals } from "../models/permissions.js";
 import { useApplication } from "../application/hooks.js";
 import { useDynamicService } from "../core/hooks.js";
+import { useCoreEvents } from "../events/events.js";
 import type { Application } from "../application/application.js";
 import type { IOperationContext } from "../contexts/icontext.js";
 import * as WebdaError from "../errors/errors.js";
@@ -1112,6 +1113,28 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
       get: "Query syntax error",
       direct: "Query syntax error"
     });
+  }
+
+  @test
+  async aQueryThatDoesNotParseNeverStartsTheOperation() {
+    const events: string[] = [];
+    const stops = (["BeforeOperation", "OperationSuccess", "OperationFailure"] as const).map(name =>
+      useCoreEvents(`Webda.${name}`, ({ operationId, error }: any) => {
+        events.push(`${name} ${operationId}${error ? ` ${error.getResponseCode?.()}` : ""}`);
+      })
+    );
+    try {
+      await this.queryTeams("description = ");
+      // REST PUT, REST GET and the operation called directly: refused with the input
+      assert.deepStrictEqual(events, Array(3).fill("OperationFailure Teams.Query 400"));
+      events.length = 0;
+      // Not a text: left to the schema of the input
+      const ctx = await this.context({ query: 12 });
+      await assert.rejects(() => callOperation(ctx, "Teams.Query"), /InvalidInput/);
+      assert.deepStrictEqual(events, ["OperationFailure Teams.Query 400"]);
+    } finally {
+      stops.forEach(stop => stop());
+    }
   }
 
   @test

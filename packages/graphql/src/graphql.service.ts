@@ -34,6 +34,7 @@ import {
   CONDITIONED_QUERY,
   shareReadGroup,
   parseSubjectKey,
+  parseOperationQuery,
   modelKeyInput,
   readOperationBody,
   isOperationEnabled,
@@ -1968,14 +1969,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     relation?: { merged: string; condition: string }
   ): Promise<QueryResultWithTotal> {
     const res: QueryResultWithTotal = await this.callReadOperation(id, context, async ctx => {
-      let validator: WebdaQL.QueryValidator;
-      try {
-        validator = new WebdaQL.QueryValidator(query);
-      } catch {
-        // Refused before the operation runs, with the message of the other transports: the query is not echoed
-        throw new WebdaError.BadRequest("Query syntax error");
-      }
-      this.assertNoStatement(validator);
+      this.assertNoStatement(parseOperationQuery(query));
       if (relation) {
         ctx.setExtension(CONDITIONED_QUERY, { query: relation.merged, client: query, condition: relation.condition });
       }

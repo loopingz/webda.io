@@ -511,6 +511,50 @@ class RelationIntegrityTest extends WebdaApplicationTest {
   }
 
   @test
+  async listsAreQueriedAndAMapLosesOnlyItsEntry() {
+    await RiCompany.create({ uuid: "c1" } as any);
+    await RiCompany.create({ uuid: "c.1" } as any);
+    await RiProfile.create({
+      uuid: "pr1",
+      watchers: ["c1"],
+      byKey: { c1: { since: 1 }, c2: { since: 2 }, "c.1": { since: 3 } }
+    } as any);
+    const repository: any = useRepository(RiProfile);
+    const queries: string[] = [];
+    const patches: any[] = [];
+    const iterate = repository.iterate;
+    const patch = repository.patch;
+    repository.iterate = function (query: string, ...args: any[]) {
+      queries.push(query);
+      return iterate.call(this, query, ...args);
+    };
+    repository.patch = async function (key: any, data: any, ...args: any[]) {
+      patches.push(data);
+      if (data["byKey.c1"] === undefined && "byKey.c1" in data) {
+        // Another writer adds an entry while the link is removed
+        await patch.call(this, key, { "byKey.c3": { since: 4 } });
+      }
+      return patch.call(this, key, data, ...args);
+    };
+    try {
+      await useRepository(RiCompany).delete("c1");
+      // A list of keys is asked to the store, not read whole
+      assert.ok(queries.includes("watchers CONTAINS 'c1'"), queries.join());
+      assert.deepStrictEqual(patches[0], { "byKey.c1": undefined });
+      let profile: any = await repository.get("pr1");
+      assert.deepStrictEqual(Object.keys(profile.byKey).sort(), ["c.1", "c2", "c3"]);
+      assert.deepStrictEqual([...profile.watchers], []);
+      // A key that no path can name: the map is written
+      await useRepository(RiCompany).delete("c.1");
+      profile = await repository.get("pr1");
+      assert.deepStrictEqual(Object.keys(profile.byKey).sort(), ["c2", "c3"]);
+    } finally {
+      repository.iterate = iterate;
+      repository.patch = patch;
+    }
+  }
+
+  @test
   async cascadeDeleteOfAModelsMapped() {
     await RiCompany.create({ uuid: "c1" } as any);
     await RiStaff.create({ uuid: "st1", employer: "c1" } as any);

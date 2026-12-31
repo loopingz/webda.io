@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { type DeletePolicy, type ModelClass, type Repository, useRepository } from "@webda/models";
+import { type DeletePolicy, isUnsafePath, type ModelClass, type Repository, useRepository } from "@webda/models";
 import { escape } from "@webda/ql";
 import { NotEnumerable } from "@webda/utils";
 import * as WebdaError from "../errors/errors.js";
@@ -585,7 +585,8 @@ export class RelationIntegrity<T extends RelationIntegrityParameters = RelationI
   /**
    * Find the objects whose relation targets a deleted object
    *
-   * A single link is queried (`attribute = uid`); a link array or map is checked on every object of the model.
+   * A single link is queried (`attribute = uid`), a list of keys too (`attribute CONTAINS uid`); a list of links with
+   * their data or a map is checked on every object of the model.
    * @param dependent - the relation
    * @param uid - the deleted object uid
    * @param limit - stop after this many objects
@@ -595,7 +596,11 @@ export class RelationIntegrity<T extends RelationIntegrityParameters = RelationI
     const repository = this.repositoryOf(dependent.model);
     if (!repository) return [];
     const single = dependent.type === "LINK" || dependent.type === "PARENT";
-    const query = single ? escape([`${dependent.attribute} = `, limit ? ` LIMIT ${limit}` : ""], [uid]) : "";
+    const operator = single ? "=" : dependent.type === "LINKS_SIMPLE_ARRAY" ? "CONTAINS" : undefined;
+    // The limit is for the single links: an object that lists the key is still checked below
+    const query = operator
+      ? escape([`${dependent.attribute} ${operator} `, single && limit ? ` LIMIT ${limit}` : ""], [uid])
+      : "";
     const result: any[] = [];
     for await (const object of repository.iterate(query as any)) {
       if (!single && !this.keysOf(dependent.model, object?.[dependent.attribute], dependent.type).includes(uid)) {
@@ -666,6 +671,12 @@ export class RelationIntegrity<T extends RelationIntegrityParameters = RelationI
     }
     const value = object[dependent.attribute];
     if (dependent.type === "LINKS_MAP") {
+      const path = `${dependent.attribute}.${uid}`;
+      if (uid !== "" && !uid.includes(".") && !isUnsafePath(path)) {
+        // Only its entry: the entries written since the object was read are kept
+        await repository.patch(key, { [path]: undefined } as any);
+        return;
+      }
       const map = { ...plainOf(value) };
       delete map[uid];
       await repository.patch(key, { [dependent.attribute]: map } as any);

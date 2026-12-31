@@ -1,6 +1,7 @@
 import { MessageReceipt, Queue, QueueParameters, SecretString, WebdaError } from "@webda/core";
 import { CancelablePromise, JSONUtils } from "@webda/utils";
 import * as amqplib from "amqplib";
+import { AMQPLink, publish } from "./connection.js";
 
 /**
  * Configuration for {@link AMQPQueue}
@@ -31,6 +32,33 @@ export class AMQPQueueParameters extends QueueParameters {
    * @default true
    */
   push?: boolean;
+  /**
+   * Wait for the broker to confirm each message sent
+   *
+   * `sendMessage` resolves once the broker took the message, and rejects when it did not. Set to false to send
+   * without waiting: a message sent just before the connection is lost is then lost without any error.
+   *
+   * @default true
+   */
+  confirm?: boolean;
+  /**
+   * Send persistent messages: with a durable queue they survive a restart of the broker
+   *
+   * @default true
+   */
+  persistent?: boolean;
+
+  /**
+   * @override
+   * @param params - the input parameters
+   * @returns this
+   */
+  load(params: any = {}): this {
+    super.load(params);
+    this.confirm ??= true;
+    this.persistent ??= true;
+    return this;
+  }
 }
 
 /**
@@ -47,6 +75,14 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
    * Conn
    */
   conn?: amqplib.ChannelModel;
+  /**
+   * Connection opened again when it is lost
+   */
+  protected link?: AMQPLink;
+  /**
+   * Channel that delivered each message received with `receiveMessage`: a delivery tag means nothing on another one
+   */
+  protected receipts = new WeakMap<object, amqplib.Channel>();
 
   /**
    * Get the active AMQP channel
@@ -63,7 +99,16 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
   /**
    * Consumers subscribed with `basic.consume`: they leave the connection that is closed and join the next one
    */
-  protected consumers = new Set<{ attach: () => void; detach: () => Promise<void> }>();
+  protected consumers = new Set<{
+    /** Subscribe on the current connection */
+    attach: () => void;
+    /** Leave a connection that is still open, once the callbacks in progress are done */
+    detach: () => Promise<void>;
+    /** Forget a connection that is lost */
+    lose: () => void;
+    /** Leave for good: the service stops */
+    end: () => Promise<void>;
+  }>();
 
   /**
    * @override
@@ -78,66 +123,30 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
   /**
    * Open the connection, declare the queue and subscribe the consumers again
    *
-   * A connection that the broker or the network closes is opened again, with a growing delay between two attempts
-   * ({@link reconnectDelay}): meanwhile a send fails with `AMQP_NOT_CONNECTED`, and the consumers wait.
+   * A connection or a channel that the broker or the network closes is opened again, with a growing delay between
+   * two attempts ({@link reconnectDelay}): meanwhile a send fails with `AMQP_NOT_CONNECTED`, and the consumers wait.
    * @param params - the service parameters
    * @returns what closes this connection, once its consumers are done
    */
   protected async connect(params: K): Promise<() => Promise<void>> {
-    let closing = false;
-    let timer: NodeJS.Timeout | undefined;
-    const release = () => Promise.allSettled([...this.consumers].map(consumer => consumer.detach()));
-    const reconnect = async (released: Promise<unknown>, attempt: number) => {
-      try {
-        await released;
-        await open();
-      } catch (err) {
-        // Closed meanwhile by this service
-        if (closing) return;
-        this.log("ERROR", `Cannot reconnect to AMQP, attempt ${attempt}`, err);
-        timer = setTimeout(() => reconnect(Promise.resolve(), attempt + 1), this.reconnectDelay(attempt));
-      }
-    };
-    const open = async () => {
-      const conn = await amqplib.connect(SecretString.unwrap(params.url) as string);
-      // Without a listener, an error of the connection is thrown in the process
-      conn.on("error", err => this.log("WARN", `AMQP connection error: ${err?.message}`));
-      conn.on("close", () => {
-        // Closed by this service, or not the current one any more
-        if (closing || this.conn !== conn) return;
-        this.log("WARN", "AMQP connection lost: reconnecting");
-        const released = release();
-        this.conn = undefined;
-        this.channel = undefined;
-        reconnect(released, 1);
-      });
-      const ignore = () => {
-        /* already closed */
-      };
-      let channel: amqplib.Channel;
-      try {
-        channel = await conn.createChannel();
-        await channel.assertQueue(params.queue, params.queueOptions);
-      } catch (err) {
-        await conn.close().catch(ignore);
-        throw err;
-      }
-      if (closing) {
-        // Closed by this service while a lost connection was being opened again
-        await conn.close().catch(ignore);
-        return;
-      }
-      this.channel = channel;
-      this.conn = conn;
-      this.consumers.forEach(consumer => consumer.attach());
-    };
-    await open();
-    return async () => {
-      closing = true;
-      clearTimeout(timer);
-      await Promise.all([...this.consumers].map(consumer => consumer.detach()));
-      await this.disconnect();
-    };
+    const link = new AMQPLink({
+      url: SecretString.unwrap(params.url) as string,
+      confirm: params.confirm!,
+      setup: channel => channel.assertQueue(params.queue, params.queueOptions),
+      onConnection: conn => {
+        this.conn = conn;
+        // The consumers have their own channel: they only follow the connection
+        this.consumers.forEach(consumer => (conn ? consumer.attach() : consumer.lose()));
+      },
+      onChannel: channel => {
+        this.channel = channel;
+      },
+      log: (level, ...args) => this.log(level, ...args),
+      delay: attempt => this.reconnectDelay(attempt)
+    });
+    await link.open();
+    this.link = link;
+    return () => this.disconnect();
   }
 
   /**
@@ -150,17 +159,18 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
   }
 
   /**
-   * Close the AMQP connection
+   * Close the AMQP connection, once the consumers left it
+   * @param end - true when the consumers do not join the next connection
    */
-  protected async disconnect(): Promise<void> {
-    if (this.conn) {
-      const conn = this.conn;
-      this.conn = undefined;
-      this.channel = undefined;
-      await conn.close().catch(() => {
-        /* already closed */
-      });
-    }
+  protected async disconnect(end: boolean = false): Promise<void> {
+    const link = this.link;
+    this.link = undefined;
+    // A lost connection is not opened again from here
+    link?.stop();
+    await Promise.all([...this.consumers].map(consumer => (end ? consumer.end() : consumer.detach())));
+    this.conn = undefined;
+    this.channel = undefined;
+    await link?.close();
   }
 
   /**
@@ -173,21 +183,31 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
   }
 
   /**
-   * Close the AMQP connection
+   * Close the AMQP connection and end the consumers
+   *
+   * A reconnection in progress is given up.
    * @override
    */
   async stop(): Promise<void> {
-    await this.disconnect();
+    await this.disconnect(true);
     await super.stop();
   }
 
   /**
+   * Send a message, persistent unless `persistent` is disabled
+   *
+   * Resolves once the broker confirmed the message, unless `confirm` is disabled.
    * @override
    * @param event - the event to enqueue
    */
   async sendMessage(event: T): Promise<void> {
+    const channel = this.getChannel();
+    const content = Buffer.from(JSONUtils.stringify(event));
+    const options = { persistent: this.parameters.persistent };
+    await publish(this.link!.confirm, confirmed =>
+      (channel as amqplib.ConfirmChannel).sendToQueue(this.parameters.queue, content, options, confirmed)
+    );
     this.metrics.messages_sent.inc();
-    this.getChannel().sendToQueue(this.parameters.queue, Buffer.from(JSONUtils.stringify(event)));
   }
 
   /**
@@ -196,10 +216,12 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
    * @returns the received message if any
    */
   async receiveMessage<L>(proto?: new () => L): Promise<MessageReceipt<L>[]> {
-    const msg = await this.getChannel().get(this.parameters.queue);
+    const channel = this.getChannel();
+    const msg = await channel.get(this.parameters.queue);
     if (msg === false) {
       return [];
     }
+    this.receipts.set(msg, channel);
     return [
       {
         ReceiptHandle: <any>msg,
@@ -209,11 +231,49 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
   }
 
   /**
+   * Channel that delivered a message, when it can still acknowledge it
+   * @param receipt - the receipt handle returned by {@link receiveMessage}
+   * @returns the channel, undefined once it is closed: the broker delivers the message again
+   */
+  protected receiptChannel(receipt: unknown): amqplib.Channel | undefined {
+    const channel = this.receipts.get(receipt as object);
+    return channel && channel === this.channel ? channel : undefined;
+  }
+
+  /**
+   * Acknowledge a message on the channel that delivered it
+   *
+   * After a reconnection the delivery tag of a message received before would designate another message of the
+   * new channel: the acknowledgement is refused, and the broker delivers the message again.
    * @override
    * @param id - the receipt handle returned by {@link receiveMessage}
    */
   async deleteMessage(id: string): Promise<void> {
-    this.getChannel().ack(<any>id);
+    const channel = this.receiptChannel(id);
+    if (!channel) {
+      throw new WebdaError.CodeError(
+        "AMQP_RECEIPT_EXPIRED",
+        "This message was not received on the current AMQP channel: the broker delivers it again"
+      );
+    }
+    this.receipts.delete(<any>id);
+    channel.ack(<any>id);
+  }
+
+  /**
+   * Give a message back to the broker after the `workerDelayer` delay, when its callback failed while polling
+   * @override
+   * @param receipt - the receipt of the message
+   */
+  protected async messageFailed(receipt: MessageReceipt): Promise<void> {
+    const timer = setTimeout(() => {
+      const channel = this.receiptChannel(receipt.ReceiptHandle);
+      this.receipts.delete(<any>receipt.ReceiptHandle);
+      // On a closed channel the broker already took the message back
+      channel?.nack(<any>receipt.ReceiptHandle, false, true);
+    }, this.delayer(1));
+    // The broker takes the message back when the process ends
+    timer.unref();
   }
 
   /**
@@ -221,7 +281,8 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
    * @returns the number of messages ready in the queue
    */
   async size(): Promise<number> {
-    return (await this.getChannel().assertQueue(this.parameters.queue)).messageCount;
+    // A declaration with other options than the ones of the queue makes the broker close the channel
+    return (await this.getChannel().checkQueue(this.parameters.queue)).messageCount;
   }
 
   /**
@@ -243,8 +304,8 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
     let channel: amqplib.Channel | undefined;
     let consumerTag: string | undefined;
     let cancelled = false;
-    // Set while the service changes its connection: the consumer subscribes again on the next one
-    let detached = false;
+    // Changes each time the consumer leaves a connection: what was started before is given up
+    let run = 0;
     let retryTimer: NodeJS.Timeout | undefined;
     // Consecutive failed messages, and failed subscriptions
     let failures = 0;
@@ -252,6 +313,9 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
     let finish: () => void;
     const processing = new Set<Promise<void>>();
     const requeues = new Set<NodeJS.Timeout>();
+    const ignore = () => {
+      /* already closed */
+    };
     const process = async (ch: amqplib.Channel, msg: amqplib.ConsumeMessage) => {
       this.metrics.messages_received.inc();
       const end = this.metrics.processing_duration.startTimer();
@@ -282,76 +346,92 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
         this.log("WARN", `Cannot acknowledge message ${msg.fields.deliveryTag}`, err);
       }
     };
-    const subscribe = async () => {
+    const subscribe = async (mine: number) => {
       if (!this.conn) {
         throw new WebdaError.CodeError("AMQP_NOT_CONNECTED", "AMQP service is not connected");
       }
       const ch = await this.conn.createChannel();
       ch.on("error", err => this.log("WARN", `AMQP consumer channel error: ${err.message}`));
       ch.on("close", () => {
+        // Closed by this consumer, or with a connection it left
+        if (mine !== run || channel !== ch) return;
         requeues.forEach(timer => clearTimeout(timer));
         requeues.clear();
-        // Closed by the broker or an error: subscribe again, unless the service is stopped
-        if (cancelled || channel !== ch) return;
+        // Closed by the broker or an error: subscribe again
         channel = undefined;
+        consumerTag = undefined;
         retry();
       });
-      await ch.prefetch(this.getMaxConsumers());
+      // A refused subscription closes the channel: its `close` listener is what schedules the next attempt
       channel = ch;
-      failedSubscriptions = 0;
-      consumerTag = (
-        await ch.consume(this.parameters.queue, msg => {
-          if (msg === null) {
-            // The broker cancelled the consumer: the queue was deleted
-            this.log("WARN", `AMQP consumer of ${this.parameters.queue} cancelled by the broker`);
-            ch.close().catch(() => {});
-            return;
-          }
-          const work = process(ch, msg);
-          processing.add(work);
-          work.finally(() => processing.delete(work));
-        })
-      ).consumerTag;
-    };
-    const retry = () => {
-      if (cancelled || detached) return;
-      if (!this.conn) {
-        // The service was stopped
-        finish();
+      await ch.prefetch(this.getMaxConsumers());
+      const reply = await ch.consume(this.parameters.queue, msg => {
+        if (msg === null) {
+          // The broker cancelled the consumer: the queue was deleted
+          this.log("WARN", `AMQP consumer of ${this.parameters.queue} cancelled by the broker`);
+          ch.close().catch(ignore);
+          return;
+        }
+        const work = process(ch, msg);
+        processing.add(work);
+        work.finally(() => processing.delete(work));
+      });
+      if (mine !== run) {
+        // The consumer left this connection meanwhile
+        await ch.close().catch(ignore);
         return;
       }
+      consumerTag = reply.consumerTag;
+      failedSubscriptions = 0;
+    };
+    const start = () => {
+      const mine = run;
+      subscribe(mine).catch(err => {
+        if (mine !== run) return;
+        this.log("ERROR", `Cannot consume ${this.parameters.queue}`, err);
+        const refused = channel;
+        retry();
+        // A channel that the refusal left open is closed: the attempt is already scheduled
+        refused?.close().catch(ignore);
+      });
+    };
+    // One attempt at a time: a refused subscription is reported by its promise and by the close of its channel
+    const retry = () => {
+      if (retryTimer) return;
       retryTimer = setTimeout(() => {
-        if (cancelled || detached) return;
-        subscribe().catch(err => {
-          this.log("ERROR", `Cannot consume ${this.parameters.queue}`, err);
-          retry();
-        });
+        retryTimer = undefined;
+        start();
       }, this.delayer(++failedSubscriptions));
     };
-    const unsubscribe = async () => {
+    const leave = () => {
+      run++;
       clearTimeout(retryTimer);
-      const ch = channel;
+      retryTimer = undefined;
+      const left = { channel, consumerTag };
       channel = undefined;
-      if (ch && consumerTag) {
-        await ch.cancel(consumerTag).catch(() => {});
-      }
+      consumerTag = undefined;
       requeues.forEach(timer => clearTimeout(timer));
       requeues.clear();
+      return left;
+    };
+    const unsubscribe = async () => {
+      const left = leave();
+      if (left.channel && left.consumerTag) {
+        await left.channel.cancel(left.consumerTag).catch(ignore);
+      }
       await Promise.all(processing);
       // Messages waiting to be requeued go back to the queue with the channel
-      await ch?.close().catch(() => {});
+      await left.channel?.close().catch(ignore);
     };
     const consumer = {
-      attach: () => {
-        detached = false;
-        subscribe().catch(err => {
-          this.log("ERROR", `Cannot consume ${this.parameters.queue}`, err);
-          retry();
-        });
-      },
-      detach: async () => {
-        detached = true;
+      attach: start,
+      detach: unsubscribe,
+      // The callbacks in progress cannot acknowledge on a lost connection: nothing to wait for
+      lose: () => void leave(),
+      end: async () => {
+        cancelled = true;
         await unsubscribe();
+        finish();
       }
     };
     return new CancelablePromise<void>(
@@ -360,21 +440,16 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
           this.consumers.delete(consumer);
           resolve();
         };
+        if (!this.conn && !this.link) {
+          reject(new WebdaError.CodeError("AMQP_NOT_CONNECTED", "AMQP service is not connected"));
+          return;
+        }
         this.consumers.add(consumer);
-        subscribe().catch(err => {
-          if (!this.conn) {
-            this.consumers.delete(consumer);
-            reject(err);
-            return;
-          }
-          this.log("ERROR", `Cannot consume ${this.parameters.queue}`, err);
-          retry();
-        });
+        // While the connection is lost, the consumer joins the next one
+        if (this.conn) start();
       },
       async () => {
-        cancelled = true;
-        await unsubscribe();
-        finish();
+        if (!cancelled) await consumer.end();
       }
     );
   }

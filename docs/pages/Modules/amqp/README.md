@@ -43,6 +43,8 @@ pnpm add @webda/amqp
 | `queue` | string | — | Yes | Name of the AMQP queue to assert and consume |
 | `queueOptions` | object | — | No | Options forwarded to `channel.assertQueue()` (e.g. `{ durable: true }`) |
 | `push` | boolean | `true` | No | `consume()` subscribes with `basic.consume` (prefetch `maxConsumers`); a failed message is requeued after the `workerDelayer` delay. `false` polls with `basic.get` |
+| `confirm` | boolean | `true` | No | `sendMessage` resolves once the broker confirmed the message, and rejects when it did not. `false` sends without waiting |
+| `persistent` | boolean | `true` | No | Send persistent messages: with a durable queue they survive a restart of the broker |
 
 ### AMQPPubSubService
 
@@ -67,6 +69,23 @@ pnpm add @webda/amqp
 | `exchange.type` | string | `"fanout"` | No | Exchange type (`fanout`, `direct`, `topic`, `headers`) |
 | `exchange.durable` | boolean | `true` | No | Survive broker restarts |
 | `exchange.autoDelete` | boolean | `false` | No | Delete when last binding is removed |
+| `confirm` | boolean | `true` | No | `sendMessage` resolves once the broker confirmed the message, and rejects when it did not. `false` publishes without waiting |
+| `persistent` | boolean | `true` | No | Publish persistent messages, kept by the durable queues bound to the exchange |
+
+## Delivery guarantees
+
+- **Sending.** Both services publish on a confirm channel: `await sendMessage()` returns once the broker took the message, and throws when the broker refused it or when the connection was lost first. Messages are persistent. With `confirm: false` a message sent just before the connection is lost disappears without an error.
+- **Failed messages.** A message whose callback fails is given back to the queue after the `workerDelayer` delay, with `push` or without, and delivered again. RabbitMQ does not limit the deliveries of a classic queue: to stop a message that always fails, declare a quorum queue with a delivery limit and a dead-letter exchange through `queueOptions`, for example `{ "arguments": { "x-queue-type": "quorum", "x-delivery-limit": 5 }, "deadLetterExchange": "dead" }`. See [Queues and poison messages](../core/Queues.md).
+- **Pub/sub.** A subscription is an exclusive queue that lives as long as its connection: what is published while an instance is disconnected is not delivered to it.
+
+## Reconnection
+
+A connection that the broker or the network closes is opened again, and so is a channel that the broker closes on an error. The first attempt is immediate, the next ones wait 500 ms, doubled each time, 30 s at most, until `stop()`.
+
+- While disconnected, `sendMessage` and `receiveMessage` throw `AMQP_NOT_CONNECTED`. The consumers stay registered and subscribe again on the new connection; a consumer started meanwhile waits for it.
+- The messages that were being processed when the connection was lost are delivered again by the broker. With `push: false`, deleting a message received before the reconnection throws `AMQP_RECEIPT_EXPIRED`: its receipt belongs to the lost channel.
+- `AMQPPubSub` emits `PubSub.MessagesMissed` once it listens again, and `isConnected()` is false in between: a service that keeps a state up to date from the messages reads it again on this event.
+- `size()` only reads: it declares no queue. For `AMQPPubSub` it counts the messages waiting in the subscriptions of this instance.
 
 ## Usage
 

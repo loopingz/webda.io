@@ -50,9 +50,19 @@
             "description": "Exchange name to publish to and consume from",
             "type": "string"
           },
+          "confirm": {
+            "default": true,
+            "description": "Wait for the broker to confirm each message published\n\n`sendMessage` resolves once the broker took the message, and rejects when it did not. Set to false to publish\nwithout waiting: a message sent just before the connection is lost is then lost without any error.",
+            "type": "boolean"
+          },
           "exchange": {
             "$ref": "#/definitions/exchange%232",
             "description": "Exchange"
+          },
+          "persistent": {
+            "default": true,
+            "description": "Publish persistent messages: the durable queues bound to the exchange keep them through a restart of the broker",
+            "type": "boolean"
           },
           "subscription": {
             "default": "",
@@ -113,6 +123,11 @@
         },
         "description": "Configuration for {@link AMQPQueue}",
         "properties": {
+          "confirm": {
+            "default": true,
+            "description": "Wait for the broker to confirm each message sent\n\n`sendMessage` resolves once the broker took the message, and rejects when it did not. Set to false to send\nwithout waiting: a message sent just before the connection is lost is then lost without any error.",
+            "type": "boolean"
+          },
           "idleDelayer": {
             "$ref": "#/definitions/WaitDelayerDefinition",
             "default": {
@@ -130,6 +145,11 @@
             "default": 250,
             "description": "Maximum delay between two receives while the queue stays empty, in milliseconds\n\nIt bounds the extra latency of the first message after an idle period, and the polling rate of an idle\nconsumer (4 receives per second at 250ms).",
             "type": "number"
+          },
+          "persistent": {
+            "default": true,
+            "description": "Send persistent messages: with a durable queue they survive a restart of the broker",
+            "type": "boolean"
           },
           "push": {
             "default": true,

@@ -1521,17 +1521,44 @@ class GraphQLServiceTest extends WebdaApplicationTest {
       for (let i = 0; i < 100 && (await open(clients[0])).name !== "two"; i++) {
         await new Promise(resolve => setTimeout(resolve, 10));
       }
-      assert.strictEqual(service.userSockets.get("test").size, 1);
+      assert.strictEqual(service.userSockets.get("user:test").size, 1);
 
-      // The sockets of a user are added up, the ones without user are not
-      assert.deepStrictEqual(await changeParameters({ GraphQL: { limits: { userOperations: 3 } } }), []);
+      // The sockets of a user are added up, the ones without user are added up for their address
+      const limits = { userOperations: 3, addressOperations: 5 };
+      assert.deepStrictEqual(await changeParameters({ GraphQL: { limits } }), []);
       assert.strictEqual((await open(clients[1])).name, "two");
       assert.deepStrictEqual((await open(clients[1])).codes, ["TOO_MANY_SUBSCRIPTIONS"]);
-      assert.strictEqual(service.userSockets.get("test").size, 2);
-      for (const anonymous of [clients[2], clients[3]]) {
-        for (let i = 0; i < 3; i++) assert.strictEqual((await open(anonymous)).name, "two");
+      assert.strictEqual(service.userSockets.get("user:test").size, 2);
+      for (let i = 0; i < 3; i++) assert.strictEqual((await open(clients[2])).name, "two");
+      for (let i = 0; i < 2; i++) assert.strictEqual((await open(clients[3])).name, "two");
+      const sixth = await open(clients[3]);
+      assert.deepStrictEqual(sixth.codes, ["TOO_MANY_SUBSCRIPTIONS"]);
+      assert.match(sixth.message, /opened without user from an address run at most 5 operations/);
+      assert.deepStrictEqual([...service.userSockets.keys()], ["user:test", "address:127.0.0.1"]);
+      assert.strictEqual(service.userSockets.get("address:127.0.0.1").size, 2);
+      // The sockets whose address is not known are added up together
+      const unknown = { subscriptions: { one: {} } };
+      assert.strictEqual(service.refuseSocketOperation(unknown), undefined);
+      assert.strictEqual(service.userSockets.get("address:").size, 1);
+      service.forgetSocket(unknown);
+      assert.strictEqual(service.userSockets.has("address:"), false);
+
+      // The node opens a bounded number of sockets, whoever asks
+      assert.deepStrictEqual(await changeParameters({ GraphQL: { limits: { ...limits, sockets: 4 } } }), []);
+      const refused = new WebSocket(await this.wsUrl(), "graphql-transport-ws");
+      refused.on("error", () => {});
+      const status = await new Promise(resolve =>
+        refused.once("unexpected-response", (_req, res) => resolve(res.statusCode)).once("open", () => resolve("open"))
+      );
+      refused.terminate();
+      assert.strictEqual(status, 503);
+      await clients.pop()!.dispose();
+      for (let i = 0; i < 100 && service.wss.clients.size > 3; i++) {
+        await new Promise(resolve => setTimeout(resolve, 10));
       }
-      assert.deepStrictEqual([...service.userSockets.keys()], ["test"]);
+      const accepted = new WebSocket(await this.wsUrl(), "graphql-transport-ws");
+      await new Promise((resolve, reject) => accepted.once("open", resolve).once("error", reject));
+      accepted.close();
     } finally {
       await Promise.all(clients.map(client => client.dispose()));
       await changeParameters({});

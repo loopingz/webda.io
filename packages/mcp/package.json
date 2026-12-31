@@ -13,7 +13,6 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.3",
-    "@webda/utils": "workspace:*",
     "@webda/workout": "workspace:*"
   },
   "peerDependencies": {
@@ -41,7 +40,10 @@
   "publishConfig": {
     "access": "public"
   },
-  "license": "LGPL-3.0-only",
+  "license": "MIT",
+  "engines": {
+    "node": "^24.24.0 || >=26.15.0"
+  },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/loopingz/webda.io.git",

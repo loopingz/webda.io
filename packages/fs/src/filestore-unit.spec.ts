@@ -13,7 +13,8 @@ import {
   checkIncrements,
   checkQueries,
   checkSharedFormerKeys,
-  JoinedKeyRecord
+  JoinedKeyRecord,
+  checkPagingUnderDeletes
 } from "@webda/core/lib/test";
 
 /** Schemaless model of the query and value checks */
@@ -137,6 +138,13 @@ class FileBackedMapTest {
     // Should not throw if folder already exists
     this.store.createFolder(this.store.getParameters().folder);
     assert.ok(fs.existsSync(this.tmpDir));
+  }
+
+  @test
+  async pagesSurviveDeletes() {
+    await runWithInstanceStorage({}, async () => {
+      await checkPagingUnderDeletes(this.store.getRepository(ContractRow as any));
+    });
   }
 
   @test

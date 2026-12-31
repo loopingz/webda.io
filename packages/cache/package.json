@@ -67,5 +67,6 @@
   },
   "dependencies": {
     "@webda/decorators": "workspace:^"
-  }
+  },
+  "license": "MIT"
 }

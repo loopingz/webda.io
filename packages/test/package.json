@@ -64,7 +64,7 @@
   "engines": {
     "node": "^24.24.0 || >=26.15.0"
   },
-  "license": "LGPL-3.0-only",
+  "license": "MIT",
   "peerDependencies": {
     "vitest": "^4.1.2 || ^5.1.0"
   }

@@ -20,6 +20,9 @@ jobs:
       # Tags, releases and the branch of the release pull request
       contents: write
       pull-requests: write
+      # SLSA Level 3 / npm provenance attestation & OIDC trusted publishing
+      id-token: write
+      attestations: write
     outputs:
       releases_created: ${{ steps.release.outputs.releases_created }}
     steps:
@@ -55,7 +58,35 @@ jobs:
 
       - name: Build
         if: ${{ steps.release.outputs.releases_created == 'true' || inputs.publish_ref }}
-        run: pnpm install && pnpm run build
+        run: pnpm install --frozen-lockfile && pnpm run build
+
+      # Generate CycloneDX SBOM & attest build provenance (SLSA)
+      - name: Generate release SBOM
+        if: ${{ steps.release.outputs.releases_created == 'true' || inputs.publish_ref }}
+        run: |
+          node -e '
+            const fs = require("fs");
+            const manifest = JSON.parse(fs.readFileSync(".release-please-manifest.json", "utf8"));
+            const components = Object.entries(manifest).map(([dir, version]) => {
+              const pkg = JSON.parse(fs.readFileSync(`${dir}/package.json`, "utf8"));
+              return { type: "library", name: pkg.name, version: pkg.version, purl: `pkg:npm/${encodeURIComponent(pkg.name)}@${pkg.version}`, licenses: pkg.license ? [{ license: { id: pkg.license } }] : [] };
+            });
+            fs.writeFileSync("webda-sbom.cdx.json", JSON.stringify({ bomFormat: "CycloneDX", specVersion: "1.5", version: 1, components }, null, 2));
+          '
+
+      - name: Attest build provenance
+        if: ${{ steps.release.outputs.releases_created == 'true' || inputs.publish_ref }}
+        uses: actions/attest-build-provenance@a2bbfa25375fe432b6a289bc6b6cd05ecd0c4c32 # v3.0.0
+        with:
+          subject-path: "webda-sbom.cdx.json"
+
+      - name: Upload SBOM artifact
+        if: ${{ steps.release.outputs.releases_created == 'true' || inputs.publish_ref }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-sbom-${{ github.sha }}
+          path: webda-sbom.cdx.json
+          retention-days: 90
 
       # Publishes only the packages tagged on this commit, each under its own dist-tag (beta, rc... or latest)
       - name: Publish project
@@ -63,6 +94,7 @@ jobs:
         run: .release-tools/scripts/publish-release.sh
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+          NPM_CONFIG_PROVENANCE: "true"
 
       # A one-shot `release-as` (set by `pnpm release-as`) is removed inside the release PR,
       # so merging the release clears it from the base branch. release-please rewrites its

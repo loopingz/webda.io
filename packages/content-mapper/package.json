@@ -19,33 +19,33 @@
   "exports": {
     ".": {
       "types": "./lib/index.d.ts",
-      "import": "./lib/index.js",
-      "node": "./lib/index.js"
+      "node": "./lib/index.js",
+      "import": "./lib/index.js"
     },
     "./coercions": {
       "types": "./lib/coercions.d.ts",
+      "node": "./lib/coercions.js",
       "import": "./lib/coercions.js",
-      "require": "./lib/coercions.js",
-      "node": "./lib/coercions.js"
+      "require": "./lib/coercions.js"
     },
     "./vite": {
       "types": "./lib/vite.d.ts",
-      "import": "./lib/vite.js",
-      "node": "./lib/vite.js"
+      "node": "./lib/vite.js",
+      "import": "./lib/vite.js"
     },
     "./server": {
       "types": "./lib/server.d.ts",
-      "import": "./lib/server.js",
-      "node": "./lib/server.js"
+      "node": "./lib/server.js",
+      "import": "./lib/server.js"
     },
     "./schema-worker": {
       "types": "./lib/schema/worker.d.ts",
-      "import": "./lib/schema/worker.js",
-      "node": "./lib/schema/worker.js"
+      "node": "./lib/schema/worker.js",
+      "import": "./lib/schema/worker.js"
     },
     "./schema-worker-cli": {
-      "import": "./lib/schema/worker-cli.js",
-      "node": "./lib/schema/worker-cli.js"
+      "node": "./lib/schema/worker-cli.js",
+      "import": "./lib/schema/worker-cli.js"
     }
   },
   "typescript": {
@@ -92,5 +92,5 @@
   "engines": {
     "node": "^24.24.0 || >=26.15.0"
   },
-  "license": "LGPL-3.0-only"
+  "license": "MIT"
 }

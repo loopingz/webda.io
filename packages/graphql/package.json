@@ -65,7 +65,7 @@
     "url": "git+https://github.com/loopingz/webda.io.git",
     "directory": "packages/graphql"
   },
-  "license": "LGPL-3.0-only",
+  "license": "MIT",
   "nx": {
     "implicitDependencies": [
       "@webda/core",

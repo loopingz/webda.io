@@ -30,9 +30,7 @@
   "dependencies": {
     "@webda/core": "workspace:*",
     "@webda/models": "workspace:*",
-    "@webda/ql": "workspace:*",
-    "@webda/utils": "workspace:*",
-    "@webda/workout": "workspace:*"
+    "@webda/utils": "workspace:*"
   },
   "files": [
     "lib",
@@ -50,6 +48,7 @@
     "@vitest/coverage-v8": "^5.1.2",
     "@webda/compiler": "workspace:^",
     "@webda/content-mapper": "workspace:*",
+    "@webda/ql": "workspace:*",
     "@webda/test": "workspace:*",
     "jscodeshift": "^17.4.1",
     "skott": "^0.35.12",
@@ -68,5 +67,5 @@
       "@webda/sqlite"
     ]
   },
-  "license": "LGPL-3.0-only"
+  "license": "MIT"
 }

@@ -1,6 +1,8 @@
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
-import { InvalidPageTokenError, keyToken, readPageToken } from "./pagetoken.js";
+import { InvalidPageTokenError, keyOrderPaging, keyToken, readPageToken } from "./pagetoken.js";
+import { checkPagingUnderDeletes } from "./conformance.js";
+import { MemoryRepository } from "./memory.js";
 import { TypeIndexedMap } from "./typeindexedmap.js";
 
 @suite
@@ -22,6 +24,44 @@ class PageTokenTest {
         (err: any) => err.getResponseCode() === 400 && err.code === "INVALID_PAGE_TOKEN"
       );
     }
+  }
+
+  @test
+  async pagesByKey() {
+    const place = keyOrderPaging.placeOf("b");
+    assert.deepStrictEqual(readPageToken(keyToken(place), 3).after, place);
+    // The key itself may be gone
+    assert.deepStrictEqual(keyOrderPaging.after(["a", "c", "d"], place), ["c", "d"]);
+    assert.strictEqual(keyOrderPaging.after(["a"], [1, 0, "key"]), undefined);
+    /** Model without schema */
+    class Row {
+      uuid: string;
+      /**
+       * @param data - initial data
+       */
+      constructor(data?: any) {
+        Object.assign(this, data);
+      }
+    }
+    // A map with places, and a map listing its keys in their order
+    const sorted = Object.assign(new Map<string, string>(), keyOrderPaging);
+    for (const storage of [undefined, sorted]) {
+      const repo: any = new MemoryRepository(Row as any, ["uuid"], undefined, storage as any);
+      await checkPagingUnderDeletes(repo);
+      assert.strictEqual((await repo.query("")).results.length, 0);
+    }
+    await assert.rejects(
+      () =>
+        new MemoryRepository(Row as any, ["uuid"], undefined, sorted as any).query(
+          `OFFSET "${keyToken([1, 0, "key"])}"`
+        ),
+      InvalidPageTokenError
+    );
+    // Without them a page counts the entries before it: it misses one for each entry deleted since
+    await assert.rejects(
+      () => checkPagingUnderDeletes(new MemoryRepository(Row as any, ["uuid"], undefined, new Map() as any) as any),
+      assert.AssertionError
+    );
   }
 
   @test

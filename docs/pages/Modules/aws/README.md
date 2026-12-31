@@ -64,6 +64,38 @@ pnpm add @webda/aws
 }
 ```
 
+## Queries of the `DynamoStore`
+
+A query is a `Scan` of the table, which reads every item, unless its filter has an `=` on the key of the table or on
+the hash key of a global index declared in `globalIndexes`:
+
+```json
+"taskStore": {
+  "type": "Webda/DynamoStore",
+  "table": "my-app-tasks",
+  "globalIndexes": {
+    "ByProject": { "key": "project" },
+    "ByProjectAndDate": { "key": "project", "sort": "createdAt" }
+  }
+}
+```
+
+| Query                                                         | Request                                                          |
+| ------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `project = 'p1'`                                              | `Query` on `ByProject`                                           |
+| `project = 'p1' AND createdAt > '2026-01-01'`                 | `Query` on `ByProjectAndDate`, the range as key condition        |
+| `project = 'p1' AND createdAt IS NOT NULL ORDER BY createdAt` | `Query` on `ByProjectAndDate`, sorted by DynamoDB                |
+| `project = 'p1' ORDER BY createdAt`                           | `Query` on `ByProject`, every match read and sorted by the store |
+| `status = 'open'`                                             | `Scan`                                                           |
+
+DynamoDB keeps an item out of an index when it lacks one of its keys. An index with a `sort` key is therefore read only
+by a query that also compares that attribute (any operator but `IS NULL`), which no item without it matches. Without
+such a condition the query reads an index on the same hash key that has no sort key, and a `Scan` of the table when
+there is none: declare the index without sort key for the queries on the hash key alone. An `ORDER BY` that DynamoDB
+does not apply is sorted by the store, on every match.
+
+An empty text and a `null` are not values of a key of an index: the attribute is not stored, and reads as missing.
+
 ## Requests of the `LambdaServer`
 
 | Parameter               | Default             | Description                                                                                                |

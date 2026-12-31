@@ -40,6 +40,27 @@ To define the LIMIT just add LIMIT
 
 WebdaQL also parses `SELECT f1, f2 [WHERE ...]`, `DELETE [WHERE ...] [LIMIT n]` and `UPDATE SET a = v [WHERE ...] [LIMIT n]` (uppercase keywords only). The Query operations exposed to clients (REST, gRPC, MCP, GraphQL) take a filter only and refuse them with a 400. DELETE and UPDATE run through `useRepository(Model).deleteMany()` / `updateMany()`, which bypass events, hooks, validation and permissions. See [Statements](../../Modules/ql/Statements.md).
 
+## Relational Queries (`RelationalWebdaQL`)
+
+On relational stores (`PostgresRelationalStore`, `SQLiteRelationalStore`), WebdaQL supports filtering and ordering
+across declared model relationships directly in SQL:
+
+- **Single- and multi-hop `BelongTo` / `RelateTo` paths** (up to 4 hops deep):
+  ```sql
+  author.verified = TRUE AND author.org.tier = 'enterprise' ORDER BY author.name ASC LIMIT 20
+  ```
+  Generates deduplicated `LEFT JOIN` clauses (one join per unique relation hop path), automatically qualifies base
+  table columns to avoid name collisions (`uuid`, `name`, `__type`), and applies target model type filters in the
+  `ON` clause.
+- **`OneToMany` (`ModelsMapped`) relation paths**:
+  ```sql
+  posts.published = TRUE
+  ```
+  Translates into a correlated `EXISTS (SELECT 1 FROM ...)` subquery on the child table so parent rows are never
+  duplicated.
+- **`count()`, `deleteMany()`, and `updateMany()`**: Also support relation-path filters via joins or correlated
+  `EXISTS` subqueries, with strict path validation and parameterized SQL values.
+
 ## Aggregation
 
 `SELECT status, COUNT(*) AS n, SUM(points) AS total WHERE ... GROUP BY status ORDER BY total DESC LIMIT 10` parses

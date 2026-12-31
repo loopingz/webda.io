@@ -42,8 +42,13 @@ fi
 
 for DIST_TAG in "${!FILTERS[@]}"; do
   # Already published versions are skipped by pnpm, so a re-run only publishes what is missing.
-  # Scoped packages default to private on npm: a new package without publishConfig.access would fail
-  CMD="pnpm -r ${FILTERS[$DIST_TAG]} publish --no-git-checks --access public --tag $DIST_TAG"
+  # Scoped packages default to private on npm: a new package without publishConfig.access would fail.
+  # In GitHub Actions with `id-token: write`, `--provenance` signs packages with SLSA build provenance.
+  PROVENANCE_FLAG=""
+  if [ "${GITHUB_ACTIONS:-}" = "true" ] || [ "${NPM_CONFIG_PROVENANCE:-}" = "true" ]; then
+    PROVENANCE_FLAG="--provenance"
+  fi
+  CMD="pnpm -r ${FILTERS[$DIST_TAG]} publish --no-git-checks --access public $PROVENANCE_FLAG --tag $DIST_TAG"
   echo "$CMD"
   [ -n "${DRY_RUN:-}" ] || $CMD
 done

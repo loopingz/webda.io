@@ -52,7 +52,6 @@
   "dependencies": {
     "@webda/core": "workspace:*",
     "@webda/utils": "workspace:*",
-    "@webda/workout": "workspace:*",
     "json-schema-to-typescript": "^16.0.0"
   },
   "devDependencies": {
@@ -120,5 +119,5 @@
   "engines": {
     "node": "^24.24.0 || >=26.15.0"
   },
-  "license": "LGPL-3.0-only"
+  "license": "MIT"
 }

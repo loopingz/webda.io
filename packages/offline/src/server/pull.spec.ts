@@ -1,7 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { vi } from "vitest";
-import { useDynamicService, useRepository } from "@webda/core";
+import { scanBudget, ScanBudget, setScanLimits, useDynamicService, useRepository } from "@webda/core";
 import { Note, SyncTest, Tag } from "../../test/fixture.js";
 import type { SyncService } from "./sync.service.js";
 import { SyncChange } from "./syncchange.model.js";
@@ -375,6 +375,162 @@ class PullTest extends SyncTest {
       ["Test/Note"]
     );
     assert.ok(!notesOnly.evicts.some(e => e.model === "Test/Tag"));
+  }
+
+  @test
+  async changeLogIsReadByModelInOrder() {
+    const scopes = [...MINE, { model: "Test/Tag" }];
+    const cursor = await this.start(scopes);
+    const created: string[] = [];
+    for (let i = 0; i < 4; i++) {
+      created.push((await Note.create({ title: `n${i}`, status: "open" } as any)).uuid);
+      created.push((await Tag.create({ name: `t${i}` } as any)).uuid);
+    }
+    const queries: string[] = [];
+    const budgets = new Set<unknown>();
+    const query = SyncChange.query.bind(SyncChange);
+    const spy = vi.spyOn(SyncChange, "query").mockImplementation(async (...args: any[]) => {
+      queries.push(String(args[0]));
+      budgets.add(scanBudget());
+      return (query as any)(...args);
+    });
+    try {
+      // One query per model, on its key and a range of seq, under one budget
+      const first = await this.op("Sync.Pull", { scopes, cursor, limit: 3 });
+      assert.strictEqual(queries.length, 2);
+      assert.match(queries[0], /^subjectModel = .Test\/Note. AND seq > .* ORDER BY seq ASC LIMIT 3$/);
+      assert.match(queries[1], /^subjectModel = .Test\/Tag. AND seq > /);
+      assert.strictEqual(budgets.size, 1);
+      assert.ok([...budgets][0] instanceof ScanBudget);
+      // The pages follow the log, whatever the model
+      const seen = first.upserts.map(u => u.ref.key);
+      assert.deepStrictEqual(seen, created.slice(0, 3));
+      let res = first;
+      while (res.hasMore) {
+        res = await this.op("Sync.Pull", { scopes, cursor: res.cursor, limit: 3 });
+        seen.push(...res.upserts.map(u => u.ref.key));
+      }
+      assert.deepStrictEqual([...new Set(seen)], created);
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  @test
+  async changeLogReadFollowsAShortPage() {
+    const scopes = [...MINE, { model: "Test/Tag" }];
+    const cursor = await this.start(scopes);
+    const tags = [];
+    for (let i = 0; i < 5; i++) tags.push(await Tag.create({ name: `t${i}` } as any));
+    const query = SyncChange.query.bind(SyncChange);
+    const asked: string[] = [];
+    // A store that ends its pages after two entries, or with none, while its budget is not spent
+    const spy = vi.spyOn(SyncChange, "query").mockImplementation(async (...args: any[]) => {
+      const q = String(args[0]);
+      if (!q.includes("Test/Tag")) return (query as any)(...args);
+      asked.push(q);
+      const from = Number(/OFFSET ['"](\d+)['"]/.exec(q)?.[1] ?? 0);
+      const all = (await (query as any)(q.replace(/ LIMIT \d+( OFFSET .*)?$/, " LIMIT 100"))).results;
+      const limit = Number(/LIMIT (\d+)/.exec(q)![1]);
+      const size = asked.length === 2 ? 0 : Math.min(2, limit);
+      const next = from + size;
+      return { results: all.slice(from, next), continuationToken: next < all.length ? String(next) : undefined };
+    });
+    try {
+      const res = await this.op("Sync.Pull", { scopes, cursor });
+      assert.deepStrictEqual(
+        res.upserts.map(u => u.ref.key),
+        tags.map(t => t.uuid)
+      );
+      assert.strictEqual(res.hasMore, false);
+      assert.ok(asked.length >= 4, "the tokens of the short pages are followed");
+    } finally {
+      spy.mockRestore();
+    }
+  }
+
+  @test
+  async changeLogReadStopsWithItsBudget() {
+    const scopes = [...MINE, { model: "Test/Tag" }];
+    this.sync.getParameters().pageSize = 500;
+    const cursor = await this.start(scopes);
+    const tags = [await Tag.create({ name: "t0" } as any)];
+    const note = await Note.create({ title: "n", status: "open" } as any);
+    tags.push(await Tag.create({ name: "t1" } as any));
+    const query = SyncChange.query.bind(SyncChange);
+    const spend = () => scanBudget()!.take(scanBudget()!.limits.maxItems);
+    // A store that spent its budget after one entry of the tags
+    const spy = vi.spyOn(SyncChange, "query").mockImplementation(async (...args: any[]) => {
+      const page = await (query as any)(...args);
+      if (!String(args[0]).includes("Test/Tag")) return page;
+      spend();
+      return { results: page.results.slice(0, 1), continuationToken: "more" };
+    });
+    try {
+      // The page ends where the read of the tags stopped: the note written after it is for the next one
+      const res = await this.op("Sync.Pull", { scopes, cursor });
+      assert.deepStrictEqual(
+        res.upserts.map(u => u.ref.key),
+        [tags[0].uuid]
+      );
+      assert.strictEqual(res.hasMore, true);
+      spy.mockRestore();
+      const next = await this.op("Sync.Pull", { scopes, cursor: res.cursor });
+      assert.deepStrictEqual(
+        next.upserts.map(u => u.ref.key),
+        [note.uuid, tags[1].uuid]
+      );
+      assert.strictEqual(next.hasMore, false);
+    } finally {
+      spy.mockRestore();
+    }
+    // Every model stopped: the page ends at the first of these places, whatever the order of the scopes
+    const all = vi.spyOn(SyncChange, "query").mockImplementation(async (...args: any[]) => {
+      const page = await (query as any)(...args);
+      spend();
+      return { results: page.results.slice(0, 1), continuationToken: "more" };
+    });
+    try {
+      for (const ordered of [scopes, [...scopes].reverse()]) {
+        const res = await this.op("Sync.Pull", { scopes: ordered, cursor });
+        assert.deepStrictEqual(
+          res.upserts.map(u => u.ref.key),
+          [tags[0].uuid]
+        );
+        assert.strictEqual(res.hasMore, true);
+      }
+    } finally {
+      all.mockRestore();
+    }
+    // No entry is reached: the pull fails instead of answering a page that never moves
+    const stuck = vi.spyOn(SyncChange, "query").mockImplementation(async (...args: any[]) => {
+      const page = await (query as any)(...args);
+      if (!String(args[0]).includes("Test/Tag")) return page;
+      spend();
+      return { results: [], continuationToken: "more" };
+    });
+    try {
+      await assert.rejects(() => this.op("Sync.Pull", { scopes, cursor }), /reads too many entries/);
+    } finally {
+      stuck.mockRestore();
+    }
+    // A store that sorts the log itself refuses to sort more than the budget reads
+    setScanLimits({ maxItems: 2 });
+    try {
+      await assert.rejects(
+        () => this.sync.pull(scopes, cursor),
+        (err: any) => err.code === "SYNC_LOG_SCAN"
+      );
+    } finally {
+      setScanLimits();
+    }
+    // Any other error of the store is its own
+    const failing = vi.spyOn(SyncChange, "query").mockRejectedValue(new Error("store down"));
+    try {
+      await assert.rejects(() => this.sync.pull(scopes, cursor), /store down/);
+    } finally {
+      failing.mockRestore();
+    }
   }
 
   @test

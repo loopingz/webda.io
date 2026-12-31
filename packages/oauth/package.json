@@ -31,8 +31,7 @@
   "dependencies": {
     "@webda/core": "workspace:*",
     "@webda/models": "workspace:*",
-    "@webda/utils": "workspace:*",
-    "@webda/workout": "workspace:*"
+    "@webda/utils": "workspace:*"
   },
   "files": [
     "lib",
@@ -71,5 +70,5 @@
       "@webda/core"
     ]
   },
-  "license": "LGPL-3.0-only"
+  "license": "MIT"
 }

@@ -19,6 +19,8 @@ import {
   SimpleUser
 } from "@webda/core";
 import {
+  checkPagingUnderDeletes,
+  QUERY_DATASET,
   checkCompareAndSet,
   checkConditionalWrites,
   checkPathPatches,
@@ -182,9 +184,11 @@ class DynamoDBTest extends WebdaAwsTest {
 
   /**
    * @param identifier - the model identifier
-   * @returns a repository of a new model on the table of the store
+   * @param table - the table, the one of the store by default
+   * @param globalIndexes - the global indexes of the table
+   * @returns a repository of a new model on the table
    */
-  sharedRepository(identifier: string): any {
+  sharedRepository(identifier: string, table: string = "webda-test-users", globalIndexes?: any): any {
     /** Model without schema */
     class Shared {
       static Metadata = { Identifier: identifier, Subclasses: [] as any[] };
@@ -196,7 +200,7 @@ class DynamoDBTest extends WebdaAwsTest {
         Object.assign(this, data);
       }
     }
-    return new DynamoRepository(Shared as any, ["uuid"], (<any>this.store)._client, "webda-test-users");
+    return new DynamoRepository(Shared as any, ["uuid"], (<any>this.store)._client, table, globalIndexes);
   }
 
   @test
@@ -235,6 +239,111 @@ class DynamoDBTest extends WebdaAwsTest {
   @test
   async queryConformance() {
     await checkQueries(this.sharedRepository("Test/Queries"));
+  }
+
+  @test
+  async queryConformanceWithIndex() {
+    await install(
+      "webda-test-query-kinds",
+      [
+        {
+          IndexName: "Kinds",
+          KeySchema: [
+            { AttributeName: "kind", KeyType: "HASH" },
+            { AttributeName: "score", KeyType: "RANGE" }
+          ],
+          Projection: { ProjectionType: "ALL" },
+          ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 5 }
+        }
+      ],
+      [
+        { AttributeName: "kind", AttributeType: "S" },
+        { AttributeName: "score", AttributeType: "N" }
+      ]
+    );
+    const repo = this.sharedRepository("Test/IndexedQueries", "webda-test-query-kinds", {
+      Kinds: { key: "kind", sort: "score" }
+    });
+    await repo.__clean();
+    await checkQueries(repo);
+
+    for (const row of QUERY_DATASET) {
+      await repo.create(structuredClone(row));
+    }
+    const client = repo["client"];
+    const requests: string[] = [];
+    const { scan, query } = client;
+    client.scan = (...args: any[]) => (requests.push("scan"), scan.call(client, ...args));
+    client.query = (...args: any[]) => (requests.push(`query ${args[0].IndexName}`), query.call(client, ...args));
+    const uuids = async (q: string) => {
+      requests.length = 0;
+      return (await repo.query(q)).results.map((r: any) => r.uuid);
+    };
+    try {
+      // An item without the sort key is not in the index: the index is not read for a query that may match it
+      assert.deepStrictEqual((await uuids("kind = 'bug'")).sort(), ["q01", "q02", "q07", "q10"]);
+      assert.deepStrictEqual(requests, ["scan"]);
+      assert.deepStrictEqual(await uuids("kind = 'bug' ORDER BY score ASC"), ["q07", "q01", "q02", "q10"]);
+      assert.deepStrictEqual(await uuids("kind = 'bug' ORDER BY score DESC"), ["q10", "q02", "q01", "q07"]);
+      assert.deepStrictEqual(await uuids("kind = 'bug' AND score IS NULL"), ["q07"]);
+      assert.deepStrictEqual(requests, ["scan"]);
+      // A comparison of the sort key matches no item without it: the index holds every match
+      assert.deepStrictEqual(await uuids("kind = 'bug' AND score > 9 ORDER BY score DESC"), ["q10", "q02"]);
+      assert.deepStrictEqual(requests, ["query Kinds"]);
+      assert.deepStrictEqual(await uuids("kind = 'bug' AND score <= 10 ORDER BY score ASC"), ["q01", "q02"]);
+      assert.deepStrictEqual(requests, ["query Kinds"]);
+      // The pages of the index continue after its keys
+      const first = await repo.query("kind = 'bug' AND score >= 9 ORDER BY score ASC LIMIT 2");
+      assert.deepStrictEqual(
+        first.results.map((r: any) => r.uuid),
+        ["q01", "q02"]
+      );
+      assert.deepStrictEqual(
+        await uuids(`kind = 'bug' AND score >= 9 ORDER BY score ASC LIMIT 2 OFFSET "${first.continuationToken}"`),
+        ["q10"]
+      );
+      assert.deepStrictEqual(requests, ["query Kinds"]);
+      assert.deepStrictEqual(await uuids("kind = 'bug' AND score IN [9, 10] ORDER BY score DESC"), ["q02", "q01"]);
+      assert.deepStrictEqual(requests, ["query Kinds"]);
+      assert.deepStrictEqual((await uuids("kind = 'feature' AND score IS NOT NULL")).sort(), ["q03", "q04", "q09"]);
+      assert.deepStrictEqual(requests, ["query Kinds"]);
+    } finally {
+      client.scan = scan;
+      client.query = query;
+    }
+    // A null is not a value of the key of an index either: the attribute is not stored
+    await repo.patch("q01", { score: null });
+    assert.strictEqual((await repo.get("q01")).score, undefined);
+    assert.deepStrictEqual((await uuids("kind = 'bug' AND score IS NULL")).sort(), ["q01", "q07"]);
+    await repo.__clean();
+  }
+
+  @test
+  async pagesSurviveDeletes() {
+    await checkPagingUnderDeletes(this.sharedRepository("Test/Pages"));
+  }
+
+  @test
+  indexOfAQuery() {
+    const repo = this.sharedRepository("Test/Indexes", "webda-test-users", {
+      ByDate: { key: "project", sort: "createdAt" },
+      ByProject: { key: "project" },
+      ByOwner: { key: "owner", sort: "rank" }
+    });
+    const index = (query: string) => repo["keyCondition"](WebdaQL.parse(query).filter)?.index;
+    // Every item with the hash key is in the index without sort key
+    assert.strictEqual(index("project = 'p1'"), "ByProject");
+    assert.strictEqual(index("project = 'p1' AND createdAt IS NULL"), "ByProject");
+    assert.strictEqual(index("project = 'p1' AND other.createdAt > 'a'"), "ByProject");
+    // A comparison of the sort key is a key condition of its index
+    assert.strictEqual(index("project = 'p1' AND createdAt > 'a'"), "ByDate");
+    assert.strictEqual(index("createdAt IS NOT NULL AND project = 'p1'"), "ByDate");
+    // No index holds every match: a Scan
+    assert.strictEqual(repo["keyCondition"](WebdaQL.parse("owner = 'o1'").filter), undefined);
+    assert.strictEqual(index("owner = 'o1' AND rank != 3"), "ByOwner");
+    assert.strictEqual(repo["sortsNatively"](WebdaQL.parse("owner = 'o1' ORDER BY rank ASC")), false);
+    assert.strictEqual(repo["sortsNatively"](WebdaQL.parse("owner = 'o1' AND rank > 1 ORDER BY rank ASC")), true);
+    assert.strictEqual(repo["sortsNatively"](WebdaQL.parse("project = 'p1' ORDER BY createdAt ASC")), false);
   }
 
   @test

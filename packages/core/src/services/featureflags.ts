@@ -5,6 +5,9 @@ import { useInstanceStorage } from "../core/instancestorage.js";
 import { useContext } from "../contexts/execution.js";
 import { useLog } from "@webda/workout";
 import type { OperationRule } from "../core/operationrules.js";
+import { emitCoreEvent } from "../events/events.js";
+import { useMetric } from "../metrics/metrics.js";
+import { Counter } from "prom-client";
 
 /**
  * Whether an operation id matches a transport pattern
@@ -261,7 +264,30 @@ export async function isFeatureEnabled(
 }
 
 /**
+ * Find the feature flag that turns an operation off for a context
+ * @param context - execution context
+ * @param operationId - operation identifier
+ * @param operation - optional operation definition
+ * @returns the first flag of the operation that is off, undefined when the operation is enabled (or has no flags)
+ */
+export async function getDisablingFeatureFlag(
+  context: OperationContext,
+  operationId: string,
+  operation?: OperationDefinition
+): Promise<string | undefined> {
+  for (const flag of getOperationFeatureFlags(operationId, operation)) {
+    if (!(await isFeatureEnabled(flag, { context, operationId }))) {
+      return flag;
+    }
+  }
+  return undefined;
+}
+
+/**
  * Check whether all feature flags for an operation are enabled for the given context
+ *
+ * It reports nothing: for a listing, or a check that is not a call. A transport that refuses a call itself asks
+ * {@link isOperationCallEnabled}.
  * @param context - execution context
  * @param operationId - operation identifier
  * @param operation - optional operation definition
@@ -272,15 +298,48 @@ export async function isOperationEnabled(
   operationId: string,
   operation?: OperationDefinition
 ): Promise<boolean> {
-  const flags = getOperationFeatureFlags(operationId, operation);
-  if (flags.length === 0) {
+  return (await getDisablingFeatureFlag(context, operationId, operation)) === undefined;
+}
+
+/**
+ * Report the call of an operation a feature flag turns off: the `Webda.OperationDisabled` event and the
+ * `operation_disabled_total` metric, the same whichever transport carried the call
+ * @param context - execution context
+ * @param operationId - operation identifier
+ * @param flag - the flag that is off
+ */
+export function reportOperationDisabled(context: OperationContext, operationId: string, flag: string): void {
+  emitCoreEvent("Webda.OperationDisabled", { context, operationId, flag });
+  try {
+    useMetric<Counter>(Counter, {
+      name: "operation_disabled_total",
+      help: "Total number of disabled operation calls",
+      labelNames: ["operation", "flag"]
+    })?.inc?.({ operation: operationId, flag });
+  } catch {
+    // Metrics optional / not initialized
+  }
+}
+
+/**
+ * {@link isOperationEnabled} for a call that is being made: a disabled operation is reported
+ * ({@link reportOperationDisabled}), as `callOperation` reports it
+ *
+ * For a transport that answers a disabled operation without calling `callOperation`.
+ * @param context - execution context
+ * @param operationId - operation identifier
+ * @param operation - optional operation definition
+ * @returns true if the operation is enabled (or has no flags), false otherwise
+ */
+export async function isOperationCallEnabled(
+  context: OperationContext,
+  operationId: string,
+  operation?: OperationDefinition
+): Promise<boolean> {
+  const flag = await getDisablingFeatureFlag(context, operationId, operation);
+  if (flag === undefined) {
     return true;
   }
-  for (const flag of flags) {
-    const enabled = await isFeatureEnabled(flag, { context, operationId });
-    if (!enabled) {
-      return false;
-    }
-  }
-  return true;
+  reportOperationDisabled(context, operationId, flag);
+  return false;
 }

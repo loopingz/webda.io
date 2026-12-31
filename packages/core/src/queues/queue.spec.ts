@@ -69,7 +69,10 @@ class QueueTest extends WebdaApplicationTest {
     await queue.sendMessage({ poison: true });
     await queue.sendMessage({ poison: false });
     for (let delivery = 1; delivery <= 2; delivery++) {
-      const messages = [...(await queue.receiveMessage()), ...(await queue.receiveMessage())];
+      // A queue does not promise the order of two messages sent together
+      const messages = [...(await queue.receiveMessage()), ...(await queue.receiveMessage())].sort(
+        (a, b) => Number(b.Message.poison) - Number(a.Message.poison)
+      );
       assert.deepStrictEqual(
         messages.map(msg => msg.Message),
         [{ poison: true }, { poison: false }],

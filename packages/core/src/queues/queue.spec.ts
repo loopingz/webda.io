@@ -57,6 +57,43 @@ class QueueTest extends WebdaApplicationTest {
       assert.strictEqual(await queue.size(), 0);
     }
   }
+
+  /**
+   * A message that is never deleted is delivered `maxDeliveries` times, then moved to the dead-letter queue
+   *
+   * @param queue - a queue with `maxDeliveries: 2` and `dead` as its `deadLetterQueue`
+   * @param dead - the dead-letter queue
+   * @param expire - waits until a message received is visible again
+   */
+  async poison(queue, dead, expire: () => Promise<void>) {
+    await queue.sendMessage({ poison: true });
+    await queue.sendMessage({ poison: false });
+    for (let delivery = 1; delivery <= 2; delivery++) {
+      const messages = [...(await queue.receiveMessage()), ...(await queue.receiveMessage())];
+      assert.deepStrictEqual(
+        messages.map(msg => msg.Message),
+        [{ poison: true }, { poison: false }],
+        `Delivery ${delivery}`
+      );
+      if (delivery === 2) {
+        // Deleted in time: it never reaches the dead-letter queue
+        await queue.deleteMessage(messages[1].ReceiptHandle);
+      }
+      await expire();
+    }
+    // Not delivered a third time
+    assert.deepStrictEqual(await queue.receiveMessage(), []);
+    const moved = await dead.receiveMessage();
+    assert.deepStrictEqual(
+      moved.map(msg => msg.Message),
+      [{ poison: true }]
+    );
+    await dead.deleteMessage(moved[0].ReceiptHandle);
+    assert.deepStrictEqual(await dead.receiveMessage(), []);
+    await expire();
+    // Gone from the queue
+    assert.deepStrictEqual(await queue.receiveMessage(), []);
+  }
 }
 
 export { QueueTest };

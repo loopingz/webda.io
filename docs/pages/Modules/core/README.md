@@ -68,7 +68,7 @@ Shared infrastructure available to all services.
 - **Logger** -- Structured logging with per-service context. Backed by `@webda/workout`.
 - **Metrics** -- Prometheus integration via `prom-client`. `useMetric()` creates Counters, Gauges, and Histograms with automatic service labels.
 - **Cache** -- Decorator-based caching at four scopes: `@ProcessCache()` (global), `@InstanceCache()` (per Core), `@SessionCache()` (per session, carried by a session kept on the server), `@ContextCache()` (per request).
-- **Queue** -- Message queue consumer pattern with configurable parallelism, retry backoff, and metrics. Extend for SQS, AMQP, etc.
+- **Queue** -- Message queue consumer pattern with configurable parallelism, retry backoff, and metrics. Extend for SQS, AMQP, etc. See [Queues and poison messages](Queues.md).
 - **Models** -- Model registry with built-in types: `CoreModel`, `User`, `Ident`, `OwnerModel`, `RoleModel`, `RegistryEntry`.
 - **Execution Context** -- `AsyncLocalStorage`-based context for `useContext()`, `useCurrentUser()`, `runAsSystem()`, `runWithContext()`.
 

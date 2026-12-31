@@ -260,6 +260,28 @@ class WaiterTest {
   }
 
   @test
+  async loopStartsNoIterationWhileItsCancelHookWaits() {
+    let iterations = 0;
+    let release: () => void;
+    const hook = new Promise<void>(resolve => (release = resolve));
+    const promise = new CancelableLoopPromise(
+      async () => {
+        iterations++;
+        await new Promise(resolve => setTimeout(resolve, 5));
+      },
+      () => hook
+    );
+    const cancelled = promise.cancel();
+    assert.ok(!CancelablePromise.promises.has(promise as any));
+    await new Promise(resolve => setTimeout(resolve, 40));
+    // The hook waits for what the iteration in progress started: no other one begins meanwhile
+    assert.strictEqual(iterations, 1);
+    await promise;
+    release();
+    await cancelled;
+  }
+
+  @test
   async nextTick() {
     // cov only
     await nextTick();

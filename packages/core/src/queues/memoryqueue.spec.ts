@@ -275,6 +275,135 @@ class MemoryQueueTest extends QueueTest {
     assert.ok(Date.now() - start < 1000, `the consumer ended ${Date.now() - start}ms after the cancellation`);
   }
 
+  /**
+   * Cancel a consumer while it processes the messages of its first receive
+   *
+   * @param params - queue parameters
+   * @param callback - the callback of the consumer, given the consumer to cancel it itself
+   * @param messages - number of messages of the first receive
+   * @returns what was deleted and logged, and the time the cancellation took
+   */
+  async cancelWhileProcessing(
+    params: any,
+    callback: (event: any, consumer: { cancel: () => Promise<void> }) => Promise<void>,
+    messages: number = 1
+  ) {
+    const queue: Queue = new MemoryQueue("stopping", { maxConsumers: 1, ...params });
+    queue.initMetrics();
+    const deleted: string[] = [];
+    const logs: string[] = [];
+    queue.log = ((level: string, ...args: any[]) => logs.push(`${level} ${args[0]}`)) as any;
+    let calls = 0;
+    queue.receiveMessage = async () =>
+      ++calls === 1 ? [...Array(messages).keys()].map(id => ({ ReceiptHandle: `m${id}`, Message: { id } })) : [];
+    queue.deleteMessage = async id => {
+      deleted.push(id);
+    };
+    const consumer = queue.consume(event => callback(event, consumer));
+    await this.sleep(20);
+    const start = Date.now();
+    await consumer.cancel();
+    return { deleted, logs, cancelMs: Date.now() - start, calls, consumer };
+  }
+
+  @test
+  async cancelWaitsForTheMessagesBeingProcessed() {
+    // The application stops once its consumers are cancelled: a callback still running would be cut
+    for (const workerParallelism of [true, false]) {
+      const done: number[] = [];
+      const { deleted, calls } = await this.cancelWhileProcessing(
+        { workerParallelism },
+        async event => {
+          await this.sleep(100);
+          done.push(event.id);
+        },
+        2
+      );
+      assert.deepStrictEqual(done, [0, 1], `workerParallelism ${workerParallelism}`);
+      assert.deepStrictEqual(deleted, ["m0", "m1"]);
+      // No receive started while waiting
+      assert.strictEqual(calls, 1);
+    }
+  }
+
+  @test
+  async cancelFromACallbackDoesNotWaitForItself() {
+    let cancelled = false;
+    const { cancelMs, deleted } = await this.cancelWhileProcessing({}, async (_event, consumer) => {
+      await consumer.cancel();
+      cancelled = true;
+    });
+    assert.strictEqual(cancelled, true);
+    assert.ok(cancelMs < 1000, `cancel took ${cancelMs}ms`);
+    assert.deepStrictEqual(deleted, ["m0"]);
+  }
+
+  @test
+  async cancelWaitsForStopTimeoutAtMost() {
+    const parameters = useCore().getParameters();
+    const stopTimeout = parameters.stopTimeout;
+    try {
+      parameters.stopTimeout = 50;
+      let ended = false;
+      const { cancelMs, logs, consumer } = await this.cancelWhileProcessing({}, async () => {
+        await this.sleep(400);
+        ended = true;
+      });
+      assert.strictEqual(ended, false);
+      assert.ok(cancelMs >= 40 && cancelMs < 350, `cancel took ${cancelMs}ms`);
+      assert.deepStrictEqual(logs, [
+        "ERROR stopping: messages are still being processed 50ms after the consumer was cancelled (stopTimeout): it ends without them"
+      ]);
+      await consumer;
+
+      // 0 waits without limit, as for the services
+      parameters.stopTimeout = 0;
+      let finished = false;
+      const unlimited = await this.cancelWhileProcessing({}, async () => {
+        await this.sleep(150);
+        finished = true;
+      });
+      assert.strictEqual(finished, true);
+      assert.deepStrictEqual(unlimited.logs, []);
+      assert.deepStrictEqual(unlimited.deleted, ["m0"]);
+    } finally {
+      parameters.stopTimeout = stopTimeout;
+    }
+  }
+
+  @test
+  async messagesReceivedByACancelledConsumerAreGivenBackOnceTheQueueStops() {
+    const run = async (stop: boolean) => {
+      const queue = await this.addService(MemoryQueue, { maxConsumers: 1 }, `stopping-${stop}`);
+      queue.log = (() => {}) as any;
+      const failed: string[] = [];
+      (queue as any).messageFailed = async (receipt: any) => {
+        failed.push(receipt.ReceiptHandle);
+      };
+      let calls = 0;
+      queue.receiveMessage = async () => {
+        await this.sleep(80);
+        return ++calls === 1 ? [{ ReceiptHandle: "late", Message: {} as any }] : [];
+      };
+      queue.deleteMessage = async () => {};
+      let processed = 0;
+      const consumer = queue.consume(async () => {
+        processed++;
+      });
+      await this.sleep(20);
+      // The receive in progress is not waited for
+      await consumer.cancel();
+      if (stop) await queue.stop();
+      await consumer;
+      assert.strictEqual(calls, 1);
+      return { processed, failed };
+    };
+    // The application stops: what the receive returns is not processed while the services stop
+    assert.deepStrictEqual(await run(true), { processed: 0, failed: ["late"] });
+    // Only the consumer is cancelled: the message is not left until its visibility timeout ends
+    assert.deepStrictEqual(await run(false), { processed: 1, failed: [] });
+  }
+
   @test
   async additionalConsumerStaysWhileMessagesArrive() {
     // The first message starts a second consumer: it keeps receiving until a receive comes back empty

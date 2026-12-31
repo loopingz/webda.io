@@ -274,14 +274,15 @@ export class CancelablePromise<T = void> extends Promise<T> {
  * Registered with `CancelablePromise` so that `CancelablePromise.cancelAll()` can stop it.
  */
 export class CancelableLoopPromise extends Promise<void> {
-  /** Cancel the loop, invoking the optional `onCancel` hook and stopping future iterations. */
+  /** Cancel the loop, stopping future iterations then invoking the optional `onCancel` hook. */
   cancel: () => Promise<void>;
 
   /**
    * Create a new CancelableLoopPromise instance
    * @param callback - Async function called repeatedly. Receives the `cancel` function so it
    *   can self-cancel if needed.
-   * @param onCancel - Optional async hook called when `cancel()` is invoked.
+   * @param onCancel - Optional async hook called when `cancel()` is invoked, once no other iteration can start:
+   *   the iteration in progress is not interrupted, the hook can wait for it.
    */
   constructor(callback: (canceller: () => Promise<void>) => Promise<void>, onCancel?: () => Promise<void>) {
     let localReject: () => Promise<void> = async () => {};
@@ -290,12 +291,13 @@ export class CancelableLoopPromise extends Promise<void> {
     const ref: { self?: CancelableLoopPromise } = {};
     super(resolve => {
       localReject = async () => {
-        if (onCancel) {
-          await onCancel();
-        }
+        // Before the hook: no iteration starts while it waits for what the loop left in progress
         shouldRun = false;
         if (ref.self) {
           CancelablePromise.unregisterInteruptableProcess(ref.self);
+        }
+        if (onCancel) {
+          await onCancel();
         }
       };
       const loop = (): Promise<void> | undefined => {

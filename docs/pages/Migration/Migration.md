@@ -297,6 +297,42 @@ that calls it, and write a rule of your own in `canAct()`.
 An operation (`@Action`, `@Operation`) named like a former hook is called and not reported. Rename another method of
 yours that has one of these names, such as a `validate()` that your code calls itself, to remove the warning.
 
+## `Webda/Mapper`
+
+Webda 3 configured one `Webda/Mapper` service per denormalized list (`source`, `attribute`, `target`,
+`targetAttribute`, `fields`, `cascade`). The list is now declared by the type of the attribute, and one `Mapper`
+service, declared by the Core, keeps every list:
+
+```jsonc
+// Webda 3: remove these services from the configuration
+"CommentsMapper": {
+  "type": "Webda/Mapper",
+  "source": "Comments",
+  "attribute": "post",
+  "target": "Posts",
+  "targetAttribute": "_comments",
+  "fields": ["title", "_creator"],
+  "cascade": true
+}
+```
+
+```typescript
+export class Post extends UuidModel {
+  /** @CascadeDelete */
+  _comments!: ModelsMapped<Comment, "post", "title" | "_creator">;
+}
+```
+
+- `fields` are the third type argument, and `cascade: true` is `@CascadeDelete` on the attribute.
+- A `Webda/Mapper` service left in the configuration replaces the one of the Core; its former parameters are unknown
+  and logged. Two of them write each list twice: keep none.
+- The stored lists have the same form (`uuid` and the copied attributes) and are kept. Run `webda mapper recompute`
+  once after the deployment: it adds the empty list of the owners without mapped objects, which clients read as an
+  array, and corrects what was written while no service kept the lists.
+- A relational store reads the list from the mapped model and stores nothing.
+
+See [ModelsMapped](../Modules/models/Relationships.md#modelsmapped--copies-of-the-models-that-link-back).
+
 ## `ref.get()` on a missing object
 
 Webda 3 returned `undefined` from `Model.ref(key).get()` and `link.get()` when the object did not exist. Webda 4

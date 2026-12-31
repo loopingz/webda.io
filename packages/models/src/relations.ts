@@ -1474,7 +1474,8 @@ export type ModelMapped<T extends Storable, L extends keyof T> = Readonly<Omit<P
  * Copies of the models that link to this one: for each of them, the attributes `L` and its `uuid`
  *
  * `T` is the model that links, `K` its link to this model (a single link or a list of links) and `L` the attributes
- * to copy. The list is read-only: a relational store fills it on read, a mapper service keeps it on the other stores.
+ * to copy. The list is read-only: a relational store fills it on read, the `Mapper` service of `@webda/core` keeps it on
+ * the other stores.
  * `@CascadeDelete` on the attribute deletes the mapped models with this one.
  *
  * ```ts

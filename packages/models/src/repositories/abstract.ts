@@ -1057,6 +1057,14 @@ export abstract class AbstractRepository<T extends ModelClass> implements Reposi
   }
 
   /**
+   * A backend stores every attribute, unless it says otherwise
+   * @override
+   */
+  computesAttribute(_attribute: string): boolean {
+    return false;
+  }
+
+  /**
    * A backend without its own atomic implementation writes nothing
    * @override
    */

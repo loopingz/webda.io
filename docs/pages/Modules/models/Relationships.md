@@ -212,7 +212,33 @@ export class Member extends UuidModel {
 ```
 
 The application never writes it. A [relational store](../postgres/PostgresRelationalStore.md#mapped-attributes) fills
-it on read when both models are in the store; on the other stores it holds what a mapper service keeps in the owner.
+it on read when both models are in the store. On the other stores the `Mapper` service of `@webda/core` keeps it in the
+owner. The Core declares it when the configuration does not, and it listens to the repository events of the mapped
+models:
+
+- a new owner starts with an empty list
+- `Created`: the item is added to the owners the object links to (a single link, a link array or a link map)
+- `Updated`, `Patched` and the partial updates: the item is written again when a copied attribute changed, and moved
+  when the link changed. A write that changes neither does not read the object
+- `Deleted`: the item is removed
+
+The owners of an object are read before it is written (`Update`, `Patch`, `Delete`), as the events do not carry the
+previous object. The lists are written at system level with the collection operations of the owner repository, so the
+`PartialUpdated` event of the owner fires. A failure is logged and leaves the write of the mapped object as it is.
+
+`Repository.deleteMany` and `updateMany` emit no per-object event, and data written before the attribute existed is
+not listed. Compute the lists again from the mapped objects:
+
+```bash
+webda mapper recompute                      # every ModelsMapped attribute
+webda mapper recompute --model MyApp/Member # the ones this model declares or is listed by
+webda mapper recompute --dry-run            # count the owners to correct, write nothing
+```
+
+`useCore().getService<Mapper>("Mapper").recompute(model?, dryRun?)` does the same from the code and returns the number
+of owners corrected. It reads every object of the mapped models and keeps their items in memory until the owners are
+written. Disable the service with `{ "type": "Webda/Mapper", "enabled": false }`.
+
 `@CascadeDelete` on the attribute deletes the mapped models with their owner.
 
 ## Delete policies

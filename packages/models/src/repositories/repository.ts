@@ -154,6 +154,14 @@ export interface CoreRepository<T extends ModelClass = ModelClass> {
   exists(uid: PrimaryKeyType<InstanceType<T>> | string): Promise<boolean>;
 
   /**
+   * Whether the repository computes an attribute on read instead of storing it: a relational store reads a
+   * `ModelsMapped` from the table of the mapped model
+   * @param attribute - an attribute of the model
+   * @returns true when nothing has to keep the attribute up to date
+   */
+  computesAttribute?(attribute: string): boolean;
+
+  /**
    * Query the store
    *
    * Takes a filter query (`a = 1 ORDER BY b LIMIT 10`): DELETE and UPDATE statements go to

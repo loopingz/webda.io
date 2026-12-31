@@ -53,6 +53,7 @@ const START_READS: Record<string, string[]> = {
   Domain: ["models", "operations"],
   Features: [],
   File: [],
+  Mapper: [],
   Memory: [],
   // The names of the metrics are given once
   Metrics: ["includeNodeMetrics", "labels", "prefix"],

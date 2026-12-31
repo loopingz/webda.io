@@ -11,6 +11,7 @@ Webda includes some basic protection. This page gives the rules that apply every
 - [Cookies](./CookieConfiguration.md), [client certificates](./ClientCertificate.md), [Hawk](./Hawk.md) and
   [OIDC](./OIDC.md)
 - [Configuration secrets](./ConfigurationSecrets.md): encrypted values, never `${...}` placeholders
+- [Running in production](../Deployments/Production.md): the checklist of what to set before a deployment
 
 ## Input sanitization
 

@@ -246,6 +246,10 @@ throw new WebdaError.Redirect("Moved", "https://example.com/new-location"); // m
 - [Errors](../../docs/pages/Modules/core/Errors.md) — WebdaError hierarchy and HTTP status mapping
 - [Logging](../../docs/pages/Modules/core/Logging.md) — `useLog` + `@webda/workout` integration
 - [CLI](../../docs/pages/Modules/core/CLI.md) — `webda` runtime commands
+- [Audit log](../../docs/pages/Modules/core/Audit.md) — `AuditService`: who called which operation, on which object
+- [Static files](../../docs/pages/Modules/core/StaticFiles.md) — `ResourceService`: serve a folder or a single-page application
+- [Cluster](../../docs/pages/Modules/core/Cluster.md) — leader election for the work that runs once
+- [Running in production](../../docs/pages/Deployments/Production.md) — checklist before a deployment
 
 <!-- README_FOOTER -->
 

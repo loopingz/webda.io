@@ -193,6 +193,7 @@ const sidebars = {
           label: "Deploy",
           link: { type: "doc", id: "Deployments/Deployments" },
           items: [
+            "Deployments/Production",
             "Deployments/Docker",
             "Deployments/Bazel",
             {

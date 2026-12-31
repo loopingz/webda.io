@@ -81,9 +81,9 @@ export interface JSONSchema7Like {
    */
   properties?: Record<string, JSONSchema7Like | boolean>;
   /**
-   * Enum
+   * Enum: any JSON value, as in a JSON Schema. Only the strings, numbers and booleans are completed
    */
-  enum?: (string | number | boolean)[];
+  enum?: unknown[];
   /**
    * Description
    */
@@ -376,7 +376,10 @@ export function fieldsFromSchema(schema: JSONSchema7Like, maxDepth = 3): Complet
           item.type = propType as any;
         }
         if (Array.isArray(prop.enum)) {
-          item.enum = prop.enum;
+          item.enum = prop.enum.filter(
+            (value): value is string | number | boolean =>
+              typeof value === "string" || typeof value === "number" || typeof value === "boolean"
+          );
         }
         if (typeof prop.description === "string") {
           item.description = prop.description;

@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/sdk"
 ---
-
 # sdk
 
 <!-- webda-video:webda-sdk -->

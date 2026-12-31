@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-models -->
+[![Webda Models](https://i.ytimg.com/vi/-dOG46t-KZg/hqdefault.jpg)](https://www.youtube.com/watch?v=-dOG46t-KZg)
+<!-- /webda-video -->
+
 ## @webda/models
 
 The domain model layer for Webda applications. Provides the base `Model` and `UuidModel` classes, relationship types (`BelongTo`, `Contains`, `OneToMany`, `ManyToMany`), primary key definitions and lifecycle events. Model operations use the `@Operation` decorator of `@webda/core`.
@@ -30,7 +34,7 @@ npm install @webda/models
 
 ### Quick start
 
-```typescript
+```typescript fragment
 import { Model, UuidModel, Contains, ManyToMany, RelateTo, WEBDA_PRIMARY_KEY } from "@webda/models";
 import { Operation } from "@webda/core";
 import type { Comment } from "./Comment";
@@ -94,12 +98,12 @@ export class User extends UuidModel {
 
 ### Primary keys
 
-```typescript
+```typescript fragment
 // Single field key
 [WEBDA_PRIMARY_KEY] = ["slug"] as const;
 ```
 
-```typescript
+```typescript fragment
 // Composite key (join table pattern)
 [WEBDA_PRIMARY_KEY] = ["follower", "following"] as const;
 
@@ -109,7 +113,7 @@ export class User extends UuidModel {
 
 ### Actions
 
-```typescript
+```typescript fragment
 import { Operation } from "@webda/core";
 
 @Operation()

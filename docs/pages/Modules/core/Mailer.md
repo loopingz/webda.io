@@ -32,3 +32,52 @@ list: `"bob@example.com, alice@example.com"` is refused with `INVALID_EMAIL`, as
 character. Line breaks and control characters of the subject are replaced by a space. `sendNotification()` only mails a
 user or an ident whose email is exactly one address. Your own `AbstractMailer` can apply the same rules with
 `normalizeMailboxes()` and `sanitizeMailHeader()` of `@webda/core`.
+
+## Notifications over several channels
+
+A service that notifies a user, such as the [`InvitationService`](../runtime/InvitationService.md), calls a
+`NotificationService`. A mailer is one. To notify by another channel, implement the interface:
+
+```ts
+import { type Ident, type NotificationService, Service, type User } from "@webda/core";
+
+export class PushNotifier extends Service implements NotificationService {
+  /** Templates this channel knows */
+  async hasNotification(notification: string): Promise<boolean> {
+    return ["COMPANY_INVITATION", "ORDER_SHIPPED"].includes(notification);
+  }
+
+  /** Whether this user can be reached by this channel */
+  async handleNotificationFor(user: User | Ident): Promise<boolean> {
+    return user.getEmail() !== undefined;
+  }
+
+  async sendNotification(user: User | Ident, notification: string, replacements: any): Promise<void> {
+    this.log("INFO", "Push", notification, "to", user.getEmail(), replacements);
+  }
+}
+```
+
+`Webda/MultiNotificationService` is a `NotificationService` made of several: name it where a notification service is
+expected (`notificationService` of the `InvitationService`).
+
+```json title="webda.config.json"
+{
+  "services": {
+    "Notifications": {
+      "type": "Webda/MultiNotificationService",
+      "senders": ["PushNotifier", "Mailer"],
+      "multiple": false
+    }
+  }
+}
+```
+
+| Parameter  | Type     | Default | Description                                                                                             |
+| ---------- | -------- | ------- | ------------------------------------------------------------------------------------------------------- |
+| `senders`  | string[] | `[]`    | Notification services, by order of preference. An unknown name refuses the start                        |
+| `multiple` | boolean  | `false` | `false`: the first sender that has the notification and reaches the user sends it. `true`: all of them |
+
+A notification that no sender has, or a user that none reaches, sends nothing and is not an error: check
+`hasNotification()` and `handleNotificationFor()` first when it must be delivered.
+

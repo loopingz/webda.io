@@ -452,6 +452,26 @@ class ModelTest {
     const fromRepo = await repo1.get("patch-test");
     assert.strictEqual(fromRepo.name, "Patched");
 
+    // A refused write leaves the object as it was
+    const failing: any = repo1;
+    const patchRows = failing.patch;
+    failing.patch = async () => {
+      throw new Error("store is down");
+    };
+    (model as any).settings = { theme: "dark" };
+    await assert.rejects(
+      () => model.patch({ name: "Lost", age: undefined, "settings.theme": "light", "extra.deep": 1 } as any),
+      /store is down/
+    );
+    assert.deepStrictEqual(
+      [model.name, (model as any).age, (model as any).settings, (model as any).extra],
+      ["Patched", 10, { theme: "dark" }, undefined]
+    );
+    failing.patch = patchRows;
+    await repo1.delete("patch-test");
+    await assert.rejects(() => model.patch({ name: "Gone" }), /Item not found patch-test/);
+    assert.strictEqual(model.name, "Patched");
+
     // Calling this.patch({ ... }) from inside a subclass method must type-check without casting (#1150)
     class PatchableModel extends UuidModel {
       done: boolean = false;

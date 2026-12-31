@@ -741,13 +741,15 @@ export class SyncService extends Service<SyncServiceParameters> {
   }
 
   /**
-   * Build the cursor of a pull: where to read the change log from, and when the client last resynced
+   * Build the cursor of a pull: where to read the change log from, when the client last resynced, and where to come
+   * back to once its pages are read
    * @param since - the seq to read from
    * @param origin - the time of the last resync
+   * @param back - the settle point of the first page that went above it, while the pages that follow it are read
    * @returns the cursor
    */
-  protected formatCursor(since: string, origin: string): string {
-    return `${since}~${origin}`;
+  protected formatCursor(since: string, origin: string, back?: string): string {
+    return back === undefined ? `${since}~${origin}` : `${since}~${origin}~${back}`;
   }
 
   /**
@@ -755,12 +757,12 @@ export class SyncService extends Service<SyncServiceParameters> {
    * @param cursor - the cursor the client sent
    * @returns its parts, no `since` for an absent or malformed cursor: the client has to resync
    */
-  protected parseCursor(cursor?: string): { since?: string; origin: string } {
-    // `seqAt()` or `nextSeq()`, then the time
-    const match = /^(\d{15}(?:-[^~]*)?)(?:~(\d{15}))?$/.exec(cursor ?? "");
+  protected parseCursor(cursor?: string): { since?: string; origin: string; back?: string } {
+    // `seqAt()` or `nextSeq()`, then the time, then the settle point to come back to
+    const match = /^(\d{15}(?:-[^~]*)?)(?:~(\d{15})(?:~(\d{15}))?)?$/.exec(cursor ?? "");
     // A cursor of a former version has no time: these clients all come back after the upgrade, and resync over a
     // whole interval
-    return { since: match?.[1], origin: match?.[2] ?? this.randomOrigin(1) };
+    return { since: match?.[1], origin: match?.[2] ?? this.randomOrigin(1), back: match?.[3] };
   }
 
   /**
@@ -1080,7 +1082,7 @@ export class SyncService extends Service<SyncServiceParameters> {
     await this.authorizeRead(validated);
     // Bare millisecond: sorts before every seq of it, so a resync cursor never skips a write of the current ms
     const settle = this.seqAt(Date.now() - parseDuration(this.parameters.overlap));
-    const { since, origin } = this.parseCursor(cursor);
+    const { since, origin, back } = this.parseCursor(cursor);
     if (since === undefined || since < this.horizon() || this.isExpired(origin)) {
       const resynced = this.formatCursor(settle, this.randomOrigin(0.5));
       return { upserts: [], evicts: [], cursor: resynced, hasMore: false, resync: true };
@@ -1128,9 +1130,15 @@ export class SyncService extends Service<SyncServiceParameters> {
     }
     const hasMore = entries.length === pageSize;
     const last = entries[entries.length - 1]?.seq ?? since;
-    // Last page: re-read the overlap window next time; a full page always moves forward
-    const next = hasMore || last < settle ? last : settle;
-    return { upserts, evicts, cursor: this.formatCursor(next, origin), hasMore };
+    // An entry above the settle point may be followed by one of a lower seq, whose write is not over. The settle
+    // point of the first page that went above it is kept while the pages after it are read
+    const reread = back ?? (last < settle ? undefined : settle);
+    if (hasMore) {
+      // A full page always moves forward
+      return { upserts, evicts, cursor: this.formatCursor(last, origin, reread), hasMore };
+    }
+    // Last page: the window above that settle point is read again next time
+    return { upserts, evicts, cursor: this.formatCursor(reread ?? last, origin), hasMore };
   }
 
   /**

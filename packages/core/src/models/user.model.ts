@@ -55,13 +55,13 @@ export class User extends UuidModel {
     if (mapped !== data) User.flagV3(this);
     // Raw password data (v3 mapping or plain JSON) must become a Password behavior
     if (!(this.password instanceof Password)) {
-      (this as any).__hydrateBehaviors?.({ password: mapped?.password ?? {} });
+      this.__hydrateBehaviors({ password: mapped?.password ?? {} });
     }
     if (!(this.mfa instanceof MFA)) {
-      (this as any).__hydrateBehaviors?.({ mfa: mapped?.mfa ?? {} });
+      this.__hydrateBehaviors({ mfa: mapped?.mfa ?? {} });
     }
     if (!(this.keys instanceof UserKeys)) {
-      (this as any).__hydrateBehaviors?.({ keys: mapped?.keys ?? {} });
+      this.__hydrateBehaviors({ keys: mapped?.keys ?? {} });
     }
   }
 

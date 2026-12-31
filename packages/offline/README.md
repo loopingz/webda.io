@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-offline -->
+[![Webda Offline and Versioning](https://i.ytimg.com/vi/flddyZOW6ZU/hqdefault.jpg)](https://www.youtube.com/watch?v=flddyZOW6ZU)
+<!-- /webda-video -->
+
 > Offline replicas of Webda models: clients sync query-scoped sets of objects, edit them offline and push them back.
 > Conflicts are detected with a per-object revision (`_rev`) and merged client-side with `@webda/versioning`.
 
@@ -39,7 +43,7 @@ pnpm add @webda/offline
 
 ## Server
 
-```ts
+```ts fragment
 import type { Syncable } from "@webda/offline";
 
 // src/task.model.ts
@@ -67,7 +71,7 @@ export class Task extends CoreModel implements Syncable {
 
 | Parameter        | Default | Description                                                                                   |
 | ---------------- | ------- | --------------------------------------------------------------------------------------------- |
-| `models`         |         | Models to sync, each must implement `Syncable`                                                |
+| `models`         | `[]` | Models to sync, each must implement `Syncable`                                                |
 | `retention`      | `30d`   | Age of the pruned change-log entries, with what they keep of deleted objects                  |
 | `resyncInterval` | `1d`    | Time after which a client is made to resync, see [below](#when-a-client-is-not-told)          |
 | `maxScopes`      | `20`    | Scopes accepted per request                                                                   |
@@ -78,6 +82,10 @@ export class Task extends CoreModel implements Syncable {
 | `watchDebounce`  | `250`   | Debounce of the `Sync.Watch` hints, in ms                                                     |
 | `watchKeepAlive` | `25000` | Heartbeat interval of an idle `Sync.Watch`, in ms (`0` disables them)                         |
 
+A pull that reads several pages keeps, in its cursor, the point `overlap` before its first page that reached the
+window: the page that ends the pull brings the cursor back there, so a change whose write ended after a page went past
+it is sent by the next pull. A full page always moves the cursor forward.
+
 Durations (`retention`, `resyncInterval`, `overlap`) are `<integer><unit>` with the unit `ms`, `s`, `m`, `h` or `d`
 (`parseDuration`).
 The `Sync.Watch` heartbeats (`{ cursor, heartbeat: true }`, ignored by clients) let the transport notice a closed client
@@ -85,6 +93,10 @@ and release its watcher; keeping the stream open through proxies is the REST tra
 
 Map `Webda/SyncChange` to a store like any model. Operations: `Sync.Pull`, `Sync.Snapshot`, `Sync.Push`, `Sync.Watch`
 (`POST /sync/pull`, `/sync/snapshot`, `/sync/push`, `/sync/watch`), subject to operation permissions and IAM policies.
+
+The `continuationToken` of a snapshot is opaque: it is bound to the scope and the user and expires after an hour, like the
+one of a query. An invalid one is a `400`, and the snapshot starts again. The deltas of a `Sync.Push` share the
+[limits](../versioning/README.md#limits) of `@webda/versioning`: a mutation past them is rejected with `INVALID`.
 The routes are relative to the REST transport `url`: with `"url": "/api/"`, they are `/api/sync/...` and the client
 `baseUrl` must end with `/api`.
 
@@ -224,7 +236,7 @@ authorizer or a listener costs is paid once per operation, or once per mutation 
 Only the callers that could read an object are told that it was deleted. The service has to ask the read permission
 after the delete, so the model says which attributes it needs with `getTombstoneAttributes()`:
 
-```ts
+```ts fragment
 export class Task extends CoreModel implements Syncable {
   // ...
   static canAct(context, action, task) {
@@ -276,7 +288,7 @@ removes the copies sooner and costs more reads.
 The entries of the deletes are removed after `retention`. To remove what they keep at once, call `forget` after the
 delete, from server code:
 
-```ts
+```ts fragment
 await useService("sync").forget("MyApp/Task", uuid); // or the key object of a composite key
 ```
 
@@ -289,7 +301,7 @@ let them pull before you call `forget`.
 
 A scope query is a WebdaQL filter, empty to sync the whole model. Requests are rejected with a `400` when there is no
 scope, more than `maxScopes`, a model the service does not sync, a query longer than `maxQueryLength`, a syntax error,
-a `DELETE` / `UPDATE` statement or a field list, a private field, or a `LIMIT`, `OFFSET` or `ORDER BY`.
+a `DELETE` / `UPDATE` statement or a field list, a field that is not in the output schema, or a `LIMIT`, `OFFSET` or `ORDER BY`.
 
 A scope query is not HTML-sanitized (comparisons with `<` and `>` work); the server sanitizes its string literals
 like the attribute they are compared with, so `title = 'R&D'` matches the text a client pushed as `R&D`. The client
@@ -309,7 +321,7 @@ evaluates the same query on its local replica as it is written, against the stor
 
 ## Client
 
-```ts
+```ts fragment
 import { OfflineClient, IndexedDBStorage, HttpTransport } from "@webda/offline/client";
 
 const client = new OfflineClient({
@@ -397,7 +409,7 @@ sync deletes it there.
 returning the resolutions (a `Map`), or `"defer"` to leave it open. Open conflicts are emitted as `conflict`, listed by
 `client.conflicts()` and settled with `client.resolve(ref, resolutions)`:
 
-```ts
+```ts fragment
 for (const conflict of await client.conflicts()) {
   // conflict.result.conflicts: [{ path: "/title", kind: "value", base, ours, theirs }]
   await client.resolve(conflict.ref, new Map([["/title", { choose: "ours" }]]));
@@ -415,11 +427,12 @@ side. Editing an object that no longer exists on the server is such a conflict; 
 ### Push errors
 
 A rejected mutation carries one of these codes: `NOT_SYNCED` (model not handled by the service), `INVALID` (malformed
-mutation or unknown op), `INVALID_KEY`, `KEY_IN_USE` (create on an existing key the user cannot read), `NOT_FOUND`
-(an object the user cannot read: indistinguishable from a missing one), `FORBIDDEN`, `VALIDATION` (model validation
-failed), `DRY_RUN` (the model operation
-runs dry, see [The rules of the model operations](#the-rules-of-the-model-operations)), `BUSY` and `INTERNAL`. The change stays in `error` until it is edited, deleted or discarded. When it was already
-edited or deleted while the refusal was on its way, what it holds now is sent instead.
+mutation, unknown op, or a delta that is malformed, does not apply to the object or is past the limits), `INVALID_KEY`,
+`KEY_IN_USE` (create on an existing key the user cannot read), `NOT_FOUND` (an object the user cannot read:
+indistinguishable from a missing one), `FORBIDDEN`, `VALIDATION` (model validation failed), `DRY_RUN` (the model operation runs dry, see
+[The rules of the model operations](#the-rules-of-the-model-operations)), `BUSY` and `INTERNAL`. The
+change stays in `error` until it is edited, deleted or discarded. When it was already edited or deleted while the refusal
+was on its way, what it holds now is sent instead.
 
 `BUSY` is temporary: the server had no time to parse a Markdown text, or to validate the change. The client keeps the change, sends the others and
 pulls, then `sync()` fails with a `ServerBusyError`, and a started client tries again after its `retry` delay. The change is in
@@ -450,7 +463,7 @@ A [sealed field](https://webda.io/docs/Concepts/Models/SealedFields) (`SealedFie
 replica stores the same envelope; with the `sealed` option the collections open it on read with the user `KeyVault` of
 `@webda/sealed-client`:
 
-```ts
+```ts fragment
 import { sealedFields } from "@webda/offline/client";
 
 const client = new OfflineClient({
@@ -475,7 +488,8 @@ await notes.patch(uuid, { content: await vault.seal(value, { modelType: "MyApp/N
   `vault.seal(value, { modelType, uuid, field })`; the pushed envelope must be sealed to the active key of the
   recipient, as `<Model>.<Field>.Set` checks.
 - The envelope is bound to its record: `uuid` of the AAD is the single key field, or the fields of a composite key
-  joined with `_` (the default model separator); `uuidOf(model, pkFields, object)` overrides it.
+  joined with `_` (the default model separator, `_` and `%` inside a field written `%5F` and `%25` as the server
+  does); `uuidOf(model, pkFields, object)` overrides it, and is needed for a model with another separator.
 
 ## Encrypted local replica
 
@@ -484,7 +498,7 @@ The data key is stored only wrapped (AES-KW), once per `KeyProvider`. `PasskeyKe
 from a passkey through the WebAuthn PRF extension, so the replica can only be read after the user verifies with the
 passkey.
 
-```ts
+```ts fragment
 import {
   OfflineClient,
   IndexedDBStorage,
@@ -514,7 +528,7 @@ While the storage is locked reading or writing records fails with an `EncryptedS
 
 Create the credential with the PRF extension, then keep its credential id (base64url) for the provider:
 
-```ts
+```ts no-check
 const cred = await navigator.credentials.create({
   publicKey: {
     /* rp, user, challenge, pubKeyCredParams... */
@@ -531,7 +545,7 @@ The first `unlock(provider)` on an empty storage generates the data key and wrap
 
 A device can accept several passkeys (a second authenticator, a backup). While unlocked, add or remove providers:
 
-```ts
+```ts fragment
 await storage.addProvider(new PasskeyKeyProvider({ credentialId: other, label: "myapp-v1" })); // prompts for `other`
 await storage.removeProvider("passkey:" + other);
 await storage.providers(); // ids of the registered providers

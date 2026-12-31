@@ -20,8 +20,8 @@ export class Note extends OwnerModel {
 
   constructor(data?: Settable<Note>) {
     super(data);
+    // What is assigned here becomes a SealedField linked to the note when the constructor ends
     Object.assign(this, data);
-    (this as any).__hydrateBehaviors?.();
   }
 }
 

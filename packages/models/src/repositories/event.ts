@@ -1,7 +1,7 @@
 import { PK, PrimaryKeyType, ModelClass, WEBDA_PRIMARY_KEY } from "../storable.js";
 import type { JSONed, Helpers, PropertyPaths, NumericPropertyPaths, PropertyPathType } from "../types.js";
 import { AbstractRepository, CREATE_ATTEMPTS } from "./abstract.js";
-import { keyText, ReservedKeyError, UnknownStoredTypeError } from "../errors.js";
+import { AlreadyExistsError, keyText, ReservedKeyError, UnknownStoredTypeError } from "../errors.js";
 import { isAlreadyExists, isReservedKey } from "./secondkey.js";
 import { ArrayElement } from "@webda/utils";
 import type { Query as WebdaQLQuery, QueryParameters, AggregationResult } from "@webda/ql";
@@ -204,7 +204,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
         return created;
       }
     }
-    throw new Error(`Already exists: ${key}`);
+    throw new AlreadyExistsError(key);
   }
 
   /**
@@ -224,7 +224,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
   ): Promise<InstanceType<T> | undefined> {
     const planted = second && (await this.rowAt(second, item));
     if (planted?.record) {
-      throw new Error(`Already exists: ${key}`);
+      throw new AlreadyExistsError(key);
     }
     if (planted?.unknown) {
       throw planted.unknown;

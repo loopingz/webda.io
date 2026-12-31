@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-azure -->
+[![Webda Azure](https://i.ytimg.com/vi/pvKNyG_2C4Q/hqdefault.jpg)](https://www.youtube.com/watch?v=pvKNyG_2C4Q)
+<!-- /webda-video -->
+
 Azure Blob storage, Cosmos DB, Service Bus, Key Vault, Monitor logging, Container Apps and Functions integrations for Webda.
 
 ## Install
@@ -139,9 +143,9 @@ For Azurite, use `connectionString: "UseDevelopmentStorage=true"`, `createContai
 
 The default partition key is `/id`, with the model primary key encoded as a Cosmos-safe identifier. A custom partition such as `/tenant` must be a top-level field included in the model's primary key. It is immutable with that key. A container's partition definition must match the service setting.
 
-Replace, delete and patches use ETags; stale conditions raise `UpdateConditionFailError`, and missing records raise `StoreNotFoundError`. Patch, increment and remove operations use atomic Cosmos Patch. A change requiring more than ten patch operations fails before writing; use `update()` for larger replacements. Concurrent writes can surface an ETag conflict for the caller to retry.
+Replace, delete and patches use ETags; a condition that does not hold raises `UpdateConditionFailError`, a missing record `StoreNotFoundError` and a taken key `AlreadyExistsError`. Patch, increment and remove operations use atomic Cosmos Patch. A change requiring more than ten patch operations fails before writing; use `update()` for larger replacements. A write that meets an ETag conflict is read and sent again, up to five times: only a record that keeps changing fails with `UpdateConditionFailError`.
 
-Supported WebdaQL filters are `=`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, array `CONTAINS`, `LIKE`, `IS NULL`, `IS NOT NULL`, and nested `AND`/`OR`, plus `ORDER BY`, parameters, page limits and opaque continuation tokens. Query values are bound parameters. Cosmos composite indexes may be required for multi-field ordering. Aggregation uses the repository fallback policy; bulk UPDATE and DELETE are explicitly unsupported.
+Supported WebdaQL filters are `=`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, array `CONTAINS`, `LIKE`, `IS NULL`, `IS NOT NULL`, and nested `AND`/`OR`, plus `ORDER BY`, parameters, page limits and opaque continuation tokens. Query values are bound parameters. A query sorted on one field is sorted by Cosmos DB: the documents without the field are read by a query of their own (first when ascending, last when descending), since the default indexing policy leaves them out of an `ORDER BY`, and the documents with the same value come in the order of Cosmos DB. A query sorted on several fields would need a composite index: its matches are read and sorted by the store, which is refused for the query of a client past `maxItems`. A continuation token is the one of Cosmos DB encoded as URL-safe text. Aggregation uses the repository fallback policy; bulk UPDATE and DELETE are explicitly unsupported.
 
 The resource contributor creates the SQL database/container under the account named by `endpoint` and assigns the **Cosmos data-plane** Built-in Data Contributor role. Provision the account itself separately or through the deployer's `customResources`.
 

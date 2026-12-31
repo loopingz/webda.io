@@ -16,7 +16,7 @@ sidebar_label: "03 — Post Model"
 ### 1. Create `src/models/Post.model.ts`
 
 ```typescript fragment title="src/models/Post.model.ts"
-import { ManyToOne, Model, WEBDA_PRIMARY_KEY } from "@webda/models";
+import { ManyToOne, Model, WEBDA_PRIMARY_KEY, settable } from "@webda/models";
 import type { User } from "./User.model.js";
 import { Operation } from "@webda/core";
 import type { IOperationContext } from "@webda/core";
@@ -104,7 +104,7 @@ export class Post extends Model {
    * Called on a new post built from client input, before the "create" check: the caller is the author
    */
   prepareCreate(context: IOperationContext): void {
-    (this as any).author = context.getCurrentUserId();
+    this.author = settable(context.getCurrentUserId());
     this.createdAt ??= new Date();
     this.updatedAt ??= this.createdAt;
     this.viewCount = 0;
@@ -186,7 +186,7 @@ Related models are imported with `import type`: the compiler reads the types, an
 An instance operation receives its typed parameters from the request body, like a static one: `publish` is called with the `destination` of `{ "destination": "linkedin" }`. To read the whole input, or the caller, use `useContext()` as `follow` does on [page 06](./06-UserFollow.md).
 
 :::note Binaries
-The sample's `Post` also has `mainImage: Binary<{ width: number; height: number }>` and `images: Binaries<…>` attachments, stored by a `Webda/FileBinary` service. They are left out of this tutorial.
+The sample's `Post` also has `mainImage: Binary<{ width?: number; height?: number }>` and `images: Binaries<…>` attachments, stored by a `Webda/FileBinary` service. They are left out of this tutorial.
 :::
 
 ### 3. Rebuild and restart

@@ -15,6 +15,26 @@ const wholes = new WeakSet<object>();
 /** Where the generated hydration of a model keeps, in a behavior, the model that holds it */
 const BEHAVIOR_PARENT = "__parent__";
 
+/** The model that holds a behavior, and the attribute it holds it in */
+export interface BehaviorParent<T extends object = object> {
+  /** The model */
+  instance: T;
+  /** The name of the attribute of the model */
+  attribute: string;
+}
+
+/**
+ * The model that holds a behavior: what its `parent` getter returns, typed
+ *
+ * The compiler writes the getter in a class tagged `@WebdaBehavior`, so the sources of the class do not declare it:
+ * `behaviorParent<User>(this)` reads it without a cast.
+ * @param behavior - the behavior
+ * @returns the model and the attribute, undefined for a behavior that no model holds yet
+ */
+export function behaviorParent<T extends object = object>(behavior: object): BehaviorParent<T> | undefined {
+  return (behavior as { parent?: BehaviorParent<T> }).parent;
+}
+
 /** Joins the segments of a path into the key of a map: no attribute name holds it */
 const SEPARATOR = "\u0000";
 

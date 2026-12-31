@@ -817,7 +817,9 @@ Flow, with the operations of the attribute (`User.Mfa.*` for login):
    recovery codes regeneration, resending a code during enrollment).
 
 Every new code replaces the previous one. `Challenge` (and a new `Enroll`) before `resendDelay` answers `THROTTLED`
-(429) without sending anything; a failing sender error is returned to the caller and nothing is saved.
+(429) without sending anything. The code is sent once the factor is written: of the requests received together, one
+sends an SMS and the others answer `409` without sending. A failing sender error is returned to the caller, and the
+former code and its date are written back: the next request is not delayed.
 
 Security notes:
 
@@ -842,12 +844,13 @@ export class EmailCodeService extends SecondFactorService<EmailCodeParameters> {
   readonly method = "email";
 
   async startEnrollment(mfa: MFA, owner: any, input?: any): Promise<any> {
-    // Store the factor data in mfa.getFactor("email").data, send the first code; the caller saves the owner
+    // Store the factor data in mfa.getFactor("email").data; the caller saves the owner.
+    // Give the sending of the first code to mfa.sendOnceWritten(send, undo): it runs once the owner is saved
   }
 
   // Optional: methods delivering codes implement challenge, exposed as <Model>.<Attribute>.Challenge
   async challenge(mfa: MFA, owner: any): Promise<any> {
-    // Send a new code; the caller saves the owner
+    // Store a new code and call mfa.sendOnceWritten(send, undo); the caller saves the owner, then sends
   }
 
   async check(mfa: MFA, code: string): Promise<boolean> {
@@ -855,6 +858,10 @@ export class EmailCodeService extends SecondFactorService<EmailCodeParameters> {
   }
 }
 ```
+
+A provider never sends a code itself: requests received together would each send one, whatever delay the provider
+checks, since each of them read the factor before any wrote it. `mfa.sendOnceWritten(send, undo)` sends once the owner
+is saved, which succeeds for one of them only; `undo` restores the factor data when `send` fails, and is saved too.
 
 The `MFA` behavior handles throttling, recovery codes, saving the owner and public actions. Factor services register
 providers by `method`; they do not register `Auth.*` operations. The Authentication service applies reauthentication,

@@ -14,6 +14,11 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-sdk -->
+
+[![Webda SDK](https://i.ytimg.com/vi/wK7jrqwiN4k/hqdefault.jpg)](https://www.youtube.com/watch?v=wK7jrqwiN4k)
+<!-- /webda-video -->
+
 > A typed frontend SDK generated from the models and operations of a Webda application: TypeScript types, a typed
 > operation caller, per-model clients with a normalized cache, relation navigation and model methods shared with the
 > frontend (`@Shared`).
@@ -66,7 +71,7 @@ allowlisted `sharedImports`).
 
 ## Use
 
-```ts
+```ts fragment
 import { createClient } from "./webda"; // outDir
 
 const api = createClient({
@@ -103,7 +108,7 @@ of the object: to move an object that was never loaded, give its current `parent
 
 A `Binary` or `Binaries` attribute sends and receives its file as bytes, over REST:
 
-```typescript
+```typescript fragment
 await api.User.profilePicture.upload(uuid, file, { name: "me.png" }); // a Blob, an ArrayBuffer or a Uint8Array
 const response = await api.User.profilePicture.download(uuid); // a fetch Response, its body not read yet
 const picture = await response.blob();
@@ -146,7 +151,7 @@ application/x-ndjson`, SSE fallback) and bidirectional operations over a WebSock
 
 #### GraphQL
 
-```ts
+```ts fragment
 import { createClient, HttpTransport } from "./webda";
 import { GraphQLTransport } from "@webda/sdk/client/graphql";
 
@@ -173,7 +178,7 @@ exposure: list `HttpTransport` after `GraphQLTransport` to fall back to REST. `P
 
 #### gRPC (Node only)
 
-```ts
+```ts fragment
 import { createClient } from "./webda";
 import { GrpcTransport } from "@webda/sdk/client/grpc";
 
@@ -194,7 +199,7 @@ on the first call. Pass `package` when `GrpcService.packageName` is not `webda`.
 gRPC statuses map to HTTP-like statuses (`NOT_FOUND` → 404, `UNAVAILABLE` → 0, i.e. offline...). An
 attribute left out is not set on the server either, and maps are plain objects. An empty list or map given to `update()`,
 `patch()` or `create()` is stored empty, as over REST: the client names it in the
-[update mask](../../docs/pages/Modules/grpc/README.md#empty-a-list-or-a-map). In a request without this mask, or in the objects of a
+[update mask](../grpc/README.md#empty-a-list-or-a-map). In a request without this mask, or in the objects of a
 list, an empty optional list counts as left out. An empty list in an answer is absent.
 
 ### Web tracing
@@ -203,7 +208,7 @@ Ask the server to trace what this client does (operation `Otel.EnableWebTracing`
 every call on every transport carries `X-Webda-Trace`, `baggage: session.id=...` and a `traceparent`; headers given in
 the call options win. The state is in memory only and ends at `expiresAt` or on `disableWebTracing()`.
 
-```ts
+```ts fragment
 const { sessionId, expiresAt } = await client.enableWebTracing("rec-1");
 client.isWebTracing(); // false once expired
 client.disableWebTracing();
@@ -218,7 +223,7 @@ early or late (the server rejects an expired token anyway).
 Without more, each call gets a random trace id. To make a user action and its requests one trace, give the client the
 active span of your browser OpenTelemetry setup (`@webda/sdk/client` does not depend on `@opentelemetry/api`):
 
-```ts
+```ts fragment
 import { trace } from "@opentelemetry/api";
 
 await client.enableWebTracing("rec-1", {
@@ -231,7 +236,7 @@ await client.enableWebTracing("rec-1", {
 
 ### Offline
 
-```ts
+```ts fragment
 import { createClient } from "./webda";
 import { offline } from "@webda/sdk/client/offline";
 import { IndexedDBStorage } from "@webda/offline/client";

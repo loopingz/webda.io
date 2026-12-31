@@ -31,7 +31,10 @@ import {
   renewMarkdownBudget,
   callOperation,
   canCallOperation,
+  CONDITIONED_QUERY,
+  shareReadGroup,
   parseSubjectKey,
+  modelKeyInput,
   readOperationBody,
   isOperationEnabled,
   createOperationFilter,
@@ -717,11 +720,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       if (parent && !serverOnly.includes(parent.attribute) && this.isReachable(parent.model, "get")) {
         fields[parent.attribute] = {
           type: this.modelsMap[parent.model],
-          resolve: async (source, _args, context) => {
-            this.countOperation(context);
-            // Check permission and model exists
-            return this.loadModelInstance(source[parent.attribute] || "", this.app.getModel(parent.model), context);
-          }
+          resolve: async (source, _args, context) =>
+            this.loadLinkedInstance(source[parent.attribute], this.app.getModel(parent.model), context)
         };
       }
       // Links should probably not be displayed
@@ -729,10 +729,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
         if (link.type === "LINK") {
           fields[link.attribute] = {
             type: this.modelsMap[link.model],
-            resolve: async (source, _, context) => {
-              // Check permission and model exists
-              return this.loadModelInstance(source[link.attribute] || "", this.app.getModel(link.model), context);
-            }
+            resolve: async (source, _, context) =>
+              this.loadLinkedInstance(source[link.attribute], this.app.getModel(link.model), context)
           };
         } else {
           fields[link.attribute] = {
@@ -803,7 +801,7 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
                           this.countOperation(context);
                           if (!targets.includes(reference.model))
                             throw operationError(new WebdaError.NotFound("Object not found"));
-                          return loadForAction(this.app.getModel(reference.model), reference.key, context, "get");
+                          return this.readObject(this.app.getModel(reference.model), reference.key, context);
                         }
                       }
                     }
@@ -1009,6 +1007,97 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
   }
 
   /**
+   * The operation a DomainService registered to read the objects of a model, if any
+   * @param model - the model class
+   * @param method - the DomainService method of the operation
+   * @returns the operation id, undefined when no DomainService serves the model
+   */
+  protected findReadOperation(model: any, method: "modelGet" | "modelQuery"): string | undefined {
+    let registered: boolean;
+    try {
+      registered = useInstanceStorage().operations !== undefined;
+    } catch {
+      // Outside of an application
+      registered = false;
+    }
+    return registered ? findModelOperation(model, method) : undefined;
+  }
+
+  /**
+   * Run a read as the operation a DomainService registered for it (`<Model>.Get`, `<Models>.Query`), so a read through
+   * GraphQL is the read of the other transports: the same checks in the same order, the same events (audit), the
+   * same dry-run and transaction handling. The fields are then resolved on what the operation returned
+   * @param id - the operation id
+   * @param context - the GraphQL request context
+   * @param prepareInput - sets the input of the operation, once the caller may call it
+   * @returns what the operation returned, as it returned it
+   * @throws GraphQLError the error of the operation (NOT_FOUND, PERMISSION_DENIED, BAD_USER_INPUT)
+   */
+  protected async callReadOperation(
+    id: string,
+    context: WebContext,
+    prepareInput: (ctx: GraphQLOperationContext) => Promise<void>
+  ): Promise<any> {
+    const ctx = new GraphQLOperationContext(context, undefined);
+    // The objects read for one request in the same tick are read together, whatever the operation reading them
+    shareReadGroup(ctx, context);
+    let result: unknown;
+    try {
+      await callOperation(ctx, id, {
+        prepareInput: () => prepareInput(ctx),
+        takeResult: value => {
+          result = value;
+        }
+      });
+    } catch (err) {
+      throw operationError(err);
+    }
+    return result;
+  }
+
+  /**
+   * Read an object as the caller: through the `Get` operation of its model when a DomainService registered it, with
+   * the same checks on the object otherwise
+   *
+   * A missing object and an object the caller may not read answer the same NOT_FOUND.
+   * @param model - the model class
+   * @param key - the primary key: scalar, key fields or string form
+   * @param context - the GraphQL request context
+   * @param sanitize - true for a key sent by the client: it is sanitized once the caller may read objects of the model
+   * @returns the object
+   */
+  protected async readObject(
+    model: ModelDefinition<any>,
+    key: unknown,
+    context: WebContext,
+    sanitize: boolean = false
+  ): Promise<any> {
+    const id = this.findReadOperation(model, "modelGet");
+    if (!id) {
+      return loadForAction(model, sanitize ? await this.sanitizeKey(model, key, context) : key, context, "get");
+    }
+    return this.callReadOperation(id, context, async ctx => {
+      const input = modelKeyInput(model, sanitize ? await sanitizeInput(key) : key);
+      // A key that is not one of the model names no object
+      if (!input) throw new WebdaError.NotFound("Object not found");
+      ctx.setParameters(input);
+    });
+  }
+
+  /**
+   * Load the target of a `ModelLink` or of a `ModelParent`: a relation that is not set has no target
+   * @param reference - what the relation holds
+   * @param model - the model class of the target
+   * @param context - the GraphQL request context
+   * @returns the target, null when the relation is not set
+   */
+  protected async loadLinkedInstance(reference: unknown, model: ModelDefinition<any>, context: WebContext) {
+    const key = referenceKey(reference, model);
+    if (key === undefined || key === null || key === "") return null;
+    return this.loadModelInstance(key, model, context);
+  }
+
+  /**
    * Load the target of a relation as the caller
    *
    * The object holding the relation may store a copy of attributes of the target (links with data, maps). Only the key
@@ -1017,17 +1106,18 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    * @param model - model class to load from
    * @param context - web context for permission checks
    * @param filter - optional WebdaQL filter to apply to the result
+   * @param sanitize - true for a key sent by the client, see {@link readObject}
    * @returns the model instance, or null if filtered out
    */
   async loadModelInstance(
     reference: unknown,
     model: ModelDefinition<any>,
     context: WebContext,
-    filter?: WebdaQL.PartialValidator
+    filter?: WebdaQL.PartialValidator,
+    sanitize?: boolean
   ): Promise<any> {
     this.countOperation(context);
-    // A missing object and an object the caller may not read answer the same NOT_FOUND
-    const modelInstance = await loadForAction(model, referenceKey(reference, model), context, "get");
+    const modelInstance = await this.readObject(model, referenceKey(reference, model), context, sanitize);
     return filter && !runWithQueryBudget(context, () => filter.eval(modelInstance, false)) ? null : modelInstance;
   }
 
@@ -1359,9 +1449,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           // Sanitized by sanitizeKey
           extensions: { [RAW_ARGS]: keyFields },
           resolve: async (_source, args, context, _info) => {
-            const key = await this.sanitizeKey(model, keyOf(args) || "", context);
             this.countOperation(context);
-            return this.loadModelInstance(key, model, context);
+            return this.loadModelInstance(keyOf(args) || "", model, context, undefined, true);
           }
         };
       }
@@ -1835,10 +1924,44 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     query: string,
     context: any
   ): Promise<QueryResultWithTotal> {
+    const condition = related.getQuery("");
+    const id = this.findReadOperation(model, "modelQuery");
+    if (id) {
+      return this.queryThroughOperation(id, model, query, context, { merged: related.getQuery(query), condition });
+    }
     await enforceModelOperationPermission(model, context, "query", undefined, "access");
     this.assertFilterQuery(query);
     await enforceModelOperationPermission(model, context, "query", { query: related.getQuery(query) });
-    return this.withTotal(model, query, context, related.getQuery(""));
+    return this.withTotal(model, query, context, condition);
+  }
+
+  /**
+   * Query a model through its `Query` operation, see {@link callReadOperation}
+   * @param id - the operation id
+   * @param model - the model class
+   * @param query - the client query
+   * @param context - the GraphQL request context
+   * @param relation - for the objects of a relation: the query with its condition, and the condition alone
+   * @param relation.merged - the client query with the condition of the relation
+   * @param relation.condition - the condition of the relation: written by the server, it may read what the client
+   * does not see
+   * @returns the readable results
+   */
+  protected async queryThroughOperation(
+    id: string,
+    model: any,
+    query: string,
+    context: WebContext,
+    relation?: { merged: string; condition: string }
+  ): Promise<QueryResultWithTotal> {
+    const res: QueryResultWithTotal = await this.callReadOperation(id, context, async ctx => {
+      this.assertFilterQuery(query);
+      if (relation) {
+        ctx.setExtension(CONDITIONED_QUERY, { query: relation.merged, client: query, condition: relation.condition });
+      }
+      ctx.setParameters({ query: relation?.merged ?? query });
+    });
+    return this.attachTotal(res, model, query, context, relation?.condition);
   }
 
   /**
@@ -1850,6 +1973,10 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    * @throws GraphQLError BAD_USER_INPUT for a statement (DELETE, UPDATE, SELECT field list)
    */
   async queryModel(model: any, query: string, context: any): Promise<QueryResultWithTotal> {
+    const id = this.findReadOperation(model, "modelQuery");
+    if (id) {
+      return this.queryThroughOperation(id, model, query, context);
+    }
     await enforceModelOperationPermission(model, context, "query", undefined, "access");
     this.assertFilterQuery(query);
     await enforceModelOperationPermission(model, context, "query", { query });
@@ -1878,6 +2005,25 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
           : operationError(err);
       }
     );
+    return this.attachTotal(res, model, query, context, condition);
+  }
+
+  /**
+   * Attach to a query result its lazy total, resolved by the `total` field
+   * @param res - the query result
+   * @param model - the model class
+   * @param query - the client query
+   * @param context - the caller context
+   * @param condition - the relation condition
+   * @returns the query result
+   */
+  protected attachTotal(
+    res: QueryResultWithTotal,
+    model: any,
+    query: string,
+    context: any,
+    condition?: string
+  ): QueryResultWithTotal {
     // Not enumerable: never serialized, only reached by the field resolver
     Object.defineProperty(res, QUERY_TOTAL, {
       value: () =>

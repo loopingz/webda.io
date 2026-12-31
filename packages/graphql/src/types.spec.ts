@@ -527,13 +527,12 @@ describe("GraphQL schema generation without the optional parts", () => {
     const context: any = { getExtension: (): any => undefined };
     const info: any = { fieldNodes: [] };
 
-    // Nothing set on the object
-    await fields.folder.resolve({}, {}, context, info);
-    await fields.owner.resolve({}, {}, context, info);
-    expect(single).toEqual([
-      ["", "Folder"],
-      ["", "User"]
-    ]);
+    // Nothing set on the object: a relation without target is null, nothing is read
+    for (const unset of [{}, { folder: null, owner: null }, { folder: "", owner: "" }]) {
+      expect(await fields.folder.resolve(unset, {}, context, info)).toBeNull();
+      expect(await fields.owner.resolve(unset, {}, context, info)).toBeNull();
+    }
+    expect(single).toEqual([]);
     expect(await fields.tags.resolve({}, {}, context, info)).toEqual([]);
     expect(await fields.watchers.resolve({}, {}, context, info)).toEqual([]);
     expect(listed).toEqual([]);
@@ -541,7 +540,7 @@ describe("GraphQL schema generation without the optional parts", () => {
     // Set relations: a map of links is read by its values, elements that cannot be loaded are dropped
     await fields.folder.resolve({ folder: "f1" }, {}, context, info);
     await fields.owner.resolve({ owner: "u1" }, {}, context, info);
-    expect(single.slice(2)).toEqual([
+    expect(single).toEqual([
       ["f1", "Folder"],
       ["u1", "User"]
     ]);

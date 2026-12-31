@@ -109,6 +109,18 @@ The subscription server uses `graphql-ws` over WebSocket (same port as the HTTP 
 
 A model no `DomainService` exposes has no such operation: its mutations are applied by the GraphQL service, with the same sanitization and the same schema validation, but without the operation events.
 
+### Reads are the model operations too
+
+A read is also the operation of the other transports: `Post(slug: "...")` calls `Post.Get`, `Posts(query: "...")` calls `Posts.Query`, and so does every object or list reached through a relation (the target of a link or of a parent, each element of a list of links, the query of a 1:n relation with the condition of the relation, as the nested REST route does). Each of them goes through `callOperation`: the same permission checks in the same order, `Webda.BeforeOperation`, `Webda.OperationSuccess` or `Webda.OperationFailure` once per object or list read (the audit log sees every read), the same dry-run and transaction handling.
+
+So a document that reads a course, its teacher and its classroom is three `Get` operations. Their number is bounded by `maxOperationsPerRequest`. The objects read in the same tick for one request are still read from the store together (`groupReads`), whatever the operation reading them, as long as no `Webda.BeforeOperation` listener waits for something else in between, and no transaction participant is registered: each operation then reads in its own transaction.
+
+Two things differ from the other transports, on purpose: a `SELECT` field list is refused, as the selection set chooses the fields, and the `total` of a list is counted only when it is selected, after the query operation.
+
+A relation that is not set (an optional link, an object without parent) is `null`. A relation set to an object that no longer exists, or that the caller may not read, is `null` with a `NOT_FOUND` error at its path.
+
+A model no `DomainService` exposes is read by the GraphQL service with the same permission checks, without the operation events. The subscriptions read their objects the same way: opening one is not an operation call, see [Subscriptions](../../docs/pages/Modules/graphql/Subscriptions.md).
+
 ### Input sanitization
 
 The request is not sanitized as a whole: every **argument** is, once GraphQL has read it, so a value sent as a variable and the same value written in the document are treated the same way, over HTTP and over WebSocket.

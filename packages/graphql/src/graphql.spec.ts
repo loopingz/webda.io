@@ -23,6 +23,7 @@ import {
   useApplication,
   useContext,
   useCore,
+  useCoreEvents,
   useInstanceStorage,
   useRepository,
   useService,
@@ -473,6 +474,130 @@ class GraphQLServiceTest extends WebdaApplicationTest {
     } finally {
       repository.get = get;
       repository.getMany = getMany;
+    }
+  }
+
+  /**
+   * Record the operation events, as an audit does
+   * @returns the events seen, and what stops the recording
+   */
+  operationEvents() {
+    const seen = { before: [] as string[], success: [] as string[], failure: [] as string[], callers: [] as any[] };
+    const stops = [
+      useCoreEvents("Webda.BeforeOperation", ({ operationId }) => void seen.before.push(operationId)),
+      useCoreEvents("Webda.OperationSuccess", ({ operationId, context }) => {
+        seen.success.push(operationId);
+        seen.callers.push([context.getCurrentUserId(), context.getExtension("transport")]);
+      }),
+      useCoreEvents("Webda.OperationFailure", ({ operationId }) => void seen.failure.push(operationId))
+    ];
+    return { seen, stop: () => stops.forEach(stop => stop()) };
+  }
+
+  /**
+   * A read is the operation the other transports call: its events are emitted once per object or list read
+   */
+  @test
+  async readsAreOperations() {
+    await this.seed();
+    this.service.parameters.maxOperationsPerRequest = 100;
+    const { seen, stop } = this.operationEvents();
+    try {
+      let result = await this.gql(
+        `{ Course(uuid: "course1") { name teacher { name } classroom { name courses(query: "value > 10") { results { uuid } } } }
+           Courses(query: "value >= 30") { results { uuid } } }`,
+        "test"
+      );
+      assert.strictEqual(result.errors, undefined);
+      assert.strictEqual(result.data.Course.teacher.name, "test");
+      assert.strictEqual(result.data.Course.classroom.courses.results.length, 3);
+      assert.strictEqual(result.data.Courses.results.length, 2);
+      const expected = ["Classroom.Get", "Course.Get", "Courses.Query", "Courses.Query", "Teacher.Get"];
+      assert.deepStrictEqual([...seen.success].sort(), expected);
+      assert.deepStrictEqual([...seen.before].sort(), expected);
+      assert.deepStrictEqual(seen.failure, []);
+      assert.ok(seen.callers.every(([user, transport]) => user === "test" && transport === "graphql"));
+
+      // The elements of a list of links are read one by one, each as an operation
+      seen.success.length = 0;
+      result = await this.gql(`{ Course(uuid: "course1") { students { email } } }`, "test");
+      assert.strictEqual(result.errors, undefined);
+      assert.deepStrictEqual([...seen.success].sort(), ["Course.Get", "Person.Get", "Person.Get"]);
+
+      // A refused read fails as the operation does, once, and answers like a missing object
+      seen.success.length = seen.before.length = 0;
+      result = await this.gql(`{ Teacher(uuid: "t1") { name } }`);
+      assert.deepStrictEqual(
+        result.errors.map((error: any) => error.extensions.code),
+        ["NOT_FOUND"]
+      );
+      assert.deepStrictEqual(seen.failure, ["Teacher.Get"]);
+      assert.deepStrictEqual(seen.success, []);
+      // A list the caller may not read anything of is still a successful query
+      seen.failure.length = 0;
+      result = await this.gql(`{ Teachers { results { name } } }`);
+      assert.deepStrictEqual(result.data.Teachers.results, []);
+      assert.deepStrictEqual(seen.success, ["Teachers.Query"]);
+      // A key that is not one of the model is a missing object, and a failed read
+      seen.success.length = 0;
+      result = await this.gql(`{ Teacher { name } }`, "test");
+      assert.deepStrictEqual(
+        result.errors.map((error: any) => error.extensions.code),
+        ["NOT_FOUND"]
+      );
+      assert.deepStrictEqual(seen.failure, ["Teacher.Get"]);
+      // A query that is no filter is refused as the client's fault
+      seen.failure.length = 0;
+      result = await this.gql(`{ Teachers(query: "DELETE WHERE name = 'x'") { results { name } } }`, "test");
+      assert.deepStrictEqual(
+        result.errors.map((error: any) => error.extensions.code),
+        ["BAD_USER_INPUT"]
+      );
+      assert.deepStrictEqual(seen.failure, ["Teachers.Query"]);
+    } finally {
+      stop();
+    }
+  }
+
+  /**
+   * A relation that is not set has no target: null, not an error
+   */
+  @test
+  async unsetRelationsAreNull() {
+    await Teacher.create({ uuid: "t1", name: "test" } as any);
+    await Course.create({ uuid: "free", name: "No teacher" } as any);
+    await Course.create({ uuid: "taught", name: "Teacher", teacher: "t1" } as any);
+    await Course.create({ uuid: "dangling", name: "Gone teacher", teacher: "gone" } as any);
+    await Computer.create({ uuid: "orphan", name: "No owner" } as any);
+    const { seen, stop } = this.operationEvents();
+    try {
+      let result = await this.gql(
+        `{ Courses(query: "uuid != 'dangling'") { results { uuid teacher { name } } } }`,
+        "test"
+      );
+      assert.strictEqual(result.errors, undefined);
+      assert.deepStrictEqual(
+        result.data.Courses.results.sort((a: any, b: any) => a.uuid.localeCompare(b.uuid)),
+        [
+          { uuid: "free", teacher: null },
+          { uuid: "taught", teacher: { name: "test" } }
+        ]
+      );
+      // Nothing is read for a relation without target
+      assert.deepStrictEqual(seen.success.sort(), ["Courses.Query", "Teacher.Get"]);
+      // A parent too
+      result = await this.gql(`{ Computer(uuid: "orphan") { name owner { name } } }`, "test");
+      assert.strictEqual(result.errors, undefined);
+      assert.deepStrictEqual(result.data.Computer, { name: "No owner", owner: null });
+      // A target that no longer exists is still reported
+      result = await this.gql(`{ Course(uuid: "dangling") { uuid teacher { name } } }`, "test");
+      assert.deepStrictEqual(result.data.Course, { uuid: "dangling", teacher: null });
+      assert.deepStrictEqual(
+        result.errors.map((error: any) => [error.extensions.code, error.path.join(".")]),
+        [["NOT_FOUND", "Course.teacher"]]
+      );
+    } finally {
+      stop();
     }
   }
 

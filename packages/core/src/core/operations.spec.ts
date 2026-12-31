@@ -1633,6 +1633,33 @@ class CallOperationReturnValueTest extends WebdaApplicationTest {
   }
 
   /**
+   * A transport that builds its answer from the objects takes the result as the method returned it
+   */
+  @test
+  async callOperationHandsTheResultToTheTransport() {
+    registerOperation("ReturnSvc.TakenObject", {
+      service: "ReturnSvc",
+      method: "getObject",
+      input: "void",
+      output: "void"
+    });
+    const ctx = new FakeOpContext();
+    await ctx.init();
+    const taken: unknown[] = [];
+    const succeeded: string[] = [];
+    const stop = useCoreEvents("Webda.OperationSuccess", ({ operationId }) => void succeeded.push(operationId));
+    try {
+      await callOperation(ctx, "ReturnSvc.TakenObject", { takeResult: result => void taken.push(result) });
+    } finally {
+      stop();
+    }
+    assert.deepStrictEqual(taken, [{ name: "test", count: 42 }]);
+    // Nothing is written: the transport answers
+    assert.strictEqual(ctx.getOutput(), undefined);
+    assert.deepStrictEqual(succeeded, ["ReturnSvc.TakenObject"]);
+  }
+
+  /**
    * Context of a signed-in user
    * @param userId - the caller
    * @returns the context

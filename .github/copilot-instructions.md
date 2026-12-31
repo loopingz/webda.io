@@ -126,21 +126,22 @@ pnpm test -t "MyTest"   # Specific test
 // from the class, its parameters class (MyServiceParameters extends ServiceParameters) and their JSDoc
 @Bean
 export class MyService extends Service<MyServiceParameters> {
-  async resolve() {
-    await super.resolve();
+  resolve(): this {
+    super.resolve();
     // Service initialization logic
+    return this;
   }
 }
 ```
 
 ### Model Definition
 ```typescript
-// Models are discovered by the compiler, no decorator needed
-export class MyModel extends CoreModel {
-  name: string;
+// Models are discovered by the compiler (*.model.ts), no decorator needed
+export class MyModel extends UuidModel {
+  name!: string;
 
-  // OtherModel declares `owner: ModelParent<MyModel>`
-  items: ModelRelated<OtherModel, MyModel, "owner">;
+  // OtherModel declares `owner!: BelongTo<MyModel>`
+  items!: OneToMany<OtherModel, MyModel, "owner">;
 
   // Automatic REST endpoints generated
   // GET/POST/PUT/DELETE /mymodels/{id}

@@ -3,9 +3,12 @@ const fs = require("fs");
 const header = fs.readFileSync("README.header.md", "utf8");
 const footer = fs.readFileSync("README.footer.md", "utf8");
 
-function updateReadme(content, package) {
+function updateReadme(content, package, isRoot = false) {
   // A private package (the repository root) is not on npm: no npm badge
-  const template = package.private ? header.replace(/^\[!\[npm\].*\n/m, "") : header;
+  let template = package.private ? header.replace(/^\[!\[npm\].*\n/m, "") : header;
+  if (isRoot) {
+    template = template.replace(/^# \{\{name\}\} module/m, "# Webda.io");
+  }
   const newHeader = template.replace(/{{name}}/g, package.name).replace(/{{description}}/g, package.description);
   const newFooter = footer.replace(/{{name}}/g, package.name);
   // Markers are matched with any surrounding blank lines, so the output stays stable after prettier
@@ -25,13 +28,14 @@ function updateReadme(content, package) {
   return `${newHeader}\n<!-- README_HEADER -->\n\n${content}\n\n<!-- README_FOOTER -->\n\n${newFooter}`;
 }
 
-function handleReadme(packagePath) {
+function handleReadme(packagePath, isRoot = false) {
   const package = require(`${packagePath}/package.json`);
+  if (!isRoot && package.private) return;
   let readme = "";
   if (fs.existsSync(`${packagePath}/README.md`)) {
     readme = fs.readFileSync(`${packagePath}/README.md`, "utf8").toString();
   }
-  const newReadme = updateReadme(readme, package);
+  const newReadme = updateReadme(readme, package, isRoot);
   if (readme !== newReadme) {
     console.log(`Updating ${packagePath}/README.md`);
     fs.writeFileSync(`${packagePath}/README.md`, newReadme);
@@ -39,8 +43,8 @@ function handleReadme(packagePath) {
 }
 
 fs.readdirSync("../packages")
-  .filter(i => !i.startsWith(".") && fs.existsSync(`../packages/${i}/src/index.ts`))
+  .filter(i => !i.startsWith(".") && fs.existsSync(`../packages/${i}/package.json`))
   .map(packageName => {
     handleReadme(`../packages/${packageName}`);
   });
-handleReadme(`..`);
+handleReadme(`..`, true);

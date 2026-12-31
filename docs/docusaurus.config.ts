@@ -87,13 +87,11 @@ const config = {
           sidebarPath: require.resolve("./sidebars.js"),
           path: "./pages",
           remarkPlugins: [remarkVideoEmbeds],
-          editUrl: "https://github.com/loopingz/webda.io/tree/docs/"
+          editUrl: "https://github.com/loopingz/webda.io/tree/main/docs/"
         },
         blog: {
           showReadingTime: true,
-          // Please change this to your repo.
-          // Remove this to remove the "edit this page" links.
-          editUrl: "https://github.com/loopingz/webda.io/tree/docs/"
+          editUrl: "https://github.com/loopingz/webda.io/tree/main/docs/"
         },
         theme: {
           customCss: ["./src/css/custom.css"]
@@ -186,7 +184,49 @@ const config = {
         links: [
           {
             title: "Docs",
-            items: []
+            items: [
+              {
+                label: "Quick Start",
+                to: "/docs/QuickStart"
+              },
+              {
+                label: "Framework Comparisons",
+                to: "/docs/Comparisons"
+              },
+              {
+                label: "Production Hardening",
+                to: "/docs/Security/ProductionHardening"
+              },
+              {
+                label: "Modules",
+                to: "/docs/Modules"
+              },
+              {
+                label: "Migration Guide",
+                to: "/docs/Migration"
+              }
+            ]
+          },
+          {
+            title: "Community",
+            items: [
+              {
+                label: "GitHub Discussions",
+                href: "https://github.com/loopingz/webda.io/discussions"
+              },
+              {
+                label: "GitHub Issues",
+                href: "https://github.com/loopingz/webda.io/issues"
+              },
+              {
+                label: "Security Policy",
+                href: "https://github.com/loopingz/webda.io/blob/main/SECURITY.md"
+              },
+              {
+                label: "Contribute",
+                to: "/contribute/Contribute"
+              }
+            ]
           },
           {
             title: "Sponsors",

@@ -114,7 +114,7 @@ the encrypted values written since, see [Upgrade and rollback](../Concepts/Servi
 
 - Users whose session cookie is older than 7 days [log in again](#session-cookies-expire-and-can-be-ended).
 - Once you will not go back: remove `hashing.algorithm`, run `webda crypto reencrypt`, then set
-  `legacyEncryption: false`. Schedule `webda crypto reencrypt` once per
+  `legacyEncryption: false` and `legacyTokens: false` (the v4 defaults). Schedule `webda crypto reencrypt` once per
   [rotation period](#keys-of-the-cryptoservice-rotate-and-end).
 - End the access of the [users deleted before](#deleted-users), and ask the users to verify the
   [addresses never verified](#existing-unverified-accounts).
@@ -125,6 +125,25 @@ the encrypted values written since, see [Upgrade and rollback](../Concepts/Servi
 - Only with a `KubernetesStore`: remove `serverFieldsFromSpec` when nothing is left to copy, and the
   [former rights](#rights-of-the-service-account).
 - Only with encrypted values in YAML: move the data to a new key, and remove the former text.
+
+## Hardened-by-Default Changes in Webda 4.0
+
+Before `4.0.0` GA, several security-sensitive defaults were tightened so fresh deployments start hardened without extra
+configuration. If you are upgrading from Webda 3 or an early `4.0.0-rc`, note these defaults:
+
+| Area | Setting | New v4 Default | Previous / Upgrade Action |
+| --- | --- | --- | --- |
+| **Crypto** | `CryptoService.legacyTokens` | `false` | Set `true` only during an active v3→v4 migration until legacy keys expire. |
+| **Crypto** | `CryptoService.legacyEncryption` | `false` | Set `true` only until `webda crypto reencrypt` finishes, then return to `false`. |
+| **Auth** | `Authentication.compatibility.v3` | `false` | Set `{ "v3": true }` only while migrating v3 `Ident` / `__password` rows via `webda auth migrate`. |
+| **HTTP Server** | `HttpServer.maxConnections` | `1000` | Caps concurrent connections per process; set `0` to disable the cap. |
+| **Containers** | `ContainerDeployer.user` | `"1000:1000"` | Built OCI images run as non-root by default; set `""` only if you explicitly need the base image user. |
+| **Cloud Storage** | `S3Binary` / `StorageService` `allowedEndpoints` | Fail-closed (empty) | Custom S3/GCS endpoints must be listed explicitly in `allowedEndpoints` to prevent SSRF/credential leakage. |
+| **OIDC** | `OIDCVerifier` `jwks_uri` | HTTPS only for HTTPS issuers | `http://localhost` / `127.0.0.1` `jwks_uri` is only accepted when the configured `issuer` is itself loopback `http://`. |
+| **Passwords** | `Password` max byte length | `1024` bytes (`72` for bcrypt) | Rejects oversized passwords before KDF execution to prevent CPU/memory DoS. |
+| **License** | All `@webda/*` packages | `MIT` | Relicensed to MIT across the workspace. |
+
+See the [Production Hardening Checklist](../Security/ProductionHardening.md) for the full production verification list.
 
 ## Exposure of the models
 

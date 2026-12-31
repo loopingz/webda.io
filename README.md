@@ -1,4 +1,4 @@
-# webda.io module
+# Webda.io
 
 This module is part of Webda Application Framework that allows you to quickly develop applications with all modern prerequisites: Security, Extensibility, GraphQL, REST, CloudNative [https://webda.io](https://webda.io)
 
@@ -110,12 +110,14 @@ In an existing v4 project, Claude Code users can install the same skills:
 
 - [Quick Start](https://webda.io/docs/QuickStart) and the
   [Blog System Tutorial](https://webda.io/docs/QuickStart/Tutorial-BlogSystem/Overview)
+- [Framework Comparisons](https://webda.io/docs/Comparisons): how Webda compares to NestJS, AdonisJS, Fastify, Hono, Encore, tRPC, and Spring Boot
 - [Concepts](https://webda.io/docs/Concepts): models, services, stores, operations, configuration
+- [Production Hardening](https://webda.io/docs/Security/ProductionHardening): security defaults and multi-replica checklist
 - [Modules](https://webda.io/docs/Modules): the categorized index of every `@webda/*` package
-- [Deployments](https://webda.io/docs/Deployments): Kubernetes, AWS Lambda, Docker
+- [Deployments](https://webda.io/docs/Deployments): Kubernetes, AWS Lambda, Azure, Docker/OCI
 - [API reference](https://webda.io/typedoc)
 
-The [sample application](./sample-app/) is a reference application using most of the framework.
+See the [blog system sample application](./sample-apps/blog-system/) and the [reference sample app](./sample-app/).
 
 ## Configuration resolution
 
@@ -130,17 +132,17 @@ be committed encrypted with `webda config encrypt`.
 
 ## Packages
 
-| Area               | Packages                                                                                   |
-| ------------------ | ------------------------------------------------------------------------------------------ |
-| Foundation         | `core`, `compiler`, `models`, `decorators`, `content-mapper`, `ql`                         |
-| Transports         | `graphql`, `grpc`, `mcp`                                                                   |
-| Stores             | `fs`, `mongodb`, `postgres`, `elasticsearch`, `aws` (DynamoDB, S3), `gcp` (Firestore, GCS) |
-| Queues / messaging | `amqp`, `async`, `cloudevents`                                                             |
-| Authentication     | `auth`, `google-auth`, `hawk`, `iam`                                                       |
-| Deploy             | `aws`, `gcp`, `kubernetes`, `oci`                                                          |
-| Observability      | `otel`, `workout`                                                                          |
-| Testing / dev      | `test`, `debug`, `mock`, `create`                                                          |
-| Utilities          | `utils`, `serialize`, `versioning`, `offline`, `cache`, `runtime`                          |
+| Area               | Packages                                                                                                                    |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------- |
+| Foundation         | `core`, `compiler`, `models`, `decorators`, `content-mapper`, `ql`, `sdk`                                                   |
+| Transports         | `graphql`, `grpc`, `mcp`                                                                                                    |
+| Stores             | `fs`, `mongo` (`packages/mongodb`), `postgres`, `sqlite`, `sql`, `sql-schema`, `valkey`, `elasticsearch`, `aws`, `gcp`, `azure` |
+| Queues / messaging | `amqp`, `async`, `cloudevents`, `workflow`                                                                                  |
+| Authentication     | `auth`, `google-auth`, `hawk`, `iam`, `oauth`, `oidc`, `fail2ban`                                                           |
+| Deploy             | `aws`, `gcp`, `azure`, `kubernetes`, `oci`                                                                                  |
+| Observability      | `otel`, `workout`                                                                                                           |
+| Testing / dev      | `test`, `debug`, `mock`, `create`, `eslint-plugin`                                                                          |
+| Utilities          | `utils`, `serialize`, `versioning`, `offline`, `cache`, `runtime`, `mailer`, `react-email`, `templates`, `sealed-client`    |
 
 ## History
 

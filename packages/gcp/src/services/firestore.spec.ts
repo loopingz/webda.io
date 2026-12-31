@@ -269,7 +269,8 @@ class FireStoreTest extends WebdaApplicationTest {
 
   @test
   async queryConformance() {
-    await checkQueries(this.sharedRepository("Test/Queries"));
+    // Firestore sorts the documents with the same values by key in the direction of the last field
+    await checkQueries(this.sharedRepository("Test/Queries"), { ties: "direction" });
   }
 
   @test
@@ -515,32 +516,46 @@ class FireStoreTest extends WebdaApplicationTest {
       uuids: ["s2", "s3", "s6", "s5", "s1", "s4", "s7"],
       tokens: ["nt3", "vt1", "vt3"]
     });
-    // And after them when descending
+    // And after them when descending, the documents with the same value by descending key as Firestore sorts them
     assert.deepStrictEqual(await walk(alone, "ORDER BY rank DESC", 3), {
-      uuids: ["s7", "s1", "s4", "s5", "s2", "s3", "s6"],
-      tokens: ["v3", "n3"]
+      uuids: ["s7", "s4", "s1", "s5", "s6", "s3", "s2"],
+      tokens: ["v3", "n2"]
     });
     assert.deepStrictEqual(await walk(shared, "ORDER BY rank DESC", 3), {
-      uuids: ["s7", "s1", "s4", "s5", "s2", "s3", "s6"],
-      tokens: ["vt3", "nt3"]
+      uuids: ["s7", "s4", "s1", "s5", "s6", "s3", "s2"],
+      tokens: ["vt3", "nt2"]
     });
+    // Firestore has no descending scan of the keys: the last part of a client query is read within its budget
+    await assert.rejects(
+      () =>
+        runWithScanBudget(new ScanBudget({ maxItems: 2, maxTime: 60_000 }), () =>
+          alone.query("ORDER BY rank DESC LIMIT 3 OFFSET 'v3'")
+        ),
+      /ORDER BY on more than 2 objects/
+    );
     // With the part of the filter applied here, and the one Firestore applies
     assert.deepStrictEqual((await walk(alone, "group LIKE 'a%' ORDER BY rank ASC", 3)).uuids, ["s2", "s6", "s5", "s1"]);
     assert.deepStrictEqual((await walk(shared, "group LIKE 'a%' ORDER BY rank DESC", 1)).uuids, [
       "s1",
       "s5",
-      "s2",
-      "s6"
+      "s6",
+      "s2"
     ]);
     assert.deepStrictEqual((await walk(alone, "group = 'b' ORDER BY rank DESC", 2)).uuids, ["s7", "s4", "s3"]);
+    assert.deepStrictEqual((await walk(alone, "group = 'a' AND uuid LIKE 's%' ORDER BY rank DESC", 3)).uuids, [
+      "s1",
+      "s5",
+      "s6",
+      "s2"
+    ]);
     // Every document has the field, or the filter of Firestore is on it: one query, nothing is read twice
     assert.deepStrictEqual(await walk(alone, "ORDER BY group DESC", 4), {
-      uuids: ["s3", "s4", "s7", "s1", "s2", "s5", "s6"],
+      uuids: ["s7", "s4", "s3", "s6", "s5", "s2", "s1"],
       tokens: ["4"]
     });
     const counted = vi.spyOn(alone as any, "readDocuments");
     assert.deepStrictEqual(await walk(alone, "rank >= 2 ORDER BY rank DESC", 2), {
-      uuids: ["s7", "s1", "s4"],
+      uuids: ["s7", "s4", "s1"],
       tokens: ["2"]
     });
     assert.strictEqual(counted.mock.calls.length, 2);
@@ -553,7 +568,7 @@ class FireStoreTest extends WebdaApplicationTest {
     ]) {
       await assert.rejects(() => alone.query(query), InvalidPageTokenError, query);
     }
-    // Without the index of an order, the query is sorted here, and it is reported once
+    // Without the index of an order, the query is sorted here the same way, and it is reported once
     const logs: string[] = [];
     (alone as any).log = (level: string, message: string) => logs.push(`${level} ${message}`);
     const refuse = (error: any) => vi.spyOn(alone as any, "readDocuments").mockRejectedValueOnce(error);
@@ -562,7 +577,7 @@ class FireStoreTest extends WebdaApplicationTest {
       refuse(missing());
       assert.deepStrictEqual(
         (await alone.query("ORDER BY rank DESC")).results.map((item: any) => item.uuid),
-        ["s7", "s1", "s4", "s5", "s2", "s3", "s6"]
+        ["s7", "s4", "s1", "s5", "s6", "s3", "s2"]
       );
     }
     assert.deepStrictEqual(
@@ -609,7 +624,8 @@ class FireStoreTest extends WebdaApplicationTest {
           for (const [key, direction] of keys) {
             if (key(a) !== key(b)) return (key(a) < key(b) ? -1 : 1) * direction;
           }
-          return a.uuid < b.uuid ? -1 : 1;
+          // As Firestore: by key in the direction of the last field
+          return (a.uuid < b.uuid ? -1 : 1) * keys[keys.length - 1][1];
         })
         .map(item => item.uuid);
     const uuids = async (query: string) => (await repo.query(query)).results.map((item: any) => item.uuid);

@@ -2375,6 +2375,37 @@ export const QUERY_CASES: { name: string; query: string; uuids: string[]; ordere
 ];
 
 /**
+ * The results of an ordered case of {@link QUERY_CASES} for a store whose database sorts the results with the same
+ * values by key in the direction of the last attribute of the order
+ * @param query - the query of the case
+ * @param uuids - its results, the ones with the same values by ascending key
+ * @returns the results, the ones with the same values by descending key after a descending attribute
+ */
+function tiesInDirection(query: string, uuids: string[]): string[] {
+  const orders = query
+    .slice(query.indexOf("ORDER BY ") + 9)
+    .split(", ")
+    .map(order => order.split(" "));
+  if (orders[orders.length - 1][1] !== "DESC") return uuids;
+  const values = (uuid: string) =>
+    JSON.stringify(
+      orders.map(
+        ([field]) =>
+          field.split(".").reduce(
+            (value, name) => value?.[name],
+            QUERY_DATASET.find(row => row.uuid === uuid)
+          ) ?? null
+      )
+    );
+  const results: string[] = [];
+  for (let start = 0, end = 0; start < uuids.length; start = end) {
+    while (end < uuids.length && values(uuids[end]) === values(uuids[start])) end++;
+    results.push(...uuids.slice(start, end).reverse());
+  }
+  return results;
+}
+
+/**
  * What {@link checkQueries} expects of a store
  */
 export interface QueryCheckOptions {
@@ -2398,6 +2429,13 @@ export interface QueryCheckOptions {
    * @default [1, 3, 4]
    */
   pageSizes?: number[];
+  /**
+   * Order of the keys of the results with the same values in an ordered case: `ascending`, or the `direction` of the
+   * last attribute of the order for a database that sorts them that way (descending keys after a descending attribute)
+   *
+   * @default "ascending"
+   */
+  ties?: "ascending" | "direction";
 }
 
 /**
@@ -2424,7 +2462,11 @@ export async function checkQueries(repo: Repository<any>, options: QueryCheckOpt
       await assert.rejects(() => page(query), refused, `${name}: should be refused`);
       continue;
     }
-    const expected = ordered ? uuids : [...uuids].sort();
+    const expected = !ordered
+      ? [...uuids].sort()
+      : options.ties === "direction"
+        ? tiesInDirection(query, uuids)
+        : uuids;
     const read = (found: string[]) => (ordered ? found : [...found].sort());
     assert.deepStrictEqual(read(keys((await page(query)).results)), expected, name);
     for (const size of options.pageSizes ?? [1, 3, 4]) {

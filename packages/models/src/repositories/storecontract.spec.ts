@@ -26,23 +26,30 @@ Row.registerSerializer();
  * A backend that filters and pages but does not sort: its ordered queries are sorted by the repository
  */
 class UnsortedRepository extends MemoryRepository<any> {
+  /** Order of the keys of the results with the same values */
+  ties: "ascending" | "direction" = "ascending";
+
   /** @override */
   async query(query: any): Promise<{ results: any[]; continuationToken?: string }> {
     const parsed = typeof query === "string" ? WebdaQL.parse(query) : query;
     if (!parsed.orderBy?.length) {
       return super.query(query);
     }
-    return this.sortedPage(parsed, async () => {
-      const all: any[] = [];
-      let token: string | undefined;
-      do {
-        const page = await super.query(`${parsed.filter.toString()} LIMIT 3${token ? ` OFFSET "${token}"` : ""}`);
-        // In the order of the backend, which is not the one asked
-        all.unshift(...page.results);
-        token = page.continuationToken;
-      } while (token);
-      return all;
-    });
+    return this.sortedPage(
+      parsed,
+      async () => {
+        const all: any[] = [];
+        let token: string | undefined;
+        do {
+          const page = await super.query(`${parsed.filter.toString()} LIMIT 3${token ? ` OFFSET "${token}"` : ""}`);
+          // In the order of the backend, which is not the one asked
+          all.unshift(...page.results);
+          token = page.continuationToken;
+        } while (token);
+        return all;
+      },
+      this.ties
+    );
   }
 }
 
@@ -103,6 +110,19 @@ class StoreContractTest {
     for (const repo of this.repositories()) {
       await checkQueries(repo);
     }
+  }
+
+  @test
+  async tiesInTheDirectionOfTheOrder() {
+    // As a database sorting the results with the same values by descending key after a descending attribute
+    const repo = new UnsortedRepository(Row, ["uuid"]);
+    repo.ties = "direction";
+    await checkQueries(repo, { ties: "direction" });
+    await assert.rejects(() => checkQueries(repo), /ORDER BY a number descending/);
+    for (const row of QUERY_DATASET) await repo.delete(row.uuid);
+    // And the other way round
+    repo.ties = "ascending";
+    await assert.rejects(() => checkQueries(repo, { ties: "direction" }), /ORDER BY a number descending/);
   }
 
   @test

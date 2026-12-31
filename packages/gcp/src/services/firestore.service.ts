@@ -786,8 +786,9 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
    * Firestore leaves out of an ordered query the documents without the ordered field. The first page of an `ORDER BY`
    * counts them, unless the filter Firestore applies is on the same field. When there are some, the query on one
    * field is read in two parts: the documents without a value (`null` or no field), found by reading every document
-   * of the query in the order of the keys, come before the other ones when ascending and after them when descending;
-   * the token names the part (`n` or `v`). With several fields, the query is sorted here (`unsorted`).
+   * of the query in the order of the keys, come before the other ones when ascending, and after them when descending
+   * (see {@link lastWithoutValue}); the token names the part (`n` or `v`). With several fields, the query is sorted
+   * here (`unsorted`).
    *
    * @param parsedQuery - the parsed WebdaQL query
    * @returns the results, the in-memory filter and the continuation token
@@ -944,10 +945,13 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
       const last = ascending ? "v" : "n";
       const items: InstanceType<T>[] = [];
       for (let from = offset; ; from = 0, current = last) {
+        const size = limit - items.length;
         const page =
-          current === "n"
-            ? await this.readDocuments(scoped(query), from, limit - items.length, empty)
-            : await this.readDocuments(valued, from, limit - items.length, accepts);
+          current === "v"
+            ? await this.readDocuments(valued, from, size, accepts)
+            : ascending
+              ? await this.readDocuments(scoped(query), from, size, empty)
+              : await this.lastWithoutValue(parsedQuery, single.field, from, size);
         items.push(...page.items);
         if (page.next !== undefined) {
           return result(items, `${current}${prefix}${page.next}`);
@@ -981,6 +985,35 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
   }
 
   /**
+   * A page of the documents of a query without a value for a field, by descending key: the end of a descending order
+   *
+   * Firestore has no descending scan of the keys: all these documents are read, for each of their pages.
+   * @param query - the query
+   * @param field - the ordered field
+   * @param offset - documents to skip
+   * @param limit - documents to return
+   * @returns the documents, and the next offset when there are more
+   * @throws ScanLimitError when the query of a client reads more than its scan budget
+   */
+  protected async lastWithoutValue(
+    query: WebdaQL.Query,
+    field: string,
+    offset: number,
+    limit: number
+  ): Promise<{ items: InstanceType<T>[]; next?: number }> {
+    const conditions = query.filter instanceof WebdaQL.AndExpression ? query.filter.children : [query.filter];
+    const without = WebdaQL.parse(`${field} IS NULL`).filter;
+    const all = await this.findAll({ ...query, filter: new WebdaQL.AndExpression([...conditions, without]) });
+    const byKey = new Map(all.map(item => [String(this.getPrimaryKey(item as any)), item]));
+    const items = [...byKey.keys()]
+      .sort()
+      .reverse()
+      .slice(offset, offset + limit)
+      .map(key => byKey.get(key)!);
+    return { items, next: all.length > offset + limit ? offset + limit : undefined };
+  }
+
+  /**
    * Warn once per order that Firestore has no index for it: the query is sorted here
    * @param orderBy - the order
    * @param err - the error of Firestore, with the link creating the index
@@ -994,7 +1027,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     this.log(
       "WARN",
       `ORDER BY ${key} is applied on the documents read from collection ${this.collection}: every match is read for ` +
-        `each page. Create the index of the query, with the document name ascending as its last field: ${err.message}`
+        `each page. Create the index of the query: ${err.message}`
     );
   }
 
@@ -1021,9 +1054,8 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
   /**
    * Manage OrderBy complex condition on Firebase
    *
-   * Firestore sorts the documents with the same values by their key, in the direction of the last field: after a
-   * descending field the ascending key is asked for, which takes a composite index ending with `__name__` ascending.
-   * It leaves out the documents without an ordered field, see {@link find}.
+   * Firestore sorts the documents with the same values by their key, in the direction of the last field: it is the
+   * order of this store, whatever sorts. It leaves out the documents without an ordered field, see {@link find}.
    * @param query - the Firestore query
    * @param orderBy - the requested order
    * @param rangeAttribute - the attribute used in a range condition if any
@@ -1066,17 +1098,14 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
       }
     }
     // Add remaining orderBy from index
-    const remaining = orderBy.filter(order => order.field !== rangeAttribute);
-    for (const order of remaining) {
+    for (const order of orderBy.filter(order => order.field !== rangeAttribute)) {
       if (orders && !orders[order.field].has(<OrderByDirection>order.direction.toLowerCase())) {
         this.log("WARN", "ORDER BY is applied on the documents read: its direction does not match the index");
         return undefined;
       }
       query = query.orderBy(order.field, <OrderByDirection>order.direction.toLowerCase());
     }
-    return (remaining[remaining.length - 1] ?? orderBy[0])?.direction === "DESC"
-      ? query.orderBy(FieldPath.documentId(), "asc")
-      : query;
+    return query;
   }
 
   /**
@@ -1105,7 +1134,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     WebdaQL.assertFilterQuery(parsed);
     const { results, continuationToken, unsorted } = await this.find(parsed);
     if (unsorted) {
-      return this.sortedPage(parsed as any, () => this.findAll(parsed));
+      return this.sortedPage(parsed as any, () => this.findAll(parsed), "direction");
     }
     return { results, continuationToken };
   }

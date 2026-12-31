@@ -28,7 +28,7 @@ pnpm add @webda/auth @webda/google-auth
 ## Configuration
 
 `GoogleAuthentication` is a provider service next to `Authentication` (see the
-[Authentication guide](https://docs.webda.io/Security/Authentication)):
+[Authentication guide](https://webda.io/docs/Security/Authentication)):
 
 ```jsonc
 {

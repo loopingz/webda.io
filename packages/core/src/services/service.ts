@@ -474,7 +474,12 @@ abstract class Service<
         : `${serviceName}.${opName.substring(0, 1).toUpperCase() + opName.substring(1)}`;
       if (!this.getOperationId(opId)) continue;
       this.log("TRACE", "Adding operation", opId, "for service", this.getName());
-      const input = op.input || this.operationSchemaName(actualMethod, "input");
+      // A schema the decorator names has to exist; the one of the method is only compiled when it has something to say
+      const compiled = (side: "input" | "output") => {
+        const name = this.operationSchemaName(actualMethod, side);
+        return useApplication()?.getSchema(name) ? name : "void";
+      };
+      const input = op.input || compiled("input");
       const rest = op.rest
         ? {
             ...op.rest,
@@ -487,7 +492,7 @@ abstract class Service<
         service: this.getName(),
         method: actualMethod,
         input,
-        output: op.output || this.operationSchemaName(actualMethod, "output"),
+        output: op.output || compiled("output"),
         id: opId
       });
     }

@@ -3,6 +3,7 @@ import { suite, test } from "@webda/test";
 import { getMetadata } from "@webda/decorators";
 import * as assert from "assert";
 import { vi } from "vitest";
+import { useWorkerOutput } from "@webda/workout";
 import {
   registerOperation,
   listOperations,
@@ -218,16 +219,28 @@ class RegisterOperationTest extends WebdaApplicationTest {
 
   @test
   async registerOperationWithInputSchema() {
-    // Register with an input schema that doesn't exist - should be reset to "void"
-    registerOperation("OpService.WithBadInput", {
+    // An input schema that does not exist would leave the input unchecked
+    assert.throws(
+      () =>
+        registerOperation("OpService.WithBadInput", {
+          service: "OpService",
+          method: "doSomething",
+          input: "nonexistent.schema",
+          output: "void"
+        }),
+      /Operation OpService.WithBadInput: its input schema 'nonexistent.schema' does not exist/
+    );
+    assert.strictEqual(listOperations()["OpService.WithBadInput"], undefined);
+    // A schema registered at run time is known
+    registerSchema("registered.at.runtime", { type: "object" }, true);
+    registerOperation("OpService.WithRegisteredInput", {
       service: "OpService",
       method: "doSomething",
-      input: "nonexistent.schema",
-      output: "void"
+      input: "registered.at.runtime",
+      output: ""
     });
-    const ops = listOperations();
-    // The input should have been reset to "void" since the schema doesn't exist
-    assert.strictEqual(ops["OpService.WithBadInput"].input, "void");
+    assert.strictEqual(listOperations()["OpService.WithRegisteredInput"].input, "registered.at.runtime");
+    assert.strictEqual(listOperations()["OpService.WithRegisteredInput"].output, "void");
   }
 
   @test
@@ -257,16 +270,78 @@ class RegisterOperationTest extends WebdaApplicationTest {
   }
 
   @test
+  async outputIsValidatedWhenTheApplicationAsksForIt() {
+    const service: any = useInstanceStorage().core.getServices()["OpService"];
+    let result: any = { name: 12 };
+    service.answer = () => result;
+    const app: any = useApplication();
+    const parameters = app.getConfiguration().parameters;
+    app.getSchemas()["OpService.answer.output"] = {
+      type: "object",
+      properties: { name: { type: "string" } },
+      required: ["name"]
+    };
+    app.getSchemas()["OpService.broken.output"] = { $ref: "elsewhere.json#/definitions/Missing" };
+    registerOperation("OpService.Answer", { service: "OpService", method: "answer", output: "OpService.answer.output" });
+    registerOperation("OpService.Broken", { service: "OpService", method: "answer", output: "OpService.broken.output" });
+    registerOperation("OpService.Silent", { service: "OpService", method: "answer" });
+    const warnings: string[] = [];
+    const listener = (msg: any) =>
+      msg.type === "log" && msg.log?.level === "WARN" && warnings.push(msg.log.args.join(" "));
+    useWorkerOutput().on("message", listener);
+    const call = async (id: string) => {
+      const ctx = new OperationContext();
+      await callOperation(ctx, id);
+      return ctx.getOutput();
+    };
+    try {
+      // Not checked by default
+      assert.strictEqual(await call("OpService.Answer"), '{"name":12}');
+      parameters.operationOutputValidation = "off";
+      assert.strictEqual(await call("OpService.Answer"), '{"name":12}');
+      assert.deepStrictEqual(warnings, []);
+
+      parameters.operationOutputValidation = "warn";
+      assert.strictEqual(await call("OpService.Answer"), '{"name":12}');
+      assert.deepStrictEqual(warnings.splice(0), [
+        "Operation OpService.Answer: its result does not match its output schema 'OpService.answer.output': /name must be string"
+      ]);
+      result = {};
+      await call("OpService.Answer");
+      assert.match(warnings.splice(0)[0], /: \/ must have required property 'name'$/);
+
+      parameters.operationOutputValidation = "error";
+      await assert.rejects(() => call("OpService.Answer"), /Operation OpService.Answer: its result does not match/);
+      result = { name: "ok" };
+      assert.strictEqual(await call("OpService.Answer"), '{"name":"ok"}');
+      // Without an output schema, with bytes or with a schema that cannot be compiled: not checked
+      assert.strictEqual(await call("OpService.Silent"), '{"name":"ok"}');
+      assert.strictEqual(await call("OpService.Broken"), '{"name":"ok"}');
+      assert.strictEqual(await call("OpService.Broken"), '{"name":"ok"}');
+      assert.strictEqual(warnings.length, 1);
+      assert.match(warnings[0], /Operation OpService.Broken: its output schema 'OpService.broken.output' cannot be used/);
+      result = Buffer.from("bytes");
+      assert.strictEqual(await call("OpService.Answer"), "bytes");
+    } finally {
+      useWorkerOutput().off("message", listener);
+      delete parameters.operationOutputValidation;
+      delete app.getSchemas()["OpService.answer.output"];
+      delete app.getSchemas()["OpService.broken.output"];
+    }
+  }
+
+  @test
   async registerOperationWithOutputSchema() {
-    // Register with an output schema that doesn't exist - should be reset to "void"
-    registerOperation("OpService.WithBadOutput", {
-      service: "OpService",
-      method: "doSomething",
-      input: "void",
-      output: "nonexistent.output.schema"
-    });
-    const ops = listOperations();
-    assert.strictEqual(ops["OpService.WithBadOutput"].output, "void");
+    assert.throws(
+      () =>
+        registerOperation("OpService.WithBadOutput", {
+          service: "OpService",
+          method: "doSomething",
+          input: "void",
+          output: "nonexistent.output.schema"
+        }),
+      /Operation OpService.WithBadOutput: its output schema 'nonexistent.output.schema' does not exist/
+    );
   }
 
   @test

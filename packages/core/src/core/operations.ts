@@ -15,7 +15,13 @@ import { MarkdownPace } from "../contexts/markdownbudget.js";
 import { areRolesUnread, refreshSessionRoles } from "../contexts/sessionroles.js";
 import { WebContext } from "../contexts/webcontext.js";
 import * as WebdaError from "../errors/errors.js";
-import { MAX_VALIDATION_ERRORS, validateSchema, ValidationError } from "../schemas/hooks.js";
+import {
+  hasSchema,
+  MAX_VALIDATION_ERRORS,
+  validateSchema,
+  validateSchemaDefinition,
+  ValidationError
+} from "../schemas/hooks.js";
 import { excerpt } from "../errors/excerpt.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import { useApplication, useModel, useParameters } from "../application/hooks.js";
@@ -1562,6 +1568,55 @@ export function maskArguments(args: unknown[]): unknown[] {
 }
 
 /**
+ * Operations whose output schema cannot be used: reported once
+ */
+const unusableOutputSchemas = new WeakSet<OperationDefinition>();
+
+/**
+ * Check what an operation returned against its output schema, when the application asks for it with its
+ * `operationOutputValidation` parameter (`warn` or `error`): it is not checked otherwise
+ *
+ * The schema is the one the operation names as `output`, the `Output` view for a model. What is checked is the public
+ * form about to be written, as JSON. A streamed result, and what a method writes to the context itself, are not.
+ * @param operationId - the operation identifier
+ * @param operation - the operation definition
+ * @param output - the public form of the result
+ * @throws Error with `error`, when the output does not match: the caller gets a 500 and nothing of the result
+ */
+function checkOperationOutput(operationId: string, operation: OperationDefinition, output: unknown): void {
+  const mode = useParameters()?.operationOutputValidation;
+  if ((mode !== "warn" && mode !== "error") || !operation.output || operation.output === "void") {
+    return;
+  }
+  const app = useApplication();
+  const schema =
+    (app.getModels()[operation.output] as any)?.Metadata?.Schemas?.Output ?? app.getSchema(operation.output);
+  // Bytes are not described by a schema
+  if (!schema || unusableOutputSchemas.has(operation) || Buffer.isBuffer(output)) {
+    return;
+  }
+  try {
+    validateSchemaDefinition(schema, JSON.parse(JSON.stringify(output)));
+  } catch (err) {
+    if (!(err instanceof ValidationError)) {
+      // A schema that refers to another document, for example
+      unusableOutputSchemas.add(operation);
+      useLog("WARN", `Operation ${operationId}: its output schema '${operation.output}' cannot be used`, err.message);
+      return;
+    }
+    const details = err.errors
+      .slice(0, MAX_VALIDATION_ERRORS)
+      .map(error => `${error.instancePath || "/"} ${error.message}`)
+      .join("; ");
+    const message = `Operation ${operationId}: its result does not match its output schema '${operation.output}': ${details}`;
+    if (mode === "error") {
+      throw new Error(message);
+    }
+    useLog("WARN", message);
+  }
+}
+
+/**
  * Options of {@link callOperation}
  */
 export type CallOperationOptions = {
@@ -1769,7 +1824,9 @@ async function executeOperation(
         }
       } else if (context.getOutput() === undefined) {
         // Normal return — write to context only if nothing written yet, built as the caller (a DTO may depend on it)
-        context.write(await toOperationOutputAsync(result));
+        const output = await toOperationOutputAsync(result);
+        checkOperationOutput(operationId, opDef, output);
+        context.write(output);
       }
     }
 
@@ -1857,6 +1914,7 @@ export function listFullOperations(): { [key: string]: OperationDefinition } {
  * @param operationId - the operation identifier
  * @param definition - the definition object
  * @throws FatalInitError when the definition has a `permissionQuery`
+ * @throws Error when the definition names an input or output schema that does not exist
  */
 export function registerOperation(
   operationId: string,
@@ -1890,23 +1948,25 @@ export function registerOperation(
   } else {
     throw new Error(`Operation ${operationId} must have a service or a model`);
   }
+  // An unknown schema would leave the input unchecked: the operation would take anything
+  for (const side of ["input", "output"] as const) {
+    const name = definition[side];
+    if (name && name !== "void" && !hasSchema(name)) {
+      throw new Error(
+        `Operation ${operationId}: its ${side} schema '${name}' does not exist, build the application or use "void"`
+      );
+    }
+  }
   const operations = useInstanceStorage().operations;
   const dryRunDefault = isReadOnlyOperation(operationId, definition as OperationDefinition) ? "execute" : "skip";
   // Add the operation, defaulting input/output to "void" if not provided
   operations[operationId] = {
     ...definition,
     id: operationId,
-    input: definition.input ?? "void",
-    output: definition.output ?? "void",
+    input: definition.input || "void",
+    output: definition.output || "void",
     dryRun: definition.dryRun ?? dryRunDefault
   } as OperationDefinitionInfo;
-  ["input", "output"]
-    .filter(key => operations[operationId][key] && operations[operationId][key] !== "void")
-    .forEach(key => {
-      if (!useApplication().getSchema(operations[operationId][key])) {
-        operations[operationId][key] = "void";
-      }
-    });
   operations[operationId].streaming = definition.streaming ?? computeStreaming(operations[operationId]);
 }
 

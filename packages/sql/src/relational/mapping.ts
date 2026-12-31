@@ -4,13 +4,53 @@ import { KEY_COLUMN, POSITION_COLUMN, TYPE_COLUMN } from "@webda/sql-schema";
 import type { ColumnPlan, RelationPlan, RelationalSchemaPlan, TablePlan } from "@webda/sql-schema";
 
 /**
+ * Maximum number of relation hops allowed in a single attribute path
+ */
+export const MAX_RELATION_DEPTH = 4;
+
+/**
+ * One traversal step across a `BelongTo` / `RelateTo` reference relation
+ */
+export interface RelationHop {
+  /**
+   * The relation attribute name on the source table
+   */
+  attribute: string;
+  /**
+   * The planned relation
+   */
+  relation: RelationPlan;
+  /**
+   * Reference columns on the source table holding the target primary key (one per key part)
+   */
+  sourceColumns: ColumnPlan[];
+  /**
+   * The target table
+   */
+  targetTable: TablePlan;
+  /**
+   * The mapping of the target table
+   */
+  targetMapping: TableMapping;
+  /**
+   * The `__type` values of the target model and of its subclasses
+   */
+  targetTypes: string[];
+  /**
+   * Whether the target model is the root of its table (rows without `__type` belong to it)
+   */
+  targetUntyped: boolean;
+}
+
+/**
  * Where a model attribute lives in the table
  *
  * - `column`: a scalar field or a single-column reference
  * - `json`: a JSON field, with the path inside it (may be empty)
  * - `reference`: a reference to a composite key, one column per key part
  * - `junction`: the rows of a junction table
- * - `mapped`: a `ModelsMapped` filled on read from the table of its model, see {@link MappedSource}
+ * - `mapped`: a `ModelsMapped` or `OneToMany` reverse relation from the table of its model, see {@link MappedSource}
+ * - `related`: an attribute reached by traversing one or more `BelongTo` / `RelateTo` references, see {@link RelationHop}
  * - `extra`: an unknown field kept in the extra JSON column
  * - `unknown`: an unknown field and no extra column
  */
@@ -20,6 +60,7 @@ export type AttributeTarget =
   | { kind: "reference"; columns: ColumnPlan[]; relation: RelationPlan }
   | { kind: "junction"; table: TablePlan; relation: RelationPlan }
   | { kind: "mapped"; source: MappedSource }
+  | { kind: "related"; hops: RelationHop[]; target: AttributeTarget }
   | { kind: "extra"; column: ColumnPlan; path: string[] }
   | { kind: "unknown" };
 
@@ -135,6 +176,14 @@ export class TableMapping {
    * Mapped sources
    */
   private mappedSources?: Map<string, MappedSource>;
+  /**
+   * Reverse query (`OneToMany`) sources
+   */
+  private querySources?: Map<string, MappedSource>;
+  /**
+   * Cached mappings of related tables, by table name
+   */
+  private readonly targetMappings = new Map<string, TableMapping>();
 
   /**
    * Create a new TableMapping instance
@@ -172,23 +221,60 @@ export class TableMapping {
   }
 
   /**
-   * Resolve operation
+   * Resolve an attribute path to its storage target, traversing `BelongTo` / `RelateTo` references when the path
+   * continues past a planned reference attribute
    * @param path - an attribute path
+   * @param depth - current relation hop depth (bounded by {@link MAX_RELATION_DEPTH})
    * @returns where the attribute lives
+   * @throws WebdaError.BadRequest when the hop depth exceeds {@link MAX_RELATION_DEPTH} or a related target attribute
+   *   does not exist
    */
-  resolve(path: string[]): AttributeTarget {
+  resolve(path: string[], depth: number = 0): AttributeTarget {
+    if (!path.length) {
+      return { kind: "unknown" };
+    }
     const [head, ...rest] = path;
     const relation = this.relations.get(head);
     const junction = this.junctionTables.get(head);
     if (relation && junction) {
       return { kind: "junction", table: junction, relation };
     }
-    const source = this.mapped().get(head);
+    const source = this.mapped().get(head) ?? this.queries().get(head);
     if (source) {
       return { kind: "mapped", source };
     }
     const columns = this.byField.get(head);
     if (columns?.length) {
+      if (rest.length > 0 && relation && (relation.kind === "parent" || relation.kind === "link") && relation.target) {
+        const targetTable = this.plan.tables.find(t => !t.junction && t.models.includes(relation.target!));
+        if (targetTable) {
+          if (depth >= MAX_RELATION_DEPTH) {
+            throw new WebdaError.BadRequest(
+              `Relation path exceeds maximum depth of ${MAX_RELATION_DEPTH}: ${path.join(".")}`
+            );
+          }
+          const targetMapping = this.mappingFor(targetTable);
+          const hop: RelationHop = {
+            attribute: head,
+            relation,
+            sourceColumns: columns,
+            targetTable,
+            targetMapping,
+            targetTypes: targetTable.models.filter(model => targetMapping.appliesTo(relation.target!, model)),
+            targetUntyped: targetTable.root === relation.target
+          };
+          const nested = targetMapping.resolve(rest, depth + 1);
+          if (nested.kind === "unknown") {
+            throw new WebdaError.BadRequest(
+              `Unknown attribute "${rest.join(".")}" on related model ${relation.target}`
+            );
+          }
+          if (nested.kind === "related") {
+            return { kind: "related", hops: [hop, ...nested.hops], target: nested.target };
+          }
+          return { kind: "related", hops: [hop], target: nested };
+        }
+      }
       if (columns.length > 1) {
         return { kind: "reference", columns, relation: relation! };
       }
@@ -198,6 +284,23 @@ export class TableMapping {
     }
     const extra = this.table.columns.find(c => c.role === "extra");
     return extra ? { kind: "extra", column: extra, path } : { kind: "unknown" };
+  }
+
+  /**
+   * Return the cached mapping for a table in the same schema plan, reusing `this` for self-references
+   * @param table - the target table
+   * @returns the mapping of that table
+   */
+  private mappingFor(table: TablePlan): TableMapping {
+    if (table === this.table) {
+      return this;
+    }
+    let mapping = this.targetMappings.get(table.name);
+    if (!mapping) {
+      mapping = new TableMapping(this.plan, table, this.isA);
+      this.targetMappings.set(table.name, mapping);
+    }
+    return mapping;
   }
 
   /**
@@ -249,8 +352,27 @@ export class TableMapping {
   }
 
   /**
+   * The reverse `OneToMany` (`query`) relations of the models of the table whose target is planned in this store,
+   * computed once (unlike {@link mapped}, these are not filled on read)
+   * @returns the reverse sources, by attribute
+   */
+  queries(): Map<string, MappedSource> {
+    if (this.querySources) {
+      return this.querySources;
+    }
+    this.querySources = new Map();
+    for (const relation of this.relations.values()) {
+      const source = relation.kind === "query" ? this.mappedSource(relation) : undefined;
+      if (source) {
+        this.querySources.set(relation.attribute, source);
+      }
+    }
+    return this.querySources;
+  }
+
+  /**
    * Return where its items come from, undefined when its model is not planned here or does not link to this table
-   * @param relation - a `map` relation of the table
+   * @param relation - a `map` or `query` relation of the table
    * @returns where its items come from, undefined when its model is not planned here or does not link to this table
    */
   private mappedSource(relation: RelationPlan): MappedSource | undefined {
@@ -268,7 +390,7 @@ export class TableMapping {
     if (!table || !link) {
       return undefined;
     }
-    const mapping = table === this.table ? this : new TableMapping(this.plan, table, this.isA);
+    const mapping = this.mappingFor(table);
     const storage = link.storage;
     return {
       relation,

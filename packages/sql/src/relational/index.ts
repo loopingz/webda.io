@@ -1,6 +1,7 @@
 export * from "./comparison.js";
 export * from "./contract.js";
 export * from "./dialect.js";
+export * from "./joins.js";
 export * from "./manager.js";
 export * from "./mapping.js";
 export * from "./repository.js";

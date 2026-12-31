@@ -55,7 +55,7 @@ export abstract class AbstractOwnerModel<T extends User> extends UuidModel {
       this.setOwner(userId as any);
     } else {
       // Never keep an owner the caller did not prove
-      this._user = undefined;
+      (this as { _user?: ModelLink<T> })._user = undefined;
     }
   }
 

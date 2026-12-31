@@ -94,12 +94,14 @@ export class ResourceServiceParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    if (!this.url.startsWith("/")) {
-      this.url = "/" + this.url;
+    let url = this.url!;
+    if (!url.startsWith("/")) {
+      url = "/" + url;
     }
-    if (!this.url.endsWith("/")) {
-      this.url += "/";
+    if (!url.endsWith("/")) {
+      url += "/";
     }
+    this.url = url;
     this.folder ??= "." + this.url;
     if (!this.folder.endsWith("/")) {
       this.folder += "/";
@@ -133,7 +135,7 @@ class ResourceService<T extends ResourceServiceParameters = ResourceServiceParam
   resolve() {
     super.resolve();
     this.parameters.with(({ folder }) => {
-      this._resolved = path.resolve(applicationPath(), folder);
+      this._resolved = path.resolve(applicationPath(), folder!);
       this.fileOnly = !fs.lstatSync(this._resolved).isDirectory();
     });
     return this;
@@ -149,8 +151,9 @@ class ResourceService<T extends ResourceServiceParameters = ResourceServiceParam
     await super.init();
     // A folder is served at `url` with its trailing slash; send the bare URL
     // there, where relative links in the index (`app.js`) resolve inside it
-    if (!this.fileOnly && this.parameters.url !== "/") {
-      this.addRoute(this.parameters.url.slice(0, -1), ["GET"], this._redirectToFolder, {
+    const url = this.parameters.url!;
+    if (!this.fileOnly && url !== "/") {
+      this.addRoute(url.slice(0, -1), ["GET"], this._redirectToFolder, {
         hidden: true,
         get: {
           description: "Redirect to the exposed folder with its trailing slash",
@@ -188,8 +191,8 @@ class ResourceService<T extends ResourceServiceParameters = ResourceServiceParam
    * @param ctx - the operation context
    */
   _redirect(ctx: IWebContext) {
-    ctx.setHeader("cache-control", this.parameters.cacheControl);
-    ctx.redirect(ctx.getHttpContext().getAbsoluteUrl(this.parameters.url));
+    ctx.setHeader("cache-control", this.parameters.cacheControl!);
+    ctx.redirect(ctx.getHttpContext().getAbsoluteUrl(this.parameters.url!));
   }
 
   /**
@@ -237,18 +240,14 @@ class ResourceService<T extends ResourceServiceParameters = ResourceServiceParam
   _serve(ctx: IWebContext) {
     let file = this._resolved;
     let cacheControl = this.parameters.cacheControl;
+    const index = this.parameters.index!;
     // If resource is not a file
     if (!this.fileOnly) {
-      file = path.join(this._resolved, ctx.parameter("resource") || this.parameters.index);
-      if (!ctx.parameter("resource")) {
+      const resource = ctx.parameter("resource") as string | undefined;
+      file = path.join(this._resolved, resource || index);
+      if (!resource) {
         cacheControl = this.parameters.indexCacheControl;
-      } else if (
-        ctx
-          .parameter("resource")
-          .split("/")
-          .find(f => f.startsWith(".")) &&
-        !this.parameters.allowHiddenFiles
-      ) {
+      } else if (resource.split("/").find((f: string) => f.startsWith(".")) && !this.parameters.allowHiddenFiles) {
         throw new WebdaError.NotFound("Hidden files are not allowed");
       }
     }
@@ -261,7 +260,7 @@ class ResourceService<T extends ResourceServiceParameters = ResourceServiceParam
     }
 
     if (!fs.existsSync(file)) {
-      file = path.join(this._resolved, this.parameters.index);
+      file = path.join(this._resolved, index);
       // Catch All for SPA
       if (!(this.parameters.indexFallback && fs.existsSync(file))) {
         throw new WebdaError.NotFound("Resource not found");

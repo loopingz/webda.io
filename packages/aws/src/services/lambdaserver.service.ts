@@ -326,7 +326,7 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
 
     const event: APIGatewayProxyEvent = <APIGatewayProxyEvent>sourceEvent;
     if (context) {
-      context.callbackWaitsForEmptyEventLoop = this.parameters.waitForEmptyEventLoop;
+      context.callbackWaitsForEmptyEventLoop = this.parameters.waitForEmptyEventLoop!;
     }
 
     const headers = this.lowercaseHeaders(event.multiValueHeaders || event.headers || {});
@@ -400,7 +400,7 @@ export class LambdaServer<T extends LambdaServerParameters = LambdaServerParamet
             if (typeof err === "number") {
               ctx.statusCode = err;
             } else if (status < 500) {
-              this.log("DEBUG", "Sending error", err.message);
+              this.log("DEBUG", "Sending error", (err as any).message);
               ctx.statusCode = status;
               // Handle redirect
               if (err instanceof WebdaError.Redirect) {

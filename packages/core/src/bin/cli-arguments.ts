@@ -74,7 +74,7 @@ function readEarlyOption(argv: string[], name: keyof typeof EARLY_OPTIONS): { va
     const arg = argv[i];
     const [, long, longValue] = /^--([^=]+)(?:=(.*))?$/s.exec(arg) ?? [];
     const key = long && kebabCase(long);
-    let current: string;
+    let current: string | undefined;
     if (arg === `--no-${name}` || (alias && arg === `--no-${alias}`)) {
       if (!boolean) {
         throw new WebdaError.CodeError("INVALID_ARGUMENTS", `Unknown option '${arg}': --${name} takes a value`);
@@ -483,7 +483,7 @@ function describeUnknown(names: string[], argv: string[]): UnknownArgument[] {
  */
 function missingValueMessage(name: string, argv: string[]): string {
   const option = findOption(argv, [name.length === 1 ? name : kebabCase(name)]);
-  const next = argv[argv.lastIndexOf(option) + 1];
+  const next = argv[argv.lastIndexOf(option!) + 1];
   const value = next?.startsWith("-") ? next : "-<value>";
   return `Option '${option}' requires a value: one starting with '-' is written '${option}=${value}'`;
 }

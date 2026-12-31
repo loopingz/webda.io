@@ -202,7 +202,7 @@ function walk(
   if (value === undefined || value === null || !schema || typeof schema !== "object") {
     return;
   }
-  const marker = schema[SECRET_KEYWORD];
+  const marker = (schema as JSONSchema7 & { [SECRET_KEYWORD]?: boolean | string[] })[SECRET_KEYWORD];
   if (marker === true) {
     checkLeaves(value, path, findings);
     return;
@@ -483,8 +483,8 @@ export function maskConfigurationSecrets<T extends SecretsCheckConfiguration>(
   const texts = JSON.parse(JSON.stringify(copy), (_, value) => (typeof value === "number" ? String(value) : value));
   const { findings, unknownTypes } = findConfigurationSecrets(texts, options);
   for (const { location } of findings) {
-    const parent = location.slice(0, -1).reduce<any>((target, segment) => target[segment], copy);
-    parent[location[location.length - 1]] = MASKED_SECRET;
+    const parent = location!.slice(0, -1).reduce<any>((target, segment) => target[segment], copy);
+    parent[location![location!.length - 1]] = MASKED_SECRET;
   }
   return { configuration: copy, masked: findings.length, unknownTypes };
 }
@@ -502,7 +502,9 @@ export function findMaskedSecrets(
 ): string[] {
   return findConfigurationSecrets(configuration, options)
     .findings.filter(
-      ({ location }) => location.reduce<any>((target, segment) => target[segment], configuration) === MASKED_SECRET
+      ({ location }) =>
+        location !== undefined &&
+        location.reduce<any>((target, segment) => target[segment], configuration) === MASKED_SECRET
     )
     .map(({ path }) => path);
 }

@@ -147,8 +147,10 @@ export const Masked = createPropertyDecorator((context: ClassFieldDecoratorConte
  * @returns field name to mask (undefined when the field is masked without pattern)
  */
 export function getMaskedFields(object: object): Record<string, string | undefined> {
-  // @ts-ignore Symbol.metadata is polyfilled by @webda/decorators
-  return object.constructor?.[Symbol.metadata]?.[MASKED_METADATA] ?? {};
+  const metadata = (object.constructor as { [Symbol.metadata]?: Record<string, unknown> } | undefined)?.[
+    Symbol.metadata
+  ];
+  return (metadata?.[MASKED_METADATA] as Record<string, string | undefined> | undefined) ?? {};
 }
 
 /**

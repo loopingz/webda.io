@@ -6,6 +6,10 @@ pnpm-debug.log
 packages/*/src/**/*.js
 packages/*/src/**/*.js.map
 packages/*/src/**/*.d.ts
+!packages/aws/src/types.d.ts
+!packages/core/src/contexts/stream-buffers.d.ts
+!packages/core/src/utils/mime-types.d.ts
+!packages/core/src/test/sinon.d.ts
 !packages/elasticsearch/src/dateformat.d.ts
 !packages/hawk/src/hawk.d.ts
 packages/*/src/**/*.d.ts.map

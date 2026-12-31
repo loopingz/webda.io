@@ -47,7 +47,7 @@ export function registerFixtureOperations(core: Core): void {
       }
     };
     (core as any).services[`${name}#${id}`] = dispatcher;
-    useInstanceStorage().operations[id] = {
+    (useInstanceStorage().operations ??= {})[id] = {
       id,
       service: `${name}#${id}`,
       method: "call",

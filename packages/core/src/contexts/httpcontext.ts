@@ -208,8 +208,7 @@ export class HttpContext {
     } else {
       this.search = "";
     }
-    // @ts-ignore
-    this.protocol = <unknown>protocol + ":";
+    this.protocol = `${protocol}:`;
     this.port = port.toString();
     this.headers = {};
     for (const i in headers) {
@@ -587,21 +586,47 @@ export class HttpContext {
   /**
    * Get header value
    * @param name - the name to use
+   * @returns the header value or undefined
+   */
+  getHeader(name: string): string | string[] | undefined;
+  /**
+   * Get header value
+   * @param name - the name to use
+   * @param def - the default value
+   * @returns the header value or the default value
+   */
+  getHeader(name: string, def: string): string | string[];
+  /**
+   * Get header value
+   * @param name - the name to use
    * @param def - the default value
    * @returns the list of results
    */
-  getHeader(name: string, def?: string): string | string[] {
+  getHeader(name: string, def?: string): string | string[] | undefined {
     return this.headers[name.toLowerCase()] || def;
   }
 
   /**
    * Return the last header found with that name
    * @param name - the name to use
+   * @returns the result string or undefined
+   */
+  getUniqueHeader(name: string): string | undefined;
+  /**
+   * Return the last header found with that name
+   * @param name - the name to use
    * @param def - the default value
    * @returns the result string
    */
-  getUniqueHeader(name: string, def?: string): string {
-    const header = this.getHeader(name, def);
+  getUniqueHeader(name: string, def: string): string;
+  /**
+   * Return the last header found with that name
+   * @param name - the name to use
+   * @param def - the default value
+   * @returns the result string
+   */
+  getUniqueHeader(name: string, def?: string): string | undefined {
+    const header = def !== undefined ? this.getHeader(name, def) : this.getHeader(name);
     if (Array.isArray(header)) {
       return header[header.length - 1] || def;
     }

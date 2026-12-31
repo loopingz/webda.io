@@ -38,9 +38,7 @@ export class WebdaInternalTest extends WebdaApplicationTest {
    */
   async createGraphObjects() {
     const Teacher = useModel<TeacherType>("Teacher");
-    const Course = useModel<UuidModel & { name: string; classroom: string; teacher: string; students: any[] }>(
-      "Course"
-    );
+    const Course = useModel<UuidModel & { name: string; classroom: any; teacher: string; students: any[] }>("Course");
     const Classroom = useModel<UuidModel & { name: string; courses: any; hardwares: any }>("Classroom");
     const Student = useModel<UuidModel & { order: number; email: string; firstName: string; lastName: string }>(
       "Student"
@@ -97,7 +95,7 @@ export class WebdaInternalTest extends WebdaApplicationTest {
       for (let j = i; j < i + 6; j++) {
         const s = students[j % 10];
         courseStudents.push({
-          uuid: s.getUuid(),
+          uuid: s.getUUID(),
           email: s.email,
           firstName: s.firstName,
           lastName: s.lastName

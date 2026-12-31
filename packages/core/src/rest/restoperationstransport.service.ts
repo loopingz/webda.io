@@ -238,7 +238,7 @@ export class RESTOperationsTransport<
    * @returns the transformed name
    */
   transformName(name: string): string {
-    return TransformCase(name, this.parameters.nameTransformer);
+    return TransformCase(name, this.parameters.nameTransformer!);
   }
 
   /**
@@ -271,7 +271,7 @@ export class RESTOperationsTransport<
     const context = new HttpContext("localhost", "GET", uri);
     if (prefix) context.setPrefix(prefix);
     let path = context.getRelativeUri().split("?")[0];
-    const routePrefix = useParameters().routePrefix || "";
+    const routePrefix = useParameters()?.routePrefix || "";
     if (routePrefix && path.startsWith(routePrefix)) path = path.substring(routePrefix.length) || "/";
     return this.webSocketRoutes.get(path);
   }
@@ -290,7 +290,7 @@ export class RESTOperationsTransport<
         // Not ours (GraphQL subscriptions...): leave the socket to the other listeners
         if (!opId) return;
         // Before anything is read of the request: each socket keeps an operation running, whoever opened it
-        if (this.webSockets >= this.parameters.webSocketMaxSockets) return this.refuseUpgrade(socket, 503);
+        if (this.webSockets >= this.parameters.webSocketMaxSockets!) return this.refuseUpgrade(socket, 503);
         this.webSockets++;
         this.upgradeOperation(opId, server, req, socket, head)
           .catch(err => {
@@ -348,17 +348,17 @@ export class RESTOperationsTransport<
       return useRouter().checkRequest(base);
     });
     if (!allowed) return this.refuseUpgrade(socket, 403);
-    this.webSocketServer ??= new WebSocketServer({
+    const wss = (this.webSocketServer ??= new WebSocketServer({
       noServer: true,
       maxPayload: this.parameters.webSocketMaxPayload
-    });
+    }));
     const accept = () =>
       new Promise<WebSocket>((resolve, reject) => {
         // `ws` answers a request it refuses, or a client that left, without calling back
         const gone = () => reject(new WebdaError.OperationCancelledError());
         if (socket.destroyed) return gone();
         socket.once("close", gone);
-        this.webSocketServer.handleUpgrade(req, socket, head, ws => {
+        wss.handleUpgrade(req, socket, head, ws => {
           socket.off("close", gone);
           ws.on("error", err => useLog("DEBUG", "WebSocket error", opId, err));
           resolve(ws);
@@ -390,8 +390,8 @@ export class RESTOperationsTransport<
   ): Promise<void> {
     const ctx = new WebSocketOperationContext(httpContext, undefined, session);
     await ctx.init();
-    const maxQueued = this.parameters.webSocketMaxQueuedMessages;
-    const maxQueuedBytes = this.parameters.webSocketMaxQueuedBytes;
+    const maxQueued = this.parameters.webSocketMaxQueuedMessages!;
+    const maxQueuedBytes = this.parameters.webSocketMaxQueuedBytes!;
     let probe: NodeJS.Timeout | undefined;
     let ws: WebSocket | undefined;
     const input = new AsyncQueue<unknown>({
@@ -399,13 +399,13 @@ export class RESTOperationsTransport<
         maxQueued,
         maxQueuedBytes,
         () => {
-          ws.pause?.();
+          ws!.pause?.();
           // A socket that is not read does not tell that its client left: only a write does
-          probe = setInterval(() => ws.ping?.(() => {}), WEBSOCKET_PROBE_INTERVAL).unref();
+          probe = setInterval(() => ws!.ping?.(() => {}), WEBSOCKET_PROBE_INTERVAL).unref();
         },
         () => {
           clearInterval(probe);
-          ws.resume?.();
+          ws!.resume?.();
         }
       )
     });
@@ -414,15 +414,16 @@ export class RESTOperationsTransport<
     let checking = false;
     // Nothing of the client is read before its caller is authorized: its socket does not exist yet
     const open = async () => {
-      ws = await accept();
-      ctx.attach(ws);
-      ws.on("message", data => {
-        if (ws.readyState !== WebSocket.OPEN) return;
+      const socket = await accept();
+      ws = socket;
+      ctx.attach(socket);
+      socket.on("message", data => {
+        if (socket.readyState !== WebSocket.OPEN) return;
         let message: unknown;
         try {
           message = JSON.parse(String(data));
         } catch {
-          ws.close(4400, "Invalid JSON message");
+          socket.close(4400, "Invalid JSON message");
           return;
         }
         input.push(message, rawLength(data));
@@ -431,16 +432,16 @@ export class RESTOperationsTransport<
         checking = true;
         setImmediate(() => {
           checking = false;
-          if (!isOver() || ws.readyState !== WebSocket.OPEN) return;
+          if (!isOver() || socket.readyState !== WebSocket.OPEN) return;
           // The operation does not keep up: stop it rather than buffering without limit
           const bytes = input.pendingBytes > maxQueuedBytes;
           ctx.cancel();
           input.fail(new WebdaError.OperationCancelledError(), true);
-          ws.close(4413, bytes ? "Too many queued bytes" : "Too many queued messages");
+          socket.close(4413, bytes ? "Too many queued bytes" : "Too many queued messages");
         });
       });
       // The client is gone: the operation's writes throw and its pending read ends so its finally blocks run
-      ws.on("close", code => {
+      socket.on("close", code => {
         ctx.cancel();
         // Only a normal closure (1000, or 1005 without a code) is the end of the messages
         if (code === 1000 || code === 1005) input.end();
@@ -451,8 +452,8 @@ export class RESTOperationsTransport<
       await whileSessionLives(ctx, () => callOperation(ctx, opId, { prepareInput: open }));
       if (ctx.isCancelled) return;
       const output = ctx.getExtension("operationStreaming") ? undefined : ctx.getOutput();
-      if (output) ws.send(output);
-      ws.close(1000);
+      if (output) ws!.send(output);
+      ws!.close(1000);
     } catch (err: any) {
       // Refused, or left, before the upgrade was accepted: answered as an HTTP request
       if (!ws) throw err;
@@ -466,7 +467,7 @@ export class RESTOperationsTransport<
         return;
       }
       const status = WebdaError.getErrorStatus(err);
-      if ((status >= 400 && status < 500) || err instanceof InputTimeout) {
+      if (status !== undefined && ((status >= 400 && status < 500) || err instanceof InputTimeout)) {
         ws.close(4000 + status, truncateUtf8(String(err.message ?? "Error"), 123));
         return;
       }
@@ -702,17 +703,17 @@ export class RESTOperationsTransport<
     const app = useApplication();
     const { Relations: relations, Identifier, Plural: plural, Actions: actions } = metadata;
     const injectAttribute = relations?.parent?.attribute;
-    const shortId = Identifier.split("/").pop();
+    const shortId = Identifier.split("/").pop()!;
     const name = plural;
 
     // Build prefix for this model
     const prefix = basePrefix + this.transformName(name);
 
     // Register the model url with the router
-    useRouter()?.registerModelUrl(app.getModelId(model), prefix);
+    useRouter()?.registerModelUrl(app.getModelId(model)!, prefix);
 
     // Determine whether item operations were registered under singular or plural model name
-    const registered = useInstanceStorage().operations;
+    const registered = useInstanceStorage().operations!;
     const itemOpPrefix = ["Create", "Get", "Update", "Delete", "Patch"].some(k => registered[`${plural}.${k}`])
       ? plural
       : shortId;
@@ -785,13 +786,14 @@ export class RESTOperationsTransport<
     const operationId = operations[`${plural}.Query`] ? `${plural}.Query` : `${shortId}.Query`;
     if (!operations[operationId]) return;
 
+    const queryMethod = this.parameters.queryMethod!;
     const openapi: OpenAPIWebdaDefinition = {
-      [this.parameters.queryMethod.toLowerCase()]: {
+      [queryMethod.toLowerCase()]: {
         tags: [shortId],
         summary: `Query ${shortId}`,
         operationId,
         requestBody:
-          this.parameters.queryMethod === "GET"
+          queryMethod === "GET"
             ? undefined
             : {
                 content: {
@@ -812,7 +814,7 @@ export class RESTOperationsTransport<
                 }
               },
         parameters:
-          this.parameters.queryMethod === "GET"
+          queryMethod === "GET"
             ? [
                 {
                   name: "q",
@@ -870,8 +872,8 @@ export class RESTOperationsTransport<
     };
 
     this.addRoute(
-      `${prefix}${this.parameters.queryMethod === "GET" ? "{?q?,count?}" : ""}`,
-      [this.parameters.queryMethod],
+      `${prefix}${queryMethod === "GET" ? "{?q?,count?}" : ""}`,
+      [queryMethod],
       async (context: WebContext) => {
         /**
          * Read the query, from the body or the URL, once the caller may call the operation
@@ -1281,7 +1283,7 @@ export class RESTOperationsTransport<
       if (/^pid\.\d+$/.test(key)) delete parameters[key];
     }
     if (ids.length) {
-      const operationContext = useInstanceStorage().operations[operationId]?.context;
+      const operationContext = useInstanceStorage().operations?.[operationId]?.context;
       context.setExtension(ROUTE_PARENTS, { operationContext, ids } satisfies RouteParents);
     }
   }
@@ -1323,12 +1325,13 @@ export class RESTOperationsTransport<
         useApplication().getSchema(op.input),
         hint?.body
       ).path;
+      const methodKey = method.toLowerCase() as Lowercase<HttpMethodType>;
       const openapi: OpenAPIWebdaDefinition = { ...action.openapi };
-      openapi[method.toLowerCase()] = {
+      openapi[methodKey] = {
         ...this.operationOpenAPI(op, path, method),
-        ...(action.openapi?.[method.toLowerCase()] ?? {})
+        ...(action.openapi?.[methodKey] ?? {})
       };
-      if (index > 0) delete openapi[method.toLowerCase()].operationId;
+      if (index > 0) delete openapi[methodKey]?.operationId;
       this.addRoute(
         path,
         [method],
@@ -1407,7 +1410,7 @@ export class RESTOperationsTransport<
       const relativePath = op.context?.restPath ?? restHint?.path ?? `{uuid}/${behavior.attribute}.${actionName}`;
       methods.forEach((method, index) => {
         const httpMethod = method.toUpperCase() as HttpMethodType;
-        const methodKey = method.toLowerCase();
+        const methodKey = httpMethod.toLowerCase() as Lowercase<HttpMethodType>;
         const fullPath = bindRestInput(
           `${prefix}/${relativePath}`,
           method,
@@ -1418,7 +1421,7 @@ export class RESTOperationsTransport<
           ...metadata.openapi,
           [methodKey]: { ...this.operationOpenAPI(op, fullPath, httpMethod), ...metadata.openapi?.[methodKey] }
         };
-        if (index > 0) delete openapi[methodKey].operationId;
+        if (index > 0) delete openapi[methodKey]?.operationId;
         this.addRoute(
           fullPath,
           [httpMethod],

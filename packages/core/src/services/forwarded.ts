@@ -259,12 +259,14 @@ export function createHttpContext(
   const httpContext = new HttpContext(
     origin.host,
     <HttpMethodType>req.method,
-    req.url,
+    req.url!,
     origin.scheme,
     origin.port,
     headers as any
   );
-  httpContext.setClientIp(origin.clientIp);
+  if (origin.clientIp) {
+    httpContext.setClientIp(origin.clientIp);
+  }
   httpContext.setClientCertificate(clientCertificate);
   return httpContext;
 }

@@ -65,7 +65,9 @@ export class WebdaApplicationTest extends WebdaAsyncStorageTest {
    */
   async tweakApp(app: TestApplication) {
     // Use MemoryStore for Registry without persistence
-    app.getCurrentConfiguration().services.Registry = {
+    const config = app.getCurrentConfiguration();
+    config.services ??= {};
+    config.services.Registry = {
       type: "Webda/MemoryStore"
     };
     app
@@ -114,8 +116,7 @@ export class WebdaApplicationTest extends WebdaAsyncStorageTest {
    */
   async beforeAll(init: boolean = true) {
     // Reset any prometheus
-    // @ts-ignore
-    PrometheusService.nodeMetricsRegistered = false;
+    (PrometheusService as unknown as { nodeMetricsRegistered: boolean }).nodeMetricsRegistered = false;
     register.clear();
     const core = await this.buildWebda();
     if (init) {
@@ -181,7 +182,7 @@ export class WebdaApplicationTest extends WebdaAsyncStorageTest {
    * @deprecated use http instead
    */
   getExecutor(
-    ctx: WebContext = undefined,
+    ctx?: WebContext,
     host: string = "test.webda.io",
     method: HttpMethodType = "GET",
     url: string = "/",
@@ -191,16 +192,14 @@ export class WebdaApplicationTest extends WebdaAsyncStorageTest {
     const httpContext = new HttpContext(host, method, url, "http", 80, headers);
     httpContext.setBody(body);
     httpContext.setClientIp("127.0.0.1");
-    if (!ctx) {
-      // @ts-ignore
-      ctx = new WebContext(this.webda, httpContext);
-    } else {
+    const targetCtx = ctx ?? new WebContext(httpContext);
+    if (ctx) {
       ctx.setHttpContext(httpContext);
     }
     return {
       execute: () => {
-        return runWithContext(ctx, async () => {
-          await useRouter().execute(ctx);
+        return runWithContext(targetCtx, async () => {
+          await useRouter().execute(targetCtx);
         });
       }
     };
@@ -253,20 +252,21 @@ export class WebdaApplicationTest extends WebdaAsyncStorageTest {
    * @returns the result
    */
   async execute(
-    context: WebContext = undefined,
+    context?: WebContext,
     host: string = "test.webda.io",
     method: HttpMethodType = "GET",
     url: string = "/",
     body: any = {},
     headers: { [key: string]: string } = {}
   ) {
-    const exec = this.getExecutor(context, host, method, url, body, headers);
+    const targetCtx = context ?? (await this.newContext());
+    const exec = this.getExecutor(targetCtx, host, method, url, body, headers);
     if (!exec) {
       throw new Error(`${method} ${url} route not found`);
     }
-    await exec.execute(context);
+    await exec.execute(targetCtx);
 
-    const res = <string>context.getResponseBody();
+    const res = <string>targetCtx.getResponseBody();
     if (res) {
       try {
         return JSON.parse(res);
@@ -283,7 +283,7 @@ export class WebdaApplicationTest extends WebdaAsyncStorageTest {
    * @deprecated use sleep instead
    * @returns the result
    */
-  async sleep(time): Promise<void> {
+  async sleep(time: number): Promise<void> {
     return sleep(time);
   }
 

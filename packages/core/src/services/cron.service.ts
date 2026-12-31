@@ -193,7 +193,7 @@ class CronService extends Service {
    * @throws Error when the input does not match the schema
    */
   protected static validateInput(operationId: string, input: Record<string, any>) {
-    const schema = useInstanceStorage().operations[operationId].input;
+    const schema = useInstanceStorage().operations?.[operationId]?.input;
     if (!schema || schema === "void") {
       return;
     }
@@ -252,7 +252,7 @@ class CronService extends Service {
    * @returns the list of results
    * @deprecated use {@link CronService.resolveCrons}
    */
-  static loadAnnotations(services): CronDefinition[] {
+  static loadAnnotations(services?: Record<string, any>): CronDefinition[] {
     return CronService.resolveCrons(services);
   }
 
@@ -359,7 +359,7 @@ class CronService extends Service {
     await super.init();
     try {
       CronService.resolveCrons();
-    } catch (err) {
+    } catch (err: any) {
       throw new FatalInitError(err.message, { cause: err });
     }
     return this;
@@ -428,7 +428,7 @@ class CronService extends Service {
     this.enable = true;
     this.crons.forEach(entry => this.addScheduled(entry));
 
-    const msgs = [];
+    const msgs: string[] = [];
     // Display before
     this.crons.forEach(c => {
       if (c.cb) {
@@ -571,10 +571,10 @@ class CronService extends Service {
     if (this.enable) {
       this.addScheduled({ cron, cb, description });
     } else {
-      let context;
+      let context: string | undefined;
       try {
         throw new Error();
-      } catch (err) {
+      } catch (err: any) {
         // Based on stack trace (not super clean)
         const info = err.stack.split("\n")[2].match(/\((.*)\)/);
         context = info[1].replace(process.cwd() + "/", "");
@@ -604,7 +604,8 @@ export function Cron(cron: string, description = "", input: Record<string, any> 
   ) {
     // Store metadata on each instance when it's constructed
     context.addInitializer(function cronInitializer(this: Service) {
-      (this[CronSymbol] ??= []).push(new CronDefinition(cron, input, this.name, context.name as string, description));
+      const target = this as Service & { [CronSymbol]?: CronDefinition[] };
+      (target[CronSymbol] ??= []).push(new CronDefinition(cron, input, this.name, context.name as string, description));
     });
 
     // You can return the same method, or wrap it if you need

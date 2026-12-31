@@ -146,7 +146,7 @@ export function prepareCreateInput<T = any>(model: ModelClass<any>, input: T, co
   if (!out || typeof out !== "object" || Array.isArray(out)) {
     return out;
   }
-  if (parentId !== undefined && parentId !== null && parentId !== "") {
+  if (parent && parentId !== undefined && parentId !== null && parentId !== "") {
     out[parent.attribute] = parentId;
   }
   if ((model as any)?.prototype instanceof UuidModel) {
@@ -361,12 +361,9 @@ export class DomainServiceParameters extends ServiceParameters {
     if (this.isExcluded(model)) {
       return false;
     }
+    const models = this.models!;
     // Only exclusions: a wildcard is implied
-    return (
-      this.models.every(i => i.startsWith("!")) ||
-      this.models.includes("*") ||
-      this.models.some(name => isNameOf(name, model))
-    );
+    return models.every(i => i.startsWith("!")) || models.includes("*") || models.some(name => isNameOf(name, model));
   }
 
   /**
@@ -375,7 +372,7 @@ export class DomainServiceParameters extends ServiceParameters {
    * @returns the result
    */
   isExplicitlyIncluded(model: string) {
-    return !this.isExcluded(model) && this.models.some(name => isNameOf(name, model));
+    return !this.isExcluded(model) && this.models!.some(name => isNameOf(name, model));
   }
 
   /**
@@ -461,7 +458,7 @@ export class DomainService<
    * @see https://blog.boot.dev/clean-code/casings-in-coding/#:~:text=%F0%9F%94%97%20Camel%20Case,Go
    */
   transformName(name: string): string {
-    return TransformCase(name, this.parameters.nameTransfomer);
+    return TransformCase(name, this.parameters.nameTransfomer!);
   }
 
   /**
@@ -896,7 +893,7 @@ export class DomainService<
     const handler = action.handler || action.name;
     if (object) {
       // An action may change the object and save it: it runs on its editable form
-      const editable = forUpdate(object);
+      const editable = forUpdate(object) as Record<string, any>;
       // With an input schema the arguments follow the uuid (the context included where a parameter asks for it)
       return this.hasActionInput(model, action)
         ? editable[handler](...args.slice(pkFields.length))
@@ -905,11 +902,14 @@ export class DomainService<
     // With an input schema the arguments are resolved from it (`callOperation`), the context included where a
     // parameter asks for it; without one the body is passed, sanitized like model input (`__`, `_`, protected
     // and read-only attributes removed); no body: the context
+    const modelRecord = model as unknown as Record<string, any>;
     if (this.hasActionInput(model, action)) {
-      return model[handler](...args);
+      return modelRecord[handler](...args);
     }
     const resolved = args.length > 0 && !(args[0] instanceof OperationContext);
-    return model[handler](...(resolved ? [sanitizeModelInput(model, args[0], context), ...args.slice(1)] : [context]));
+    return modelRecord[handler](
+      ...(resolved ? [sanitizeModelInput(model, args[0], context), ...args.slice(1)] : [context])
+    );
   }
 
   /**
@@ -1041,7 +1041,7 @@ export class DomainService<
     for (const id of [...known]) {
       known.add(useModelMetadata(models[id])?.Identifier ?? id);
     }
-    for (const entry of this.parameters.models) {
+    for (const entry of this.parameters.models!) {
       const excluded = entry.startsWith("!");
       const name = excluded ? entry.substring(1) : entry;
       if (entry === "*") continue;
@@ -1049,8 +1049,8 @@ export class DomainService<
       const replacing = app.getReplacingModel(identifier);
       const effect = excluded ? "it excludes nothing" : "it exposes nothing";
       if (!known.has(identifier)) {
-        const short = name.split("/").pop().toLowerCase();
-        const similar = [...known].filter(id => id.split("/").pop().toLowerCase() === short).sort();
+        const short = name.split("/").pop()!.toLowerCase();
+        const similar = [...known].filter(id => id.split("/").pop()!.toLowerCase() === short).sort();
         this.log(
           "WARN",
           `'${entry}' in the models of ${this.getName()} matches no model, ${effect}${similar.length ? `. Did you mean ${similar.join(" or ")}?` : ""}`
@@ -1139,16 +1139,13 @@ export class DomainService<
 
     // Add default schemas - used for operation parameters validation
     const appSchemas = app.getSchemas();
-    for (const i in DomainService.schemas) {
-      if (hasSchema(i)) {
-        continue;
+    for (const [name, schema] of Object.entries<any>(DomainService.schemas)) {
+      if (!hasSchema(name)) {
+        registerSchema(name, schema);
       }
-      registerSchema(i, DomainService.schemas[i]);
-    }
-    // Register schemas in application schema registry so that
-    // resolveArguments can find them for typed parameter extraction.
-    for (const name of Object.keys(DomainService.schemas)) {
-      appSchemas[name] ??= DomainService.schemas[name];
+      // Register schemas in application schema registry so that
+      // resolveArguments can find them for typed parameter extraction.
+      appSchemas[name] ??= schema;
     }
 
     const models = app.getModels();
@@ -1214,7 +1211,7 @@ export class DomainService<
           `${Metadata.Identifier}: the instance canAct of ${property.name} seems to be a property, an action needs both this one and the static canAct to allow it. As a method, it is not asked when a static canAct is below it or in the same class: move its rule there first`
         );
       }
-      const shortId = Metadata.Identifier.split("/").pop();
+      const shortId = Metadata.Identifier.split("/").pop()!;
       const plural = Metadata.Plural;
       this.checkExposedNames(modelKey, [shortId, plural], exposed, models);
       const naming = this.parameters.operationNaming ?? "mixed";
@@ -1319,7 +1316,7 @@ export class DomainService<
           output: queryResultSchemaName,
           summary: `Query ${plural}`,
           tags: [shortId],
-          rest: { method: this.parameters.queryMethod.toLowerCase() as "put" | "get", path: "" },
+          rest: { method: this.parameters.queryMethod!.toLowerCase() as "put" | "get", path: "" },
           context: {
             model
           }
@@ -1362,7 +1359,7 @@ export class DomainService<
           if (!app.getSchema(`${modelKey}.${name}.input`)) {
             reportMissingInputSchema(
               id,
-              actions[name].global ? model[name] : model.prototype?.[name],
+              actions[name].global ? (model as any)[name] : model.prototype?.[name],
               `${modelKey}.${name}.input`,
               isCompiled(Metadata.Import, model)
             );
@@ -1593,10 +1590,11 @@ export class DomainService<
     if (loginMfa) {
       // Pending sessions may access only their own configured login attribute. Its lifecycle checks the action.
       const session = context.getSession();
-      if (!session.userId || (uuid !== undefined && uuid !== session.userId)) {
+      const userId = session.userId;
+      if (!userId || (uuid !== undefined && uuid !== userId)) {
         throw new WebdaError.Unauthorized("Own login MFA required");
       }
-      instance = await runAsSystem(() => model.ref(session.userId).get());
+      instance = await runAsSystem(() => model.ref(userId).get());
       if (
         isInstanceRestricted(instance, `${attribute}.${action}`, model) ||
         !(await isUnderParents(model, instance, this.takeRouteParents(context)))

@@ -661,7 +661,7 @@ export class CertificateProvider<T extends CertificateProviderParameters = Certi
       if (result.status !== "ok" || !session.userId) {
         return undefined;
       }
-      const value = { userId: session.userId, identId: session.identUsed };
+      const value: CertificateResolution = { userId: session.userId, identId: session.identUsed! };
       this.remember(identity.providerUid, value);
       return value;
     } catch (err) {

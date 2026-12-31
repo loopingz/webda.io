@@ -104,7 +104,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "definitions": {
-          "credentials": {
+          "credentials#2": {
             "additionalProperties": false,
             "description": "Static credentials, default to the AWS environment variables\n\nCan be encrypted with `webda config encrypt`",
             "properties": {
@@ -136,7 +136,7 @@
             "type": "boolean"
           },
           "credentials": {
-            "$ref": "#/definitions/credentials",
+            "$ref": "#/definitions/credentials%232",
             "description": "Static credentials, default to the AWS environment variables\n\nCan be encrypted with `webda config encrypt`"
           },
           "endpoint": {
@@ -176,7 +176,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "definitions": {
-          "APIGateway": {
+          "APIGateway#2": {
             "additionalProperties": {},
             "description": "Create an API Gateway for the Lambda function",
             "properties": {
@@ -186,7 +186,7 @@
             },
             "type": "object"
           },
-          "APIGatewayBasePathMapping": {
+          "APIGatewayBasePathMapping#2": {
             "additionalProperties": false,
             "description": "Base path mapping of the custom domain",
             "properties": {
@@ -205,7 +205,7 @@
             },
             "type": "object"
           },
-          "APIGatewayDomain": {
+          "APIGatewayDomain#2": {
             "additionalProperties": {},
             "description": "Custom domain of the API Gateway",
             "properties": {
@@ -216,7 +216,7 @@
                 "type": "string"
               },
               "EndpointConfiguration": {
-                "$ref": "#/definitions/APIGatewayDomain%24EndpointConfiguration"
+                "$ref": "#/definitions/APIGatewayDomain%232%24EndpointConfiguration%232"
               },
               "SecurityPolicy": {
                 "type": "string"
@@ -227,7 +227,7 @@
             ],
             "type": "object"
           },
-          "APIGatewayDomain$EndpointConfiguration": {
+          "APIGatewayDomain#2$EndpointConfiguration#2": {
             "additionalProperties": false,
             "properties": {
               "Types": {
@@ -242,7 +242,7 @@
             ],
             "type": "object"
           },
-          "APIGatewayStage": {
+          "APIGatewayStage#2": {
             "additionalProperties": {},
             "description": "Properties of the API Gateway stage",
             "properties": {
@@ -254,14 +254,14 @@
             },
             "type": "object"
           },
-          "Certificates": {
+          "Certificates#2": {
             "additionalProperties": {
-              "$ref": "#/definitions/Certificates%24%5Bkey%3A%20string%5D"
+              "$ref": "#/definitions/Certificates%232%24%5Bkey%3A%20string%5D"
             },
             "description": "SSL certificates to create\n\nSample\n```\nCertificates: {\n  \"test.webda.io\": {\n     SubjectAlternativeNames: [\"test2.webda.io\"]\n  }\n}\n```",
             "type": "object"
           },
-          "Certificates$[key: string]": {
+          "Certificates#2$[key: string]": {
             "additionalProperties": {},
             "properties": {
               "SubjectAlternativeNames": {
@@ -275,20 +275,19 @@
                 "anyOf": [
                   {
                     "items": {
-                      "$ref": "#/definitions/Certificates%24%5Bkey%3A%20string%5D%24Tags%231%5B%5D"
+                      "$ref": "#/definitions/Certificates%232%24%5Bkey%3A%20string%5D%24Tags%232%5B%5D"
                     },
                     "type": "array"
                   },
                   {
-                    "$ref": "#/definitions/Certificates%24%5Bkey%3A%20string%5D%24Tags%232"
+                    "$ref": "#/definitions/Certificates%232%24%5Bkey%3A%20string%5D%24Tags%233"
                   }
-                ],
-                "description": "Tags as an AWS array or as a map"
+                ]
               }
             },
             "type": "object"
           },
-          "Certificates$[key: string]$Tags#1[]": {
+          "Certificates#2$[key: string]$Tags#2[]": {
             "additionalProperties": false,
             "properties": {
               "Key": {
@@ -304,13 +303,13 @@
             ],
             "type": "object"
           },
-          "Certificates$[key: string]$Tags#2": {
+          "Certificates#2$[key: string]$Tags#3": {
             "additionalProperties": {
               "type": "string"
             },
             "type": "object"
           },
-          "Lambda": {
+          "Lambda#2": {
             "additionalProperties": {},
             "description": "Deploy a Lambda package with your application",
             "properties": {
@@ -369,7 +368,7 @@
             },
             "type": "object"
           },
-          "LambdaPackager$package$modules": {
+          "LambdaPackager#2$package#2$modules#2": {
             "additionalProperties": false,
             "properties": {
               "excludes": {
@@ -423,13 +422,13 @@
                 "type": "array"
               },
               "modules": {
-                "$ref": "#/definitions/LambdaPackager%24package%24modules",
+                "$ref": "#/definitions/LambdaPackager%232%24package%232%24modules%232",
                 "description": "Dependencies to add or remove from the application production dependencies"
               }
             },
             "type": "object"
           },
-          "Policy": {
+          "Policy#2": {
             "additionalProperties": false,
             "description": "Policy to create\n\nThis deployer can automatically create the policy tailored to your application needs\nAll the AWS services from this package advertise the type of permissions they need",
             "properties": {
@@ -453,12 +452,12 @@
             },
             "type": "object"
           },
-          "Role": {
+          "Role#2": {
             "additionalProperties": {},
             "description": "Role to create",
             "properties": {
               "AssumeRolePolicyDocument": {
-                "$ref": "#/definitions/Role%24AssumeRolePolicyDocument"
+                "$ref": "#/definitions/Role%232%24AssumeRolePolicyDocument%232"
               },
               "Path": {
                 "type": "string"
@@ -473,7 +472,7 @@
             },
             "type": "object"
           },
-          "Role$AssumeRolePolicyDocument": {
+          "Role#2$AssumeRolePolicyDocument#2": {
             "additionalProperties": false,
             "properties": {
               "Statement": {
@@ -489,7 +488,7 @@
             ],
             "type": "object"
           },
-          "Statics[]": {
+          "Statics#2[]": {
             "additionalProperties": false,
             "properties": {
               "AssetsPath": {
@@ -517,7 +516,7 @@
             ],
             "type": "object"
           },
-          "Tags#1[]": {
+          "Tags#2[]": {
             "additionalProperties": false,
             "properties": {
               "Key": {
@@ -533,13 +532,13 @@
             ],
             "type": "object"
           },
-          "Tags#2": {
+          "Tags#3": {
             "additionalProperties": {
               "type": "string"
             },
             "type": "object"
           },
-          "endpoints": {
+          "endpoints#2": {
             "additionalProperties": false,
             "description": "Endpoints to use by differents services\nUsefull to test with localstack or other AWS emulations",
             "properties": {
@@ -574,11 +573,11 @@
         "description": "CloudFormation deployer parameters\n\nDefine how to generate CloudFormation resources",
         "properties": {
           "APIGateway": {
-            "$ref": "#/definitions/APIGateway",
+            "$ref": "#/definitions/APIGateway%232",
             "description": "Create an API Gateway for the Lambda function"
           },
           "APIGatewayBasePathMapping": {
-            "$ref": "#/definitions/APIGatewayBasePathMapping",
+            "$ref": "#/definitions/APIGatewayBasePathMapping%232",
             "description": "Base path mapping of the custom domain"
           },
           "APIGatewayDeployment": {
@@ -586,7 +585,7 @@
             "type": "object"
           },
           "APIGatewayDomain": {
-            "$ref": "#/definitions/APIGatewayDomain",
+            "$ref": "#/definitions/APIGatewayDomain%232",
             "description": "Custom domain of the API Gateway"
           },
           "APIGatewayImportOpenApi": {
@@ -594,7 +593,7 @@
             "type": "string"
           },
           "APIGatewayStage": {
-            "$ref": "#/definitions/APIGatewayStage",
+            "$ref": "#/definitions/APIGatewayStage%232",
             "description": "Properties of the API Gateway stage"
           },
           "AWSAccountId": {
@@ -611,7 +610,7 @@
             "x-webda-default": "${deployment}/${deployer.name}/"
           },
           "Certificates": {
-            "$ref": "#/definitions/Certificates",
+            "$ref": "#/definitions/Certificates%232",
             "description": "SSL certificates to create\n\nSample\n```\nCertificates: {\n  \"test.webda.io\": {\n     SubjectAlternativeNames: [\"test2.webda.io\"]\n  }\n}\n```"
           },
           "ChangeSetType": {
@@ -660,7 +659,7 @@
             "type": "boolean"
           },
           "Lambda": {
-            "$ref": "#/definitions/Lambda",
+            "$ref": "#/definitions/Lambda%232",
             "description": "Deploy a Lambda package with your application"
           },
           "LambdaPackager": {
@@ -677,7 +676,7 @@
             "type": "string"
           },
           "Policy": {
-            "$ref": "#/definitions/Policy",
+            "$ref": "#/definitions/Policy%232",
             "description": "Policy to create\n\nThis deployer can automatically create the policy tailored to your application needs\nAll the AWS services from this package advertise the type of permissions they need"
           },
           "Resources": {
@@ -689,7 +688,7 @@
             "type": "array"
           },
           "Role": {
-            "$ref": "#/definitions/Role",
+            "$ref": "#/definitions/Role%232",
             "description": "Role to create"
           },
           "StackName": {
@@ -702,7 +701,7 @@
           "Statics": {
             "description": "Deploy static website",
             "items": {
-              "$ref": "#/definitions/Statics%5B%5D"
+              "$ref": "#/definitions/Statics%232%5B%5D"
             },
             "type": "array"
           },
@@ -710,12 +709,12 @@
             "anyOf": [
               {
                 "items": {
-                  "$ref": "#/definitions/Tags%231%5B%5D"
+                  "$ref": "#/definitions/Tags%232%5B%5D"
                 },
                 "type": "array"
               },
               {
-                "$ref": "#/definitions/Tags%232"
+                "$ref": "#/definitions/Tags%233"
               }
             ],
             "description": "Default Tags to use with resources created by deployers"
@@ -726,7 +725,7 @@
             "x-webda-secret": true
           },
           "endpoints": {
-            "$ref": "#/definitions/endpoints",
+            "$ref": "#/definitions/endpoints%232",
             "description": "Endpoints to use by differents services\nUsefull to test with localstack or other AWS emulations"
           },
           "name": {
@@ -785,7 +784,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "definitions": {
-          "credentials": {
+          "credentials#2": {
             "additionalProperties": false,
             "description": "Static credentials, default to the AWS environment variables\n\nCan be encrypted with `webda config encrypt`",
             "properties": {
@@ -819,7 +818,7 @@
             "type": "boolean"
           },
           "credentials": {
-            "$ref": "#/definitions/credentials",
+            "$ref": "#/definitions/credentials%232",
             "description": "Static credentials, default to the AWS environment variables\n\nCan be encrypted with `webda config encrypt`"
           },
           "endpoint": {
@@ -889,12 +888,12 @@
         "definitions": {
           "DynamoGlobalIndexes": {
             "additionalProperties": {
-              "$ref": "#/definitions/globalIndexes%24%5Bkey%3A%20string%5D"
+              "$ref": "#/definitions/globalIndexes%232%24%5Bkey%3A%20string%5D"
             },
             "description": "DynamoDB global secondary indexes definition",
             "type": "object"
           },
-          "credentials": {
+          "credentials#2": {
             "additionalProperties": false,
             "description": "Static credentials, default to the AWS environment variables\n\nCan be encrypted with `webda config encrypt`",
             "properties": {
@@ -917,7 +916,7 @@
             ],
             "type": "object"
           },
-          "globalIndexes$[key: string]": {
+          "globalIndexes#2$[key: string]": {
             "additionalProperties": false,
             "properties": {
               "key": {
@@ -934,7 +933,7 @@
             ],
             "type": "object"
           },
-          "tables": {
+          "tables#2": {
             "additionalProperties": {
               "type": "string"
             },
@@ -942,7 +941,7 @@
             "description": "Per-model table name overrides, keyed by model identifier\n\nModels not listed use `table`",
             "type": "object"
           },
-          "typeCheck": {
+          "typeCheck#2": {
             "additionalProperties": false,
             "description": "Startup check of the stored types: one WARN listing the legacy, untyped and unknown types found",
             "properties": {
@@ -980,7 +979,7 @@
             "type": "string"
           },
           "credentials": {
-            "$ref": "#/definitions/credentials",
+            "$ref": "#/definitions/credentials%232",
             "description": "Static credentials, default to the AWS environment variables\n\nCan be encrypted with `webda config encrypt`"
           },
           "endpoint": {
@@ -1058,7 +1057,7 @@
             "type": "string"
           },
           "tables": {
-            "$ref": "#/definitions/tables",
+            "$ref": "#/definitions/tables%232",
             "default": {},
             "description": "Per-model table name overrides, keyed by model identifier\n\nModels not listed use `table`"
           },
@@ -1067,7 +1066,7 @@
             "type": "string"
           },
           "typeCheck": {
-            "$ref": "#/definitions/typeCheck",
+            "$ref": "#/definitions/typeCheck%232",
             "description": "Startup check of the stored types: one WARN listing the legacy, untyped and unknown types found"
           },
           "openapi": {
@@ -1127,7 +1126,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "definitions": {
-          "credentials": {
+          "credentials#2": {
             "additionalProperties": false,
             "description": "Static credentials, default to the AWS environment variables\n\nCan be encrypted with `webda config encrypt`",
             "properties": {
@@ -1166,7 +1165,7 @@
             "type": "string"
           },
           "credentials": {
-            "$ref": "#/definitions/credentials",
+            "$ref": "#/definitions/credentials%232",
             "description": "Static credentials, default to the AWS environment variables\n\nCan be encrypted with `webda config encrypt`"
           },
           "endpoint": {
@@ -1239,13 +1238,13 @@
                 "type": "array"
               },
               "modules": {
-                "$ref": "#/definitions/package%24modules",
+                "$ref": "#/definitions/package%232%24modules%232",
                 "description": "Dependencies to add or remove from the application production dependencies"
               }
             },
             "type": "object"
           },
-          "package$modules": {
+          "package#2$modules#2": {
             "additionalProperties": false,
             "properties": {
               "excludes": {
@@ -1397,14 +1396,14 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "definitions": {
-          "Record<string, { accessKeyId: string | SecretString; secretAccessKey: string | SecretString; sessionToken?: string | SecretString; }>": {
+          "Record<string, { accessKeyId: string | SecretString; secretAccessKey: string | SecretString; sessionToken?: string | SecretString | undefined; }>": {
             "additionalProperties": {
-              "$ref": "#/definitions/credentialProfiles%24%5Bkey%3A%20string%5D"
+              "$ref": "#/definitions/credentialProfiles%232%24%5Bkey%3A%20string%5D"
             },
             "description": "Construct a type with a set of properties K of type T",
             "type": "object"
           },
-          "contentStorage": {
+          "contentStorage#2": {
             "additionalProperties": false,
             "description": "Content storage",
             "properties": {
@@ -1417,7 +1416,7 @@
             },
             "type": "object"
           },
-          "credentialProfiles$[key: string]": {
+          "credentialProfiles#2$[key: string]": {
             "additionalProperties": false,
             "properties": {
               "accessKeyId": {
@@ -1439,7 +1438,7 @@
             ],
             "type": "object"
           },
-          "credentials": {
+          "credentials#2": {
             "additionalProperties": false,
             "description": "Static credentials, default to the AWS environment variables\n\nCan be encrypted with `webda config encrypt`",
             "properties": {
@@ -1499,15 +1498,15 @@
             "type": "string"
           },
           "contentStorage": {
-            "$ref": "#/definitions/contentStorage",
+            "$ref": "#/definitions/contentStorage%232",
             "description": "Content storage"
           },
           "credentialProfiles": {
-            "$ref": "#/definitions/Record%3Cstring%2C%20%7B%20accessKeyId%3A%20string%20%7C%20SecretString%3B%20secretAccessKey%3A%20string%20%7C%20SecretString%3B%20sessionToken%3F%3A%20string%20%7C%20SecretString%3B%20%7D%3E",
+            "$ref": "#/definitions/Record%3Cstring%2C%20%7B%20accessKeyId%3A%20string%20%7C%20SecretString%3B%20secretAccessKey%3A%20string%20%7C%20SecretString%3B%20sessionToken%3F%3A%20string%20%7C%20SecretString%20%7C%20undefined%3B%20%7D%3E",
             "description": "Named credentials selectable through `?credential=<name>` in content URLs."
           },
           "credentials": {
-            "$ref": "#/definitions/credentials",
+            "$ref": "#/definitions/credentials%232",
             "description": "Static credentials, default to the AWS environment variables\n\nCan be encrypted with `webda config encrypt`"
           },
           "endpoint": {
@@ -1615,7 +1614,7 @@
             ],
             "type": "object"
           },
-          "credentials": {
+          "credentials#2": {
             "additionalProperties": false,
             "description": "Static credentials, default to the AWS environment variables\n\nCan be encrypted with `webda config encrypt`",
             "properties": {
@@ -1659,7 +1658,7 @@
             "type": "number"
           },
           "credentials": {
-            "$ref": "#/definitions/credentials",
+            "$ref": "#/definitions/credentials%232",
             "description": "Static credentials, default to the AWS environment variables\n\nCan be encrypted with `webda config encrypt`"
           },
           "endpoint": {
@@ -1727,7 +1726,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "definitions": {
-          "credentials": {
+          "credentials#2": {
             "additionalProperties": false,
             "description": "Static credentials, default to the AWS environment variables\n\nCan be encrypted with `webda config encrypt`",
             "properties": {
@@ -1754,7 +1753,7 @@
         "description": "SnsSmsSender parameters",
         "properties": {
           "credentials": {
-            "$ref": "#/definitions/credentials",
+            "$ref": "#/definitions/credentials%232",
             "description": "Static credentials, default to the AWS environment variables\n\nCan be encrypted with `webda config encrypt`"
           },
           "endpoint": {

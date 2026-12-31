@@ -326,7 +326,7 @@ const NOT_CONFIGURED = "This server is not configured for this address. Contact 
 function identityOf(session: Session): GrantIdentity {
   return {
     userId: session.userId!,
-    identId: session.identUsed,
+    identId: session.identUsed!,
     provider: session.provider,
     amr: session.amr ?? [],
     ...(session.mfaAt !== undefined ? { mfaAt: session.mfaAt } : {}),

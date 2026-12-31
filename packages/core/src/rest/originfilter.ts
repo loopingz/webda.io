@@ -88,7 +88,7 @@ export class CorsOriginFilter implements CORSFilter<IWebContext> {
         const source = entry.substring("regex:".length);
         try {
           this.patterns.push(new SafeRegExp(source, { maxLength: MAX_ORIGIN_LENGTH }));
-        } catch (err) {
+        } catch (err: any) {
           useLog(
             "WARN",
             `Ignoring invalid CORS origin '${entry}': not a regular expression that can be evaluated, ${err.message}`

@@ -1,19 +1,11 @@
 {
+  "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "target": "es2020",
-    "lib": ["es2019", "DOM"],
-    "module": "nodenext",
+    "lib": ["ES2022", "DOM"],
     "outDir": "./lib",
     "rootDir": "./src",
-    "strict": false,
-    "declaration": true,
-    "sourceMap": true,
-    "experimentalDecorators": false,
-    "esModuleInterop": true,
-    "moduleResolution": "nodenext",
-    "skipLibCheck": true,
-    "declarationMap": true,
-    "types": ["node"]
+    "strict": true,
+    "strictPropertyInitialization": false
   },
   "include": ["src/**/*"],
   "exclude": ["**/node_modules", "src/**/*.spec.ts", "src/**/*.bench.ts"],

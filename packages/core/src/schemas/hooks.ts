@@ -1,4 +1,4 @@
-import type { Ajv, ErrorObject } from "ajv";
+import type { Ajv, ErrorObject, ValidateFunction } from "ajv";
 import { useApplication, useModelId } from "../application/hooks.js";
 import type { Model } from "@webda/models";
 import { JSONUtils } from "@webda/utils";
@@ -28,7 +28,9 @@ let ajvInstance: (Ajv & { rawSchema: Record<string, JSONSchema7> }) | null = nul
  */
 function getAjv(): Ajv & { rawSchema: Record<string, JSONSchema7> } {
   if (!ajvInstance) {
-    ajvInstance = createAjv() as any;
+    const instance = createAjv() as Ajv & { rawSchema: Record<string, JSONSchema7> };
+    instance.rawSchema ??= {};
+    ajvInstance = instance;
   }
   ajvInstance.rawSchema ??= {};
   return ajvInstance;
@@ -44,13 +46,13 @@ let firstErrorAjv: Ajv | undefined;
  * @param name - the name of the schema
  * @returns the compiled schema
  */
-function compileFirstError(name: string) {
+function compileFirstError(name: string): ValidateFunction {
   firstErrorAjv ??= createAjv(undefined, false);
   // It can refer to the others. They were checked when they were registered
   for (const [key, schema] of Object.entries(getAjv().rawSchema)) {
     if (!firstErrorAjv.schemas[key]) firstErrorAjv.addSchema(schema, key, false, false);
   }
-  return firstErrorAjv.getSchema(name);
+  return firstErrorAjv.getSchema(name) as ValidateFunction;
 }
 
 /**
@@ -108,7 +110,7 @@ export function validateModelSchema(
   object: any,
   ignoreRequired?: boolean
 ): NoSchemaResult | SchemaValidResult {
-  const name = typeof webdaObject === "string" ? webdaObject : useModelId(webdaObject);
+  const name = (typeof webdaObject === "string" ? webdaObject : useModelId(webdaObject))!;
   const cacheName = `$WEBDA_${name}`;
   const ajv = getAjv();
   if (!ajv.rawSchema[cacheName]) {
@@ -196,7 +198,7 @@ export function validateSchema(
   if (!ajv.rawSchema[schema]) {
     throw new Error(`Schema not found: ${schema}`);
   }
-  const compiled = prepareSchema(ajv, ajv.getSchema(schema), () => compileFirstError(schema));
+  const compiled = prepareSchema(ajv, ajv.getSchema(schema) as ValidateFunction, () => compileFirstError(schema));
   compiledSchemas.set(schema, compiled);
   return validateCompiled(compiled, object);
 }
@@ -224,7 +226,7 @@ function validateCompiled(compiled: CompiledSchema, object: unknown): SchemaVali
 export function validateSchemaDefinition(schema: JSONSchema7, object: any): void {
   const ajv = getAjv();
   if (!ajv.validate(schema, object)) {
-    throw new ValidationError(ajv.errors);
+    throw new ValidationError(ajv.errors!);
   }
 }
 

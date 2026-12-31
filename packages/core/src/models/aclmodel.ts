@@ -79,15 +79,15 @@ export class ResourceAcl extends Array<Ace> {
     if (!userId) {
       return "no matching ACE in resource ACL";
     }
-    const entries = this.filter(a => a.action === action && a.principal);
+    const entries = this.filter((a): a is Ace & { principal: string } => a.action === action && Boolean(a.principal));
     let groups: string[] | undefined;
-    const matches = async (ace: Ace): Promise<boolean> => {
+    const matches = async (ace: Ace & { principal: string }): Promise<boolean> => {
       if (ace.type === "USER") {
         return ace.principal === userId;
       }
       if (ace.type === "GROUP") {
-        groups ??= (await context.getCurrentUser())?.getGroups?.() ?? [];
-        return groups.includes(ace.principal);
+        const resolvedGroups = (groups ??= (await context.getCurrentUser())?.getGroups?.() ?? []);
+        return resolvedGroups.includes(ace.principal);
       }
       return false;
     };

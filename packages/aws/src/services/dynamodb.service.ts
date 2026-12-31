@@ -1,4 +1,5 @@
 import {
+  AttributeValue,
   ConditionalCheckFailedException,
   DynamoDB,
   DynamoDBClient,
@@ -1133,8 +1134,8 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       // DynamoDB adds to a number or to an attribute that is not there, and refuses any other value
       let over: unknown[] = entries.map(() => undefined);
       for (let attempt = 0; ; attempt++) {
-        const ExpressionAttributeNames = { "#k": KEY_ATTRIBUTE };
-        const ExpressionAttributeValues = {};
+        const ExpressionAttributeNames: Record<string, string> = { "#k": KEY_ATTRIBUTE };
+        const ExpressionAttributeValues: Record<string, any> = {};
         const conditions = ["attribute_exists(#k)"];
         const clauses: { ADD: string[]; SET: string[] } = { ADD: [], SET: [] };
         entries.forEach((p, i) => {
@@ -1235,7 +1236,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       const refused = () => this.refusedWrite(key, conditional, itemWriteConditionField, itemWriteCondition);
       try {
         await this.writeItem("update", located, () => params, refused);
-      } catch (err) {
+      } catch (err: any) {
         // The collection does not exist
         throw err.name === "ValidationException" ? refused() : err;
       }
@@ -1269,7 +1270,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       const refused = () => this.refusedWrite(key, conditional, itemWriteConditionField, itemWriteCondition);
       try {
         await this.writeItem("update", located, () => params, refused);
-      } catch (err) {
+      } catch (err: any) {
         // The collection does not exist
         throw err.name === "ValidationException" ? refused() : err;
       }
@@ -1293,15 +1294,15 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
    */
   async find(query: WebdaQL.Query, round: number = 0): Promise<DynamoFindResult<InstanceType<T>>> {
     let scan = true;
-    let IndexName = undefined;
+    let IndexName: string | undefined = undefined;
     const limit = query.limit || 1000;
     // We could use PartQL but localstack is not compatible
     const filter: WebdaQL.AndExpression = new WebdaQL.AndExpression([]);
     let KeyConditionExpression = "";
-    let ExpressionAttributeValues = {};
+    const expressionAttributeValues: Record<string, any> = {};
     const FilterExpression: string[] = [];
-    let ExpressionAttributeNames = {};
-    let indexNode;
+    const expressionAttributeNames: Record<string, string> = {};
+    let indexNode: WebdaQL.ComparisonExpression | undefined;
     // Only an ORDER BY that DynamoDB applies comes here, see sortsNatively
     const sortOrder = query.orderBy?.[0]?.direction ?? "ASC";
     let sorted = false;
@@ -1329,8 +1330,8 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       IndexName = keyCondition.index;
       indexNode = keyCondition.node;
       KeyConditionExpression = `#k0 = :k0`;
-      ExpressionAttributeNames[`#k0`] = indexNode.attribute[0];
-      ExpressionAttributeValues[`:k0`] = indexNode.value;
+      expressionAttributeNames[`#k0`] = indexNode.attribute[0];
+      expressionAttributeValues[`:k0`] = indexNode.value;
     }
     let count = 1;
     // Build the Query/Filter
@@ -1374,13 +1375,13 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
         child.attribute.slice(1).forEach(v => {
           const subAttr = `#a${count++}`;
           fullAttr += `.${subAttr}`;
-          ExpressionAttributeNames[subAttr] = v;
+          expressionAttributeNames[subAttr] = v;
         });
-        ExpressionAttributeNames[`#${attr}`] = child.attribute[0];
+        expressionAttributeNames[`#${attr}`] = child.attribute[0];
 
         // IS NULL matches a missing attribute or one stored with the NULL type (JS null).
         if (child.operator === "IS NULL" || child.operator === "IS NOT NULL") {
-          ExpressionAttributeValues[`:${attr}`] = "NULL";
+          expressionAttributeValues[`:${attr}`] = "NULL";
           FilterExpression.push(
             child.operator === "IS NULL"
               ? `(attribute_not_exists(${fullAttr}) OR attribute_type(${fullAttr}, :${attr}))`
@@ -1394,23 +1395,23 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
         if (child.operator === "IN") {
           // Need to follow `a IN (b, c, d)
           valueExpression = "(" + valueExpression;
-          ExpressionAttributeValues[`:${attr}`] = child.value[0];
+          expressionAttributeValues[`:${attr}`] = (<any[]>child.value)[0];
           (<any[]>child.value).slice(1).forEach(v => {
             const subAttr = `:a${count++}`;
             valueExpression += `, ${subAttr}`;
-            ExpressionAttributeValues[subAttr] = v;
+            expressionAttributeValues[subAttr] = v;
           });
           valueExpression += ")";
         } else {
           // For all other just give the value
-          ExpressionAttributeValues[`:${attr}`] = child.value;
+          expressionAttributeValues[`:${attr}`] = child.value;
         }
 
         // Manage CONTAINS
         if (child.operator === "CONTAINS") {
           // `contains` alone also matches a text holding the value
           const listType = `:a${count++}`;
-          ExpressionAttributeValues[listType] = "L";
+          expressionAttributeValues[listType] = "L";
           FilterExpression.push(`(attribute_type(${fullAttr}, ${listType}) AND contains(${fullAttr}, :${attr}))`);
           return;
         }
@@ -1425,7 +1426,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
         if (child.operator === "!=") {
           // `<>` alone also matches an attribute that is missing or stored with the NULL type
           const nullType = `:a${count++}`;
-          ExpressionAttributeValues[nullType] = "NULL";
+          expressionAttributeValues[nullType] = "NULL";
           FilterExpression.push(
             `(${fullAttr} <> ${valueExpression} AND attribute_exists(${fullAttr}) AND NOT attribute_type(${fullAttr}, ${nullType}))`
           );
@@ -1438,12 +1439,12 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       }
     });
 
-    if (!Object.keys(ExpressionAttributeNames).length) {
-      ExpressionAttributeNames = undefined;
-    }
-    if (!Object.keys(ExpressionAttributeValues).length) {
-      ExpressionAttributeValues = undefined;
-    }
+    const ExpressionAttributeNames = Object.keys(expressionAttributeNames).length
+      ? expressionAttributeNames
+      : undefined;
+    const ExpressionAttributeValues = Object.keys(expressionAttributeValues).length
+      ? expressionAttributeValues
+      : undefined;
     const ExclusiveStartKey = query.continuationToken ? startKey(query.continuationToken) : undefined;
     const params = {
       TableName: this.table,
@@ -1470,9 +1471,9 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
           Limit,
           ScanIndexForward: sortOrder === "ASC"
         });
-    budget?.take(result.ScannedCount ?? result.Items.length);
+    budget?.take(result.ScannedCount ?? result.Items!.length);
     // Restricted to this model from the stored type (Webda 3 forms included), before hydration
-    const items = result.Items.filter(c => this.belongsToModel(storedType(c)));
+    const items = result.Items!.filter(c => this.belongsToModel(storedType(c)));
     const index = IndexName ? this.globalIndexes[IndexName] : undefined;
     const keys = [KEY_ATTRIBUTE, index?.key, index?.sort].filter(name => name !== undefined);
     return {
@@ -1662,7 +1663,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
    * Delete all items from the table (used in tests)
    */
   async __clean(): Promise<void> {
-    let ExclusiveStartKey;
+    let ExclusiveStartKey: Record<string, any> | undefined;
     do {
       const result = await this.client.scan({
         TableName: this.table,
@@ -1743,20 +1744,20 @@ export class DynamoStore<K extends DynamoStoreParameters = DynamoStoreParameters
    */
   static async copyTable(output: WorkerOutput, source: string, target: string): Promise<void> {
     const db = new DynamoDB({});
-    let ExclusiveStartKey;
+    let ExclusiveStartKey: Record<string, AttributeValue> | undefined;
     const props = await db.describeTable({
       TableName: source
     });
-    output.startProgress("copyTable", props.Table.ItemCount, `Copying ${source} to ${target}`);
+    output.startProgress("copyTable", props.Table!.ItemCount!, `Copying ${source} to ${target}`);
     do {
       const info = await db.scan({
         TableName: source,
         ExclusiveStartKey
       });
       do {
-        const items = [];
-        while (info.Items.length && items.length < 25) {
-          items.push(info.Items.shift());
+        const items: Record<string, AttributeValue>[] = [];
+        while (info.Items!.length && items.length < 25) {
+          items.push(info.Items!.shift()!);
         }
         if (!items.length) {
           break;
@@ -1821,7 +1822,7 @@ export class DynamoStore<K extends DynamoStoreParameters = DynamoStoreParameters
    */
   protected tableRootOf(table: string): ModelClass | undefined {
     // StoreParameters.load always sets models
-    for (const identifier of this.parameters.models) {
+    for (const identifier of this.parameters.models!) {
       let model: ModelClass | undefined;
       try {
         model = useModel(identifier);
@@ -2023,7 +2024,7 @@ export class DynamoStore<K extends DynamoStoreParameters = DynamoStoreParameters
     if (this.parameters.CloudFormationSkip) {
       return {};
     }
-    const resources = {};
+    const resources: Record<string, any> = {};
     this.parameters.CloudFormation = this.parameters.CloudFormation || {};
     this.parameters.CloudFormation.Table = this.parameters.CloudFormation.Table || {};
     const KeySchema = this.parameters.CloudFormation.KeySchema || [{ KeyType: "HASH", AttributeName: KEY_ATTRIBUTE }];

@@ -1,7 +1,8 @@
 import { normalizeOpenAPI } from "./openapi-normalize.js";
+// @ts-expect-error — untyped package (no @types/uri-templates)
 import uriTemplates from "uri-templates";
 import { HttpMethodType } from "../contexts/httpcontext.js";
-import type { IRouter, RequestFilter, CORSFilter, RouteInfo } from "./irest.js";
+import type { IRouter, RequestFilter, CORSFilter, RouteInfo, OpenAPIWebdaDefinition } from "./irest.js";
 
 import { Parameters } from "../application/parameters.js";
 import { mergeConfigurations } from "../application/configurationmerge.js";
@@ -262,7 +263,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
   /**
    * Routes
    */
-  protected routes: Map<string, RouteInfo[]> = new Map();
+  protected routes: Record<string, RouteInfo[]> = {};
   /**
    * Path map
    */
@@ -379,7 +380,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
    */
   getModelUrl(model: string | Storable) {
     if (typeof model !== "string") {
-      model = useModelId(model);
+      model = useModelId(model)!;
     }
     return this.models.get(model);
   }
@@ -397,7 +398,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
     if (url.includes("?")) {
       url = url.substring(0, url.indexOf("?")) + "?" + url.substring(url.indexOf("?") + 1).replace(/\//g, "%2F");
     }
-    const prefix = useParameters().routePrefix || "";
+    const prefix = useParameters()?.routePrefix || "";
     if (prefix && url.startsWith(prefix)) {
       return url;
     }
@@ -463,7 +464,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
    * @param {String} url to remove
    * @param info - the information object
    */
-  removeRoute(url: string, info: RouteInfo = undefined): void {
+  removeRoute(url: string, info?: RouteInfo): void {
     const finalUrl = this.getFinalUrl(url);
     if (!info) {
       delete this.routes[finalUrl];
@@ -548,7 +549,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
   protected mapRoutes(): void {
     this.remapNeeded = false;
     // Might need to ensure each routes is prefixed
-    const prefix = useParameters().routePrefix || "";
+    const prefix = useParameters()?.routePrefix || "";
     if (prefix) {
       Object.keys(this.routes)
         .filter(k => !k.startsWith(prefix))
@@ -586,10 +587,12 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
   /**
    * Compare two route paths for sorting, prioritizing literal segments over parameters
    * @param a - the first route
+   * @param a.url - the URL of the first route
    * @param b - the second route
+   * @param b.url - the URL of the second route
    * @returns the result number
    */
-  protected comparePath(a, b): number {
+  protected comparePath(a: { url: string }, b: { url: string }): number {
     // Normal node works with localeCompare but not Lambda...
     // Local compare { to a return: 26 on Lambda
     const bs = b.url.replace(/\{[^{}]+}/g, "{}").split("/");
@@ -621,7 +624,8 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
 
     if (idx >= 0) {
       const query = url.substring(idx + 2, url.length - 1);
-      _queryParams = [];
+      const queryParams: { name: string; required: boolean }[] = [];
+      _queryParams = queryParams;
       query.split(",").forEach(q => {
         if (q.endsWith("*")) {
           _queryCatchAll = q.substring(0, q.length - 1);
@@ -631,10 +635,10 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
           queryOptional = false;
           return;
         } else if (q.endsWith("?")) {
-          _queryParams.push({ name: q.substring(0, q.length - 1), required: false });
+          queryParams.push({ name: q.substring(0, q.length - 1), required: false });
         } else {
           queryOptional = false;
-          _queryParams.push({ name: q, required: true });
+          queryParams.push({ name: q, required: true });
         }
       });
       const templates = [uriTemplates(url.substring(0, idx) + "?{+URITemplateQuery}")];
@@ -646,7 +650,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
         fromUri: (testUrl: string) => {
           return templates.reduce((v, t) => (v ? v : t.fromUri(testUrl)), undefined);
         },
-        varNames: [...pathTemplate.varNames, ..._queryParams.map(q => q.name)]
+        varNames: [...pathTemplate.varNames, ...queryParams.map(q => q.name)]
       };
     } else {
       _uriTemplateParse = uriTemplates(url);
@@ -663,7 +667,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
    * @hidden
    * @param config - the configuration
    */
-  protected initURITemplates(config: Map<string, RouteInfo[]>): void {
+  protected initURITemplates(config: Record<string, RouteInfo[]>): void {
     // Prepare the URI parser
     for (const map in config) {
       const compiled = this.compileTemplate(map);
@@ -817,7 +821,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
    * @param url - the URL
    * @returns the list of results
    */
-  getRouteMethodsFromUrl(url): HttpMethodType[] {
+  getRouteMethodsFromUrl(url: string): HttpMethodType[] {
     this.ensureMapped();
     const finalUrl = this.getFinalUrl(url);
     const methods = new Set<HttpMethodType>();
@@ -936,7 +940,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
    * @param schema - the schema object
    * @returns the result
    */
-  protected getOpenAPISchema(schema) {
+  protected getOpenAPISchema(schema?: JSONSchema7 | string): OpenAPIV3.ReferenceObject | OpenAPIV3.SchemaObject {
     if (!schema) {
       return {
         $ref: "#/components/schemas/Object"
@@ -946,7 +950,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
         $ref: "#/components/schemas/" + schema
       };
     }
-    return schema;
+    return schema as OpenAPIV3.SchemaObject;
   }
   /**
    * Add all known routes to paths
@@ -956,32 +960,36 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
    */
   completeOpenAPI(openapi: OpenAPIV3.Document, skipHidden: boolean = true) {
     this.ensureMapped();
-    const hasTag = tag => openapi.tags.find(t => t.name === tag) !== undefined;
+    openapi.tags ??= [];
+    const openapiTags = openapi.tags;
+    const hasTag = (tag: string) => openapiTags.find(t => t.name === tag) !== undefined;
     for (const i in this.routes) {
       this.routes[i].forEach((route: RouteInfo) => {
-        route.openapi = templateVariables(
+        const routeOpenapi: OpenAPIWebdaDefinition = templateVariables(
           route.openapi || {},
           useDynamicService(route.executor).getOpenApiReplacements()
         );
-        if (route.openapi.hidden && skipHidden) {
+        route.openapi = routeOpenapi;
+        if (routeOpenapi.hidden && skipHidden) {
           return;
         }
-        route.openapi.hidden = false;
+        routeOpenapi.hidden = false;
         let path = i;
         if (i.indexOf("{?") >= 0) {
           path = i.substring(0, i.indexOf("{?"));
         }
-        openapi.paths[path] = openapi.paths[path] || {};
+        const pathItem: OpenAPIV3.PathItemObject = (openapi.paths[path] ??= {});
         if (route._uriTemplateParse) {
-          openapi.paths[path].parameters = [];
-          route._uriTemplateParse.varNames.forEach(varName => {
+          const pathParams: (OpenAPIV3.ReferenceObject | OpenAPIV3.ParameterObject)[] = [];
+          pathItem.parameters = pathParams;
+          route._uriTemplateParse.varNames.forEach((varName: string) => {
             const queryParam = route._queryParams?.find(i => i.name === varName);
             if (queryParam) {
               let name = varName;
               if (name.startsWith("*")) {
                 name = name.substr(1);
               }
-              openapi.paths[path].parameters.push({
+              pathParams.push({
                 name,
                 in: "query",
                 required: queryParam.required,
@@ -991,7 +999,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
               });
               return;
             }
-            openapi.paths[path].parameters.push({
+            pathParams.push({
               // ^[a-zA-Z0-9._$-]+$] is the official regex of AWS
               name: varName.replace(/[^a-zA-Z0-9._$-]/g, ""),
               in: "path",
@@ -1003,35 +1011,38 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
           });
         }
         route.methods.forEach(method => {
-          let responses: { [key: string]: OpenAPIV3.ResponseObject };
-          let schema: OpenAPIV3.ReferenceObject | OpenAPIV3.SchemaObject;
-          let description;
-          let summary;
-          let operationId;
-          let requestBody;
-          const tags = route.openapi.tags ?? [];
+          const methodKey = method.toLowerCase() as Lowercase<HttpMethodType>;
+          const methodOpenapi = routeOpenapi[methodKey];
+          let responses: { [key: string]: OpenAPIV3.ResponseObject } | undefined;
+          let schema: OpenAPIV3.ReferenceObject | OpenAPIV3.SchemaObject | undefined;
+          let description: string | undefined;
+          let summary: string | undefined;
+          let operationId: string | undefined;
+          let requestBody: OpenAPIV3.ReferenceObject | OpenAPIV3.RequestBodyObject | undefined;
+          const tags = routeOpenapi.tags ?? [];
           // Refactor here
-          if (route.openapi[method.toLowerCase()]) {
-            responses = route.openapi[method.toLowerCase()].responses;
-            schema = this.getOpenAPISchema(route.openapi[method.toLowerCase()].schemas?.output);
-            description = route.openapi[method.toLowerCase()].description;
-            summary = route.openapi[method.toLowerCase()].summary;
-            operationId = route.openapi[method.toLowerCase()].operationId;
-            tags.push(...(route.openapi[method.toLowerCase()].tags || []));
-            requestBody = route.openapi[method.toLowerCase()].requestBody;
+          if (methodOpenapi) {
+            responses = methodOpenapi.responses as { [key: string]: OpenAPIV3.ResponseObject } | undefined;
+            schema = this.getOpenAPISchema(methodOpenapi.schemas?.output);
+            description = methodOpenapi.description;
+            summary = methodOpenapi.summary;
+            operationId = methodOpenapi.operationId;
+            tags.push(...(methodOpenapi.tags || []));
+            requestBody = methodOpenapi.requestBody as
+              OpenAPIV3.ReferenceObject | OpenAPIV3.RequestBodyObject | undefined;
           }
-          responses = responses || {
+          const finalResponses: { [key: string]: OpenAPIV3.ResponseObject } = responses || {
             200: {
               description: "Operation success"
             }
           };
-          for (const j in responses) {
+          for (const j in finalResponses) {
             // Add default answer
             const code = parseInt(j);
-            if (code < 300 && code >= 200 && !responses[j].description) {
-              responses[j].description = "Operation success";
-              responses[j].content ??= {};
-              responses[j].content["application/json"] = {
+            if (code < 300 && code >= 200 && !finalResponses[j].description) {
+              finalResponses[j].description = "Operation success";
+              finalResponses[j].content ??= {};
+              finalResponses[j].content["application/json"] = {
                 schema
               };
             }
@@ -1042,33 +1053,34 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
           }
           const desc: OpenAPIV3.OperationObject = {
             tags,
-            responses: responses,
+            responses: finalResponses,
             description,
             summary,
             operationId,
             requestBody,
-            parameters: route.openapi[method.toLowerCase()]?.parameters
+            parameters: methodOpenapi?.parameters as
+              (OpenAPIV3.ReferenceObject | OpenAPIV3.ParameterObject)[] | undefined
           };
           // The spec is static: a flagged operation stays in it, with its gate documented
           const flags = operationId ? getOperationFeatureFlags(operationId) : [];
           if (flags.length > 0) {
-            (desc as any)["x-webda-feature-flag"] = flags.length === 1 ? flags[0] : flags;
+            (desc as Record<string, unknown>)["x-webda-feature-flag"] = flags.length === 1 ? flags[0] : flags;
           }
-          if (method.toLowerCase().startsWith("p") && route.openapi[method.toLowerCase()]?.schemas?.input) {
+          if (methodKey.startsWith("p") && methodOpenapi?.schemas?.input) {
             // Add request schema if exist
             desc.requestBody ??= {
               content: {
                 "application/json": {
-                  schema: this.getOpenAPISchema(route.openapi[method.toLowerCase()]?.schemas?.input)
+                  schema: this.getOpenAPISchema(methodOpenapi.schemas.input)
                 }
               }
             };
           }
-          openapi.paths[path][method.toLowerCase()] = desc;
+          pathItem[methodKey] = desc;
           tags
             .filter(tag => !hasTag(tag))
             .forEach(tag =>
-              openapi.tags.push({
+              openapiTags.push({
                 name: tag
               })
             );
@@ -1088,14 +1100,15 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
       if (path.indexOf("{?") >= 0) {
         path = path.substring(0, path.indexOf("{?"));
       }
-      openapi.paths[path] = openapi.paths[path] || {};
+      const aliasPathItem: OpenAPIV3.PathItemObject = (openapi.paths[path] ??= {});
       const aliasDeclaredPathParams: string[] = [];
       if (aliasEntry._uriTemplateParse) {
-        openapi.paths[path].parameters = [];
-        aliasEntry._uriTemplateParse.varNames.forEach(varName => {
+        const aliasParams: (OpenAPIV3.ReferenceObject | OpenAPIV3.ParameterObject)[] = [];
+        aliasPathItem.parameters = aliasParams;
+        aliasEntry._uriTemplateParse.varNames.forEach((varName: string) => {
           const queryParam = aliasEntry._queryParams?.find(i => i.name === varName);
           if (queryParam) {
-            openapi.paths[path].parameters.push({
+            aliasParams.push({
               name: varName,
               in: "query",
               required: queryParam.required,
@@ -1107,7 +1120,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
           }
           const cleanName = varName.replace(/[^a-zA-Z0-9._$-]/g, "");
           aliasDeclaredPathParams.push(cleanName);
-          openapi.paths[path].parameters.push({
+          aliasParams.push({
             name: cleanName,
             in: "path",
             required: true,
@@ -1121,7 +1134,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
       if (def.mode === "redirect") {
         const methodsToCheck = def.methods || ["GET"];
         methodsToCheck.forEach(m => {
-          openapi.paths[path][m.toLowerCase()] = {
+          aliasPathItem[m.toLowerCase() as Lowercase<HttpMethodType>] = {
             summary: `Redirect to ${def.target}`,
             responses: {
               [def.redirectCode || 302]: {
@@ -1144,7 +1157,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
         const samplePath = sampleUrl.split("?")[0];
         if (p === samplePath || pTemplate.fromUri(samplePath, { strict: true }) !== undefined) {
           for (const m of allowedMethods) {
-            const candidateOp = openapi.paths[p]?.[m.toLowerCase()];
+            const candidateOp = openapi.paths[p]?.[m.toLowerCase() as Lowercase<HttpMethodType>];
             if (candidateOp) {
               targetOperations.push({ method: m, op: JSON.parse(JSON.stringify(candidateOp)) });
             }
@@ -1166,12 +1179,12 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
               return true;
             });
           }
-          openapi.paths[path][method.toLowerCase()] = op;
+          aliasPathItem[method.toLowerCase() as Lowercase<HttpMethodType>] = op;
         }
       } else {
         const methodsToEmit = def.methods || ["GET"];
         for (const m of methodsToEmit) {
-          openapi.paths[path][m.toLowerCase()] = {
+          aliasPathItem[m.toLowerCase() as Lowercase<HttpMethodType>] = {
             summary: `Alias of ${def.target}`,
             responses: {
               200: {
@@ -1417,7 +1430,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
    * @param credentials - whether the browser may send its credentials and read the answer
    */
   protected setCorsHeaders(ctx: IWebContext, credentials: boolean = true): void {
-    ctx.setHeader("Access-Control-Allow-Origin", ctx.getHttpContext().getUniqueHeader("origin"));
+    ctx.setHeader("Access-Control-Allow-Origin", ctx.getHttpContext().getUniqueHeader("origin")!);
     if (credentials) {
       ctx.setHeader("Access-Control-Allow-Credentials", "true");
     }
@@ -1493,7 +1506,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
    */
   exportOpenAPI(skipHidden: boolean = true): OpenAPIV3.Document {
     const packageInfo = useApplication().getPackageDescription();
-    let contact: OpenAPIV3.ContactObject;
+    let contact: OpenAPIV3.ContactObject | undefined;
     if (typeof packageInfo.author === "string") {
       contact = {
         name: packageInfo.author
@@ -1501,7 +1514,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
     } else if (packageInfo.author) {
       contact = packageInfo.author;
     }
-    let license: OpenAPIV3.LicenseObject;
+    let license: OpenAPIV3.LicenseObject | undefined;
     if (typeof packageInfo.license === "string") {
       license = {
         name: packageInfo.license
@@ -1532,6 +1545,9 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
       },
       useApplication().getCurrentConfiguration().openapi || {}
     ) as OpenAPIV3.Document;
+    openapi.components ??= {};
+    openapi.components.schemas ??= {};
+    const componentSchemas = openapi.components.schemas as Record<string, any>;
     const app = useApplication();
     const models = app.getModels();
     const schemas = app.getSchemas();
@@ -1555,13 +1571,11 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
       if (!operationSchemas.has(i) && isRestrictedAction(i)) {
         continue;
       }
-      // @ts-ignore
-      openapi.components.schemas[i] ??= schemas[i];
+      componentSchemas[i] ??= schemas[i];
       // Not sure how to test following
       /* c8 ignore next 5 */
       for (const j in schemas[i].definitions) {
-        // @ts-ignore
-        openapi.components.schemas[j] ??= schemas[i].definitions[j];
+        componentSchemas[j] ??= schemas[i].definitions[j];
       }
     }
     for (const i in models) {
@@ -1573,7 +1587,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
       let desc: JSONSchema7 = {
         type: "object"
       };
-      const modelName = model.name || i.split("/").pop();
+      const modelName = model.name || i.split("/").pop()!;
       aliases[i] = modelName;
       // A copy: the definitions move to components below, the application schema must keep them for validation.
       // A JSON one: schemas are JSON, and those of a webda.config.jsonc are JSONC proxies structuredClone rejects
@@ -1581,8 +1595,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
       const schema: JSONSchema7 | undefined = appSchema ? JSONUtils.duplicate(appSchema) : undefined;
       if (schema) {
         for (const j in schema.definitions) {
-          // @ts-ignore
-          openapi.components.schemas[j] ??= schema.definitions[j];
+          componentSchemas[j] ??= schema.definitions[j];
         }
         delete schema.definitions;
         desc = schema;
@@ -1597,18 +1610,18 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
       // Remove $schema
       delete desc.$schema;
       // Rename all #/definitions/ by #/components/schemas/
-      openapi.components.schemas[modelName] = JSON.parse(
+      componentSchemas[modelName] = JSON.parse(
         JSON.stringify(desc).replace(/#\/definitions\//g, "#/components/schemas/")
       );
       // For the templates of a client generator: which schemas are models, and which one
-      openapi.components.schemas[modelName]["x-webda-model"] = i;
+      componentSchemas[modelName]["x-webda-model"] = i;
     }
-    for (const [name, schema] of Object.entries(openapi.components.schemas)) {
-      openapi.components.schemas[name] = inputSchemaToOpenAPI(schema);
+    for (const [name, schema] of Object.entries(componentSchemas)) {
+      componentSchemas[name] = inputSchemaToOpenAPI(schema);
     }
     this.completeOpenAPI(openapi, skipHidden);
-    openapi.tags.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
-    const paths = {};
+    openapi.tags?.sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
+    const paths: OpenAPIV3.PathsObject = {};
     Object.keys(openapi.paths)
       .sort()
       .forEach(i => (paths[i] = openapi.paths[i]));
@@ -1706,8 +1719,7 @@ export class Router<T extends RouterParameters = RouterParameters> extends Servi
   discoverRoutes(services: Iterable<Service>): void {
     for (const service of services) {
       if (!service) continue;
-      // @ts-ignore — back-compat for subclasses that still populate this
-      const legacy: Record<string, any[]> = service.constructor.routes || {};
+      const legacy: Record<string, any[]> = (service.constructor as { routes?: Record<string, any[]> }).routes || {};
       const fromMetadata: Record<string, any[]> = getMetadata(service.constructor as any)?.["webda.route"] || {};
       const routes: Record<string, any[]> = { ...legacy };
       for (const path in fromMetadata) {

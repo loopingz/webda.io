@@ -345,7 +345,7 @@ export class AuditService extends Service<AuditServiceParameters> {
     return [
       {
         name: `The operations of ${this.getName()}`,
-        patterns: this.parameters.operations.map(p => p.replace(/^!/, "")),
+        patterns: this.parameters.operations!.map(p => p.replace(/^!/, "")),
         matches: operationPatternMatches
       }
     ];

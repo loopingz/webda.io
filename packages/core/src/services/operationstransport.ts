@@ -81,7 +81,7 @@ export abstract class OperationsTransport<
    * @returns filtered map of operation id to definition
    */
   getOperations(): Record<string, OperationDefinition> {
-    const all = useInstanceStorage().operations;
+    const all = useInstanceStorage().operations!;
     const isIncluded = createOperationFilter(this.parameters.operations);
     const filtered: Record<string, OperationDefinition> = {};
     for (const [id, op] of Object.entries(all)) {
@@ -96,7 +96,7 @@ export abstract class OperationsTransport<
    * @override
    */
   getOperationRules(): OperationRule[] {
-    return getExposureRules(`The operations of ${this.getName()}`, this.parameters.operations);
+    return getExposureRules(`The operations of ${this.getName()}`, this.parameters.operations!);
   }
 
   /**

@@ -69,7 +69,7 @@ class SessionCacheMap extends CacheMap<any> {
     super(settings);
     if (!this.persisted()) return;
     // A copy: the session gives its objects behind the proxy that tracks its changes
-    const stored: Session["cache"] = JSON.parse(JSON.stringify(session.cache ?? {}));
+    const stored: NonNullable<Session["cache"]> = JSON.parse(JSON.stringify(session.cache ?? {}));
     for (const [name, entries] of Object.entries(stored)) {
       const storage = this.storageOf(name);
       Object.entries(entries).forEach(([key, entry]) => storage.set(key, { value: undefined, ...entry }));

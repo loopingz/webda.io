@@ -21,6 +21,27 @@
   },
   "main": "lib/index.js",
   "typings": "lib/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./lib/index.d.ts",
+      "default": "./lib/index.js"
+    },
+    "./test": {
+      "types": "./lib/test/index.d.ts",
+      "default": "./lib/test/index.js"
+    },
+    "./test/*": {
+      "types": "./lib/test/*.d.ts",
+      "default": "./lib/test/*.js"
+    },
+    "./lib/test": {
+      "types": "./lib/test/index.d.ts",
+      "default": "./lib/test/index.js"
+    },
+    "./lib/*": "./lib/*",
+    "./package.json": "./package.json",
+    "./webda.module.json": "./webda.module.json"
+  },
   "bin": {
     "webda": "./lib/bin/launcher.js"
   },

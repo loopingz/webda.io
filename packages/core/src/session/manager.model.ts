@@ -1,9 +1,10 @@
 import { type CryptoService, SecretString } from "../services/cryptoservice.service.js";
 import { JWTOptions } from "../services/icryptoservice.js";
 import { Inject, Service } from "../services/service.js";
+// @ts-expect-error — untyped package (no @types/jsonwebtoken)
+import jwt from "jsonwebtoken";
 
 import { createHash } from "node:crypto";
-import jwt from "jsonwebtoken";
 import { CookieOptions, cookiePurpose, SecureCookie } from "./cookie.js";
 import { Context, isWebContext } from "../contexts/icontext.js";
 import { Duration, getUuid } from "@webda/utils";
@@ -165,6 +166,9 @@ class RecentReads<V> {
    * @returns once it is known or failed
    */
   async settled(key: string | undefined): Promise<void> {
+    if (key === undefined) {
+      return;
+    }
     await Promise.allSettled([this.get(key)?.value]);
   }
 }
@@ -238,7 +242,7 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
         let resolved: Session | undefined;
         try {
           resolved = await resolver.resolveBearer(token, context);
-        } catch (err) {
+        } catch (err: any) {
           this.log("DEBUG", "Bearer resolver failed", err?.message);
         }
         if (resolved) {
@@ -328,7 +332,7 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
     let resolution: Awaited<ReturnType<typeof resolver.resolveCertificate>>;
     try {
       resolution = await resolver.resolveCertificate(cert, context);
-    } catch (err) {
+    } catch (err: any) {
       this.log("WARN", "Cannot resolve the client certificate, certificate ignored", err?.message);
       return undefined;
     }
@@ -364,7 +368,7 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
       if (resolution?.userId === session.userId) {
         session.addTransientAmr("mtls");
       }
-    } catch (err) {
+    } catch (err: any) {
       this.log("WARN", "Cannot resolve the client certificate, certificate ignored", err?.message);
     }
     return session;
@@ -394,7 +398,7 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
       session.hadUser = true;
       this.knownUsers.set(session, { userId: session.userId, at });
       return dated && isNewer(user.password?.changedAt, startedAt);
-    } catch (err) {
+    } catch (err: any) {
       this.log("WARN", "Cannot check the session against the user password, session ignored", err?.message);
       return true;
     }
@@ -458,7 +462,7 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
     const knownAt = known?.userId === userId ? known.at : undefined;
     const existed = hadUser || knownAt !== undefined;
     // Another connection may have looked for the user before it was created
-    if (!recent || (!user && existed && !(at > knownAt))) {
+    if (!recent || (!user && existed && !(knownAt !== undefined && at > knownAt))) {
       at = Date.now();
       user = await this.users.add(userId, this.readUser(userId));
     }
@@ -480,11 +484,14 @@ export abstract class SessionManager<T extends ServiceParameters = ServiceParame
   prepareChecks(credentials: SessionCredential[]): Promise<void>[] {
     const reads = credentials.map(credential => credential.reads ?? {});
     const resolver = useUserResolver();
-    if (resolver.resolveMany) {
-      const users = reads.filter(read => read.userId !== undefined && typeof read.authAt === "number");
+    const resolveMany = resolver.resolveMany;
+    if (resolveMany) {
+      const users = reads.filter(
+        (read): read is typeof read & { userId: string } => read.userId !== undefined && typeof read.authAt === "number"
+      );
       this.users.load(
         users.map(read => read.userId),
-        ids => runAsSystem(() => resolver.resolveMany(ids))
+        ids => runAsSystem(() => resolveMany.call(resolver, ids))
       );
     }
     const revocations = useService("TokenService").readRevocations(reads);
@@ -570,14 +577,15 @@ interface LoadedSession {
  * @param after - what it holds
  */
 function applyChanges(session: Session, before: any, after: any): void {
+  const target = session as unknown as Record<string, unknown>;
   for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
     if (JSON.stringify(before[key]) === JSON.stringify(after[key])) {
       continue;
     }
     if (after[key] === undefined) {
-      delete session[key];
+      delete target[key];
     } else {
-      session[key] = after[key];
+      target[key] = after[key];
     }
   }
 }
@@ -724,10 +732,18 @@ export class CookieSessionManager<
   }
 
   /**
+   * Cookie options configured on this manager, initialized with defaults if unset
+   * @returns the cookie options
+   */
+  protected getCookieOptions(): CookieOptions {
+    return (this.parameters.cookie ??= new CookieOptions({}));
+  }
+
+  /**
    * @override
    */
   getSessionTtl(): number {
-    return Math.max(this.parameters.cookie.maxAge, <number>this.parameters.maxLifetime);
+    return Math.max(this.getCookieOptions().maxAge, <number>this.parameters.maxLifetime);
   }
 
   /**
@@ -769,17 +785,20 @@ export class CookieSessionManager<
       if (certSession) return certSession;
     }
     const session = new Session();
+    const cookieOpts = this.getCookieOptions();
+    const cookieName = cookieOpts.name!;
     // maxAge also bounds a cookie signed without an expiry by an earlier version
     const cookie = await SecureCookie.load(
-      this.parameters.cookie.name,
+      cookieName,
       session,
       context,
-      SecretString.unwrap({ ...this.parameters.jwt, maxAge: this.parameters.cookie.maxAge })
+      SecretString.unwrap({ ...this.parameters.jwt, maxAge: cookieOpts.maxAge })
     );
     const { sub, iat, exp } = cookie;
     // Claims of the signer, written again by each save
+    const sessionRecord = session as unknown as Record<string, unknown>;
     for (const claim of ["exp", "iat", "sub"]) {
-      delete session[claim];
+      delete sessionRecord[claim];
     }
     if (session.userId !== undefined) {
       // Signed by an earlier version, without identifier: its own claims name it, so that it can be ended
@@ -792,7 +811,7 @@ export class CookieSessionManager<
     let record: string | undefined;
     if (this.sessionModel) {
       const stored = sub ? await this.readRecord(sub) : undefined;
-      if (stored?.ttl > Date.now()) {
+      if (stored && stored.ttl > Date.now()) {
         Object.assign(session, stored.session);
         session.uuid = sub;
         // As it is now: the request may change what the session shares with it
@@ -815,7 +834,7 @@ export class CookieSessionManager<
       renewAt = 0;
     }
     if (session.userId !== undefined) {
-      const expiresAt = (exp ?? iat + this.parameters.cookie.maxAge) * 1000;
+      const expiresAt = (exp ?? iat + cookieOpts.maxAge) * 1000;
       this.trackCredential(session, expiresAt, record === undefined ? undefined : { uuid: sub, content: record });
     }
     if (this.sessionModel) {
@@ -840,25 +859,27 @@ export class CookieSessionManager<
     const loaded = Object.assign(new Session(), { sid, refreshFamily, userId, authAt, firstSeenAt, mfaAt });
     const startedAt = session.startedAt();
     let content = record?.content;
-    const checkRecord = this.reuse(async () => {
-      const stored = await (this.records.get(record.uuid)?.value ?? this.readRecord(record.uuid));
-      if (!(stored?.ttl > Date.now()) || stored.session.userId !== userId) {
-        return false;
-      }
-      const current = JSON.stringify(stored.session);
-      if (session.userId === userId && current !== content) {
-        applyChanges(session, JSON.parse(content), JSON.parse(current));
-      }
-      content = current;
-      return true;
-    });
+    const checkRecord = record
+      ? this.reuse(async () => {
+          const stored = await (this.records.get(record.uuid)?.value ?? this.readRecord(record.uuid));
+          if (!stored || !(stored.ttl > Date.now()) || stored.session.userId !== userId) {
+            return false;
+          }
+          const current = JSON.stringify(stored.session);
+          if (session.userId === userId && current !== content) {
+            applyChanges(session, JSON.parse(content!), JSON.parse(current));
+          }
+          content = current;
+          return true;
+        })
+      : undefined;
     setSessionCredential(session, {
       userId,
       expiresAt: typeof startedAt === "number" ? Math.min(expiresAt, startedAt + this.maxLifetimeMs()) : expiresAt,
       reads: { sid, refreshFamily, userId, authAt: startedAt, record: record?.uuid },
       isActive: async () =>
         !(await useService("TokenService").isSessionRevoked(loaded)) &&
-        (!record || (await checkRecord())) &&
+        (!checkRecord || (await checkRecord())) &&
         !(await this.hasLostUser(session, userId, startedAt))
     });
   }
@@ -934,11 +955,12 @@ export class CookieSessionManager<
    * @returns seconds, at least 1
    */
   protected remainingTtl(session: Session): number {
-    const idle = this.parameters.cookie.maxAge;
-    if (session.userId === undefined) {
+    const idle = this.getCookieOptions().maxAge;
+    const startedAt = session.startedAt();
+    if (session.userId === undefined || startedAt === undefined) {
       return idle;
     }
-    return Math.max(1, Math.min(idle, Math.floor((session.startedAt() + this.maxLifetimeMs() - Date.now()) / 1000)));
+    return Math.max(1, Math.min(idle, Math.floor((startedAt + this.maxLifetimeMs() - Date.now()) / 1000)));
   }
 
   /**
@@ -1065,18 +1087,20 @@ export class CookieSessionManager<
         await this.sessionModel.create(record);
       }
     }
+    const cookieOpts = this.getCookieOptions();
+    const cookieName = cookieOpts.name!;
     const value = await useCrypto().jwtSign(
       this.sessionModel ? {} : { ...this.toStored(session) },
       SecretString.unwrap({
         ...this.parameters.jwt,
-        ...(this.sessionModel ? { subject: session.uuid.toString() } : {}),
+        ...(this.sessionModel ? { subject: session.uuid!.toString() } : {}),
         expiresIn: ttl,
-        purpose: cookiePurpose(this.parameters.cookie.name)
+        purpose: cookiePurpose(cookieName)
       })
     );
     // Checked last: nothing is awaited between this and the cookie of the response
     if ((!replaced || continued) && (await this.isEndedMeanwhile(session))) {
-      if (this.sessionModel) {
+      if (this.sessionModel && session.uuid) {
         await this.deleteRecord(session.uuid);
       }
       return;
@@ -1084,12 +1108,9 @@ export class CookieSessionManager<
     this.track(context, session, Date.now() + <number>this.parameters.renewAfter * 1000);
     SecureCookie.sendCookie(
       context,
-      this.parameters.cookie.name,
+      cookieName,
       value,
-      new CookieOptions(
-        Object.assign(new CookieOptions(this.parameters.cookie), { maxAge: ttl }),
-        context.getHttpContext()
-      )
+      new CookieOptions(Object.assign(new CookieOptions(cookieOpts), { maxAge: ttl }), context.getHttpContext())
     );
     if (failure) {
       this.log("ERROR", "Cannot end the session that was replaced", failure);

@@ -358,7 +358,7 @@
                 "type": "number"
               },
               "patterns": {
-                "$ref": "#/definitions/redaction%232%24patterns",
+                "$ref": "#/definitions/redaction%233%24patterns%232",
                 "description": "Patterns searched in strings\n\n`false` turns a built-in pattern off, `true` turns an opt-in one on, a string or an object adds a custom one"
               }
             },
@@ -386,7 +386,7 @@
             ],
             "type": "object"
           },
-          "redaction#2$patterns": {
+          "redaction#3$patterns#2": {
             "additionalProperties": {
               "anyOf": [
                 {
@@ -588,7 +588,7 @@
                     "type": "string"
                   },
                   {
-                    "$ref": "#/definitions/jwt%24secretOrPublicKey%233"
+                    "$ref": "#/definitions/jwt%232%24secretOrPublicKey%234"
                   }
                 ],
                 "description": "Secret to use with JWT\n\nCan be encrypted with `webda config encrypt`",
@@ -601,7 +601,7 @@
             },
             "type": "object"
           },
-          "jwt$secretOrPublicKey#3": {
+          "jwt#2$secretOrPublicKey#4": {
             "additionalProperties": false,
             "properties": {
               "key": {
@@ -782,7 +782,7 @@
                     "type": "string"
                   },
                   {
-                    "$ref": "#/definitions/jwt%24secretOrPublicKey%233"
+                    "$ref": "#/definitions/jwt%232%24secretOrPublicKey%234"
                   }
                 ],
                 "description": "Secret to use with JWT\n\nCan be encrypted with `webda config encrypt`",
@@ -795,7 +795,7 @@
             },
             "type": "object"
           },
-          "asymetricOptions": {
+          "asymetricOptions#2": {
             "additionalProperties": false,
             "description": "Options for asymetric generation",
             "properties": {
@@ -809,15 +809,15 @@
                 "type": "string"
               },
               "privateKeyEncoding": {
-                "$ref": "#/definitions/asymetricOptions%24privateKeyEncoding"
+                "$ref": "#/definitions/asymetricOptions%232%24privateKeyEncoding%232"
               },
               "publicKeyEncoding": {
-                "$ref": "#/definitions/asymetricOptions%24publicKeyEncoding"
+                "$ref": "#/definitions/asymetricOptions%232%24publicKeyEncoding%232"
               }
             },
             "type": "object"
           },
-          "asymetricOptions$privateKeyEncoding": {
+          "asymetricOptions#2$privateKeyEncoding#2": {
             "additionalProperties": false,
             "properties": {
               "cipher": {
@@ -845,7 +845,7 @@
             },
             "type": "object"
           },
-          "asymetricOptions$publicKeyEncoding": {
+          "asymetricOptions#2$publicKeyEncoding#2": {
             "additionalProperties": false,
             "properties": {
               "format": {
@@ -864,7 +864,7 @@
             },
             "type": "object"
           },
-          "jwt$secretOrPublicKey#3": {
+          "jwt#2$secretOrPublicKey#4": {
             "additionalProperties": false,
             "properties": {
               "key": {
@@ -884,7 +884,7 @@
         "description": "Parameters for the CryptoService including key lifecycle, rotation, and algorithm settings",
         "properties": {
           "asymetricOptions": {
-            "$ref": "#/definitions/asymetricOptions",
+            "$ref": "#/definitions/asymetricOptions%232",
             "description": "Options for asymetric generation"
           },
           "asymetricType": {
@@ -1219,10 +1219,7 @@
               "UPPERCASE",
               "lowercase"
             ],
-            "see": [
-              "https://blog.boot.dev/clean-code/casings-in-coding/#:~:text=%F0%9F%94%97%20Camel%20Case,Go",
-              "https://blog.boot.dev/clean-code/casings-in-coding/#:~:text=%F0%9F%94%97%20Camel%20Case,Go"
-            ],
+            "see": "https://blog.boot.dev/clean-code/casings-in-coding/#:~:text=%F0%9F%94%97%20Camel%20Case,Go",
             "type": "string"
           },
           "operationNaming": {
@@ -1474,7 +1471,7 @@
                 "type": "number"
               },
               "patterns": {
-                "$ref": "#/definitions/redaction%232%24patterns",
+                "$ref": "#/definitions/redaction%233%24patterns%232",
                 "description": "Patterns searched in strings\n\n`false` turns a built-in pattern off, `true` turns an opt-in one on, a string or an object adds a custom one"
               }
             },
@@ -1502,7 +1499,7 @@
             ],
             "type": "object"
           },
-          "redaction#2$patterns": {
+          "redaction#3$patterns#2": {
             "additionalProperties": {
               "anyOf": [
                 {
@@ -1590,7 +1587,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "definitions": {
-          "defaultHeaders": {
+          "defaultHeaders#2": {
             "additionalProperties": {
               "type": "string"
             },
@@ -1667,7 +1664,7 @@
             "type": "number"
           },
           "defaultHeaders": {
-            "$ref": "#/definitions/defaultHeaders",
+            "$ref": "#/definitions/defaultHeaders%232",
             "description": "Headers added to every response, unless the application sets a header with the same name\n\nThey are merged with the defaults: `Cache-Control: private`, `X-Content-Type-Options: nosniff`,\n`X-Frame-Options: SAMEORIGIN`, `Referrer-Policy: strict-origin-when-cross-origin` and, over HTTPS,\n`Strict-Transport-Security: max-age=15552000`. A header given here replaces the default with the same name, and\nan empty value removes it."
           },
           "h2c": {
@@ -1969,7 +1966,7 @@
                 "type": "number"
               },
               "patterns": {
-                "$ref": "#/definitions/redaction%232%24patterns",
+                "$ref": "#/definitions/redaction%233%24patterns%232",
                 "description": "Patterns searched in strings\n\n`false` turns a built-in pattern off, `true` turns an opt-in one on, a string or an object adds a custom one"
               }
             },
@@ -1997,7 +1994,7 @@
             ],
             "type": "object"
           },
-          "redaction#2$patterns": {
+          "redaction#3$patterns#2": {
             "additionalProperties": {
               "anyOf": [
                 {
@@ -2162,7 +2159,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "definitions": {
-          "persistence": {
+          "persistence#2": {
             "additionalProperties": false,
             "description": "Persist the data in a file",
             "properties": {
@@ -2201,7 +2198,7 @@
             ],
             "type": "object"
           },
-          "typeCheck": {
+          "typeCheck#2": {
             "additionalProperties": false,
             "description": "Startup check of the stored types: one WARN listing the legacy, untyped and unknown types found",
             "properties": {
@@ -2257,7 +2254,7 @@
             "type": "boolean"
           },
           "persistence": {
-            "$ref": "#/definitions/persistence",
+            "$ref": "#/definitions/persistence%232",
             "description": "Persist the data in a file"
           },
           "slowQueryLogLevel": {
@@ -2292,7 +2289,7 @@
             "type": "string"
           },
           "typeCheck": {
-            "$ref": "#/definitions/typeCheck",
+            "$ref": "#/definitions/typeCheck%232",
             "description": "Startup check of the stored types: one WARN listing the legacy, untyped and unknown types found"
           },
           "openapi": {
@@ -2351,7 +2348,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "definitions": {
-          "typeCheck": {
+          "typeCheck#2": {
             "additionalProperties": false,
             "description": "Startup check of the stored types: one WARN listing the legacy, untyped and unknown types found",
             "properties": {
@@ -2471,7 +2468,7 @@
             "type": "string"
           },
           "typeCheck": {
-            "$ref": "#/definitions/typeCheck",
+            "$ref": "#/definitions/typeCheck%232",
             "description": "Startup check of the stored types: one WARN listing the legacy, untyped and unknown types found"
           },
           "verify": {
@@ -2555,7 +2552,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "definitions": {
-          "cli": {
+          "cli#2": {
             "additionalProperties": false,
             "description": "CLI requirements advertised in the operations listing; update behavior remains a client setting",
             "properties": {
@@ -2574,7 +2571,7 @@
         "description": "Parameters of the operation-id transport",
         "properties": {
           "cli": {
-            "$ref": "#/definitions/cli",
+            "$ref": "#/definitions/cli%232",
             "description": "CLI requirements advertised in the operations listing; update behavior remains a client setting"
           },
           "operations": {
@@ -2621,7 +2618,7 @@
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false,
         "definitions": {
-          "labels": {
+          "labels#2": {
             "additionalProperties": {
               "type": "string"
             },
@@ -2654,7 +2651,7 @@
             "type": "boolean"
           },
           "labels": {
-            "$ref": "#/definitions/labels",
+            "$ref": "#/definitions/labels%232",
             "default": {},
             "description": "Labels to add"
           },
@@ -2722,10 +2719,7 @@
               "UPPERCASE",
               "lowercase"
             ],
-            "see": [
-              "https://blog.boot.dev/clean-code/casings-in-coding/#:~:text=%F0%9F%94%97%20Camel%20Case,Go",
-              "https://blog.boot.dev/clean-code/casings-in-coding/"
-            ],
+            "see": "https://blog.boot.dev/clean-code/casings-in-coding/",
             "type": "string"
           },
           "operations": {
@@ -5442,7 +5436,7 @@
                 "oth": {
                   "description": "Oth",
                   "items": {
-                    "$ref": "#/definitions/keys%24__archives%5B%5D%24publicKeys%5B%5D%24jwk%24oth%5B%5D"
+                    "$ref": "#/definitions/keys%232%24__archives%232%5B%5D%24publicKeys%5B%5D%24jwk%24oth%232%5B%5D"
                   },
                   "type": "array"
                 },
@@ -5505,7 +5499,7 @@
               "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`. A user model also declares\n`_mfaVerifiedAttempts: number = 0` and `_lastMfaVerifiedAttemptAt?: number`: see {@link MFA.counter}.",
               "properties": {
                 "factors": {
-                  "$ref": "#/definitions/mfa%24factors",
+                  "$ref": "#/definitions/mfa%232%24factors",
                   "description": "State of each configured second-factor method"
                 },
                 "totpEnabledAt": {
@@ -5630,7 +5624,7 @@
               ],
               "type": "object"
             },
-            "keys$__archives[]$publicKeys[]$jwk$oth[]": {
+            "keys#2$__archives#2[]$publicKeys[]$jwk$oth#2[]": {
               "additionalProperties": false,
               "properties": {
                 "d": {
@@ -5645,7 +5639,7 @@
               },
               "type": "object"
             },
-            "keys$publicKeys[]$jwk$oth[]": {
+            "keys#2$publicKeys[]$jwk$oth#2[]": {
               "additionalProperties": false,
               "properties": {
                 "d": {
@@ -5660,7 +5654,7 @@
               },
               "type": "object"
             },
-            "mfa$factors": {
+            "mfa#2$factors": {
               "additionalProperties": {
                 "$ref": "#/definitions/FactorEntry%3Cany%3E"
               },
@@ -5944,7 +5938,7 @@
                 "oth": {
                   "description": "Oth",
                   "items": {
-                    "$ref": "#/definitions/keys%24__archives%5B%5D%24publicKeys%5B%5D%24jwk%24oth%5B%5D"
+                    "$ref": "#/definitions/keys%232%24__archives%232%5B%5D%24publicKeys%5B%5D%24jwk%24oth%232%5B%5D"
                   },
                   "type": "array"
                 },
@@ -6007,7 +6001,7 @@
               "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`. A user model also declares\n`_mfaVerifiedAttempts: number = 0` and `_lastMfaVerifiedAttemptAt?: number`: see {@link MFA.counter}.",
               "properties": {
                 "factors": {
-                  "$ref": "#/definitions/mfa%24factors",
+                  "$ref": "#/definitions/mfa%232%24factors",
                   "description": "State of each configured second-factor method"
                 },
                 "totpEnabledAt": {
@@ -6132,7 +6126,7 @@
               ],
               "type": "object"
             },
-            "keys$__archives[]$publicKeys[]$jwk$oth[]": {
+            "keys#2$__archives#2[]$publicKeys[]$jwk$oth#2[]": {
               "additionalProperties": false,
               "properties": {
                 "d": {
@@ -6147,7 +6141,7 @@
               },
               "type": "object"
             },
-            "keys$publicKeys[]$jwk$oth[]": {
+            "keys#2$publicKeys[]$jwk$oth#2[]": {
               "additionalProperties": false,
               "properties": {
                 "d": {
@@ -6162,7 +6156,7 @@
               },
               "type": "object"
             },
-            "mfa$factors": {
+            "mfa#2$factors": {
               "additionalProperties": {
                 "$ref": "#/definitions/FactorEntry%3Cany%3E"
               },
@@ -6388,7 +6382,7 @@
                 "oth": {
                   "description": "Oth",
                   "items": {
-                    "$ref": "#/definitions/keys%24__archives%5B%5D%24publicKeys%5B%5D%24jwk%24oth%5B%5D"
+                    "$ref": "#/definitions/keys%232%24__archives%232%5B%5D%24publicKeys%5B%5D%24jwk%24oth%232%5B%5D"
                   },
                   "type": "array"
                 },
@@ -6465,7 +6459,7 @@
                   "type": "string"
                 },
                 "factors": {
-                  "$ref": "#/definitions/mfa%24factors",
+                  "$ref": "#/definitions/mfa%232%24factors",
                   "description": "State of each configured second-factor method"
                 },
                 "totpEnabledAt": {
@@ -6622,7 +6616,7 @@
               ],
               "type": "object"
             },
-            "keys$__archives[]$publicKeys[]$jwk$oth[]": {
+            "keys#2$__archives#2[]$publicKeys[]$jwk$oth#2[]": {
               "additionalProperties": false,
               "properties": {
                 "d": {
@@ -6637,7 +6631,7 @@
               },
               "type": "object"
             },
-            "keys$publicKeys[]$jwk$oth[]": {
+            "keys#2$publicKeys[]$jwk$oth#2[]": {
               "additionalProperties": false,
               "properties": {
                 "d": {
@@ -6652,7 +6646,7 @@
               },
               "type": "object"
             },
-            "mfa$factors": {
+            "mfa#2$factors": {
               "additionalProperties": {
                 "$ref": "#/definitions/FactorEntry%3Cany%3E"
               },
@@ -6820,7 +6814,7 @@
                   "serverOnly": true
                 },
                 "factors": {
-                  "$ref": "#/definitions/mfa%24factors"
+                  "$ref": "#/definitions/mfa%232%24factors"
                 }
               }
             },
@@ -6851,7 +6845,7 @@
                 }
               }
             },
-            "mfa$factors": {
+            "mfa#2$factors": {
               "additionalProperties": {
                 "$ref": "#/definitions/FactorEntry%3Cany%3E"
               }
@@ -7141,7 +7135,7 @@
                 "oth": {
                   "description": "Oth",
                   "items": {
-                    "$ref": "#/definitions/keys%24__archives%5B%5D%24publicKeys%5B%5D%24jwk%24oth%5B%5D"
+                    "$ref": "#/definitions/keys%232%24__archives%232%5B%5D%24publicKeys%5B%5D%24jwk%24oth%232%5B%5D"
                   },
                   "type": "array"
                 },
@@ -7204,7 +7198,7 @@
               "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`. A user model also declares\n`_mfaVerifiedAttempts: number = 0` and `_lastMfaVerifiedAttemptAt?: number`: see {@link MFA.counter}.",
               "properties": {
                 "factors": {
-                  "$ref": "#/definitions/mfa%24factors",
+                  "$ref": "#/definitions/mfa%232%24factors",
                   "description": "State of each configured second-factor method"
                 },
                 "totpEnabledAt": {
@@ -7329,7 +7323,7 @@
               ],
               "type": "object"
             },
-            "keys$__archives[]$publicKeys[]$jwk$oth[]": {
+            "keys#2$__archives#2[]$publicKeys[]$jwk$oth#2[]": {
               "additionalProperties": false,
               "properties": {
                 "d": {
@@ -7344,7 +7338,7 @@
               },
               "type": "object"
             },
-            "keys$publicKeys[]$jwk$oth[]": {
+            "keys#2$publicKeys[]$jwk$oth#2[]": {
               "additionalProperties": false,
               "properties": {
                 "d": {
@@ -7359,7 +7353,7 @@
               },
               "type": "object"
             },
-            "mfa$factors": {
+            "mfa#2$factors": {
               "additionalProperties": {
                 "$ref": "#/definitions/FactorEntry%3Cany%3E"
               },
@@ -7629,7 +7623,7 @@
                 "oth": {
                   "description": "Oth",
                   "items": {
-                    "$ref": "#/definitions/keys%24__archives%5B%5D%24publicKeys%5B%5D%24jwk%24oth%5B%5D"
+                    "$ref": "#/definitions/keys%232%24__archives%232%5B%5D%24publicKeys%5B%5D%24jwk%24oth%232%5B%5D"
                   },
                   "type": "array"
                 },
@@ -7692,7 +7686,7 @@
               "description": "Multi-Factor Authentication behavior: second factors and recovery codes of the model holding it.\n\nActions are exposed as `<Model>.<Attribute>.<Action>`. The configured login attribute also completes\nauthentication. Other attributes use the model `canAct(context, \"<attribute>.<action>\")` policy.\nVerification records the operation in the session and returns a proof bound to the owner and attribute.\n\nAttempts are counted atomically on the owner: a model holding the behavior declares them, as User does,\n`_mfaAttempts: number = 0` and `_lastMfaAttemptAt?: number`. A user model also declares\n`_mfaVerifiedAttempts: number = 0` and `_lastMfaVerifiedAttemptAt?: number`: see {@link MFA.counter}.",
               "properties": {
                 "factors": {
-                  "$ref": "#/definitions/mfa%24factors",
+                  "$ref": "#/definitions/mfa%232%24factors",
                   "description": "State of each configured second-factor method"
                 },
                 "totpEnabledAt": {
@@ -7817,7 +7811,7 @@
               ],
               "type": "object"
             },
-            "keys$__archives[]$publicKeys[]$jwk$oth[]": {
+            "keys#2$__archives#2[]$publicKeys[]$jwk$oth#2[]": {
               "additionalProperties": false,
               "properties": {
                 "d": {
@@ -7832,7 +7826,7 @@
               },
               "type": "object"
             },
-            "keys$publicKeys[]$jwk$oth[]": {
+            "keys#2$publicKeys[]$jwk$oth#2[]": {
               "additionalProperties": false,
               "properties": {
                 "d": {
@@ -7847,7 +7841,7 @@
               },
               "type": "object"
             },
-            "mfa$factors": {
+            "mfa#2$factors": {
               "additionalProperties": {
                 "$ref": "#/definitions/FactorEntry%3Cany%3E"
               },
@@ -8075,7 +8069,7 @@
                 "oth": {
                   "description": "Oth",
                   "items": {
-                    "$ref": "#/definitions/keys%24__archives%5B%5D%24publicKeys%5B%5D%24jwk%24oth%5B%5D"
+                    "$ref": "#/definitions/keys%232%24__archives%232%5B%5D%24publicKeys%5B%5D%24jwk%24oth%232%5B%5D"
                   },
                   "type": "array"
                 },
@@ -8152,7 +8146,7 @@
                   "type": "string"
                 },
                 "factors": {
-                  "$ref": "#/definitions/mfa%24factors",
+                  "$ref": "#/definitions/mfa%232%24factors",
                   "description": "State of each configured second-factor method"
                 },
                 "totpEnabledAt": {
@@ -8309,7 +8303,7 @@
               ],
               "type": "object"
             },
-            "keys$__archives[]$publicKeys[]$jwk$oth[]": {
+            "keys#2$__archives#2[]$publicKeys[]$jwk$oth#2[]": {
               "additionalProperties": false,
               "properties": {
                 "d": {
@@ -8324,7 +8318,7 @@
               },
               "type": "object"
             },
-            "keys$publicKeys[]$jwk$oth[]": {
+            "keys#2$publicKeys[]$jwk$oth#2[]": {
               "additionalProperties": false,
               "properties": {
                 "d": {
@@ -8339,7 +8333,7 @@
               },
               "type": "object"
             },
-            "mfa$factors": {
+            "mfa#2$factors": {
               "additionalProperties": {
                 "$ref": "#/definitions/FactorEntry%3Cany%3E"
               },
@@ -8491,7 +8485,7 @@
                   "serverOnly": true
                 },
                 "factors": {
-                  "$ref": "#/definitions/mfa%24factors"
+                  "$ref": "#/definitions/mfa%232%24factors"
                 }
               }
             },
@@ -8522,7 +8516,7 @@
                 }
               }
             },
-            "mfa$factors": {
+            "mfa#2$factors": {
               "additionalProperties": {
                 "$ref": "#/definitions/FactorEntry%3Cany%3E"
               }
@@ -8907,7 +8901,7 @@
             "oth": {
               "description": "Oth",
               "items": {
-                "$ref": "#/definitions/epk%24oth%5B%5D"
+                "$ref": "#/definitions/epk%24oth%232%5B%5D"
               },
               "type": "array"
             },
@@ -8938,7 +8932,7 @@
           },
           "type": "object"
         },
-        "epk$oth[]": {
+        "epk$oth#2[]": {
           "additionalProperties": false,
           "properties": {
             "d": {
@@ -9091,7 +9085,7 @@
             "oth": {
               "description": "Oth",
               "items": {
-                "$ref": "#/definitions/jwk%24oth%5B%5D"
+                "$ref": "#/definitions/jwk%24oth%232%5B%5D"
               },
               "type": "array"
             },
@@ -9122,7 +9116,7 @@
           },
           "type": "object"
         },
-        "jwk$oth[]": {
+        "jwk$oth#2[]": {
           "additionalProperties": false,
           "properties": {
             "d": {
@@ -9361,7 +9355,7 @@
             "oth": {
               "description": "Oth",
               "items": {
-                "$ref": "#/definitions/publicKeys%5B%5D%24jwk%24oth%5B%5D"
+                "$ref": "#/definitions/publicKeys%5B%5D%24jwk%24oth%232%5B%5D"
               },
               "type": "array"
             },
@@ -9452,7 +9446,7 @@
           ],
           "type": "object"
         },
-        "publicKeys[]$jwk$oth[]": {
+        "publicKeys[]$jwk$oth#2[]": {
           "additionalProperties": false,
           "properties": {
             "d": {
@@ -9555,7 +9549,7 @@
             "oth": {
               "description": "Oth",
               "items": {
-                "$ref": "#/definitions/publicKeys%5B%5D%24jwk%24oth%5B%5D"
+                "$ref": "#/definitions/publicKeys%5B%5D%24jwk%24oth%232%5B%5D"
               },
               "type": "array"
             },
@@ -9646,7 +9640,7 @@
           ],
           "type": "object"
         },
-        "publicKeys[]$jwk$oth[]": {
+        "publicKeys[]$jwk$oth#2[]": {
           "additionalProperties": false,
           "properties": {
             "d": {
@@ -9898,7 +9892,7 @@
             "oth": {
               "description": "Oth",
               "items": {
-                "$ref": "#/definitions/jwk%24oth%5B%5D"
+                "$ref": "#/definitions/jwk%24oth%232%5B%5D"
               },
               "type": "array"
             },
@@ -9929,7 +9923,7 @@
           },
           "type": "object"
         },
-        "jwk$oth[]": {
+        "jwk$oth#2[]": {
           "additionalProperties": false,
           "properties": {
             "d": {
@@ -10150,7 +10144,7 @@
               "type": "string"
             },
             "metadata": {
-              "$ref": "#/definitions/%261%24metadata",
+              "$ref": "#/definitions/%232%261%24metadata%232",
               "description": "Metadatas stored along with the binary"
             },
             "mimetype": {
@@ -10177,7 +10171,7 @@
         }
       },
       "definitions": {
-        "&1$metadata": {
+        "#2&1$metadata#2": {
           "additionalProperties": false,
           "type": "object"
         }
@@ -10380,7 +10374,7 @@
               "type": "string"
             },
             "metadata": {
-              "$ref": "#/definitions/%261%24metadata",
+              "$ref": "#/definitions/%232%261%24metadata%232",
               "description": "Metadatas stored along with the binary"
             },
             "mimetype": {
@@ -10407,7 +10401,7 @@
         }
       },
       "definitions": {
-        "&1$metadata": {
+        "#2&1$metadata#2": {
           "additionalProperties": false,
           "type": "object"
         }

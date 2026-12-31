@@ -95,7 +95,7 @@ export class CloudWatchLogger<T extends CloudWatchLoggerParameters = CloudWatchL
   /**
    * Seq token
    */
-  _seqToken: string;
+  _seqToken: string | undefined;
   /**
    * Log stream
    */
@@ -103,7 +103,7 @@ export class CloudWatchLogger<T extends CloudWatchLoggerParameters = CloudWatchL
   /**
    * Cloudwatch
    */
-  _cloudwatch: CloudWatchLogs;
+  _cloudwatch: CloudWatchLogs | undefined;
   /**
    * Buffered logs
    */
@@ -111,11 +111,11 @@ export class CloudWatchLogger<T extends CloudWatchLoggerParameters = CloudWatchL
   /**
    * Listener on the worker output
    */
-  protected messageListener: (msg: WorkerMessage) => void;
+  protected messageListener: ((msg: WorkerMessage) => void) | undefined;
   /**
    * Unsubscribe from the Webda.Result core event
    */
-  protected resultListenerOff: () => void;
+  protected resultListenerOff: (() => void) | undefined;
 
   /**
    * Create the log group and stream, then forward the logs
@@ -129,8 +129,8 @@ export class CloudWatchLogger<T extends CloudWatchLoggerParameters = CloudWatchL
       if (msg.type !== "log") {
         return;
       }
-      if (LogFilter(msg.log.level, this.parameters.logLevel)) {
-        this._log(msg.log.level, ...msg.log.args);
+      if (LogFilter(msg.log!.level, this.parameters.logLevel!)) {
+        this._log(msg.log!.level, ...msg.log!.args);
       }
     };
     useWorkerOutput().on("message", this.messageListener);
@@ -154,7 +154,7 @@ export class CloudWatchLogger<T extends CloudWatchLoggerParameters = CloudWatchL
       const res = await client.describeLogGroups({
         logGroupNamePrefix: logGroupName
       });
-      if (!res.logGroups.length) {
+      if (!res.logGroups!.length) {
         await client.createLogGroup({
           logGroupName,
           kmsKeyId: params.kmsKeyId,
@@ -274,7 +274,7 @@ export class CloudWatchLogger<T extends CloudWatchLoggerParameters = CloudWatchL
     if (this.parameters.CloudFormationSkip) {
       return {};
     }
-    const resources = {};
+    const resources: Record<string, any> = {};
     this.parameters.CloudFormation = this.parameters.CloudFormation || {};
     resources[this.getName() + "LogGroup"] = {
       Type: "AWS::Logs::LogGroup",

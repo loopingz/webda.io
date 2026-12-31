@@ -141,7 +141,7 @@ function hasAssertedRoles(session: Session): boolean {
  * @returns what the user says, `failed` when it cannot be read in time
  */
 async function readRoles(context: { getCurrentUser(refresh?: boolean): Promise<any> }): Promise<UserRoles> {
-  let timer: NodeJS.Timeout;
+  let timer: NodeJS.Timeout | undefined;
   try {
     return rolesOf(
       await Promise.race([
@@ -153,7 +153,7 @@ async function readRoles(context: { getCurrentUser(refresh?: boolean): Promise<a
         })
       ])
     );
-  } catch (err) {
+  } catch (err: any) {
     useLog("WARN", "Cannot read the roles of the user, request continues without roles", err?.message);
     return { from: "failed" };
   } finally {
@@ -194,7 +194,7 @@ function isForgotten(userId: string, read: RolesRead): boolean {
  * @returns true when the user does not have to be read again
  */
 function isUsable(userId: string, read: RolesRead | undefined, sameContext: boolean): read is RolesRead {
-  if (!read || isForgotten(userId, read)) {
+  if (!read || read.at === undefined || isForgotten(userId, read)) {
     return false;
   }
   if (!read.result) {
@@ -217,7 +217,7 @@ function isUsable(userId: string, read: RolesRead | undefined, sameContext: bool
 async function getUserRoles(context: any, userId: string, recent?: RecentUser): Promise<UserRoles> {
   const known = contexts.get(context);
   let read = known?.userId === userId ? known.read : undefined;
-  if (recent && recent.at > clearedAt && !(read?.at >= recent.at)) {
+  if (recent && recent.at > clearedAt && !(read?.at !== undefined && read.at >= recent.at)) {
     read = { at: recent.at, clears, promise: recent.value.then(rolesOf) };
     contexts.set(context, { userId, read });
   }
@@ -229,7 +229,7 @@ async function getUserRoles(context: any, userId: string, recent?: RecentUser): 
       cache.delete(userId);
       cache.set(userId, read);
       if (cache.size > MAX_ENTRIES) {
-        cache.delete(cache.keys().next().value);
+        cache.delete(cache.keys().next().value!);
       }
     }
     contexts.set(context, { userId, read });

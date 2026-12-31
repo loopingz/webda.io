@@ -1214,11 +1214,13 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
   async runAsyncOperationAction(jobInfo?: JobInfo): Promise<void> {
     // Get it from environment
     if (jobInfo === undefined) {
-      jobInfo = <JobInfo>{};
+      const envJob: Record<string, string | undefined> = {};
       Object.keys(process.env)
         .filter(k => k.startsWith("JOB_"))
-        // @ts-ignore
-        .forEach((k: string) => (jobInfo[k] = process.env[k]));
+        .forEach(k => {
+          envJob[k] = process.env[k];
+        });
+      jobInfo = envJob as unknown as JobInfo;
       processJobs.add(jobInfo);
     }
     // Ensure correct context
@@ -1274,14 +1276,13 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       if (!service) {
         throw new Error(`WebdaAsyncAction Service '${action.serviceName}' not found: mismatch app version`);
       }
-      // @ts-ignore
-      if (!service[action.method]) {
+      const method = Reflect.get(service as object, action.method);
+      if (typeof method !== "function") {
         throw new Error(
           `WebdaAsyncAction Method '${action.method}' not found in service ${action.serviceName}: mismatch app version`
         );
       }
-      // @ts-ignore
-      results = await service[action.method](...(action.arguments || []));
+      results = await method.apply(service, action.arguments || []);
     } catch (err) {
       // Job is in error
       await this.postHook(jobInfo, {

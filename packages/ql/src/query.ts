@@ -654,8 +654,7 @@ export class ExpressionBuilder extends AbstractParseTreeVisitor<Query> implement
     const left = ctx.getChild(0);
     const op = ctx.getChild(1);
     const right = ctx.getChild(2);
-    // @ts-ignore
-    return new ComparisonExpression(op.text, left.text, this.visit(right));
+    return new ComparisonExpression(op.text as ComparisonOperator, left.text, this.visit(right) as unknown as value);
   }
 
   /**
@@ -1927,8 +1926,12 @@ export class PartialExpressionBuilder extends ExpressionBuilder {
     const left = ctx.getChild(0);
     const op = ctx.getChild(1);
     const right = ctx.getChild(2);
-    // @ts-ignore
-    return new PartialComparisonExpression(this, op.text, left.text, this.visit(right));
+    return new PartialComparisonExpression(
+      this,
+      op.text as ComparisonOperator,
+      left.text,
+      this.visit(right) as unknown as value
+    );
   }
 
   /**

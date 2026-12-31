@@ -10,7 +10,7 @@ export const MAX_EXCERPT = 256;
  * @returns true when cutting there would leave a half character, that has no UTF-8 encoding
  */
 function splitsCharacter(value: string, pos: number): boolean {
-  return value.codePointAt(pos - 1) > 0xffff;
+  return value.codePointAt(pos - 1)! > 0xffff;
 }
 
 /**

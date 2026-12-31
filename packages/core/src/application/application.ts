@@ -200,7 +200,7 @@ export class Application {
    *
    * Defaults to the `WEBDA_DEPLOYMENT` environment variable
    */
-  protected currentDeployment: string = process.env.WEBDA_DEPLOYMENT || undefined;
+  protected currentDeployment?: string = process.env.WEBDA_DEPLOYMENT || undefined;
   /**
    * Definition of the current deployment, once loaded
    */
@@ -279,7 +279,7 @@ export class Application {
    * @param file - file path or unpacked configuration to load from
    * @param logger - the logger instance
    */
-  constructor(file: string | UnpackedConfiguration, logger: WorkerOutput = undefined) {
+  constructor(file: string | UnpackedConfiguration, logger?: WorkerOutput) {
     // Default to the global output, where the console loggers (CLI, Lambda) are attached
     this.logger = logger || useWorkerOutput();
     setLogContext(this.logger);
@@ -370,7 +370,7 @@ export class Application {
    * @param _services - the services packaged, their types must come from these modules
    * @returns the cached modules
    */
-  getProductionModules(_services?: Configuration["services"]): CachedModule {
+  getProductionModules(_services?: Configuration["services"]): CachedModule | undefined {
     return this.baseConfiguration.cachedModules;
   }
 
@@ -441,7 +441,7 @@ export class Application {
       if (this.baseConfiguration.version !== 4) {
         this.log("ERROR", "Your configuration file should use version 4, see https://docs.webda.io/");
       }
-    } catch (err) {
+    } catch (err: any) {
       // The message of a JSON error quotes the file, which can hold secrets
       const reason = err.message.startsWith("Invalid YAML") ? ` (${err.message})` : "";
       throw new WebdaError.CodeError("INVALID_WEBDA_CONFIG", `Cannot parse JSON of: ${file}${reason}`);
@@ -456,7 +456,7 @@ export class Application {
    * @param type - the type to look up
    * @returns the result
    */
-  getSchema(type: string): JSONSchema7 {
+  getSchema(type: string): JSONSchema7 | undefined {
     // "?" suffix means optional input — return the same schema without required fields
     if (type.endsWith("?")) {
       const base = this.getSchema(type.slice(0, -1));
@@ -465,9 +465,9 @@ export class Application {
       delete copy.required;
       return copy;
     }
-    const cm = this.baseConfiguration.cachedModules;
+    const cm = this.baseConfiguration.cachedModules!;
     return (
-      cm.schemas[type] || cm.models?.[type]?.Schemas?.Input || cm.moddas?.[type]?.Schema || cm.beans?.[type]?.Schema
+      cm.schemas![type] || cm.models?.[type]?.Schemas?.Input || cm.moddas?.[type]?.Schema || cm.beans?.[type]?.Schema
     );
   }
 
@@ -476,7 +476,7 @@ export class Application {
    * @returns the result
    */
   getSchemas(): { [key: string]: JSONSchema7 } {
-    return this.baseConfiguration.cachedModules.schemas;
+    return this.baseConfiguration.cachedModules!.schemas!;
   }
 
   /**
@@ -499,7 +499,7 @@ export class Application {
    */
   getPackageWebda(): WebdaPackageDescriptor {
     return (
-      this.baseConfiguration.cachedModules.project?.webda || {
+      this.baseConfiguration?.cachedModules?.project?.webda || {
         namespace: "Webda"
       }
     );
@@ -518,7 +518,7 @@ export class Application {
    * @param level to log for
    * @param args anything to display same as console.log
    */
-  log(level: WorkerLogLevel, ...args) {
+  log(level: WorkerLogLevel, ...args: any[]) {
     this.logger?.log(level, ...args);
   }
 
@@ -536,7 +536,7 @@ export class Application {
    * @param subpath to append to
    * @returns the result string
    */
-  getPath(subpath: string = undefined): string {
+  getPath(subpath?: string): string {
     if (subpath && subpath !== "") {
       if (isAbsolute(subpath)) {
         return subpath;
@@ -752,8 +752,7 @@ export class Application {
    * @returns the result
    */
   getModelFromConstructor(model: ModelClass): string | undefined {
-    // @ts-ignore
-    return Object.keys(this.models).find(k => this.models[k] === model);
+    return Object.keys(this.models).find(k => (this.models[k] as unknown) === model);
   }
 
   /**
@@ -865,8 +864,8 @@ export class Application {
    * @param _version - the version string
    * @returns the git information
    */
-  getGitInformation(_packageName?: string, _version?: string): GitInformation {
-    return this.baseConfiguration.cachedModules.project?.git;
+  getGitInformation(_packageName?: string, _version?: string): GitInformation | undefined {
+    return this.baseConfiguration?.cachedModules?.project?.git;
   }
 
   /**
@@ -874,15 +873,15 @@ export class Application {
    * @returns the result
    */
   getProjectInfo(): ProjectInformation | undefined {
-    return this.baseConfiguration.cachedModules.project;
+    return this.baseConfiguration?.cachedModules?.project;
   }
 
   /**
    * Get current deployment name
    * @returns the result string
    */
-  getCurrentDeployment(): string {
-    return this.baseConfiguration.cachedModules?.project?.deployment?.name ?? this.currentDeployment;
+  getCurrentDeployment(): string | undefined {
+    return this.baseConfiguration?.cachedModules?.project?.deployment?.name ?? this.currentDeployment;
   }
 
   /**
@@ -892,7 +891,7 @@ export class Application {
    * @returns the result
    */
   getModules(): CachedModule {
-    return this.baseConfiguration.cachedModules;
+    return this.baseConfiguration.cachedModules!;
   }
 
   /**
@@ -900,7 +899,7 @@ export class Application {
    * @param _deployment - the deployment name
    * @returns the result
    */
-  getConfiguration(_deployment: string = undefined): Configuration {
+  getConfiguration(_deployment?: string): Configuration {
     return this.baseConfiguration;
   }
 
@@ -947,7 +946,7 @@ export class Application {
         this.log("WARN", `Module ${importFilename} does not have export named ${importName}`);
       }
       return importObject;
-    } catch (err) {
+    } catch (err: any) {
       this.log("ERROR", "Cannot resolve require", info, err.message);
     }
   }
@@ -1041,7 +1040,7 @@ export class Application {
     if (!target) {
       return undefined;
     }
-    await this.loadSectionEntry("moddas", target, moddas[target], this.applicationPath);
+    await this.loadSectionEntry("moddas", target, moddas![target], this.applicationPath);
     return this.moddas[target];
   }
 
@@ -1051,7 +1050,7 @@ export class Application {
    * @protected
    * @ignore Useless for documentation
    */
-  async loadModule(module: WebdaModule, parent: string = this.applicationPath) {
+  async loadModule(module?: WebdaModule, parent: string = this.applicationPath) {
     if (!module) {
       return;
     }
@@ -1060,23 +1059,27 @@ export class Application {
     const activeModdas = bootCache?.activeModdas ? new Set(bootCache.activeModdas) : undefined;
     const sectionLoader = async (section: Section, parallel: boolean) => {
       const keys: string[] = [];
-      for (const key in info[section]) {
+      const entries = info[section];
+      for (const key in entries) {
         if (section === "moddas" && activeModdas && !activeModdas.has(key)) {
           continue;
         }
         keys.push(key);
       }
       if (parallel) {
-        await Promise.all(keys.map(key => this.loadSectionEntry(section, key, info[section][key], parent)));
+        await Promise.all(keys.map(key => this.loadSectionEntry(section, key, entries![key], parent)));
       } else {
         for (const key of keys) {
-          await this.loadSectionEntry(section, key, info[section][key], parent);
+          await this.loadSectionEntry(section, key, entries![key], parent);
         }
       }
     };
     // The ones of `ignoreBeans` too: a service of the configuration can have their type
-    for (const key in info.beans) {
-      this.baseConfiguration.cachedModules.beans[key] = info.beans[key];
+    if (this.baseConfiguration?.cachedModules) {
+      this.baseConfiguration.cachedModules.beans ??= {};
+      for (const key in info.beans) {
+        this.baseConfiguration.cachedModules.beans[key] = info.beans[key];
+      }
     }
     // Behaviors are registered by metadata only — the runtime never imports
     // the Behavior class. The per-model `__hydrateBehaviors(rawData)` method

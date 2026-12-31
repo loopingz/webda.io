@@ -2081,7 +2081,14 @@ class GraphQLServiceTest extends WebdaApplicationTest {
       delete services.PlainObjectService;
     }
 
-    // getCurrentUserModel throws if user's class is not a registered model
+    // getCurrentUserModel throws if user is missing or not a registered model
+    await assert.rejects(
+      () =>
+        (this.service as any).getCurrentUserModel({
+          getCurrentUser: async () => undefined
+        }),
+      /not found/
+    );
     await assert.rejects(
       () =>
         (this.service as any).getCurrentUserModel({

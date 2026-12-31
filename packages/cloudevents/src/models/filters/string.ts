@@ -24,13 +24,11 @@ export abstract class StringPropertyFilterImplementation<T extends Filter> exten
   constructor(definition: T, filterProperty: string) {
     super(definition);
     this.filterProperty = filterProperty;
-    // @ts-ignore
-    const properties = definition[filterProperty];
+    const properties = (definition as unknown as Record<string, Record<string, string>>)[filterProperty];
     if (!properties || typeof properties !== "object" || Object.keys(properties).length !== 1) {
       throw new Error("Filter only accept one property filtering");
     }
-    // @ts-ignore
-    this.property = Object.keys(definition[filterProperty]).pop();
+    this.property = Object.keys(properties).pop()!;
   }
 
   /**
@@ -43,8 +41,10 @@ export abstract class StringPropertyFilterImplementation<T extends Filter> exten
     if (!value || typeof value !== "string") {
       return false;
     }
-    // @ts-ignore
-    return this.matchString(value, this.definition[this.filterProperty][this.property]);
+    return this.matchString(
+      value,
+      (this.definition as unknown as Record<string, Record<string, string>>)[this.filterProperty][this.property]
+    );
   }
 
   /**

@@ -31,6 +31,11 @@ class Cookie {
 }
 
 /**
+ * Cookie map indexed by cookie name
+ */
+type CookieMap = Map<string, Cookie> & { [key: string]: Cookie };
+
+/**
  * Headers of a response, unless the application sets its own
  *
  * - `Cache-Control: private` keeps a shared cache from storing the answer made for one user
@@ -113,7 +118,7 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
   /**
    * Cookies to send back
    */
-  _cookie: Record<string, Cookie>;
+  _cookie?: Record<string, Cookie>;
   /**
    * Headers
    */
@@ -126,7 +131,7 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
   /**
    * Ended
    */
-  _ended: Promise<any> = undefined;
+  _ended?: Promise<any> = undefined;
   /**
    * Whether the session was already saved
    */
@@ -224,7 +229,6 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
    * @param cb - the callback function
    * @returns true if the condition is met
    */
-  // @ts-ignore
   public write(output: U, encoding?: string, cb?: (error: Error) => void): boolean {
     if (this.statusCode === 204) {
       this.statusCode = 200;
@@ -243,9 +247,9 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
    * @param {Object} headers to add to the response
    * @returns this for chaining
    */
-  writeHead(statusCode: number, headers: http.OutgoingHttpHeaders = undefined): this {
+  writeHead(statusCode: number, headers?: http.OutgoingHttpHeaders): this {
     Object.entries(headers || {}).forEach(([key, value]) => {
-      this.setHeader(key, value);
+      this.setHeader(key, value!);
     });
     if (statusCode !== undefined) {
       this.statusCode = statusCode;
@@ -274,7 +278,7 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
    * @param value - the value to set
    * @param options - the options
    */
-  cookie(param, value, options = undefined) {
+  cookie(param: string, value: string, options: any = undefined) {
     /** @ignore */
     this._cookie ??= {};
     this._cookie[param] = { name: param, value, options };
@@ -520,11 +524,7 @@ export class WebContext<T = any, P = any, U = any> extends OperationContext<T, P
    * @ignore
    * Used by Webda framework to set the body, session and output stream if known
    */
-  constructor(
-    httpContext: HttpContext,
-    stream: Writable = undefined,
-    defaultHeaders: http.OutgoingHttpHeaders = undefined
-  ) {
+  constructor(httpContext: HttpContext, stream?: Writable, defaultHeaders?: http.OutgoingHttpHeaders) {
     super(stream);
     this.setExtension("transport", "http");
     this.setHttpContext(httpContext);

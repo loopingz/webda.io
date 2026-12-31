@@ -70,7 +70,7 @@ export interface OperationRulesReport {
  */
 export function getKnownOperations(services: { [name: string]: AbstractService }): Set<string> {
   const checked = Object.values(services).flatMap(service => service?.getCheckedOperations() ?? []);
-  return new Set([...Object.keys(useInstanceStorage().operations), ...checked.map(({ id }) => id)]);
+  return new Set([...Object.keys(useInstanceStorage().operations!), ...checked.map(({ id }) => id)]);
 }
 
 /**
@@ -84,7 +84,7 @@ function getMistakenIds(checked: CheckedOperation[], known: Set<string>): [mista
   for (const { id, previousId } of checked) {
     if (previousId) mistaken.push([previousId, id]);
   }
-  for (const [id, { context }] of Object.entries(useInstanceStorage().operations)) {
+  for (const [id, { context }] of Object.entries(useInstanceStorage().operations!)) {
     const metadata = context?.model?.Metadata;
     if (!metadata) continue;
     const action = id.substring(id.indexOf("."));

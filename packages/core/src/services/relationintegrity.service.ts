@@ -382,10 +382,11 @@ export class RelationIntegrity<T extends RelationIntegrityParameters = RelationI
     const uid = this.uidOf(repository, objectId);
     // Left by a previous delete of the same object that failed in the store
     this.pending.delete(this.pendingKey(identifiers, uid));
-    if (context && context.depth > this.parameters.maxDepth) {
+    const maxDepth = this.parameters.maxDepth!;
+    if (context && context.depth > maxDepth) {
       throw new WebdaError.CodeError(
         "CASCADE_TOO_DEEP",
-        `Cascade delete of ${name} ${uid} exceeds maxDepth (${this.parameters.maxDepth})`
+        `Cascade delete of ${name} ${uid} exceeds maxDepth (${maxDepth})`
       );
     }
     for (const dependent of this.dependentsOfAll(identifiers)) {
@@ -709,6 +710,6 @@ export class RelationIntegrity<T extends RelationIntegrityParameters = RelationI
         }
       }
     };
-    await Promise.all(Array.from({ length: Math.min(this.parameters.concurrency, items.length) }, worker));
+    await Promise.all(Array.from({ length: Math.min(this.parameters.concurrency!, items.length) }, worker));
   }
 }

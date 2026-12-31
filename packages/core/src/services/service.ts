@@ -81,10 +81,11 @@ class Injector {
   resolve(service: Service): void {
     let name = this.value;
     if (this.parameter) {
-      name = service.getParameters()[this.parameter] || this.value;
+      name = (service.getParameters() as Record<string, any>)[this.parameter] || this.value;
     }
-    service[this.property] = useService(name);
-    if (!service[this.property] && !this.optional) {
+    const target = service as Record<string, any>;
+    target[this.property] = useService(name);
+    if (!target[this.property] && !this.optional) {
       if (this.parameter) {
         throw new Error(
           `Injector did not found bean '${name}'(parameter:${this.parameter}) for '${service.getName()}'`
@@ -505,7 +506,7 @@ abstract class Service<
       const compiled = (side: "input" | "output") => {
         const name = this.operationSchemaName(actualMethod, side);
         if (useApplication()?.getSchema(name)) return name;
-        if (side === "input") reportMissingInputSchema(opId, this[actualMethod], name, this.isCompiledClass());
+        if (side === "input") reportMissingInputSchema(opId, (this as any)[actualMethod], name, this.isCompiledClass());
         return "void";
       };
       const input = op.input || compiled("input");
@@ -546,7 +547,7 @@ abstract class Service<
     try {
       // It runs again at each change: what it reads is not only read at the start
       ServiceParameters.untracked(() => this.checkDependencies());
-    } catch (err) {
+    } catch (err: any) {
       if (err instanceof FatalInitError) throw err;
       throw new FatalInitError(err.message, { cause: err, code: err.code });
     }
@@ -578,8 +579,7 @@ abstract class Service<
    * @abstract
    */
   __clean(): Promise<void> {
-    // @ts-ignore
-    if (typeof global.it !== "function") {
+    if (typeof (globalThis as Record<string, unknown>).it !== "function") {
       throw Error("Only for test purpose");
     }
     return this.___cleanData();

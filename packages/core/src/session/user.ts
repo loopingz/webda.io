@@ -9,10 +9,11 @@ import type { Session } from "./session.js";
  * @param session - authenticated session
  */
 export async function rememberUser(session: Session): Promise<void> {
-  if (session.hadUser || session.userId === undefined) {
+  const userId = session.userId;
+  if (session.hadUser || userId === undefined) {
     return;
   }
-  const user = await runAsSystem(() => useUserResolver().resolve(session.userId)).catch(() => undefined);
+  const user = await runAsSystem(() => useUserResolver().resolve(userId)).catch(() => undefined);
   if (user) {
     session.hadUser = true;
   }
@@ -26,8 +27,9 @@ export async function rememberUser(session: Session): Promise<void> {
  * @throws the error of a user store that cannot be read
  */
 export async function isUserGone(session: Session): Promise<boolean> {
-  if (!session.hadUser || session.userId === undefined) {
+  const userId = session.userId;
+  if (!session.hadUser || userId === undefined) {
     return false;
   }
-  return !(await runAsSystem(() => useUserResolver().resolve(session.userId)));
+  return !(await runAsSystem(() => useUserResolver().resolve(userId)));
 }

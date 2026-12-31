@@ -1,4 +1,5 @@
 import { posix } from "path";
+import type { Storable } from "@webda/models";
 import { useModelId } from "../application/hooks.js";
 import { Readable } from "node:stream";
 import { OperationContext } from "../contexts/operationcontext.js";
@@ -128,8 +129,8 @@ export abstract class CloudBinary<T extends CloudBinaryParameters = CloudBinaryP
    * @returns the signed URL, or null to stream the content instead
    */
   async getRedirectUrlFromObject(
-    binaryMap,
-    context,
+    binaryMap: BinaryMap,
+    context: OperationContext,
     expires: number = this.parameters.urlExpiry
   ): Promise<null | string> {
     return this.getSignedUrlFromMap(binaryMap, expires, context);
@@ -166,11 +167,12 @@ export abstract class CloudBinary<T extends CloudBinaryParameters = CloudBinaryP
   /**
    * @override
    */
-  // @ts-ignore
-  async delete(object: CoreModelWithBinary, property: string, index: number) {
-    const hash = index !== undefined ? object[property][index].hash : (object[property] as BinaryMap).hash;
-    await this.deleteSuccess(object, property, index);
-    await this._cleanUsage(hash, object.getUUID(), property, useModelId(object.constructor));
+  async delete(object: Storable, property: string, index?: number): Promise<void> {
+    const model = object as CoreModelWithBinary;
+    const raw = model[property];
+    const hash = index !== undefined && Array.isArray(raw) ? raw[index].hash : (raw as BinaryMap).hash;
+    await this.deleteSuccess(model, property, index);
+    await this._cleanUsage(hash!, model.getUUID(), property, useModelId(model.constructor)!);
   }
 
   /**
@@ -178,7 +180,7 @@ export abstract class CloudBinary<T extends CloudBinaryParameters = CloudBinaryP
    */
   async cascadeDelete(info: BinaryMap, uuid: string, attribute: string, model: string): Promise<void> {
     try {
-      await this._cleanUsage(info.hash, uuid, attribute, model);
+      await this._cleanUsage(info.hash!, uuid, attribute, model);
     } catch (err) {
       this.log("WARN", "Cascade delete failed", err);
     }

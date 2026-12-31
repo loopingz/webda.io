@@ -200,7 +200,7 @@ export class PkiKeyring {
       if (file.startsWith(".") || !statSync(join(dir, file)).isFile()) {
         continue;
       }
-      let kid: string;
+      let kid: string | undefined;
       if (file.endsWith(suffix)) {
         kid = file.substring(0, file.length - suffix.length);
       } else if (optionalSuffix && !file.includes(".pem")) {
@@ -239,13 +239,14 @@ export class PkiKeyring {
    */
   getPublicKey(kid: string): KeyObject {
     checkKid(kid);
-    if (!this.publicKeys.has(kid)) {
+    let cached = this.publicKeys.get(kid);
+    if (!cached) {
       const file = join(this.publicKeysDir, `${kid}.pub.pem`);
       let key: KeyObject;
       if (existsSync(file)) {
         try {
           key = createPublicKey(readFileSync(file));
-        } catch (err) {
+        } catch (err: any) {
           throw new Error(`Cannot load public key '${kid}' from ${file}: ${err.message}`);
         }
       } else if (this.hasPrivateKey(kid)) {
@@ -253,9 +254,10 @@ export class PkiKeyring {
       } else {
         throw new Error(`No public key for active key '${kid}' in ${this.publicKeysDir}`);
       }
-      this.publicKeys.set(kid, checkKey(key, kid));
+      cached = checkKey(key, kid);
+      this.publicKeys.set(kid, cached);
     }
-    return this.publicKeys.get(kid);
+    return cached;
   }
 
   /**
@@ -263,7 +265,9 @@ export class PkiKeyring {
    * @param kid - the key id
    * @returns the environment variable or file name, undefined if not found
    */
-  protected findPrivateKey(kid: string): { env?: string; file?: string } | undefined {
+  protected findPrivateKey(
+    kid: string
+  ): { env: string; file?: undefined } | { file: string; env?: undefined } | undefined {
     const env = getPrivateKeyEnv(kid);
     if (process.env[env]) {
       return { env };
@@ -296,7 +300,8 @@ export class PkiKeyring {
    */
   getPrivateKey(kid: string): KeyObject {
     checkKid(kid);
-    if (!this.privateKeys.has(kid)) {
+    let cached = this.privateKeys.get(kid);
+    if (!cached) {
       const source = this.findPrivateKey(kid);
       if (!source) {
         const available = this.listPrivateKids();
@@ -308,16 +313,17 @@ export class PkiKeyring {
       let key: KeyObject;
       try {
         key = createPrivateKey({
-          key: source.env ? process.env[source.env] : readFileSync(source.file),
+          key: source.env !== undefined ? process.env[source.env]! : readFileSync(source.file),
           passphrase: process.env[PKI_PASSPHRASE_ENV]
         });
-      } catch (err) {
+      } catch (err: any) {
         // The error never contains the key material
         throw new Error(`Cannot load private key '${kid}' from ${origin}: ${err.message}`);
       }
-      this.privateKeys.set(kid, checkKey(key, kid));
+      cached = checkKey(key, kid);
+      this.privateKeys.set(kid, cached);
     }
-    return this.privateKeys.get(kid);
+    return cached;
   }
 }
 

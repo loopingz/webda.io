@@ -391,13 +391,11 @@ export class InvitationService<
   @Inject("params:authenticationService")
   authenticationService: InvitationAuthentication;
 
-  // Optional service
   /**
    * Notification service
    */
-  // @ts-ignore - Optional inject
   @Inject("params:notificationService", undefined, true)
-  notificationService: NotificationService;
+  notificationService: NotificationService & Service;
 
   /**
    * Invitation store

@@ -226,7 +226,7 @@ export class VoidStore extends Store<StoreParameters & { brokenConstructor?: boo
    * @param name - the service name
    * @param params - the service parameters
    */
-  constructor(name, params) {
+  constructor(name: string, params: any) {
     super(name, params);
     if (this.parameters.brokenConstructor) throw Error();
   }
@@ -253,19 +253,19 @@ export class VoidStore extends Store<StoreParameters & { brokenConstructor?: boo
    * No-op default route handler
    * @param _ctx - the operation context
    */
-  _default(_ctx) {}
+  _default(_ctx: any) {}
 
   /**
    * No-op query route handler
    * @param _ctx - the operation context
    */
-  _query(_ctx) {}
+  _query(_ctx: any) {}
 
   /**
    * Route handler that throws errors based on the type parameter
    * @param ctx - the operation context
    */
-  _brokenRoute(ctx) {
+  _brokenRoute(ctx: any) {
     if (ctx.getParameters().type === "401") {
       throw 401;
     } else if (ctx.getParameters().type === "Error") {
@@ -278,7 +278,7 @@ export class VoidStore extends Store<StoreParameters & { brokenConstructor?: boo
    * @param _uid - the unique identifier
    * @returns the result
    */
-  exists(_uid) {
+  exists(_uid: any) {
     return Promise.resolve(true);
   }
 
@@ -289,7 +289,7 @@ export class VoidStore extends Store<StoreParameters & { brokenConstructor?: boo
    * @param _limit - the maximum count
    * @returns the result
    */
-  _find(_request, _offset, _limit) {
+  _find(_request: any, _offset?: any, _limit?: any) {
     return Promise.resolve([]);
   }
 
@@ -308,7 +308,7 @@ export class VoidStore extends Store<StoreParameters & { brokenConstructor?: boo
    * @param _uid - the unique identifier
    * @returns the result
    */
-  _delete(_uid) {
+  _delete(_uid: any) {
     return Promise.resolve();
   }
 
@@ -318,7 +318,7 @@ export class VoidStore extends Store<StoreParameters & { brokenConstructor?: boo
    * @param object - the target object
    * @returns the result
    */
-  _update(_uid, object) {
+  _update(_uid: any, object: any) {
     return Promise.resolve(object);
   }
 
@@ -327,7 +327,7 @@ export class VoidStore extends Store<StoreParameters & { brokenConstructor?: boo
    * @param _uid - the unique identifier
    * @returns the result
    */
-  async _get(_uid) {
+  async _get(_uid: any) {
     return {};
   }
 
@@ -408,7 +408,7 @@ export class TestIdent extends LegacyIdentFixture {
    * Global index action
    * @param ctx - the operation context
    */
-  static index(ctx) {
+  static index(ctx: any) {
     ctx.write("indexer");
   }
 
@@ -417,7 +417,7 @@ export class TestIdent extends LegacyIdentFixture {
    * @param ctx - the operation context
    * @returns the result
    */
-  plop(ctx) {
+  plop(ctx: any) {
     ctx.write({ _plop: true });
     return Promise.resolve();
   }
@@ -469,7 +469,7 @@ export class TestApplication extends UnpackedApplication {
   ensureDefaultConfiguration(configuration: Configuration) {
     const autoRegistry = configuration.services?.["Registry"] === undefined;
     super.ensureDefaultConfiguration(configuration);
-    if (autoRegistry) {
+    if (autoRegistry && configuration.services?.["Registry"]) {
       delete configuration.services["Registry"].persistence;
     }
   }
@@ -503,11 +503,11 @@ export class TestApplication extends UnpackedApplication {
     this.log("DEBUG", "Compiling application");
     try {
       execSync(`tsc -p ${this.applicationPath}`);
-    } catch (err) {
-      (err.stdout.toString() + err.stderr.toString())
+    } catch (err: any) {
+      ((err?.stdout?.toString() ?? "") + (err?.stderr?.toString() ?? ""))
         .split("\n")
-        .filter(l => l !== "")
-        .forEach(l => {
+        .filter((l: string) => l !== "")
+        .forEach((l: string) => {
           this.log("ERROR", "tsc:", l);
         });
     }
@@ -543,27 +543,25 @@ export class TestApplication extends UnpackedApplication {
    * @param moduleFile to load
    * @returns the result
    */
-  loadWebdaModule(moduleFile: string): CachedModule {
+  loadWebdaModule(moduleFile: string): WebdaModule {
     // Test are using ts-node so local source should be loaded from .ts with ts-node aswell
     // Only matches the mocked cwd of the framework own tests (vitest.chdir.mts), which ends with a separator
     if (process.cwd() === path.dirname(moduleFile) + path.sep) {
       const module = FileUtils.load(moduleFile);
-      Object.keys(SectionEnum)
-        .filter(k => Number.isNaN(+k))
-        .forEach(p => {
-          for (const key in module[SectionEnum[p]]) {
-            module[SectionEnum[p]][key].Import = path.join(
+      Object.values(SectionEnum).forEach(section => {
+        for (const key in module[section]) {
+          module[section][key].Import = path.join(
+            path.relative(this.getPath(), path.dirname(moduleFile)),
+            module[section][key].Import.replace(/^lib\//, "src/").replace(":", ".ts:")
+          );
+          if (module[section][key].Configuration) {
+            module[section][key].Configuration = path.join(
               path.relative(this.getPath(), path.dirname(moduleFile)),
-              module[SectionEnum[p]][key].Import.replace(/^lib\//, "src/").replace(":", ".ts:")
+              module[section][key].Configuration.replace(/^lib\//, "src/").replace(":", ".ts:")
             );
-            if (module[SectionEnum[p]][key].Configuration) {
-              module[SectionEnum[p]][key].Configuration = path.join(
-                path.relative(this.getPath(), path.dirname(moduleFile)),
-                module[SectionEnum[p]][key].Configuration.replace(/^lib\//, "src/").replace(":", ".ts:")
-              );
-            }
           }
-        });
+        }
+      });
       return module;
     }
     return super.loadWebdaModule(moduleFile);

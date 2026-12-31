@@ -359,7 +359,7 @@ function extractInput(args: Record<string, any>, op: OperationEntry, ops: Operat
   if (hasInput && ops.schemas[op.input]?.properties) {
     const input: Record<string, any> = {};
     const positional = paramDefOf(op, ops)?.positional;
-    for (const [name, prop] of Object.entries(ops.schemas[op.input].properties)) {
+    for (const [name, prop] of Object.entries(ops.schemas[op.input]!.properties!)) {
       if (name === positional) continue;
       // The argument is the one of the CLI
       const given = isReservedOption(name, true) ? undefined : args[name];
@@ -539,7 +539,7 @@ function addCommandTree(
     const leaf = group.find(c => c.parts.length === prefix.length + 1);
     const children = group.filter(c => c.parts.length > prefix.length + 1);
     const operations = prefix.length === 0 ? operationGroups.get(word) : undefined;
-    if (!children.length && !operations) {
+    if (!children.length && !operations && leaf) {
       // Simple command (no subcommands)
       y.command(
         word,
@@ -699,12 +699,13 @@ async function ensureServiceInConfig(app: Application, serviceName: string): Pro
 
   const modules = app.getModules();
   for (const section of ["beans", "moddas"] as const) {
-    for (const fullName of Object.keys(modules[section] || {})) {
+    const sectionEntries = modules[section];
+    for (const fullName of Object.keys(sectionEntries!)) {
       if (fullName === serviceName || fullName.endsWith(`/${serviceName}`)) {
         appConfig.services[serviceName] = { type: fullName };
         // Beans aren't loaded as moddas by default — register them so Core can find the type
         if (!app.getModdas()[fullName]) {
-          const meta = modules[section][fullName];
+          const meta = sectionEntries![fullName];
           const constructor = await importExport(resolveModuleFile(resolve(app.getPath()), meta.Import));
           if (constructor) {
             app.getModdas()[fullName] = constructor;
@@ -942,7 +943,7 @@ export function resolveCapabilities(app: Application, requires: string[]): void 
       continue;
     }
     // Check if a service with this type is already configured
-    const shortName = serviceType.split("/").pop();
+    const shortName = serviceType.split("/").pop()!;
     const hasProvider =
       Object.values(appConfig.services).some((cfg: any) => cfg.type === serviceType || cfg.type === shortName) ||
       appConfig.services[shortName];
@@ -1115,7 +1116,7 @@ async function runWithWatch(
         }
         await bootCore();
       } catch (err) {
-        useLog("ERROR", "Failed to restart", err.message);
+        useLog("ERROR", "Failed to restart", err instanceof Error ? err.message : String(err));
       } finally {
         restarting = false;
       }
@@ -1365,44 +1366,47 @@ export function createCommandLine(
 
   // Operation commands, grouped by service or model
   const operationGroups = new Map<string, { group: string; add: OperationGroup }>();
-  for (const [group, operations] of ops ? groupOperations(ops.operations) : []) {
-    operationGroups.set(group.toLowerCase(), {
-      group,
-      add: (groupY, taken) => {
-        for (const op of operations) {
-          const action = op.id.substring(op.id.indexOf(".") + 1).toLowerCase();
-          if (taken.has(action)) {
-            useLog("WARN", `Operation ${op.id} is hidden by the command '${group.toLowerCase()} ${action}'`);
-            continue;
-          }
-          const hasInput = op.input && op.input !== "void";
-          const paramDef = paramDefOf(op, ops);
-          const cmd = paramDef?.positional ? `${action} <${paramDef.positional}>` : action;
-          groupY.command(
-            cmd,
-            op.id,
-            y => {
-              addOperationOptions(y, op, ops, argv);
-              // An operation runs once, on the service of its id
-              refuseOptions(y, ["service", "watch"]);
-              return y;
-            },
-            async args => {
-              onCommand({
-                type: "operation",
-                call: {
-                  id: op.id,
-                  parameters: extractParameters(args, op, ops),
-                  input: hasInput ? extractInput(args, op, ops) : undefined,
-                  dryRun: args["dry-run"] ? true : undefined,
-                  devMode: args.devMode ? true : undefined
-                }
-              });
+  if (ops) {
+    const currentOps = ops;
+    for (const [group, operations] of groupOperations(currentOps.operations)) {
+      operationGroups.set(group.toLowerCase(), {
+        group,
+        add: (groupY, taken) => {
+          for (const op of operations) {
+            const action = op.id.substring(op.id.indexOf(".") + 1).toLowerCase();
+            if (taken.has(action)) {
+              useLog("WARN", `Operation ${op.id} is hidden by the command '${group.toLowerCase()} ${action}'`);
+              continue;
             }
-          );
+            const hasInput = op.input && op.input !== "void";
+            const paramDef = paramDefOf(op, currentOps);
+            const cmd = paramDef?.positional ? `${action} <${paramDef.positional}>` : action;
+            groupY.command(
+              cmd,
+              op.id,
+              y => {
+                addOperationOptions(y, op, currentOps, argv);
+                // An operation runs once, on the service of its id
+                refuseOptions(y, ["service", "watch"]);
+                return y;
+              },
+              async args => {
+                onCommand({
+                  type: "operation",
+                  call: {
+                    id: op.id,
+                    parameters: extractParameters(args, op, currentOps),
+                    input: hasInput ? extractInput(args, op, currentOps) : undefined,
+                    dryRun: args["dry-run"] ? true : undefined,
+                    devMode: args.devMode ? true : undefined
+                  }
+                });
+              }
+            );
+          }
         }
-      }
-    });
+      });
+    }
   }
   // A service command whose first word is an operation group (`notifier work` and the Notifier operations)
   // shares one command group with it
@@ -1544,7 +1548,7 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
 
         // Prompt for missing required properties if interactive
         const opEntry = ops?.operations[call.id];
-        if (opEntry?.input && ops.schemas[opEntry.input]) {
+        if (ops && opEntry?.input && ops.schemas[opEntry.input]) {
           // The parameters given on the command line are not missing from the body
           const inputSchema = { ...ops.schemas[opEntry.input] };
           if (inputSchema.properties) {
@@ -1621,7 +1625,7 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
           );
         }
       }
-    } catch (err) {
+    } catch (err: any) {
       console.error(err.message);
       process.exit(1);
     }

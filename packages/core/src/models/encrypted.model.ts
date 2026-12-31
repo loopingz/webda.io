@@ -113,7 +113,7 @@ export class EncryptedField<T = any> {
    * record or attribute)
    */
   async get(): Promise<T | undefined> {
-    if (!this.isSet()) {
+    if (!this.isSet() || !this.__ciphertext) {
       return undefined;
     }
     const read = this.__ciphertext;
@@ -153,7 +153,7 @@ export class EncryptedField<T = any> {
       if (this.__ciphertext === read) {
         this.__ciphertext = encrypted;
       }
-    } catch (err) {
+    } catch (err: any) {
       useLog("DEBUG", `Encrypted field not re-encrypted: ${err?.message}`);
     }
   }

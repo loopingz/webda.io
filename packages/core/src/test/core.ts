@@ -36,7 +36,7 @@ export class WebdaTest {
    * @param type - the type to look up
    */
   @testWrapper
-  protected async testWrapper(type: "beforeAll" | "test" | "afterAll" = "test", callback: CallbackOptionallyAsync) {
+  protected async testWrapper(type: "beforeAll" | "test" | "afterAll" = "test", callback: Function) {
     let exportLog = process.env.WEBDA_TEST_LOGS !== undefined;
     const memoryLogger = new MemoryLogger(useWorkerOutput(), "TRACE");
     const start = Date.now();
@@ -66,7 +66,7 @@ export class WebdaTest {
    */
   static exportMemoryLogger(
     type: "beforeAll" | "test" | "afterAll" = "test",
-    object,
+    object: any,
     method: string,
     memory: MemoryLogger,
     start: number

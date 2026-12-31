@@ -64,8 +64,9 @@ function canonical(value: unknown, depth: number = 0): string {
   if (Array.isArray(value)) return `[${value.map(item => canonical(item, depth + 1)).join()}]`;
   if (value instanceof Date) return `Date ${value.getTime()}`;
   if (![Object.prototype, null].includes(Object.getPrototypeOf(value))) return "{}";
-  const keys = Object.keys(value).sort();
-  return `{${keys.map(key => `${JSON.stringify(key)}:${canonical(value[key], depth + 1)}`).join()}}`;
+  const record = value as Record<string, unknown>;
+  const keys = Object.keys(record).sort();
+  return `{${keys.map(key => `${JSON.stringify(key)}:${canonical(record[key], depth + 1)}`).join()}}`;
 }
 
 /**
@@ -323,7 +324,7 @@ export function withFunctions(validate: ValidateFunction): CompiledFunction {
       roots.add(other);
     }
   }
-  return { validate, functions: [...functions].filter(Boolean) };
+  return { validate, functions: [...functions].filter((fn): fn is ValidateFunction => Boolean(fn)) };
 }
 
 /**

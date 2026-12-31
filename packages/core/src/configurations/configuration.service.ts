@@ -149,7 +149,7 @@ class ConfigurationService<
   /**
    * Interval between two checks
    */
-  private interval: NodeJS.Timer | number;
+  private interval?: ReturnType<typeof setInterval>;
   /**
    * Current configuration
    */
@@ -191,7 +191,7 @@ class ConfigurationService<
    */
   resolve() {
     super.resolve();
-    this.sources = this.parameters.sources.map(source => this.resolveSource(source, useDynamicService));
+    this.sources = this.parameters.sources!.map(source => this.resolveSource(source, useDynamicService));
     return this;
   }
 
@@ -225,14 +225,14 @@ class ConfigurationService<
   async init(): Promise<this> {
     // Check interval by default every hour
     // Initialize sources
-    this.sources = this.parameters.sources.map(source => this.resolveSource(source, useDynamicService));
+    this.sources = this.parameters.sources!.map(source => this.resolveSource(source, useDynamicService));
     this.serializedConfiguration ??= JSON.stringify(this.parameters.default);
     let allDynamic = true;
     for (const source of this.sources) {
       // Try to trigger configuration update
       allDynamic &&= source.service.canTriggerConfiguration(source.id, this.onSourceChange, this.parameters.default);
     }
-    clearInterval(this.interval as NodeJS.Timeout);
+    clearInterval(this.interval);
     if (!allDynamic) {
       this.interval = setInterval(this.onSourceChange, this.parameters.checkIntervalMs);
     }
@@ -256,7 +256,6 @@ class ConfigurationService<
    */
   async stop() {
     if (this.interval !== undefined) {
-      // @ts-ignore
       clearInterval(this.interval);
     }
     clearTimeout(this.retryTimer);
@@ -330,7 +329,7 @@ class ConfigurationService<
     const attempts = this.refusal?.serialized === serializedConfig ? this.refusal.attempts + 1 : 1;
     this.refusal = { serialized: serializedConfig, services: refused, attempts };
     const names = refused.join(", ");
-    if (attempts > this.parameters.retries) {
+    if (attempts > this.parameters.retries!) {
       this.log(
         "ERROR",
         `The configuration is still refused by ${names} after ${attempts} attempts: they keep their former ` +
@@ -338,7 +337,7 @@ class ConfigurationService<
       );
       return;
     }
-    const delay = Math.min(1000 * 2 ** (attempts - 1), this.parameters.checkIntervalMs);
+    const delay = Math.min(1000 * 2 ** (attempts - 1), this.parameters.checkIntervalMs!);
     this.log(
       "ERROR",
       `The configuration is refused by ${names}: they keep their former parameters. ` +
@@ -371,7 +370,7 @@ class ConfigurationService<
   async bootstrap(core: Core): Promise<void> {
     this.log("DEBUG", "Bootstrapping configuration service");
     let configuration: any;
-    for (const source of this.parameters.sources) {
+    for (const source of this.parameters.sources!) {
       const { service, id } = this.resolveSource(source, name => core.getService(name));
       if (service !== this) {
         // We apply configuration if already existing
@@ -449,7 +448,7 @@ class ConfigurationService<
     }
     const snapshot = await app.buildBootCache();
     const activeModdas = snapshot.meta.activeModdas?.length ?? 0;
-    const totalModdas = Object.keys(snapshot.configuration.cachedModules.moddas).length;
+    const totalModdas = Object.keys(snapshot.configuration.cachedModules!.moddas!).length;
     useOutput(
       `Wrote ${BOOT_CACHE_FILE} (${activeModdas}/${totalModdas} active moddas, ${snapshot.inputs.length} watched inputs)`
     );

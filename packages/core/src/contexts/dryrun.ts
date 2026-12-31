@@ -22,8 +22,11 @@ export type DryRunState = {
 };
 
 // Tests transpile several instances of this file: they share one storage
-process["webdaDryRun"] ??= new AsyncLocalStorage<DryRunState>();
-const storage: AsyncLocalStorage<DryRunState> = process["webdaDryRun"];
+const webdaProcess = process as NodeJS.Process & {
+  webdaDryRun?: AsyncLocalStorage<DryRunState>;
+};
+webdaProcess.webdaDryRun ??= new AsyncLocalStorage<DryRunState>();
+const storage: AsyncLocalStorage<DryRunState> = webdaProcess.webdaDryRun;
 
 /**
  * Return the dry state of the current execution

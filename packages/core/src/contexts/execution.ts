@@ -4,8 +4,11 @@ import { Context, IContextAware, setContextUpdate } from "./icontext.js";
 
 const globalContext = new GlobalContext();
 // Test are transpiling and creating several instances of 'instancestorage.ts'
-process["webdaContexts"] ??= new AsyncLocalStorage<{ context: Context; previousContext: Context }>();
-const storage = process["webdaContexts"];
+const webdaProcess = process as NodeJS.Process & {
+  webdaContexts?: AsyncLocalStorage<{ context: Context; previousContext?: Context }>;
+};
+webdaProcess.webdaContexts ??= new AsyncLocalStorage<{ context: Context; previousContext?: Context }>();
+const storage = webdaProcess.webdaContexts;
 /**
  * Create the context used by runAsSystem, registered by globaloperationcontext.ts
  */
@@ -50,7 +53,7 @@ export function useCurrentUserId() {
  * @param models - the models
  * @param context - the execution context
  */
-function attachModels(models: any[], context: Context) {
+function attachModels(models: any[], context: Context | undefined) {
   setContextUpdate(true);
   models.forEach(m => (m.context = context));
   setContextUpdate(false);

@@ -8,7 +8,8 @@ import { ValidationBudget } from "../schemas/validationbudget.js";
  * @returns what the callback returns
  */
 export async function withUncheckedOutputs<T>(callback: () => T | Promise<T>): Promise<T> {
-  const parameters: { operationOutputValidation?: string } = useApplication().getConfiguration().parameters;
+  const config = useApplication().getConfiguration();
+  const parameters: { operationOutputValidation?: string } = (config.parameters ??= {});
   const previous = parameters.operationOutputValidation;
   parameters.operationOutputValidation = "off";
   try {

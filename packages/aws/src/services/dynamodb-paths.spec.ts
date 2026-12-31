@@ -1,5 +1,5 @@
 import { ConditionalCheckFailedException } from "@aws-sdk/client-dynamodb";
-import { StoreNotFoundError, UpdateConditionFailError, UuidModel } from "@webda/core";
+import { runWithScanBudget, ScanBudget, StoreNotFoundError, UpdateConditionFailError, UuidModel } from "@webda/core";
 import { checkPathPatches } from "@webda/core/lib/test/index.js";
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
@@ -297,6 +297,7 @@ class DynamoPathsTest {
     assert.strictEqual(empty.continuationToken, undefined);
     assert.strictEqual(queries.length, 0);
     await queryRepo.query("");
+    await runWithScanBudget(new ScanBudget({ maxItems: 10 }), () => queryRepo.query(""));
     await queryRepo.query("note = 'hello'");
     assert.strictEqual(queries.at(-1).KeyConditionExpression, "#k0 = :k0");
     assert.strictEqual(queries.at(-1).ExpressionAttributeNames["#k0"], "note");

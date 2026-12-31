@@ -366,7 +366,7 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
    */
   resolve() {
     super.resolve();
-    this.parameters.with(({ labels }) => register.setDefaultLabels(labels));
+    this.parameters.with(({ labels }) => register.setDefaultLabels(labels!));
     this.parameters.with(({ allowedSubnets }) => {
       this.isAllowedNetwork = this.createNetworkChecker(allowedSubnets!);
     });

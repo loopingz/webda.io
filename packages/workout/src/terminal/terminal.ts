@@ -472,7 +472,6 @@ export class Terminal {
    */
   displayProgress(p: WorkerProgress) {
     const bar = this.displayBar(p.getRatio(), 40);
-    // @ts-ignore
     const percent = Number(p.getRatio() * 100)
       .toFixed(2)
       .padStart(5);

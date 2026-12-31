@@ -118,7 +118,6 @@ export abstract class StreamingOperationContext extends WebContext {
    * @override
    * @throws OperationCancelledError when streaming and the client went away or the connection is over
    */
-  // @ts-ignore same signature as WebContext.write
   public write(output: any, encoding?: string, cb?: (error: Error) => void): boolean {
     if (!this.getExtension("operationStreaming")) return this.writeResult(output, encoding, cb);
     this.assertAlive();

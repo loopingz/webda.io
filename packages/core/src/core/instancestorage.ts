@@ -43,8 +43,9 @@ export type InstanceStorage = Partial<{
 }>;
 
 // Test are transpiling and creating several instances of 'instancestorage.ts'
-process["webdaInstanceStorage"] ??= new AsyncLocalStorage<InstanceStorage>();
-const storage = process["webdaInstanceStorage"];
+const webdaProcess = process as NodeJS.Process & { webdaInstanceStorage?: AsyncLocalStorage<InstanceStorage> };
+webdaProcess.webdaInstanceStorage ??= new AsyncLocalStorage<InstanceStorage>();
+const storage = webdaProcess.webdaInstanceStorage;
 
 /**
  * Retrieve the current async-local InstanceStorage, throwing if called outside a storage context
@@ -64,7 +65,7 @@ export function useInstanceStorage(): InstanceStorage {
  * @param fn - the function to wrap
  * @returns the result
  */
-export function runWithInstanceStorage(instanceStorage: InstanceStorage = {}, fn) {
+export function runWithInstanceStorage<T>(instanceStorage: InstanceStorage = {}, fn: () => T): T {
   return storage.run(
     {
       application: undefined,
@@ -125,7 +126,9 @@ export function createHook<T extends string>(
  * @param process.cancel - the cancel callback
  */
 export function registerInteruptableProcess(process: { cancel: () => Promise<void> }) {
-  useInstanceStorage().interruptables.add(process);
+  const instance = useInstanceStorage();
+  instance.interruptables ??= new Set();
+  instance.interruptables.add(process);
 }
 
 /**
@@ -134,5 +137,5 @@ export function registerInteruptableProcess(process: { cancel: () => Promise<voi
  * @param process.cancel - the cancel callback
  */
 export function unregisterInteruptableProcess(process: { cancel: () => Promise<void> }) {
-  useInstanceStorage().interruptables.delete(process);
+  useInstanceStorage().interruptables?.delete(process);
 }

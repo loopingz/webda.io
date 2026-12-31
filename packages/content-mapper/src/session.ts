@@ -18,7 +18,7 @@
  *   and no recursion is possible; the files are simply read as authored.
  */
 import { createHash } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { readFileSync, statSync } from "node:fs";
 import { API, type Checker, type Program, type Project } from "typescript/sync";
 import { createFileSystemLayer } from "typescript/fs";
 import type { SourceFile } from "typescript/ast";
@@ -42,6 +42,11 @@ export interface WarmSessionOptions {
   qlModule?: string;
   /** Override the generator set (tests). */
   generators?: Generator[];
+  /**
+   * How long the files of the project are taken for unchanged on the disk, in milliseconds: 200 by default. A build
+   * transforms many files in a row, and each one would otherwise ask the disk about all the others.
+   */
+  diskCheckInterval?: number;
 }
 
 /** Per-request cost breakdown, in milliseconds. */
@@ -100,6 +105,12 @@ export class WarmSession {
   private readonly configLayer: [string, string][];
   /** Cost of the initial program construction. */
   readonly startupMs: number;
+  /** Size and modification time of the files of the project, as the resident program read them. */
+  private readonly stamps = new Map<string, string>();
+  /** When the disk was last asked about them. */
+  private stampedAt = 0;
+  /** See {@link WarmSessionOptions.diskCheckInterval}. */
+  private readonly diskCheckInterval: number;
 
   /**
    * Open the resident program for a project.
@@ -107,6 +118,7 @@ export class WarmSession {
    */
   constructor(options: WarmSessionOptions) {
     this.generators = options.generators ?? defaultGenerators(options);
+    this.diskCheckInterval = options.diskCheckInterval ?? 200;
 
     const t0 = process.hrtime.bigint();
     this.api = new API({ cwd: options.cwd });
@@ -121,7 +133,35 @@ export class WarmSession {
       throw new Error(`No project loaded for ${options.configFile}`);
     }
     /* v8 ignore stop */
+    this.changedOnDisk();
     this.startupMs = ms(t0);
+  }
+
+  /**
+   * The files of the project that are not as the resident program read them.
+   *
+   * The protocol only gives the text of the file to transform. What it generates depends on the others: when `Stamp`
+   * goes from `Date` to `string` in another file, the attributes of that type lose their accessor. The files of the
+   * installed packages are not looked at: they change with an install, which restarts the session.
+   * @returns the files that changed and the ones that are gone, since the last call
+   */
+  private changedOnDisk(): { changed: string[]; deleted: string[] } {
+    const moved = { changed: [] as string[], deleted: [] as string[] };
+    const now = Date.now();
+    if (this.stampedAt && now - this.stampedAt < this.diskCheckInterval) return moved;
+    const first = this.stampedAt === 0;
+    this.stampedAt = now;
+    for (const file of this.fileNames) {
+      if (file.includes("/node_modules/")) continue;
+      const stat = statSync(file, { throwIfNoEntry: false });
+      const stamp = stat ? `${stat.mtimeMs}:${stat.size}` : "";
+      if (this.stamps.get(file) === stamp) continue;
+      this.stamps.set(file, stamp);
+      // The text of the editor is the one that is read
+      if (first || this.overlay.has(file)) continue;
+      (stat ? moved.changed : moved.deleted).push(file);
+    }
+    return moved;
   }
 
   /**
@@ -182,7 +222,7 @@ export class WarmSession {
   }
 
   /**
-   * Transform one file, refreshing the resident program only if its text moved.
+   * Transform one file, refreshing the resident program only if its text moved, or a file of the project on the disk.
    * @param fileName - absolute path of the file being transformed
    * @param content - the editor's current buffer text
    * @returns generated text, span map and timings
@@ -192,7 +232,8 @@ export class WarmSession {
     // Edits are keyed by TypeScript file names, which always use "/", even on Windows
     fileName = fileName.replace(/\\/g, "/");
 
-    const changed = this.overlay.get(fileName) !== content;
+    const moved = this.changedOnDisk();
+    const changed = this.overlay.get(fileName) !== content || moved.changed.length + moved.deleted.length > 0;
     if (changed) {
       this.overlay.set(fileName, content);
       const previous = this.snapshot;
@@ -207,6 +248,7 @@ export class WarmSession {
       //   transform silently analyses stale text.
       this.snapshot = this.snapshot.update({
         fileSystem: createFileSystemLayer([...this.configLayer, ...this.overlay]),
+        fileNotifications: moved,
         ensurePrograms: true
       });
       previous.dispose();

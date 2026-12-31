@@ -858,7 +858,9 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
       const result = await this.container()
         .items.query<CosmosDocument>(cosmosQuery(parsed, parts[part]), {
           maxItemCount: limit - results.length,
-          continuationToken: token
+          continuationToken: token,
+          // Without it the SDK gives no token for a sorted query, which then looks finished after its first page
+          ...(parts[part] === "defined" ? { enableQueryControl: true } : {})
         })
         .fetchNext();
       // Cosmos ends a page on its own request budget: an empty page with a token is one step of a longer scan

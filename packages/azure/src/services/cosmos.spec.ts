@@ -699,7 +699,7 @@ class CosmosTest extends AzureTest {
     expect(page.continuationToken).toBe(token(1, 'c"1'));
     expect(calls()).toEqual([
       [false, { maxItemCount: 3, continuationToken: undefined }],
-      [true, { maxItemCount: 2, continuationToken: undefined }]
+      [true, { maxItemCount: 2, continuationToken: undefined, enableQueryControl: true }]
     ]);
     // The token is text a query holds without escaping, and gives the token of Cosmos DB back
     expect(page.continuationToken).toMatch(/^[\w-]+$/);
@@ -707,7 +707,7 @@ class CosmosTest extends AzureTest {
     sdk.pages = [{ resources: [doc("d")] }];
     page = await raw.query(`ORDER BY name ASC LIMIT 3 OFFSET "${page.continuationToken}"`);
     expect([uuids(page), page.continuationToken]).toEqual([["d"], undefined]);
-    expect(calls()).toEqual([[true, { maxItemCount: 3, continuationToken: 'c"1' }]]);
+    expect(calls()).toEqual([[true, { maxItemCount: 3, continuationToken: 'c"1', enableQueryControl: true }]]);
 
     // A full page at the end of a part: the next page starts the next part
     sdk.query.mockClear();
@@ -718,7 +718,7 @@ class CosmosTest extends AzureTest {
     expect([uuids(page), page.continuationToken]).toEqual([[], undefined]);
     // Descending: the documents without the field last
     expect(calls()).toEqual([
-      [true, { maxItemCount: 2, continuationToken: undefined }],
+      [true, { maxItemCount: 2, continuationToken: undefined, enableQueryControl: true }],
       [false, { maxItemCount: 2, continuationToken: undefined }]
     ]);
 

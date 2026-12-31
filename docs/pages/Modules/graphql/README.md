@@ -112,7 +112,7 @@ Two things differ from the other transports, on purpose: a `SELECT` field list i
 
 A relation that is not set (an optional link, an object without parent) is `null`. A relation set to an object that no longer exists, or that the caller may not read, is `null` with a `NOT_FOUND` error at its path.
 
-A model no `DomainService` exposes is read by the GraphQL service with the same permission checks, without the operation events. The subscriptions read their objects the same way: opening one is not an operation call, see [Subscriptions](./Subscriptions.md).
+A model no `DomainService` exposes is read by the GraphQL service with the same permission checks, without the operation events. The subscriptions read their objects the same way: opening one is not an operation call, see [Subscriptions](Subscriptions.md).
 
 ### Input sanitization
 

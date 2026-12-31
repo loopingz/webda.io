@@ -677,16 +677,16 @@ operation; the caller gets its own back when the call returns.
 Every transport ends in `callOperation`: what the sections above describe does not depend on how the call came in.
 `context.getTransport()` is the only thing that tells them apart.
 
-| Stage                          | REST and `/operations` | GraphQL                              | gRPC | MCP tool                 | MCP resource | CLI, cron, async job |
-| ------------------------------ | ---------------------- | ------------------------------------ | ---- | ------------------------ | ------------ | -------------------- |
-| Feature flags                  | yes                    | yes                                  | yes  | yes, the tool is unknown | yes          | yes                  |
-| Permission, MFA, authorizers   | yes                    | yes                                  | yes  | yes, the tool is unknown | yes          | yes, as their caller |
-| Input sanitized and validated  | yes                    | yes, after the GraphQL types         | yes  | yes                      | the key      | yes                  |
-| `canAct` of the model          | yes                    | yes                                  | yes  | yes                      | yes          | yes                  |
-| Events, and the audit          | yes                    | yes                                  | yes  | yes                      | yes          | yes                  |
-| Dry mode                       | yes                    | yes                                  | yes  | yes                      | a read runs  | yes                  |
-| Output checked with its schema | yes                    | writes; a read has its GraphQL types | yes  | yes                      | yes          | yes                  |
-| `@Masked` in events and logs   | yes                    | yes                                  | yes  | yes                      | yes          | yes                  |
+| Stage                          | REST and `/operations` | GraphQL                              | gRPC | MCP tool                 | MCP resource | CLI, cron, async job | Offline sync, per model operation       |
+| ------------------------------ | ---------------------- | ------------------------------------ | ---- | ------------------------ | ------------ | -------------------- | --------------------------------------- |
+| Feature flags                  | yes                    | yes                                  | yes  | yes, the tool is unknown | yes          | yes                  | yes                                     |
+| Permission, MFA, authorizers   | yes                    | yes                                  | yes  | yes, the tool is unknown | yes          | yes, as their caller | yes, once per request without the input |
+| Input sanitized and validated  | yes                    | yes, after the GraphQL types         | yes  | yes                      | the key      | yes                  | with the rules of the model             |
+| `canAct` of the model          | yes                    | yes                                  | yes  | yes                      | yes          | yes                  | yes                                     |
+| Events, and the audit          | yes                    | yes                                  | yes  | yes                      | yes          | yes                  | each mutation; a refused read           |
+| Dry mode                       | yes                    | yes                                  | yes  | yes                      | a read runs  | yes                  | the mutation is not written             |
+| Output checked with its schema | yes                    | writes; a read has its GraphQL types | yes  | yes                      | yes          | yes                  | no, the DTO of the model                |
+| `@Masked` in events and logs   | yes                    | yes                                  | yes  | yes                      | yes          | yes                  | yes                                     |
 
 The first five columns are what the tests of the repository compare: `sample-apps/blog-system/test/transport-parity-test.ts`
 runs one scenario on a model through its REST routes, the `/operations` route, GraphQL, gRPC and MCP tools (create,
@@ -708,6 +708,14 @@ What differs, on purpose:
   still emits `Webda.OperationRefused` and `Webda.OperationFailure` for it, so the audit and the rules that count
   refusals see the same call as on the other transports.
 - **What a dry write answers.** The `DryRunResult` over REST, gRPC and MCP, the type of the mutation over GraphQL.
+- **Offline sync does not call the model operations.** `Sync.Pull`, `Sync.Snapshot` and `Sync.Push` are operations
+  like any other. A mutation is applied by the service with the rules of the model, and a read is a query of its own:
+  for each of them the service asks the rules of the model operation it stands for (`<Model>.Create`, `.Patch`,
+  `.Delete`, `.Get`, `<Models>.Query`) with the code of the other transports, and sends the events of a call for each
+  mutation. What does not depend on the input is asked once per operation and request, a refused mutation is a
+  `FORBIDDEN` result of the push and not an error of the request, and one that runs dry is rejected with `DRY_RUN`.
+  See [the rules of the model operations](../Modules/offline/README.md#the-rules-of-the-model-operations);
+  `packages/offline/src/server/modeloperations.spec.ts` tests them, the sample application has no sync service.
 - **GraphQL calls that are not one operation each.**
   - A list with its `total` is one `<Models>.Query` call, which counts when the selection names `total`.
   - Opening a subscription is one `<Model>.Get` or `<Models>.Query` call. What it delivers afterwards is not a new

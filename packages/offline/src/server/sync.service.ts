@@ -39,9 +39,19 @@ import {
   sanitizeQueryLiterals,
   sealContinuationToken,
   unsealContinuationToken,
-  validateModelSchema
+  validateModelSchema,
+  askCoreEvent,
+  checkOperationMfa,
+  emitCoreEvent,
+  isOperationCallEnabled,
+  listOperationAuthorizers,
+  maskArguments,
+  probeOperation,
+  resolveDryRun,
+  useInstanceStorage,
+  waitCoreEvent
 } from "@webda/core";
-import type { ReadOnly } from "@webda/core";
+import type { OperationSubject, ReadOnly } from "@webda/core";
 import { patch as applyDelta, VersioningBudget, VersioningError } from "@webda/versioning";
 import { escape, QueryValidator } from "@webda/ql";
 import { EventEmitter } from "node:events";
@@ -155,6 +165,74 @@ function withoutUnsafeKeys(value: any): any {
   }
   return value;
 }
+
+/**
+ * The methods of the model operations a sync stands for
+ */
+const MODEL_METHODS = ["modelCreate", "modelPatch", "modelUpdate", "modelDelete", "modelGet", "modelQuery"];
+
+/**
+ * The model operation of each kind of mutation: a patch is `<Model>.Patch`, `<Model>.Update` for a model that has none
+ */
+const MUTATION_METHODS: Record<string, string[]> = {
+  create: ["modelCreate"],
+  patch: ["modelPatch", "modelUpdate"],
+  delete: ["modelDelete"]
+};
+
+/**
+ * Error code of a mutation that passed every check and is not applied: its model operation runs dry
+ */
+const DRY_RUN = "DRY_RUN";
+
+/**
+ * What a request asked of the model operations: each of them is asked once for what does not depend on the input
+ */
+type OperationGate = {
+  /**
+   * The registered model operations, by synced model and method (`<model> <method>`)
+   */
+  ids: Map<string, string>;
+  /**
+   * What each operation answered before the input: the error of a caller that may not call it
+   */
+  access: Map<string, Promise<Error | undefined>>;
+  /**
+   * Whether an authorizer decides on the input: only then is each mutation submitted to the authorizers
+   */
+  needsInput: boolean;
+};
+
+/**
+ * How a mutation went through its model operation, for the events of that operation
+ */
+type MutationCall = {
+  /**
+   * The model operation the mutation stands for, undefined when no service registered one
+   */
+  operationId?: string;
+  /**
+   * What the operation would be called with, once known
+   */
+  arguments?: unknown[];
+  /**
+   * Why the mutation was not applied, when an error tells
+   */
+  error?: Error;
+  /**
+   * Whether a feature flag turns the operation off: as for a call, it is not a failure of the operation
+   */
+  disabled?: boolean;
+  /**
+   * Whether the operation runs dry
+   */
+  dry?: boolean;
+  /**
+   * Whether there is nothing to tell: the mutation was applied by a previous request, which sent its events, or it
+   * deletes an object that is already gone
+   */
+  silent?: boolean;
+};
 
 /**
  * Deleted objects remembered between the `Delete` and `Deleted` events of a repository, at most
@@ -875,6 +953,111 @@ export class SyncService extends Service<SyncServiceParameters> {
   }
 
   /**
+   * Start what a request asks of the model operations
+   *
+   * The operations are found in one pass over the registered ones, whatever the number of mutations or scopes.
+   * @returns the gate of the request
+   */
+  protected openGate(): OperationGate {
+    const models = new Map<unknown, string>(this.parameters.models.map(id => [useModel(id), id]));
+    const ids = new Map<string, string>();
+    for (const [id, operation] of Object.entries<any>(useInstanceStorage().operations!)) {
+      const modelId = models.get(operation.context?.model);
+      if (modelId !== undefined && MODEL_METHODS.includes(operation.method)) {
+        ids.set(`${modelId} ${operation.method}`, id);
+      }
+    }
+    return {
+      ids,
+      access: new Map(),
+      needsInput: listOperationAuthorizers().some(authorizer => authorizer.needsInput !== false)
+    };
+  }
+
+  /**
+   * Ask a model operation whether the caller may call it, as a call of the operation does: its feature flags, its
+   * `permission`, the freshness of the second factor and the authorizers
+   *
+   * A refusal emits `Webda.OperationRefused`, a disabled operation `Webda.OperationDisabled`.
+   * @param operationId - the model operation
+   * @param options - what to ask
+   * @param options.step - `access` for what is decided without the input, `input` for the authorizers that read it
+   * @param options.input - the input of the `input` step
+   * @returns undefined when the caller may call it, otherwise the error of the operation: NotFound when it is disabled
+   */
+  protected async askOperation(
+    operationId: string,
+    options: { step: "access" | "input"; input?: any }
+  ): Promise<Error | undefined> {
+    const context = useContext<OperationContext>();
+    const operation = useInstanceStorage().operations![operationId];
+    if (options.step === "access" && !(await isOperationCallEnabled(context, operationId, operation))) {
+      return new WebdaError.NotFound(`${operationId} Unknown`);
+    }
+    if ((await probeOperation(context, operationId, options)) === true) {
+      return undefined;
+    }
+    try {
+      // Told apart from the other refusals, as the operation tells it: the user can verify again
+      checkOperationMfa(context, operationId, operation);
+    } catch (err) {
+      return err as Error;
+    }
+    return new WebdaError.Forbidden(`${operationId} PermissionDenied`);
+  }
+
+  /**
+   * Ask a model operation what it decides without the input, once per request
+   * @param gate - the gate of the request
+   * @param operationId - the model operation
+   * @returns undefined when the caller may call it, otherwise the error of the operation
+   */
+  protected askAccess(gate: OperationGate, operationId: string): Promise<Error | undefined> {
+    let asked = gate.access.get(operationId);
+    if (!asked) {
+      asked = this.askOperation(operationId, { step: "access" });
+      gate.access.set(operationId, asked);
+    }
+    return asked;
+  }
+
+  /**
+   * Ask the `Get` and `Query` operations of the models of the scopes, when a service registered them: a sync reads a
+   * model with a query, then each object
+   *
+   * `Query` is asked with the query of each scope, `Get` without a key. A refusal is the one of the model operation,
+   * for the whole request, and is reported as a failure of that operation.
+   * @param scopes - the validated scopes
+   * @throws NotFound for an operation a feature flag turns off
+   * @throws Forbidden, or the error of the second factor, for a caller that may not call one of them
+   */
+  protected async authorizeRead(scopes: { model: string; query: string }[]): Promise<void> {
+    const gate = this.openGate();
+    const context = useContext<OperationContext>();
+    const refuse = async (operationId: string, error: Error | undefined) => {
+      if (!error) return;
+      // A disabled operation does not exist for this caller: as for a call, it is not a failure
+      if (!WebdaError.isNotFound(error)) {
+        await waitCoreEvent("Webda.OperationFailure", { context, operationId, error, duration: 0 });
+      }
+      throw error;
+    };
+    for (const scope of scopes) {
+      const query = gate.ids.get(`${scope.model} modelQuery`);
+      const get = gate.ids.get(`${scope.model} modelGet`);
+      if (query) {
+        await refuse(query, await this.askAccess(gate, query));
+        if (gate.needsInput) {
+          await refuse(query, await this.askOperation(query, { step: "input", input: { query: scope.query } }));
+        }
+      }
+      if (get) {
+        await refuse(get, await this.askAccess(gate, get));
+      }
+    }
+  }
+
+  /**
    * Changes of the scoped objects since `cursor`
    *
    * A caller only learns about objects it may read: an object it may read is an upsert when it is in a scope and
@@ -894,6 +1077,7 @@ export class SyncService extends Service<SyncServiceParameters> {
   })
   async pull(scopes: SyncScope[], cursor?: string, limit?: number): Promise<PullResponse> {
     const validated = await this.validateScopes(scopes);
+    await this.authorizeRead(validated);
     // Bare millisecond: sorts before every seq of it, so a resync cursor never skips a write of the current ms
     const settle = this.seqAt(Date.now() - parseDuration(this.parameters.overlap));
     const { since, origin } = this.parseCursor(cursor);
@@ -963,6 +1147,7 @@ export class SyncService extends Service<SyncServiceParameters> {
   })
   async snapshot(scope: SyncScope, continuationToken?: string): Promise<SnapshotResponse> {
     const [valid] = await this.validateScopes([scope]);
+    await this.authorizeRead([valid]);
     const context = useContext<OperationContext>();
     const model: any = useModel(valid.model);
     // The filter of the model for this caller, as a query of the model: without it a page of objects the caller
@@ -1018,10 +1203,11 @@ export class SyncService extends Service<SyncServiceParameters> {
       throw new WebdaError.BadRequest(`At most ${this.parameters.maxMutations} mutations are accepted`);
     }
     const results: MutationResult[] = [];
+    const gate = this.openGate();
     // One budget for the deltas of the request
     await this.deltaBudget.run(new VersioningBudget(), async () => {
       for (const mutation of await this.withSentPatches(mutations)) {
-        const result = await this.applyMutation(mutation);
+        const result = await this.handleMutation(mutation, gate);
         // Neither the next ones: they can depend on it
         if (!result) break;
         results.push(result);
@@ -1156,11 +1342,129 @@ export class SyncService extends Service<SyncServiceParameters> {
   }
 
   /**
-   * Apply one mutation
+   * The result of a mutation its model operation refuses
    * @param m - the mutation
+   * @param call - how the mutation goes through its model operation
+   * @param error - the error of the operation
+   * @returns a `FORBIDDEN` rejection: the one of `@Restrict` for a disabled operation
+   */
+  protected refused(m: Mutation, call: MutationCall, error: Error): MutationResult {
+    call.error = error;
+    call.disabled = WebdaError.isNotFound(error);
+    return this.rejected(
+      m.mutationId,
+      "FORBIDDEN",
+      call.disabled ? `Operation ${m.op} is not available on ${m.ref.model}` : error.message
+    );
+  }
+
+  /**
+   * What the model operation of a mutation asks once its input is known, right before the write: the authorizers that
+   * read the input, the `Webda.BeforeOperation` listeners, then the dry mode of the operation
+   * @param m - the mutation
+   * @param gate - the gate of the request
+   * @param call - how the mutation goes through its model operation
+   * @param input - the input of the operation: the key fields and the attributes written
+   * @param args - what the operation would be called with
+   * @returns the result of a mutation that is not written, undefined to write it
+   * @throws what a `Webda.BeforeOperation` listener threw
+   */
+  protected async beforeWrite(
+    m: Mutation,
+    gate: OperationGate,
+    call: MutationCall,
+    input: any,
+    args: unknown[]
+  ): Promise<MutationResult | undefined> {
+    const operationId = call.operationId;
+    if (!operationId) return undefined;
+    call.arguments = args;
+    const context = useContext<OperationContext>();
+    if (gate.needsInput) {
+      const error = await this.askOperation(operationId, { step: "input", input });
+      if (error) return this.refused(m, call, error);
+    }
+    const dry = resolveDryRun(context, operationId);
+    await askCoreEvent("Webda.BeforeOperation", { context, operationId, dryRun: dry || undefined });
+    if (!dry) return undefined;
+    call.dry = true;
+    const masked = maskArguments(args, useModel(m.ref.model));
+    this.log("INFO", `DRY RUN ${operationId}`, ...masked);
+    const subject: OperationSubject = { model: m.ref.model, key: m.ref.key };
+    emitCoreEvent("Webda.OperationDryRun", { context, operationId, arguments: masked, subject });
+    return this.rejected(m.mutationId, DRY_RUN, `${operationId} runs dry: the change is not applied`);
+  }
+
+  /**
+   * The error of a mutation that was not applied, for the failure of its model operation
+   * @param result - the result of the mutation
+   * @returns the error the operation would answer
+   */
+  protected toOperationError(result: MutationResult & { status: "conflict" | "rejected" }): Error {
+    if (result.status === "conflict") {
+      return new WebdaError.Conflict("The object changed since the revision of the mutation");
+    }
+    const { code, message } = result.error;
+    if (code === "NOT_FOUND") return new WebdaError.NotFound(message);
+    if (code === "KEY_IN_USE") return new WebdaError.Conflict(message);
+    return new WebdaError.BadRequest(message);
+  }
+
+  /**
+   * Apply one mutation, and tell how it went as its model operation does: `Webda.OperationSuccess` once it is
+   * applied, `Webda.OperationFailure` when it is not
+   *
+   * Nothing is sent for a model without operations, for a mutation that is malformed, already applied by a previous
+   * request or left for the next one, for the delete of an object that is already gone, nor for a disabled operation.
+   * @param m - the mutation
+   * @param gate - the gate of the request
    * @returns its result, undefined when it is not applied but could be in a request of its own
    */
-  protected async applyMutation(m: Mutation): Promise<MutationResult | undefined> {
+  protected async handleMutation(m: Mutation, gate: OperationGate): Promise<MutationResult | undefined> {
+    const call: MutationCall = {};
+    const started = performance.now();
+    const result = await this.applyMutation(m, gate, call);
+    const operationId = call.operationId;
+    if (!result || !operationId || call.silent || call.disabled) {
+      return result;
+    }
+    const subject: OperationSubject = { model: m.ref.model, key: m.ref.key };
+    let masked: unknown[] | undefined;
+    const event = Object.defineProperty(
+      {
+        context: useContext<OperationContext>(),
+        operationId,
+        duration: Math.round(performance.now() - started),
+        subject,
+        dryRun: call.dry || undefined
+      },
+      "arguments",
+      // Masked when a listener reads them
+      {
+        get: () => (masked ??= call.arguments && maskArguments(call.arguments, useModel(m.ref.model))),
+        enumerable: true
+      }
+    );
+    if (result.status === "ok" || call.dry) {
+      await waitCoreEvent("Webda.OperationSuccess", event);
+    } else {
+      await waitCoreEvent("Webda.OperationFailure", { ...event, error: call.error ?? this.toOperationError(result) });
+    }
+    return result;
+  }
+
+  /**
+   * Apply one mutation
+   * @param m - the mutation
+   * @param gate - the gate of the request
+   * @param call - filled with how the mutation goes through its model operation
+   * @returns its result, undefined when it is not applied but could be in a request of its own
+   */
+  protected async applyMutation(
+    m: Mutation,
+    gate: OperationGate,
+    call: MutationCall
+  ): Promise<MutationResult | undefined> {
     const mutationId = typeof m?.mutationId === "string" ? m.mutationId : "";
     if (!mutationId || !m.ref || typeof m.ref.key !== "string") {
       return this.rejected(mutationId, "INVALID", "mutationId and ref are required");
@@ -1181,6 +1485,14 @@ export class SyncService extends Service<SyncServiceParameters> {
     if (pk === undefined) {
       return this.rejected(mutationId, "INVALID_KEY", "Invalid key");
     }
+    call.operationId = (MUTATION_METHODS[m.op] ?? [])
+      .map(method => gate.ids.get(`${modelId} ${method}`))
+      .find(id => id !== undefined);
+    if (call.operationId) {
+      // Before anything is read: a caller its operation refuses learns nothing
+      const error = await this.askAccess(gate, call.operationId);
+      if (error) return this.refused(m, call, error);
+    }
     const context = useContext<OperationContext>();
     // Read before the mutation: what it uses itself is not to blame on the others
     const budget = getMarkdownBudget(context);
@@ -1191,6 +1503,7 @@ export class SyncService extends Service<SyncServiceParameters> {
       // Replay of a mutation already applied (lost response)
       const done = (await SyncChange.query(escape(["mutationId = ", " LIMIT 1"], [mutationId]))).results[0];
       if (done && done.subjectModel === modelId && done.subjectKey === m.ref.key) {
+        call.silent = true;
         const object = await this.load(modelId, m.ref.key);
         if (!object || object.isDeleted?.()) return { mutationId, status: "ok", rev: 0 };
         if (!(await this.canRead(object, modelId))) return this.hidden(mutationId);
@@ -1233,6 +1546,8 @@ export class SyncService extends Service<SyncServiceParameters> {
         if (error) return this.rejected(mutationId, "VALIDATION", error);
         // On the candidate: `prepareCreate` may have set the parent
         checkParentPresence(model, candidate);
+        const unwritten = await this.beforeWrite(m, gate, call, input, [input]);
+        if (unwritten) return unwritten;
         try {
           await this.pushContext.run({ id, mutationId }, () => createModel(candidate));
         } catch (err) {
@@ -1242,6 +1557,7 @@ export class SyncService extends Service<SyncServiceParameters> {
         }
       } else if (m.op === "patch" || m.op === "delete") {
         if (!current || !this.isServed(current, modelId)) {
+          call.silent = m.op === "delete";
           return m.op === "delete" ? { mutationId, status: "ok", rev: 0 } : this.conflict(mutationId, modelId);
         }
         await checkModelPermission(current, context, m.op === "patch" ? "update" : "delete", model, m.op);
@@ -1251,6 +1567,8 @@ export class SyncService extends Service<SyncServiceParameters> {
         // An object of a subclass is written by its own repository
         this.hook(modelId, current.getRepository());
         if (m.op === "delete") {
+          const unwritten = await this.beforeWrite(m, gate, call, keyFields, Object.values(keyFields));
+          if (unwritten) return unwritten;
           try {
             // The model decides what a delete is: it can keep the object and mark it
             await write(() => current.delete());
@@ -1306,6 +1624,11 @@ export class SyncService extends Service<SyncServiceParameters> {
         if (Object.keys(payload).some(key => key.includes("."))) {
           return this.rejected(mutationId, "INVALID", "A key of the patch is a path: a patch names attributes");
         }
+        const unwritten = await this.beforeWrite(m, gate, call, { ...payload, ...keyFields }, [
+          ...Object.values(keyFields),
+          payload
+        ]);
+        if (unwritten) return unwritten;
         try {
           // The patch of the model, as its patch operation calls it
           await write(() => current.patch(payload));
@@ -1325,6 +1648,7 @@ export class SyncService extends Service<SyncServiceParameters> {
         object: saved && (await this.toSynced(modelId, saved)).object
       };
     } catch (err) {
+      call.error = err as Error;
       if (WebdaError.isNotFound(err)) return this.rejected(mutationId, "NOT_FOUND", "Object not found");
       if (err instanceof WebdaError.Forbidden) return this.rejected(mutationId, "FORBIDDEN", err.message);
       if (budgetShared && (err instanceof MarkdownTooComplex || err instanceof ValidationTooComplex) && err.shared) {

@@ -1262,14 +1262,10 @@ export class MemoryRepository<
     index: number | undefined,
     itemWriteConditionField: string,
     itemWriteCondition: any,
-    primaryKey?: any
+    primaryKey: any
   ): void {
     if (!this.matchesItemCondition(item, index, itemWriteConditionField, itemWriteCondition)) {
-      throw new UpdateConditionFailError(
-        primaryKey === undefined ? "" : this.getUID(primaryKey),
-        String(itemWriteConditionField),
-        itemWriteCondition
-      );
+      throw new UpdateConditionFailError(this.getUID(primaryKey), String(itemWriteConditionField), itemWriteCondition);
     }
   }
 

@@ -403,7 +403,9 @@ class FileBackedMapTest {
           err => err.message
         );
         assert.ok(written, name);
-        assert.match(outcome, name === "delete" ? /^done$/ : /not found/i, name);
+        // The object is gone: a condition on it no longer holds, the other writes find nothing
+        const expected = { delete: /^done$/, patch: /UpdateCondition not met/ }[name] ?? /not found/i;
+        assert.match(outcome, expected, name);
         assert.strictEqual(fs.readFileSync(file, "utf-8"), written, name);
         assert.deepStrictEqual(fs.readdirSync(this.tmpDir), ["a_b_c.json"], name);
         await elsewhere.delete(other);

@@ -353,9 +353,17 @@ schema is the one the compiler generates from the method parameters; `@Operation
 A schema that is named has to exist: an operation that names an unknown input or output schema is refused when it is
 registered, with an error that names the operation and the schema, and the application does not start. The usual
 cause is a `webda.module.json` that is older than the code: build the application. An operation without input or
-output uses `"void"`, which is also what a method gets when the compiler has no schema for it (no parameter, or no
-return value). A model exposed by the `DomainService` without schema is reported with a warning at start: its
-operations do not validate their input.
+output uses `"void"`, which is also what a method without return value gets. A model exposed by the `DomainService`
+without schema is reported with a warning at start: its operations do not validate their input.
+
+The compiler writes an input schema for every method it exposes, even without parameter. A method that has parameters
+and no input schema is therefore one the module does not know yet. It is never registered in silence:
+
+- a service whose class the module declares does not start: `Operation Orders.Refund: its method has parameters and
+  the application has no input schema 'Orders.refund.input' for it, its input is not validated: build the application
+  (webdac build), its webda.module.json is older than its code`;
+- an action of a model or of a behavior, and a service class the module does not declare (a class defined in a test),
+  log the same message as an error, once, and are registered without input validation as before.
 
 The result of an operation is **not** validated by default: the output schema describes the response (OpenAPI,
 GraphQL, gRPC, the generated clients). Set the `operationOutputValidation` application parameter to check it:

@@ -2072,6 +2072,46 @@ export function listFullOperations(): { [key: string]: OperationDefinition } {
 }
 
 /**
+ * The operations already reported by {@link reportMissingInputSchema}
+ */
+const reportedMissingInputSchemas = new Set<string>();
+
+/**
+ * Report a method that has parameters while the application has no input schema for it: the operation would be
+ * registered with `"void"`, take anything and hand the context to its method. The compiler writes an input schema for
+ * every method it exposes, so the `webda.module.json` is older than the code, or the class was never compiled
+ * @param operationId - the operation identifier
+ * @param method - the method the operation calls, when it is known
+ * @param schema - the name of the input schema that is missing
+ * @param compiled - whether the module of the application declares the class of the method
+ * @throws Error when the class is a compiled one: the application does not start with a module that is out of date
+ */
+export function reportMissingInputSchema(
+  operationId: string,
+  method: unknown,
+  schema: string,
+  compiled: boolean = false
+): void {
+  // The decorators wrap the method
+  while (typeof (method as any)?.__original === "function") {
+    method = (method as any).__original;
+  }
+  if (typeof method !== "function" || method.length === 0) {
+    return;
+  }
+  const message =
+    `Operation ${operationId}: its method has parameters and the application has no input schema '${schema}' ` +
+    "for it, its input is not validated: build the application (webdac build), its webda.module.json is older than its code";
+  if (compiled) {
+    throw new Error(message);
+  }
+  if (!reportedMissingInputSchemas.has(operationId)) {
+    reportedMissingInputSchemas.add(operationId);
+    useLog("ERROR", message);
+  }
+}
+
+/**
  * Register a new operation within the app
  * @param operationId - the operation identifier
  * @param definition - the definition object

@@ -11,7 +11,7 @@ import type { Logger } from "../loggers/ilogger.js";
 import type { OperationContext } from "../contexts/operationcontext.js";
 import { ServiceParameters } from "./serviceparameters.js";
 import { useDynamicService, useService } from "../core/hooks.js";
-import { registerOperation } from "../core/operations.js";
+import { registerOperation, reportMissingInputSchema } from "../core/operations.js";
 import type { ServiceName, ServicesMap } from "../core/hooks.js";
 import { mergeConfigurations } from "../application/configurationmerge.js";
 import { FatalInitError } from "../errors/errors.js";
@@ -467,6 +467,20 @@ abstract class Service<
   }
 
   /**
+   * Tell whether the class of this service is one the compiler read: a service type whose module entry imports it
+   * @returns false for a class the application was given without its module, a test class for example
+   */
+  protected isCompiledClass(): boolean {
+    const app = useApplication();
+    const moddas = app?.getModdas?.() ?? {};
+    return Object.keys(moddas).some(
+      type =>
+        moddas[type] === this.constructor &&
+        app.getModdaMetadata(type)?.Import?.endsWith(`:${this.constructor.name}`) === true
+    );
+  }
+
+  /**
    * Init the operations from @Operation decorators on this service
    */
   initOperations() {
@@ -486,10 +500,13 @@ abstract class Service<
         : `${serviceName}.${opName.substring(0, 1).toUpperCase() + opName.substring(1)}`;
       if (!this.getOperationId(opId)) continue;
       this.log("TRACE", "Adding operation", opId, "for service", this.getName());
-      // A schema the decorator names has to exist; the one of the method is only compiled when it has something to say
+      // A schema the decorator names has to exist. The compiler writes the input of every method, and its output only
+      // when the method returns something
       const compiled = (side: "input" | "output") => {
         const name = this.operationSchemaName(actualMethod, side);
-        return useApplication()?.getSchema(name) ? name : "void";
+        if (useApplication()?.getSchema(name)) return name;
+        if (side === "input") reportMissingInputSchema(opId, this[actualMethod], name, this.isCompiledClass());
+        return "void";
       };
       const input = op.input || compiled("input");
       const rest = op.rest

@@ -2767,6 +2767,11 @@ application or use "void"`. Such an operation used to be registered without any 
 application (`webdac build`) when the schema is one of yours, and use `"void"`, or no name, for an operation without
 input or output.
 
+An `@Operation` method that has parameters and no compiled input schema was registered with `"void"`: it took any
+input and received the context. A service of your application in that state no longer starts, with the same advice
+(build the application); an action of a model or of a behavior, and a service class defined in a test, log it as an
+error.
+
 ### The tests check the outputs of the operations
 
 `WebdaApplicationTest` sets the `operationOutputValidation` parameter to `"error"`: an operation that answers

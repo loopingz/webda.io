@@ -288,7 +288,10 @@ Each operation defines its behavior in dry mode via the `dryRun` option:
 
 `@Masked(pattern?)` marks a field as sensitive for this output, without changing the stored value. Each `X` of the pattern hides the character at that position; the result has the pattern length, padded with `?`. Without a pattern the value becomes `********`:
 
-```ts fragment
+```ts
+import { Masked } from "@webda/core";
+import { UuidModel } from "@webda/models";
+
 class Card extends UuidModel {
   @Masked("XXXX-XXXX-XXXX-____")
   number: string; // XXXX-XXXX-XXXX-3456 in a DryRunResult
@@ -531,16 +534,23 @@ object. Such a caller gets a 400 for an invalid input.
 An authorizer declares that it never looks at the input with `needsInput: false`. It is then asked once per call, with
 `probe: false`, and reading `options.input` throws: a wrong declaration refuses the call.
 
-```ts fragment
+```ts
+import { registerOperationAuthorizer } from "@webda/core";
+import type { OperationContext } from "@webda/core";
+
 registerOperationAuthorizer(
-  Object.assign(async context => context.getSession().isLogged() || "login required", { needsInput: false })
+  Object.assign(async (context: OperationContext) => context.getSession().isLogged() || "login required", {
+    needsInput: false
+  })
 );
 ```
 
 Any other authorizer is asked twice for an operation with an input. In probe mode it must answer `true` when its decision
 depends on the input, and it must not count the call:
 
-```ts fragment
+```ts
+import { registerOperationAuthorizer } from "@webda/core";
+
 registerOperationAuthorizer(async (context, operationId, operation, { probe, input }) => {
   if (operationId !== "Billing.Refund") return true;
   if (!context.getSession().isLogged()) return "login required";

@@ -35,6 +35,7 @@ export class MyService extends Service {
 - `whenLeader(fn, deregisteredFn?, options?)` can be called from any service, before or after the election. Registering while already leader runs `fn` at once.
 - `fn` runs each time the instance becomes the leader, `deregisteredFn` each time it stops leading, and on `stop()`.
 - The two callbacks of a registration never overlap: a `deregisteredFn` waits for a pending `fn`.
+- Return a promise from `deregisteredFn` when what it stops takes time: on a clean stop the lease is released once it settled, see [Failover](#failover).
 - An error in `fn` is logged and does not stop the election.
 - `whenLeader` returns a function removing the registration. It calls `deregisteredFn` if `fn` had run.
 - `useCluster().isLeader()` tells whether this instance leads, and `useCluster().getInstanceId()` gives its identity.
@@ -159,7 +160,8 @@ Two applications sharing a Registry, or a Kubernetes namespace, need different `
 - Every `renewInterval`, each instance tries to acquire each lease it competes for, or to renew it when it holds it. Two instances never both win.
 - A leader that cannot renew (store or API error, lease taken over, no answer within `leaseDuration - renewInterval`) stops leading at once and calls its `deregisteredFn`s.
 - A leader also stops leading when no attempt succeeded within `(leaseDuration + renewInterval) / 2` of the start of its last successful one, even while an attempt is still pending: it never leads on a lease that may have expired for the others.
-- A leader that stops cleanly (`stop()` of the cluster service, which the shutdown of the application calls) releases every lease it holds, after its pending attempt if there is one: another instance takes over at its next attempt, within `renewInterval`. Removing the last registration of a named lease releases that lease the same way.
+- A leader that stops cleanly (`stop()` of the cluster service, which the shutdown of the application calls) releases every lease it holds, after its pending attempt if there is one and once the `deregisteredFn`s of the lease settled: another instance takes over at its next attempt, within `renewInterval`, and not while the work of the former leader still stops. Removing the last registration of a named lease releases that lease the same way. A `deregisteredFn` that takes longer than `leaseDuration - renewInterval` does not keep the lease: it is released with a warning (`The callbacks of the cluster lease <name> still run after <n>ms`), as it could expire on its own from then.
+- An attempt that did not answer in time is not abandoned: no other attempt is sent for its lease until it answers, or until twice `leaseDuration` after it started, and the instance does not lead meanwhile. When its write lands after the instance stopped competing, the lease it acquired is released; `stop()` waits `renewInterval` at most for it.
 - A leader that crashes, or is killed before `stop()` ends, keeps its leases until they expire: another instance takes over within `leaseDuration` plus `renewInterval`. Until then nobody leads, and a cron tick in that period is lost.
 
 ## Clocks

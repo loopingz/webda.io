@@ -124,7 +124,14 @@ const READ_AGAIN = Symbol("read again");
  * when writes of the same object overlap in this process, the object is read again and its item removed from every
  * owner one of them read.
  *
+ * Several instances of the application do not share that: once the lists are written, the object is read again, and
+ * the lists are written again when it changed meanwhile (`attempts` times at most). An item that two instances added
+ * at the same time is kept once. Two instances then end with the lists of what is stored.
+ *
  * Limits:
+ * - an instance only removes an item from the owners it knows of: the ones the object linked to when it read it
+ *   before its write, and the ones it wrote. When another instance moves the object between that read and the
+ *   write, and ends before the write, the owner it moved the object to keeps its item: run {@link recompute}
  * - `Repository.deleteMany` and `updateMany` emit no per-object event: run {@link recompute} after them
  * - a failure is logged and leaves the write of the mapped object as it is: {@link recompute} corrects the list
  * - the lists are written at system level, and the events of the owner fire
@@ -532,7 +539,22 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
           // Gone meanwhile: its Deleted event removes the items
           if (!current) return;
         }
-        await this.updateLists(repository, uid, entry.owners, current);
+        for (let attempt = 1; ; attempt++) {
+          await this.updateLists(repository, uid, entry.owners, current);
+          // Another instance of the application may have written the object meanwhile, and its event may carry the
+          // object as it was before: the lists follow what is stored once they are written
+          const stored = await this.readStored(repository, objectId, current);
+          if (this.sameListing(repository, uid, current, stored)) break;
+          if (attempt >= this.parameters.attempts) {
+            this.log(
+              "WARN",
+              `${repository.getRootModel().Metadata.Identifier} ${JSON.stringify(uid)} is written faster than the ` +
+                "lists of its owners: run 'webda mapper recompute'"
+            );
+            break;
+          }
+          current = stored;
+        }
       } finally {
         entry.updates--;
         if (read) entry.writes--;
@@ -541,6 +563,51 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
     };
     entry.queue = entry.queue.then(update, update);
     return entry.queue;
+  }
+
+  /**
+   * Read an object again once its lists are written
+   * @param repository - the repository of the object
+   * @param objectId - its primary key
+   * @param current - the object the lists were written from, undefined once deleted
+   * @returns the stored object, undefined when it does not exist, `current` when the store cannot tell
+   */
+  protected async readStored(repository: Repository<any>, objectId: any, current?: any): Promise<any> {
+    try {
+      return await repository.get(objectId);
+    } catch {
+      // Deleted, or a store that does not answer: only the first one changes the lists
+      const exists = await repository.exists(objectId).catch(() => undefined);
+      return exists === false ? undefined : current;
+    }
+  }
+
+  /**
+   * Whether two states of an object give the same lists
+   * @param repository - the repository of the object
+   * @param uid - its uid
+   * @param a - a state of the object, undefined once deleted
+   * @param b - another one
+   * @returns true when both link to the same owners with the same item
+   */
+  protected sameListing(repository: Repository<any>, uid: string, a?: any, b?: any): boolean {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    try {
+      const listing = (object: any) =>
+        JSON.stringify(
+          this.mappedOfObject(repository, object).map(map => [
+            map.owner,
+            map.attribute,
+            this.ownerKeys(map, object).sort(),
+            this.itemOf(map, uid, object)
+          ])
+        );
+      return listing(a) === listing(b);
+    } catch {
+      // An item that cannot be computed is reported when it is written
+      return true;
+    }
   }
 
   /**
@@ -601,22 +668,31 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
       const owner = await owners.get(key).catch((): undefined => undefined);
       if (!owner) return;
       const list: MappedItem[] = Array.from(owner[attribute] ?? []);
-      const index = list.findIndex(current => current?.uuid === uuid);
+      const found = list.flatMap((current, position) => (current?.uuid === uuid ? [position] : []));
+      const index = found[0] ?? -1;
       try {
-        if (!item) {
+        if (found.length > 1) {
+          // Two instances of the application added it at the same time: each one removes the last, one of them wins
+          await owners.deleteItemFromCollection(key, attribute, found.at(-1)!, "uuid" as never, uuid as never);
+        } else if (!item) {
           if (index >= 0) await owners.deleteItemFromCollection(key, attribute, index, "uuid" as never, uuid as never);
+          return;
         } else if (index < 0) {
+          // Nothing tells an addition from the one of another instance: the list is read again
           await owners.upsertItemToCollection(key, attribute, item as any);
-        } else if (!sameItems([list[index]], [item])) {
-          await owners.upsertItemToCollection(key, attribute, item as any, index, "uuid" as never, uuid as never);
+        } else {
+          if (!sameItems([list[index]], [item])) {
+            await owners.upsertItemToCollection(key, attribute, item as any, index, "uuid" as never, uuid as never);
+          }
+          return;
         }
-        return;
+        failure = undefined;
       } catch (err) {
         // The list moved meanwhile: read it again
         failure = err;
       }
     }
-    throw failure;
+    if (failure) throw failure;
   }
 
   /**

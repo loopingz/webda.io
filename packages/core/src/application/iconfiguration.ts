@@ -241,6 +241,15 @@ export type UnpackedConfiguration = {
      */
     operationOutputValidation?: "off" | "warn" | "error";
     /**
+     * Milliseconds each service has to stop, and each interruptable process to be cancelled, when the application
+     * stops: the shutdown goes on without one that takes longer, with an error in the logs. The services stop first,
+     * then the stores: lower it when your platform gives a process less than twice this time to stop. `0` waits
+     * without limit
+     *
+     * @default 30000
+     */
+    stopTimeout?: number;
+    /**
      * Operation ids or patterns (`"Mailer.*"`) of the modules this application may not have: a rule naming one of them
      * does not stop the start while none of these operations is registered
      */

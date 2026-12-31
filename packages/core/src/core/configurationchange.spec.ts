@@ -248,14 +248,26 @@ class ConfigurationChangeTest extends WebdaApplicationTest {
       assert.deepStrictEqual([...this.gate.hosts], ["b"]);
       // The listeners are told about what changed only
       assert.ok(!("Gate" in applied.delta));
+      assert.deepStrictEqual(applied.refused, ["Gate"]);
       assert.deepStrictEqual(applied.configuration.Gate.allowed, ["b"]);
       assert.deepStrictEqual((useCore() as any).configuration.Gate.allowed, ["b"]);
     } finally {
       off();
     }
+    // The caller of the change is told who refused it
+    assert.deepStrictEqual(await useCore().updateConfiguration({ services: { Gate: { allowed: ["*"] } } }), {
+      refused: ["Gate"]
+    });
     // The next value is accepted
     assert.deepStrictEqual(await this.change("Gate", { allowed: ["c"], key: "k2" }), []);
     assert.strictEqual(this.gate.getParameters().key, "k2");
+    assert.deepStrictEqual(await useCore().updateConfiguration({ services: { Gate: { allowed: ["d"] } } }), {
+      refused: []
+    });
+    // Nothing to apply
+    assert.deepStrictEqual(await useCore().updateConfiguration({ services: { Gate: { allowed: ["d"] } } }), {
+      refused: []
+    });
   }
 
   @test

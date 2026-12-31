@@ -259,6 +259,9 @@ class ParameterTrackingTest extends WebdaApplicationTest {
       for (const stopped of ["stopping", "stopped"]) {
         status.state = stopped;
         await changeParameters({ Door: { notify: false } });
+        assert.deepStrictEqual(await useCore().updateConfiguration({ services: { Door: { notify: false } } }), {
+          refused: []
+        });
         assert.strictEqual(door.getParameters().notify, true);
         assert.deepStrictEqual(door.seen, [true]);
         assert.strictEqual(door.released, 0);

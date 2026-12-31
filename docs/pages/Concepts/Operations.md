@@ -354,9 +354,17 @@ schema is the one the compiler generates from the method parameters; `@Operation
 A schema that is named has to exist: an operation that names an unknown input or output schema is refused when it is
 registered, with an error that names the operation and the schema, and the application does not start. The usual
 cause is a `webda.module.json` that is older than the code: build the application. An operation without input or
-output uses `"void"`, which is also what a method gets when the compiler has no schema for it (no parameter, or no
-return value). A model exposed by the `DomainService` without schema is reported with a warning at start: its
-operations do not validate their input.
+output uses `"void"`, which is also what a method without return value gets. A model exposed by the `DomainService`
+without schema is reported with a warning at start: its operations do not validate their input.
+
+The compiler writes an input schema for every method it exposes, even without parameter. A method that has parameters
+and no input schema is therefore one the module does not know yet. It is never registered in silence:
+
+- a service whose class the module declares does not start: `Operation Orders.Refund: its method has parameters and
+  the application has no input schema 'Orders.refund.input' for it, its input is not validated: build the application
+  (webdac build), its webda.module.json is older than its code`;
+- an action of a model or of a behavior, and a service class the module does not declare (a class defined in a test),
+  log the same message as an error, once, and are registered without input validation as before.
 
 The result of an operation is **not** validated by default: the output schema describes the response (OpenAPI,
 GraphQL, gRPC, the generated clients). Set the `operationOutputValidation` application parameter to check it:
@@ -661,8 +669,12 @@ async checkout(cart: string): Promise<Receipt> {
 
 - The nested operation reads its input where its caller did: the parameters and the body of the context. To give it
   another input, call it with a context of its own.
-- Without `takeResult` the result of the nested operation is dropped.
-- A nested call that runs dry hands its `DryRunResult` to `takeResult`.
+- Without `takeResult` the result of the nested operation is dropped. When the operation the transport called then
+  answers nothing itself (it returns nothing and wrote nothing), a warning names both operations, once per pair: the
+  request has an empty answer. Pass `writeResult: true`, or a `takeResult` that ignores the result when it is not
+  needed.
+- A call that runs dry hands its `DryRunResult` to `takeResult`, nested or not: with `takeResult` nothing is written
+  on the context.
 - `writeResult: true` asks the nested operation to answer for its caller: its result, or its `DryRunResult`, is written
   on the context, and its chunks when it streams. The caller then returns nothing.
 - A nested operation that streams its result needs somewhere to write it: without `writeResult` or a context of its own
@@ -670,24 +682,29 @@ async checkout(cart: string): Promise<Receipt> {
 - A method that writes on the context itself (`context.write()`) is not stopped: only what `callOperation` writes
   follows the rule.
 
-During the nested call the `operation`, `operationContext` and declared subject of the context are those of the nested
-operation; the caller gets its own back when the call returns.
+During the nested call the `operation`, `operationContext`, resolved input and declared subject that the context
+returns (`context.getExtension("operation")`) are those of the nested operation; the caller reads its own again when
+the call returns. Each call keeps them for itself: several operations called at the same time on one context
+(`Promise.all`) each read their own, and none of them answers for the caller.
 
 ## The same call on every transport
 
 Every transport ends in `callOperation`: what the sections above describe does not depend on how the call came in.
 `context.getTransport()` is the only thing that tells them apart.
 
-| Stage                          | REST and `/operations` | GraphQL                              | gRPC | MCP tool                 | MCP resource | CLI, cron, async job | Offline sync, per model operation       |
-| ------------------------------ | ---------------------- | ------------------------------------ | ---- | ------------------------ | ------------ | -------------------- | --------------------------------------- |
-| Feature flags                  | yes                    | yes                                  | yes  | yes, the tool is unknown | yes          | yes                  | yes                                     |
-| Permission, MFA, authorizers   | yes                    | yes                                  | yes  | yes, the tool is unknown | yes          | yes, as their caller | yes, once per request without the input |
-| Input sanitized and validated  | yes                    | yes, after the GraphQL types         | yes  | yes                      | the key      | yes                  | with the rules of the model             |
-| `canAct` of the model          | yes                    | yes                                  | yes  | yes                      | yes          | yes                  | yes                                     |
-| Events, and the audit          | yes                    | yes                                  | yes  | yes                      | yes          | yes                  | each mutation; a refused read           |
-| Dry mode                       | yes                    | yes                                  | yes  | yes                      | a read runs  | yes                  | the mutation is not written             |
-| Output checked with its schema | yes                    | writes; a read has its GraphQL types | yes  | yes                      | yes          | yes                  | no, the DTO of the model                |
-| `@Masked` in events and logs   | yes                    | yes                                  | yes  | yes                      | yes          | yes                  | yes                                     |
+| Stage                          | REST and `/operations` | GraphQL                                         | gRPC       | MCP tool                 | MCP resource | CLI, cron, async job | Offline sync, per model operation       |
+| ------------------------------ | ---------------------- | ----------------------------------------------- | ---------- | ------------------------ | ------------ | -------------------- | --------------------------------------- |
+| Feature flags                  | yes                    | yes                                             | yes        | yes, the tool is unknown | yes          | yes                  | yes                                     |
+| Permission, MFA, authorizers   | yes                    | yes                                             | yes        | yes, the tool is unknown | yes          | yes, as their caller | yes, once per request without the input |
+| Input sanitized and validated  | yes                    | yes, after the GraphQL types                    | yes        | yes                      | the key      | yes                  | with the rules of the model             |
+| `canAct` of the model          | yes                    | yes                                             | yes        | yes                      | yes          | yes                  | yes                                     |
+| Events, and the audit          | yes                    | yes                                             | yes        | yes                      | yes          | yes                  | each mutation; a refused read           |
+| Dry mode                       | yes                    | yes                                             | yes        | yes                      | a read runs  | yes                  | the mutation is not written             |
+| Output checked with its schema | when asked             | writes when asked; a read has its GraphQL types | when asked | when asked               | when asked   | when asked           | no, the DTO of the model                |
+| `@Masked` in events and logs   | yes                    | yes                                             | yes        | yes                      | yes          | yes                  | yes                                     |
+
+The output is checked only when the `operationOutputValidation` parameter asks for it (`warn` or `error`), see
+[Input and output schemas](#input-and-output-schemas): it is off by default, for every transport alike.
 
 The first five columns are what the tests of the repository compare: `sample-apps/blog-system/test/transport-parity-test.ts`
 runs one scenario through the REST routes, the `/operations` route, GraphQL, gRPC and MCP tools. On a model: create,

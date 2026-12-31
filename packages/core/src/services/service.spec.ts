@@ -506,6 +506,87 @@ class OperationSchemaNameTest extends WebdaApplicationTest {
   }
 }
 
+/**
+ * A service the compiler never read: no schema for its operations
+ */
+class NotCompiledService extends Service {
+  /**
+   * @param name - a name
+   * @returns the name
+   */
+  @Operation()
+  async hello(name: string) {
+    return name;
+  }
+
+  /**
+   * @returns nothing
+   */
+  @Operation()
+  async ping() {}
+}
+
+@suite
+class MissingInputSchemaTest extends WebdaApplicationTest {
+  /**
+   * @param service - the service whose operations are registered
+   * @returns the errors it logged
+   */
+  errorsOf(service: Service): string[] {
+    const logger = new MemoryLogger(useWorkerOutput(), "ERROR");
+    try {
+      service.initOperations();
+    } finally {
+      logger.close();
+    }
+    return logger.getLogs().map(message => (message as any).log.args.join(" "));
+  }
+
+  @test
+  aMethodWithParametersAndNoSchemaIsReported() {
+    const service = this.registerService(new NotCompiledService("Stale", new ServiceParameters().load({})));
+    assert.deepStrictEqual(this.errorsOf(service), [
+      "Operation Stale.Hello: its method has parameters and the application has no input schema " +
+        "'Stale.hello.input' for it, its input is not validated: build the application (webdac build), its " +
+        "webda.module.json is older than its code"
+    ]);
+    assert.strictEqual((listOperations()["Stale.Hello"] as any).input, "void");
+    // A method without parameters has nothing to validate
+    assert.strictEqual((listOperations()["Stale.Ping"] as any).input, "void");
+    // Said once
+    assert.deepStrictEqual(this.errorsOf(service), []);
+  }
+
+  @test
+  aCompiledClassWithoutItsSchemaDoesNotStart() {
+    const app: any = useApplication();
+    const service = this.registerService(new NotCompiledService("Old", new ServiceParameters().load({})));
+    assert.strictEqual((service as any).isCompiledClass(), false);
+    // The module of the application declares the class: it is older than its code
+    app.addModda("Test/NotCompiled", NotCompiledService);
+    const modules = app.getModules();
+    modules.moddas["Test/NotCompiled"] = { Import: "lib/services/notcompiled:NotCompiledService" };
+    try {
+      assert.strictEqual((service as any).isCompiledClass(), true);
+      assert.throws(
+        () => service.initOperations(),
+        /Operation Old\.Hello: its method has parameters and the application has no input schema 'Old\.hello\.input'/
+      );
+      // With its schema it starts
+      app.getSchemas()["NotCompiledService.hello.input"] = { type: "object", properties: { name: { type: "string" } } };
+      service.initOperations();
+      assert.strictEqual((listOperations()["Old.Hello"] as any).input, "NotCompiledService.hello.input");
+      // Another class under a type of the module is not the compiled one
+      modules.moddas["Test/NotCompiled"] = { Import: "lib/services/other:Other" };
+      assert.strictEqual((service as any).isCompiledClass(), false);
+    } finally {
+      delete app.getSchemas()["NotCompiledService.hello.input"];
+      delete modules.moddas["Test/NotCompiled"];
+      delete app.getModdas()["Test/NotCompiled"];
+    }
+  }
+}
+
 @suite
 class DiscoverFiltersTest extends WebdaApplicationTest {
   getTestConfiguration() {

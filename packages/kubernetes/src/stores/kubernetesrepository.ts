@@ -3,9 +3,12 @@ import {
   copyClientInput,
   InvalidKeyError,
   isUnsafeKey,
+  keyOrderPaging,
   MemoryRepository,
   ModelNotFoundError,
   StoreNotFoundError,
+  scanBudget,
+  ScanLimitError,
   splitPatch,
   UpdateConditionFailError,
   withStoredAttributes,
@@ -848,16 +851,30 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
     return requirements.length ? requirements.join(",") : undefined;
   }
 
-  /** @override */
+  /**
+   * Every page of a query lists the resources of the model that its label selector keeps, then evaluates them here.
+   * For the query of a client, a list stops at what its `scanBudget()` lets a query read, or after its time: the query
+   * is then refused, as a list has no place to continue from.
+   * @override
+   */
   async query(query: any, params?: WebdaQL.QueryParameters): Promise<{ results: any[]; continuationToken?: string }> {
     const parsed =
       typeof query === "string"
         ? WebdaQL.parse(params !== undefined ? WebdaQL.bind(query, params) : query)
         : WebdaQL.normalizeQuery(query);
     WebdaQL.assertFilterQuery(parsed);
-    const storage = new Map<string, string>();
+    // Filled by key below: a page continues after the last key of the one before
+    const storage: Map<string, string> = Object.assign(new Map<string, string>(), keyOrderPaging);
     const memory = this.scratch(storage);
-    for (const resource of await this.resources.listAll(this.labelSelector(parsed.filter))) {
+    const limits = scanBudget()?.limits;
+    const start = performance.now();
+    const resources = await this.resources.listAll(this.labelSelector(parsed.filter), undefined, read => {
+      if (limits && (read > limits.maxItems || performance.now() - start > limits.maxTime)) {
+        throw new ScanLimitError(`More than ${limits.maxItems} resources, or ${limits.maxTime} ms, to list`);
+      }
+    });
+    const rows = new Map<string, string>();
+    for (const resource of resources) {
       // Resources of another branch of the root model's hierarchy
       if (!this.belongsToModel(this.typeOf(resource))) continue;
       // A resource whose name is not a key of the model (created outside the store) is left out, not fatal
@@ -866,8 +883,9 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
         continue;
       }
       const item = this.fromResource(resource);
-      storage.set(this.getPrimaryKey(item).toString(), memory.serialize(item));
+      rows.set(this.getPrimaryKey(item).toString(), memory.serialize(item));
     }
+    [...rows.keys()].sort().forEach(key => storage.set(key, rows.get(key)!));
     return memory.query(query, params);
   }
 

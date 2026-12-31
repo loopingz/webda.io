@@ -6,6 +6,7 @@ import { join } from "node:path";
 import * as k8s from "@kubernetes/client-node";
 import * as WebdaQL from "@webda/ql";
 import {
+  checkPagingUnderDeletes,
   checkAggregation,
   checkConditionalWrites,
   checkPathPatches,
@@ -26,6 +27,9 @@ import {
   CoreModel,
   EventRepository,
   MemoryRepository,
+  runWithScanBudget,
+  ScanBudget,
+  ScanLimitError,
   ServiceParameters,
   StoreNotFoundError,
   UpdateConditionFailError,
@@ -727,6 +731,53 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
       this.api.requests.map(r => r.query.get("continue")),
       [null, "4", "8"]
     );
+  }
+
+  @test
+  async queryWithinAScanBudget() {
+    for (let i = 0; i < 10; i++) {
+      await this.repo.create({ uuid: `q${i}`, name: `name${i}`, count: i });
+    }
+    // Pages of 4 resources
+    const resources = (this.repo as any).resources;
+    const listAll = resources.listAll.bind(resources);
+    let wait = 0;
+    resources.listAll = (selector: any, _size: any, goesOn: any) =>
+      listAll(selector, 4, (read: number) => {
+        if (wait) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
+        goesOn(read);
+      });
+    const within = (limits: { maxItems: number; maxTime: number }, query: string) =>
+      runWithScanBudget(new ScanBudget(limits), () => this.repo.query(query));
+    try {
+      assert.strictEqual((await within({ maxItems: 100, maxTime: 60_000 }, "count >= 0")).results.length, 10);
+      // The last request of a list is not followed by another one
+      assert.strictEqual((await within({ maxItems: 9, maxTime: 60_000 }, "LIMIT 2")).results.length, 2);
+      // More resources than a query reads: refused before the next request
+      this.api.requests = [];
+      await assert.rejects(
+        () => within({ maxItems: 7, maxTime: 60_000 }, "LIMIT 2"),
+        (err: any) =>
+          err instanceof ScanLimitError &&
+          err.message === "More than 7 resources, or 60000 ms, to list: use a narrower query"
+      );
+      assert.strictEqual(this.api.requests.length, 2);
+      // A list that takes longer than a query may
+      wait = 3;
+      this.api.requests = [];
+      await assert.rejects(() => within({ maxItems: 100, maxTime: 1 }, "count >= 0"), ScanLimitError);
+      assert.strictEqual(this.api.requests.length, 1);
+      wait = 0;
+      // A query of the application lists them all
+      assert.strictEqual((await this.repo.query("count >= 0")).results.length, 10);
+    } finally {
+      delete resources.listAll;
+    }
+  }
+
+  @test
+  async pagesSurviveDeletes() {
+    await checkPagingUnderDeletes(this.repository(Item) as any);
   }
 
   @test

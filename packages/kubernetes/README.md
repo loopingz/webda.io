@@ -217,6 +217,11 @@ Kubernetes is not a database: use it for configuration-like models (tens to thou
 each). A label field must hold label-compatible values; resources created with kubectl need the labels too to be found
 by a query on them.
 
+Each page of a query lists the resources of the model, 500 per request to the API server, or the ones a `=` or `IN` on
+its `labelFields` keeps: a page costs the whole list, whatever its `LIMIT`. The query of a client is refused with a
+`400` when that list holds more resources than its [limits](../../docs/pages/Modules/core/Stores.md#work-done-for-a-client-query) let it read (`maxItems`), or takes longer than
+`maxTime`: a list cannot be continued from where it stopped. Filter on a label field to shorten it.
+
 ### KubernetesOperator (reconcile models)
 
 ```typescript

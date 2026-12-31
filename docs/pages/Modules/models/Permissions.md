@@ -486,7 +486,7 @@ export class Document extends UuidModel {
   }
 
   async canAct(context: IOperationContext, action: string) {
-    return (ResourceAcl.from(this.acl ?? []) as ResourceAcl).canAct(context, action);
+    return ResourceAcl.from(this.acl ?? []).canAct(context, action);
   }
 
   // Changing the ACL goes through its own action, allowed by its own ACE

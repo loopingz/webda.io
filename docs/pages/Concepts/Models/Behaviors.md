@@ -13,9 +13,12 @@ Behaviors are how you give a model a reusable, namespaced capability without put
 
 ## Defining a behavior
 
-```typescript fragment
+```typescript
 import { Action, forUpdate } from "@webda/core";
-import type { User } from "../models/user.js";
+import type { User } from "@webda/core";
+
+/** Check a code against a secret: the TOTP library of your choice */
+declare function verifyTOTP(secret: string, totp: string): Promise<boolean>;
 
 /**
  * Second factor of a user
@@ -62,7 +65,14 @@ If you write your own `toJSON`, yours wins. The core behaviors (`EncryptedField`
 
 ## Attaching a behavior to a model
 
-```typescript fragment
+```typescript
+import { CoreModel, MFA } from "@webda/core";
+
+/** @WebdaBehavior MyApp/AuditLog */
+export class AuditLog {
+  entries: string[] = [];
+}
+
 export class User extends CoreModel {
   mfa: MFA;          // single Behavior attribute
   audit: AuditLog;   // multiple Behaviors per model are allowed
@@ -103,11 +113,15 @@ A Behavior method that mutates state is responsible for saving its parent if it 
 
 Authorization for Behavior actions is decided by the parent model's `canAct`, with the action string in dotted form:
 
-```typescript fragment
-class User extends CoreModel {
+```typescript
+import { MFA } from "@webda/core";
+import type { IOperationContext } from "@webda/core";
+import { UuidModel } from "@webda/models";
+
+class User extends UuidModel {
   mfa: MFA;
 
-  async canAct(ctx, action) {
+  async canAct(ctx: IOperationContext, action: string) {
     if (action === "mfa.set")    return this.uuid === ctx.getCurrentUserId();
     if (action === "mfa.verify") return true;
     return super.canAct(ctx, action);

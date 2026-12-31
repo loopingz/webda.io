@@ -132,6 +132,11 @@ class UserTest extends WebdaApplicationTest {
     );
     assert.strictEqual(await acl.canAct(caller({}), "get"), "no matching ACE in resource ACL");
     assert.strictEqual(await acl.canAct(caller(undefined), "get"), "no matching ACE in resource ACL");
+    // from() and of() build the ACL itself, as they are typed: no cast is needed to check it
+    const entries = [{ action: "get", type: "USER" as const, principal: "u-acl", allow: true }];
+    assert.ok(ResourceAcl.from(entries) instanceof ResourceAcl);
+    assert.strictEqual(await ResourceAcl.from(entries).canAct(caller({}), "get"), true);
+    assert.strictEqual(await ResourceAcl.of(...entries).canAct(caller({}), "get"), true);
 
     // RegistryEntry.get creates or updates the entry when given data
     const created = await RegistryEntry.get("registry-helper", { anyData: "plop" });

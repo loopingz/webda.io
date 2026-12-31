@@ -1551,6 +1551,25 @@ export type ManyToMany<T extends Storable, K extends object = object> = K extend
   : ModelLinksSimpleArray<T>;
 
 /**
+ * Links to several objects of a model, kept in a map by the UID of their target
+ *
+ * The attribute is a plain object: each entry is named by the UID of the object it links to and holds the attributes
+ * of the link (`K`). An entry may repeat the key fields of its target, they have to agree with its name.
+ *
+ * ```typescript
+ * class Order extends UuidModel {
+ *   items: ModelLinksMap<Product, { quantity: number }>;
+ * }
+ * order.items = { [product.getUUID()]: { quantity: 2 } };
+ * ```
+ *
+ * Deleting a target does nothing to the model unless the attribute declares `@OnDelete <POLICY>`
+ */
+export type ModelLinksMap<T extends Storable, K extends object = object> = {
+  [uid: string]: K & Partial<Pick<T, T[typeof WEBDA_PRIMARY_KEY][number]>>;
+};
+
+/**
  * Define the parent of the model, alias of ModelParent
  *
  * Deleting the parent deletes the model (`CASCADE`) unless the attribute declares `@OnDelete RESTRICT` or

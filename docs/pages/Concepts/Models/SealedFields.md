@@ -11,22 +11,25 @@ sidebar_position: 6
 
 A **sealed field** is a model attribute encrypted end-to-end to a user: the server writes it with the user's _public_ key and can never read it again. Only the devices of the recipient, holding the matching private key, open it. A database dump, a backup or a curious operator sees ciphertext only.
 
-```typescript fragment
+```typescript
 import { OwnerModel, SealedField } from "@webda/core";
+import type { Settable } from "@webda/models";
 
 export class Note extends OwnerModel {
   content: SealedField<{ title: string; body: string }>;
 
   constructor(data?: Settable<Note>) {
-    super(data as any);
+    super(data);
     Object.assign(this, data);
     (this as any).__hydrateBehaviors?.();
   }
 }
 
 // Server side: seal to the owner, then save. The plaintext is not kept on the instance.
-await note.content.seal({ title, body });
-await note.save();
+export async function write(note: Note, title: string, body: string): Promise<void> {
+  await note.content.seal({ title, body });
+  await note.save();
+}
 ```
 
 `SealedField` is a [Behavior](./Behaviors.md) (`@WebdaBehavior Webda/Sealed`). Its `UserKeys` counterpart on the `User` model (`user.keys`, `@WebdaBehavior Webda/UserKeys`) stores the user public keys, the escrows and the encrypted keyring. The client side lives in the [`@webda/sealed-client`](https://github.com/loopingz/webda.io/tree/main/packages/sealed-client) package (`KeyVault`).

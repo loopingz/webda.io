@@ -10,7 +10,7 @@ import {
   ModelClass
 } from "./storable.js";
 import { encodePrimaryKey } from "@webda/utils";
-import type { Helpers, ModelPatch, PathPatch, SelfDTO } from "./types.js";
+import type { Helpers, ModelPatch, PathPatch, SelfDTO, SelfPatch } from "./types.js";
 import { randomUUID } from "crypto";
 import { type ModelRef, RelationRole } from "./relations.js";
 import type { Repository } from "./repositories/repository.js";
@@ -579,6 +579,12 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
    * @returns the patched model instance
    */
   async patch(data: ModelPatch<this> & PathPatch<this>): Promise<this>;
+  /**
+   * Write some attributes and nested paths of the object from one of its methods, where `this` is polymorphic
+   * @param data - the values to write, by attribute or path
+   * @returns the patched model instance
+   */
+  async patch<D extends object>(data: D & SelfPatch<this, D>): Promise<this>;
   /**
    * Write some attributes and nested paths of the object, and set them on it
    * @param data - the values to write, by attribute or path

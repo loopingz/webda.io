@@ -1279,9 +1279,7 @@ it) now escapes, inside each field, the characters of the separator and `%`: `("
   `formerUIDs()` lists them, with both forms:
 
   ```typescript fragment
-  // formerUIDs() is a method of AbstractRepository (@webda/models), which every repository extends
-  const memberships = useRepository(Membership) as AbstractRepository<typeof Membership>;
-  for await (const { key, uid, former } of memberships.formerUIDs()) {
+  for await (const { key, uid, former } of useRepository(Membership).formerUIDs()) {
     // key: { group: "john_doe", user: "x" }, uid: "john%5Fdoe_x", former: "john_doe_x"
     for await (const badge of useRepository(Badge).iterate("membership = ?", [former])) {
       await badge.patch({ membership: uid });

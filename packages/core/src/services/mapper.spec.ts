@@ -289,6 +289,28 @@ class MapperTest extends WebdaApplicationTest {
     assert.deepStrictEqual(c1.crew, []);
   }
 
+  @test
+  async withoutReadBackTheObjectIsNotReadAgain() {
+    const read = vi.spyOn(this.mapper as any, "readStored");
+    await MpCompany.create({ uuid: "c1" } as any);
+    await MpCompany.create({ uuid: "c2" } as any);
+    await MpMember.create({ uuid: "m1", name: "Ada", employer: "c1" } as any);
+    assert.strictEqual(read.mock.calls.length, 1);
+    const parameters = this.mapper.getParameters();
+    const former = parameters.readBack;
+    try {
+      // A single instance writes the objects
+      parameters.readBack = false;
+      await MpMember.create({ uuid: "m2", name: "Bob", employer: "c1" } as any);
+      await (await MpMember.ref("m1").get()).patch({ employer: "c2" } as any);
+      assert.strictEqual(read.mock.calls.length, 1);
+      assert.deepStrictEqual((await company("c1")).staff, [{ uuid: "m2", name: "Bob" }]);
+      assert.deepStrictEqual((await company("c2")).staff, [{ uuid: "m1", name: "Ada" }]);
+    } finally {
+      parameters.readBack = former;
+    }
+  }
+
   /**
    * Keep the lists as written from the object of the event: the test models are not compiled, a link object is
    * stored with its internals and is not read back as a link

@@ -1,11 +1,9 @@
 ---
 sidebar_label: "@webda/fs"
 ---
-
 # fs
 
 <!-- webda-video:webda-fs -->
-
 [![Webda FS](https://i.ytimg.com/vi/ADxrJ1hvaPM/hqdefault.jpg)](https://www.youtube.com/watch?v=ADxrJ1hvaPM)
 <!-- /webda-video -->
 
@@ -67,6 +65,30 @@ types (dates, sets, binaries...) needed to load it back. Read and write the file
 | `maxSize` | number | `10485760` | No       | Largest content accepted by the upload route (`url`), in bytes (default 10 MB). An upload is also limited by `maxUploadSize` and by the `size` its challenge announced: the token is checked first, then the body is read up to that size and refused when it has another one |
 | `url`     | string | —          | No       | URL prefix for direct-download links                                                                                                                                                                                                                                          |
 
+### SocketPubSub
+
+`Webda/SocketPubSub` is a pub/sub between the processes of one host, over a unix-domain socket: the workers of a
+cluster of Node.js processes, or a server and its command line. The first process that binds the socket is the broker
+and delivers each message to every process, the publisher included. When the broker stops, the others connect again
+after `reconnectDelay` and one of them takes its place. It does not cross hosts: use the pub/sub of a database or a
+broker for several machines.
+
+```json
+{
+  "services": {
+    "ClusterPubSub": {
+      "type": "Webda/SocketPubSub",
+      "path": "/var/run/myapp/pubsub.sock"
+    }
+  }
+}
+```
+
+| Parameter        | Type   | Default | Required | Description                                                                       |
+| ---------------- | ------ | ------- | -------- | --------------------------------------------------------------------------------- |
+| `path`           | string | —       | Yes      | Path of the socket. Every process of the application must be able to write there  |
+| `reconnectDelay` | number | `100`   | No       | Milliseconds before a client connects again when the broker stops, plus a jitter  |
+
 ## Usage
 
 ```typescript
@@ -98,6 +120,6 @@ export class PostService extends Service {
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/fs/`.
+- API reference: [webda.io/typedoc/fs](/typedoc/fs/)
 - Source: [`packages/fs`](https://github.com/loopingz/webda.io/tree/main/packages/fs)
-- Related: [`@webda/aws`](https://github.com/loopingz/webda.io/tree/main/packages/aws) for `DynamoStore` and `S3Binary` as cloud-native replacements; [`@webda/mongo`](https://github.com/loopingz/webda.io/tree/main/packages/mongodb) for a MongoDB-backed store; [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for the `Store`, `Binary`, and `Queue` base classes.
+- Related: [`@webda/aws`](../aws/README.md) for `DynamoStore` and `S3Binary` as cloud-native replacements; [`@webda/mongo`](../mongodb/README.md) for a MongoDB-backed store; [`@webda/core`](../core/README.md) for the `Store`, `Binary`, and `Queue` base classes.

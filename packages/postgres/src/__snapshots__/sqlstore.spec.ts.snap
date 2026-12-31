@@ -261,13 +261,13 @@ exports[`PostgresRepository SQL snapshot > records every statement 1`] = `
     ],
   },
   {
-    "q": "SELECT * FROM animals WHERE (data#>>'{s}' LIKE $1 ESCAPE '!') AND (lower(data->>'__type') IN ('test/dog')) ORDER BY uuid LIMIT 1000",
+    "q": "SELECT * FROM animals WHERE ((data#>>'{s}' LIKE $1 ESCAPE '!' AND NOT jsonb_typeof(data#>'{s}') = 'array')) AND (lower(data->>'__type') IN ('test/dog')) ORDER BY uuid LIMIT 1000",
     "values": [
       "a%",
     ],
   },
   {
-    "q": "SELECT * FROM items WHERE data#>>'{s}' LIKE $1 ESCAPE '!' ORDER BY uuid LIMIT 1000",
+    "q": "SELECT * FROM items WHERE (data#>>'{s}' LIKE $1 ESCAPE '!' AND NOT jsonb_typeof(data#>'{s}') = 'array') ORDER BY uuid LIMIT 1000",
     "values": [
       "a%",
     ],

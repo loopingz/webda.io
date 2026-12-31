@@ -10,6 +10,8 @@ import {
   checkConditionalWrites,
   checkCount,
   checkEmptyValues,
+  checkErrors,
+  checkUpserts,
   checkIncrements,
   checkQueries,
   checkCountClassFilter,
@@ -318,6 +320,12 @@ class ValkeyStoreTest extends WebdaApplicationTest {
   async valueConformance() {
     await checkIncrements(this.repository(), { data: index => ({ uuid: `inc${index}` }) });
     await checkEmptyValues(this.repository(), { data: index => ({ uuid: `empty${index}` }) });
+  }
+
+  @test({ timeout: 30000 })
+  async upsertAndErrorConformance() {
+    await checkUpserts(this.repository());
+    await checkErrors(this.repository(), { data: index => ({ uuid: `err${index}` }) });
   }
 
   @test

@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-sqlite -->
+[![Webda SQLite](https://i.ytimg.com/vi/BtnOQnYbzTk/hqdefault.jpg)](https://www.youtube.com/watch?v=BtnOQnYbzTk)
+<!-- /webda-video -->
+
 [![npm](https://img.shields.io/npm/v/@webda/sqlite)](https://www.npmjs.com/package/@webda/sqlite)
 
 `Webda/SQLiteStore`, `Webda/SQLiteQueue` and `Webda/SQLitePubSub` on Node's built-in `node:sqlite`

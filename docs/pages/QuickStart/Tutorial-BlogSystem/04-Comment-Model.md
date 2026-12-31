@@ -16,7 +16,7 @@ sidebar_label: "04 — Comment Model"
 ### 1. Create `src/models/Comment.model.ts`
 
 ```typescript fragment title="src/models/Comment.model.ts"
-import { UuidModel, ManyToOne } from "@webda/models";
+import { UuidModel, ManyToOne, settable } from "@webda/models";
 import type { User } from "./User.model.js";
 import type { Post } from "./Post.model.js";
 import type { IOperationContext } from "@webda/core";
@@ -68,7 +68,7 @@ export class Comment extends UuidModel {
    * Called on a new comment built from client input, before the "create" check: the caller is the author
    */
   prepareCreate(context: IOperationContext): void {
-    (this as any).author = context.getCurrentUserId();
+    this.author = settable(context.getCurrentUserId());
     this.createdAt ??= new Date();
     this.updatedAt ??= this.createdAt;
     this.isEdited = false;

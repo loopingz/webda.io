@@ -112,7 +112,19 @@ Two things differ from the other transports, on purpose: a `SELECT` field list i
 
 A relation that is not set (an optional link, an object without parent) is `null`. A relation set to an object that no longer exists, or that the caller may not read, is `null` with a `NOT_FOUND` error at its path.
 
-A model no `DomainService` exposes is read by the GraphQL service with the same permission checks, without the operation events. The subscriptions read their objects the same way: opening one is not an operation call, see [Subscriptions](./Subscriptions.md).
+A model no `DomainService` exposes is read by the GraphQL service with the same permission checks, without the operation events. The subscriptions read their objects the same way: opening one is not an operation call, see [Subscriptions](Subscriptions.md).
+
+### Reads are the model operations too
+
+A read is also the operation of the other transports: `Post(slug: "...")` calls `Post.Get`, `Posts(query: "...")` calls `Posts.Query`, and so does every object or list reached through a relation (the target of a link or of a parent, each element of a list of links, the query of a 1:n relation with the condition of the relation, as the nested REST route does). Each of them goes through `callOperation`: the same permission checks in the same order, `Webda.BeforeOperation`, `Webda.OperationSuccess` or `Webda.OperationFailure` once per object or list read (the audit log sees every read), the same dry-run and transaction handling.
+
+So a document that reads a course, its teacher and its classroom is three `Get` operations. Their number is bounded by `maxOperationsPerRequest`. The objects read in the same tick for one request are still read from the store together (`groupReads`), whatever the operation reading them, as long as no `Webda.BeforeOperation` listener waits for something else in between, and no transaction participant is registered: each operation then reads in its own transaction.
+
+Two things differ from the other transports, on purpose: a `SELECT` field list is refused, as the selection set chooses the fields, and the `total` of a list is counted only when it is selected, after the query operation.
+
+A relation that is not set (an optional link, an object without parent) is `null`. A relation set to an object that no longer exists, or that the caller may not read, is `null` with a `NOT_FOUND` error at its path.
+
+A model no `DomainService` exposes is read by the GraphQL service with the same permission checks, without the operation events. The subscriptions read their objects the same way: opening one is not an operation call, see [Subscriptions](https://github.com/loopingz/webda.io/tree/main/packages/graphql/Subscriptions.md).
 
 ### Input sanitization
 
@@ -172,18 +184,19 @@ An error reaches the client as it would over REST: the HTTP errors of the framew
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `url` | `/graphql` | HTTP endpoint path |
+| `models` | `["*"]` | Models served. A name without namespace is a model of the application; `!Name` excludes one |
 | `exposeGraphiQL` | `useCore().isDebug()` | Serve the GraphiQL explorer UI |
 | `exposeMe` | `true` | Expose `{ me { ... } }` query for current user |
 | `globalSubscription` | `true` | Expose aggregate `AggregateSubscriptions` subscription |
 | `exposeOperations` | `["*"]` | Operations served as GraphQL fields, with the patterns of the operation transports: `"*"`, `"Service.*"`, an exact id, `"!Id"` to exclude; `[]` serves none. An exclusion also removes the fields of a model (`"!Posts.Query"`, `"!Post.Get"`) |
 | `introspection` | `exposeGraphiQL` | Answer `__schema` and `__type`, and suggest field names in errors ([details](#introspection)) |
 | `limits` | see [Limits of a request](#limits-of-a-request) | What one request may ask for |
-| `maxOperationsPerRequest` | `10` | Most operations of a query, a mutation or one event of a subscription: objects read, lists and totals queried, model mutations, `@Operation()` calls. Raise it if your clients batch more mutations in one request ([details](./Subscriptions.md)) |
+| `maxOperationsPerRequest` | `10` | Most operations of a query, a mutation or one event of a subscription: objects read, lists and totals queried, model mutations, `@Operation()` calls. Raise it if your clients batch more mutations in one request ([details](Subscriptions.md)) |
 | `userModel` | `User` | Short name of the User model for `me` query |
 
 ### See also
 
-- [Schema Generation](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/graphql/Schema-Generation.md)
-- [Queries and Mutations](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/graphql/Queries-And-Mutations.md)
-- [Subscriptions](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/graphql/Subscriptions.md)
-- [@webda/core DomainService](https://github.com/loopingz/webda.io/tree/main/packages/core/README.md) — base class for model-serving services
+- [Schema Generation](Schema-Generation.md)
+- [Queries and Mutations](Queries-And-Mutations.md)
+- [Subscriptions](Subscriptions.md)
+- [@webda/core DomainService](../core/README.md) — base class for model-serving services

@@ -14,6 +14,11 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-kubernetes -->
+
+[![Webda Kubernetes](https://i.ytimg.com/vi/04uWTd03Fjc/hqdefault.jpg)](https://www.youtube.com/watch?v=04uWTd03Fjc)
+<!-- /webda-video -->
+
 > Kubernetes integration for Webda — `KubeRunner` dispatches async jobs as Kubernetes batch Jobs, `KubernetesStore` stores models as custom resources, `KubernetesCronExporter` exports the application crons as CronJobs, and `KnativeDeployer` deploys the application as a Knative (or Cloud Run) Service.
 
 ## When to use it
@@ -41,7 +46,8 @@ pnpm add @webda/kubernetes
     "kubeRunner": {
       "type": "KubeRunner",
       "jobImage": "my-registry/my-webda-app:latest",
-      "context": "my-k8s-context"
+      "context": "my-k8s-context",
+      "actions": ["AsyncOperationAction", "AsyncWebdaAction"]
     },
     "asyncJobService": {
       "type": "Webda/AsyncJobService",
@@ -56,6 +62,7 @@ pnpm add @webda/kubernetes
 | -------------- | ---------------- | ------- | -------- | ------------------------------------------------------------------------------------------ |
 | `jobImage`     | string           | —       | Yes*     | Docker image to use for the Kubernetes Job pod (`*` or `jobResources`)                     |
 | `jobResources` | object \| string | —       | Yes*     | Full Kubernetes Job manifest (object or path to YAML file) overriding the default template |
+| `actions` | string[] | `[]` | No | Job types this runner launches: `AsyncOperationAction` for operations, `AsyncWebdaAction` for service methods, see [Runners](../async/README.md#runners). A type listed by no runner is only launched with `fallbackOnFirst` on the `AsyncJobService` |
 | `config`       | string \| object | —       | No       | Kubernetes config path or inline `K8sConfiguration` (defaults to in-cluster config)        |
 | `context`      | string           | —       | No       | Kubernetes context name (from kubeconfig) to use                                           |
 
@@ -199,6 +206,9 @@ by name: the one of the application and one per name that a configured service r
 and apply the rights again when a service using a named lease is added: without them the replicas log
 `Cannot acquire or renew the cluster lease <name>` and the work does not run.
 
+These commands, and `webda kubernetes cronExport`, need no service in the configuration: the command line adds
+`Webda/KubernetesCrdExporter` and `Webda/KubernetesCronExporter` when the module is installed.
+
 | Parameter                      | Default                           | Description                                                                                 |
 | ------------------------------ | --------------------------------- | ------------------------------------------------------------------------------------------- |
 | `group`                        | — (required)                      | API group of the custom resources                                                           |
@@ -224,7 +234,7 @@ its `labelFields` keeps: a page costs the whole list, whatever its `LIMIT`. The 
 
 ### KubernetesOperator (reconcile models)
 
-```typescript
+```typescript fragment
 class Tenant extends UuidModel implements Reconcilable {
   name!: string;
   ready?: boolean;
@@ -292,7 +302,7 @@ The informer needs the `list` and `watch` verbs on the resource.
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/kubernetes/`.
+- API reference: [webda.io/typedoc/kubernetes](https://webda.io/typedoc/kubernetes/)
 - Source: [`packages/kubernetes`](https://github.com/loopingz/webda.io/tree/main/packages/kubernetes)
 - Related: [`@webda/async`](../async) for the job orchestration layer; [`@webda/aws`](../aws) for `LambdaPackager` and `CloudFormationDeployer` as AWS equivalents; [`@webda/core`](../core) for the `Runner` base class.
 

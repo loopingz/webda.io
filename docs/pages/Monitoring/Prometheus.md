@@ -39,6 +39,12 @@ declare the proxy, or use one of the options below.
 | `bind` | every interface | Address the dedicated port listens on |
 | `allowedSubnets` | loopback, private, shared and link-local networks | Networks (CIDR or address) the metrics are served to: a list, or a comma-separated string. An invalid one refuses the start |
 | `token` | none | When set, the scraper must also send `Authorization: Bearer <token>` |
+| `url` | `/metrics` | Route of the metrics |
+| `prefix` | `""` | Prefix of the name of every metric |
+| `labels` | `{}` | Labels added to every metric |
+| `includeNodeMetrics` | `true` | Metrics of the Node.js process (memory, event loop, garbage collection) |
+| `includeRequestMetrics` | `true` | The `http_*` metrics of the requests, below |
+| `partitionHistogram` | `false` | Label the histograms with `handler`, `method` and `statuscode` too: one series per route |
 
 ```jsonc title="webda.config.jsonc"
 {

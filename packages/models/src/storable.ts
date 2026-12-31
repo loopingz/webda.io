@@ -34,6 +34,13 @@ export const WEBDA_GENERATED: unique symbol = Symbol.for("webda.generated");
 
 export const WEBDA_STORAGE: unique symbol = Symbol("Storage definition");
 /**
+ * Key of the type of the default public form of a model, in its type only: no object has it
+ *
+ * `Model.toDTO()` returns `this[typeof WEBDA_DTO]`. It is read as the attributes of the model in their public form,
+ * and an override may return any other object.
+ */
+export const WEBDA_DTO: unique symbol = Symbol("Default DTO");
+/**
  * Raw storage key carried (non-enumerable) by a primary key parsed from a legacy UID
  *
  * A model class may declare `static parseLegacyUID(uid: string): Record<string, any> | undefined` to accept

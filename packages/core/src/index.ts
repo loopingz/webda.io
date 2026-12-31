@@ -70,14 +70,18 @@ export {
   readPatch,
   splitPatch,
   writesOn,
+  behaviorParent,
   changesOf,
   forUpdate,
   isForUpdate,
   rawOf,
-  saveWhole
+  saveWhole,
+  settable
 } from "@webda/models";
 export type {
   AnyPathPatch,
+  BehaviorParent,
+  SettableValue,
   PatchWrites,
   PathPatch,
   PathWrite,

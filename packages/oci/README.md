@@ -14,6 +14,11 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-oci -->
+
+[![Webda OCI](https://i.ytimg.com/vi/s33Zm-EqgkY/hqdefault.jpg)](https://www.youtube.com/watch?v=s33Zm-EqgkY)
+<!-- /webda-video -->
+
 Build and push OCI container images of a Webda application without Docker.
 
 The `Webda/ContainerDeployer` adds one layer to a base image: the packaged application (the package files, its
@@ -65,14 +70,14 @@ Every string accepts the deployment templates: `${package.version}`, `${git.comm
 | `entrypoint`              | `["node", "<workdir>/node_modules/@webda/core/lib/bin/cli.js"]` | Entrypoint of the image                                                                   |
 | `cmd`                     | `["serve", "--bind", "0.0.0.0"]`                                | Arguments of the entrypoint                                                               |
 | `env`                     | `{ "NODE_ENV": "production" }`                                  | Environment variables                                                                     |
-| `labels`                  |                                                                 | Labels added to the default OCI ones                                                      |
+| `labels`                  | `{}` | Labels added to the default OCI ones                                                      |
 | `user`                    | the base image one                                              | User the container runs as                                                                |
 | `exposedPorts`            | `["18080/tcp"]`                                                 | Exposed ports                                                                             |
 | `platforms`               | `["linux/amd64"]`                                               | Platforms to build, several produce a multi-platform index                                |
 | `output`                  | `.webda/oci/${deployer.name}`                                   | OCI layout folder, or a tar archive when ending with `.tar`                               |
 | `mtime`                   | `SOURCE_DATE_EPOCH`, or `0`                                     | Modification time of the files and creation time of the image                             |
-| `credentials`             |                                                                 | Credentials per registry host, override `~/.docker/config.json`                           |
-| `insecureRegistries`      |                                                                 | Registries reached over plain http (`localhost` always is)                                |
+| `credentials`             | `{}` | Credentials per registry host, override `~/.docker/config.json`                           |
+| `insecureRegistries`      | `[]` | Registries reached over plain http (`localhost` always is)                                |
 | `allowedRegistryHosts`    |                                                                 | Hosts a registry may redirect to or name as its token service, any public host when unset |
 | `allowedRegistryNetworks` |                                                                 | Networks those hosts may be in on top of the public addresses (`10.0.0.0/8`)              |
 

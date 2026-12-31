@@ -62,6 +62,7 @@ Use [@webda/fail2ban](../Modules/fail2ban/README.md) to detect brute-force or sc
 | Topic | Guide |
 | --- | --- |
 | **Production Checklist** | [Production Hardening Checklist](./ProductionHardening.md) — required settings and multi-replica shared stores |
+| **Operations** | [Running in production](../Deployments/Production.md) — starting the server, limits, health, graceful stop, logs and metrics |
 | **Authentication & MFA** | [Authentication](./Authentication.md) — email/password, OAuth providers, TOTP/SMS MFA, account linking |
 | **Session Cookies** | [Cookie Configuration](./CookieConfiguration.md) — signed/encrypted cookies, `SameSite`, lifetimes, revocation |
 | **CORS & CSRF** | [CORS](./CORS.md) — origin allowlists, preflight, and CSRF protection |

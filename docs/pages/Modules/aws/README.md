@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/aws"
 ---
-
 # aws
 
 <!-- webda-video:webda-aws -->
@@ -106,6 +105,8 @@ An empty text and a `null` are not values of a key of an index: the attribute is
 | `hostHeader`            | none                | Header the `trustedProxies` write the public host in                                                       |
 | `schemeHeader`          | `X-Forwarded-Proto` | Header the `trustedProxies` write the scheme of the client in                                              |
 | `allowedLaunchServices` | none                | Services a `launch` event may call, see below                                                              |
+| `lambdaRequestHeader` | none | Response header that receives the id of the Lambda request |
+| `waitForEmptyEventLoop` | `false` | Value of `callbackWaitsForEmptyEventLoop`: wait for the pending timers and connections before the invocation ends |
 
 It serves the requests of an API Gateway in the payload format 1.0 (always the one of a REST API) and of an Application
 Load Balancer. A request in another format, such as the 2.0 of a function URL, is answered 501: set the payload format
@@ -128,6 +129,18 @@ user nor permission check. It is refused, and the invocation fails, unless `allo
 - `"unsafe-any-service"`, instead of the list, allows every public method of every service.
 
 The log of the function has the value that allows a refused event, the caller does not receive it.
+
+```json
+{
+  "services": {
+    "JobsRunner": {
+      "type": "Webda/LambdaCaller",
+      "arn": "arn:aws:lambda:eu-west-1:123456789012:function:my-app-jobs",
+      "actions": ["AsyncOperationAction", "AsyncWebdaAction"]
+    }
+  }
+}
+```
 
 A `LambdaCaller` runs the jobs of an `AsyncJobService` with the event `Jobs.runAsyncOperationAction`, where `Jobs` is the
 name of the service. The function only runs a job that exists, see
@@ -164,6 +177,9 @@ Otherwise a proxy listed in `trustedProxies` gives the scheme (`X-Forwarded-Prot
 what its client sent. To give the public host, have the proxy write it in a header of its own on every request, and name
 this header in `hostHeader`: with CloudFront, a custom header of the origin replaces the one of the viewer.
 
+Without the public host, the pages of the site itself are another origin for the API: their requests that change something
+are refused with 403. List the origin of the site in `website` or in `csrfOrigins`.
+
 CloudFront removes the `X-Forwarded-Proto` of its viewer. The scheme the viewer used is in `CloudFront-Forwarded-Proto`,
 only when the origin request policy of the distribution adds this header: name it in `schemeHeader` once it does. It is
 not read otherwise, as the AWS documentation does not say what a distribution that does not add it does with one its
@@ -174,8 +190,84 @@ instead, and name that one.
 > of your gateway. Do not list them, nor set `hostHeader`, unless the gateway refuses the requests that do not come from
 > your distribution, for example with a secret header the distribution adds and the gateway or its firewall checks.
 
+## Secrets Manager as a configuration source
+
+`Webda/AWSSecretsManager` reads the configuration of the application from a secret: a JSON document with the
+`services` and `parameters` sections of a [configuration source](../../Concepts/Services/ConfigurationService.md).
+Secrets Manager does not notify its changes: the secret is read again at each `checkInterval` of the configuration
+service.
+
+```json
+{
+  "services": {
+    "AWSSecretsManager": {
+      "type": "Webda/AWSSecretsManager",
+      "region": "eu-west-1"
+    },
+    "Configuration": {
+      "type": "Webda/ConfigurationService",
+      "sources": ["AWSSecretsManager:my-app/production"],
+      "checkInterval": "10m"
+    }
+  }
+}
+```
+
+| Parameter     | Type   | Default                       | Required | Description                                                    |
+| ------------- | ------ | ----------------------------- | -------- | -------------------------------------------------------------- |
+| `region`      | string | `"us-east-1"`                 | No       | AWS region                                                     |
+| `endpoint`    | string | —                             | No       | Custom endpoint (LocalStack)                                   |
+| `credentials` | object | the AWS environment variables | No       | Static credentials. Can be encrypted with `webda config encrypt` |
+
+The service also reads and writes secrets from your code: `get(id)`, `put(id, value)`, `create(id, values)` and
+`delete(id)`, with JSON values.
+
+## CloudWatchLogger
+
+`Webda/CloudWatchLogger` sends the logs of the application to a stream of a CloudWatch Logs group. The group is created
+when it does not exist, and each process writes to its own stream. The lines are sent at the end of each request and
+when the service stops, with their secrets [redacted](../core/Logging.md#redaction).
+
+```json
+{
+  "services": {
+    "CloudWatchLogger": {
+      "type": "Webda/CloudWatchLogger",
+      "logGroupName": "/my-app/production",
+      "logLevel": "INFO"
+    }
+  }
+}
+```
+
+| Parameter             | Type    | Default       | Required | Description                                                          |
+| --------------------- | ------- | ------------- | -------- | -------------------------------------------------------------------- |
+| `logGroupName`        | string  | —             | Yes      | Log group that receives the stream                                   |
+| `logLevel`            | string  | `"INFO"`      | No       | Lowest level sent: `ERROR`, `WARN`, `INFO`, `DEBUG` or `TRACE`       |
+| `logStreamNamePrefix` | string  | —             | No       | Prefix of the name of the stream, followed by a random UUID          |
+| `singlePush`          | boolean | —             | No       | Send each line as soon as it is logged                               |
+| `kmsKeyId`            | string  | —             | No       | KMS key of the log group, when the service creates it                |
+| `tags`                | object  | —             | No       | Tags of the log group, when the service creates it                   |
+| `region`              | string  | `"us-east-1"` | No       | AWS region                                                           |
+| `endpoint`            | string  | —             | No       | Custom endpoint (LocalStack)                                         |
+| `credentials`         | object  | the AWS environment variables | No | Static credentials. Can be encrypted with `webda config encrypt` |
+
+## Commands
+
+The `route53` and `copyTable` commands need no service in the configuration: the command line adds `Webda/AWSCommands`
+when the module is installed. `aws package` is the command of a `Webda/LambdaPackager` unit of a
+[deployment](../../Deployments/AWS.md).
+
+| Command                                              | Does                                                                              |
+| ---------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `webda -d <deployment> aws package`                  | Packages the application as a Lambda zip, with the configuration of the deployment |
+| `webda aws route53 export --domain <d> --file <f>`   | Writes the records of a hosted zone to a `.json` or `.yml` file                   |
+| `webda aws route53 import --file <f>`                | Creates or updates the records of an exported file                                |
+| `webda aws route53 sync --file <f> [--pretend]`      | Same, and removes the records that are not in the file; `--pretend` only lists them |
+| `webda aws copyTable --sourceTable <a> --targetTable <b>` | Copies every item of a DynamoDB table into another one                       |
+
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/aws/`.
+- API reference: [webda.io/typedoc/aws](/typedoc/aws/)
 - Source: [`packages/aws`](https://github.com/loopingz/webda.io/tree/main/packages/aws)
-- Related: [`@webda/core`](https://github.com/loopingz/webda.io/tree/main/packages/core) for Store, Queue, and Binary base classes; [`@webda/async`](https://github.com/loopingz/webda.io/tree/main/packages/async) for job orchestration using SQSQueue.
+- Related: [`@webda/core`](../core/README.md) for Store, Queue, and Binary base classes; [`@webda/async`](../async/README.md) for job orchestration using SQSQueue.

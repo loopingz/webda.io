@@ -14,6 +14,10 @@ This module is part of Webda Application Framework that allows you to quickly de
 
 <!-- README_HEADER -->
 
+<!-- webda-video:webda-otel -->
+[![Webda OpenTelemetry](https://i.ytimg.com/vi/WUYRaiYOBNE/hqdefault.jpg)](https://www.youtube.com/watch?v=WUYRaiYOBNE)
+<!-- /webda-video -->
+
 > OpenTelemetry integration for Webda — exports traces, metrics, and logs to any OTLP-compatible backend (Jaeger, Prometheus, Grafana, Datadog, etc.) with zero instrumentation code.
 
 ## When to use it
@@ -177,7 +181,7 @@ async function expensiveOperation(): Promise<void> {
 
 ## Reference
 
-- API reference: see the auto-generated typedoc at `docs/pages/Modules/otel/`.
+- API reference: [webda.io/typedoc/otel](https://webda.io/typedoc/otel/)
 - Source: [`packages/otel`](https://github.com/loopingz/webda.io/tree/main/packages/otel)
 - Related: [`@webda/workout`](../workout) for the Webda logging system whose output this module exports; [`@webda/debug`](../debug) for local development tracing without an OTLP backend.
 

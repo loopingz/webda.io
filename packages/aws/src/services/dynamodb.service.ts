@@ -8,6 +8,7 @@ import {
 import { DynamoDBDocument } from "@aws-sdk/lib-dynamodb";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
+  AlreadyExistsError,
   Command,
   RawRowNotFound,
   EventRepository,
@@ -20,6 +21,7 @@ import {
   secondKeyPrefix,
   Store,
   ModelNotFoundError,
+  NotANumberError,
   StoreNotFoundError,
   StoreParameters,
   UpdateConditionFailError,
@@ -815,7 +817,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
         });
       } catch (err) {
         if (err instanceof ConditionalCheckFailedException) {
-          throw new Error(`Already exists: ${key}`);
+          throw new AlreadyExistsError(key);
         }
         throw err;
       }
@@ -1120,30 +1122,75 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       if (!entries.length) {
         return;
       }
-      const ExpressionAttributeNames = { "#k": KEY_ATTRIBUTE };
-      const ExpressionAttributeValues = {};
-      const adds = entries.map((p, i) => {
-        ExpressionAttributeValues[`:v${i}`] = p.value;
-        return `${this.attributePath(p.property, ExpressionAttributeNames, `a${i}_`)} :v${i}`;
-      });
-      const params: any = {
-        TableName: this.table,
-        Key: { [KEY_ATTRIBUTE]: key },
-        UpdateExpression: "ADD " + adds.join(", "),
-        ConditionExpression: "attribute_exists(#k)",
-        ExpressionAttributeValues,
-        ExpressionAttributeNames
-      };
-      if (conditionField) {
-        this.setWriteCondition(params, condition, conditionField);
+      const names = entries.map(({ property }) => property).join(", ");
+      if (entries.some(({ value }) => typeof value !== "number")) {
+        throw new NotANumberError(names);
       }
-      this.withUpdateDate(params);
-      await this.writeItem(
-        "update",
-        located,
-        () => params,
-        () => this.refusedWrite(key, Boolean(conditionField), conditionField, condition)
-      );
+      const refused = this.refusedWrite(key, Boolean(conditionField), conditionField, condition);
+      // DynamoDB adds to a number or to an attribute that is not there, and refuses any other value
+      let over: unknown[] = entries.map(() => undefined);
+      for (let attempt = 0; ; attempt++) {
+        const ExpressionAttributeNames = { "#k": KEY_ATTRIBUTE };
+        const ExpressionAttributeValues = {};
+        const conditions = ["attribute_exists(#k)"];
+        const clauses: { ADD: string[]; SET: string[] } = { ADD: [], SET: [] };
+        entries.forEach((p, i) => {
+          const path = this.attributePath(p.property, ExpressionAttributeNames, `a${i}_`);
+          ExpressionAttributeValues[`:v${i}`] = p.value;
+          if (over[i] === null) {
+            // A stored null counts from zero: it is replaced, as long as it is still there
+            clauses.SET.push(`${path} = :v${i}`);
+            conditions.push(`attribute_type(${path}, :null)`);
+            ExpressionAttributeValues[":null"] = "NULL";
+          } else {
+            clauses.ADD.push(`${path} :v${i}`);
+          }
+        });
+        const params: any = {
+          TableName: this.table,
+          Key: { [KEY_ATTRIBUTE]: key },
+          UpdateExpression: clauses.SET.length ? `SET ${clauses.SET.join(", ")}` : "",
+          ConditionExpression: conditions.join(" AND "),
+          ExpressionAttributeValues,
+          ExpressionAttributeNames
+        };
+        if (conditionField) {
+          this.setWriteCondition(params, condition, conditionField);
+        }
+        this.withUpdateDate(params);
+        if (clauses.ADD.length) {
+          params.UpdateExpression = `${params.UpdateExpression} ADD ${clauses.ADD.join(", ")}`.trim();
+        }
+        try {
+          await this.writeItem(
+            "update",
+            located,
+            () => params,
+            () => refused
+          );
+          return;
+        } catch (err: any) {
+          const raced = err === refused && over.includes(null);
+          if ((err?.name !== "ValidationException" && !raced) || attempt >= 3) {
+            throw err;
+          }
+          const { Item } = await this.client.get({
+            TableName: this.table,
+            Key: { [KEY_ATTRIBUTE]: key },
+            ConsistentRead: true
+          });
+          const stored = entries.map(({ property }) =>
+            property.split(".").reduce((value: any, name) => value?.[name], Item)
+          );
+          if (stored.some(value => value !== undefined && value !== null && typeof value !== "number")) {
+            throw new NotANumberError(names);
+          }
+          if (!stored.includes(null) && !raced) {
+            throw err;
+          }
+          over = stored;
+        }
+      }
     });
   }
 

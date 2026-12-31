@@ -145,7 +145,8 @@ export class SmsMfaService extends SecondFactorService<SmsMfaParameters> {
   }
 
   /**
-   * Send a new code to the factor phone, replacing the previous one
+   * Store a new code for the factor phone, replacing the previous one; it is sent once the factor is written, so
+   * that of the requests asking for a code together only one sends an SMS
    * @param mfa - the MFA behavior
    * @param _owner - the object holding it
    * @returns the masked phone and the code lifetime in seconds
@@ -168,9 +169,12 @@ export class SmsMfaService extends SecondFactorService<SmsMfaParameters> {
     const hash = await useCrypto().hmac(this.signedCode(mfa, data.phone, expiresAt, code));
     await factor!.data.set({ phone: data.phone, hash, expiresAt, sentAt: now });
     const app = this.parameters.app ?? useApplication()?.getPackageDescription()?.name ?? "Webda";
-    await this.sender.send(
-      data.phone,
-      this.parameters.message.replace(/\{(code|app)\}/g, (_match, key) => (key === "code" ? code : app))
+    const message = this.parameters.message.replace(/\{(code|app)\}/g, (_match, key) => (key === "code" ? code : app));
+    // Sent by the request that writes the code: requests that read the same `sentAt` together send one SMS
+    mfa.sendOnceWritten(
+      () => this.sender.send(data.phone, message),
+      // Not sent: the former code and its date stay, the next request is not delayed
+      () => factor!.data.set(data)
     );
     return { phone: maskPhone(data.phone), expiresIn };
   }

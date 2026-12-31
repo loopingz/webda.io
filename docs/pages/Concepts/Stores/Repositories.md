@@ -89,7 +89,9 @@ option that loads the models behind the links with one read per linked model: se
 [Loading the linked models](../../Modules/models/Relationships.md#loading-the-linked-models).
 
 `WebdaError.isNotFound(err)` is true for a `ModelNotFoundError` and for a `WebdaError.NotFound`. A write on a missing
-key (`patch`, `incrementAttributes`, ...) throws `StoreNotFoundError`, as before.
+key (`patch`, `incrementAttributes`, ...) throws `StoreNotFoundError`, which is a `ModelNotFoundError` too: it answers
+a request with a `404`. `create()` on a taken key throws `AlreadyExistsError` (`409`), and a write whose condition does
+not hold `UpdateConditionFailError` (`412`), in every store.
 
 ### Reading several keys
 

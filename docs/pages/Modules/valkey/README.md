@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/valkey"
 ---
-
 # valkey
 
 > Store, queue and pub/sub on [Valkey](https://valkey.io) for Webda: objects and messages shared by every instance of an application, with the server you may already run as a cache.
@@ -84,9 +83,9 @@ The server keeps the data as its [persistence](https://valkey.io/topics/persiste
 | `maxDeliveries`     | number | `0`       | No       | Deliveries of a message before it is moved to `deadLetterQueue`, `0` for no limit    |
 | `deadLetterQueue`   | string | —         | No       | Queue service that receives the messages delivered `maxDeliveries` times             |
 
-The messages are entries of a [stream](https://valkey.io/topics/streams-intro/). A message goes to one worker of the group, and is removed from the stream once the worker has processed it. A worker that stops before that leaves the message pending: after `visibilityTimeout` another worker takes it. So a message is delivered **at least once**, and a slow worker can see its message processed twice: set `visibilityTimeout` above the longest processing time, and make the processing safe to repeat. A message that always fails is delivered forever unless `maxDeliveries` is set: see [Queues and poison messages](../core/Queues.md).
+The messages are entries of a [stream](https://valkey.io/topics/streams-intro/). A message goes to one worker of the group, and is removed from the stream once the worker has processed it. A worker that stops before that leaves the message pending: after `visibilityTimeout` another worker takes it. So a message is delivered **at least once**, and a slow worker can see its message processed twice: set `visibilityTimeout` above the longest processing time, and make the processing safe to repeat. A message that always fails is delivered forever unless `maxDeliveries` is set: see [Queues and poison messages](https://webda.io/docs/Modules/core/Queues).
 
-`size()` counts the messages waiting and the ones being processed. The parameters of every queue (`maxConsumers`, `workerParallelism`, `workerDelayer`, `idleDelayer`) apply.
+`size()` counts the messages waiting and the ones being processed. The parameters of [every queue](../../Concepts/Services/Queues.md#worker-parameters) (`maxConsumers`, `workerParallelism`, `workerDelayer`, `idleDelayer`) apply.
 
 ## ValkeyPubSub
 
@@ -136,4 +135,4 @@ The tests need a server: `podman run -p 6379:6379 valkey/valkey:8`, or another a
 ## Reference
 
 - Source: [`packages/valkey`](https://github.com/loopingz/webda.io/tree/main/packages/valkey)
-- Related: [`@webda/core`](../core) for the `Store`, `Queue` and `PubSubService` base classes, [`@webda/amqp`](../amqp) for the same services on RabbitMQ.
+- Related: [`@webda/core`](../core/README.md) for the `Store`, `Queue` and `PubSubService` base classes, [`@webda/amqp`](../amqp/README.md) for the same services on RabbitMQ.

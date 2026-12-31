@@ -221,7 +221,7 @@ export class User extends UuidModel {
     for (const key of Object.keys(this)) {
       json[key] = (this as any)[key];
     }
-    Object.assign(json, (this as any)[WEBDA_STORAGE]);
+    Object.assign(json, this[WEBDA_STORAGE]);
     delete json.email;
     let viewer: string | undefined;
     try {

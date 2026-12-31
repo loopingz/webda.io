@@ -271,7 +271,7 @@ describe("SQLRepository", () => {
     const { repo, sql, last } = make();
     await repo.query("n < 2 AND s != 'x' AND tags CONTAINS 'x' AND s LIKE 'a%' AND b IS NULL");
     expect(sql()[1]).toBe(
-      'SELECT * FROM items WHERE TYPED(V(n),number) < 2 AND (T(s) <> ?1 AND T(s) IS NOT NULL) AND V(tags) HAS "x" AND T(s) LIKE ?2 AND T(b) IS NULL ORDER BY uuid LIMIT 1000'
+      'SELECT * FROM items WHERE TYPED(V(n),number) < 2 AND (T(s) <> ?1 AND T(s) IS NOT NULL) AND V(tags) HAS "x" AND (T(s) LIKE ?2 AND NOT V(s) IS array) AND T(b) IS NULL ORDER BY uuid LIMIT 1000'
     );
     expect(last().values).toEqual(["x", "a%"]);
   });
@@ -329,8 +329,8 @@ describe("SQLRepository", () => {
 
   it("reports missing rows and failed write conditions", async () => {
     const { repo } = make(0);
-    await expect(repo.update({ uuid: "a", name: "b" })).rejects.toThrow(UpdateConditionFailError);
-    await expect(repo.patch("a", { name: "b" })).rejects.toThrow(UpdateConditionFailError);
+    await expect(repo.update({ uuid: "a", name: "b" })).rejects.toThrow(StoreNotFoundError);
+    await expect(repo.patch("a", { name: "b" })).rejects.toThrow(StoreNotFoundError);
     await expect(repo.delete("a", "name", "old")).rejects.toThrow(UpdateConditionFailError);
     await expect(repo.removeAttribute("a", "name", "name", "old")).rejects.toThrow(UpdateConditionFailError);
     await expect(repo.incrementAttributes("a", { count: 1 } as any)).rejects.toThrow(StoreNotFoundError);

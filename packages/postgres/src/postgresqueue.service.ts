@@ -15,7 +15,7 @@ export class PostgresQueueParameters extends CountedQueueParameters {
    * Table name backing the queue. Auto-created on init if missing.
    *
    * @default "webda_queue"
-   * @pattern /^[a-zA-Z_][a-zA-Z0-9_]*$/
+   * @pattern ^[a-zA-Z_][a-zA-Z0-9_]*$
    * @example "myapp_queue"
    * @example "user_notifications"
    * @example "cache_invalidation"

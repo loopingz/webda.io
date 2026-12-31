@@ -22,7 +22,7 @@ Responsible for discovering modules, loading configuration, and bootstrapping th
 - **Application** -- Scans the project, parses `webda.config.json`, discovers installed Moddas (service types) and Models, and caches everything for fast startup.
 - **UnpackedApplication** -- Development-oriented variant that auto-discovers `webda.module.json` files and creates default services (Router, Registry, CryptoService, SessionManager) when missing.
 - **Configuration** -- Defines the `UnpackedConfiguration` schema (version 4) with service definitions, global parameters, and application settings.
-- **Runner** -- Orchestrates startup: creates Core from Application, initializes all services, and registers SIGINT for graceful shutdown.
+- **Runner** -- Orchestrates startup: creates Core from Application, initializes all services, and registers SIGINT and SIGTERM for graceful shutdown.
 - **Application Hooks** -- `useApplication()`, `useModel()`, `useModelId()`, `useParameters()` for accessing application state from anywhere in the call stack.
 
 ### Core Runtime

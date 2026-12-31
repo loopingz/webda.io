@@ -226,6 +226,16 @@ class RelationsTest {
 
     // ModelLink without key set
     const link = new ModelLink(TestSimpleModel);
+    // 0 and false are keys
+    for (const key of [0, false]) {
+      const numbered: any = new ModelLink(TestSimpleModel).set(key as any);
+      assert.strictEqual(numbered.getPrimaryKey(), key);
+      assert.strictEqual(numbered.toJSON(), key);
+      assert.strictEqual(numbered.toString(), String(key));
+      assert.strictEqual(new ModelRef(key as any, undefined as any).getPrimaryKey(), key);
+      assert.strictEqual(await numbered.getOrNull(), null);
+    }
+    assert.strictEqual(await new ModelLink(TestSimpleModel).set("").getOrNull(), null);
     assert.throws(() => link.getPrimaryKey(), /Relation key is not initialized/);
     assert.throws(() => link.toJSON(), /Relation key is not initialized/);
     assert.throws(() => link.toString(), /Relation key is not initialized/);
@@ -713,6 +723,28 @@ class RelationsTest {
     // toJSON with falsy data (|| {} branch)
     const mapFalsy = new ModelRefCustomMap<TestSimpleModel, any>("test" as any, repo as any, false as any);
     assert.deepStrictEqual(mapFalsy.toJSON(), {});
+  }
+
+  @test
+  async modelRefCustomSerializesItsCurrentData() {
+    const repo = new MemoryRepository<typeof TestSimpleModel>(TestSimpleModel, ["uuid"]);
+    registerRepository(TestSimpleModel, repo);
+    const data = { uuid: "u1", role: "a" };
+    const ref: any = new ModelLinksArray<TestSimpleModel, any>(repo as any, [data]).at(0);
+    ref.role = "b";
+    ref.since = 2024;
+    // What the application changed, not what the reference was built with
+    assert.deepStrictEqual(ref.toJSON(), { uuid: "u1", role: "b", since: 2024 });
+    assert.strictEqual(JSON.stringify([ref]), '[{"uuid":"u1","role":"b","since":2024}]');
+    delete ref.since;
+    assert.deepStrictEqual(ref.toJSON(), { uuid: "u1", role: "b" });
+    // The data given are left as they were
+    assert.deepStrictEqual(data, { uuid: "u1", role: "a" });
+    const map: any = new ModelRefCustomMap<TestSimpleModel, any>("u1" as any, repo as any, { role: "a" });
+    map.role = "c";
+    assert.deepStrictEqual(map.toJSON(), { role: "c" });
+    // Data that are not an object are returned as they are
+    assert.strictEqual(new ModelRefCustomMap<TestSimpleModel, any>("u1" as any, repo as any, 5 as any).toJSON(), 5);
   }
 
   @test

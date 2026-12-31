@@ -13,6 +13,7 @@ import { SimpleOperationContext } from "../contexts/simplecontext.js";
 import * as WebdaError from "../errors/errors.js";
 import { hasSchema, registerSchema } from "../schemas/hooks.js";
 import { runWithContext } from "../contexts/execution.js";
+import { runDryRun } from "../contexts/dryrun.js";
 import { Session } from "../session/session.js";
 import { RESTOperationsTransport, RESTOperationsTransportParameters } from "../rest/restoperationstransport.service.js";
 
@@ -901,8 +902,7 @@ class DomainServiceBehaviorOperationsTest extends WebdaApplicationTest {
         const context = new OperationContext();
         await context.init();
         context.setParameters({ uuid: "user-mfa-2" });
-        context.setExtension("dryRun", true);
-        await callOperation(context, operation);
+        await runDryRun(() => callOperation(context, operation));
       };
       await assert.rejects(() => dry("User.Mfa.Set"), WebdaError.Forbidden);
       await dry("User.Mfa.Verify");

@@ -735,8 +735,10 @@ class WorkflowServiceTest extends WorkflowTestBase {
       assert.strictEqual(this.service.resolveFlow("Ghost.Op"), undefined);
       assert.strictEqual(this.service.getFlowVersion("Ghost.Op", "v"), undefined);
       assert.strictEqual(this.service.storedRunAs("Ghost.Op"), undefined);
-      // The lookup left an empty entry in the services map: the target resolution skips it
-      assert.ok("Ghost" in useCore().getServices());
+      // The lookup of a service that is not configured leaves nothing behind
+      assert.ok(!("Ghost" in useCore().getServices()));
+      // An empty entry in the services map: the target resolution skips it
+      (useCore().getServices() as any).Ghost = undefined;
       assert.strictEqual(
         this.service.resolveTarget({ class: "FlowTestService", method: "whoAmI" }).operation,
         "FlowTest.WhoAmI"

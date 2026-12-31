@@ -331,10 +331,10 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
    * @param ...args any arguments to pass to the toPublicJSON method
    * @param _encoding - the encoding to use
    * @param _cb - the callback function
-   * @returns true if the condition is met
+   * @returns false when there is nothing to write (`undefined` or `null`): `0`, `false` and `""` are written
    */
   public write(output: Output, _encoding?: string, _cb?: (error: Error) => void): boolean {
-    if (!output) {
+    if (output === undefined || output === null) {
       return false;
     }
     if (typeof output === "object" && !(output instanceof Buffer)) {

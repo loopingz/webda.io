@@ -512,6 +512,18 @@ class ContextAppTest extends WebdaAsyncStorageTest {
     // Write with undefined/null returns false
     assert.strictEqual(ctx.write(undefined), false);
     assert.strictEqual(ctx.write(null), false);
+    assert.strictEqual(ctx.getOutput(), undefined);
+    // A falsy value is a value
+    for (const [value, written] of [
+      [0, "0"],
+      [false, "false"],
+      ["", ""]
+    ] as const) {
+      ctx.resetResponse();
+      assert.strictEqual(ctx.write(value as any), true);
+      assert.strictEqual(ctx.getOutput(), written);
+    }
+    ctx.resetResponse();
     // Write an object
     assert.strictEqual(ctx.write({ key: "value" }), true);
     assert.ok(ctx.getOutput().includes("key"));

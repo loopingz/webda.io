@@ -1606,6 +1606,8 @@ async function executeOperation(
   const callerSubject = context.getExtension(DECLARED_SUBJECT);
   context.setExtension(DECLARED_SUBJECT, undefined);
 
+  // Dry for this call and the ones it makes, not for the next call on the same context
+  const callerDry = context.getExtension("dryRun");
   const isDry = resolveDryRun(context, operationId);
   const prevRequestedDry = context.getExtension("requestedDryRun");
   if (isDry) {
@@ -1763,6 +1765,9 @@ async function executeOperation(
     context.setExtension("operationDisabled", undefined);
     context.setExtension("event", undefined);
     context.setExtension(DECLARED_SUBJECT, callerSubject);
+    if (isDry) {
+      context.setExtension("dryRun", callerDry);
+    }
     if (!isDry && prevRequestedDry === true) {
       context.setExtension("requestedDryRun", prevRequestedDry);
     }

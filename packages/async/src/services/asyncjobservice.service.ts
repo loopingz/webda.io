@@ -1192,9 +1192,25 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
   }
 
   /**
+   * Launch an action whose time has come; one that cannot be launched (its queue refuses the message) stays
+   * scheduled, so the next tick launches it
+   * @param action - the action, obtained for update
+   */
+  protected async launchScheduled(action: AsyncAction): Promise<void> {
+    try {
+      await this.launchAction(action);
+    } catch (err) {
+      this.log("ERROR", `Cannot launch the scheduled action ${action.uuid}: it stays scheduled`, err);
+      action.status = "SCHEDULED";
+      await action.save();
+    }
+  }
+
+  /**
    * Manage scheduled actions and crontab actions
    *
-   * The crons are scheduled on the cluster leader only: each tick launches one action across the replicas
+   * The crons are scheduled, and the actions that are due are launched, on the cluster leader only: each one is
+   * launched once across the replicas. A failure to read or to launch them is logged and the loop goes on.
    * @returns a cancelable loop promise
    */
   @Command("async scheduler", { description: "Launch the async actions scheduler" })
@@ -1222,12 +1238,16 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       async () => {
         let time = Date.now();
         time -= time % this.parameters.schedulerResolution;
-        // Queue all actions
-        await Promise.all(
-          (await this.model.query(`status = 'SCHEDULED' AND scheduled < ${time + 1}`)).results.map(a =>
-            this.launchAction(a.forUpdate())
-          )
-        );
+        // One scheduler launches them: two would each launch every action that is due
+        if (useCluster().isLeader()) {
+          try {
+            const due = (await this.model.query(`status = 'SCHEDULED' AND scheduled < ${time + 1}`)).results;
+            await Promise.all(due.map(action => this.launchScheduled(action.forUpdate())));
+          } catch (err) {
+            // The next tick tries again
+            this.log("ERROR", "Cannot launch the scheduled actions", err);
+          }
+        }
         time += this.parameters.schedulerResolution;
         // Wait for next scheduler resolution
         if (time > Date.now()) {

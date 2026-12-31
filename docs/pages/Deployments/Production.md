@@ -7,6 +7,9 @@ sidebar_label: Running in production
 What to check before an application takes real traffic. Each point says what the framework does by default and names
 the page that describes it.
 
+The [Production Hardening Checklist](../Security/ProductionHardening.md) is the security side of this page: the
+settings to verify one by one.
+
 ## Start it with `webda serve`
 
 - [ ] The process runs `webda serve`, not `webda debug` and not `webda serve --devMode`. In debug mode the OpenAPI

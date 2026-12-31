@@ -1,6 +1,7 @@
 import {
   canCallOperation,
   formatScope,
+  isOperationEnabled,
   probeOperation,
   Session,
   SimpleOperationContext,
@@ -126,6 +127,22 @@ export async function toolAccess(context: SimpleOperationContext, operationId: s
   const widened = detachedCopy(context.getSession());
   widened.scopes = union(widened.scopes ?? [], [operationId]);
   return (await probeOperation(sessionContext(widened), operationId)) === true ? "out_of_scope" : "denied";
+}
+
+/**
+ * Report the call of a tool its caller may not call, as `callOperation` reports a refusal on the other transports: the
+ * refusal, then the failure the audit records. A tool disabled by a feature flag does not exist for this caller: as
+ * on the other transports, calling it is not a refusal
+ * @param context - the context of the caller
+ * @param operationId - the operation of the tool
+ */
+async function reportRefusal(context: SimpleOperationContext, operationId: string): Promise<void> {
+  if (!(await isOperationEnabled(context, operationId))) {
+    return;
+  }
+  const error = new WebdaError.Forbidden(`${operationId} is refused`);
+  await waitCoreEvent("Webda.OperationRefused", { context, operationId, error });
+  await waitCoreEvent("Webda.OperationFailure", { context, operationId, error, duration: 0 });
 }
 
 /**
@@ -297,7 +314,7 @@ export function createMcpServer(options: McpServerOptions): Server {
     const context = sessionContext(session);
     const access = entry ? await toolAccess(context, entry.operationId) : "denied";
     if (entry && access !== "allowed") {
-      await waitCoreEvent("Webda.OperationRefused", { context, operationId: entry.operationId });
+      await reportRefusal(context, entry.operationId);
     }
     if (access === "out_of_scope") {
       throw insufficientScopeError(session, entry!.operationId);

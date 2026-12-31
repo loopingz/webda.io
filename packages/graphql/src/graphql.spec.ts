@@ -15,6 +15,7 @@ import {
   callOperation,
   loadModelForAction,
   queryModelWithPermissions,
+  registerOperation,
   registerOperationAuthorizer,
   registerRepository,
   registerUserResolver,
@@ -564,6 +565,231 @@ class GraphQLServiceTest extends WebdaApplicationTest {
       assert.deepStrictEqual([seen.before, seen.failure], [[], ["Teachers.Query"]]);
     } finally {
       stop();
+    }
+  }
+
+  /**
+   * The total of a list is counted by the query operation, as its `count` input, when the selection names it
+   */
+  @test
+  async theTotalIsCountedByTheQueryOperation() {
+    await this.seed();
+    const asked: any[] = [];
+    const authorizer: OperationAuthorizer = async (_context, id, _operation, options) => {
+      if (id === "Courses.Query" && !options.probe) asked.push(options.input);
+      return true;
+    };
+    registerOperationAuthorizer(authorizer);
+    // A total is only given when the permission query of the model decides alone what its callers read
+    (Course as any).getPermissionQuery = () => ({ query: "", partial: false });
+    const { seen, stop } = this.operationEvents();
+    try {
+      let result = await this.gql(`{ Courses(query: "value >= 30") { results { uuid } total { value } } }`, "test");
+      assert.strictEqual(result.errors, undefined);
+      assert.deepStrictEqual(result.data.Courses.total, { value: 2 });
+      // One call counts and reads
+      assert.deepStrictEqual(seen.success, ["Courses.Query"]);
+      assert.deepStrictEqual(asked.splice(0), [{ query: "value >= 30", count: true }]);
+      // Through fragments too
+      result = await this.gql(
+        `query { Courses { ...Page } }
+         fragment Page on CourseQueryResult { ... on CourseQueryResult { total { value } } }`,
+        "test"
+      );
+      assert.deepStrictEqual(result.data.Courses.total, { value: 4 });
+      assert.deepStrictEqual(asked.splice(0), [{ query: "", count: true }]);
+      // Not selected: not counted
+      result = await this.gql(`{ Courses { results { uuid } } }`, "test");
+      assert.strictEqual(result.errors, undefined);
+      assert.deepStrictEqual(asked.splice(0), [{ query: "" }]);
+      // The list of a relation counts with its condition
+      seen.success.length = 0;
+      await Course.create({ uuid: "elsewhere", name: "Elsewhere", value: 50, classroom: "room2" } as any);
+      result = await this.gql(
+        `{ Classroom(uuid: "room1") { courses(query: "value > 10") { total { value } } } }`,
+        "test"
+      );
+      assert.strictEqual(result.errors, undefined);
+      assert.deepStrictEqual(result.data.Classroom.courses.total, { value: 3 });
+      assert.deepStrictEqual(seen.success.sort(), ["Classroom.Get", "Courses.Query"]);
+      assert.strictEqual(asked.splice(0)[0].count, true);
+    } finally {
+      delete (Course as any).getPermissionQuery;
+      stop();
+      unregisterOperationAuthorizer(authorizer);
+    }
+  }
+
+  /**
+   * Subscribing is one call of the operation that reads what is subscribed to; what is delivered later is not a call
+   */
+  @test
+  async subscribingIsOneOperation() {
+    // Its own repository: a subscription left by another test still listens to the previous one
+    const previous = useRepository(Course as any);
+    registerRepository(Course, new EventRepository(Course, ["uuid"], new MemoryRepository(Course, ["uuid"])) as any);
+    await Course.ref("c1").create({ name: "one", value: 10 } as any);
+    const client = await this.client("test");
+    const { seen, stop } = this.operationEvents();
+    try {
+      await this.subscribe(client, `subscription { Course(uuid: "c1") { name } }`, async (data, i) => {
+        if (i === 1) {
+          assert.deepStrictEqual([seen.before, seen.success], [["Course.Get"], ["Course.Get"]]);
+          await Course.ref("c1").patch({ name: "two" } as any);
+          return false;
+        }
+        assert.strictEqual(data.Course.name, "two");
+        return true;
+      });
+      assert.deepStrictEqual([seen.before, seen.success, seen.failure], [["Course.Get"], ["Course.Get"], []]);
+      assert.deepStrictEqual(seen.callers, [["test", "graphql"]]);
+
+      seen.before.length = seen.success.length = 0;
+      await this.subscribe(
+        client,
+        `subscription { Courses(query: "value = 10") { results { name } } }`,
+        async (data, i) => {
+          if (i === 1) {
+            assert.deepStrictEqual(seen.success, ["Courses.Query"]);
+            await Course.ref("c2").create({ name: "three", value: 10 } as any);
+            return false;
+          }
+          assert.strictEqual(data.Courses.results.length, 2);
+          return true;
+        }
+      );
+      assert.deepStrictEqual([seen.before, seen.success, seen.failure], [["Courses.Query"], ["Courses.Query"], []]);
+
+      // The events of an object: listening requires reading it, once
+      seen.before.length = seen.success.length = 0;
+      await this.subscribe(client, `subscription { CourseEvents(uuid: "c1") { test } }`, () => true);
+      assert.deepStrictEqual([seen.before, seen.success], [["Course.Get"], ["Course.Get"]]);
+
+      // Refused as the operation is: before it starts for a query that does not parse, as a failed read for a missing
+      // object
+      seen.before.length = seen.success.length = 0;
+      const syntax = await this.subscribe(
+        client,
+        `subscription { Courses(query: "value = ") { results { name } } }`,
+        () => true
+      ).catch(err => err);
+      assert.deepStrictEqual([syntax.extensions.code, syntax.message], ["BAD_USER_INPUT", "Query syntax error"]);
+      assert.deepStrictEqual([seen.before, seen.failure.splice(0)], [[], ["Courses.Query"]]);
+      const missing = await this.subscribe(client, `subscription { Course(uuid: "gone") { name } }`, () => true).catch(
+        err => err
+      );
+      assert.strictEqual(missing.extensions.code, "NOT_FOUND");
+      assert.deepStrictEqual([seen.before, seen.failure, seen.success], [["Course.Get"], ["Course.Get"], []]);
+    } finally {
+      stop();
+      await client.dispose();
+      registerRepository(Course, previous as any);
+    }
+  }
+
+  /**
+   * `Me` is the `Auth.Me` operation when a service registered it: its checks, its events, its method
+   */
+  @test
+  async meIsTheOperationOfTheCurrentUser() {
+    await this.seed();
+    const fake: any = useService("Fake" as any);
+    let called = 0;
+    fake.me = async () => {
+      called++;
+      return { entry: "public" };
+    };
+    registerOperation("Auth.Me", { service: "Fake", method: "me", input: "void", output: "void" } as any);
+    const { seen, stop } = this.operationEvents();
+    try {
+      let result = await this.gql(`{ Me { name } }`, "u2");
+      assert.strictEqual(result.errors, undefined);
+      // The fields are resolved on the user, not on what the operation answers
+      assert.deepStrictEqual(result.data.Me, { name: "User 2" });
+      assert.deepStrictEqual([seen.before, seen.success, called], [["Auth.Me"], ["Auth.Me"], 1]);
+      assert.deepStrictEqual(seen.callers, [["u2", "graphql"]]);
+      // Without user there is nothing to read
+      result = await this.gql(`{ Me { name } }`);
+      assert.deepStrictEqual([result.data.Me, called, seen.failure], [null, 1, []]);
+      // What the operation refuses is refused
+      fake.me = async () => {
+        throw new WebdaError.Forbidden("Not you");
+      };
+      result = await this.gql(`{ Me { name } }`, "u2");
+      assert.strictEqual(result.errors[0].extensions.code, "PERMISSION_DENIED");
+      assert.deepStrictEqual(seen.failure, ["Auth.Me"]);
+    } finally {
+      stop();
+      delete useInstanceStorage().operations["Auth.Me"];
+      delete fake.me;
+    }
+  }
+
+  /**
+   * A model no DomainService registered operations for is read by GraphQL itself: the same checks, under an id made
+   * of the name of its class (`Teacher.Query`, where the DomainService registers `Teachers.Query`), the same answers,
+   * and no operation event but the refusal
+   */
+  @test
+  async aModelWithoutOperationsIsCheckedTheSame() {
+    await this.seed();
+    const operations = useInstanceStorage().operations;
+    const registered = { "Teacher.Get": operations["Teacher.Get"], "Teachers.Query": operations["Teachers.Query"] };
+    assert.ok(registered["Teacher.Get"] && registered["Teachers.Query"]);
+    const refused = new Set<string>();
+    const asked: any[] = [];
+    const authorizer: OperationAuthorizer = async (_context, id, _operation, options) => {
+      asked.push([id, options.probe, options.input]);
+      return !refused.has(id);
+    };
+    // The id of the list, without a registered operation
+    const named = (id: string) => id.replace("Teacher.Query", "Teachers.Query");
+    const events: string[] = [];
+    const stops = (["BeforeOperation", "OperationSuccess", "OperationFailure", "OperationRefused"] as const).map(name =>
+      useCoreEvents(`Webda.${name}`, ({ operationId }: any) => void events.push(`${name} ${named(operationId)}`))
+    );
+    registerOperationAuthorizer(authorizer);
+    const scenario = async () => {
+      const answers: any[] = [];
+      const run = async (query: string, user?: string) => {
+        const { data, errors } = await this.gql(query, user);
+        answers.push([query, user, data, errors?.map((error: any) => [error.extensions.code, error.message])]);
+      };
+      await run(`{ Teacher(uuid: "t1") { name } }`);
+      await run(`{ Teacher(uuid: "t1") { name } }`, "test");
+      await run(`{ Teacher(uuid: "gone") { name } }`, "test");
+      await run(`{ Teachers(query: "name = 'test2'") { results { uuid } total { value } } }`, "test");
+      await run(`{ Teachers { results { uuid } } }`);
+      await run(`{ Teachers(query: "name = ") { results { uuid } } }`, "test");
+      await run(`{ Teachers(query: "DELETE WHERE name = 'test'") { results { uuid } } }`, "test");
+      for (const ids of [["Teacher.Get"], ["Teachers.Query", "Teacher.Query"]]) {
+        ids.forEach(id => refused.add(id));
+        await run(`{ Teacher(uuid: "t1") { name } }`, "test");
+        await run(`{ Teachers { results { uuid } } }`, "test");
+        refused.clear();
+      }
+      return { answers, asked: asked.splice(0), events: events.splice(0) };
+    };
+    try {
+      const served = await scenario();
+      Object.keys(registered).forEach(id => delete operations[id]);
+      const direct = await scenario();
+      assert.deepStrictEqual(direct.answers, served.answers);
+      // The authorizers are asked the same questions: a list that counts is the only difference, the operation takes
+      // the count as an input
+      const question = ([id, probe, input]: any[]) => [named(id), probe, input && { ...input, count: undefined }];
+      assert.deepStrictEqual(direct.asked.map(question), served.asked.map(question));
+      // Only the refusals are events without an operation
+      assert.ok(served.events.includes("BeforeOperation Teacher.Get"));
+      assert.deepStrictEqual(
+        direct.events,
+        served.events.filter(event => event.startsWith("OperationRefused"))
+      );
+      assert.deepStrictEqual(direct.events, ["OperationRefused Teacher.Get", "OperationRefused Teachers.Query"]);
+    } finally {
+      Object.assign(operations, registered);
+      unregisterOperationAuthorizer(authorizer);
+      stops.forEach(stop => stop());
     }
   }
 
@@ -1797,8 +2023,11 @@ class GraphQLServiceTest extends WebdaApplicationTest {
       /Current user model is not registered/
     );
 
-    // assertFilterQuery ignores unparseable queries (left to query path)
-    assert.doesNotThrow(() => this.service.assertFilterQuery("INVALID >>> QUERY"));
+    // assertFilterQuery refuses a query that does not parse, as the input of the query operation is
+    assert.throws(
+      () => this.service.assertFilterQuery("INVALID >>> QUERY"),
+      (err: any) => err.extensions.code === "BAD_USER_INPUT" && err.message === "Query syntax error"
+    );
 
     // endpoint throws if handler is not initialized
     const savedHandler = this.service.handler;

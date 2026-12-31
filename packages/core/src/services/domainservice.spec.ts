@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { getStartReads, WebdaApplicationTest } from "../test/index.js";
+import { getStartReads, WebdaApplicationTest, withUncheckedOutputs } from "../test/index.js";
 import bcrypt from "bcryptjs";
 import {
   DomainServiceParameters,
@@ -508,7 +508,7 @@ class DomainServiceTest extends WebdaApplicationTest {
   @test
   async modelGetWithUuid() {
     const { Brand, repo } = this.setupBrandRepo();
-    const uuid = "get-test-uuid";
+    const uuid = "550e8400-e29b-41d4-a716-446655440009";
     await Brand.create({ uuid, name: "GetBrand" } as any);
     const ctx = new FakeOpContext();
     await ctx.init();
@@ -569,7 +569,8 @@ class DomainServiceTest extends WebdaApplicationTest {
       ctx.setInput(JSON.stringify(input));
       await callOperation(ctx, "Brand.Patch");
     };
-    await call({ name: "Patched" });
+    // The stored object holds an attribute its schema does not describe
+    await withUncheckedOutputs(() => call({ name: "Patched" }));
     assert.deepStrictEqual(patches, [{ name: "Patched" }]);
     // A path would write inside an attribute without being checked against the schema of the model
     await assert.rejects(() => call({ "name.first": "x" }), WebdaError.BadRequest);
@@ -629,7 +630,8 @@ class DomainServiceTest extends WebdaApplicationTest {
       await ctx.init();
       ctx.newSession().login("test", "test");
       ctx.setParameters({ uuid });
-      await callOperation(ctx, "Classroom.Test");
+      // The stub answers what the action does not declare
+      await withUncheckedOutputs(() => callOperation(ctx, "Classroom.Test"));
       assert.strictEqual(ctx.getOutput(), "true");
       assert.deepStrictEqual(patches, [{ name: "Renamed" }]);
     } finally {
@@ -1144,7 +1146,8 @@ class DomainServiceTest extends WebdaApplicationTest {
       operations[id].input = name + (previous[id].endsWith("?") ? "?" : "");
     }
     try {
-      await fn();
+      // The output schema is still the one of the model, without the added property
+      await withUncheckedOutputs(fn);
     } finally {
       for (const id in previous) {
         operations[id].input = previous[id];

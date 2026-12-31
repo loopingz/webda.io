@@ -13,7 +13,7 @@ This document provides comprehensive guidance for Claude when working with the W
 - Configuration-driven architecture with resolution hierarchy
 
 **Repository**: https://github.com/loopingz/webda.io
-**Documentation**: https://docs.webda.io
+**Documentation**: https://webda.io/docs
 **License**: LGPL-3.0-only
 **Node Version**: latest security release of Node.js 24 or 26 (`engines`, refreshed with `node scripts/update-node-engines.mjs`)
 
@@ -21,7 +21,7 @@ This document provides comprehensive guidance for Claude when working with the W
 
 ```
 webda.io/                      # Monorepo root (pnpm workspaces)
-├── packages/                  # Framework packages (31+ packages)
+├── packages/                  # Framework packages (50+ packages)
 │   ├── core/                 # Core framework (Application, Services, Models, Stores, `webda` CLI)
 │   ├── models/               # Base model classes
 │   ├── aws/                  # AWS deployers (Lambda, CloudFormation, DynamoDB, S3)
@@ -53,13 +53,13 @@ webda.io/                      # Monorepo root (pnpm workspaces)
 **Design your Models first** → then create Services for non-model behavior → Framework auto-exposes as REST/GraphQL/CLI
 
 ```typescript
-// Step 1: Define your domain model (the compiler discovers it, no decorator needed)
-export class Task extends CoreModel {
-  title: string;
+// Step 1: Define your domain model (the compiler discovers *.model.ts, no decorator needed)
+export class Task extends UuidModel {
+  title!: string;
 
-  completed: boolean;
+  completed!: boolean;
 
-  owner: ModelParent<User>;
+  owner!: BelongTo<User>;
 }
 
 // Step 2: Create services for business logic (if needed)
@@ -115,8 +115,8 @@ Services follow a strict lifecycle. Respect each phase:
 export class MyService extends Service<MyServiceParameters> {
   protected connection: DatabaseConnection;
 
-  async resolve(): Promise<this> {
-    await super.resolve();
+  resolve(): this {
+    super.resolve();
     // Validate configuration
     // Resolve dependencies
     return this;
@@ -802,7 +802,7 @@ webda debug  # Starts the app on port 18080 with hot reload, debug dashboard on 
 
 ## Resources
 
-- **Main Documentation**: https://docs.webda.io
+- **Main Documentation**: https://webda.io/docs
 - **GitHub Repository**: https://github.com/loopingz/webda.io
 - **GitHub Issues**: https://github.com/loopingz/webda.io/issues
 - **Gitter Chat**: https://gitter.im/loopingz/webda

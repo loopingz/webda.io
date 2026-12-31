@@ -4,14 +4,9 @@ sidebar_position: 10
 
 # Security
 
-Webda includes some basic protection. This page gives the rules that apply everywhere; each topic has its page:
-
-- [Authentication](./Authentication.md): sessions, password and OAuth providers, second factor
-- [CORS](./CORS.md) and the [HTTP server](./HttpServer.md): accepted origins, request limits, timeouts
-- [Cookies](./CookieConfiguration.md), [client certificates](./ClientCertificate.md), [Hawk](./Hawk.md) and
-  [OIDC](./OIDC.md)
-- [Configuration secrets](./ConfigurationSecrets.md): encrypted values, never `${...}` placeholders
-- [Running in production](../Deployments/Production.md): the checklist of what to set before a deployment
+Webda v4 is **hardened by default** across transport, authentication, authorization, data serialization, and
+deployment. Start with the [Production Hardening Checklist](./ProductionHardening.md) before going live. This page
+gives the rules that apply everywhere; each topic has its dedicated guide below.
 
 ## Input sanitization
 
@@ -61,3 +56,21 @@ are removed from what clients send, on a create as on an update.
 ## Abuse protection & CAPTCHA
 
 Use [@webda/fail2ban](../Modules/fail2ban/README.md) to detect brute-force or scanning activity across transports, apply IP/user bans, and require CAPTCHA challenges (Google reCAPTCHA, Cloudflare Turnstile, hCaptcha, or custom providers) via `CaptchaService`.
+
+## Security Guides
+
+| Topic | Guide |
+| --- | --- |
+| **Production Checklist** | [Production Hardening Checklist](./ProductionHardening.md) — required settings and multi-replica shared stores |
+| **Operations** | [Running in production](../Deployments/Production.md) — starting the server, limits, health, graceful stop, logs and metrics |
+| **Authentication & MFA** | [Authentication](./Authentication.md) — email/password, OAuth providers, TOTP/SMS MFA, account linking |
+| **Session Cookies** | [Cookie Configuration](./CookieConfiguration.md) — signed/encrypted cookies, `SameSite`, lifetimes, revocation |
+| **CORS & CSRF** | [CORS](./CORS.md) — origin allowlists, preflight, and CSRF protection |
+| **HTTP Server & Proxies** | [HTTP Server Security](./HttpServer.md) — `trustedProxies`, timeouts, `maxConnections`, HSTS/security headers |
+| **mTLS** | [Client Certificates](./ClientCertificate.md) — mutual TLS and reverse-proxy client certificate forwarding |
+| **Secrets & Keys** | [Configuration Secrets](./ConfigurationSecrets.md) — `webda config encrypt`, `SecretString`, KMS key wrapping |
+| **API Signatures** | [Hawk Authentication](./Hawk.md) — HMAC request/response signing and distributed nonce replay protection |
+| **Workload Identity** | [OIDC Verification](./OIDC.md) — trusting external OIDC issuers and cross-application JWT verification |
+| **Delegated Authorization** | [OAuth 2.1 Server](../Modules/oauth/README.md) — PKCE, operation-scoped consent, device flow, token rotation |
+| **Policy Authorization** | [IAM Policies](../Modules/iam/README.md) — AWS-IAM-style Allow/Deny policies with conditions |
+| **Abuse Protection** | [Fail2Ban & CAPTCHA](../Modules/fail2ban/README.md) — IP/user rate-limiting, bans, Turnstile/hCaptcha/reCAPTCHA |

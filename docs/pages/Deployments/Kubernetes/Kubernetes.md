@@ -1,6 +1,107 @@
 # Kubernetes
 
-You can deploy directly to Kubernetes.
+Webda runs cleanly on standard Kubernetes (`Deployment` + `Service` + `Ingress`), Knative / Cloud Run (see
+[Knative](../Knative.md)), and exports `@Cron` jobs as native Kubernetes `CronJob` manifests.
+
+## Standard Deployment
+
+Build a reproducible, non-root OCI image with [`@webda/oci`](../../Modules/oci/README.md) (defaults to user `1000:1000`)
+or [Docker](../Docker.md), mount your secrets/config, and enable `healthPath` for readiness probes:
+
+```jsonc
+// deployments/production.json
+{
+  "services": {
+    "HttpServer": {
+      "healthPath": "/healthz",
+      "trustedProxies": ["10.0.0.0/8"]
+    },
+    "CryptoService": {
+      "keysFile": "/var/run/secrets/webda/keys.json"
+    }
+  }
+}
+```
+
+```yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: my-webda-app
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: my-webda-app
+  template:
+    metadata:
+      labels:
+        app: my-webda-app
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: app
+          image: ghcr.io/my-org/my-webda-app:1.0.0
+          ports:
+            - name: http
+              containerPort: 18080
+          env:
+            - name: WEBDA_DEPLOYMENT
+              value: production
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            initialDelaySeconds: 2
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: http
+            initialDelaySeconds: 5
+            periodSeconds: 15
+          volumeMounts:
+            - name: webda-keys
+              mountPath: /var/run/secrets/webda
+              readOnly: true
+      volumes:
+        - name: webda-keys
+          secret:
+            secretName: webda-keys
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: my-webda-app
+spec:
+  selector:
+    app: my-webda-app
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+```
+
+:::tip Multi-replica deployments
+When running `replicas > 1`, map `Registry`, `RevokedAccess`, `RefreshToken`, `LoginAttempts`, and (if enabled)
+OAuth/Hawk/Fail2Ban models to a shared database. See the
+[Production Hardening Checklist](../../Security/ProductionHardening.md#5-multi-replica-shared-state-critical-for-horizontal-scaling).
+:::
+
+See also:
+- [ConfigMap live configuration](./ConfigMap.md)
+- [Traefik mTLS client certificates](./Traefik-mTLS.md)
 
 ## Crons
 

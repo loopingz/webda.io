@@ -2,17 +2,11 @@ const fs = require("fs");
 
 const header = fs.readFileSync("README.header.md", "utf8");
 const footer = fs.readFileSync("README.footer.md", "utf8");
-const rootIntro =
-  "# Webda\n\n" +
-  "Webda is an application framework to quickly develop applications with all modern prerequisites: Security, " +
-  "Extensibility, GraphQL, REST, CloudNative [https://webda.io](https://webda.io)\n";
-
-function updateReadme(content, package, root = false) {
-  // A private package is not on npm: no npm badge
+function updateReadme(content, package, isRoot = false) {
+  // A private package (the repository root) is not on npm: no npm badge
   let template = package.private ? header.replace(/^\[!\[npm\].*\n/m, "") : header;
-  // The repository root is the framework, not one of its modules
-  if (root) {
-    template = template.replace(/^# .*\n\n.*\n/, rootIntro);
+  if (isRoot) {
+    template = template.replace(/^# \{\{name\}\} module/m, "# Webda.io");
   }
   const newHeader = template.replace(/{{name}}/g, package.name).replace(/{{description}}/g, package.description);
   const newFooter = footer.replace(/{{name}}/g, package.name);
@@ -33,13 +27,14 @@ function updateReadme(content, package, root = false) {
   return `${newHeader}\n<!-- README_HEADER -->\n\n${content}\n\n<!-- README_FOOTER -->\n\n${newFooter}`;
 }
 
-function handleReadme(packagePath, root = false) {
+function handleReadme(packagePath, isRoot = false) {
   const package = require(`${packagePath}/package.json`);
+  if (!isRoot && package.private) return;
   let readme = "";
   if (fs.existsSync(`${packagePath}/README.md`)) {
     readme = fs.readFileSync(`${packagePath}/README.md`, "utf8").toString();
   }
-  const newReadme = updateReadme(readme, package, root);
+  const newReadme = updateReadme(readme, package, isRoot);
   if (readme !== newReadme) {
     console.log(`Updating ${packagePath}/README.md`);
     fs.writeFileSync(`${packagePath}/README.md`, newReadme);
@@ -47,7 +42,7 @@ function handleReadme(packagePath, root = false) {
 }
 
 fs.readdirSync("../packages")
-  .filter(i => !i.startsWith(".") && fs.existsSync(`../packages/${i}/src/index.ts`))
+  .filter(i => !i.startsWith(".") && fs.existsSync(`../packages/${i}/package.json`))
   .map(packageName => {
     handleReadme(`../packages/${packageName}`);
   });

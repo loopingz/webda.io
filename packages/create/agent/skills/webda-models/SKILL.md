@@ -132,6 +132,6 @@ Editing webda.module.json or .webda/           → generated: change the model a
 
 ## Reference
 
-https://docs.webda.io
+https://webda.io/docs
 
-Written for Webda 4.0.0-beta.
+Written for Webda 4.0.

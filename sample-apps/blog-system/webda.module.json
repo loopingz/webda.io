@@ -1326,6 +1326,9 @@
             "string"
           ]
         },
+        "email": {
+          "type": "string"
+        },
         "name": {
           "type": "string"
         },
@@ -1392,6 +1395,12 @@
               "description": "Account creation date",
               "format": "date-time",
               "readonly": true,
+              "type": "string"
+            },
+            "email": {
+              "description": "Email address as its owner reads it: derived from `__email` for the current viewer (see `toJSON`), never stored",
+              "format": "email",
+              "readOnly": true,
               "type": "string"
             },
             "name": {
@@ -1509,6 +1518,12 @@
               "description": "Account creation date",
               "format": "date-time",
               "readonly": true,
+              "type": "string"
+            },
+            "email": {
+              "description": "Email address as its owner reads it: derived from `__email` for the current viewer (see `toJSON`), never stored",
+              "format": "email",
+              "readOnly": true,
               "type": "string"
             },
             "name": {
@@ -1868,6 +1883,12 @@
           "description": "Account creation date",
           "format": "date-time",
           "readonly": true,
+          "type": "string"
+        },
+        "email": {
+          "description": "Email address as its owner reads it: derived from `__email` for the current viewer (see `toJSON`), never stored",
+          "format": "email",
+          "readOnly": true,
           "type": "string"
         },
         "name": {

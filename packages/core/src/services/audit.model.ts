@@ -13,7 +13,13 @@ import { useContext } from "../contexts/execution.js";
 import type { OperationContext } from "../contexts/operationcontext.js";
 import { authenticatedSession } from "../session/session.js";
 import { hasSchema, registerSchema } from "../schemas/hooks.js";
-import { parseSubjectKey, registerOperation, serializeSubjectKey, type OperationSubject } from "../core/operations.js";
+import {
+  parseOperationQuery,
+  parseSubjectKey,
+  registerOperation,
+  serializeSubjectKey,
+  type OperationSubject
+} from "../core/operations.js";
 import { isModelRestricted } from "../models/restrict.js";
 import { isInternalModel } from "./domainservice.service.js";
 import { createOperationFilter } from "./operationstransport.js";
@@ -517,12 +523,7 @@ export class AuditService extends Service<AuditServiceParameters> {
     }
     let filter = "";
     if (q) {
-      let query: QueryValidator;
-      try {
-        query = new QueryValidator(q);
-      } catch {
-        throw new WebdaError.BadRequest("Query syntax error");
-      }
+      const query = parseOperationQuery(q);
       // A filter only: a DELETE or UPDATE must not run as its WHERE
       assertFilterOnly(query);
       assertVisibleFields(query, AuditEntry);

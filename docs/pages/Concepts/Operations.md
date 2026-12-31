@@ -374,10 +374,26 @@ GraphQL, gRPC, the generated clients). Set the `operationOutputValidation` appli
 - `"off"` or not set: no check.
 
 What is checked is the public form of the result, as JSON, against the schema named by `output` (the `Output` view of
-a model when it names a model). It costs one more pass over each result: use `"warn"` in development and in tests, and
-decide for production. Not checked: a streamed result (an async generator), bytes, what a method writes to the context
-itself, and an operation whose output is `"void"`. An output schema that cannot be compiled is reported once and
-skipped.
+a model when it names a model). It costs one more pass over each result: use `"warn"` in development, and decide for
+production. Not checked: a streamed result (an async generator), bytes, what a method writes to the context itself, an
+operation whose output is `"void"`, and the result a transport takes to build its own answer (the reads of GraphQL,
+whose schema types each field). An output schema that cannot be compiled is reported once and skipped.
+
+An object of a model is checked on the attributes it holds, not on the ones it lacks: `<Model>.Create` accepts an object
+without its required attributes, and such an object is answered as it is stored. Its types, formats and unknown
+attributes are checked.
+
+The tests check it: `WebdaApplicationTest` sets `operationOutputValidation` to `"error"` unless the configuration of
+the test sets it, so an operation that answers something else than it declares fails the test that calls it. A test
+whose objects or stubs do not follow their schema on purpose runs its calls in `withUncheckedOutputs()`:
+
+```ts
+import { withUncheckedOutputs } from "@webda/core/lib/test/index.js";
+
+declare const callLegacyOperation: () => Promise<void>;
+
+await withUncheckedOutputs(() => callLegacyOperation());
+```
 
 ## Unknown input properties
 
@@ -558,7 +574,8 @@ neither received, parsed, sanitized nor validated.
    the caller call it with some input?")
 3. The static `canAct` of the model, for a static method or a static action: an early check, which only spares the input
    of a refused caller
-4. The input is read, sanitized and validated (400, 413...)
+4. The input is read, sanitized and validated (400, 413...). A property its schema marks with `"x-webda-query": true`,
+   as the `query` of `<Models>.Query`, must be a query that parses: `Query syntax error` (400), whatever the transport
 5. Operation authorizers that need the input, with the validated input
 6. `Webda.BeforeOperation`
 7. `canAct`, which has the last word: the static one again, with all that the previous steps put on the context, or the one
@@ -583,11 +600,13 @@ import { registerOperationAuthorizer } from "@webda/core";
 import type { OperationContext } from "@webda/core";
 
 registerOperationAuthorizer(
-  Object.assign(async (context: OperationContext) => context.getSession().isLogged() || "login required", {
-    needsInput: false
-  })
+  async (context: OperationContext) => context.getSession().isLogged() || "login required",
+  { needsInput: false }
 );
 ```
+
+The option is kept on the function as its `needsInput` property, which can also be set directly
+(`Object.assign(authorizer, { needsInput: false })`).
 
 Any other authorizer is asked twice for an operation with an input. In probe mode it must answer `true` when its decision
 depends on the input, and it must not count the call:
@@ -618,6 +637,91 @@ resolved on the object, which gets its public form field by field. The events ar
 
 Over GraphQL the document is parsed before any operation is known; the arguments are sanitized and validated after the
 authorization.
+
+### Calling an operation from an operation
+
+An operation can call another one with `callOperation`. With a context of its own (`useSystem()`, a new
+`OperationContext`), the result is written on that context, where the caller reads it. On the context of its caller, the
+nested operation runs as the same caller, with the same checks and the same events, and **writes nothing**: the body of
+the context is the answer of the operation the transport called.
+
+```ts fragment
+@Operation()
+async checkout(cart: string): Promise<Receipt> {
+  let stock: StockReport;
+  // What Stock.Reserve returned, as it returned it: nothing is written on the context
+  await callOperation(useContext<OperationContext>(), "Stock.Reserve", {
+    takeResult: result => (stock = result as StockReport)
+  });
+  // The answer of the request is the receipt
+  return this.receipt(cart, stock);
+}
+```
+
+- The nested operation reads its input where its caller did: the parameters and the body of the context. To give it
+  another input, call it with a context of its own.
+- Without `takeResult` the result of the nested operation is dropped.
+- A nested call that runs dry hands its `DryRunResult` to `takeResult`.
+- `writeResult: true` asks the nested operation to answer for its caller: its result, or its `DryRunResult`, is written
+  on the context, and its chunks when it streams. The caller then returns nothing.
+- A nested operation that streams its result needs somewhere to write it: without `writeResult` or a context of its own
+  the call fails, with an error that names the operation.
+- A method that writes on the context itself (`context.write()`) is not stopped: only what `callOperation` writes
+  follows the rule.
+
+During the nested call the `operation`, `operationContext` and declared subject of the context are those of the nested
+operation; the caller gets its own back when the call returns.
+
+## The same call on every transport
+
+Every transport ends in `callOperation`: what the sections above describe does not depend on how the call came in.
+`context.getTransport()` is the only thing that tells them apart.
+
+| Stage                          | REST and `/operations` | GraphQL                              | gRPC | MCP tool                 | MCP resource | CLI, cron, async job |
+| ------------------------------ | ---------------------- | ------------------------------------ | ---- | ------------------------ | ------------ | -------------------- |
+| Feature flags                  | yes                    | yes                                  | yes  | yes, the tool is unknown | yes          | yes                  |
+| Permission, MFA, authorizers   | yes                    | yes                                  | yes  | yes, the tool is unknown | yes          | yes, as their caller |
+| Input sanitized and validated  | yes                    | yes, after the GraphQL types         | yes  | yes                      | the key      | yes                  |
+| `canAct` of the model          | yes                    | yes                                  | yes  | yes                      | yes          | yes                  |
+| Events, and the audit          | yes                    | yes                                  | yes  | yes                      | yes          | yes                  |
+| Dry mode                       | yes                    | yes                                  | yes  | yes                      | a read runs  | yes                  |
+| Output checked with its schema | yes                    | writes; a read has its GraphQL types | yes  | yes                      | yes          | yes                  |
+| `@Masked` in events and logs   | yes                    | yes                                  | yes  | yes                      | yes          | yes                  |
+
+The first five columns are what the tests of the repository compare: `sample-apps/blog-system/test/transport-parity-test.ts`
+runs one scenario on a model through its REST routes, the `/operations` route, GraphQL, gRPC and MCP tools (create,
+read, query, update, delete, an object that does not exist, an invalid input, a query that does not parse, a refusal by
+an authorizer, a refusal by `canAct`, and each write in dry mode), then asserts that the answers and the
+`Webda.BeforeOperation`, `Webda.OperationSuccess`, `Webda.OperationFailure`, `Webda.OperationRefused` and
+`Webda.OperationDryRun` events are the same. A second test compares the read of an MCP resource with the REST read.
+`packages/sdk/src/transport-parity.spec.ts` does it with the generated clients of REST, GraphQL and gRPC. The command
+line, the crons and the async jobs call `callOperation` with a context of their own, the system for the first two and
+the stored caller for a job: no test compares them with the others.
+The scenario compares the answers and the events: the feature flags, the masking and the check of the output are
+the same code for every caller, and are tested once, not per transport.
+
+What differs, on purpose:
+
+- **How a refusal is worded.** 403 over REST, `PERMISSION_DENIED` over GraphQL and gRPC, a result starting with
+  `FORBIDDEN:` for an MCP tool. A tool its caller may not call at all (permission, MFA, an authorizer that refuses
+  without the input, a token scope) is not listed and answers `Unknown tool`, as a tool that does not exist: the server
+  still emits `Webda.OperationRefused` and `Webda.OperationFailure` for it, so the audit and the rules that count
+  refusals see the same call as on the other transports.
+- **What a dry write answers.** The `DryRunResult` over REST, gRPC and MCP, the type of the mutation over GraphQL.
+- **GraphQL calls that are not one operation each.**
+  - A list with its `total` is one `<Models>.Query` call, which counts when the selection names `total`.
+  - Opening a subscription is one `<Model>.Get` or `<Models>.Query` call. What it delivers afterwards is not a new
+    call: the authorization is asked again as a renewal (see [Order of the checks](#order-of-the-checks)), without
+    events.
+  - A subscription to the events of a class reads nothing: it is authorized, and each event is checked for its
+    subscriber.
+  - `Me` calls `Auth.Me` when a service registers it, as `GET /auth/me` does: its checks, its events and its audit
+    entry. Its fields are then resolved on the user. Without a session it answers `null` and calls nothing; without
+    such an operation the authorizers are asked under the id `Auth.Me`.
+  - A model no `DomainService` exposes has no operation to call. Its queries and subscriptions ask the same checks, in
+    the same order, under the id `<Model>.<Action>`: a refusal emits `Webda.OperationRefused`, and nothing else is
+    emitted nor audited. A session waiting for its second factor is refused there, where an operation treats it as
+    anonymous.
 
 ## Rules that name operations
 

@@ -24,6 +24,7 @@ import {
   parseValue,
   validateSchema
 } from "graphql";
+import { WebdaError } from "@webda/core";
 import { GraphQLService } from "./graphql.service.js";
 import { AnyScalarType } from "./types/any.js";
 import { DateScalar } from "./types/date.js";
@@ -378,9 +379,9 @@ describe("GraphQL converter fallbacks", () => {
     const svc = service();
     expect(() => svc.assertFilterQuery(undefined as any)).not.toThrow();
     expect(() => svc.assertFilterQuery("a = 1")).not.toThrow();
-    // Whatever is thrown while checking the statement becomes a GraphQL error
+    // What refuses the statement becomes a GraphQL error
     (svc as any).assertNoStatement = () => {
-      throw "not a filter";
+      throw new WebdaError.BadRequest("not a filter");
     };
     let error: any;
     try {

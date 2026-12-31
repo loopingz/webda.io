@@ -1,4 +1,4 @@
-import { bind, QueryValidator } from "@webda/ql";
+import { bind } from "@webda/ql";
 import { operationIdSegment, TransformCase, TransformCaseType } from "@webda/utils";
 import { OperationsTransport, OperationsTransportParameters } from "../services/operationstransport.js";
 import { OperationDefinition } from "../core/icore.js";
@@ -13,7 +13,13 @@ import { emitCoreEvent, useCoreEvents } from "../events/events.js";
 import { useApplication, useParameters } from "../application/hooks.js";
 import { useCore, useModelMetadata } from "../core/hooks.js";
 import { runWithInstanceStorage, useInstanceStorage } from "../core/instancestorage.js";
-import { callOperation, canCallOperation, getOperationStreaming, readOperationBody } from "../core/operations.js";
+import {
+  callOperation,
+  canCallOperation,
+  getOperationStreaming,
+  parseOperationQuery,
+  readOperationBody
+} from "../core/operations.js";
 import { InputTimeout } from "../contexts/clock.js";
 import { DEFAULT_SANITIZE_OPTIONS } from "../contexts/sanitize.js";
 import { isOperationEnabled } from "../services/featureflags.js";
@@ -884,16 +890,10 @@ export class RESTOperationsTransport<
           if (typeof queryString !== "string") {
             throw new WebdaError.BadRequest("Query must be a string");
           }
-          let query: QueryValidator;
-          try {
-            query = new QueryValidator(queryString);
-          } catch (err) {
-            // The message of the query operation on every transport: the query is not echoed
-            throw new WebdaError.BadRequest("Query syntax error");
-          }
-
+          context.getParameters().query = queryString;
           // The parent of the route, apart from the client query: it may be an attribute a client does not see
           if (injectAttribute) {
+            const query = parseOperationQuery(queryString);
             // The parent id comes from the URL: bind it as an escaped value
             const parentKey = context.parameter(parentId);
             const model = operations[operationId].context?.model;
@@ -905,8 +905,8 @@ export class RESTOperationsTransport<
             const client = query.toString();
             query.merge(condition);
             context.setExtension(CONDITIONED_QUERY, { query: query.toString(), client, condition });
+            context.getParameters().query = query.toString();
           }
-          context.getParameters().query = query.toString();
           if (count !== undefined) {
             context.getParameters().count = count;
           }

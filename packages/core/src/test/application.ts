@@ -100,6 +100,10 @@ export class WebdaApplicationTest extends WebdaAsyncStorageTest {
     useInstanceStorage().application = app;
     await app.load();
     await this.tweakApp(app);
+    // The tests check what the operations answer against the schema they declare, unless their configuration decides
+    const configuration = app.getCurrentConfiguration();
+    configuration.parameters ??= {};
+    configuration.parameters.operationOutputValidation ??= "error";
     return new Core(app);
   }
 

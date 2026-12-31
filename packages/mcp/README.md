@@ -198,6 +198,9 @@ an application token (`aud` `webda-access`) or a token issued for another resour
   cover, so an agent can discover them and step up when it needs one. Default `false`.
 - Tools the user cannot call because of **permissions** are never listed and answer `Unknown tool`, as for a tool that
   does not exist; so do the `OAuth.*` operations, which are never delegated.
+  Such a call is still reported as a refused call of the operation (`Webda.OperationRefused`, then
+  `Webda.OperationFailure` with a `403`): the audit records it, as on the other transports. A tool disabled by a
+  feature flag is not reported.
 
 ### Request headers
 

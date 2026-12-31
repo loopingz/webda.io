@@ -34,6 +34,20 @@ function cleanDir(dir) {
   }
 }
 
+function readPackageName(packageName) {
+  const pkgPath = `../packages/${packageName}/package.json`;
+  if (!fs.existsSync(pkgPath)) return `@webda/${packageName}`;
+  const pkg = JSON.parse(fs.readFileSync(pkgPath, "utf8"));
+  return typeof pkg.name === "string" ? pkg.name : `@webda/${packageName}`;
+}
+
+function extractVideoBlock(filePath) {
+  if (!fs.existsSync(filePath)) return "";
+  const existing = fs.readFileSync(filePath, "utf8");
+  const match = existing.match(/<!--\s*webda-video:[^\n]+-->[\s\S]*?<!--\s*\/webda-video\s*-->/);
+  return match ? `\n\n${match[0]}\n` : "";
+}
+
 function resolveEntry(packageName) {
   if (fs.existsSync(`../packages/${packageName}/src/index.ts`)) {
     return `../packages/${packageName}/src/index.ts`;
@@ -108,9 +122,11 @@ fs.readdirSync("../packages")
     if (newReadme.includes(footerMarkup)) {
       newReadme = newReadme.substring(0, newReadme.indexOf(footerMarkup));
     }
-    // The folder is not always the name of the package (packages/mongodb is @webda/mongo)
-    const { name } = JSON.parse(fs.readFileSync(`../packages/${packageName}/package.json`, "utf8"));
-    newReadme = `---\nsidebar_label: "${name}"\n---\n# ${packageName}\n${newReadme}`;
+    const npmName = readPackageName(packageName);
+    const targetPage = `pages/Modules/${packageName}/README.md`;
+    // The video of a module is in its package README; the one of the page is kept for a package without it
+    const videoBlock = newReadme.includes("<!-- webda-video:") ? "" : extractVideoBlock(targetPage);
+    newReadme = `---\nsidebar_label: "${npmName}"\n---\n# ${packageName}${videoBlock}\n${newReadme}`;
 
     fs.mkdirSync(`pages/Modules/${packageName}`, { recursive: true });
     // Without a package README, typedoc's README is its index, whose links are relative to the typedoc
@@ -123,7 +139,7 @@ fs.readdirSync("../packages")
       packageName,
       name => fs.existsSync(`../packages/${name}/README.md`) && fs.existsSync(`pages/Modules/${name}`)
     );
-    fs.writeFileSync(`pages/Modules/${packageName}/README.md`, pageReadme);
+    fs.writeFileSync(targetPage, pageReadme);
     // Add globals to the README
     if (fs.existsSync(`typedoc/${packageName}/globals.md`)) {
       const globals = fs.readFileSync(`typedoc/${packageName}/globals.md`, "utf8").toString();

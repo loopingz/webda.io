@@ -177,8 +177,8 @@ export class AsyncEventEmitterImpl<E extends AsyncEventUnknown = AsyncEventUnkno
   async emit<Key extends keyof E>(eventName: Key, event: E[Key]): Promise<void> {
     let result;
     const promises = [];
-    const listeners = this.emitter.listeners(<string>eventName);
-    for (const listener of listeners) {
+    // The raw listeners: the wrapper of a `once` listener removes it when it is called
+    for (const listener of this.rawListeners(eventName)) {
       result = listener(event);
       if (result instanceof Promise) {
         promises.push(result);
@@ -194,6 +194,16 @@ export class AsyncEventEmitterImpl<E extends AsyncEventUnknown = AsyncEventUnkno
    */
   listeners(eventName: keyof E): Function[] {
     return this.emitter.listeners(<string>eventName);
+  }
+
+  /**
+   * Get the listeners as they are registered: a `once` listener is the wrapper that removes it
+   * @see EventEmitter.rawListeners
+   * @param eventName - the event name
+   * @returns the functions to call to emit the event
+   */
+  rawListeners(eventName: keyof E): Function[] {
+    return this.emitter.rawListeners(<string>eventName);
   }
 
   /**
@@ -229,7 +239,10 @@ export class EventEmitterUtils {
         log("INFO", "Long listener", elapsed, "ms");
       }
     };
-    for (const listener of eventEmitter.listeners(<string>event)) {
+    // The raw listeners when the emitter has them: the wrapper of a `once` listener removes it when it is called
+    const listeners: Function[] =
+      (eventEmitter as EventEmitter).rawListeners?.(<string>event) ?? eventEmitter.listeners(<string>event);
+    for (const listener of listeners) {
       const start = Date.now();
       const result = listener(data);
       if (result instanceof Promise) {

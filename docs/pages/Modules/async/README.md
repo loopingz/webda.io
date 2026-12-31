@@ -115,6 +115,12 @@ Every runner takes `actions`. The others of the runners of this package:
 | `GET <url>`               | with `asyncOperationDefinition` | List the operations the caller may launch; `?full=true` adds their definitions and schemas                                                          |
 | `PUT <url>/{operationId}` | with `asyncOperationDefinition` | Launch an operation as a job; `?schedule=<timestamp>` schedules it: a timestamp in milliseconds, at most `maxScheduleDelay` ahead (`400` otherwise) |
 
+A launch is checked before the job exists, with the rules of a call of the operation: its feature flags, its
+`permission`, the second factor and the authorizers. A refusal answers the error of the operation (`403`, `401` without
+the second factor, `429` for a caller fail2ban banned) and emits `Webda.OperationRefused` then
+`Webda.OperationFailure` for the operation; an operation a feature flag turns off answers `404` and emits
+`Webda.OperationDisabled`. The job is authorized again when it runs, as its caller.
+
 `AsyncJobService` is a request filter, and it only allows its own status hook (a request carrying the
 `X-Job-Id`, `X-Job-Time` and `X-Job-Hash` headers). As soon as one request filter is registered, the router
 refuses a request no filter allows: an application adding `@webda/async` needs a request filter allowing its

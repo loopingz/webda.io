@@ -2326,8 +2326,8 @@ class AsyncJobServiceTest extends AsyncTest {
         streaming: "none",
         featureFlags: []
       });
-      // The freshness is the one of `maxMfaAge`
-      await assert.rejects(() => launch("Remote.Extra"), WebdaError.Forbidden);
+      // The freshness is the one of `maxMfaAge`: refused as a call of the operation is
+      await assert.rejects(() => launch("Remote.Extra"), WebdaError.Unauthorized);
       assert.strictEqual((<any>listFullOperations()["Remote.Extra"]).maxMfaAgeSeconds, 600);
     });
   }

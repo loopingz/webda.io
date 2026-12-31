@@ -2,7 +2,8 @@ import {
   callOperation,
   canCallOperation,
   Command,
-  isOperationEnabled,
+  getOperationRefusal,
+  isOperationCallEnabled,
   CronDefinition,
   CronService,
   excerpt,
@@ -25,6 +26,7 @@ import {
   useSystem,
   validateSchema,
   ValidationError,
+  waitCoreEvent,
   WebContext,
   WebdaError
 } from "@webda/core";
@@ -893,8 +895,14 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
 
   /**
    * Check the operation exists, is allowed and its input is valid
+   *
+   * The launch is answered here, before the job exists: a refusal is reported as the one of a call of the operation,
+   * `Webda.OperationRefused` then `Webda.OperationFailure`, and a disabled operation as `Webda.OperationDisabled`.
    * @param context - the operation context
    * @param operationId - the operation id
+   * @throws NotFound for an operation the route does not serve or a feature flag turns off
+   * @throws the error of the refusal: Forbidden, the one of the second factor, or what an authorizer threw (429)
+   * @throws BadRequest for an invalid input
    */
   async checkOperation(context: OperationContext, operationId: string): Promise<void> {
     const operation = this.getLaunchable(operationId);
@@ -902,13 +910,17 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       throw new WebdaError.NotFound(`${operationId} Unknown`);
     }
     // A disabled operation cannot be told apart from an unknown one
-    if (!(await isOperationEnabled(context, operationId, operation))) {
+    if (!(await isOperationCallEnabled(context, operationId, operation))) {
       throw new WebdaError.NotFound(`${operationId} Unknown`);
     }
+    const authorize = async (options: { step: "access" | "input"; input?: any }) => {
+      const error = await getOperationRefusal(context, operationId, options);
+      if (!error) return;
+      await waitCoreEvent("Webda.OperationFailure", { context, operationId, error, duration: 0 });
+      throw error;
+    };
     // Authorize first so a forbidden operation answers Forbidden before its input is read
-    if (!(await canCallOperation(context, operationId, { step: "access" }))) {
-      throw new WebdaError.Forbidden(`${operationId} PermissionDenied`);
-    }
+    await authorize({ step: "access" });
     let input: any;
     if (operation.input && operation.input !== "void") {
       input = await context.getInput();
@@ -924,9 +936,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       }
     }
     // Exact check on the validated input
-    if (!(await canCallOperation(context, operationId, { input, step: "input" }))) {
-      throw new WebdaError.Forbidden(`${operationId} PermissionDenied`);
-    }
+    await authorize({ input, step: "input" });
   }
 
   /**

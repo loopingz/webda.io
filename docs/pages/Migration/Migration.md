@@ -2951,6 +2951,11 @@ answers the upgrade with `403`.
   registered (a `delete` on a model whose actions do not include it) is rejected with `FORBIDDEN`, where it was
   applied with the rules of the model. A model no service exposes syncs as before.
 
+**Launch route of `AsyncJobService`.** A refused launch (`PUT <url>/{operationId}`) emits `Webda.OperationFailure`
+after `Webda.OperationRefused`, and an operation a feature flag turns off emits `Webda.OperationDisabled`. It answers
+the error of the operation: `401` for a missing second factor and the status an authorizer throws (`429`), where both
+were a `403`.
+
 `getOperationRefusal(context, operationId, options)` is new in `@webda/core`: `probeOperation` with the error of the
 refusal.
 

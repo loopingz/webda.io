@@ -1,7 +1,7 @@
 import {
   canCallOperation,
   formatScope,
-  isOperationEnabled,
+  isOperationCallEnabled,
   probeOperation,
   Session,
   SimpleOperationContext,
@@ -25,6 +25,7 @@ import { useLog } from "@webda/workout";
 import {
   errorToToolResult,
   limitOutput,
+  McpOperationContext,
   runOperation,
   sessionContext,
   toToolResult,
@@ -111,7 +112,7 @@ function detachedCopy(session: Session): Session {
  * @param operationId - operation behind the tool
  * @returns the caller's access to the tool
  */
-export async function toolAccess(context: SimpleOperationContext, operationId: string): Promise<ToolAccess> {
+export async function toolAccess(context: McpOperationContext, operationId: string): Promise<ToolAccess> {
   // A delegated token never reaches the operations no grant can cover, whatever its scope (even `*`)
   if (context.getSession()?.scopes !== undefined && !isDelegable(operationId)) {
     return "denied";
@@ -126,18 +127,19 @@ export async function toolAccess(context: SimpleOperationContext, operationId: s
   // Probe again as if the scope covered the operation, on a copy: the caller's session is never written
   const widened = detachedCopy(context.getSession());
   widened.scopes = union(widened.scopes ?? [], [operationId]);
-  return (await probeOperation(sessionContext(widened), operationId)) === true ? "out_of_scope" : "denied";
+  const probe = sessionContext(widened).setHttpContext(context.getHttpContext());
+  return (await probeOperation(probe, operationId)) === true ? "out_of_scope" : "denied";
 }
 
 /**
  * Report the call of a tool its caller may not call, as `callOperation` reports a refusal on the other transports: the
  * refusal, then the failure the audit records. A tool disabled by a feature flag does not exist for this caller: as
- * on the other transports, calling it is not a refusal
- * @param context - the context of the caller
+ * on the other transports, calling it is not a refusal, and is reported as the call of a disabled operation
+ * @param context - the context of the caller, with the request of the call ({@link sessionContext})
  * @param operationId - the operation of the tool
  */
-async function reportRefusal(context: SimpleOperationContext, operationId: string): Promise<void> {
-  if (!(await isOperationEnabled(context, operationId))) {
+export async function reportRefusal(context: McpOperationContext, operationId: string): Promise<void> {
+  if (!(await isOperationCallEnabled(context, operationId))) {
     return;
   }
   const error = new WebdaError.Forbidden(`${operationId} is refused`);
@@ -296,7 +298,7 @@ export function createMcpServer(options: McpServerOptions): Server {
     options.beforeRequest?.();
     const session = options.getSession(extra);
     const all = tools.list();
-    const context = sessionContext(session);
+    const context = sessionContext(session, options.getRequest?.(extra));
     const access = await Promise.all(all.map(e => toolAccess(context, e.operationId)));
     const visible = all.filter(
       (_e, i) => access[i] === "allowed" || (options.listOutOfScopeTools && access[i] === "out_of_scope")
@@ -311,7 +313,7 @@ export function createMcpServer(options: McpServerOptions): Server {
     options.beforeRequest?.();
     const session = options.getSession(extra);
     const entry = tools.get(request.params.name);
-    const context = sessionContext(session);
+    const context = sessionContext(session, options.getRequest?.(extra));
     const access = entry ? await toolAccess(context, entry.operationId) : "denied";
     if (entry && access !== "allowed") {
       await reportRefusal(context, entry.operationId);
@@ -368,7 +370,7 @@ export function createMcpServer(options: McpServerOptions): Server {
   server.setRequestHandler(ListResourceTemplatesRequestSchema, async (_request, extra) => {
     options.beforeRequest?.();
     // Only advertise models the caller may read, like tools/list
-    const context = sessionContext(options.getSession(extra));
+    const context = sessionContext(options.getSession(extra), options.getRequest?.(extra));
     const models = resources.models();
     const flags = await Promise.all(models.map(m => allowed(context, m.getOperationId)));
     return { resourceTemplates: resources.templates(models.filter((_m, i) => flags[i])) };
@@ -396,7 +398,7 @@ export function createMcpServer(options: McpServerOptions): Server {
     options.beforeRequest?.();
     const session = options.getSession(extra);
     const models = resources.models();
-    const context = sessionContext(session);
+    const context = sessionContext(session, options.getRequest?.(extra));
     const flags = await Promise.all(
       models.map(m => (m.queryOperationId ? allowed(context, m.queryOperationId) : Promise.resolve(false)))
     );

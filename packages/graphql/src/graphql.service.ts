@@ -30,14 +30,11 @@ import {
   sanitizeQueryLiterals,
   renewMarkdownBudget,
   callOperation,
-  canCallOperation,
   CONDITIONED_QUERY,
   shareReadGroup,
   parseSubjectKey,
   parseOperationQuery,
   modelKeyInput,
-  readOperationBody,
-  isOperationEnabled,
   createOperationFilter,
   operationPatternMatches,
   getExposureRules,
@@ -1888,20 +1885,30 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     this.countOperation(context);
     const ctx = new GraphQLOperationContext(context, input, this.modelsMap[op.output] ? chunk => chunk : publicCopy);
     await ctx.init();
-    if (!(await isOperationEnabled(ctx, id, op))) {
-      throw operationError(new WebdaError.NotFound(`${id} Unknown`));
+    // One call, as for a query: the checks, their events and the method. What refuses it before the operation starts
+    // (a feature flag, the caller, the input) is the error of the subscription, what fails afterwards ends the stream
+    let started = false;
+    let refusal: unknown;
+    await new Promise<void>(resolve => {
+      const off = useCoreEvents("Webda.BeforeOperation", evt => {
+        if (evt.context !== ctx) return;
+        off();
+        started = true;
+        resolve();
+      });
+      whileSessionLives(ctx, () => callOperation(ctx, id)).then(
+        () => ctx.finish(),
+        err => {
+          if (started) return ctx.fail(err);
+          off();
+          refusal = err;
+          resolve();
+        }
+      );
+    });
+    if (!started) {
+      throw operationError(refusal);
     }
-    // Authorized before the input is read, then on the input the operation will receive: the sanitized one
-    if (
-      !(await canCallOperation(ctx, id, { step: "access" })) ||
-      !(await canCallOperation(ctx, id, { input: await readOperationBody(ctx, id), step: "input" }))
-    ) {
-      throw operationError(new WebdaError.Forbidden(`${id} PermissionDenied`));
-    }
-    whileSessionLives(ctx, () => callOperation(ctx, id)).then(
-      () => ctx.finish(),
-      err => ctx.fail(err)
-    );
     return ctx.chunks();
   }
 

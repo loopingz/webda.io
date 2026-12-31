@@ -15,6 +15,7 @@ import {
   setCertificateCheck,
   unregisterOperationAuthorizer,
   useContext,
+  useCoreEvents,
   useInstanceStorage,
   useService
 } from "@webda/core";
@@ -764,7 +765,22 @@ class McpBearerSessionTest extends McpOAuthBase {
   async challengeWithoutResourceMetadata() {
     // The Webda session authenticator publishes no protected resource metadata
     const token = await this.bearer(["Fixture.Echo"], null);
-    const res = await this.rawCall(token, this.callRequest("Fixture.Version"));
+    const reported: string[] = [];
+    const stops = (["Webda.OperationRefused", "Webda.OperationFailure"] as const).map(name =>
+      useCoreEvents(name, ({ operationId, context }) => {
+        reported.push(
+          `${name} ${operationId} ${context.getTransport()} ${typeof context.getHttpContext().getClientIp()}`
+        );
+      })
+    );
+    const res = await this.rawCall(token, this.callRequest("Fixture.Version")).finally(() =>
+      stops.forEach(stop => stop())
+    );
+    // Answered before the server: the refusal is reported all the same, with the request of the call
+    assert.deepStrictEqual(reported, [
+      "Webda.OperationRefused Fixture.Version mcp string",
+      "Webda.OperationFailure Fixture.Version mcp string"
+    ]);
     assert.strictEqual(res.status, 403);
     assert.strictEqual(
       res.headers.get("www-authenticate"),

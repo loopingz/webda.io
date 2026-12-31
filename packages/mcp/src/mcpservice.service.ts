@@ -27,7 +27,7 @@ import { jsonRpcError, jsonRpcErrorResponse, toRequest, writeResponse } from "./
 import { RunningCalls, type Caller } from "./calls.js";
 import { sessionContext, type McpRequestInfo } from "./invoke.js";
 import { ResourceRegistry } from "./resources.js";
-import { challengeScope, createMcpServer, INSUFFICIENT_SCOPE, toolAccess } from "./server.js";
+import { challengeScope, createMcpServer, INSUFFICIENT_SCOPE, reportRefusal, toolAccess } from "./server.js";
 import { McpSessionEntry, McpSessionManager } from "./sessions.js";
 import { operationsFingerprint, ToolRegistry } from "./tools.js";
 
@@ -471,9 +471,12 @@ export class McpService<T extends McpServiceParameters = McpServiceParameters> e
     }
     const name = (message.params as any)?.name;
     const operationId = typeof name === "string" ? this.toolOperation(name) : undefined;
-    if (!operationId || (await toolAccess(sessionContext(session), operationId)) !== "out_of_scope") {
+    const context = sessionContext(session, this.forwardedRequest(ctx));
+    if (!operationId || (await toolAccess(context, operationId)) !== "out_of_scope") {
       return false;
     }
+    // Answered here: the call does not reach the server that reports the refusals
+    await reportRefusal(context, operationId);
     const scope = challengeScope(session, operationId);
     const metadata = this.authenticator.resourceMetadataUrl?.(ctx);
     jsonRpcErrorResponse(

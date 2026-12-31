@@ -122,6 +122,20 @@ export class McpOperationContext extends SimpleOperationContext {
   }
 
   /**
+   * Set the HTTP context from the MCP HTTP request of the call
+   * @param request - the request reduced to its forwarded headers, undefined over stdio
+   * @returns this
+   */
+  setRequest(request: McpRequestInfo | undefined): this {
+    if (!request) return this;
+    const { hostname, protocol, port, uri, headers, clientIp } = request;
+    // a copy: HttpContext.getUniqueHeader pops multi-valued headers
+    const http = new HttpContext(hostname, "POST", uri, protocol, port, { ...headers });
+    // setClientIp keeps an unknown address unknown
+    return this.setHttpContext(http.setClientIp(clientIp as string));
+  }
+
+  /**
    * The MCP HTTP request carrying only its forwarded headers; undefined over stdio or when none is forwarded
    * @returns the reduced request
    */
@@ -234,14 +248,17 @@ export interface RunOptions {
 }
 
 /**
- * Build a context holding a session, for permission checks
+ * Build the context of a caller, for the permission checks and the report of a refusal: what an authorizer or a
+ * listener reads on it (the transport, the address and the forwarded headers) is what the call of the operation has
  * @param session - caller session
+ * @param request - the HTTP request of the call, reduced to the forwarded headers; undefined over stdio
  * @returns a context with that session
  */
-export function sessionContext(session: Session): SimpleOperationContext {
-  const ctx = new SimpleOperationContext();
+export function sessionContext(session: Session, request?: McpRequestInfo): McpOperationContext {
+  const ctx = new McpOperationContext();
+  ctx.setExtension("transport", "mcp");
   ctx.setSession(session);
-  return ctx;
+  return ctx.setRequest(request);
 }
 
 /**
@@ -268,13 +285,7 @@ export async function runOperation(
   }
   ctx.maxOutputBytes = options.maxOutputBytes ?? Infinity;
   ctx.onChunk = options.onChunk;
-  if (options.request) {
-    const { hostname, protocol, port, uri, headers, clientIp } = options.request;
-    // a copy: HttpContext.getUniqueHeader pops multi-valued headers
-    const http = new HttpContext(hostname, "POST", uri, protocol, port, { ...headers });
-    // setClientIp keeps an unknown address unknown
-    ctx.setHttpContext(http.setClientIp(clientIp as string));
-  }
+  ctx.setRequest(options.request);
   try {
     await whileSessionLives(ctx, async () => {
       // Until the operation is really over, even when its caller got an answer before

@@ -705,8 +705,10 @@ What differs, on purpose:
 - **How a refusal is worded.** 403 over REST, `PERMISSION_DENIED` over GraphQL and gRPC, a result starting with
   `FORBIDDEN:` for an MCP tool. A tool its caller may not call at all (permission, MFA, an authorizer that refuses
   without the input, a token scope) is not listed and answers `Unknown tool`, as a tool that does not exist: the server
-  still emits `Webda.OperationRefused` and `Webda.OperationFailure` for it, so the audit and the rules that count
-  refusals see the same call as on the other transports.
+  still emits `Webda.OperationRefused` and `Webda.OperationFailure` for it, on a context that has the transport
+  (`mcp`) and the request of the call (its address and forwarded headers), so the audit and the rules that count
+  refusals see the same call as on the other transports. It is the same for a call answered with an HTTP `403`
+  `insufficient_scope` challenge.
 - **What a dry write answers.** The `DryRunResult` over REST, gRPC and MCP, the type of the mutation over GraphQL.
 - **Offline sync does not call the model operations.** `Sync.Pull`, `Sync.Snapshot` and `Sync.Push` are operations
   like any other. A mutation is applied by the service with the rules of the model, and a read is a query of its own:
@@ -721,6 +723,8 @@ What differs, on purpose:
   - Opening a subscription is one `<Model>.Get` or `<Models>.Query` call. What it delivers afterwards is not a new
     call: the authorization is asked again as a renewal (see [Order of the checks](#order-of-the-checks)), without
     events.
+  - A subscription to a streaming operation is one call of it, authorized once: what refuses it before it starts (a
+    feature flag, the caller, the input) is the error of the subscription, with the events of a refused call.
   - A subscription to the events of a class reads nothing: it is authorized, and each event is checked for its
     subscriber.
   - `Me` calls `Auth.Me` when a service registers it, as `GET /auth/me` does: its checks, its events and its audit
@@ -843,7 +847,7 @@ If an operation has both a code flag and a configuration mapping, **all** flags 
 - **GraphQL**: Disabled operations fail subscriptions with `NOT_FOUND`; the schema stays static.
 - **gRPC**: a call to a disabled operation ends with the `NOT_FOUND` status.
 - **Async jobs**: a disabled operation cannot be scheduled (`NotFound`) and is left out of the listing. The flag is evaluated again when the job runs, so a job queued while the flag was on fails with `NotFound` once it is turned off.
-- **Audit / Events**: When a disabled operation is called, `Webda.OperationDisabled` is emitted (`{ context, operationId, flag }`) and `operation_disabled_total` is incremented. Neither `Webda.BeforeOperation` nor `Webda.OperationFailure` is emitted.
+- **Audit / Events**: When a disabled operation is called, `Webda.OperationDisabled` is emitted (`{ context, operationId, flag }`) and `operation_disabled_total` is incremented. Neither `Webda.BeforeOperation` nor `Webda.OperationFailure` is emitted. It is the same for a call a transport answers itself: an MCP tool that is not listed, a GraphQL subscription, a GraphQL query on a model no `DomainService` exposes, an offline sync. A listing emits nothing. A transport of yours that refuses such a call without `callOperation` asks `isOperationCallEnabled(context, operationId)` in place of `isOperationEnabled`.
 
 The flags themselves are evaluated by the registered `FeatureFlagProvider`s: see [Feature flags](../Modules/core/FeatureFlags.md) for the configuration-backed `Webda/FeatureFlags` service and how to plug an external provider.
 

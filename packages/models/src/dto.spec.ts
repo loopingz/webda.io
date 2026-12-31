@@ -2,7 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { JSONUtils } from "@webda/utils";
 import { UuidModel } from "./model.model.js";
-import { toJSONData, toPublicForm } from "./dto.js";
+import { hasAsyncDTO, MAX_CONCURRENT_DTO, modelDTO, toJSONData, toPublicForm, toPublicFormAsync } from "./dto.js";
 
 /** Never in what is sent */
 const SECRET = "TOP-SECRET";
@@ -128,6 +128,168 @@ class ArrowPage extends Page {
    * @returns the page
    */
   toJSON = () => this;
+}
+
+/** Reads what it sends from elsewhere */
+class Slow extends UuidModel {
+  /** The ones running, and the most there were */
+  static running = 0;
+  static most = 0;
+  /**
+   * Read the creator
+   * @returns the public form
+   */
+  async toDTOAsync(): Promise<{ uuid: string; creator: { name: string } }> {
+    Slow.most = Math.max(Slow.most, ++Slow.running);
+    const { secret, ...dto } = super.toDTO() as any;
+    await new Promise(resolve => setImmediate(resolve));
+    Slow.running--;
+    return { ...dto, creator: { name: "Ada" } };
+  }
+}
+
+/** Its public form is itself, once it is known */
+class SlowItself extends UuidModel {
+  static Metadata: any = SERVER_ONLY;
+  /**
+   * Nothing to add
+   * @returns itself
+   */
+  async toDTOAsync(): Promise<this> {
+    return this;
+  }
+}
+
+/** Its public form is the one of another asynchronous model */
+class SlowChain extends UuidModel {
+  /**
+   * Hand over to another model
+   * @returns the model
+   */
+  async toDTOAsync(): Promise<Slow> {
+    return withSecret(Slow, { uuid: "chained" });
+  }
+}
+
+/** Its public form is always a new model */
+class SlowForever extends UuidModel {
+  /**
+   * Never plain data
+   * @returns a new model
+   */
+  async toDTOAsync(): Promise<SlowForever> {
+    return new SlowForever();
+  }
+}
+
+/** Its synchronous method is not */
+class Promised extends UuidModel {
+  /** @override */
+  toDTO(): any {
+    return Promise.reject(new Error("never read"));
+  }
+}
+
+/** Cannot be sent */
+class SlowFailure extends UuidModel {
+  /**
+   * Fail before any promise
+   */
+  toDTOAsync(): Promise<any> {
+    throw new Error("no creator");
+  }
+}
+
+@suite
+class AsyncPublicFormTest {
+  @test
+  async awaitsTheModelsWhereverTheyAre() {
+    const value = {
+      first: withSecret(Slow, { uuid: "a" }),
+      list: [withSecret(Slow, { uuid: "b" }), withSecret(Default, { uuid: "c" }), 3],
+      // Its default toDTO() is not called: the model it holds is awaited
+      holder: Object.assign(new Default(), { uuid: "d", inner: withSecret(Slow, { uuid: "e" }) }),
+      ["__proto__"]: withSecret(Slow, { uuid: "f" })
+    };
+    const result = await toPublicFormAsync(value);
+    assert.ok(!JSON.stringify(result).includes(SECRET));
+    const { ["__proto__"]: own, ...others } = JSON.parse(JSON.stringify(result));
+    assert.deepStrictEqual(others, {
+      first: { uuid: "a", creator: { name: "Ada" } },
+      list: [{ uuid: "b", creator: { name: "Ada" } }, { uuid: "c" }, 3],
+      holder: { uuid: "d", inner: { uuid: "e", creator: { name: "Ada" } } }
+    });
+    // An own attribute, not the prototype of the copy
+    assert.deepStrictEqual(own, { uuid: "f", creator: { name: "Ada" } });
+    assert.strictEqual(Object.getPrototypeOf(result), Object.prototype);
+  }
+
+  @test
+  async theValueItself() {
+    assert.deepStrictEqual(await toPublicFormAsync(withSecret(Slow, { uuid: "a" })), {
+      uuid: "a",
+      creator: { name: "Ada" }
+    });
+    assert.deepStrictEqual(await toPublicFormAsync(withSecret(SlowChain, { uuid: "a" })), {
+      uuid: "chained",
+      creator: { name: "Ada" }
+    });
+    assert.deepStrictEqual(await toPublicFormAsync([withSecret(SlowChain, { uuid: "a" })]), [
+      { uuid: "chained", creator: { name: "Ada" } }
+    ]);
+    // Its own public form: only its server-only attributes are removed
+    assert.deepStrictEqual(await toPublicFormAsync(withSecret(SlowItself, { uuid: "a", name: "kept" })), {
+      uuid: "a",
+      name: "kept"
+    });
+    // Nothing to wait for
+    assert.deepStrictEqual(await toPublicFormAsync({ a: [1, withSecret(Custom, { uuid: "c" })] }), {
+      a: [1, { uuid: "c" }]
+    });
+    assert.strictEqual(await toPublicFormAsync(undefined), undefined);
+    await assert.rejects(() => toPublicFormAsync([withSecret(SlowFailure, {})]), /no creator/);
+    await assert.rejects(
+      () => toPublicFormAsync([new SlowForever()]),
+      /The public form of SlowForever is always another model: its toDTOAsync\(\) must resolve/
+    );
+  }
+
+  @test
+  async aBoundedNumberRunTogether() {
+    Slow.most = 0;
+    const page = Array.from({ length: MAX_CONCURRENT_DTO * 2 + 1 }, (_, i) => withSecret(Slow, { uuid: `u${i}` }));
+    const result = await toPublicFormAsync(page);
+    assert.deepStrictEqual(
+      result.map((item: any) => item.uuid),
+      page.map(item => item.uuid)
+    );
+    // Together, so that what they read is grouped
+    assert.strictEqual(Slow.most, MAX_CONCURRENT_DTO);
+  }
+
+  @test
+  whatAModelSaysOfItself() {
+    assert.ok(hasAsyncDTO(new Slow()) && !hasAsyncDTO(new Default()) && !hasAsyncDTO(undefined));
+    assert.ok(modelDTO(new Slow()) instanceof Promise);
+    assert.deepStrictEqual(modelDTO(withSecret(Custom, { uuid: "c" })), { uuid: "c" });
+    // toDTO() is synchronous
+    const message =
+      /The toDTO\(\) of Promised returned a promise: an asynchronous public form is written in toDTOAsync/;
+    assert.throws(() => modelDTO(new Promised()), message);
+    assert.throws(() => toPublicForm([new Promised()]), message);
+  }
+
+  @test
+  refusedWhereNothingWaits() {
+    const slow = withSecret(Slow, { uuid: "a" });
+    const message = /Slow has a toDTOAsync\(\): build the public form with toPublicFormAsync\(\)/;
+    assert.throws(() => toPublicForm(slow), message);
+    assert.throws(() => toPublicForm({ list: [slow] }), message);
+    // The default toDTO() of a model holding it
+    assert.throws(() => Object.assign(new Default(), { inner: slow }).toDTO(), message);
+    // Its own toDTO() is the default one
+    assert.strictEqual((slow.toDTO() as any).uuid, "a");
+  }
 }
 
 @suite

@@ -1,4 +1,12 @@
-import { CoreModel, runWithContext, serverOnlySchemas, useModelMetadata, type WebContext } from "@webda/core";
+import {
+  CoreModel,
+  hasAsyncDTO,
+  modelDTO,
+  runWithContext,
+  serverOnlySchemas,
+  useModelMetadata,
+  type WebContext
+} from "@webda/core";
 import {
   defaultFieldResolver,
   getNamedType,
@@ -11,7 +19,7 @@ import {
   type GraphQLSchema
 } from "graphql";
 import { operationError } from "./mutations.js";
-import { publicCopy } from "./operations.js";
+import { publicCopyAsync } from "./operations.js";
 import { AnyScalarType } from "./types/any.js";
 
 /**
@@ -22,7 +30,7 @@ const publicForms = new WeakMap<object, any>();
 
 /**
  * Whether what a client receives of an object is not the object itself: its class, or a parent one, overrides
- * `toDTO()` or `toJSON()`, or holds a `@serverOnly` attribute at any depth
+ * `toDTO()` or `toJSON()`, has a `toDTOAsync()`, or holds a `@serverOnly` attribute at any depth
  * @param object - an object, or the prototype of a model
  * @returns true when the object must not be read directly
  */
@@ -36,24 +44,37 @@ export function hidesAttributes(object: any): boolean {
 /**
  * Whether a class decides itself of the public form of its objects
  * @param object - a model, or the prototype of a model
- * @returns true when its class, or a parent one, overrides `toDTO()` or `toJSON()`
+ * @returns true when its class, or a parent one, overrides `toDTO()` or `toJSON()`, or has a `toDTOAsync()`
  */
 function overridesPublicForm(object: any): boolean {
-  return object.toDTO !== CoreModel.prototype.toDTO || object.toJSON !== CoreModel.prototype.toJSON;
+  return (
+    hasAsyncDTO(object) || object.toDTO !== CoreModel.prototype.toDTO || object.toJSON !== CoreModel.prototype.toJSON
+  );
 }
 
 /**
- * Public form of an object, the one the other transports send: its `toDTO()`, run as the caller, once per object of
- * the answer
+ * Public form of an object, the one the other transports send: its `toDTOAsync()` or its `toDTO()`, run as the
+ * caller, once per object of the answer
  * @param object - the model instance
  * @param context - the caller context
  * @param path - the path of the object in the answer
- * @returns the public form
- * @throws GraphQLError when `toDTO()` throws, an unexpected error without its details
+ * @returns the public form, or the promise of it for a model that has a `toDTOAsync()`
+ * @throws GraphQLError when it throws or rejects, an unexpected error without its details
  */
 function publicForm(object: any, context: WebContext, path: object): any {
   if (!publicForms.has(path)) {
-    publicForms.set(path, asCaller(context, () => object.toDTO()) ?? {});
+    const dto = asCaller(context, () => modelDTO(object));
+    publicForms.set(
+      path,
+      typeof dto?.then === "function"
+        ? dto.then(
+            (value: any) => value ?? {},
+            (err: any) => {
+              throw operationError(err);
+            }
+          )
+        : (dto ?? {})
+    );
   }
   return publicForms.get(path);
 }
@@ -78,15 +99,18 @@ export function publicField(
       if (!hidesAttributes(source) || (relation !== undefined && !overridesPublicForm(source))) {
         return resolve(source, args, context, info);
       }
+      const read = (dto: any) => {
+        if (relation === undefined) {
+          return resolve(dto, args, context, info);
+        }
+        if (JSON.stringify(dto[relation]) === JSON.stringify(source[relation])) {
+          return resolve(source, args, context, info);
+        }
+        const value = dto[relation] ?? null;
+        return value === null ? null : resolve({ [relation]: value }, args, context, info);
+      };
       const dto = publicForm(source, context, info.path.prev!);
-      if (relation === undefined) {
-        return resolve(dto, args, context, info);
-      }
-      if (JSON.stringify(dto[relation]) === JSON.stringify(source[relation])) {
-        return resolve(source, args, context, info);
-      }
-      const value = dto[relation] ?? null;
-      return value === null ? null : resolve({ [relation]: value }, args, context, info);
+      return typeof dto.then === "function" ? dto.then(read) : read(dto);
     }
   };
 }
@@ -131,7 +155,7 @@ async function publicValue(value: any, parents: object[] = [], encoded: boolean 
     return publicValue(await value, parents, encoded);
   }
   if (typeof value.toDTO === "function") {
-    return value.toDTO();
+    return modelDTO(value);
   }
   if (!encoded && typeof value.toJSON === "function") {
     return publicValue(value.toJSON(""), parents, true);
@@ -274,11 +298,11 @@ function withoutServerOnly(data: object, model: any): object {
  * @param context - the subscriber context
  * @returns the payload to send
  */
-export function publicEvent(evt: any, model: any, context: WebContext): unknown {
+export async function publicEvent(evt: any, model: any, context: WebContext): Promise<unknown> {
   const isModel = (value: any) => typeof value?.toDTO === "function";
   const classes = [...classesOf(model), ...(isModel(evt.object) ? [evt.object.constructor] : [])];
   if (!classes.some(type => hidesAttributes(type.prototype))) {
-    return publicCopy(evt, context);
+    return publicCopyAsync(evt, context);
   }
   const overridden = classes.some(type => overridesPublicForm(type.prototype));
   const declared = declaredAttributes(classes);
@@ -291,5 +315,5 @@ export function publicEvent(evt: any, model: any, context: WebContext): unknown 
       payload[key] = classes.reduce(withoutServerOnly, known);
     }
   }
-  return publicCopy(payload, context);
+  return publicCopyAsync(payload, context);
 }

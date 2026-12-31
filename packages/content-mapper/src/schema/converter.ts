@@ -40,7 +40,7 @@ import { ModifierFlags, SyntaxKind } from "typescript/ast";
 import type { Expression, Node } from "typescript/ast";
 import * as is from "typescript/ast/is";
 import { applyDocs, SEALED_KEYWORD, SECRET_KEYWORD } from "./annotations.ts";
-import { hasGeneratedJSON, ownSerialiser } from "./publicform.ts";
+import { ASYNC_DTO, hasGeneratedJSON, ownSerialiser, sentType } from "./publicform.ts";
 import { SchemaConversionError, type JSONSchema7 } from "./types.ts";
 
 export { SECRET_KEYWORD };
@@ -515,7 +515,10 @@ export class SchemaConverter {
       }
 
       if (this.mode === "dto-out" && context) {
-        const produced = this.methodReturnType(type, ["toDTO", "toDto"], context);
+        const promised = this.methodReturnType(type, [ASYNC_DTO], context);
+        const produced = promised
+          ? sentType(promised, this.checker)
+          : this.methodReturnType(type, ["toDTO", "toDto"], context);
         if (produced && produced.flags & (TypeFlags.Void | TypeFlags.Undefined | TypeFlags.Null | TypeFlags.Never)) {
           return SKIP;
         }

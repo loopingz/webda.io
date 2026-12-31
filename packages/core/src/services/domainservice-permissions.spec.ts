@@ -238,6 +238,18 @@ class Dossier extends UuidModel {
     return object === undefined || object.team === "open" || context.getCurrentUserId() === "hr" ? true : "closed team";
   }
 
+  /** Whether the public forms are built asynchronously: the class has a `toDTOAsync()` */
+  static set slow(enabled: boolean) {
+    if (enabled) {
+      (this.prototype as any).toDTOAsync = async function slow(this: Dossier) {
+        await new Promise(resolve => setImmediate(resolve));
+        return this.toDTO();
+      };
+    } else {
+      delete (this.prototype as any).toDTOAsync;
+    }
+  }
+
   toDTO(): any {
     const dto: any = super.toDTO();
     if (useContext().getCurrentUserId() !== "hr") {
@@ -1852,6 +1864,24 @@ class DomainServicePermissionsTest extends WebdaApplicationTest {
     assert.deepStrictEqual(hidden.body.results, [{ uuid: "d1", title: "One" }]);
     const shown = await this.request("hr", "PUT", "/perm/dossiers", { q: "SELECT salary WHERE uuid = 'd1'" });
     assert.deepStrictEqual(shown.body.results, [{ uuid: "d1", salary: 10 }]);
+    // The same with a toDTOAsync(), with and without a field list
+    Dossier.slow = true;
+    try {
+      for (const [user, salary] of [
+        [USER_A, {}],
+        ["hr", { salary: 10 }]
+      ] as const) {
+        const selected = await this.request(user, "PUT", "/perm/dossiers", { q: "SELECT salary WHERE uuid = 'd1'" });
+        assert.deepStrictEqual(selected.body.results, [{ uuid: "d1", ...salary }]);
+        const whole = await this.request(user, "PUT", "/perm/dossiers", { q: "uuid = 'd1'" });
+        assert.deepStrictEqual(whole.body.results[0].salary, (salary as any).salary);
+        assert.strictEqual(whole.body.results[0].title, "One");
+        const one = await this.request(user, "GET", "/perm/dossiers/d1");
+        assert.deepStrictEqual([one.status, one.body.salary], [200, (salary as any).salary]);
+      }
+    } finally {
+      Dossier.slow = false;
+    }
     // Deny by default: a model without canAct returns nothing, and still checks the query
     await OpenNote.create({ uuid: "sn1", text: "t" } as any);
     assert.deepStrictEqual((await this.request(USER_A, "PUT", "/perm/openNotes", { q: "SELECT text" })).body, {

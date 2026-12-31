@@ -24,6 +24,22 @@ export class Typed extends Plain {
   }
 }
 
+/** Declares what its `toDTOAsync()` resolves to. */
+export class Awaited extends Plain {
+  /**
+   * Hide the secret and read the creator.
+   * @returns the public form
+   */
+  async toDTOAsync(): Promise<Omit<Awaited, "secret"> & { creator: string }> {
+    return {} as any;
+  }
+}
+
+/** Holds a model that has a `toDTOAsync()`. */
+export class AwaitedHolder extends Dated {
+  held: Awaited;
+}
+
 /** Inherits the public form its parent declares. */
 export class Inherited extends Typed {
   more: string;

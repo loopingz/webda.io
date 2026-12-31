@@ -49,6 +49,14 @@ describe("the public form of a model", () => {
     expect(summary(schemasOf("Inherited").Output)).toEqual(["toDTO$return", ["createdAt", "label", "name", "uuid"]]);
   });
 
+  it("is what the promise of toDTOAsync() resolves to", () => {
+    expect(summary(schemasOf("Awaited").Output)).toEqual(["toDTO$return", ["createdAt", "creator", "name", "uuid"]]);
+    const { Output } = schemasOf("AwaitedHolder");
+    const held: any =
+      Object.values(Output.definitions ?? {}).find((d: any) => d.properties?.creator) ?? Output.properties!.held;
+    expect(Object.keys(held.properties).sort()).toEqual(["createdAt", "creator", "name", "uuid"]);
+  });
+
   it("is said to be open when toDTO() does not declare it", () => {
     for (const name of ["Untyped", "Inferred", "Itself", "Hidden"]) {
       // The contract of the transports is unchanged

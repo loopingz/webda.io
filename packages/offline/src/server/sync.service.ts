@@ -18,6 +18,7 @@ import {
   getParentRelation,
   isInstanceRestricted,
   isModelRestricted,
+  modelDTO,
   assertVisibleFields,
   serializeSubjectKey,
   parseSubjectKey,
@@ -772,16 +773,13 @@ export class SyncService extends Service<SyncServiceParameters> {
    * @param object - the object
    * @returns the object as sent to clients
    */
-  protected toSynced(modelId: string, object: any): SyncedObject {
+  protected async toSynced(modelId: string, object: any): Promise<SyncedObject> {
     const key = serializeSubjectKey(this.pkFields(modelId), object);
     if (key === undefined) {
       throw new WebdaError.CodeError("SYNC_MISSING_KEY", "Cannot sync an object without a complete primary key");
     }
-    return {
-      ref: { model: modelId, key },
-      rev: object._rev ?? 0,
-      object: typeof object.toDTO === "function" ? object.toDTO() : object
-    };
+    const dto = typeof object.toDTO === "function" ? await modelDTO(object) : object;
+    return { ref: { model: modelId, key }, rev: object._rev ?? 0, object: dto };
   }
 
   /**
@@ -911,7 +909,7 @@ export class SyncService extends Service<SyncServiceParameters> {
         evicts.push(ref);
         continue;
       }
-      const synced = this.toSynced(ref.model, object);
+      const synced = await this.toSynced(ref.model, object);
       const inScope = runWithQueryBudget(useContext(), () =>
         validated.some(s => s.model === ref.model && s.validator.eval(synced.object))
       );
@@ -959,7 +957,7 @@ export class SyncService extends Service<SyncServiceParameters> {
     const objects: SyncedObject[] = [];
     for (const object of res.results) {
       if (!object.isDeleted?.() && (await this.canRead(object, valid.model))) {
-        objects.push(this.toSynced(valid.model, object));
+        objects.push(await this.toSynced(valid.model, object));
       }
     }
     return {
@@ -1069,9 +1067,9 @@ export class SyncService extends Service<SyncServiceParameters> {
    * @param object - the current server object, undefined when deleted
    * @returns a conflict result
    */
-  protected conflict(mutationId: string, modelId: string, object?: any): MutationResult {
+  protected async conflict(mutationId: string, modelId: string, object?: any): Promise<MutationResult> {
     if (!object) return { mutationId, status: "conflict", rev: 0, object: null };
-    const synced = this.toSynced(modelId, object);
+    const synced = await this.toSynced(modelId, object);
     return { mutationId, status: "conflict", rev: synced.rev, object: synced.object };
   }
 
@@ -1168,7 +1166,12 @@ export class SyncService extends Service<SyncServiceParameters> {
         const object = await this.load(modelId, m.ref.key);
         if (!object || object.isDeleted?.()) return { mutationId, status: "ok", rev: 0 };
         if (!(await this.canRead(object, modelId))) return this.hidden(mutationId);
-        return { mutationId, status: "ok", rev: object._rev ?? 0, object: this.toSynced(modelId, object).object };
+        return {
+          mutationId,
+          status: "ok",
+          rev: object._rev ?? 0,
+          object: (await this.toSynced(modelId, object)).object
+        };
       }
       const stored = await this.load(modelId, m.ref.key);
       // A soft-deleted object is a missing one, as for the operations of the model
@@ -1231,9 +1234,13 @@ export class SyncService extends Service<SyncServiceParameters> {
           }
           const kept = await this.load(modelId, m.ref.key);
           // Still there when its model only marks it
-          return { mutationId, status: "ok", rev: kept && !kept.isDeleted?.() ? this.toSynced(modelId, kept).rev : 0 };
+          return {
+            mutationId,
+            status: "ok",
+            rev: kept && !kept.isDeleted?.() ? (await this.toSynced(modelId, kept)).rev : 0
+          };
         }
-        const before = this.toSynced(modelId, current).object;
+        const before = (await this.toSynced(modelId, current)).object;
         let patched: typeof before;
         try {
           patched = applyDelta(before, m.patch, { budget: this.deltaBudget.getStore() });
@@ -1278,7 +1285,12 @@ export class SyncService extends Service<SyncServiceParameters> {
         return this.rejected(mutationId, "INVALID", `Unknown op ${(m as any).op}`);
       }
       const saved = await this.load(modelId, m.ref.key);
-      return { mutationId, status: "ok", rev: saved?._rev ?? 0, object: saved && this.toSynced(modelId, saved).object };
+      return {
+        mutationId,
+        status: "ok",
+        rev: saved?._rev ?? 0,
+        object: saved && (await this.toSynced(modelId, saved)).object
+      };
     } catch (err) {
       if (WebdaError.isNotFound(err)) return this.rejected(mutationId, "NOT_FOUND", "Object not found");
       if (err instanceof WebdaError.Forbidden) return this.rejected(mutationId, "FORBIDDEN", err.message);

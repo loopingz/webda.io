@@ -1,6 +1,7 @@
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import { AsyncLocalStorage } from "node:async_hooks";
+import { toPublicFormAsync } from "../dto.js";
 import { UuidModel } from "../model.model.js";
 import { InvalidKeyError, ModelNotFoundError } from "../errors.js";
 import { ModelLink, ModelLinksSimpleArray } from "../relations.js";
@@ -71,6 +72,32 @@ class GroupedReadsTest {
       await Project.create({ uuid: `p${i}`, name: `project ${i}` } as any);
     }
     setReadGroupScope(undefined);
+  }
+
+  @test
+  async theLinksReadByThePublicFormsOfAPageAreOneRead() {
+    /** Sends the name of its owner */
+    class Task extends UuidModel {
+      owner: ModelLink<Owner>;
+      /**
+       * Read the owner
+       * @returns the public form
+       */
+      async toDTOAsync(): Promise<{ uuid: string; owner: string }> {
+        return { uuid: this.uuid, owner: (await this.owner.get()).name };
+      }
+    }
+    const page = Array.from({ length: 5 }, (_, i) =>
+      Object.assign(new Task(), { uuid: `t${i}`, owner: link(Owner, `o${i % 3}`) })
+    );
+    assert.deepStrictEqual(await toPublicFormAsync(page), [
+      { uuid: "t0", owner: "owner 0" },
+      { uuid: "t1", owner: "owner 1" },
+      { uuid: "t2", owner: "owner 2" },
+      { uuid: "t3", owner: "owner 0" },
+      { uuid: "t4", owner: "owner 1" }
+    ]);
+    assert.deepStrictEqual(this.owners.reads, { get: [], getMany: [["o0", "o1", "o2", "o0", "o1"]] });
   }
 
   @test

@@ -20,6 +20,7 @@ import {
   unregisterOperationAuthorizer,
   listOperationAuthorizers,
   toOperationOutput,
+  toOperationOutputAsync,
   useCoreEvents,
   registerOperationTransactionParticipant,
   unregisterOperationTransactionParticipant,
@@ -960,10 +961,24 @@ class CallerDTO {
   /**
    * @returns the fields the current caller may see
    */
-  toDTO() {
-    return useContext().getCurrentUserId() === this.owner
-      ? { owner: this.owner, secret: this.secret }
-      : { owner: this.owner };
+  toDTO(): any {
+    const dto =
+      useContext().getCurrentUserId() === this.owner
+        ? { owner: this.owner, secret: this.secret }
+        : { owner: this.owner };
+    return dto;
+  }
+
+  /** Whether the public forms are built asynchronously: the class has a `toDTOAsync()` */
+  static set slow(enabled: boolean) {
+    if (enabled) {
+      (this.prototype as any).toDTOAsync = async function slow(this: CallerDTO) {
+        await new Promise(resolve => setImmediate(resolve));
+        return this.toDTO();
+      };
+    } else {
+      delete (this.prototype as any).toDTOAsync;
+    }
   }
 }
 
@@ -1646,22 +1661,39 @@ class CallOperationReturnValueTest extends WebdaApplicationTest {
       await callOperation(ctx, `ReturnSvc.${id}`);
       return ctx;
     };
-    assert.deepStrictEqual(JSON.parse((await call("alice", "GetModel")).getOutput()), { owner: "alice", secret: "s1" });
-    assert.deepStrictEqual(JSON.parse((await call("bob", "GetModel")).getOutput()), { owner: "alice" });
-    // A query page: the models inside the wrapper too
-    assert.deepStrictEqual(JSON.parse((await call("bob", "GetPage")).getOutput()), {
-      results: [{ owner: "alice" }, { owner: "bob", secret: "s2" }],
-      continuationToken: "next"
-    });
-    // Streamed chunks
-    const chunks: any[] = [];
-    const streamed = await this.userContext("alice");
-    streamed.write = (chunk: any) => {
-      chunks.push(chunk);
-      return true;
+    const check = async () => {
+      assert.deepStrictEqual(JSON.parse((await call("alice", "GetModel")).getOutput()), {
+        owner: "alice",
+        secret: "s1"
+      });
+      assert.deepStrictEqual(JSON.parse((await call("bob", "GetModel")).getOutput()), { owner: "alice" });
+      // A query page: the models inside the wrapper too
+      assert.deepStrictEqual(JSON.parse((await call("bob", "GetPage")).getOutput()), {
+        results: [{ owner: "alice" }, { owner: "bob", secret: "s2" }],
+        continuationToken: "next"
+      });
+      // Streamed chunks
+      const chunks: any[] = [];
+      const streamed = await this.userContext("alice");
+      streamed.write = (chunk: any) => {
+        chunks.push(chunk);
+        return true;
+      };
+      await callOperation(streamed, "ReturnSvc.StreamModels");
+      assert.deepStrictEqual(chunks, [{ owner: "alice", secret: "s1" }, { owner: "bob" }]);
     };
-    await callOperation(streamed, "ReturnSvc.StreamModels");
-    assert.deepStrictEqual(chunks, [{ owner: "alice", secret: "s1" }, { owner: "bob" }]);
+    await check();
+    // A toDTOAsync() is awaited, as the caller
+    CallerDTO.slow = true;
+    try {
+      await check();
+      assert.deepStrictEqual(await toOperationOutputAsync([new CallerDTO("alice", "s1")]), [{ owner: "alice" }]);
+      // Written by the operation itself: nothing waits for it
+      const ctx = await this.userContext("alice");
+      assert.throws(() => ctx.write(new CallerDTO("alice", "s1")), /CallerDTO has a toDTOAsync\(\)/);
+    } finally {
+      CallerDTO.slow = false;
+    }
   }
 
   @test

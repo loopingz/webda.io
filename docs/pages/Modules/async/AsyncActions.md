@@ -13,9 +13,11 @@ The AsyncJobService also allow you to schedule the AsyncAction.
 
 With `includeCron` (the default), `webda async scheduler` launches each `@Cron` operation as an AsyncOperationAction
 of its operation id, called as the system with the cron input. The action stores a `system` marker, so the runner
-(or `webda async run`) calls the operation as the system again after a queue or a store. The crons are scheduled on the
-[cluster leader](../core/Cluster.md) only, so each tick launches one action across the replicas, and the action keeps
-a trace of the run. To run something else than an operation at a tick, make an operation that launches it.
+(or `webda async run`) calls the operation as the system again after a queue or a store. Every scheduler schedules the crons: the action of a tick has an
+identifier made from the cron and the time of the tick, and the scheduler that creates it is the one that launches it.
+So each tick launches one action whatever the number of schedulers, with or without a
+[cluster service](../core/Cluster.md), and the action keeps a trace of the run. A scheduled action is taken the same
+way, with a conditional write of its status: several schedulers launch it once. To run something else than an operation at a tick, make an operation that launches it.
 
 ## Architecture
 

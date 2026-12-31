@@ -32,6 +32,14 @@ A content that GCS received but that was refused, or never completed, stays in t
 
 A pending S3 upload that is never completed is swept after `pendingTimeout` seconds: the marker, and the uploaded data when nothing else uses it.
 
+### Metadata
+
+`Binary<T>` and `Binaries<T>` take the type of the `metadata` stored with each file. A client sends them with the
+challenge or sets them later (the `setMetadata` action of the attribute), and an upload that sends none stores `{}`: declare the
+attributes of `T` optional (`Binary<{ width?: number; height?: number }>`) unless your application refuses the uploads
+that leave them out. With required attributes the output schema of the model requires what such an object does not have,
+and the operations that answer it fail when `operationOutputValidation` is on.
+
 ### Parameters
 
 | Parameter        | Default    | Description                                                                                                                                                                                                                                                                                            |

@@ -7,6 +7,7 @@ import { BEHAVIOR_PARENT_KEY, behaviorsGenerator } from "./generators/behaviors.
 import { ValueImports } from "./generators/imports.ts";
 import { generateWebdaModule } from "./module.ts";
 import { openSession } from "./context.ts";
+import { applyEdits } from "./plan.ts";
 import { WarmSession } from "./session.ts";
 import { runTwoPass } from "./twopass.ts";
 
@@ -104,6 +105,7 @@ describe("behaviours on a hand-written project", () => {
   let session: ReturnType<typeof openSession>;
   let edits: Record<string, string[]>;
   let diagnostics: Record<string, string[]>;
+  let applied: Record<string, string>;
 
   beforeAll(() => {
     tmpDir = realpathSync(mkdtempSync(join(tmpdir(), "content-mapper-behaviors-")));
@@ -148,13 +150,23 @@ describe("behaviours on a hand-written project", () => {
       join(tmpDir, "src", "comment.ts"),
       `// The values are kept under WEBDA_STORAGE\n/** @WebdaBehavior */\nexport class Commented {\n  value: string;\n}\n`
     );
+    writeFileSync(
+      join(tmpDir, "src", "built.ts"),
+      `import { Impl } from "./impl";\n` +
+        `export class Built {\n  own: Impl;\n  constructor();\n  constructor(data?: any) {\n` +
+        `    Object.assign(this, data);\n  }\n}\n` +
+        `export class Plain {\n  name: string;\n  constructor() {\n    this.name = "";\n  }\n}\n` +
+        `export class SubBuilt extends Built {\n  other: Impl;\n}\n`
+    );
     session = openSession(join(tmpDir, "tsconfig.json"), tmpDir);
     edits = {};
     diagnostics = {};
+    applied = {};
     for (const file of behaviorsGenerator({ storageModule: "./runtime.js" }).analyze(session.ctx)) {
       const name = file.fileName.slice(join(tmpDir, "src").length + 1);
       edits[name] = file.edits.map(edit => edit.text);
       diagnostics[name] = (file.diagnostics ?? []).map(diagnostic => `${diagnostic.code}: ${diagnostic.messageText}`);
+      applied[name] = applyEdits(readFileSync(file.fileName, "utf8"), file.edits);
     }
   });
 
@@ -178,6 +190,20 @@ describe("behaviours on a hand-written project", () => {
 
   it("leaves an author-written __hydrateBehaviors alone", () => {
     expect(edits["slots.ts"].join("\n")).not.toContain("__hydrateBehaviors");
+  });
+
+  it("hydrates the behaviours at the end of the constructor a class declares", () => {
+    const built = applied["built.ts"];
+    // In the constructor that has a body, after what it assigns
+    expect(built).toContain(
+      "  constructor();\n  constructor(data?: any) {\n    Object.assign(this, data);\n    this.__hydrateBehaviors();\n  }\n"
+    );
+    // Not in a class without behaviour, and once only in the file: `SubBuilt` has no constructor of its own
+    expect(built).toContain(`constructor() {\n    this.name = "";\n  }`);
+    expect(built.match(/this\.__hydrateBehaviors\(\);/g)).toHaveLength(1);
+    // Without `noImplicitOverride` the generated method is not marked
+    expect(built).not.toContain("override");
+    expect(built.match(/protected __hydrateBehaviors\(rawData\?: any\): void \{/g)).toHaveLength(2);
   });
 
   it("imports a behaviour class from the module its alias came from", () => {
@@ -216,5 +242,75 @@ describe("behaviours on a hand-written project", () => {
     expect(imports.ensure("Phantom", sf, ["Ghost"])).toBe(false);
     expect(imports.ensureType("Phantom", sf, ["Ghost"])).toBe(false);
     expect(imports.collect()).toEqual([]);
+  });
+});
+
+describe("behaviours with noImplicitOverride", () => {
+  it("marks the generated hydration that overrides another one, and compiles", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "content-mapper-override-")));
+    try {
+      mkdirSync(join(root, "src"), { recursive: true });
+      writeFileSync(
+        join(root, "tsconfig.json"),
+        JSON.stringify({
+          compilerOptions: {
+            strict: false,
+            types: [],
+            module: "esnext",
+            moduleResolution: "bundler",
+            noEmit: true,
+            noImplicitOverride: true
+          },
+          include: ["src/**/*"]
+        })
+      );
+      writeFileSync(
+        join(root, "src", "runtime.ts"),
+        `export const WEBDA_STORAGE: unique symbol = Symbol("storage");\n`
+      );
+      writeFileSync(
+        join(root, "src", "models.ts"),
+        `/** @WebdaBehavior */\nexport class Impl {\n  value: string;\n}\n` +
+          // No base class
+          `export class Root {\n  static count: Impl;\n  label: string;\n  first: Impl;\n}\n` +
+          // Its base class gets a generated one, through a class that holds no behaviour
+          `export class Middle extends Root {\n  label2: string;\n}\n` +
+          `export class Leaf extends Middle {\n  second: Impl;\n}\n` +
+          // Its base class writes one
+          `export class Written {\n  protected __hydrateBehaviors(_rawData?: any): void {}\n}\n` +
+          `export class OnWritten extends Written {\n  third: Impl;\n}\n` +
+          // No class of its chain has one
+          `export class Empty {}\n` +
+          `export class OnEmpty extends Empty {\n  fourth: Impl;\n}\n` +
+          // Its base is not a class declaration
+          `const Anonymous = class {};\n` +
+          `export class OnExpression extends Anonymous {\n  fifth: Impl;\n}\n`
+      );
+      const result = runTwoPass({
+        configFile: join(root, "tsconfig.json"),
+        rootDir: join(root, "src"),
+        storageModule: "./runtime",
+        qlModule: "./runtime"
+      });
+      expect(result.diagnostics).toEqual([]);
+      const session = openSession(join(root, "tsconfig.json"), root);
+      try {
+        const [file] = behaviorsGenerator({ storageModule: "./runtime" })
+          .analyze(session.ctx)
+          .filter(item => item.fileName.endsWith("models.ts"));
+        const text = applyEdits(readFileSync(file.fileName, "utf8"), file.edits);
+        const marked = (name: string) =>
+          new RegExp(`class ${name} [^]*?protected (override )?__hydrateBehaviors`).exec(text)?.[1] === "override ";
+        expect(marked("Root")).toBe(false);
+        expect(marked("Leaf")).toBe(true);
+        expect(marked("OnWritten")).toBe(true);
+        expect(marked("OnEmpty")).toBe(false);
+        expect(marked("OnExpression")).toBe(false);
+      } finally {
+        session.dispose();
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });

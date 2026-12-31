@@ -7,6 +7,7 @@ import {
   WEBDA_GENERATED,
   WEBDA_PRIMARY_KEY_SEPARATOR,
   WEBDA_STORAGE,
+  WEBDA_DTO,
   ModelClass
 } from "./storable.js";
 import { encodePrimaryKey } from "@webda/utils";
@@ -159,6 +160,19 @@ function hasStoredForm(object: object): boolean {
     if (toJSON && !toJSON[WEBDA_GENERATED]) return true;
   }
   return false;
+}
+
+// The type of the default public form of a model, declared apart from the class to be read and written with two
+// types. `toDTO()` returns `this[typeof WEBDA_DTO]`, which TypeScript reads with the getter and checks an override
+// against the setter: a model that keeps the default `toDTO()` is typed with its own attributes, `super.toDTO()` too,
+// and an override may return fewer attributes or other ones.
+// A line comment: a JSDoc here is merged into the description of the schemas of every model.
+// eslint-disable-next-line jsdoc/require-jsdoc
+export interface Model {
+  /** Read: the attributes of the model in their public form */
+  get [WEBDA_DTO](): SelfDTO<this>;
+  /** Written: what an override of `toDTO()` may return. Not a promise: that is a `toDTOAsync()` */
+  set [WEBDA_DTO](value: object & { then?: never });
 }
 
 /**
@@ -353,7 +367,7 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
    * receives ({@link toPublicFormAsync}), and `super.toDTO()` gives it the default form to start from.
    * @returns the DTO
    */
-  toDTO(): SelfDTO<this> {
+  toDTO(): this[typeof WEBDA_DTO] {
     if (converting.has(this)) {
       throw new TypeError(`Converting circular structure to a DTO: ${this.constructor.name} holds itself`);
     }
@@ -532,6 +546,16 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
     (rawOf(instance) as any).__hydrateBehaviors?.(data);
     return instance;
   }
+
+  /**
+   * Make each attribute typed by a Behavior an instance of it, linked to this object
+   *
+   * The compiler writes it for a model that declares such attributes, and calls it at the end of the constructor that
+   * the model declares. `load()` and the stores call it with what they read. A constructor of a subclass that assigns
+   * stored values to the behaviors of its parent calls it afterwards: `this.__hydrateBehaviors()`.
+   * @param _rawData - values to read the attributes from, the current ones when omitted
+   */
+  protected __hydrateBehaviors(_rawData?: any): void {}
 
   /**
    * Allow to load from Storage, Dto and helper formats

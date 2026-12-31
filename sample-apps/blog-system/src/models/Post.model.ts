@@ -1,4 +1,13 @@
-import { Contains, ManyToMany, ManyToOne, Model, WEBDA_PRIMARY_KEY, WEBDA_EVENTS, ModelEvents } from "@webda/models";
+import {
+  Contains,
+  ManyToMany,
+  ManyToOne,
+  Model,
+  WEBDA_PRIMARY_KEY,
+  WEBDA_EVENTS,
+  ModelEvents,
+  settable
+} from "@webda/models";
 import type { User } from "./User.model.js";
 import type { Comment } from "./Comment.model.js";
 import type { Tag } from "./Tag.model.js";
@@ -68,16 +77,16 @@ export class Post extends Model {
   featuredImage?: string;
 
   /**
-   * Main image for the post, stored as binary data with width and height metadata. This demonstrates how to use binary data in a model, which can be useful for storing images or files directly in the database.
+   * Main image for the post, stored as binary data with optional width and height metadata: an upload that sends none stores `{}`. This demonstrates how to use binary data in a model, which can be useful for storing images or files directly in the database.
    */
-  mainImage: Binary<{ width: number; height: number }>;
+  mainImage: Binary<{ width?: number; height?: number }>;
 
   /**
    * Additional images for the post, stored as an array of binaries with width and height metadata. This shows how to manage multiple related binary files in a model.
    *
    * @maxItems 20
    */
-  images: Binaries<{ width: number; height: number }>;
+  images: Binaries<{ width?: number; height?: number }>;
 
   /**
    * Publication status
@@ -149,7 +158,7 @@ export class Post extends Model {
    * @param context - the caller context
    */
   prepareCreate(context: IOperationContext): void {
-    (this as any).author = context.getCurrentUserId();
+    this.author = settable(context.getCurrentUserId());
     this.createdAt ??= new Date();
     this.updatedAt ??= this.createdAt;
     this.viewCount = 0;

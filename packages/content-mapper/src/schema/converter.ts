@@ -663,6 +663,7 @@ export class SchemaConverter {
 
     // The attributes an open object never holds: its other keys are not described
     const never: string[] = [];
+    let stored: boolean | undefined;
     for (const prop of this.checker.getPropertiesOfType(type)) {
       const declaration = this.declarationOf(prop);
       if (declaration) this.onAttribute?.(declaration);
@@ -675,9 +676,19 @@ export class SchemaConverter {
       if (!location) continue;
 
       const modifiers = declaration ? modifierFlagsOf(declaration) : 0;
-      if (modifiers & (ModifierFlags.Private | ModifierFlags.Protected)) {
-        never.push(prop.name);
-        continue;
+      // A `private` or `protected` attribute is stored with the others, and is neither sent nor accepted: `toJSON()`
+      // returns it. Not the one of a class that writes its `toJSON()`: what is stored is what that method returns.
+      const restricted = (modifiers & (ModifierFlags.Private | ModifierFlags.Protected)) !== 0;
+      if (restricted) {
+        stored ??= this.keepServerOnly && ownSerialiser(type, "toJSON", this.checker, this.project) === undefined;
+        // The declarations of a package do not say what a `private` member is: `private name;` for an attribute and
+        // for a method
+        const untyped =
+          (modifiers & ModifierFlags.Private) !== 0 && /\.d\.[cm]?ts$/.test(declaration!.getSourceFile().fileName);
+        if (!stored || untyped) {
+          never.push(prop.name);
+          continue;
+        }
       }
       if (declaration && isMethodLike(declaration)) continue;
 
@@ -702,8 +713,8 @@ export class SchemaConverter {
         if (kept) propSchema.serverOnly = true;
         if (kept === "critical") propSchema.critical = true;
       }
-      // `@critical` implies `@serverOnly`
-      if (propSchema.critical === true) propSchema.serverOnly = true;
+      // `@critical` implies `@serverOnly`, and so does an attribute that the code outside of the class cannot read
+      if (propSchema.critical === true || restricted) propSchema.serverOnly = true;
       // `@serverOnly`: the property is stored, and is neither sent nor accepted
       const hidden = propSchema.serverOnly === true && !this.keepServerOnly;
       if (outcome.decision === "skip" || propSchema.SchemaIgnore === true || hidden) {

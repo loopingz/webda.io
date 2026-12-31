@@ -95,3 +95,96 @@ export function removeRedeclaredServerOnly(model: any, input: any): void {
     }
   }
 }
+
+/** Longest chain of `$ref` followed, a guard against definitions that only reference each other */
+const MAX_REFERENCES = 64;
+
+/**
+ * A schema with its `$ref` resolved, and the branches of its `anyOf`, `oneOf` and `allOf`
+ * @param schema - the schema
+ * @param root - the schema holding the definitions
+ * @param seen - the schemas already listed
+ * @returns the schemas that describe the value, without `$ref`
+ */
+function branchesOf(schema: any, root: any, seen: Set<any> = new Set()): any[] {
+  let node = schema;
+  for (let hops = 0; typeof node?.$ref === "string" && hops < MAX_REFERENCES; hops++) {
+    node = root.definitions?.[decodeURIComponent(node.$ref.replace("#/definitions/", ""))];
+  }
+  if (!node || typeof node !== "object" || seen.has(node)) {
+    return [];
+  }
+  seen.add(node);
+  return [
+    node,
+    ...[node.anyOf, node.oneOf, node.allOf].flatMap(branches =>
+      (branches ?? []).flatMap(b => branchesOf(b, root, seen))
+    )
+  ];
+}
+
+/**
+ * Whether a value holds attributes: an object that is not a list
+ * @param value - the value
+ * @returns true for an object
+ */
+function holdsAttributes(value: any): boolean {
+  return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * Give back to the input of an update what the stored object holds, below its attributes, in the properties a client
+ * cannot write: the ones a schema of the model marks `serverOnly` or `readOnly`, at any depth
+ *
+ * An update replaces an attribute by its value. These properties are not in the input schema, so the value of a client
+ * never has them: written as is, it would erase them. They are copied from the stored object, and a value a client
+ * still sent for one of them is replaced or removed. The attributes of the model itself are not concerned
+ * ({@link getServerOnlyAttributes}, {@link getReadOnlyAttributes}): an update leaves out the ones it does not write.
+ *
+ * Only objects are followed, and the values of a record by their key. The items of a list have no identity: a list a
+ * client writes replaces the stored one, with what its items held.
+ * @param model - the model class
+ * @param input - the input, sanitized, modified in place
+ * @param stored - the stored object
+ * @returns the input
+ */
+export function keepNestedProtected<T = any>(model: any, input: T, stored: any): T {
+  let schemas: Record<string, any> = {};
+  try {
+    schemas = useModelMetadata(model)?.Schemas ?? {};
+  } catch {
+    // No metadata: nothing is known to be protected
+  }
+  const roots = new Set<any>([...Object.values(schemas), ...serverOnlySchemas(model)]);
+  // Not recursive: the depth of the input is not limited by the stack
+  const pending: [input: any, stored: any, schema: any, root: any, top: boolean][] = [];
+  if (holdsAttributes(input) && holdsAttributes(stored)) {
+    roots.forEach(root => pending.push([input, stored, root, root, true]));
+  }
+  while (pending.length) {
+    const [given, kept, schema, root, top] = pending.pop()!;
+    for (const node of branchesOf(schema, root)) {
+      const properties: Record<string, any> = node.properties ?? {};
+      for (const [name, property] of Object.entries<any>(properties)) {
+        const isProtected = [property?.serverOnly, property?.readOnly, property?.readonly].includes(true);
+        if (isProtected && !top) {
+          if (kept[name] !== undefined) {
+            given[name] = kept[name];
+          } else {
+            delete given[name];
+          }
+        } else if (!isProtected && holdsAttributes(given[name]) && holdsAttributes(kept[name])) {
+          pending.push([given[name], kept[name], property, root, false]);
+        }
+      }
+      if (node.additionalProperties && typeof node.additionalProperties === "object") {
+        for (const name of Object.keys(given).filter(key => !Object.hasOwn(properties, key))) {
+          if (holdsAttributes(given[name]) && holdsAttributes(kept[name])) {
+            pending.push([given[name], kept[name], node.additionalProperties, root, false]);
+          }
+        }
+      }
+    }
+  }
+  return input;
+}

@@ -10,10 +10,12 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import {
+  callOperation,
   registerOperationAuthorizer,
   unregisterOperationAuthorizer,
   type OperationAuthorizer
 } from "@webda/core/lib/core/operations.js";
+import { SimpleOperationContext } from "@webda/core/lib/contexts/simplecontext.js";
 import { useInstanceStorage } from "@webda/core/lib/core/instancestorage.js";
 import { useRouter } from "@webda/core/lib/rest/hooks.js";
 import { useApplication, useModel } from "@webda/core/lib/application/hooks.js";
@@ -52,7 +54,7 @@ class BlogTestApplication extends TestApplication {
 }
 
 /** The ways an operation of the application is called */
-const TRANSPORTS = ["rest", "operations", "graphql", "grpc", "mcpTool"] as const;
+const TRANSPORTS = ["rest", "operations", "graphql", "grpc", "mcpTool", "job"] as const;
 type TransportName = (typeof TRANSPORTS)[number];
 
 /** A refusal, whatever the transport words it */
@@ -74,8 +76,12 @@ const TRANSPORT_NAMES: Record<string, string> = {
   graphql: "graphql",
   grpc: "grpc",
   mcpTool: "mcp",
-  mcpResource: "mcp"
+  mcpResource: "mcp",
+  job: "internal"
 };
+
+/** The address of the caller in the scenario, on the transports that have a request */
+const ADDRESS = "127.0.0.1";
 
 /** The input of the streaming operation of the scenario: `token` is a secret */
 const CHANNEL = { name: "feed", token: "parity-secret" };
@@ -430,6 +436,38 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
             })
         };
       }
+      case "job": {
+        // As a cron, the command line or the runner of an async job call an operation: `callOperation` on a context of
+        // their own, which holds the input and the session of the caller, and no request
+        const call = async (id: string, input: any, read: (res: any) => Answer): Promise<Answer> => {
+          const ctx = new SimpleOperationContext().setInput(Buffer.from(JSON.stringify(input)));
+          ctx.setSession(new Session());
+          const chunks: any[] = [];
+          const write = ctx.write.bind(ctx);
+          ctx.write = (chunk: any, ...rest: any[]) => {
+            if (ctx.getExtension("operationStreaming")) chunks.push(JSON.parse(JSON.stringify(chunk)));
+            return (write as any)(chunk, ...rest);
+          };
+          try {
+            await callOperation(ctx, id);
+          } catch (err) {
+            if (!(err instanceof WebdaError.HttpError)) throw err;
+            return refusal("http", err.getResponseCode());
+          }
+          if (ctx.getExtension("operationStreaming")) return read({ chunks });
+          const output = ctx.getOutput();
+          return read(output ? JSON.parse(output) : undefined);
+        };
+        return {
+          create: tag => call("Tag.Create", tag, seen),
+          get: slug => call("Tag.Get", { slug }, seen),
+          query: query => call("Tags.Query", { query }, res => seen(...res.results)),
+          update: (slug, tagName) => call("Tag.Update", { slug, name: tagName }, seen),
+          delete: slug => call("Tag.Delete", { slug }, done),
+          publish: postId => call("Publisher.PublishPost", { postId }, value),
+          syndicate: postId => call("Publisher.Syndicate", { postId, channel }, res => res)
+        };
+      }
       case "mcpTool": {
         const client = await this.mcp();
         const tool = async (id: string, input: any, read: (res: any) => Answer): Promise<Answer> => {
@@ -475,10 +513,14 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
       if (name === "BeforeOperation" || name === "OperationDisabled") return;
       // What the audit and the rules that count the calls read on the event
       const via = evt.context.getTransport();
-      const address = evt.context
-        .getHttpContext?.()
-        ?.getClientIp?.()
-        ?.replace(/^::ffff:/, "");
+      // A job has no request: its caller has no address, which is all that tells its events from the ones of a request
+      const address =
+        transport === "job"
+          ? (evt.context.getHttpContext?.() ?? ADDRESS)
+          : evt.context
+              .getHttpContext?.()
+              ?.getClientIp?.()
+              ?.replace(/^::ffff:/, "");
       calls.push(
         [
           name,
@@ -666,7 +708,7 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
     // The scenario is the expected one on REST
     const tag = '{"model":"WebdaSample/Tag","key":"parity-<transport>"}';
     const post = '{"model":"WebdaSample/Post","key":"parity-<transport>"}';
-    const from = "via its transport from 127.0.0.1";
+    const from = `via its transport from ${ADDRESS}`;
     assert.deepStrictEqual(rest.create, {
       answer: { tags: ["parity-<transport>: Created"] },
       events: ["BeforeOperation Tag.Create", "OperationSuccess Tag.Create"],

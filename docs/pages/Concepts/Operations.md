@@ -714,8 +714,9 @@ Every transport ends in `callOperation`: what the sections above describe does n
 The output is checked only when the `operationOutputValidation` parameter asks for it (`warn` or `error`), see
 [Input and output schemas](#input-and-output-schemas): it is off by default, for every transport alike.
 
-The first five columns are what the tests of the repository compare: `sample-apps/blog-system/test/transport-parity-test.ts`
-runs one scenario through the REST routes, the `/operations` route, GraphQL, gRPC and MCP tools. On a model: create,
+The first five columns, and the calls made by code, are what the tests of the repository compare:
+`sample-apps/blog-system/test/transport-parity-test.ts` runs one scenario through the REST routes, the `/operations`
+route, GraphQL, gRPC, MCP tools, and `callOperation` on a context without request, as a job calls it. On a model: create,
 read, query, update, delete, an object that does not exist, an invalid input, a query that does not parse, a refusal by
 an authorizer, a refusal by `canAct`, and each write in dry mode. On an operation of a service and on a streaming one
 (a GraphQL subscription, a gRPC server stream, the chunks of a REST stream and of an MCP tool): a call, a refusal by an
@@ -726,7 +727,9 @@ the same payload: the transport of the call (`context.getTransport()`), the addr
 their secrets masked, and the subject. A second test compares the read of an MCP resource with the REST read.
 `packages/sdk/src/transport-parity.spec.ts` does it with the generated clients of REST, GraphQL and gRPC. The command
 line, the crons and the async jobs call `callOperation` with a context of their own, the system for the first two and
-the stored caller for a job: no test compares them with the others.
+the stored caller for a job. The scenario runs that call with the session of its caller and no request: the events
+carry the transport `internal` and no address, and nothing else differs. The launch of a job, its queue and its runner
+are tested in `packages/async`, and the system context, which passes the permissions, is not part of the comparison.
 The check of the output is the same code for every caller, and is tested once, not per transport. A call that fails
 before its input is validated (permission, MFA, an authorizer at its `access` step, an invalid input) reports its
 `Webda.OperationFailure` without subject on every transport: the key a REST route has in its path is not validated

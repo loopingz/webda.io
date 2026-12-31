@@ -2204,7 +2204,9 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       useRepository(model as any) as unknown as EventEmitter,
       listenAs(context, events),
       plural,
-      result
+      result,
+      // Each value is the whole page: a subscriber slower than the changes skips to the latest
+      { latest: true }
     );
     return this.whileAuthorized(iterator.iterate(), plural, model, "query", { query }, context);
   }
@@ -2256,7 +2258,9 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       useRepository(model as any) as any,
       listenAs(context, events),
       field,
-      modelInstance
+      modelInstance,
+      // Each value is the whole object: a subscriber slower than the changes skips to the latest
+      { latest: true }
     );
     return this.whileAuthorized(iterator.iterate(), field, model, "get", keyInputOf(model, uuid), context);
   }
@@ -2315,9 +2319,13 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     }
     // Source events from the model's repository; authorization above still
     // consults the store via authorizeClientEvent.
-    const iterator = new EventIterator(useRepository(model as any) as any, listenAs(context, eventsMap), identifier, {
-      logout: { evt: "nok?" }
-    });
+    // The first value only tells that the subscription is open: every event field of it is null
+    const iterator = new EventIterator(
+      useRepository(model as any) as any,
+      listenAs(context, eventsMap),
+      identifier,
+      {}
+    );
     const [action, input] =
       uuid === null ? (["query", { query: "" }] as const) : (["get", keyInputOf(model, uuid)] as const);
     return this.whileAuthorized(iterator.iterate(), identifier, model, action, input, context);

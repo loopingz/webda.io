@@ -1,7 +1,14 @@
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import { EventEmitter } from "node:events";
+import { WebdaError } from "@webda/core";
 import { EventIterator, MergedIterator } from "./iterators.js";
+
+/**
+ * Let what was emitted reach the iterators
+ * @returns once the pending callbacks ran
+ */
+const flush = () => new Promise(resolve => setImmediate(resolve));
 
 @suite
 class IteratorsTest {
@@ -54,9 +61,62 @@ class IteratorsTest {
 
     const plain = new EventIterator(emitter, "raw", undefined, { id: 0 }).iterate();
     assert.deepStrictEqual((await plain.next()).value, { id: 0 });
-    // Not listening yet
+    // What is emitted while the consumer handles the initial value is not lost
+    emitter.emit("raw", { id: 1 });
+    assert.deepStrictEqual((await plain.next()).value, { id: 1 });
     await plain.return(undefined);
     assert.strictEqual(emitter.listenerCount("raw"), 0);
+  }
+
+  @test
+  async aConsumerThatDoesNotReadKeepsABoundedQueue() {
+    const emitter = new EventEmitter();
+    // The state of an object: only the latest matters
+    const states = new EventIterator(emitter, "test", undefined, "initial", { latest: true });
+    const latest = states.iterate();
+    assert.strictEqual((await latest.next()).value, "initial");
+    for (let i = 1; i <= 5000; i++) emitter.emit("test", i);
+    await flush();
+    assert.deepStrictEqual(states.queue, [5000]);
+    assert.strictEqual((await latest.next()).value, 5000);
+    await latest.return(undefined);
+
+    // Events: each one matters, so the iteration fails instead of keeping them all, or dropping some silently
+    for (const [maxQueue, limit] of [
+      [undefined, 1000],
+      [3, 3]
+    ] as const) {
+      const events = new EventIterator(emitter, "test", undefined, "initial", { maxQueue });
+      const iterator = events.iterate();
+      await iterator.next();
+      for (let i = 1; i <= limit; i++) emitter.emit("test", i);
+      await flush();
+      assert.strictEqual(events.queue.length, limit);
+      emitter.emit("test", "one too many");
+      emitter.emit("test", "ignored");
+      await flush();
+      assert.deepStrictEqual(events.queue, []);
+      await assert.rejects(
+        () => iterator.next(),
+        (err: any) => err instanceof WebdaError.TooManyRequests && /subscribe again/.test(err.message)
+      );
+      assert.strictEqual(emitter.listenerCount("test"), 0);
+    }
+  }
+
+  @test
+  async mergedFalsyValuesAreValues() {
+    const source = async function* source() {
+      for (const value of [0, "", false]) {
+        yield value;
+        await flush();
+      }
+    };
+    const seen = new Set<unknown>();
+    for await (const value of MergedIterator.iterate({ source: source() }, true)) {
+      seen.add(value.source);
+    }
+    assert.deepStrictEqual([...seen], [0, "", false]);
   }
 
   @test
@@ -163,8 +223,6 @@ class IteratorsTest {
     const events = () => new EventIterator(emitter, "test").iterate();
     // As the aggregate subscription does: a merged iterator is a source of another one
     const open = () => MergedIterator.iterate({ all: MergedIterator.iterate({ a: events(), b: events() }, true) });
-    const flush = () => new Promise(resolve => setImmediate(resolve));
-
     // Before the first value
     const unread = open();
     await unread.return(undefined);

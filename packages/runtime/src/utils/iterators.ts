@@ -1,4 +1,4 @@
-import { AsyncEventEmitter } from "@webda/core";
+import { AsyncEventEmitter, WebdaError } from "@webda/core";
 import { EventEmitter } from "events";
 
 /**
@@ -16,6 +16,26 @@ function closeAtOnce<T extends AsyncGenerator>(values: T, close: () => void): T 
     }
   });
 }
+
+/**
+ * How an {@link EventIterator} keeps the values its consumer has not read yet
+ */
+export type EventIteratorOptions = {
+  /**
+   * Values waiting for the consumer above which the iteration fails: a consumer that stopped reading does not keep
+   * every event in memory
+   * @default 1000
+   */
+  maxQueue?: number;
+  /**
+   * Keep only the last value waiting, for values that each replace the one before (the state of an object): a slow
+   * consumer skips to the latest
+   */
+  latest?: boolean;
+};
+
+/** Values waiting for the consumer of an {@link EventIterator} above which it fails */
+const MAX_QUEUE = 1000;
 
 /**
  * Iterate over events
@@ -52,20 +72,22 @@ export class EventIterator {
   /**
    * Error of a transform function: it ends the iteration
    */
-  protected failure?: { error: unknown };
+  protected failure?: { error: unknown; overflow?: boolean };
 
   /**
    * Create an async iterator over event emitter events
    * @param eventEmitter - source emitter to listen on
    * @param events - map of event names to transform functions (true = identity)
    * @param prefix - if set, wraps each yielded value in `{ [prefix]: value }`
-   * @param initValue - optional initial value to yield before listening
+   * @param initValue - optional initial value to yield first
+   * @param options - how the values waiting for the consumer are kept
    */
   constructor(
     protected eventEmitter: EventEmitter | AsyncEventEmitter,
     events: { [key: string]: true | ((data: any) => any) } | string,
     protected prefix?: string,
-    protected initValue?: any
+    protected initValue?: any,
+    protected options: EventIteratorOptions = {}
   ) {
     // Simplify for single event iterator
     if (typeof events === "string") {
@@ -95,7 +117,19 @@ export class EventIterator {
       this.resolve();
       return;
     }
-    if (tdata === undefined) {
+    if (tdata === undefined || this.failure?.overflow) {
+      return;
+    }
+    if (this.options.latest) {
+      this.queue.length = 0;
+    } else if (this.queue.length >= (this.options.maxQueue ?? MAX_QUEUE)) {
+      // Nothing more is kept for a consumer that does not read
+      this.queue.length = 0;
+      this.failure = {
+        error: new WebdaError.TooManyRequests("Too many events are waiting to be read: subscribe again"),
+        overflow: true
+      };
+      this.resolve();
       return;
     }
     this.queue.push(tdata);
@@ -113,7 +147,8 @@ export class EventIterator {
   /**
    * Iterate over the event values as they arrive, until stopped or closed by the consumer
    *
-   * An error of a transform function is thrown once the values received before it are read.
+   * An error of a transform function is thrown once the values received before it are read. The events are listened to
+   * from the first value asked: one emitted while the consumer handles the initial value is not lost.
    * @returns the event values (optionally wrapped with prefix key)
    */
   iterate(): AsyncGenerator<any> {
@@ -130,13 +165,6 @@ export class EventIterator {
     this.listeners = {};
     let added = 0;
     try {
-      if (this.initValue) {
-        let value = this.initValue;
-        if (this.initValue instanceof Promise) {
-          value = await value;
-        }
-        yield this.prefix ? { [this.prefix]: value } : value;
-      }
       added = Object.keys(this.events).length;
       this.eventEmitter.setMaxListeners(this.eventEmitter.getMaxListeners() + added);
       for (const event in this.events) {
@@ -146,6 +174,14 @@ export class EventIterator {
         // We might have multiple listeners on the same event
         // We could optimize by keeping a map but not sure it is better
         (this.eventEmitter as any).on(event, this.listeners[event]);
+      }
+      // Listening already: what changes while the consumer handles the initial value is queued
+      if (this.initValue) {
+        let value = this.initValue;
+        if (this.initValue instanceof Promise) {
+          value = await value;
+        }
+        yield this.prefix ? { [this.prefix]: value } : value;
       }
       while (true) {
         if (this.running && this.queue.length === 0 && !this.failure) {
@@ -274,7 +310,7 @@ export class MergedIterator {
             while (!done && !state.closed) {
               const info = await attr.next();
               done = info.done;
-              if (info.value || !ignoreUndefined) {
+              if (info.value !== undefined || !ignoreUndefined) {
                 res[i] = transformer(info.value);
               }
               available = true;

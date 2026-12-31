@@ -14,6 +14,9 @@ import {
 import {
   checkAggregation,
   checkCount,
+  checkEmptyValues,
+  checkIncrements,
+  checkQueries,
   checkConditionalWrites,
   checkPathPatches,
   checkCountClassFilter,
@@ -492,6 +495,33 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
   }
 
   @test
+  async queryConformance() {
+    const client = this.store!.getClient();
+    await client.query("DROP TABLE IF EXISTS query_rows");
+    try {
+      const repo = new PostgresRepository<any>(Row as any, ["uuid"], client, "query_rows");
+      await repo.setupTable();
+      await checkQueries(repo as any);
+    } finally {
+      await client.query("DROP TABLE IF EXISTS query_rows");
+    }
+  }
+
+  @test
+  async valueConformance() {
+    const client = this.store!.getClient();
+    await client.query("DROP TABLE IF EXISTS value_rows");
+    try {
+      const repo = new PostgresRepository<any>(Row as any, ["uuid"], client, "value_rows");
+      await repo.setupTable();
+      await checkIncrements(repo as any, { data: index => ({ uuid: `inc${index}` }) });
+      await checkEmptyValues(repo as any, { data: index => ({ uuid: `empty${index}` }) });
+    } finally {
+      await client.query("DROP TABLE IF EXISTS value_rows");
+    }
+  }
+
+  @test
   async countConformance() {
     const client = this.store!.getClient();
     await client.query("DROP TABLE IF EXISTS count_rows");
@@ -605,8 +635,9 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
       );
       assert.deepStrictEqual(rest.tokens.slice(0, 2), ["2", "3"]);
       await pool.query(`DELETE FROM paged_rows WHERE data->>'k' = '9'`);
-      // The index of the sort field still gives the rows in order
-      await pool.query(`CREATE INDEX ON paged_rows ((data#>>'{k}'))`);
+      // The index of the sort keys of the field still gives the rows in order
+      const keys: string[] = repo.valueSortKeys(repo.jsonPath("k"));
+      await pool.query(`CREATE INDEX ON paged_rows (${keys.map(key => `(${key}) NULLS FIRST`).join(", ")})`);
       await pool.query("ANALYZE paged_rows");
       const asked = vi.spyOn(repo, "executeRead");
       await repo.query("ORDER BY k ASC LIMIT 10");

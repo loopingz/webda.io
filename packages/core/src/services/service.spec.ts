@@ -177,6 +177,18 @@ class ServiceTest extends WebdaApplicationTest {
   }
 
   @test
+  async metricConfigurationIsLeftAsItIs() {
+    const { Counter } = await import("prom-client");
+    const svc = new FakeService("Shared/Metric");
+    const configuration = { name: "shared_calls", help: "Calls", labelNames: ["kind"] };
+    const first: any = svc.getMetric(Counter, configuration);
+    // A configuration kept in a constant gives the same metric each time
+    assert.deepStrictEqual(configuration, { name: "shared_calls", help: "Calls", labelNames: ["kind"] });
+    assert.strictEqual(svc.getMetric(Counter, configuration), first);
+    assert.strictEqual(first.name, "webda_shared_metric_shared_calls");
+  }
+
+  @test
   async metricNameFromATypedServiceName() {
     // A service named after its type (added by the CLI for a command) still gets a valid Prometheus name
     const { Counter } = await import("prom-client");

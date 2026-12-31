@@ -7,7 +7,10 @@ import {
   ScanCommand
 } from "@aws-sdk/client-dynamodb";
 import {
+  InvalidPageTokenError,
   ModelNotFoundError,
+  runWithScanBudget,
+  ScanBudget,
   StoreNotFoundError,
   UpdateConditionFailError,
   User,
@@ -29,7 +32,10 @@ import {
   checkTimestamps,
   checkAccountWrites,
   checkProtectedWrites,
-  checkCriticalAttributes
+  checkCriticalAttributes,
+  checkEmptyValues,
+  checkIncrements,
+  checkQueries
 } from "@webda/core/lib/test/index.js";
 import * as WebdaQL from "@webda/ql";
 import { suite, test } from "@webda/test";
@@ -224,6 +230,17 @@ class DynamoDBTest extends WebdaAwsTest {
   }
 
   @test
+  async queryConformance() {
+    await checkQueries(this.sharedRepository("Test/Queries"));
+  }
+
+  @test
+  async valueConformance() {
+    await checkIncrements(this.sharedRepository("Test/Increments"), { data: index => ({ uuid: `inc${index}` }) });
+    await checkEmptyValues(this.sharedRepository("Test/Empty"), { data: index => ({ uuid: `empty${index}` }) });
+  }
+
+  @test
   async criticalAttributes() {
     await checkCriticalAttributes(
       model => new DynamoRepository(model, ["uuid"], (<any>this.store)._client, "webda-test-users") as any
@@ -345,8 +362,8 @@ class DynamoDBTest extends WebdaAwsTest {
     let item: any = await this.repo.get("user1");
     assert.ok(item instanceof User);
     assert.strictEqual(item.displayName, "User 1");
-    // Empty strings are not stored
-    assert.strictEqual(item.email, undefined);
+    // An empty string is a value
+    assert.strictEqual(item.email, "");
     await assert.rejects(() => this.repo.get("user2"), ModelNotFoundError);
 
     // Patch
@@ -566,6 +583,97 @@ class DynamoDBTest extends WebdaAwsTest {
   }
 
   @test
+  async queryOrderWithoutIndex() {
+    const store = await this.getStore("webda-test-query", {
+      globalIndexes: { States: { key: "state", sort: "order" } }
+    });
+    await store.__clean();
+    const repo = this.getRepository(store);
+    await Promise.all(
+      [...Array(40).keys()].map(i =>
+        repo.create({
+          uuid: `q${String(i).padStart(2, "0")}`,
+          order: i,
+          state: ["CA", "OR", "NY", "FL"][i % 4],
+          team: { id: i % 5 },
+          tags: [`t${i % 3}`],
+          label: `t${i % 3}`
+        } as any)
+      )
+    );
+    const orders = async (query: string) => (await repo.query(query)).results.map((r: any) => r.order);
+    const client = repo["client"];
+    const requests: string[] = [];
+    const { scan, query } = client;
+    client.scan = (...args: any[]) => (requests.push("scan"), scan.call(client, ...args));
+    client.query = (...args: any[]) => (requests.push("query"), query.call(client, ...args));
+    try {
+      // The sort key of the index, alone: DynamoDB sorts
+      assert.deepStrictEqual(await orders('state = "CA" AND order >= 28 ORDER BY order DESC'), [36, 32, 28]);
+      assert.deepStrictEqual(requests, ["query"]);
+      // An IN is a Scan: the matches are sorted here, none is skipped
+      assert.deepStrictEqual(await orders('state IN ["CA", "OR"] AND order > 30 ORDER BY order ASC'), [32, 33, 36, 37]);
+      // Another attribute than the sort key, then the key
+      assert.deepStrictEqual(await orders('state = "CA" AND order < 24 ORDER BY team.id DESC'), [4, 8, 12, 16, 0, 20]);
+      // More than the sort key
+      assert.deepStrictEqual(
+        await orders('state = "CA" AND order < 24 ORDER BY order DESC, team.id ASC'),
+        [20, 16, 12, 8, 4, 0]
+      );
+      // The pages of a query sorted here count its results
+      const first = await repo.query("order < 5 ORDER BY order DESC LIMIT 2");
+      assert.strictEqual(first.continuationToken, "2");
+      assert.deepStrictEqual(await orders(`order < 5 ORDER BY order DESC LIMIT 2 OFFSET "2"`), [2, 1]);
+      await assert.rejects(() => repo.query(`order < 5 ORDER BY order DESC OFFSET "abc"`), InvalidPageTokenError);
+      // A client query is refused when it would sort more than its budget reads
+      await assert.rejects(
+        () =>
+          runWithScanBudget(new ScanBudget({ maxItems: 10, maxTime: 60_000 }), () => repo.query("ORDER BY order ASC")),
+        /ORDER BY on more than 10 objects/
+      );
+      const budget = new ScanBudget({ maxItems: 100, maxTime: 60_000 });
+      assert.strictEqual(
+        (await runWithScanBudget(budget, () => repo.query("ORDER BY order ASC LIMIT 3"))).results.length,
+        3
+      );
+
+      // A token that is not one of this store
+      for (const token of ["abc", Buffer.from("[1]").toString("base64"), Buffer.from("null").toString("base64")]) {
+        await assert.rejects(() => repo.query(`LIMIT 2 OFFSET "${token}"`), InvalidPageTokenError);
+      }
+      // CONTAINS is for the items of a list, not for a part of a text
+      assert.strictEqual((await repo.query('label CONTAINS "t"')).results.length, 0);
+      assert.strictEqual((await repo.query('tags CONTAINS "t1"')).results.length, 13);
+      // Other conditions on a key of the request
+      assert.deepStrictEqual(await orders('uuid = "q03" AND uuid != "q04"'), [3]);
+      assert.deepStrictEqual(await orders('uuid = "q03" AND uuid != "q03"'), []);
+      assert.deepStrictEqual(await orders('state = "CA" AND state != "OR" AND order = 4'), [4]);
+      assert.deepStrictEqual(await orders('state = "CA" AND order > 30 AND order < 36'), [32]);
+      assert.deepStrictEqual(await orders('state = "CA" AND order != 0 AND order <= 4'), [4]);
+      assert.deepStrictEqual(await orders('state = "CA" AND order CONTAINS "4"'), []);
+      // The name of an attribute every object has by its prototype
+      assert.deepStrictEqual(await orders('constructor = "x"'), []);
+      // A key is never an empty string
+      assert.deepStrictEqual(await orders('state = ""'), []);
+      assert.deepStrictEqual(await orders('uuid = ""'), []);
+    } finally {
+      client.scan = scan;
+      client.query = query;
+    }
+
+    // An empty string is not a value of the key of an index: the attribute is not stored
+    await repo.create({ uuid: "empty", state: "", order: 99, label: "" } as any);
+    let item: any = await repo.get("empty");
+    assert.deepStrictEqual([item.state, item.label], [undefined, ""]);
+    await repo.patch("empty", { state: "CA" } as any);
+    assert.deepStrictEqual(await orders('state = "CA" AND order = 99'), [99]);
+    await repo.patch("empty", { state: "", label: "" } as any);
+    item = await repo.get("empty");
+    assert.deepStrictEqual([item.state, item.label], [undefined, ""]);
+    assert.deepStrictEqual(await orders('state = "CA" AND order = 99'), []);
+  }
+
+  @test
   async findBooleanConstants() {
     const calls = [];
     const scan = this.repo["client"].scan;
@@ -604,8 +712,8 @@ class DynamoDBTest extends WebdaAwsTest {
     } as any);
     const user: any = await this.repo.get("testUpdate");
     assert.strictEqual(user.subobject.date, date.toISOString());
-    assert.deepStrictEqual(user.subobject.t, {});
-    assert.strictEqual(user.subobject.empty, undefined);
+    assert.deepStrictEqual(user.subobject.t, { plop: "" });
+    assert.strictEqual(user.subobject.empty, "");
   }
 
   @test
@@ -628,14 +736,17 @@ class DynamoDBTest extends WebdaAwsTest {
       },
       fct: () => {},
       undef: undefined,
+      list: ["a", undefined, "", () => {}, "b"],
       date: new Date(0),
       nested: { toJSON: () => ({ json: true }) }
     });
-    assert.strictEqual(clean.sub.value, undefined);
+    assert.strictEqual(clean.sub.value, "");
     assert.strictEqual(clean.arr instanceof Array, true);
-    assert.strictEqual(clean.arr[0].value, undefined);
-    assert.strictEqual(clean.arr[1].value, undefined);
-    assert.notStrictEqual(clean.arr[2].value, undefined);
+    assert.strictEqual(clean.arr[0].value, "");
+    assert.strictEqual(clean.arr[1].value, "");
+    assert.strictEqual(clean.arr[2].value, "Test");
+    // What a list cannot hold leaves a null: the items after it keep their index
+    assert.deepStrictEqual(clean.list, ["a", null, "", null, "b"]);
     assert.ok(!("fct" in clean));
     assert.ok(!("undef" in clean));
     assert.strictEqual(clean.date, new Date(0).toISOString());

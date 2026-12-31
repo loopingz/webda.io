@@ -6,6 +6,7 @@ import * as os from "os";
 import { FileQueue, FileQueueParameters } from "./filequeue.service.js";
 import { makeFrameReader } from "./socketpubsub.service.js";
 import { useSchemaDefaults } from "@webda/core/lib/test";
+import { QueueTest } from "@webda/core/lib/queues/queue.spec";
 
 useSchemaDefaults();
 
@@ -306,6 +307,47 @@ class FileQueueUnitTest {
     await queue.sendMessage({ n: 2 });
     const received = (await Promise.all(receivers)).map(messages => messages[0]?.Message?.n).sort();
     assert.deepStrictEqual(received, [1, 2]);
+  }
+
+  @test
+  async poisonMessagesAreMovedToTheDeadLetterQueue() {
+    const deadDir = fs.mkdtempSync(path.join(os.tmpdir(), "fq-dead-"));
+    try {
+      const dead = createFileQueue(deadDir, { expire: 0.05, timeout: 0.01, pollInterval: 5 });
+      const queue = createFileQueue(this.tmpDir, {
+        expire: 0.05,
+        timeout: 0.01,
+        pollInterval: 5,
+        maxDeliveries: 2,
+        deadLetterQueue: "Dead"
+      });
+      const logs: string[] = [];
+      queue.log = ((level: string, ...args: any[]) => logs.push(`${level} ${args[0]}`)) as any;
+      queue["getDeadLetterQueue"] = () => dead;
+      await QueueTest.prototype.poison(queue, dead, () => new Promise(resolve => setTimeout(resolve, 60)));
+      assert.strictEqual(logs.length, 1);
+      assert.match(logs[0], /^ERROR Message .* moved to Dead: delivered 2 times without being deleted$/);
+      // Nothing is left of the messages, their locks and their counters
+      assert.deepStrictEqual(fs.readdirSync(this.tmpDir), []);
+      assert.deepStrictEqual(fs.readdirSync(deadDir), []);
+    } finally {
+      rmrf(deadDir);
+    }
+  }
+
+  @test
+  async aMessageLockedMeanwhileIsLeftToItsReceiver() {
+    const queue = createFileQueue(this.tmpDir, { timeout: 0 });
+    await queue.sendMessage({ n: 1 });
+    const [first] = await queue.receiveMessage();
+    // Another receiver read the folder before the lock was written
+    queue["listFolder"] = () => fs.readdirSync(this.tmpDir).filter(entry => !entry.endsWith(".lock"));
+    assert.deepStrictEqual(await queue.receiveMessage(), []);
+    // Delivered once
+    assert.strictEqual(fs.readFileSync(queue.getFile(first.ReceiptHandle) + ".deliveries").toString(), "1");
+    // Any other failure of the lock is reported: here its name is too long for the file system
+    fs.writeFileSync(path.join(this.tmpDir, `${"x".repeat(250)}.json`), "{}");
+    await assert.rejects(() => queue.receiveMessage(), /ENAMETOOLONG/);
   }
 
   @test

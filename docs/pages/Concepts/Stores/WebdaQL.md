@@ -26,13 +26,11 @@ a AND b OR c AND d is equivalent to (a AND b) OR (c AND d)
 
 ## Order By
 
-You can use `ORDER BY` to order the results, this is not a hard requirements to manage it on underlying Store.
-
-Currently, `MongoDB`, `Postgres`, `File` and `Memory` have a full ORDER BY capabilities
-
-`DynamoDB` have some hard limitation, only the sortKey can be ordered and every other ORDER BY clause will be ignored
-
-`Firestore` have also limitations, only the defined index with their direction will be able to be used, every other ORDER BY clause will be ignored
+`ORDER BY` sorts the results the same way on every store, and is never skipped: a `null` or missing value first when
+ascending and last when descending, then the numbers by value, then the texts by code unit (uppercase before lowercase,
+whatever the collation of the database), a date as its ISO 8601 text. Objects with the same values are sorted by
+primary key. See [the store contract](../../Modules/core/Stores.md#what-every-store-does-the-same) for what each store
+does when its database cannot sort a query.
 
 ## Limit and Offset
 

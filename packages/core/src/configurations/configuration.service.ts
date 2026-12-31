@@ -131,6 +131,10 @@ class ConfigurationService<
    */
   protected checking: Promise<void> = Promise.resolve();
   /**
+   * Whether a check waits for the one being done: the checks asked meanwhile are this one
+   */
+  protected queued: boolean = false;
+  /**
    * List of sources (service and id) to load and merge ( in order )
    */
   protected sources: { service: ConfigurationProvider; id: string }[] = [];
@@ -145,14 +149,24 @@ class ConfigurationService<
   /**
    * Listener of the sources: the same one for each `init()`, so a source knows it is already watched
    *
-   * A check that fails (a source that cannot be read, a configuration that is refused) is logged: the current
-   * configuration is kept, and the next check tries again.
+   * A check that fails (a source that cannot be read, a configuration that cannot be decrypted or applied) is logged:
+   * the current configuration is kept, and the next check tries again, with the same configuration too. The checks
+   * asked while one waits are done as one: a source that does not answer does not pile them up.
    * @returns once the check is done
    */
-  protected onSourceChange = (): Promise<void> =>
-    (this.checking = this.checking
-      .then(() => this.checkUpdate())
-      .catch(err => this.log("ERROR", "Configuration refresh failed, the current configuration is kept", err)));
+  protected onSourceChange = (): Promise<void> => {
+    if (this.queued) {
+      return this.checking;
+    }
+    this.queued = true;
+    this.checking = this.checking
+      .then(() => {
+        this.queued = false;
+        return this.checkUpdate();
+      })
+      .catch(err => this.log("ERROR", "Configuration refresh failed, the current configuration is kept", err));
+    return this.checking;
+  };
 
   /**
    * Resolve the service
@@ -262,13 +276,14 @@ class ConfigurationService<
   protected async checkUpdate() {
     this.log("DEBUG", "Refreshing configuration");
     const newConfig = await this.loadConfiguration();
-    this.emit("Configuration.Loaded", newConfig);
+    await this.emit("Configuration.Loaded", newConfig);
     const serializedConfig = JSON.stringify(newConfig);
     if (serializedConfig !== this.serializedConfiguration) {
       this.log("DEBUG", "Apply new configuration");
+      await useCore().updateConfiguration(await this.decryptConfiguration(newConfig, useCore()));
+      // Remembered once applied: a configuration that failed is tried again at the next check
       this.serializedConfiguration = serializedConfig;
       this.configuration = newConfig;
-      await useCore().updateConfiguration(await this.decryptConfiguration(newConfig, useCore()));
     }
   }
 

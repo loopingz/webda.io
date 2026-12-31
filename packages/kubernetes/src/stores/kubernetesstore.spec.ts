@@ -12,6 +12,9 @@ import {
   checkProtectedWrites,
   checkCriticalAttributes,
   checkCount,
+  checkEmptyValues,
+  checkIncrements,
+  checkQueries,
   checkCreateWithoutPrimaryKey,
   checkCompareAndSet,
   checkModelIsolation,
@@ -371,6 +374,17 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
   @test
   async countConformance() {
     await checkCount(this.repository(Item) as any, { native: false });
+  }
+
+  @test
+  async queryConformance() {
+    await checkQueries(this.repository(Item) as any);
+  }
+
+  @test
+  async valueConformance() {
+    await checkIncrements(this.repository(Item) as any, { data: index => ({ uuid: `inc${index}` }) });
+    await checkEmptyValues(this.repository(Item) as any, { data: index => ({ uuid: `empty${index}` }) });
   }
 
   @test

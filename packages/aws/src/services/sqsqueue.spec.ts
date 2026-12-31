@@ -1,4 +1,4 @@
-import { PurgeQueueCommand, SQS } from "@aws-sdk/client-sqs";
+import { PurgeQueueCommand, ReceiveMessageCommand, SendMessageCommand, SQS } from "@aws-sdk/client-sqs";
 import { QueueTest } from "@webda/core/lib/queues/queue.spec";
 import { suite, test, timeout } from "@webda/test";
 import * as assert from "assert";
@@ -63,7 +63,6 @@ class SQSQueueTest extends QueueTest {
     this.queue.getParameters().queue = FIFO_QUEUE;
     this.queue.getParameters().MessageGroupId = "myGroup";
     this.queue.getParameters().WaitTimeSeconds = 1;
-    // Deduplication is based on the content: use a unique message
     const fifo = Date.now();
     await this.queue.sendMessage({ fifo });
     let found = false;
@@ -100,6 +99,43 @@ class SQSQueueTest extends QueueTest {
       region: "eu-west-1",
       name: "myqueue"
     });
+  }
+
+  @test
+  async fifoMessagesWithTheSameContentAreAllSent() {
+    this.queue.getParameters().queue = FIFO_QUEUE;
+    this.queue.getParameters().MessageGroupId = "myGroup";
+    const mock = mockClient(SQS);
+    mock.on(SendMessageCommand).resolves({});
+    try {
+      await this.queue.sendMessage({ same: true });
+      await this.queue.sendMessage({ same: true });
+      const ids = mock.commandCalls(SendMessageCommand).map(call => call.args[0].input.MessageDeduplicationId);
+      assert.strictEqual(ids.length, 2);
+      assert.ok(ids[0] && ids[1]);
+      // SQS drops a message that has the id of another one sent in the last five minutes
+      assert.notStrictEqual(ids[0], ids[1]);
+    } finally {
+      mock.restore();
+    }
+  }
+
+  @test
+  async aMessageThatCannotBeReadDoesNotHideItsBatch() {
+    const mock = mockClient(SQS);
+    mock.on(ReceiveMessageCommand).resolves({
+      Messages: [
+        { MessageId: "m1", ReceiptHandle: "r1", Body: "{not json" },
+        { MessageId: "m2", ReceiptHandle: "r2", Body: '{"ok":true}' }
+      ]
+    });
+    try {
+      assert.deepStrictEqual(await this.queue.receiveMessage(), [{ ReceiptHandle: "r2", Message: { ok: true } }]);
+      mock.on(ReceiveMessageCommand).resolves({});
+      assert.deepStrictEqual(await this.queue.receiveMessage(), []);
+    } finally {
+      mock.restore();
+    }
   }
 
   @test

@@ -10,6 +10,7 @@ import { sqlValue } from "./dialect.js";
  *   matches, and never raises a cast error;
  * - `!=` matches a value of another type, but neither a missing field nor a null;
  * - strings compare the text of the value, so a number field equals its text (`n = '1'`), as the loose `==` does;
+ * - texts are ordered by code unit, whatever the collation of the database;
  * - `CONTAINS` only matches an array holding the value.
  */
 export class SQLComparisonExpression extends WebdaQL.ComparisonExpression {
@@ -72,6 +73,9 @@ export class SQLComparisonExpression extends WebdaQL.ComparisonExpression {
     }
     if (this.operator === "LIKE" && typeof this.value === "string") {
       return this.dialect.like(this.toStringAttribute(), this.value);
+    }
+    if (typeof this.value === "string" && ["<", "<=", ">", ">="].includes(this.operator)) {
+      return `${super.toString()} ${this.dialect.binaryCollation}`;
     }
     return super.toString();
   }

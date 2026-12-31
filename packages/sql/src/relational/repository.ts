@@ -216,6 +216,22 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
       : this.sql.columnJsonText(target.column.name, target.path);
   }
 
+  /**
+   * Sort expressions of an attribute: its column, a text in code unit order, or the keys of a JSON value
+   * @param field - dotted path
+   * @returns the sort expressions
+   */
+  protected sortKeys(field: string): string[] {
+    const target = this.target(this.checkPath(field.split(".")));
+    if (target.kind !== "column" || target.column.type.kind === "json") {
+      return this.valueSortKeys(this.jsonPath(field));
+    }
+    const column = this.q(target.column.name);
+    return [
+      ["text", "varchar"].includes(target.column.type.kind) ? `${column} ${this.dialect.binaryCollation}` : column
+    ];
+  }
+
   /** @override */
   mapJsonAttribute(attribute: string[]): string {
     const target = this.target(this.checkPath(attribute));
@@ -855,11 +871,7 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
     WebdaQL.assertFilterQuery(parsed);
     const args: any[] = [];
     let sql = this.getFilterCondition(parsed.filter, args);
-    // NULL is the smallest value on every engine: first ascending, last descending
-    const order = (parsed.orderBy ?? []).map(
-      c =>
-        `${this.mapExpressionAttribute(c.field.split("."))} ${c.direction} NULLS ${c.direction === "DESC" ? "LAST" : "FIRST"}`
-    );
+    const order = (parsed.orderBy ?? []).flatMap(c => this.orderKeys(this.sortKeys(c.field), c.direction));
     const keys = this.keyColumns();
     const start = this.startOfPage(
       (parsed as any).continuationToken,

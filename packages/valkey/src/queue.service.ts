@@ -1,4 +1,10 @@
-import { type MessageReceipt, Queue, QueueParameters, SecretString } from "@webda/core";
+import {
+  type CountedMessage,
+  CountedQueue,
+  CountedQueueParameters,
+  type MessageReceipt,
+  SecretString
+} from "@webda/core";
 import { JSONUtils } from "@webda/utils";
 import { randomUUID } from "node:crypto";
 import { hostname } from "node:os";
@@ -13,7 +19,7 @@ import {
 /**
  * Configuration for {@link ValkeyQueue}
  */
-export class ValkeyQueueParameters extends QueueParameters implements ValkeyConnectionParameters {
+export class ValkeyQueueParameters extends CountedQueueParameters implements ValkeyConnectionParameters {
   /**
    * Address of the server: `valkey://[user:password@]host[:port][/database]`, `valkeys://` over TLS
    *
@@ -80,7 +86,10 @@ type StreamEntry = [id: string, fields: string[]];
  *
  * @WebdaModda ValkeyQueue
  */
-export default class ValkeyQueue<T = any, K extends ValkeyQueueParameters = ValkeyQueueParameters> extends Queue<T, K> {
+export default class ValkeyQueue<T = any, K extends ValkeyQueueParameters = ValkeyQueueParameters> extends CountedQueue<
+  T,
+  K
+> {
   /**
    * Connection
    */
@@ -213,10 +222,34 @@ export default class ValkeyQueue<T = any, K extends ValkeyQueueParameters = Valk
       )) as [string, StreamEntry[]][] | null;
       entries.push(...(fresh?.[0]?.[1] ?? []));
     }
-    return entries.map(([id, fields]) => ({
-      ReceiptHandle: id,
-      Message: this.unserialize(fields[fields.indexOf("data") + 1], proto)
-    }));
+    // An entry read for the first time is at its first delivery; the stream counts the next ones
+    const counted = this.parameters.maxDeliveries! > 0 ? await this.countDeliveries(late) : new Map<string, number>();
+    const messages: CountedMessage[] = entries
+      // An entry deleted while it was pending comes back without its fields
+      .filter(([, fields]) => fields)
+      .map(([id, fields]) => ({
+        receipt: id,
+        deliveries: counted.get(id) ?? 1,
+        body: fields[fields.indexOf("data") + 1]
+      }));
+    return this.deliver<L>(messages, proto);
+  }
+
+  /**
+   * Read how many times the stream delivered pending entries
+   * @param entries - entries just claimed
+   * @returns the deliveries of each entry, the claim included
+   */
+  protected async countDeliveries(entries: StreamEntry[]): Promise<Map<string, number>> {
+    const { queue, group } = this.parameters as Required<ValkeyQueueParameters>;
+    const client = this.getClient();
+    const pending = (await Promise.all(entries.map(([id]) => client.call("XPENDING", queue, group, id, id, 1)))) as [
+      id: string,
+      consumer: string,
+      idle: number,
+      deliveries: number
+    ][][];
+    return new Map(pending.flat().map(([id, , , count]) => [id, Number(count)]));
   }
 
   /**

@@ -24,7 +24,7 @@ import { InvalidPageTokenError, keyToken, readPageToken } from "./pagetoken.js";
 import { scanBudget, ScanLimitError } from "./scanbudget.js";
 import { TypeIndexedMap } from "./typeindexedmap.js";
 
-import { ModelNotFoundError, ReservedKeyError } from "../errors.js";
+import { ModelNotFoundError, NotANumberError, ReservedKeyError } from "../errors.js";
 import { withStoredAttributes } from "../protectedwrites.js";
 import { applyPath, splitPatch } from "../paths.js";
 import { assignAll, withStoredForm } from "../critical.js";
@@ -878,20 +878,40 @@ export class MemoryRepository<
       path: o.field.split("."),
       invert: o.direction === "ASC" ? 1 : -1
     }));
+    // A date is ordered as the text a JSON store keeps for it
+    const valueOf = (item: InstanceType<T>, path: string[]) => {
+      const value = WebdaQL.ComparisonExpression.getAttributeValue(item, path);
+      return value instanceof Date ? value.toISOString() : value;
+    };
     return matches.sort((a, b) => {
       for (const orderBy of orderBys) {
-        const valA = WebdaQL.ComparisonExpression.getAttributeValue(a, orderBy.path);
-        const valB = WebdaQL.ComparisonExpression.getAttributeValue(b, orderBy.path);
-        if (valA === valB) {
-          continue;
+        const compared = WebdaQL.compareValues(valueOf(a, orderBy.path), valueOf(b, orderBy.path));
+        if (compared) {
+          return compared * orderBy.invert;
         }
-        if (typeof valA === "string") {
-          return valA.localeCompare(valB) * orderBy.invert;
-        }
-        return (valA < valB ? -1 : 1) * orderBy.invert;
       }
       return keyOf(a) < keyOf(b) ? -1 : 1;
     });
+  }
+
+  /**
+   * The page of an ordered query for a backend that cannot sort it: every match is read, sorted here as the stores
+   * sort (see {@link MemoryRepository.sortMatches}), and the page is cut from them
+   *
+   * Its continuation tokens count the results before the page. For the query of a client, the matches are read once
+   * for all its pages.
+   * @param query - the parsed query, with its `orderBy`
+   * @param readAll - reads every match, in any order; it refuses to read more than the scan budget allows
+   * @returns the page, with the token of the next one
+   */
+  protected async sortedPage(
+    query: Query,
+    readAll: () => Promise<InstanceType<T>[]>
+  ): Promise<{ results: InstanceType<T>[]; continuationToken?: string }> {
+    const matches = await sortedOnce(this, query, async () =>
+      MemoryRepository.sortMatches(await readAll(), query, this)
+    );
+    return MemoryRepository.slicePage(matches, query);
   }
 
   /**
@@ -1185,9 +1205,12 @@ export class MemoryRepository<
       if (key === "__proto__" || key === "constructor" || key === "prototype" || holder === Object.prototype) {
         throw new Error(`Invalid path segment in '${prop}'`);
       }
-      const current = Object.prototype.hasOwnProperty.call(holder, key) ? holder[key] : 0;
+      const current = Object.prototype.hasOwnProperty.call(holder, key) ? (holder[key] ?? 0) : 0;
+      if (typeof current !== "number" || typeof inc !== "number") {
+        throw new NotANumberError(prop);
+      }
       Object.defineProperty(holder, key, {
-        value: (current || 0) + inc,
+        value: current + inc,
         writable: true,
         enumerable: true,
         configurable: true

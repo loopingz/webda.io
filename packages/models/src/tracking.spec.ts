@@ -887,6 +887,21 @@ class TrackingTest {
     assert.deepStrictEqual(changesOf(account)!.patch, { slug: "kept" });
     await account.save();
     assert.strictEqual(((await this.repo.get("a")) as any).slug, "kept");
+    // What another writer removed is removed from the object too, and is not written back
+    await this.repo.removeAttribute("a", "slug" as any);
+    account.title = "Mine";
+    delete (account as any).name;
+    await account.refresh();
+    assert.strictEqual(account.slug, "mine");
+    assert.deepStrictEqual(changesOf(account)!.patch, { slug: "mine" });
+    await account.save();
+    await this.repo.removeAttribute("a", "slug" as any);
+    await account.refresh();
+    assert.ok(!Object.keys(account).includes("slug"));
+    assert.deepStrictEqual(changesOf(account)!.patch, {});
+    account.locale = "fr";
+    await account.save();
+    assert.strictEqual(((await this.repo.get("a")) as any).slug, undefined);
     // A new object that is refreshed is still one the application created: it can be saved
     const copy = new Account({ uuid: "a" });
     await copy.refresh();

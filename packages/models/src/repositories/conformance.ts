@@ -2174,3 +2174,432 @@ export async function checkCriticalAttributes(create: (model: any) => AbstractRe
     "an event should not show a secret"
   );
 }
+
+/**
+ * Dataset of {@link checkQueries}: its attributes are the ones of {@link AGGREGATION_DATASET}
+ *
+ * `score` holds integers, a float, a negative, a value above 32 bits and ties; `label` mixes cases and holds an empty
+ * text; `at` holds dates with ties; `kind`, `score`, `mixed` and `at` are `null` or missing in some rows; `team` is
+ * missing or empty in some rows; `mixed` holds lists.
+ */
+export const QUERY_DATASET: Record<string, any>[] = [
+  {
+    uuid: "q01",
+    kind: "bug",
+    team: { name: "core" },
+    score: 9,
+    label: "delta",
+    done: true,
+    mixed: ["a", "b"],
+    at: new Date("2026-01-05T10:00:00.000Z")
+  },
+  {
+    uuid: "q02",
+    kind: "bug",
+    team: { name: "core" },
+    score: 10,
+    label: "alpha",
+    done: false,
+    mixed: ["b"],
+    at: new Date("2026-03-01T00:00:00.000Z")
+  },
+  {
+    uuid: "q03",
+    kind: "feature",
+    team: { name: "web" },
+    score: 100,
+    label: "Charlie",
+    done: false,
+    mixed: [],
+    at: new Date("2026-01-05T10:00:00.000Z")
+  },
+  {
+    uuid: "q04",
+    kind: "feature",
+    team: { name: "web" },
+    score: 9,
+    label: "bravo",
+    done: true,
+    mixed: ["c", "a"],
+    at: new Date("2025-12-31T23:59:59.000Z")
+  },
+  { uuid: "q05", kind: "chore", score: -3, label: "echo", done: false },
+  { uuid: "q06", kind: null, team: { name: "core" }, score: 2.5, label: "alpha", done: false, mixed: null, at: null },
+  {
+    uuid: "q07",
+    kind: "bug",
+    team: { name: "ops" },
+    score: null,
+    label: "Bravo",
+    done: true,
+    mixed: ["ab"],
+    at: new Date("2026-02-01T00:00:00.000Z")
+  },
+  { uuid: "q08", team: {}, score: 0, label: "", done: false, at: new Date("2024-06-30T12:00:00.000Z") },
+  {
+    uuid: "q09",
+    kind: "feature",
+    team: { name: "core" },
+    score: 10,
+    label: "foxtrot",
+    done: true,
+    mixed: ["a"],
+    at: new Date("2026-01-05T10:00:00.000Z")
+  },
+  {
+    uuid: "q10",
+    kind: "bug",
+    team: { name: "web" },
+    score: 3000000000,
+    label: "golf",
+    done: false,
+    mixed: ["b", "c"],
+    at: new Date("2026-12-31T00:00:00.000Z")
+  }
+];
+
+/**
+ * Hand-computed results of queries over {@link QUERY_DATASET}; every store must return exactly these
+ *
+ * `uuids` are the keys of the results. A case with `ordered` has an `ORDER BY`: its results come in that order, a
+ * `null` or missing value first when ascending and last when descending, numbers by value, texts by code unit, and the
+ * results with the same values by ascending key. The results of the other cases are compared as a set.
+ */
+export const QUERY_CASES: { name: string; query: string; uuids: string[]; ordered?: boolean }[] = [
+  {
+    name: "empty filter",
+    query: "",
+    uuids: ["q01", "q02", "q03", "q04", "q05", "q06", "q07", "q08", "q09", "q10"]
+  },
+  { name: "equality on a text", query: "kind = 'bug'", uuids: ["q01", "q02", "q07", "q10"] },
+  { name: "equality on a number", query: "score = 9", uuids: ["q01", "q04"] },
+  { name: "equality on a boolean", query: "done = TRUE", uuids: ["q01", "q04", "q07", "q09"] },
+  { name: "equality on an empty text", query: "label = ''", uuids: ["q08"] },
+  { name: "nothing matches", query: "label = 'zulu'", uuids: [] },
+  { name: "difference leaves null and missing out", query: "kind != 'bug'", uuids: ["q03", "q04", "q05", "q09"] },
+  { name: "greater than a number", query: "score > 9", uuids: ["q02", "q03", "q09", "q10"] },
+  { name: "greater or equal", query: "score >= 9", uuids: ["q01", "q02", "q03", "q04", "q09", "q10"] },
+  { name: "lower than a float", query: "score < 2.5", uuids: ["q05", "q08"] },
+  { name: "lower or equal", query: "score <= 2.5", uuids: ["q05", "q06", "q08"] },
+  { name: "number above 32 bits", query: "score > 2147483647", uuids: ["q10"] },
+  { name: "texts compare by code unit", query: "label >= 'c'", uuids: ["q01", "q05", "q09", "q10"] },
+  { name: "IN on texts", query: "kind IN ['chore', 'feature']", uuids: ["q03", "q04", "q05", "q09"] },
+  { name: "IN on numbers", query: "score IN [9, 100]", uuids: ["q01", "q03", "q04"] },
+  { name: "LIKE with a prefix", query: "label LIKE 'al%'", uuids: ["q02", "q06"] },
+  { name: "LIKE is case sensitive", query: "label LIKE 'b%'", uuids: ["q04"] },
+  { name: "LIKE inside a text", query: "label LIKE '%rav%'", uuids: ["q04", "q07"] },
+  { name: "LIKE with one character", query: "label LIKE '_cho'", uuids: ["q05"] },
+  { name: "CONTAINS an item of a list", query: "mixed CONTAINS 'a'", uuids: ["q01", "q04", "q09"] },
+  { name: "equality on a list is not CONTAINS", query: "mixed = 'c'", uuids: [] },
+  { name: "IN on a list is not CONTAINS", query: "mixed IN ['c', 'z']", uuids: [] },
+  { name: "IS NULL leaves an empty text out", query: "label IS NULL", uuids: [] },
+  { name: "AND", query: "kind = 'bug' AND done = TRUE", uuids: ["q01", "q07"] },
+  { name: "OR", query: "kind = 'chore' OR score = 100", uuids: ["q03", "q05"] },
+  {
+    name: "OR inside AND",
+    query: "(kind = 'bug' OR kind = 'feature') AND score >= 10",
+    uuids: ["q02", "q03", "q09", "q10"]
+  },
+  { name: "IS NULL on null and missing", query: "kind IS NULL", uuids: ["q06", "q08"] },
+  { name: "IS NULL on a number", query: "score IS NULL", uuids: ["q07"] },
+  {
+    name: "IS NOT NULL",
+    query: "at IS NOT NULL",
+    uuids: ["q01", "q02", "q03", "q04", "q07", "q08", "q09", "q10"]
+  },
+  { name: "nested attribute", query: "team.name = 'core'", uuids: ["q01", "q02", "q06", "q09"] },
+  { name: "nested attribute missing", query: "team.name IS NULL", uuids: ["q05", "q08"] },
+  { name: "IN on a nested attribute", query: "team.name IN ['web', 'ops']", uuids: ["q03", "q04", "q07", "q10"] },
+  { name: "equality on a date", query: "at = '2026-01-05T10:00:00.000Z'", uuids: ["q01", "q03", "q09"] },
+  { name: "greater than a date", query: "at > '2026-01-05T10:00:00.000Z'", uuids: ["q02", "q07", "q10"] },
+  {
+    name: "ORDER BY a number ascending",
+    query: "ORDER BY score ASC",
+    uuids: ["q07", "q05", "q08", "q06", "q01", "q04", "q02", "q09", "q03", "q10"],
+    ordered: true
+  },
+  {
+    name: "ORDER BY a number descending",
+    query: "ORDER BY score DESC",
+    uuids: ["q10", "q03", "q02", "q09", "q01", "q04", "q06", "q08", "q05", "q07"],
+    ordered: true
+  },
+  {
+    name: "ORDER BY a text ascending",
+    query: "ORDER BY label ASC",
+    uuids: ["q08", "q07", "q03", "q02", "q06", "q04", "q01", "q05", "q09", "q10"],
+    ordered: true
+  },
+  {
+    name: "ORDER BY a text descending",
+    query: "ORDER BY label DESC",
+    uuids: ["q10", "q09", "q05", "q01", "q04", "q02", "q06", "q03", "q07", "q08"],
+    ordered: true
+  },
+  {
+    name: "ORDER BY a date ascending",
+    query: "ORDER BY at ASC",
+    uuids: ["q05", "q06", "q08", "q04", "q01", "q03", "q09", "q07", "q02", "q10"],
+    ordered: true
+  },
+  {
+    name: "ORDER BY a date descending",
+    query: "ORDER BY at DESC",
+    uuids: ["q10", "q02", "q07", "q01", "q03", "q09", "q04", "q08", "q05", "q06"],
+    ordered: true
+  },
+  {
+    name: "ORDER BY two attributes",
+    query: "ORDER BY kind ASC, score DESC",
+    uuids: ["q06", "q08", "q10", "q02", "q01", "q07", "q05", "q03", "q09", "q04"],
+    ordered: true
+  },
+  {
+    name: "ORDER BY a nested attribute",
+    query: "ORDER BY team.name ASC",
+    uuids: ["q05", "q08", "q01", "q02", "q06", "q09", "q07", "q03", "q04", "q10"],
+    ordered: true
+  },
+  {
+    name: "ORDER BY with a filter",
+    query: "done = FALSE ORDER BY score DESC",
+    uuids: ["q10", "q03", "q02", "q06", "q08", "q05"],
+    ordered: true
+  },
+  {
+    name: "ORDER BY with a filter on several values",
+    query: "kind IN ['bug', 'chore'] AND score > 0 ORDER BY score ASC",
+    uuids: ["q01", "q02", "q10"],
+    ordered: true
+  }
+];
+
+/**
+ * What {@link checkQueries} expects of a store
+ */
+export interface QueryCheckOptions {
+  /**
+   * Attributes added to each row of the dataset, e.g. the ones a store needs on every object
+   *
+   * @default nothing
+   */
+  data?: (row: Record<string, any>) => any;
+  /**
+   * Names of the cases to skip, each with the reason written where it is listed
+   */
+  skip?: string[];
+  /**
+   * The cases the store cannot answer, by name, with the error it must give instead of other results
+   */
+  refused?: Record<string, RegExp>;
+  /**
+   * Page sizes of the walks
+   *
+   * @default [1, 3, 4]
+   */
+  pageSizes?: number[];
+}
+
+/**
+ * Check a store filters, sorts and pages {@link QUERY_DATASET} exactly like {@link QUERY_CASES}
+ *
+ * Each case is read whole, then page by page with every page size: the pages hold each result once, in the order of the
+ * case, and no page is larger than asked. A case listed in `refused` must fail with its error, on its first page.
+ *
+ * The repository must hold no other object; the dataset is created in it and deleted at the end.
+ * @param repo - the repository to check
+ * @param options - what the store needs, skips and refuses
+ */
+export async function checkQueries(repo: Repository<any>, options: QueryCheckOptions = {}): Promise<void> {
+  for (const row of QUERY_DATASET) {
+    await repo.create({ ...structuredClone(row), ...options.data?.(row) } as any);
+  }
+  const keys = (items: any[]) => items.map(item => String(repo.getPrimaryKey(item)));
+  const page = (query: string, limit?: number, token?: string) =>
+    repo.query(`${query}${limit ? ` LIMIT ${limit}` : ""}${token ? ` OFFSET "${token}"` : ""}`.trim());
+  for (const { name, query, uuids, ordered } of QUERY_CASES) {
+    if (options.skip?.includes(name)) continue;
+    const refused = options.refused?.[name];
+    if (refused) {
+      await assert.rejects(() => page(query), refused, `${name}: should be refused`);
+      continue;
+    }
+    const expected = ordered ? uuids : [...uuids].sort();
+    const read = (found: string[]) => (ordered ? found : [...found].sort());
+    assert.deepStrictEqual(read(keys((await page(query)).results)), expected, name);
+    for (const size of options.pageSizes ?? [1, 3, 4]) {
+      const walked: string[] = [];
+      let token: string | undefined;
+      let pages = 0;
+      do {
+        const res = await page(query, size, token);
+        assert.ok(res.results.length <= size, `${name}: a page of ${size} should not hold ${res.results.length}`);
+        walked.push(...keys(res.results));
+        token = res.continuationToken;
+        assert.ok(++pages <= uuids.length + 2, `${name}: pages of ${size} should end`);
+      } while (token);
+      assert.deepStrictEqual(read(walked), expected, `${name}: pages of ${size}`);
+    }
+    const iterated: any[] = [];
+    for await (const item of repo.iterate(query)) {
+      iterated.push(item);
+    }
+    assert.deepStrictEqual(read(keys(iterated)), expected, `${name}: iterate`);
+  }
+  for (const row of QUERY_DATASET) {
+    await repo.delete(row.uuid);
+  }
+}
+
+/**
+ * Attributes and data written by {@link checkIncrements} and {@link checkEmptyValues}
+ */
+export interface ValueCheckOptions {
+  /**
+   * Data of the n-th object to create, without the attributes below; its primary key may be left to the model
+   *
+   * @default no data
+   */
+  data?: (index: number) => any;
+  /**
+   * Numeric attribute
+   * @default "score"
+   */
+  counter?: string;
+  /**
+   * Text attribute
+   * @default "label"
+   */
+  text?: string;
+  /**
+   * Attribute holding a value of any type
+   * @default "mixed"
+   */
+  any?: string;
+  /**
+   * Attribute holding an object of any shape
+   * @default "team"
+   */
+  object?: string;
+  /**
+   * Names of the checks to skip, each with the reason written where it is listed
+   */
+  skip?: string[];
+}
+
+/**
+ * Check an increment means the same in a store as in every other one
+ *
+ * An increment adds to a number, whole or not, below zero or above 32 bits, and counts from zero for an attribute that
+ * is not there. It is refused on a value that is not a number, which is left as it was: a text is never appended to,
+ * nor read as a number.
+ *
+ * Checks: `number`, `missing`, `float`, `large`, `text`.
+ * @param repo - the repository to check
+ * @param options - the attributes to write
+ */
+export async function checkIncrements(repo: Repository<any>, options: ValueCheckOptions = {}): Promise<void> {
+  const counter = options.counter ?? "score";
+  const text = options.text ?? "label";
+  const runs = (name: string) => !options.skip?.includes(name);
+  let index = 0;
+  const seed = async (data: any) => repo.getPrimaryKey(await repo.create({ ...options.data?.(index++), ...data }));
+  const read = async (key: any, attribute: string = counter) => ((await repo.get(key)) as any)[attribute];
+  const add = (key: any, info: any) => repo.incrementAttributes(key, info);
+
+  let key = await seed({ [counter]: 5, [text]: "5" });
+  if (runs("number")) {
+    await add(key, [counter]);
+    assert.strictEqual(await read(key), 6, "an increment without a value should add one");
+    await add(key, [{ property: counter, value: 4 }]);
+    assert.strictEqual(await read(key), 10, "an increment should add its value");
+    await add(key, { [counter]: -13 });
+    assert.strictEqual(await read(key), -3, "an increment should go below zero");
+    await repo.incrementAttribute(key, { property: counter, value: 3 } as any);
+    assert.strictEqual(await read(key), 0, "incrementAttribute should add its value");
+    assert.strictEqual(await read(key, text), "5", "an increment should leave the other attributes");
+  }
+  await repo.delete(key);
+  if (runs("float")) {
+    key = await seed({ [counter]: 1.5 });
+    await add(key, { [counter]: 1 });
+    assert.strictEqual(await read(key), 2.5, "an increment should add to a number that is not whole");
+    await add(key, { [counter]: 0.25 });
+    assert.strictEqual(await read(key), 2.75, "an increment should add a value that is not whole");
+    await add(key, { [counter]: -3 });
+    assert.strictEqual(await read(key), -0.25, "an increment should keep the fraction below zero");
+    await repo.delete(key);
+  }
+  if (runs("large")) {
+    key = await seed({ [counter]: 2147483647 });
+    await add(key, { [counter]: 1 });
+    assert.strictEqual(await read(key), 2147483648, "an increment should go above 32 bits");
+    await add(key, { [counter]: 3000000000 });
+    assert.strictEqual(await read(key), 5147483648, "an increment should add a value above 32 bits");
+    await repo.delete(key);
+  }
+  key = await seed({ [counter]: 1, [text]: "5" });
+  if (runs("text")) {
+    await assert.rejects(() => add(key, { [text]: 1 }), Error, "an increment of a text should be refused");
+    assert.strictEqual(await read(key, text), "5", "a refused increment should leave the text");
+  }
+  await repo.delete(key);
+  if (runs("missing")) {
+    key = await seed({ [text]: "none" });
+    await add(key, { [counter]: 2 });
+    assert.strictEqual(await read(key), 2, "an increment should count from zero for a missing attribute");
+    await repo.delete(key);
+  }
+  await assert.rejects(() => add(key, { [counter]: 1 }), Error, "an increment of a missing object should fail");
+  // Nothing is left to delete: a delete sent twice is done
+  await repo.delete(key);
+}
+
+/**
+ * Check a store reads back the empty values it was given
+ *
+ * An empty text, `null`, an empty list and an empty object are values: a creation, an update or a patch stores them,
+ * in an attribute, in an object and in a list, and a read gives them back. None of them is dropped, and none of them
+ * leaves the value that was there before.
+ *
+ * Checks: `text`, `null`, `list`, `object`, `nested`.
+ * @param repo - the repository to check
+ * @param options - the attributes to write
+ */
+export async function checkEmptyValues(repo: Repository<any>, options: ValueCheckOptions = {}): Promise<void> {
+  const text = options.text ?? "label";
+  const any = options.any ?? "mixed";
+  const object = options.object ?? "team";
+  const empty: Record<string, any> = {
+    text: { [text]: "" },
+    null: { [any]: null },
+    list: { [any]: [] },
+    object: { [object]: {} },
+    nested: { [object]: { name: "", none: null, list: [], inner: {} }, [any]: ["a", "", null, [], {}, "b"] }
+  };
+  let index = 0;
+  const full = () => ({ [text]: "start", [any]: ["start"], [object]: { name: "start" } });
+  const seed = async (data: any) => repo.getPrimaryKey(await repo.create({ ...options.data?.(index++), ...data }));
+  const read = async (key: any, attributes: string[]) => {
+    const item: any = await repo.get(key);
+    return Object.fromEntries(attributes.map(name => [name, JSON.parse(JSON.stringify({ value: item[name] })).value]));
+  };
+  for (const [name, values] of Object.entries(empty)) {
+    if (options.skip?.includes(name)) continue;
+    const attributes = Object.keys(values);
+    let key = await seed({ ...full(), ...values });
+    assert.deepStrictEqual(await read(key, attributes), values, `${name}: a creation should store it`);
+    await repo.delete(key);
+
+    key = await seed(full());
+    await repo.patch(key, structuredClone(values));
+    assert.deepStrictEqual(await read(key, attributes), values, `${name}: a patch should store it`);
+    await repo.delete(key);
+
+    key = await seed(full());
+    const item: any = await repo.get(key);
+    await repo.update({ ...JSON.parse(JSON.stringify(item)), ...structuredClone(values) });
+    assert.deepStrictEqual(await read(key, attributes), values, `${name}: an update should store it`);
+    await repo.delete(key);
+  }
+}

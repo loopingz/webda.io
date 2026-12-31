@@ -22,7 +22,7 @@ Responsible for discovering modules, loading configuration, and bootstrapping th
 - **Application** -- Scans the project, parses `webda.config.json`, discovers installed Moddas (service types) and Models, and caches everything for fast startup.
 - **UnpackedApplication** -- Development-oriented variant that auto-discovers `webda.module.json` files and creates default services (Router, Registry, CryptoService, SessionManager) when missing.
 - **Configuration** -- Defines the `UnpackedConfiguration` schema (version 4) with service definitions, global parameters, and application settings.
-- **Runner** -- Orchestrates startup: creates Core from Application, initializes all services, and registers SIGINT for graceful shutdown.
+- **Runner** -- Orchestrates startup: creates Core from Application, initializes all services, and registers SIGINT and SIGTERM for graceful shutdown.
 - **Application Hooks** -- `useApplication()`, `useModel()`, `useModelId()`, `useParameters()` for accessing application state from anywhere in the call stack.
 
 ### Core Runtime
@@ -68,7 +68,7 @@ Shared infrastructure available to all services.
 - **Logger** -- Structured logging with per-service context. Backed by `@webda/workout`.
 - **Metrics** -- Prometheus integration via `prom-client`. `useMetric()` creates Counters, Gauges, and Histograms with automatic service labels.
 - **Cache** -- Decorator-based caching at four scopes: `@ProcessCache()` (global), `@InstanceCache()` (per Core), `@SessionCache()` (per session, carried by a session kept on the server), `@ContextCache()` (per request).
-- **Queue** -- Message queue consumer pattern with configurable parallelism, retry backoff, and metrics. Extend for SQS, AMQP, etc.
+- **Queue** -- Message queue consumer pattern with configurable parallelism, retry backoff, and metrics. Extend for SQS, AMQP, etc. See [Queues and poison messages](Queues.md).
 - **Models** -- Model registry with built-in types: `CoreModel`, `User`, `Ident`, `OwnerModel`, `RoleModel`, `RegistryEntry`.
 - **Execution Context** -- `AsyncLocalStorage`-based context for `useContext()`, `useCurrentUser()`, `runAsSystem()`, `runWithContext()`.
 

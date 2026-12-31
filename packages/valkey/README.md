@@ -91,8 +91,10 @@ The server keeps the data as its [persistence](https://valkey.io/topics/persiste
 | `group`             | string | `"webda"` | No       | Consumer group: the workers of a group share the messages, each group gets them all  |
 | `visibilityTimeout` | number | `30`      | No       | Seconds a worker has to delete a message it received, before another worker takes it |
 | `maxMessages`       | number | `10`      | No       | Most messages one receive returns                                                    |
+| `maxDeliveries`     | number | `0`       | No       | Deliveries of a message before it is moved to `deadLetterQueue`, `0` for no limit    |
+| `deadLetterQueue`   | string | —         | No       | Queue service that receives the messages delivered `maxDeliveries` times             |
 
-The messages are entries of a [stream](https://valkey.io/topics/streams-intro/). A message goes to one worker of the group, and is removed from the stream once the worker has processed it. A worker that stops before that leaves the message pending: after `visibilityTimeout` another worker takes it. So a message is delivered **at least once**, and a slow worker can see its message processed twice: set `visibilityTimeout` above the longest processing time, and make the processing safe to repeat.
+The messages are entries of a [stream](https://valkey.io/topics/streams-intro/). A message goes to one worker of the group, and is removed from the stream once the worker has processed it. A worker that stops before that leaves the message pending: after `visibilityTimeout` another worker takes it. So a message is delivered **at least once**, and a slow worker can see its message processed twice: set `visibilityTimeout` above the longest processing time, and make the processing safe to repeat. A message that always fails is delivered forever unless `maxDeliveries` is set: see [Queues and poison messages](https://webda.io/docs/Modules/core/Queues).
 
 `size()` counts the messages waiting and the ones being processed. The parameters of [every queue](../../docs/pages/Concepts/Services/Queues.md#worker-parameters) (`maxConsumers`, `workerParallelism`, `workerDelayer`, `idleDelayer`) apply.
 

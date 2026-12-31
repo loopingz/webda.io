@@ -2,6 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import pg from "pg";
 import { WebdaApplicationTest } from "@webda/core/lib/test";
+import { QueueTest } from "@webda/core/lib/queues/queue.spec";
 import { PostgresQueueService, PostgresQueueParameters } from "./postgresqueue.service.js";
 
 const params = {
@@ -161,6 +162,49 @@ class PostgresQueueTest extends WebdaApplicationTest {
     await new Promise(r => setTimeout(r, 1100));
     const third = await q.receiveMessage();
     assert.strictEqual(third.length, 1);
+  }
+
+  @test
+  async poisonMessagesAreMovedToTheDeadLetterQueue() {
+    const dead = await this.makeQueue("Dead", "webda_test_q_dead", { visibilityTimeout: 0.2 });
+    await dead.__clean();
+    const q = await this.makeQueue("q", "webda_test_q_poison", {
+      visibilityTimeout: 0.2,
+      maxDeliveries: 2,
+      deadLetterQueue: "Dead"
+    });
+    await q.__clean();
+    await QueueTest.prototype.poison(q, dead, () => new Promise(resolve => setTimeout(resolve, 300)));
+    const left = await q["client"]!.query(`SELECT COUNT(*)::int AS count FROM webda_test_q_poison`);
+    assert.strictEqual(left.rows[0].count, 0);
+  }
+
+  @test
+  async aTableCreatedBeforeTheDeliveriesWereCountedGetsItsColumn() {
+    const client = new pg.Client(params.postgresqlServer);
+    await client.connect();
+    try {
+      await client.query(`DROP TABLE IF EXISTS webda_test_q_former`);
+      await client.query(`
+        CREATE TABLE webda_test_q_former (
+          id BIGSERIAL PRIMARY KEY,
+          payload JSONB NOT NULL,
+          created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+          locked_until TIMESTAMPTZ
+        )
+      `);
+      await client.query(`INSERT INTO webda_test_q_former (payload) VALUES ('{"sent": "before"}'::jsonb)`);
+      const q = await this.makeQueue("q", "webda_test_q_former");
+      assert.deepStrictEqual(
+        (await q.receiveMessage()).map(msg => msg.Message),
+        [{ sent: "before" }]
+      );
+      const counted = await client.query(`SELECT deliveries FROM webda_test_q_former`);
+      assert.deepStrictEqual(counted.rows, [{ deliveries: 1 }]);
+    } finally {
+      await client.query(`DROP TABLE IF EXISTS webda_test_q_former`);
+      await client.end();
+    }
   }
 
   @test

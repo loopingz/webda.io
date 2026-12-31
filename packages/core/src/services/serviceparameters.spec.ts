@@ -16,6 +16,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { vi } from "vitest";
+import { useWorkerOutput } from "@webda/workout";
 import { useSchemaDefaults } from "../test/objects.js";
 
 class TestParameters extends ServiceParameters {
@@ -507,5 +508,71 @@ class ServiceParametersTest {
     );
     assert.deepStrictEqual(perms.permissions, ["PRODUCT_2", "RANDOM2"]);
     assert.strictEqual(patch, 2);
+  }
+
+  @test
+  async callbackHandedDuringARefusedChangeRunsAgainAtTheNextOne() {
+    class Handed extends ServiceParameters {
+      a: number;
+      b: string;
+    }
+    const params = new Handed().load({ a: 1, b: "ok" });
+    const seen: any[] = [];
+    let failing = false;
+    // Synchronous callback whose teardown is asynchronous
+    params.with(({ a }) => {
+      seen.push(a);
+      return async () => {};
+    });
+    // Synchronous callback that returns a promise at its second run
+    const later: any[] = [];
+    params.with(({ a }) => {
+      later.push(a);
+      return later.length === 2 ? Promise.resolve() : undefined;
+    });
+    params.with(({ b }) => {
+      if (b === "bad") throw new Error("refused");
+    });
+    // A refused change, as Core applies it: the former values are back and the synchronous pass runs again
+    const restore = params.snapshot();
+    params.load({ a: 2, b: "bad" });
+    assert.throws(() => Parameters.notify(params, ["a", "b"], false), /refused/);
+    restore();
+    Parameters.notify(params, ["a", "b"], false);
+    await new Promise(resolve => setTimeout(resolve, 5));
+    // Both ran again with the former value
+    assert.strictEqual(seen.at(-1), 1);
+    assert.deepStrictEqual(later, [1, 2, 1]);
+    // The next change runs them
+    params.load({ a: 3, b: "ok" });
+    Parameters.notify(params, ["a"], false);
+    await Parameters.notify(params, ["a"], true);
+    assert.strictEqual(seen.at(-1), 3);
+    assert.strictEqual(later.at(-1), 3);
+    // A run that fails after a change was given back is logged: nothing awaits it
+    const log = vi.spyOn(console, "log").mockImplementation(() => {});
+    const errors: any[] = [];
+    const listener = (msg: any) => msg.type === "log" && msg.log?.level === "ERROR" && errors.push(msg.log.args);
+    useWorkerOutput().on("message", listener);
+    try {
+      const other = new Handed().load({ a: 1, b: "ok" });
+      other.with(({ a }) => {
+        if (failing) throw new Error("cannot connect");
+        return a === 2 ? Promise.resolve() : undefined;
+      });
+      other.with(({ b }) => {
+        if (b === "bad") throw new Error("refused");
+      });
+      other.load({ a: 2, b: "bad" });
+      assert.throws(() => Parameters.notify(other, ["a", "b"], false), /refused/);
+      failing = true;
+      other.load({ a: 1, b: "ok" });
+      Parameters.notify(other, ["a", "b"], false);
+      await new Promise(resolve => setTimeout(resolve, 5));
+      assert.ok(errors.some(args => String(args[0]).includes("Parameters.with")));
+    } finally {
+      useWorkerOutput().off("message", listener);
+      log.mockRestore();
+    }
   }
 }

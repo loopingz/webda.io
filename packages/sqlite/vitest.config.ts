@@ -7,6 +7,7 @@ export default defineConfig({
   clearScreen: false,
   resolve: {
     alias: {
+      "@webda/core/lib/queues/queue.spec": resolve(__dirname, "../core/src/queues/queue.spec.ts"),
       "@webda/core/lib/test": resolve(__dirname, "../core/src/test/index.ts"),
       "@webda/sql/lib/test": resolve(__dirname, "../sql/src/test/index.ts"),
       "@webda/sql": resolve(__dirname, "../sql/src/index.ts")

@@ -178,7 +178,8 @@ export async function waitCoreEvent<K extends keyof CoreEvents>(
  */
 export async function askCoreEvent<K extends keyof CoreEvents>(event: K, data: CoreEvents[K]): Promise<void> {
   const results = await Promise.allSettled(
-    emitter.listeners(event).map(async listener => (listener as (d: CoreEvents[K]) => unknown)(data))
+    // The raw listeners: the wrapper of a `once` listener removes it when it is called
+    emitter.rawListeners(event).map(async listener => (listener as (d: CoreEvents[K]) => unknown)(data))
   );
   const refused = results.find(result => result.status === "rejected");
   if (refused) {
@@ -194,7 +195,8 @@ export async function askCoreEvent<K extends keyof CoreEvents>(event: K, data: C
  */
 function runListeners<K extends keyof CoreEvents>(event: K, data: CoreEvents[K]): Promise<unknown>[] {
   const pending: Promise<unknown>[] = [];
-  for (const listener of emitter.listeners(event)) {
+  // The raw listeners: the wrapper of a `once` listener removes it when it is called
+  for (const listener of emitter.rawListeners(event)) {
     try {
       const result = (listener as (d: CoreEvents[K]) => unknown)(data);
       if (result && typeof (result as Promise<unknown>).then === "function") {

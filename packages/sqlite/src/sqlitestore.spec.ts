@@ -16,6 +16,9 @@ import {
   checkAggregation,
   checkCompareAndSet,
   checkCount,
+  checkEmptyValues,
+  checkIncrements,
+  checkQueries,
   checkConditionalWrites,
   checkPathPatches,
   checkCountClassFilter,
@@ -588,6 +591,21 @@ abstract class SQLiteStoreSuite extends WebdaApplicationTest {
     const repo = this.repo(Row, "count_rows");
     await repo.setupTable();
     await checkCount(repo as any, { native: true });
+  }
+
+  @test
+  async queryConformance() {
+    const repo = this.repo(Row, "query_rows");
+    await repo.setupTable();
+    await checkQueries(repo as any);
+  }
+
+  @test
+  async valueConformance() {
+    const repo = this.repo(Row, "value_rows");
+    await repo.setupTable();
+    await checkIncrements(repo as any, { data: index => ({ uuid: `inc${index}` }) });
+    await checkEmptyValues(repo as any, { data: index => ({ uuid: `empty${index}` }) });
   }
 
   @test

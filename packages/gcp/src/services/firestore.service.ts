@@ -3,6 +3,7 @@ import {
   DocumentSnapshot,
   FieldPath,
   FieldValue,
+  Filter,
   Firestore,
   OrderByDirection,
   Timestamp,
@@ -15,9 +16,12 @@ import {
   InstanceCache,
   MemoryRepository,
   scanBudget,
+  ScanLimitError,
   Store,
   InvalidKeyError,
+  InvalidPageTokenError,
   ModelNotFoundError,
+  NotANumberError,
   StoreNotFoundError,
   StoreParameters,
   WebdaError,
@@ -61,6 +65,23 @@ export interface FireStoreFindResult<T> {
    * Continuation token
    */
   continuationToken?: string;
+  /**
+   * Firestore cannot apply the ORDER BY of the query: nothing was read
+   */
+  unsorted?: true;
+}
+
+/**
+ * The date an ISO 8601 text writes, as `Date.toISOString()` does
+ * @param value - the value of a comparison
+ * @returns the date, undefined for any other value
+ */
+function isoDate(value: unknown): Date | undefined {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) {
+    return undefined;
+  }
+  const date = new Date(value);
+  return isNaN(date.getTime()) ? undefined : date;
 }
 
 /**
@@ -659,7 +680,14 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     entries.forEach(p => {
       args[p.property] = FieldValue.increment(p.value);
     });
-    await this.writeDocument(primaryKey, conditionField, condition, (t, ref) => {
+    await this.writeDocument(primaryKey, conditionField, condition, (t, ref, data) => {
+      // Firestore replaces a value that is not a number by the increment
+      for (const { property } of entries) {
+        const current = property.split(".").reduce((holder, key) => holder?.[key], data);
+        if (current !== undefined && current !== null && typeof current !== "number") {
+          throw new NotANumberError(property);
+        }
+      }
       t.update(ref, args);
     });
   }
@@ -761,6 +789,9 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
   async find(parsedQuery: WebdaQL.Query): Promise<FireStoreFindResult<InstanceType<T>>> {
     // A page goes on with the filter of the previous one: the offset of a query filtered on the type starts with `t`
     const token = parsedQuery.continuationToken || "";
+    if (!/^(t?\d{1,15})?$/.test(token)) {
+      throw new InvalidPageTokenError();
+    }
     const typedToken = token.startsWith("t");
     const offset: number = parseInt((typedToken ? token.slice(1) : token) || "0");
     const limit = parsedQuery.limit || 1000;
@@ -848,11 +879,21 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
         }
         operator = isNotNull ? "!=" : <FirebaseFirestore.WhereFilterOp>child.operator;
       }
-      query = query.where(attribute, operator, child.operator === "IS NOT NULL" ? null : child.value);
+      // A date is stored as a timestamp, and compares with the ISO 8601 text of a query as that date
+      const date = ["==", "<", "<=", ">", ">="].includes(operator) ? isoDate(child.value) : undefined;
+      query = date
+        ? query.where(
+            Filter.or(Filter.where(attribute, operator, child.value), Filter.where(attribute, operator, date))
+          )
+        : query.where(attribute, operator, child.operator === "IS NOT NULL" ? null : child.value);
     });
 
     // OrderBy have quite some complexity with FireStore
-    query = this.handleOrderBy(query, parsedQuery.orderBy, rangeAttribute);
+    const ordered = this.handleOrderBy(query, parsedQuery.orderBy, rangeAttribute);
+    if (!ordered) {
+      return { results: [], filter: true, continuationToken: undefined, unsorted: true };
+    }
+    query = ordered;
 
     // Applied here on the documents read
     const steps = WebdaQL.evaluationBudget();
@@ -901,16 +942,20 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
 
   /**
    * Manage OrderBy complex condition on Firebase
+   *
+   * Firestore leaves out of an ordered query the documents without the ordered field, and sorts the documents with
+   * the same values by their key, in the direction of the last field.
    * @param query - the Firestore query
    * @param orderBy - the requested order
    * @param rangeAttribute - the attribute used in a range condition if any
-   * @returns the Firestore query with ordering
+   * @returns the Firestore query with ordering, undefined when Firestore cannot apply this order: it is never skipped,
+   *   the results are then sorted here (see {@link MemoryRepository.sortedPage})
    */
   handleOrderBy(
     query: FirebaseFirestore.Query<FirebaseFirestore.DocumentData>,
     orderBy: WebdaQL.OrderBy[] | undefined,
     rangeAttribute: string | undefined
-  ): FirebaseFirestore.Query<FirebaseFirestore.DocumentData> {
+  ): FirebaseFirestore.Query<FirebaseFirestore.DocumentData> | undefined {
     // Manage order if index
     if (!orderBy) {
       return query;
@@ -921,8 +966,8 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     if (requiredIndex.length > 1) {
       orders = this.compoundIndexes[requiredIndex.join("/")];
       if (!orders) {
-        this.log("WARN", "Skip orderBy as we are missing the index");
-        return query;
+        this.log("WARN", "ORDER BY is applied on the documents read: the compound index is missing");
+        return undefined;
       }
     }
     // Range must be the first orderBy
@@ -937,21 +982,18 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
           return false;
         })
       ) {
-        this.log("WARN", "Skip orderBy as the range attribute is not within ORDER BY expression");
-        // If rangeAttribute is not in orderBy then skip the orderBy completely
-        return query;
+        this.log("WARN", "ORDER BY is applied on the documents read: the range attribute is not within it");
+        return undefined;
       }
     }
     // Add remaining orderBy from index
-    orderBy
-      .filter(order => order.field !== rangeAttribute)
-      .forEach(order => {
-        if (!orders || orders[order.field].has(<OrderByDirection>order.direction.toLowerCase())) {
-          query = query.orderBy(order.field, <OrderByDirection>order.direction.toLowerCase());
-        } else {
-          this.log("WARN", "Skip orderBy as the direction does not match index");
-        }
-      });
+    for (const order of orderBy.filter(order => order.field !== rangeAttribute)) {
+      if (orders && !orders[order.field].has(<OrderByDirection>order.direction.toLowerCase())) {
+        this.log("WARN", "ORDER BY is applied on the documents read: its direction does not match the index");
+        return undefined;
+      }
+      query = query.orderBy(order.field, <OrderByDirection>order.direction.toLowerCase());
+    }
     return query;
   }
 
@@ -979,8 +1021,39 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     const parsed: WebdaQL.Query = typeof query === "string" ? WebdaQL.parse(query) : WebdaQL.normalizeQuery(query);
     // DELETE / UPDATE go to deleteMany / updateMany; a field list is not a projection here
     WebdaQL.assertFilterQuery(parsed);
-    const { results, continuationToken } = await this.find(parsed);
+    const { results, continuationToken, unsorted } = await this.find(parsed);
+    if (unsorted) {
+      return this.sortedPage(parsed as any, () => this.findAll(parsed));
+    }
     return { results, continuationToken };
+  }
+
+  /**
+   * Read every match of a query, in any order
+   * @param query - the parsed query
+   * @returns the matches
+   * @throws ScanLimitError when the query of a client matches more than its scan budget reads
+   */
+  protected async findAll(query: WebdaQL.Query): Promise<InstanceType<T>[]> {
+    const results: InstanceType<T>[] = [];
+    const budget = scanBudget();
+    let continuationToken: string | undefined;
+    do {
+      const page = await this.find({
+        ...query,
+        filter: query.filter,
+        orderBy: undefined,
+        limit: 1000,
+        continuationToken
+      });
+      results.push(...page.results);
+      continuationToken = page.continuationToken;
+      // The documents Firestore filters are not counted by the budget
+      if (budget && (results.length > budget.limits.maxItems || (continuationToken && budget.exhausted))) {
+        throw new ScanLimitError(`ORDER BY on more than ${budget.limits.maxItems} objects`);
+      }
+    } while (continuationToken);
+    return results;
   }
 
   /** @override */
@@ -989,7 +1062,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     WebdaQL.assertFilterQuery(parsed);
     parsed.limit ??= 100;
     do {
-      const res = await this.find(parsed);
+      const res = await this.query(parsed);
       for (const item of res.results) {
         yield item;
       }

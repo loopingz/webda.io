@@ -6,7 +6,7 @@ import { MemoryStore, OperationContext, Store, User } from "../index.js";
 import { WebdaApplicationTest } from "../test/application.js";
 import { StoreNotFoundError, StoreParameters, UpdateConditionFailError } from "./store.js";
 import { UuidModel, registerRepository, useRepository } from "@webda/models";
-import { checkAggregation, checkCount } from "../test/index.js";
+import { checkAggregation, checkCount, checkEmptyValues, checkIncrements, checkQueries } from "../test/index.js";
 import { FatalInitError } from "../errors/errors.js";
 import { useCore } from "../core/hooks.js";
 import { queryModelWithPermissions } from "../models/permissions.js";
@@ -479,6 +479,19 @@ class StoreAggregationTest extends WebdaApplicationTest {
   async countConformance() {
     const store = new MemoryStore("count", { models: [] } as any);
     await checkCount(store.getRepository(AggregationRow as any), { native: true });
+  }
+
+  @test
+  async queryConformance() {
+    const store = new MemoryStore("queries", { models: [] } as any);
+    await checkQueries(store.getRepository(AggregationRow as any));
+  }
+
+  @test
+  async valueConformance() {
+    const store = new MemoryStore("values", { models: [] } as any);
+    await checkIncrements(store.getRepository(AggregationRow as any));
+    await checkEmptyValues(store.getRepository(AggregationRow as any));
   }
 
   @test

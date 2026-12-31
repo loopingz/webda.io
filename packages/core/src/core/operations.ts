@@ -15,7 +15,13 @@ import { MarkdownPace } from "../contexts/markdownbudget.js";
 import { areRolesUnread, refreshSessionRoles } from "../contexts/sessionroles.js";
 import { WebContext } from "../contexts/webcontext.js";
 import * as WebdaError from "../errors/errors.js";
-import { MAX_VALIDATION_ERRORS, validateSchema, ValidationError } from "../schemas/hooks.js";
+import {
+  hasSchema,
+  MAX_VALIDATION_ERRORS,
+  validateSchema,
+  validateSchemaDefinition,
+  ValidationError
+} from "../schemas/hooks.js";
 import { excerpt } from "../errors/excerpt.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import { useApplication, useModel, useParameters } from "../application/hooks.js";
@@ -26,6 +32,7 @@ import { AnyMethod } from "@webda/decorators";
 import type { Service } from "../services/service.js";
 import type { Model } from "@webda/models";
 import { runWithContext, useContext } from "../contexts/execution.js";
+import { runWithDryRunState, useDryRunState } from "../contexts/dryrun.js";
 import { getMarkdownBudget } from "../contexts/markdownbudget.js";
 import { toOperationOutputAsync } from "../contexts/output.js";
 import { checkStaticModelPermission, isModelActionAllowed, loadModelForAction } from "../models/permissions.js";
@@ -1432,29 +1439,25 @@ export function isReadOnlyOperation(id: string, op?: Partial<OperationDefinition
  * Decide whether an operation call should run in dry-run mode.
  *
  * Resolution order:
- * 1. Already dry: if context.getExtension("dryRun") === true, nested operations stay dry.
+ * 1. Already dry: the execution is dry (`useDryRun()`), whatever the context of the call: an operation called by a
+ *    dry operation or inside `runDryRun` stays dry, also under `runAsSystem` or with a new context.
  * 2. Enforce: if operation matches parameters.dryRun.enforce, always dry (wins over exclude).
  * 3. Exclude: if operation matches parameters.dryRun.exclude, turns off sources 4 & 5 (never overrides enforce).
  * 4. Global switch: parameters.dryRun.enabled === true.
- * 5. Per-call request:
- *    - context.getExtension("requestedDryRun") === true
- *    - REST header `X-Webda-Dry-Run: true` when parameters.dryRun.allowRequest === true
+ * 5. Per-call request ({@link isDryRunRequested}), unless the operation that makes the call on this context was
+ *    asked the same and runs for real (source 3).
  *
  * @param context - execution context
  * @param operationId - operation id
  * @returns true if the call should run in dry mode
  */
 export function resolveDryRun(context: OperationContext, operationId: string): boolean {
-  if (context?.getExtension?.("dryRun") === true) {
+  const state = useDryRunState();
+  if (state?.dry === true) {
     return true;
   }
 
-  let dryRunConfig: any;
-  try {
-    dryRunConfig = useParameters()?.dryRun;
-  } catch {
-    // Outside an application or during bootstrap
-  }
+  const dryRunConfig = useDryRunParameters();
 
   // 1. Enforce
   if (matchesAnyPattern(dryRunConfig?.enforce, operationId)) {
@@ -1473,18 +1476,43 @@ export function resolveDryRun(context: OperationContext, operationId: string): b
   }
 
   // 3. Per-call request
+  if (state?.declined && state.context === context) {
+    return false;
+  }
+  return isDryRunRequested(context, dryRunConfig);
+}
+
+/**
+ * Read the `dryRun` parameter of the application
+ * @returns the parameter, undefined outside an application or during bootstrap
+ */
+function useDryRunParameters(): any {
+  let parameters: any;
+  try {
+    parameters = useParameters()?.dryRun;
+  } catch {
+    // Outside an application or during bootstrap
+  }
+  return parameters;
+}
+
+/**
+ * Whether a context asks for a dry run:
+ * - context.getExtension("requestedDryRun") === true
+ * - REST header `X-Webda-Dry-Run: true` when parameters.dryRun.allowRequest === true
+ * @param context - execution context
+ * @param dryRunConfig - the `dryRun` parameter of the application
+ * @returns true if the context asks for it
+ */
+function isDryRunRequested(context: OperationContext, dryRunConfig: any): boolean {
   if (context?.getExtension?.("requestedDryRun") === true) {
     return true;
   }
-
   if (dryRunConfig?.allowRequest === true) {
     const httpCtx = (context as any)?.getHttpContext?.();
     const header = httpCtx?.getHeader?.("x-webda-dry-run") ?? (context as any)?.getHeader?.("x-webda-dry-run");
-    if (header === "true" || (Array.isArray(header) && header[0] === "true")) {
-      return true;
-    }
+    return header === "true" || (Array.isArray(header) && header[0] === "true");
   }
-
   return false;
 }
 
@@ -1542,6 +1570,55 @@ export function maskArguments(args: unknown[]): unknown[] {
 }
 
 /**
+ * Operations whose output schema cannot be used: reported once
+ */
+const unusableOutputSchemas = new WeakSet<OperationDefinition>();
+
+/**
+ * Check what an operation returned against its output schema, when the application asks for it with its
+ * `operationOutputValidation` parameter (`warn` or `error`): it is not checked otherwise
+ *
+ * The schema is the one the operation names as `output`, the `Output` view for a model. What is checked is the public
+ * form about to be written, as JSON. A streamed result, and what a method writes to the context itself, are not.
+ * @param operationId - the operation identifier
+ * @param operation - the operation definition
+ * @param output - the public form of the result
+ * @throws Error with `error`, when the output does not match: the caller gets a 500 and nothing of the result
+ */
+function checkOperationOutput(operationId: string, operation: OperationDefinition, output: unknown): void {
+  const mode = useParameters()?.operationOutputValidation;
+  if ((mode !== "warn" && mode !== "error") || !operation.output || operation.output === "void") {
+    return;
+  }
+  const app = useApplication();
+  const schema =
+    (app.getModels()[operation.output] as any)?.Metadata?.Schemas?.Output ?? app.getSchema(operation.output);
+  // Bytes are not described by a schema
+  if (!schema || unusableOutputSchemas.has(operation) || Buffer.isBuffer(output)) {
+    return;
+  }
+  try {
+    validateSchemaDefinition(schema, JSON.parse(JSON.stringify(output)));
+  } catch (err) {
+    if (!(err instanceof ValidationError)) {
+      // A schema that refers to another document, for example
+      unusableOutputSchemas.add(operation);
+      useLog("WARN", `Operation ${operationId}: its output schema '${operation.output}' cannot be used`, err.message);
+      return;
+    }
+    const details = err.errors
+      .slice(0, MAX_VALIDATION_ERRORS)
+      .map(error => `${error.instancePath || "/"} ${error.message}`)
+      .join("; ");
+    const message = `Operation ${operationId}: its result does not match its output schema '${operation.output}': ${details}`;
+    if (mode === "error") {
+      throw new Error(message);
+    }
+    useLog("WARN", message);
+  }
+}
+
+/**
  * Options of {@link callOperation}
  */
 export type CallOperationOptions = {
@@ -1550,6 +1627,12 @@ export type CallOperationOptions = {
    * input: nothing of the request is parsed for a caller that is refused
    */
   prepareInput?: () => Promise<void>;
+  /**
+   * Receives what the method returned, as it returned it, in place of the context: nothing is written. For a transport
+   * that builds its answer from the objects themselves and gives them their public form on its own (GraphQL resolves
+   * the fields of a model on the object). A streamed result is still written chunk by chunk
+   */
+  takeResult?: (result: unknown) => void;
 };
 
 /**
@@ -1575,18 +1658,33 @@ export async function callOperation(
   // A nested operation joins the transaction of the outermost one
   const transaction =
     participants.length > 0 && !useOperationTransaction() ? new OperationTransaction(context) : undefined;
+  // Dry for this call and the ones it makes, under any context, not for what the caller does next
+  const dry = resolveDryRun(context, operationId);
+  const state = { dry, context, declined: !dry && isDryRunRequested(context, useDryRunParameters()) };
   return runWithContext(context, () =>
-    transaction
-      ? transaction.run(() => executeOperation(context, operationId, options, transaction, participants))
-      : executeOperation(context, operationId, options)
+    runWithDryRunState(state, () =>
+      transaction
+        ? transaction.run(() => executeOperation(context, operationId, options, dry, transaction, participants))
+        : executeOperation(context, operationId, options, dry)
+    )
   );
 }
+
+/**
+ * Number of operations running on a context, kept as an extension of it
+ */
+const OPERATION_DEPTH = "operationDepth";
+/**
+ * The extensions an operation sets on its context for the time of its call
+ */
+const OPERATION_EXTENSIONS = ["operation", "operationContext", "operationResolvedInput"];
 
 /**
  * Run an operation, within its context: checks, events, method call and result writing
  * @param context - the execution context
  * @param operationId - the operation identifier
  * @param options - what the transport does along the call
+ * @param isDry - whether the call runs in dry mode
  * @param transaction - the transaction to drive, undefined when the operation does not own one
  * @param participants - the participants to enlist in the transaction
  */
@@ -1594,6 +1692,7 @@ async function executeOperation(
   context: OperationContext,
   operationId: string,
   options: CallOperationOptions,
+  isDry: boolean,
   transaction?: OperationTransaction,
   participants: OperationTransactionParticipant[] = []
 ): Promise<void> {
@@ -1616,19 +1715,18 @@ async function executeOperation(
   const callerSubject = context.getExtension(DECLARED_SUBJECT);
   context.setExtension(DECLARED_SUBJECT, undefined);
 
-  // Dry for this call and the ones it makes, not for the next call on the same context
-  const callerDry = context.getExtension("dryRun");
-  const isDry = resolveDryRun(context, operationId);
-  const prevRequestedDry = context.getExtension("requestedDryRun");
-  if (isDry) {
-    context.setExtension("dryRun", true);
+  // An operation called on the context of another one gives it back as it was
+  const depth = context.getExtension<number>(OPERATION_DEPTH) ?? 0;
+  const callerExtensions = OPERATION_EXTENSIONS.map(name => context.getExtension(name));
+  context.setExtension(OPERATION_DEPTH, depth + 1);
+
+  // The header tells how the call of the transport ran: an operation it calls on its context does not answer for it
+  if (isDry && depth === 0) {
     try {
       context.setHeader?.("X-Webda-Dry-Run", "true");
     } catch {
       // Stream or context does not support setHeader
     }
-  } else if (prevRequestedDry === true) {
-    context.setExtension("requestedDryRun", false);
   }
 
   try {
@@ -1732,9 +1830,13 @@ async function executeOperation(
         for await (const chunk of result) {
           if (context.write(await toOperationOutputAsync(chunk)) === false) await context.drained();
         }
+      } else if (options.takeResult) {
+        options.takeResult(result);
       } else if (context.getOutput() === undefined) {
         // Normal return — write to context only if nothing written yet, built as the caller (a DTO may depend on it)
-        context.write(await toOperationOutputAsync(result));
+        const output = await toOperationOutputAsync(result);
+        checkOperationOutput(operationId, opDef, output);
+        context.write(output);
       }
     }
 
@@ -1775,11 +1877,9 @@ async function executeOperation(
     context.setExtension("operationDisabled", undefined);
     context.setExtension("event", undefined);
     context.setExtension(DECLARED_SUBJECT, callerSubject);
-    if (isDry) {
-      context.setExtension("dryRun", callerDry);
-    }
-    if (!isDry && prevRequestedDry === true) {
-      context.setExtension("requestedDryRun", prevRequestedDry);
+    context.setExtension(OPERATION_DEPTH, depth || undefined);
+    if (depth > 0) {
+      OPERATION_EXTENSIONS.forEach((name, index) => context.setExtension(name, callerExtensions[index]));
     }
   }
 }
@@ -1824,6 +1924,7 @@ export function listFullOperations(): { [key: string]: OperationDefinition } {
  * @param operationId - the operation identifier
  * @param definition - the definition object
  * @throws FatalInitError when the definition has a `permissionQuery`
+ * @throws Error when the definition names an input or output schema that does not exist
  */
 export function registerOperation(
   operationId: string,
@@ -1857,23 +1958,25 @@ export function registerOperation(
   } else {
     throw new Error(`Operation ${operationId} must have a service or a model`);
   }
+  // An unknown schema would leave the input unchecked: the operation would take anything
+  for (const side of ["input", "output"] as const) {
+    const name = definition[side];
+    if (name && name !== "void" && !hasSchema(name)) {
+      throw new Error(
+        `Operation ${operationId}: its ${side} schema '${name}' does not exist, build the application or use "void"`
+      );
+    }
+  }
   const operations = useInstanceStorage().operations;
   const dryRunDefault = isReadOnlyOperation(operationId, definition as OperationDefinition) ? "execute" : "skip";
   // Add the operation, defaulting input/output to "void" if not provided
   operations[operationId] = {
     ...definition,
     id: operationId,
-    input: definition.input ?? "void",
-    output: definition.output ?? "void",
+    input: definition.input || "void",
+    output: definition.output || "void",
     dryRun: definition.dryRun ?? dryRunDefault
   } as OperationDefinitionInfo;
-  ["input", "output"]
-    .filter(key => operations[operationId][key] && operations[operationId][key] !== "void")
-    .forEach(key => {
-      if (!useApplication().getSchema(operations[operationId][key])) {
-        operations[operationId][key] = "void";
-      }
-    });
   operations[operationId].streaming = definition.streaming ?? computeStreaming(operations[operationId]);
 }
 

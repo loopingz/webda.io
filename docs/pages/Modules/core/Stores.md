@@ -65,23 +65,23 @@ A token that does not belong to the query is refused with a `400`. The ones give
 A query sent by a client (REST, GraphQL, snapshots of the offline sync) reads a bounded number of items, whatever its
 filter matches. The limits apply to the whole request, refills after a permission check included:
 
-| Limit      | Default | Description                                             |
-| ---------- | ------- | ------------------------------------------------------- |
-| `maxItems` | `20000` | Most items the store reads                              |
-| `maxTime`  | `5000`  | Longest time spent reading, in milliseconds             |
+| Limit      | Default | Description                                 |
+| ---------- | ------- | ------------------------------------------- |
+| `maxItems` | `20000` | Most items the store reads                  |
+| `maxTime`  | `5000`  | Longest time spent reading, in milliseconds |
 
 Past them the page is returned as it is, with a `continuationToken`: **a page can be empty and have a next one**. A query
 that cannot be continued is refused with a `400`, and a count becomes a lower bound (`relation: "gte"`).
 
-| Store               | What bounds the query                                                                               |
-| ------------------- | --------------------------------------------------------------------------------------------------- |
-| Memory, file        | items read; `ORDER BY` on more than `maxItems` objects is refused                                   |
-| DynamoDB            | items read, matching or not                                                                         |
-| Firestore           | documents read for the conditions Firestore cannot evaluate                                         |
-| Cosmos DB           | pages of the service (an empty one counts for 1000 items)                                           |
-| PostgreSQL, MongoDB | time: the server stops the statement (`statement_timeout`, `maxTimeMS`) and the query is refused    |
-| SQLite              | the page size only: a statement cannot be interrupted, index the attributes that clients filter on  |
-| Kubernetes          | the objects evaluated; the resources of the model are listed first                                  |
+| Store               | What bounds the query                                                                                                                       |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| Memory, file        | items read; `ORDER BY` on more than `maxItems` objects is refused                                                                           |
+| DynamoDB            | items read, matching or not; an `ORDER BY` sorted by the store on more of them is refused                                                   |
+| Firestore           | documents read for the conditions Firestore cannot evaluate; an `ORDER BY` sorted by the store on more than `maxItems` documents is refused |
+| Cosmos DB           | pages of the service (an empty one counts for 1000 items)                                                                                   |
+| PostgreSQL, MongoDB | time: the server stops the statement (`statement_timeout`, `maxTimeMS`) and the query is refused                                            |
+| SQLite              | the page size only: a statement cannot be interrupted, index the attributes that clients filter on                                          |
+| Kubernetes          | the objects evaluated; the resources of the model are listed first                                                                          |
 
 Change the limits for the process with `setScanLimits()`:
 
@@ -93,6 +93,48 @@ setScanLimits({ maxItems: 50_000, maxTime: 10_000 });
 
 The queries of the application (`Model.query()`, `Model.iterate()`) are not limited. To limit one, run it in
 `runWithScanBudget(new ScanBudget(), () => Task.query(filter))`.
+
+## What every store does the same
+
+The stores share one set of checks (`checkQueries`, `checkIncrements` and `checkEmptyValues` in `@webda/core/lib/test`,
+beside the ones for conditional writes, patches and aggregations). Each store runs them in its tests with the same
+expected results, so a query or a write means the same whatever holds the data:
+
+- **Filters**: `=`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, `LIKE`, `CONTAINS`, `IS NULL`, `AND` and `OR`, on an attribute
+  or a nested one. A `null` or missing value only matches `IS NULL`. Texts compare by code unit and `LIKE` is case
+  sensitive. `CONTAINS` reads the items of a list; `=` and `IN` compare the value itself, not the items of a list. A
+  date compares with its ISO 8601 text.
+- **`ORDER BY`**: a `null` or missing value first when ascending, last when descending; numbers by value (`9` before
+  `10`); texts by code unit; ties by primary key. A store whose database cannot sort a query reads every match and
+  sorts them itself, so the order is never skipped. For the query of a client, that is refused past `maxItems`.
+- **Paging**: following the tokens with any `LIMIT` gives each result once, in the order of the query.
+- **`incrementAttributes`**: adds to a number, whole or not, negative or above 32 bits, and counts from zero for a
+  missing attribute. On any other value it is refused (`NotANumberError`, a `409`) and nothing is written: a text is
+  never appended to, nor read as a number.
+- **Empty values**: an empty text, `null`, an empty list and an empty object are stored and read back, in an attribute,
+  in an object or in a list.
+- **`delete`** of an object that is not there is done, without error.
+
+What a database cannot do is listed with the reason where the store runs the checks:
+
+| Store              | Difference                                                                                                                                                                                                                                   |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| DynamoDB           | Sorts on the sort key of the global index a query reads (`key = value ORDER BY sortKey`); any other `ORDER BY` is sorted by the store. An empty text is not stored in an attribute that is a key of a global index: the attribute is removed |
+| Firestore          | Sorts when it has the index; then it leaves out the documents without the sorted field, and sorts ties by key in the direction of the last field. Any other `ORDER BY` is sorted by the store                                                |
+| PostgreSQL, SQLite | The relational stores keep `NULL` in a column for both `null` and a missing attribute                                                                                                                                                        |
+| Cosmos DB          | Its checks run on a fake of the service: filters and `ORDER BY` are the ones of Cosmos DB                                                                                                                                                    |
+
+To check a store of your own, call them on one of its repositories, empty:
+
+```typescript fragment
+import { checkEmptyValues, checkIncrements, checkQueries } from "@webda/core/lib/test/index.js";
+
+await checkQueries(repository);
+await checkIncrements(repository, { data: index => ({ uuid: `inc${index}` }) });
+await checkEmptyValues(repository, { data: index => ({ uuid: `empty${index}` }), skip: ["null"] });
+// A query the store cannot answer must fail with a clear error instead of returning other results
+await checkQueries(repository, { refused: { "ORDER BY two attributes": /ORDER BY/ } });
+```
 
 ## Repository events
 

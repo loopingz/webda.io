@@ -182,6 +182,32 @@ class CriticalTest {
   }
 
   @test
+  theStoredFormLeavesNothingOnWhatToJSONReturns() {
+    /** A class whose JSON form is an object it keeps */
+    class Kept {
+      declare __secret?: string;
+      data: any = { name: "kept" };
+
+      static {
+        defineCritical(this, ["__secret"]);
+      }
+
+      toJSON(): any {
+        return this.data;
+      }
+    }
+    const kept = new Kept();
+    kept.__secret = "s3cret";
+    assert.deepStrictEqual(
+      withStoredForm(() => JSON.parse(JSON.stringify(kept))),
+      { name: "kept", __secret: "s3cret" }
+    );
+    // The public form is the same as before the store read the object
+    assert.deepStrictEqual(kept.data, { name: "kept" });
+    assert.strictEqual(JSON.stringify(kept), '{"name":"kept"}');
+  }
+
+  @test
   aClassWithoutToJSONIsCompleted() {
     /** Serialized as it is */
     class Bare {

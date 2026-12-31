@@ -599,6 +599,53 @@ class QueryTest {
   }
 
   @test
+  pathsStopAtAValueThatHasNoAttribute() {
+    const matches = (query: string, target: any) => new WebdaQL.QueryValidator(query).eval(target);
+    // A falsy value on the path is not the value of the attribute under it
+    assert.strictEqual(matches("a.b = 0", { a: 0 }), false);
+    assert.strictEqual(matches("a.b = ''", { a: "" }), false);
+    assert.strictEqual(matches("a.b = FALSE", { a: false }), false);
+    assert.strictEqual(matches("a.b IS NULL", { a: 0 }), true);
+    // A text or a number has no attribute
+    assert.strictEqual(matches("a.length = 5", { a: "hello" }), false);
+    assert.strictEqual(matches("a.b IS NULL", { a: 12 }), true);
+    // Objects and lists still do
+    assert.strictEqual(matches("a.b = 0", { a: { b: 0 } }), true);
+    assert.strictEqual(matches("a.0 = 'x'", { a: ["x"] }), true);
+    assert.strictEqual(WebdaQL.ComparisonExpression.getAttributeValue({ a: { b: false } }, ["a", "b"]), false);
+    assert.strictEqual(WebdaQL.ComparisonExpression.getAttributeValue(undefined, ["a"]), undefined);
+    assert.strictEqual(WebdaQL.ComparisonExpression.getAttributeValue(0, []), 0);
+  }
+
+  @test
+  inAndContainsCompareLikeEquals() {
+    const matches = (query: string, target: any) => new WebdaQL.QueryValidator(query).eval(target);
+    // `=` compares a number with its text: IN and CONTAINS answer the same
+    assert.strictEqual(matches("age = 18", { age: "18" }), true);
+    assert.strictEqual(matches("age IN [18, 21]", { age: "18" }), true);
+    assert.strictEqual(matches("age IN ['18']", { age: 18 }), true);
+    assert.strictEqual(matches("age IN [19]", { age: "18" }), false);
+    assert.strictEqual(matches("ages CONTAINS '18'", { ages: ["18"] }), true);
+    assert.strictEqual(matches("ages CONTAINS '18'", { ages: [18, 19] }), true);
+    assert.strictEqual(matches("ages CONTAINS '20'", { ages: [18] }), false);
+    // An object is no text
+    assert.strictEqual(matches("tags CONTAINS '[object Object]'", { tags: [{}] }), false);
+    assert.strictEqual(matches("tag IN ['[object Object]']", { tag: {} }), false);
+  }
+
+  @test
+  limitAndOffsetOfAMergedQuery() {
+    const validator = new WebdaQL.QueryValidator("a = 1 LIMIT 10 OFFSET 'first'");
+    assert.strictEqual(validator.getLimit(), 10);
+    assert.strictEqual(validator.getOffset(), "first");
+    validator.merge("LIMIT 50 OFFSET 'second'");
+    assert.strictEqual(validator.getLimit(), 50);
+    assert.strictEqual(validator.getOffset(), "second");
+    assert.strictEqual(new WebdaQL.QueryValidator("a = 1").merge("b = 2").getLimit(), 1000);
+    assert.strictEqual(new WebdaQL.QueryValidator("a = 1").merge("b = 2").getOffset(), "");
+  }
+
+  @test
   isNull() {
     const target = { a: null, b: "x", c: 0, d: false, e: "", nested: { f: null, g: 1 } };
     const cases: { [query: string]: boolean } = {

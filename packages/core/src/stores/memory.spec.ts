@@ -3,9 +3,12 @@ import * as assert from "assert";
 import {
   Ident,
   MemoryStore,
+  OperationContext,
   RevokedAccess,
   runAsSystem,
+  runWithContext,
   runWithTransaction,
+  shareReadGroup,
   Store,
   StoreParameters,
   TokenService,
@@ -145,6 +148,23 @@ class MemoryStoreModelsTest extends WebdaApplicationTest {
       await Promise.all([read("g1", "g2"), runWithTransaction(() => read("g3", "g4"), []), read("g4")]);
       assert.deepStrictEqual(reads.splice(0), [
         ["g1", "g2", "g4"],
+        ["g3", "g4"]
+      ]);
+      // The contexts of the operations of one request share the reads of the request
+      const request = new OperationContext();
+      const first = new OperationContext();
+      const second = new OperationContext();
+      shareReadGroup(first, request);
+      // Shared through a context that shares already
+      shareReadGroup(second, first);
+      await Promise.all([
+        runWithContext(first, () => read("g1")),
+        runWithContext(second, () => read("g2")),
+        runWithContext(request, () => read("g3")),
+        runWithContext(new OperationContext(), () => read("g3", "g4"))
+      ]);
+      assert.deepStrictEqual(reads.splice(0), [
+        ["g1", "g2", "g3"],
         ["g3", "g4"]
       ]);
       // Turned off, and on again, while the application runs

@@ -1,5 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
+import { vi } from "vitest";
 import {
   EventRepository,
   MemoryRepository,
@@ -500,6 +501,107 @@ class MapperTest extends WebdaApplicationTest {
     } finally {
       this.mapper.log = log;
     }
+  }
+
+  @test
+  async concurrentWritesOfOneObject() {
+    for (const uuid of ["c1", "c2", "c3"]) await MpCompany.create({ uuid } as any);
+    await MpMember.create({ uuid: "m1", name: "Ada", employer: "c1" } as any);
+    // A patch of a copied attribute while another one moves the object
+    await Promise.all([
+      repo(MpMember).patch("m1", { name: "Ada L." } as any),
+      repo(MpMember).patch("m1", { employer: "c2" } as any)
+    ]);
+    assert.deepStrictEqual((await company("c1")).staff, []);
+    assert.deepStrictEqual((await company("c2")).staff, [{ uuid: "m1", name: "Ada L." }]);
+    // Whatever the order
+    await Promise.all([
+      repo(MpMember).patch("m1", { employer: "c3" } as any),
+      repo(MpMember).patch("m1", { name: "Ada" } as any),
+      repo(MpMember).patch("m1", { visits: 2 } as any),
+      repo(MpMember).incrementAttributes("m1", [{ property: "rank", value: 1 }] as any)
+    ]);
+    assert.deepStrictEqual((await company("c2")).staff, []);
+    assert.deepStrictEqual((await company("c3")).staff, [{ uuid: "m1", name: "Ada", rank: 1 }]);
+    // A patch racing a delete leaves no item
+    await Promise.all([repo(MpMember).patch("m1", { name: "Gone" } as any), repo(MpMember).delete("m1")]);
+    assert.deepStrictEqual((await company("c3")).staff, []);
+    assert.strictEqual(this.mapper["pending"].get(repo(MpMember))!.size, 0);
+    assert.strictEqual(await this.mapper.recompute(undefined, true), 0);
+  }
+
+  @test
+  async writesThatFailedInTheStoreAreForgotten() {
+    await MpCompany.create({ uuid: "c1" } as any);
+    await MpCompany.create({ uuid: "c2" } as any);
+    await MpMember.create({ uuid: "m1", employer: "c1" } as any);
+    const members = repo(MpMember);
+    const pending = this.mapper["pending"].get(members)!;
+    const now = vi.spyOn(Date, "now");
+    try {
+      now.mockReturnValue(1_000);
+      // The owners are read, the write never completes
+      await this.mapper["before"](members, "m1");
+      await this.mapper["before"](members, "missing");
+      assert.strictEqual(pending.get("m1")!.writes, 1);
+      // Soon after, the next write may overlap it: the object is read again
+      now.mockReturnValue(2_000);
+      await members.patch("m1", { employer: "c2" } as any);
+      assert.deepStrictEqual((await company("c1")).staff, []);
+      assert.deepStrictEqual((await company("c2")).staff, [{ uuid: "m1" }]);
+      assert.strictEqual(pending.get("m1")!.overlap, true);
+      // A creation while a write of the same key is known: its object is read again too
+      await this.mapper["before"](members, "m2");
+      await MpMember.create({ uuid: "m2", employer: "c2" } as any);
+      assert.strictEqual(pending.get("m2")!.overlap, true);
+      assert.deepStrictEqual((await company("c2")).staff, [{ uuid: "m1" }, { uuid: "m2" }]);
+      await members.delete("m2");
+      pending.delete("m2");
+      // Later, it is taken as failed
+      now.mockReturnValue(120_000);
+      await members.patch("m1", { employer: "c1" } as any);
+      assert.deepStrictEqual((await company("c1")).staff, [{ uuid: "m1" }]);
+      assert.strictEqual(pending.has("m1"), false);
+      // The ones of other objects are removed once they are many
+      assert.strictEqual(pending.has("missing"), true);
+      for (let i = 0; i < 1024; i++) {
+        pending.set(`o${i}`, { ...pending.get("missing")!, updates: i % 2, since: 120_000 - (i < 10 ? 0 : 90_000) });
+      }
+      await this.mapper["before"](members, "m1");
+      assert.strictEqual(pending.has("missing"), false);
+      // The recent ones and the ones whose lists are being updated are kept
+      assert.strictEqual(pending.size, 10 + 507 + 1);
+    } finally {
+      now.mockRestore();
+    }
+  }
+
+  @test
+  async recomputeSkipsAnObjectWithoutItsLinkKey() {
+    await MpCompany.create({ uuid: "c1" } as any);
+    await MpMember.create({ uuid: "m1", byKey: { c1: {} } } as any);
+    await MpMember.create({ uuid: "m2", byKey: { c1: {} } } as any);
+    await repo(MpCompany).patch("c1", { fans: [] } as any);
+    const logs: string[] = [];
+    const log = this.mapper.log;
+    const itemOf = this.mapper["itemOf"].bind(this.mapper);
+    this.mapper["itemOf"] = (map: any, uuid: string, object: any) => {
+      // What a link without a key does when it is copied
+      if (uuid === "m1" && map.attribute === "fans") throw new Error("Link has no key");
+      return itemOf(map, uuid, object);
+    };
+    this.mapper.log = (level: any, ...args: any[]) => void logs.push(`${level} ${args[0]}`);
+    try {
+      assert.strictEqual(await this.mapper.recompute(), 1);
+    } finally {
+      this.mapper.log = log;
+      delete (this.mapper as any).itemOf;
+    }
+    assert.deepStrictEqual((await company("c1")).fans, [{ uuid: "m2" }]);
+    assert.deepStrictEqual(logs, [
+      `WARN ${MEMBER} "m1" cannot be listed in ${NS}/MpCompany.fans: skipped`,
+      "WARN 1 item(s) could not be computed and are not listed: see the warnings above"
+    ]);
   }
 
   @test

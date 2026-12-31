@@ -1,4 +1,5 @@
 import { WebdaApplicationTest } from "@webda/core/lib/test";
+import { QueueTest } from "@webda/core/lib/queues/queue.spec";
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -51,6 +52,52 @@ class SQLiteQueueTest extends WebdaApplicationTest {
     assert.strictEqual(msgs.length, 1);
     assert.deepStrictEqual(msgs[0].Message, { hello: "world" });
     assert.ok(msgs[0].ReceiptHandle);
+  }
+
+  @test
+  async poisonMessagesAreMovedToTheDeadLetterQueue() {
+    const dead = await this.makeQueue("Dead", { table: "dead_letters", visibilityTimeout: 0.05 });
+    const q = await this.makeQueue("q", { visibilityTimeout: 0.05, maxDeliveries: 2, deadLetterQueue: "Dead" });
+    await QueueTest.prototype.poison(q, dead, () => new Promise(resolve => setTimeout(resolve, 80)));
+    const left = await q["client"].rows(`SELECT COUNT(*) AS count FROM ${q["table"]}`);
+    assert.strictEqual(Number(left[0].count), 0);
+    // Moved while the queue waits for a message: the wait still ends without one
+    const waiting = await this.makeQueue("Waiting", {
+      table: "waiting",
+      visibilityTimeout: 0.05,
+      waitTime: 0.05,
+      maxDeliveries: 1,
+      deadLetterQueue: "Dead"
+    });
+    await waiting.sendMessage({ again: true });
+    assert.strictEqual((await waiting.receiveMessage()).length, 1);
+    await new Promise(resolve => setTimeout(resolve, 80));
+    assert.deepStrictEqual(await waiting.receiveMessage(), []);
+    assert.deepStrictEqual(
+      (await dead.receiveMessage()).map(msg => msg.Message),
+      [{ again: true }]
+    );
+  }
+
+  @test
+  async aTableCreatedBeforeTheDeliveriesWereCountedGetsItsColumn() {
+    const persistence = { path: join(this.dir, "former.db") };
+    const former = await this.makeQueue("BeforeTheCount", { table: "former", persistence, autoCreateTable: false });
+    await former["client"].query(
+      `CREATE TABLE former (id INTEGER PRIMARY KEY AUTOINCREMENT, payload TEXT NOT NULL, created_at INTEGER NOT NULL, locked_until INTEGER)`
+    );
+    await former["client"].query(`INSERT INTO former (payload, created_at) VALUES ('{"sent":"before"}', 1)`);
+    await former.stop();
+    const q = await this.makeQueue("Former", { table: "former", persistence });
+    assert.deepStrictEqual(
+      (await q.receiveMessage()).map(msg => msg.Message),
+      [{ sent: "before" }]
+    );
+    const counted = await q["client"].rows(`SELECT deliveries FROM former`);
+    assert.strictEqual(Number(counted[0].deliveries), 1);
+    // Started again: the column is there
+    await q.stop();
+    await q.init();
   }
 
   @test

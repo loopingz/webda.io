@@ -1,7 +1,5 @@
 import {
   callOperation,
-  ClusterService,
-  ClusterServiceParameters,
   Cron,
   CronDefinition,
   CronService,
@@ -34,8 +32,7 @@ import {
   useRouter,
   WebContext,
   WebdaError,
-  forUpdate,
-  useCluster
+  forUpdate
 } from "@webda/core";
 import { CancelablePromise } from "@webda/utils";
 import { suite, test } from "@webda/test";
@@ -1412,12 +1409,12 @@ class AsyncJobServiceTest extends AsyncTest {
     assert.strictEqual((await AsyncWebdaAction.ref(action.uuid).get()).status, "QUEUED");
     const stubLaunch = stub(service, "launchAction").callsFake(async () => new AsyncAction());
     const cron = new CronDefinition("* * * * *", {}, "fake", "cron1", "", "Fake.Cron1");
-    await service.getCronExecutor(cron)();
+    await service.getCronExecutor(cron)({ date: new Date(60000) });
     stubLaunch.callsFake(() => {
       throw new Error("");
     });
     // Should not fail if it cannot launch but log ERROR
-    await service.getCronExecutor(cron)();
+    await service.getCronExecutor(cron)({ date: new Date(120000) });
     assert.strictEqual(stubLaunch.getCalls().length, 2);
 
     const stubExec = stub(service, "getCronExecutor").callsFake(() => {
@@ -1441,8 +1438,10 @@ class AsyncJobServiceTest extends AsyncTest {
     const action = new AsyncWebdaAction("fake", "schedule");
     await service.scheduleAction(action, Date.now() - 60000);
     // Launching takes longer than the resolution: the next tick starts at once
-    const stubLaunch = stub(service, "launchAction").callsFake(async () => {
+    const stubLaunch = stub(service, "launchAction").callsFake(async (launched: any) => {
       await this.sleep(30);
+      // Scheduled again
+      await launched.getRepository().patch(launched.uuid, { status: "SCHEDULED" });
       return new AsyncAction();
     });
     const { includeCron, schedulerResolution } = service.getParameters();
@@ -1462,7 +1461,7 @@ class AsyncJobServiceTest extends AsyncTest {
   }
 
   @test
-  async schedulerLaunchesOnTheLeaderAndSurvivesFailures() {
+  async schedulerSurvivesFailures() {
     const fakeService = new FakeService("fake", new ServiceParameters());
     this.registerService(fakeService).resolve();
     const service = this.getValidService();
@@ -1474,7 +1473,6 @@ class AsyncJobServiceTest extends AsyncTest {
       await launched.save();
       throw new Error("queue down");
     });
-    const leader = stub(useCluster(), "isLeader").returns(false);
     const { includeCron, schedulerResolution } = service.getParameters();
     service.getParameters().includeCron = false;
     service.getParameters().schedulerResolution = 10;
@@ -1484,10 +1482,6 @@ class AsyncJobServiceTest extends AsyncTest {
       await p.cancel();
     };
     try {
-      // Another instance leads: nothing is launched here
-      await run();
-      assert.strictEqual(stubLaunch.callCount, 0);
-      leader.returns(true);
       await run();
       // Tried at each tick, and still scheduled
       assert.ok(stubLaunch.callCount >= 2, `${stubLaunch.callCount} launches`);
@@ -1500,10 +1494,86 @@ class AsyncJobServiceTest extends AsyncTest {
       } finally {
         query.restore();
       }
+      // The queue took the message before it failed, and a worker started the action: it is not scheduled again
+      stubLaunch.callsFake(async (launched: any) => {
+        launched.status = "RUNNING";
+        await launched.save();
+        throw new Error("queue timeout");
+      });
+      await run();
+      assert.strictEqual((await AsyncWebdaAction.ref(action.uuid).get()).status, "RUNNING");
     } finally {
       service.getParameters().includeCron = includeCron;
       service.getParameters().schedulerResolution = schedulerResolution;
-      leader.restore();
+      stubLaunch.restore();
+      delete useCore().getServices()["fake"];
+    }
+  }
+
+  @test
+  async severalSchedulersLaunchAnActionOnce() {
+    const fakeService = new FakeService("fake", new ServiceParameters());
+    this.registerService(fakeService).resolve();
+    const service = this.getValidService();
+    const launched: string[] = [];
+    const stubLaunch = stub(service, "launchAction").callsFake(async (action: any) => {
+      launched.push(action.uuid);
+      action.status = "QUEUED";
+      await action.save();
+      return action;
+    });
+    try {
+      const action = new AsyncWebdaAction("fake", "schedule");
+      await service.scheduleAction(action, Date.now() - 60000);
+      // Each scheduler read the action while it was scheduled
+      const read = async () => (await AsyncWebdaAction.ref(action.uuid).get()).forUpdate();
+      const seen = await Promise.all([read(), read(), read()]);
+      await Promise.all(seen.map(copy => service["launchScheduled"](copy)));
+      assert.deepStrictEqual(launched, [action.uuid]);
+      assert.strictEqual((await AsyncWebdaAction.ref(action.uuid).get()).status, "QUEUED");
+
+      // The same for a cron tick: every scheduler runs the crons
+      launched.length = 0;
+      const cron = new CronDefinition("* * * * *", { full: true }, "fake", "cron2", "", "Fake.Cron2");
+      const tick = { date: new Date("2026-01-01T00:01:00Z") };
+      await Promise.all([1, 2, 3].map(() => service.getCronExecutor(cron)(tick)));
+      assert.strictEqual(launched.length, 1);
+      assert.match(launched[0], /^cron-[0-9a-f]{8}-1767225660$/);
+      // The next tick is another action
+      await service.getCronExecutor(cron)({ date: new Date("2026-01-01T00:02:00Z") });
+      assert.strictEqual(launched.length, 2);
+
+      // A store that fails is not a scheduler that was faster
+      const again = new AsyncWebdaAction("fake", "schedule");
+      await service.scheduleAction(again, Date.now() - 60000);
+      const repository = again.getRepository();
+      const patch = stub(repository, "patch").rejects(new Error("store down"));
+      const logs: string[] = [];
+      const log = stub(service, "log").callsFake((level: any, ...args: any[]) => {
+        logs.push(`${level} ${args[0]}`);
+      });
+      try {
+        await service["launchScheduled"](await AsyncWebdaAction.ref(again.uuid).getForUpdate());
+        assert.deepStrictEqual(logs, [`ERROR Cannot launch the scheduled action ${again.uuid}: it stays scheduled`]);
+        const operations = ((service as any).operationModel ?? service.getOperationModel()).getRepository();
+        const create = stub(operations, "create").rejects(new Error("store down"));
+        try {
+          await service.getCronExecutor(cron)({ date: new Date("2026-01-01T00:03:00Z") });
+        } finally {
+          create.restore();
+        }
+        assert.match(logs[1], /^ERROR Execution error cron .* - Error: store down$/);
+      } finally {
+        patch.restore();
+        log.restore();
+      }
+      assert.strictEqual(launched.length, 2);
+      // Deleted meanwhile: nothing to launch
+      const deleted = await AsyncWebdaAction.ref(again.uuid).getForUpdate();
+      await repository.delete(again.uuid);
+      await service["launchScheduled"](deleted);
+      assert.strictEqual(launched.length, 2);
+    } finally {
       stubLaunch.restore();
       delete useCore().getServices()["fake"];
     }
@@ -1530,18 +1600,7 @@ class AsyncJobServiceTest extends AsyncTest {
       const context = getActionOperationContext(action.context, action.system);
       assert.strictEqual(context.getCurrentUserId(), "system");
       assert.deepStrictEqual(await context.getInput(), { full: true });
-      // Another instance leads
-      class LostCluster extends ClusterService {
-        protected async acquireOrRenew(): Promise<boolean> {
-          return false;
-        }
-        protected async release(): Promise<void> {}
-      }
-      this.registerService(new LostCluster("lost", new ClusterServiceParameters().load({})), "lost");
-      await service.getCronExecutor(cron)();
-      assert.strictEqual(launched.length, 1);
     } finally {
-      delete useCore().getServices()["lost"];
       stubLaunch.restore();
       delete useCore().getServices()["fake"];
     }

@@ -345,7 +345,7 @@ class MemoryQueueTest extends QueueTest {
       [{ title: "wake up" }]
     );
     // A claimed message is not handed out again before it expires
-    assert.deepStrictEqual(queue.getItem(), []);
+    assert.deepStrictEqual(await queue.getItem(), []);
     await queue.deleteMessage(received![0].ReceiptHandle);
   }
 
@@ -408,6 +408,99 @@ class MemoryQueueTest extends QueueTest {
     assert.deepStrictEqual(order.extra, { a: 1 });
     assert.deepStrictEqual(this.queue.unserialize("null", Order), new Order());
     assert.deepStrictEqual(this.queue.unserialize('{"id":1}'), { id: 1 });
+  }
+
+  @test
+  async poisonMessagesAreMovedToTheDeadLetterQueue() {
+    const dead = await this.addService(MemoryQueue, { expire: 0.05, timeout: 0.01 }, "Dead");
+    const queue = await this.addService(
+      MemoryQueue,
+      { expire: 0.05, timeout: 0.01, maxDeliveries: 2, deadLetterQueue: "Dead" },
+      "Counted"
+    );
+    await this.poison(queue, dead, () => this.sleep(60));
+    assert.strictEqual(await queue.size(), 0);
+    // A storage that parses the messages gives their value
+    assert.deepStrictEqual(
+      await queue["deliver"]([{ receipt: "parsed", deliveries: 1, payload: { title: "parsed" } }]),
+      [{ ReceiptHandle: "parsed", Message: { title: "parsed" } }]
+    );
+
+    // A message that cannot be read does not hide the next ones, and is moved in its turn
+    const logs: string[] = [];
+    queue.log = ((level: string, ...args: any[]) => logs.push(`${level} ${args[0]}`)) as any;
+    queue["_queue"]["broken"] = { Body: "{not json", Claimed: 0, Deliveries: 0, ReceiptHandle: "broken" };
+    await queue.sendMessage({ title: "next" });
+    for (let delivery = 1; delivery <= 2; delivery++) {
+      assert.deepStrictEqual(
+        (await queue.receiveMessage(Title)).map(msg => msg.Message),
+        [new Title("next")]
+      );
+      await this.sleep(60);
+    }
+    // The dead-letter queue is not there: the messages stay
+    delete useCore().getServices()["Dead"];
+    assert.deepStrictEqual(await queue.receiveMessage(), []);
+    assert.strictEqual(await queue.size(), 2);
+    useCore().getServices()["Dead"] = dead;
+    await this.sleep(60);
+    assert.deepStrictEqual(await queue.receiveMessage(), []);
+    assert.strictEqual(await queue.size(), 0);
+    assert.deepStrictEqual(
+      (await Promise.all([dead.receiveMessage(), dead.receiveMessage()])).flat().map(msg => msg.Message),
+      ["{not json", { title: "next" }]
+    );
+    assert.deepStrictEqual(logs, [
+      "ERROR Message broken cannot be read, it stays in the queue",
+      "ERROR Message broken cannot be read, it stays in the queue",
+      "ERROR Message broken cannot be moved to Dead, it stays in the queue",
+      `ERROR Message ${logs[3].split(" ")[2]} cannot be moved to Dead, it stays in the queue`,
+      "ERROR Message broken moved to Dead: delivered 3 times without being deleted",
+      `ERROR Message ${logs[3].split(" ")[2]} moved to Dead: delivered 3 times without being deleted`
+    ]);
+  }
+
+  @test
+  async eachConsumerKeepsItsCallback() {
+    const queue = await this.addService(MemoryQueue, { expire: 1, timeout: 0.01, maxConsumers: 1 }, "Shared");
+    const seen: any[] = [];
+    const first = queue.consume(async event => {
+      seen.push(["first", event]);
+    });
+    // A second consumer of the same queue, with its own callback and prototype, that leaves
+    const second = queue.consume(async event => {
+      seen.push(["second", event]);
+    }, Title);
+    await Promise.all([second.cancel(), second.catch(() => {})]);
+    await queue.sendMessage({ title: "for the first" });
+    for (let i = 0; i < 100 && seen.length === 0; i++) await this.sleep(10);
+    await Promise.all([first.cancel(), first.catch(() => {})]);
+    assert.deepStrictEqual(seen, [["first", { title: "for the first" }]]);
+    assert.ok(!(seen[0][1] instanceof Title));
+  }
+
+  @test
+  async aLimitOfDeliveriesNeedsADeadLetterQueue() {
+    await assert.rejects(
+      () => this.addService(MemoryQueue, { maxDeliveries: 3 }, "Unbounded"),
+      /Unbounded: maxDeliveries requires deadLetterQueue/
+    );
+    await assert.rejects(
+      () => this.addService(MemoryQueue, { maxDeliveries: 3, deadLetterQueue: "Loop" }, "Loop"),
+      /Loop: deadLetterQueue cannot be the queue itself/
+    );
+  }
+
+  @test
+  async aQueueThatCannotBeReachedDoesNotFailTheMetrics() {
+    const queue = await this.addService(MemoryQueue, {}, "Unreachable");
+    const logs: string[] = [];
+    queue.log = ((level: string, ...args: any[]) => logs.push(`${level} ${args[0]}`)) as any;
+    queue.size = async () => {
+      throw new Error("Not connected");
+    };
+    await register.metrics();
+    assert.deepStrictEqual(logs, ["WARN Cannot read the number of pending messages"]);
   }
 }
 

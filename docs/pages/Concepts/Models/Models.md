@@ -106,7 +106,10 @@ its subclasses** kept in the same store. Put `@Restrict` on it, and on its subcl
 
 `@Restrict.replace(...)` states all the restrictions of a class. What it inherits is discarded:
 
-```typescript fragment
+```typescript
+import { Restrict } from "@webda/core";
+import { UuidModel } from "@webda/models";
+
 @Restrict("create", "update", "patch", "delete")
 export class Depot extends UuidModel {}
 
@@ -155,7 +158,9 @@ restricts (`create`, `patch`, `delete`).
 The operations of an exposed class also apply to the objects of its subclasses kept in the same store. When the class of
 the object restricts the operation, the object does not exist for it, on every transport:
 
-```typescript fragment
+```typescript
+import { CoreModel, Restrict } from "@webda/core";
+
 export class Order extends CoreModel {}
 
 @Restrict("delete")
@@ -262,7 +267,9 @@ declaration. Two annotations say who can read and write an attribute:
 `@critical` is `@serverOnly` for an attribute that must not leave its object at all: see
 [Critical attributes](#critical-attributes).
 
-```typescript fragment
+```typescript
+import { CoreModel } from "@webda/core";
+
 export class User extends CoreModel {
   name: string;
   /**
@@ -334,7 +341,12 @@ A `@serverOnly` attribute is kept out of the APIs, and is still part of the obje
 `JSON.stringify(user)` in a log, an event or a message holds it. `@critical` is for the attributes that must not follow
 their object anywhere: a password hash, recovery codes, a keyring, a ciphertext, the secret of a job.
 
-```typescript fragment
+```typescript
+import { createHash } from "node:crypto";
+import { UuidModel } from "@webda/models";
+
+const hash = (secret: string) => createHash("sha256").update(secret).digest("hex");
+
 export class ApiClient extends UuidModel {
   name: string;
   /**
@@ -407,7 +419,9 @@ Two more annotations have Webda maintain a date, on a `Date` attribute of any na
 | `@createdAt` | when the object is created, unless the creation gives it (an import) |
 | `@updatedAt` | on every write of the object                                         |
 
-```typescript fragment
+```typescript
+import { UuidModel } from "@webda/models";
+
 export class Post extends UuidModel {
   title: string;
   /** @createdAt */
@@ -742,7 +756,11 @@ you accept them: the 101st nested one makes the whole response fail, not only it
 `toDTO()` is synchronous. A model that reads what it sends from another object, or from a service, declares a
 `toDTOAsync()` beside it. This replaces the `_onGet()` hook of Webda 3: nothing it adds is stored.
 
-```typescript fragment
+```typescript
+import { User } from "@webda/core";
+import { UuidModel } from "@webda/models";
+import type { ModelLink } from "@webda/models";
+
 export class Post extends UuidModel {
   title!: string;
   creator!: ModelLink<User>;

@@ -69,7 +69,8 @@ class StorageChallengeTest extends WebdaApplicationTest {
               if (!this.objects.has(key)) {
                 throw Object.assign(new Error("No such object"), { code: 404 });
               }
-              return [{ ...this.stats.get(key), metadata: this.objects.get(key) }];
+              // A bucket always tells the size of an object
+              return [{ size: "9", ...this.stats.get(key), metadata: this.objects.get(key) }];
             },
             setMetadata: async () => {},
             exists: async () => [this.objects.has(key)],

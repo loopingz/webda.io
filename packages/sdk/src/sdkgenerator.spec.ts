@@ -81,13 +81,14 @@ class SdkGeneratorLanguagesTest extends SampleAppTest {
     const ran: Array<[string, string[]]> = [];
     const app = (path: string) => join(SAMPLE_APP, path);
     // A tool that is in the cache is not downloaded
-    const jar = toolOf("openapi-generator", "7.0.0");
+    const version = "7.0.0@sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+    const jar = toolOf("openapi-generator", version);
     mkdirSync(join(root, jar.name, jar.version), { recursive: true });
     writeFileSync(join(root, jar.name, jar.version, jar.file), "");
     params.toolsCache = root;
-    params.toolVersions = { "openapi-generator": "7.0.0" };
+    params.toolVersions = { "openapi-generator": version };
     const environment = generator.clientEnvironment();
-    assert.deepStrictEqual(environment, { cache: root, versions: { "openapi-generator": "7.0.0" } });
+    assert.deepStrictEqual(environment, { cache: root, versions: { "openapi-generator": version } });
     generator.clientEnvironment = () => ({
       ...environment,
       run: async (command: string, args: string[]) => void ran.push([command, args])

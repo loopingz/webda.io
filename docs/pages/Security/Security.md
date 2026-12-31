@@ -47,6 +47,16 @@ There is no global mode for this: each attribute says what it is, see [Models](.
 
 The name of an attribute protects nothing: a `_` or `__` prefix is a naming habit, not a rule.
 
+Both tags also apply below an attribute, in the properties of an object it holds
+(`profile: { name: string; /** @readOnly */ verifiedAt?: Date }`). An update or a patch replaces an attribute by the
+value a client sends, which never has these properties: the server copies them from the stored object first, on REST,
+GraphQL, gRPC and MCP alike, so a client can neither set nor erase them. Objects are followed at any depth, and the
+entries of a record by their key. The items of a list have no identity: a list a client writes replaces the stored
+one, with what its items held, so do not keep server-side values in the items of a list a client can write.
+
+The attributes a `ModelsMapped` relation fills are copies the [Mapper](../Concepts/Models/Models.md) maintains: they
+are removed from what clients send, on a create as on an update.
+
 ## Abuse protection & CAPTCHA
 
 Use [@webda/fail2ban](../Modules/fail2ban/README.md) to detect brute-force or scanning activity across transports, apply IP/user bans, and require CAPTCHA challenges (Google reCAPTCHA, Cloudflare Turnstile, hCaptcha, or custom providers) via `CaptchaService`.

@@ -579,6 +579,149 @@ export class Params extends ServiceParameters {
     expect(Reflect.ownKeys(task).filter(key => typeof key === "string" && key !== "data")).toEqual([]);
   });
 
+  it.each([true, false])("stores an initial value once, where it is declared (define: %s)", async define => {
+    const task = `import { Model, ServiceParameters, Size } from "./runtime.js";
+export const log: string[] = [];
+const now = (name: string) => { log.push(name); return new Date(log.length); };
+export class Task extends Model {
+  before = log.push("before");
+  created: Date = now("created");
+  deleted: Date | null = now("deleted");
+  maybe?: Date = now("maybe");
+  size: Size = new Size("Small");
+  "with-dash": Date = now("with-dash");
+  with_dash: Date = new Date(0);
+  after = log.push("after");
+}
+export class Sub extends Task {
+  override created: Date = now("sub");
+}
+export class Params extends ServiceParameters {
+  at: Date = now("params");
+}
+`;
+    const options = { useDefineForClassFields: define, noUnusedLocals: true, noImplicitOverride: true };
+    expect(build({ "task.model.ts": task }, options)).toEqual({ diagnostics: "", tsc: "" });
+    const { Task, Sub, Params, log } = await load("lib/task.model.js");
+    const values = new Task();
+    // Evaluated as the fields around it are, and not again by a read
+    expect(log).toEqual(["before", "created", "deleted", "maybe", "with-dash", "after"]);
+    expect(values.created).toBe(values.created);
+    expect(values.created).toEqual(new Date(2));
+    expect(log).toHaveLength(6);
+    // Stored without having been read
+    expect(JSON.parse(JSON.stringify(new Task()))).toMatchObject({
+      created: new Date(8).toISOString(),
+      deleted: new Date(9).toISOString(),
+      maybe: new Date(10).toISOString(),
+      size: { v: "Small" },
+      "with-dash": new Date(11).toISOString()
+    });
+    // What is assigned replaces it, an empty value too
+    values.deleted = null;
+    values.maybe = undefined;
+    values.created = "2020-01-01";
+    expect([values.deleted, values.maybe, values.created]).toEqual([null, undefined, new Date("2020-01-01")]);
+    expect(Reflect.ownKeys(values).map(String).sort()).toEqual(["Symbol(webda.storage)", "after", "before"]);
+    expect(values.with_dash).toEqual(new Date(0));
+    log.length = 0;
+    expect(new Sub().created).toEqual(new Date(7));
+    expect(log).toEqual(["before", "created", "deleted", "maybe", "with-dash", "after", "sub"]);
+    const params = new Params();
+    expect(params.at).toBe(params.at);
+    expect(params.toJSON()).toEqual({ at: params.at });
+  });
+
+  it("converts what is assigned to a nullable relation", async () => {
+    const task = `${HEAD}export class Target extends Model {}
+type Maybe<T> = ModelLink<T> | null;
+type Targets = OneToMany<Target>;
+export class Task extends Model {
+  readonly named: Targets;
+  author: ModelLink<Target> | null;
+  editor: undefined | (ModelLink<Target>);
+  reviewer: Maybe<Target>;
+  links: ModelLinksAny | null;
+  readonly others: OneToMany<Target> | null;
+}
+export function assign(task: Task) {
+  task.author = task.editor = task.reviewer = "key";
+  task.links = ["one"];
+}
+export function clear(task: Task) {
+  task.author = task.reviewer = task.links = null;
+  task.editor = undefined;
+}
+`;
+    expect(build({ "task.model.ts": task })).toMatchObject({ diagnostics: "" });
+    const { Task, Target, assign, clear } = await load("lib/task.model.js");
+    const { ModelLink, ModelLinksAny, ModelRelated } = await load("lib/runtime.js");
+    const values = new Task();
+    assign(values);
+    for (const name of ["author", "editor", "reviewer"]) {
+      expect(values[name], name).toBeInstanceOf(ModelLink);
+      expect(values[name], name).toMatchObject({ model: Target, key: "key" });
+    }
+    expect(values.links).toBeInstanceOf(ModelLinksAny);
+    expect(values.links.toJSON()).toEqual(["one"]);
+    expect(values.others).toBeInstanceOf(ModelRelated);
+    expect(values.others).toMatchObject({ target: Target, owner: values });
+    expect(values.named).toMatchObject({ target: Target, owner: values });
+    clear(values);
+    expect([values.author, values.editor, values.reviewer]).toEqual([null, undefined, null]);
+
+    const mixed = `${HEAD}export class Target extends Model {}
+export class Other extends Model {}
+export class Task extends Model {
+  either: ModelLink<Target> | ModelLink<Other>;
+  text: ModelLink<Target> | string;
+  plain: string | number | null;
+  at = new Date();
+  size = new Size("Small");
+  link = new ModelLink(Target);
+  count = 0;
+  label = "text";
+  list = [new Date()];
+}
+`;
+    const reason = "The values assigned to '%' cannot be converted to its type:";
+    const hint =
+      "has a relation among other types, declare the attribute with the relation alone, '| null' and '| undefined' apart";
+    const failed = build({ "task.model.ts": mixed });
+    expect(failed.tsc).toBe("");
+    expect(failed.diagnostics.split("\n")).toEqual([
+      `src/task.model.ts(5,3): error WQL9007: ${reason.replace("%", "either")} 'ModelLink<Target> | ModelLink<Other>' ${hint}`,
+      `src/task.model.ts(6,3): error WQL9007: ${reason.replace("%", "text")} 'ModelLink<Target> | string' ${hint}`,
+      // Without a declared type, nothing says what the attribute accepts
+      `src/task.model.ts(8,3): error WQL9007: ${reason.replace("%", "at")} declare it, 'at: Date'`,
+      `src/task.model.ts(9,3): error WQL9007: ${reason.replace("%", "size")} declare it, 'size: Size'`,
+      `src/task.model.ts(10,3): error WQL9007: ${reason.replace("%", "link")} declare it, 'link: ModelLink<Target>'`
+    ]);
+  });
+
+  it("imports the storage key of a file that names it in a comment or imports its type", async () => {
+    const commented = `import { Model } from "./runtime.js";
+// The values are kept under WEBDA_STORAGE
+export class Task extends Model {
+  at: Date;
+}
+`;
+    const typed = `import { Model } from "./runtime.js";
+import type { WEBDA_STORAGE } from "./runtime.js";
+export type Key = typeof WEBDA_STORAGE;
+export class Other extends Model {
+  at: Date;
+}
+`;
+    expect(build({ "task.model.ts": commented, "other.model.ts": typed })).toEqual({ diagnostics: "", tsc: "" });
+    const { Task } = await load("lib/task.model.js");
+    const { Other } = await load("lib/other.model.js");
+    for (const values of [new Task(), new Other()]) {
+      values.at = "2020-01-01";
+      expect(values.toJSON()).toEqual({ at: new Date("2020-01-01") });
+    }
+  });
+
   it("leaves nothing of what it generates in the declarations", () => {
     const task = `${HEAD}const deco = (..._: any[]): any => {};
 export class Task extends Model {
@@ -647,7 +790,7 @@ export class Task extends Base {
   after = 1000;
   copy = this.late;
   @id @plus(3) late: Date = this.compute(this.middle.getTime());
-  copied = this.late;
+  copied: Date = this.late;
   named = () => 1;
   constructor(readonly param = 5) { super(); log.push("constructor " + show(this.late) + show(this.hidden)); }
   override compute(days: number) { return new Date(days + (this.before ?? 0) + (this.after ?? 0)); }
@@ -865,18 +1008,19 @@ ${classOf("Shy", "@hide")}
     };
     const storage = kind === "parameters" ? "__storage" : "Symbol(webda.storage)";
     const at = "2020-01-01T00:00:00.000Z";
+    const due = "1970-01-01T00:00:00.001Z";
     const plain = {
       keys: ["first", "x"],
       spread: ["first", "x"],
       inherited: ["first", "x"],
-      json: { first: 1, x: "1", at },
+      // The initial value of `due` is stored as an assigned one is
+      json: { first: 1, x: "1", at, due },
       stored: kind === "parameters" ? [false, true, true] : undefined
     };
     expect(seen("Plain")).toEqual({ ...plain, own: expect.arrayContaining([storage, "first", "x"]) });
     expect(seen("Plain").own).toHaveLength(3);
     expect(seen("Kept")).toEqual(seen("Plain"));
-    const due = "1970-01-01T00:00:00.001Z";
-    expect(seen("Same")).toEqual({ ...seen("Plain"), json: { ...plain.json, due } });
+    expect(seen("Same")).toEqual(seen("Plain"));
     expect(seen("Shy")).toEqual({ ...seen("Plain"), json: { first: 1, x: "1" } });
   });
 

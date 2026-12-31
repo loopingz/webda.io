@@ -137,8 +137,9 @@ export class ReportService extends Service {
 - Each tick calls `callOperation(useSystem(input), operationId)`: the call runs as the system and gets input
   validation, the operation authorizers and the `Webda.Operation*` events. A failed tick is logged, the next ones
   still run.
-- `CronService.run()` (`webda cron`) schedules the ticks on the [cluster leader](./Cluster.md) only: with several
-  replicas, a tick runs once.
+- `CronService.run()` (`webda cron`) schedules the ticks on the instance holding the `cron`
+  [lease of the cluster](./Cluster.md#named-leases) only: with several replicas and a cluster service, a tick runs
+  once, and only the replicas running the crons compete for that lease.
 - An operation can have several crons. Crons from other sources (a stored workflow for example) are added with
   `CronService.register(operationId, { cron, description, input })`, with the same validation, at any time: a running
   `CronService` schedules them at once. Registering the same cron again keeps one. `CronService.unregister(id)`

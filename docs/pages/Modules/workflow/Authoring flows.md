@@ -114,7 +114,7 @@ A flow needs a signed-in user or application. `@Public()` from `@webda/workflow`
 
 ## `@Cron`
 
-`@Cron(expression, description?, input?)` from `@webda/workflow` launches the flow on the cluster leader, as the
+`@Cron(expression, description?, input?)` from `@webda/workflow` launches the flow on the instance holding the `cron` lease of the cluster, as the
 system; several are allowed. The build reads them statically: the expression and the description are string
 literals, the input an object literal of literals. They are registered through `CronService.register`.
 

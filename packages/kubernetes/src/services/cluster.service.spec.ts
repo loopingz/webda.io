@@ -1,6 +1,7 @@
 import { ServiceParameters } from "@webda/core";
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
+import { vi } from "vitest";
 import { FakeApiServer } from "../../test/apiserver.js";
 import { KubernetesClusterService, KubernetesClusterServiceParameters } from "./cluster.service.js";
 import { useSchemaDefaults } from "@webda/core/lib/test/objects.js";
@@ -102,7 +103,43 @@ class KubernetesClusterServiceTest {
     assert.strictEqual(a.isLeader(), false);
     assert.strictEqual(this.lease().spec.holderIdentity, undefined);
     // The other instance takes over without waiting for the expiry
-    assert.strictEqual(await (b as any).acquireOrRenew(), true);
+    assert.strictEqual(await (b as any).acquireOrRenew("webda-leader"), true);
+  }
+
+  @test
+  async namedLeaseIsItsOwnLeaseObject() {
+    const api = this.instance("api");
+    const worker = this.instance("worker");
+    await api.init();
+    await worker.init();
+    const calls: string[] = [];
+    const remove = worker.whenLeader(
+      () => void calls.push("fn"),
+      () => void calls.push("deregistered"),
+      { lease: "cron" }
+    );
+    const cron = () => this.api.resources.get("coordination.k8s.io/leases/default/webda-leader-cron");
+    await vi.waitFor(() => assert.strictEqual(worker.isLeader("cron"), true));
+    // The instance holding the Lease of the application does not take the one of a work it does not run
+    assert.strictEqual(this.lease().spec.holderIdentity, "api");
+    assert.strictEqual(cron().spec.holderIdentity, "worker");
+    assert.strictEqual(api.isLeader("cron"), false);
+    await vi.waitFor(() => assert.deepStrictEqual(calls, ["fn"]));
+    assert.deepStrictEqual(worker.getRbacGrants()[0], {
+      namespace: "default",
+      rule: {
+        apiGroups: ["coordination.k8s.io"],
+        resources: ["leases"],
+        verbs: ["get", "update"],
+        resourceNames: ["webda-leader", "webda-leader-cron"]
+      }
+    });
+    assert.deepStrictEqual(api.getRbacGrants()[0].rule.resourceNames, ["webda-leader"]);
+    // The work stops: its Lease is free, the pod keeps running
+    remove();
+    await vi.waitFor(() => assert.strictEqual(cron().spec.holderIdentity, undefined));
+    assert.deepStrictEqual(calls, ["fn", "deregistered"]);
+    assert.strictEqual(this.lease().spec.holderIdentity, "api");
   }
 
   @test

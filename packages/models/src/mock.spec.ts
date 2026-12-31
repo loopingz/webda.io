@@ -12,6 +12,15 @@ class MockDecoratorTest {
     expect(readMockMeta(A as any)).toEqual({ email: { kind: "email" } });
   }
 
+  @test({ name: "a field and an accessor are decorated alike" })
+  fieldAndAccessor() {
+    class A {
+      @Mock.email email!: string;
+      @Mock.integer({ min: 1 }) accessor age!: number;
+    }
+    expect(readMockMeta(A as any)).toEqual({ email: { kind: "email" }, age: { kind: "integer", options: { min: 1 } } });
+  }
+
   @test({ name: "parameterised decorator stores kind + options" })
   parameterised() {
     class A {

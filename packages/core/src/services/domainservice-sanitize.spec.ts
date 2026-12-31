@@ -23,7 +23,7 @@ import {
 } from "../contexts/sanitize.js";
 import { callOperation, readOperationBody, registerOperation } from "../core/operations.js";
 import { AndExpression, BooleanExpression, QueryValidator } from "@webda/ql";
-import { removeRedeclaredServerOnly } from "../models/visibility.js";
+import { keepNestedProtected, removeRedeclaredServerOnly } from "../models/visibility.js";
 import { queryModelWithPermissions, sanitizeQueryLiterals } from "../models/permissions.js";
 import { useApplication } from "../application/hooks.js";
 import { useDynamicService } from "../core/hooks.js";
@@ -383,6 +383,162 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
         assert.deepStrictEqual(await read(), stored(method));
       }
     }
+  }
+
+  @test
+  async anUpdateKeepsWhatAClientCannotWriteBelowAnAttribute() {
+    const stored = () => ({
+      code: "c0de",
+      box: { pin: "1234", label: "stored" },
+      rack: { inner: { key: "k3y", label: "stored" } },
+      slots: [{ pin: "s1", label: "stored" }]
+    });
+    for (const [clazz, url] of [
+      [Vault, "/s/vaults"],
+      [OpenVault, "/s/openVaults"]
+    ] as [any, string][]) {
+      for (const method of ["PATCH", "PUT"] as const) {
+        const uuid = `${clazz.name}-${method}`;
+        await clazz.create({ uuid, ...stored() });
+        // What a client sends never has them, and what it sends for them is not written
+        const updated = await this.request(method, `${url}/${uuid}`, {
+          box: { label: method, pin: "client" },
+          rack: { inner: { label: method } }
+        });
+        assert.strictEqual(updated.status < 300, true, JSON.stringify(updated.body));
+        const { code, box, rack, slots }: any = await clazz.ref(uuid).get();
+        assert.deepStrictEqual(JSON.parse(JSON.stringify({ code, box, rack, slots })), {
+          code: "c0de",
+          box: { pin: "1234", label: method },
+          rack: { inner: { key: "k3y", label: method } },
+          slots: [{ pin: "s1", label: "stored" }]
+        });
+      }
+    }
+  }
+
+  @test
+  nestedProtectedValuesAreGivenBack() {
+    const schemas = {
+      Stored: {
+        properties: {
+          // An attribute of the model itself is left out by the update, not given back
+          owner: { readOnly: true },
+          profile: { $ref: "#/definitions/Profile" },
+          quotas: { type: "object", additionalProperties: { $ref: "#/definitions/Quota" } },
+          either: { anyOf: [{ type: "string" }, { $ref: "#/definitions/Quota" }] },
+          tags: { type: "array", items: { $ref: "#/definitions/Quota" } },
+          loop: { $ref: "#/definitions/Loop" },
+          gone: { $ref: "#/definitions/Gone" }
+        },
+        definitions: {
+          Profile: {
+            properties: {
+              name: { type: "string" },
+              verifiedAt: { type: "string", readOnly: true },
+              flags: { $ref: "#/definitions/Flags", serverOnly: true },
+              address: { $ref: "#/definitions/Address" }
+            }
+          },
+          Flags: { properties: { admin: { type: "boolean" } } },
+          Address: { properties: { city: { type: "string" }, geocode: { readonly: true } } },
+          Quota: { properties: { limit: { type: "number" }, used: { type: "number", readOnly: true } } },
+          Loop: { $ref: "#/definitions/Loop" }
+        }
+      }
+    };
+    class Account extends UuidModel {}
+    (Account as any).Metadata = { Schemas: schemas };
+    // A model without schemas protects nothing below its attributes
+    class Bare extends UuidModel {}
+    (Bare as any).Metadata = {};
+    assert.deepStrictEqual(keepNestedProtected(Bare, { a: { b: 1 } }, { a: { b: 2, c: 3 } }), { a: { b: 1 } });
+    const kept = {
+      owner: "me",
+      profile: {
+        name: "stored",
+        verifiedAt: "2024-01-01",
+        flags: { admin: true },
+        address: { city: "stored", geocode: [1, 2] }
+      },
+      quotas: { disk: { limit: 1, used: 7 }, cpu: { limit: 1, used: 3 } },
+      either: { limit: 1, used: 9 },
+      tags: [{ limit: 1, used: 5 }],
+      loop: { a: 1 },
+      gone: { a: 1 }
+    };
+    const input = {
+      owner: "client",
+      profile: { name: "client", flags: { admin: false }, address: { city: "client" } },
+      quotas: { disk: { limit: 100, used: 0 }, net: { limit: 5, used: 0 }, cpu: "all" },
+      either: { limit: 2 },
+      tags: [{ limit: 2 }],
+      loop: { b: 2 },
+      gone: { b: 2 }
+    };
+    assert.strictEqual(keepNestedProtected(Account, input, kept), input);
+    assert.deepStrictEqual(input, {
+      owner: "client",
+      profile: {
+        name: "client",
+        verifiedAt: "2024-01-01",
+        flags: { admin: true },
+        address: { city: "client", geocode: [1, 2] }
+      },
+      // The entry of a record is followed by its key, a new one has nothing to keep
+      quotas: { disk: { limit: 100, used: 7 }, net: { limit: 5, used: 0 }, cpu: "all" },
+      either: { limit: 2, used: 9 },
+      // The items of a list are not matched
+      tags: [{ limit: 2 }],
+      loop: { b: 2 },
+      gone: { b: 2 }
+    });
+    // What the stored object does not hold cannot be set through the value of an attribute
+    const fresh = { profile: { name: "client", verifiedAt: "now", flags: { admin: true } } };
+    assert.deepStrictEqual(keepNestedProtected(Account, fresh, { profile: { name: "stored" } }), {
+      profile: { name: "client" }
+    });
+    // A computed attribute of the stored object that cannot be read holds nothing to keep
+    const unreadable = (name: string) =>
+      Object.defineProperty({}, name, {
+        enumerable: true,
+        get() {
+          throw new Error("unreadable");
+        }
+      });
+    assert.deepStrictEqual(
+      keepNestedProtected(
+        Account,
+        { profile: { name: "client" }, quotas: { disk: { limit: 1 } } },
+        Object.assign(unreadable("profile"), { quotas: unreadable("disk") })
+      ),
+      { profile: { name: "client" }, quotas: { disk: { limit: 1 } } }
+    );
+    assert.deepStrictEqual(
+      keepNestedProtected(
+        Account,
+        { profile: { name: "client", verifiedAt: "now" } },
+        { profile: unreadable("verifiedAt") }
+      ),
+      { profile: { name: "client" } }
+    );
+    // Nothing to follow
+    assert.strictEqual(keepNestedProtected(Account, "text", kept), "text");
+    assert.deepStrictEqual(keepNestedProtected(Account, { profile: {} }, undefined), { profile: {} });
+    assert.deepStrictEqual(keepNestedProtected(class {}, { profile: {} }, kept), { profile: {} });
+    assert.deepStrictEqual(keepNestedProtected(undefined, { profile: {} }, kept), { profile: {} });
+  }
+
+  @test
+  mappedAttributesAreNotTakenFromAClient() {
+    class Album extends UuidModel {}
+    (Album as any).Metadata = metadata("WebdaDemo/Album", VAULT_SCHEMA, {
+      maps: [{ attribute: "tracks", model: "WebdaDemo/Track", targetLink: "album", targetAttributes: ["title"] }]
+    });
+    assert.deepStrictEqual(
+      sanitizeModelInput(Album as any, { title: "kept", tracks: [{ uuid: "forged", title: "forged" }] }),
+      { title: "kept" }
+    );
   }
 
   @test

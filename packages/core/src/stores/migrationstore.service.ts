@@ -650,10 +650,24 @@ export class MigrationStore<
         },
         () => {
           this.stopLeaderMigration();
-        }
+        },
+        { lease: this.getLeaderLeases()[0] }
       );
     }
     return this;
+  }
+
+  /**
+   * Declare the lease of the background migration: only the instances that start this migration compete for it
+   * @returns `migration-<name of the service>`, with what a lease name does not accept replaced by `-`
+   */
+  getLeaderLeases(): string[] {
+    if (this.parameters.autoStart === false) return [];
+    const name = this.getName()
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, "");
+    return [`migration-${name}`.slice(0, 63).replace(/-+$/, "")];
   }
 
   /**

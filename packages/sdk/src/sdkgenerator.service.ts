@@ -64,6 +64,9 @@ export class SdkGeneratorParameters extends ServiceParameters {
   /**
    * The version of the tools the clients in other languages are generated with, when not the tested one:
    * `openapi-generator`, `buf`, `protoc` (as Maven names it, `4.29.3`) and `grpc-java`
+   *
+   * Another version than the tested one is given with the SHA-256 of its file, which is downloaded and run:
+   * `"1.80.0@sha256:<hex>"`, and one digest per platform the clients are generated on, separated by commas.
    */
   toolVersions?: { "openapi-generator"?: string; buf?: string; protoc?: string; "grpc-java"?: string };
   /**

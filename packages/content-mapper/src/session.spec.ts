@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
@@ -156,6 +157,88 @@ describe("WarmSession", () => {
   });
 });
 
+describe("the files of the project on the disk", () => {
+  /**
+   * Write a project whose model has an attribute of a type declared in another file
+   * @returns its directory and its files
+   */
+  function project() {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "content-mapper-session-")));
+    mkdirSync(join(dir, "src"));
+    writeFileSync(
+      join(dir, "tsconfig.json"),
+      JSON.stringify({ compilerOptions: { strict: true, types: [], noEmit: true }, include: ["src"] })
+    );
+    writeFileSync(
+      join(dir, "src", "runtime.ts"),
+      `export const WEBDA_STORAGE: unique symbol = Symbol.for("webda.storage");
+export class Model {
+  [WEBDA_STORAGE]: Record<string, any> = {};
+}
+`
+    );
+    const types = join(dir, "src", "types.ts");
+    const extra = join(dir, "src", "extra.ts");
+    const model = join(dir, "src", "task.model.ts");
+    writeFileSync(types, `export type Stamp = Date;\n`);
+    writeFileSync(extra, `export const unused = 1;\n`);
+    const text = `import { Model } from "./runtime.js";
+import type { Stamp } from "./types.js";
+export class Task extends Model {
+  at!: Stamp;
+}
+`;
+    writeFileSync(model, text);
+    return { dir, types, extra, model, text, configFile: join(dir, "tsconfig.json") };
+  }
+
+  it("reads again a file that another process wrote", () => {
+    const { dir, types, extra, model, text, configFile } = project();
+    const session = new WarmSession({ configFile, cwd: dir, storageModule: "./runtime.js", diskCheckInterval: 0 });
+    try {
+      expect(session.transform(model, text).text).toContain("set at(value: string | number | Date)");
+      expect(session.transform(model, text).timing.changed).toBe(false);
+
+      // The type of the attribute is not a date any more: it has no accessor
+      writeFileSync(types, `export type Stamp = string;\n`);
+      const moved = session.transform(model, text);
+      expect(moved.timing.changed).toBe(true);
+      expect(moved.editCount).toBe(0);
+      expect(session.transform(model, text).timing.changed).toBe(false);
+
+      // A file that is gone is told too, and the text of the editor is read whatever the disk has
+      unlinkSync(extra);
+      writeFileSync(model, `export const replaced = true;\n`);
+      writeFileSync(types, `export type Stamp = Date | null;\n`);
+      const gone = session.transform(model, text);
+      expect(gone.timing.changed).toBe(true);
+      expect(gone.text).toContain("set at(value: string | number | Date | null)");
+      expect(session.fileNames.some(file => file.endsWith("/extra.ts"))).toBe(false);
+    } finally {
+      session.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("does not ask the disk at each file of a build", () => {
+    const { dir, types, model, text, configFile } = project();
+    const options = { configFile, cwd: dir, storageModule: "./runtime.js" };
+    // 200 ms by default
+    new WarmSession(options).dispose();
+    const session = new WarmSession({ ...options, diskCheckInterval: 60_000 });
+    try {
+      expect(session.transform(model, text).editCount).toBeGreaterThan(0);
+      writeFileSync(types, `export type Stamp = string;\n`);
+      const next = session.transform(model, text);
+      expect(next.timing.changed).toBe(false);
+      expect(next.editCount).toBeGreaterThan(0);
+    } finally {
+      session.dispose();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("model detection", () => {
   it("follows the base chain through generic intermediates", () => {
     // `DeepChild extends Owner extends AbstractOwner<T> extends UuidModel`.
@@ -208,7 +291,7 @@ describe("constructor arguments and initialisers", () => {
     }
   });
 
-  it("relocates an initialiser into the getter instead of dropping the field", () => {
+  it("assigns an initialiser once, where the field was, instead of dropping it", () => {
     const session = new WarmSession({
       configFile,
       cwd: fixture,
@@ -219,8 +302,11 @@ describe("constructor arguments and initialisers", () => {
       const file = join(fixture, "src", "generic.model.ts");
       const out = session.transform(file, readFileSync(file, "utf8"));
       expect(out.text).toContain("get seenAt(): Date");
-      // the author's default survives as a fallback on read
-      expect(out.text).toContain('if (this[WEBDA_STORAGE]["seenAt"] == null) return new Date(0);');
+      // The author's default is stored when the instance is built, not returned by each read
+      expect(out.text).toMatch(/get seenAt\(\): Date \{\s+return this\[WEBDA_STORAGE\]\["seenAt"\];\s+\}/);
+      expect(out.text).toMatch(
+        /#__webda_seenAt_initial:\s+undefined = void \(\(this as any\)\["seenAt"\] = \(\(\): Date => \{\s+return new Date\(0\);\s+\}\)\(\)\);/
+      );
     } finally {
       session.dispose();
     }

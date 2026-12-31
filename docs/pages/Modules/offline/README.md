@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/offline"
 ---
+
 # offline
 
 <!-- webda-video:webda-offline -->
+
 [![Webda Offline and Versioning](https://i.ytimg.com/vi/flddyZOW6ZU/hqdefault.jpg)](https://www.youtube.com/watch?v=flddyZOW6ZU)
 <!-- /webda-video -->
 
@@ -104,7 +106,10 @@ A pushed mutation is the change the operations of the model would make, for the 
   `prepareCreate(context)` (the owner of an `OwnerModel`), then `canAct(context, "create")` is asked. The object keeps
   the key the client generated.
 - **patch**: `canAct(context, "update")` on the stored object, only the attributes the caller may write are taken from
-  the patch, a new parent must be readable, and the change is written by the `patch()` of the model.
+  the patch, a new parent must be readable, and the change is written by the `patch()` of the model. An attribute is
+  replaced by its value, as with the patch operation of the model: a patch whose result has a key with a dot is
+  rejected (`INVALID`), since the `patch()` of a model reads such a key as a path. What the caller cannot write below
+  an attribute that holds an object (its `@serverOnly` and `@readOnly` properties) keeps its stored value.
 - **delete**: `canAct(context, "delete")`, then the `delete()` of the model: a model that archives instead of deleting
   keeps its row. An object its model reports as `isDeleted()` is a missing one for the next mutations and is evicted
   from the clients.
@@ -116,7 +121,14 @@ is not overwritten. A `patch()` or `delete()` override that starts with a write 
 the item. The condition is applied by the store: the SQL and Firestore repositories ignore it on `incrementAttributes`, so do not
 start an override with an increment there.
 
-A pull or a snapshot only tells a caller about objects it may read (`canAct(context, "get")`):
+A pull or a snapshot only tells a caller about objects it may read (`canAct(context, "get")`). A snapshot asks the
+store for the scope and for the `getPermissionQuery(context)` of the model, as a query of the model does: with a
+permission query that is not partial, a page of objects the caller cannot read gives no continuation token. Without
+one, a full page of such objects still answers a token (and no object): it tells that as many objects match the scope.
+A scope only filters on attributes the caller may read, so declare `getPermissionQuery` on a model whose number of
+objects matching such a filter must stay unknown.
+
+For a pull:
 
 | The object                         | `Sync.Pull` answers                      |
 | ---------------------------------- | ---------------------------------------- |

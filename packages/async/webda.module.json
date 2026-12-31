@@ -109,6 +109,11 @@
             "description": "Limit the number of lines of logs available for an async action\n\nIf you need to store large amount of logs then you should use the CloudWatchLogger or similar logger",
             "type": "number"
           },
+          "maxScheduleDelay": {
+            "default": 2592000000,
+            "description": "How far ahead (ms) a caller may schedule an operation with `?schedule=`\n\nA scheduled operation runs with the session of its caller, checked again when it runs: keep it under the time\nthe session manager remembers a session that was ended (its `maxLifetime`, 30 days by default).",
+            "type": "number"
+          },
           "onlyHttpHook": {
             "default": false,
             "description": "Define if we should only use an http hook and not rely on store for AsyncOperation",

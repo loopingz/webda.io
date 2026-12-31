@@ -1,6 +1,13 @@
 import { suite, test } from "@webda/test";
 import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
-import { HttpContext, OperationContext, WebdaError, emitCoreEvent, listOperationAuthorizers } from "@webda/core";
+import {
+  HttpContext,
+  OperationContext,
+  WebdaError,
+  emitCoreEvent,
+  listOperationAuthorizers,
+  useParameters
+} from "@webda/core";
 import * as assert from "node:assert";
 import { CaptchaService } from "../captcha/captcha.service.js";
 import { Fail2BanService, Fail2BanServiceParameters } from "./fail2ban.service.js";
@@ -217,6 +224,83 @@ class Fail2BanTest extends WebdaApplicationTest {
     health.getHttpContext().setClientIp("203.0.113.51");
     assert.strictEqual(await f2b.guardOperation(health, "Health.Check", {} as any, { probe: false }), true);
     assert.strictEqual(await f2b.isBanned("ip:203.0.113.51"), false);
+  }
+
+  @test
+  async pathPatternsSeeThePathTheRouterMatched() {
+    const captcha = new CaptchaService("CaptchaService", { provider: "mock" });
+    captcha.resolve();
+    captcha.registerProvider("mock", {
+      name: "mock",
+      async verify(token) {
+        return { success: token === "good-captcha", provider: "mock" };
+      }
+    });
+    const f2b = new Fail2BanService("Fail2Ban", {
+      requireCaptchaPaths: ["^/auth/register$"],
+      ignorePaths: ["^/health$"],
+      rules: [
+        {
+          id: "register-flood",
+          scope: "ip",
+          match: { paths: ["^/auth/register$"], statusCodes: [400] },
+          maxAttempts: 2,
+          findTime: 60,
+          banTime: 60
+        }
+      ]
+    });
+    f2b.resolve();
+    f2b.setCaptchaService(captcha);
+    const request = async (url: string, alias?: string) => {
+      const ctx = await this.newWebContext(new HttpContext("test.webda.io", "POST", url));
+      ctx.getHttpContext().setClientIp("203.0.113.77");
+      if (alias) ctx.setExtension("routeAlias", { alias: url, target: alias });
+      return ctx;
+    };
+    // The router runs the route /auth/register for each of them
+    for (const [url, alias] of [
+      ["/auth/register"],
+      ["//auth/register"],
+      ["//auth/register?utm=1"],
+      ["/signup", "/auth/register"],
+      ["/signup?x=1", "//auth/register?plan=free"]
+    ]) {
+      await assert.rejects(
+        async () => f2b.guardOperation(await request(url, alias), "Auth.Register", {} as any, { probe: false }),
+        WebdaError.Forbidden,
+        `${url} must ask for a CAPTCHA`
+      );
+    }
+    // Another route is not concerned, nor a call that is not an HTTP request
+    assert.strictEqual(
+      await f2b.guardOperation(await request("/auth/registered"), "Auth.Other", {} as any, { probe: false }),
+      true
+    );
+    assert.deepStrictEqual((f2b as any).getRequestPaths({ getExtension: () => undefined }), []);
+    // The rules count them too
+    const failed = await request("//auth/register");
+    failed.statusCode = 400;
+    await (f2b as any).evaluatePhase(failed, "result", {});
+    await (f2b as any).evaluatePhase(failed, "result", {});
+    assert.strictEqual(await f2b.isBanned("ip:203.0.113.77"), true);
+    // With a prefix on the routes, the patterns are still written without it
+    const parameters: any = useParameters();
+    const routePrefix = parameters.routePrefix;
+    parameters.routePrefix = "/api";
+    try {
+      assert.deepStrictEqual((f2b as any).getRequestPaths(await request("//auth/register")), [
+        "//auth/register",
+        "/auth/register"
+      ]);
+      assert.deepStrictEqual((f2b as any).getRequestPaths(await request("/api/auth/register")), [
+        "/api/auth/register",
+        "/auth/register"
+      ]);
+    } finally {
+      parameters.routePrefix = routePrefix;
+    }
+    await f2b.stop();
   }
 
   @test

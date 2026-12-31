@@ -290,7 +290,8 @@ class LambdaHandlerTest extends WebdaApplicationTest {
     const res = await this.handler.handleRequest(this.evt, this.context);
     assert.strictEqual(res.body, "CodeCoverage");
     assert.strictEqual(res.headers["Access-Control-Allow-Origin"], "https://test.webda.io");
-    assert.strictEqual(res.headers["Strict-Transport-Security"], "max-age=31536000; includeSubDomains; preload");
+    // The one of every server: the function does not know that the other hosts of the domain serve HTTPS
+    assert.strictEqual(res.headers["Strict-Transport-Security"], "max-age=15552000");
   }
 
   @test
@@ -893,7 +894,11 @@ class LambdaHandlerTest extends WebdaApplicationTest {
     );
     assert.strictEqual(res.statusCode, 200);
     const result = JSON.parse(res.body);
-    assert.strictEqual(res.headers["Strict-Transport-Security"] !== undefined, result.origin.startsWith("https:"));
+    // Over HTTPS, and not for localhost: a browser would refuse plain HTTP on every port of the machine
+    assert.strictEqual(
+      res.headers["Strict-Transport-Security"] !== undefined,
+      result.origin.startsWith("https:") && result.origin !== "https://localhost"
+    );
     return result;
   }
 

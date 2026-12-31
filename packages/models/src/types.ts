@@ -249,6 +249,22 @@ export type PathPatch<T extends object> = {
   [K in Extract<PropertyPaths<T>, `${string}.${string}`>]?: PropertyPathType<T, K> | JSONed<PropertyPathType<T, K>>;
 };
 
+/** The value a key or a nested path of a patch names, read through the constraint of a polymorphic `this` */
+type SelfPatchValue<T, K> = K extends `${infer Head}.${infer Tail}`
+  ? SelfPatchValue<T[Head & keyof T], Tail>
+  : T[K & keyof T];
+
+/**
+ * A patch a model gives to itself from one of its methods: `this.patch({ done: true })`
+ *
+ * Inside a class `this` is polymorphic, and the compiler does not list the attributes of `ModelPatch<this>`. This type
+ * checks the literal `D` it is given instead: each of its keys is an attribute or a nested path of the model, with a
+ * value of the type of the attribute. A method is not an attribute.
+ */
+export type SelfPatch<T extends object, D extends object> = {
+  [K in keyof D]: D[K] extends Function ? never : SelfPatchValue<T, K> | undefined;
+};
+
 /**
  * A patch whose keys are not checked against a model: the nested paths a repository accepts next to the attributes
  */

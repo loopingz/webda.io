@@ -1,4 +1,11 @@
-import { MarkdownBudget, registerSchema, runWithContext, useApplication, useRepository } from "@webda/core";
+import {
+  MarkdownBudget,
+  registerSchema,
+  runWithContext,
+  useApplication,
+  useModelMetadata,
+  useRepository
+} from "@webda/core";
 import { withoutMarkdownClock } from "@webda/core/lib/test/markdown.js";
 import { withValidationClock } from "@webda/core/lib/test/validation.js";
 import { suite, test } from "@webda/test";
@@ -368,6 +375,52 @@ class PushTest extends SyncTest {
     assert.strictEqual((await Note.ref(note.uuid).get()).title, "b");
     assert.strictEqual(await Note.ref("33333333-3333-4333-8333-333333333333").exists(), false);
   }
+  @test
+  async aKeyOfAPatchIsNotAPath() {
+    const note = await Note.create({ title: "a", __secret: { level: "low" } } as any);
+    const dto = note.toDTO();
+    // The patch of a model reads a key with a dot as a path: it would write below what a client cannot write
+    for (const [i, key] of ["__secret.level", "title.x", "."].entries()) {
+      const [res] = await this.push([
+        {
+          mutationId: `path${i}`,
+          ref: { model: "Test/Note", key: note.uuid },
+          baseRev: 1,
+          op: "patch",
+          patch: diff(dto, { ...dto, title: "b", [key]: "high" })
+        }
+      ]);
+      assert.deepStrictEqual([res.status, res.error?.code], ["rejected", "INVALID"]);
+      assert.match(res.error.message, /is a path/);
+    }
+    const stored: any = await Note.ref(note.uuid).get();
+    assert.deepStrictEqual([stored.title, stored.__secret, stored._rev], ["a", { level: "low" }, 1]);
+  }
+
+  @test
+  async aPatchKeepsWhatAClientCannotWriteBelowAnAttribute() {
+    const schemas: any = useModelMetadata(Note as any).Schemas;
+    // What the compiler generates for a `@serverOnly` property of an object attribute
+    schemas.Stored = { properties: { meta: { type: "object", properties: { internal: { serverOnly: true } } } } };
+    try {
+      const note = await Note.create({ title: "a", meta: { label: "one", internal: "kept" } } as any);
+      const dto: any = { ...note.toDTO(), meta: { label: "one" } };
+      const [res] = await this.push([
+        {
+          mutationId: "nested",
+          ref: { model: "Test/Note", key: note.uuid },
+          baseRev: 1,
+          op: "patch",
+          patch: diff(dto, { ...dto, meta: { label: "two", internal: "forged" } })
+        }
+      ]);
+      assert.strictEqual(res.status, "ok");
+      assert.deepStrictEqual(((await Note.ref(note.uuid).get()) as any).meta, { label: "two", internal: "kept" });
+    } finally {
+      delete schemas.Stored;
+    }
+  }
+
   @test
   async pushOnlyWritesChangedFields() {
     const due = new Date("2026-01-02T03:04:05.000Z");

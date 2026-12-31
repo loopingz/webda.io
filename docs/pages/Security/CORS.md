@@ -44,7 +44,7 @@ The method can throw an exception to stop the process and return to the client a
 ## The `website` parameter
 
 `website` lists the origins whose pages may call the API and read its answers: `"https://ui.example.com"`, or a list of
-them, `"https://*.example.com"` for the subdomains and `"*"` for any origin. The object `{ "url": "https://ui.example.com" }`
+them, `"https://*.example.com"` for the subdomains and `"*"` for any origin (see [below](#any-origin)). The object `{ "url": "https://ui.example.com" }`
 is the same as its `url`. An entry that is not an origin (a host without its scheme, a path, another object) is ignored:
 the application logs a warning that names it, and the pages of that site cannot call the API.
 
@@ -59,8 +59,36 @@ An entry prefixed with `regex:` is a regular expression, for the origins that th
 ```
 
 It must match the whole `Origin` header: the scheme, the host in lowercase, and the port unless it is the default one.
-It is never compared with the host of the API. Escape the dots, and keep one before the domain: `regex:https://.*example\\.com`
-also accepts `https://evilexample.com`.
+It is never compared with the host of the API. Three rules keep a pattern from accepting the site of somebody else:
+
+- escape the dots, and keep one before the domain: `regex:https://.*example\\.com` also accepts `https://evilexample.com`;
+- start it with the scheme: `regex:.*\\.example\\.com` also accepts `http://x.example.com`, that anyone on the network
+  of the visitor can answer for;
+- end it with the domain, or its port: `regex:https://example\\.com.*` also accepts `https://example.com.evil.test`.
+
+The application logs a warning at start for a pattern that breaks one of the last two.
+
+The `Origin` header is sent by any caller, so a pattern is evaluated in a time proportional to the origin, whatever it
+repeats, and an origin longer than 512 characters is refused. In exchange a pattern has no backreference (`\\1`),
+lookahead, lookbehind (`(?!`, `(?<=`) nor word boundary (`\\b`): one that has is ignored, with a warning that names what
+is not supported, like any entry that cannot be read.
+
+### Any origin
+
+`"*"` lets the pages of any site call the API and read its answers, without what the browser of the visitor adds by
+itself: they get no `Access-Control-Allow-Credentials`, so no cookie session and no client certificate. It is meant
+for an API that is public, or called with a `Authorization` header. The origins listed beside it keep the
+credentials:
+
+```json
+{
+  "parameters": {
+    "website": ["https://ui.example.com", "*"]
+  }
+}
+```
+
+There is no way to give the session of the visitors to every site. `"*"` is ignored in `csrfOrigins`, with a warning.
 
 ## Requests sent by another site
 
@@ -73,7 +101,10 @@ A request is checked when it can change something: any method but `GET`, `HEAD` 
 upgrade. It is accepted when its `Origin` header is:
 
 - the origin of the API itself (scheme, host and port of the request, as seen through the trusted proxies);
-- an origin accepted by a CORS filter, such as the `website` parameter;
+- an origin accepted by a CORS filter, such as the `website` parameter. A filter that declares
+  `allowCredentials = false` (the origins of the [Hawk](./Hawk.md#origins-and-cookies) keys, written by their owners)
+  does not count when the request carries a cookie or a client certificate, and its origins get no
+  `Access-Control-Allow-Credentials`;
 - an origin of the `csrfOrigins` parameter. Same syntax as `website` (`https://forms.example.com`,
   `https://*.example.com`, `regex:...`). These origins may send requests, for instance a form posted to the API, but get no CORS
   header: their pages cannot read the answers.

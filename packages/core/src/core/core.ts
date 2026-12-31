@@ -1380,24 +1380,39 @@ export class Core implements ICore {
 
   /**
    * Stop all services
+   *
+   * Every interruptable process is cancelled and every service is stopped, whatever fails: a failure is logged and
+   * does not keep the others from stopping. The stores are stopped once the other services are, as they are
+   * initialized before them: a service can still write while it stops.
    */
   @CoreState({ start: "stopping", end: "stopped" })
   async stop() {
     this.stopRequested = true;
     clearTimeout(this.retryTimer);
     const services = this.getServices();
+    const stopAll = (names: string[]) =>
+      Promise.all(
+        names.map(async name => {
+          try {
+            await services[name]?.stop();
+          } catch (err) {
+            this.log("ERROR", `Cannot stop service ${name}`, err);
+          }
+        })
+      );
+    const isStore = (name: string) => services[name] instanceof Store;
     await Promise.all([
       // Stop all interuptables
-      ...[...useInstanceStorage().interruptables.values()].map(i => i.cancel()),
-      // Stop all services
-      ...Object.keys(services).map(async s => {
+      ...[...useInstanceStorage().interruptables.values()].map(async interruptable => {
         try {
-          await services[s]?.stop();
+          await interruptable.cancel();
         } catch (err) {
-          this.log("ERROR", `Cannot stop service ${s}`, err);
+          this.log("ERROR", "Cannot cancel an interruptable process", err);
         }
-      })
+      }),
+      stopAll(Object.keys(services).filter(name => !isStore(name)))
     ]);
+    await stopAll(Object.keys(services).filter(isStore));
   }
 
   /**

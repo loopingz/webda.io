@@ -194,7 +194,7 @@ async theAddressFollowsTheConfiguration() {
 
 ### 5. `stop(): Promise<void>`
 
-Called during graceful shutdown (SIGINT, `Core.stop()`). `Core.stop()` stops all services concurrently via `Promise.all(...)`. Inside a service, release its own resources before calling `await super.stop()`:
+Called during graceful shutdown (SIGINT or SIGTERM, `Core.stop()`). `Core.stop()` cancels the interruptable processes and stops the services concurrently, then the stores once the other services are stopped: a service can still write while it stops. A `stop()` that throws is logged (`Cannot stop service <name>`) and does not keep the other services from stopping. Inside a service, release its own resources before calling `await super.stop()`:
 
 ```typescript
 async stop(): Promise<void> {

@@ -11,6 +11,7 @@ import { ServiceParameters } from "../services/serviceparameters.js";
 import { JSONUtils, State } from "@webda/utils";
 import { MemoryRepository, Model, useRepository } from "@webda/models";
 import { MemoryStore } from "../stores/memory.service.js";
+import { Store } from "../stores/store.js";
 import { Core } from "./core.js";
 import { useInstanceStorage } from "./instancestorage.js";
 
@@ -370,6 +371,57 @@ class CoreTest extends WebdaInternalTest {
     // Stop webda
     await this.webda.stop();
     assert.deepStrictEqual(stub.getCall(0).args.slice(0, 2), ["ERROR", `Cannot stop service Registry`]);
+  }
+
+  @test
+  async stopReachesEveryServiceAndStopsTheStoresLast() {
+    const { registerInteruptableProcess, unregisterInteruptableProcess } = await import("./instancestorage.js");
+    const order: string[] = [];
+    const services = this.webda.getServices();
+    const stores = Object.keys(services).filter(name => services[name] instanceof Store);
+    const others = Object.keys(services).filter(name => services[name] && !(services[name] instanceof Store));
+    assert.ok(stores.length > 0 && others.length > 1);
+    for (const name of [...stores, ...others]) {
+      Object.defineProperty(services[name], "stop", {
+        value: async () => {
+          // A service can still write while it stops
+          await new Promise(resolve => setTimeout(resolve, stores.includes(name) ? 0 : 5));
+          order.push(name);
+          if (name === others[0] || name === stores[0]) throw new Error(`${name} cannot stop`);
+        },
+        configurable: true
+      });
+    }
+    const failing = [
+      {
+        cancel: () => {
+          throw new Error("cannot cancel");
+        }
+      },
+      { cancel: async () => Promise.reject(new Error("cancel rejected")) }
+    ];
+    failing.forEach(registerInteruptableProcess);
+    const logs: any[][] = [];
+    this.stub(this.webda, "log").callsFake((...args: any[]) => void logs.push(args));
+    try {
+      await this.webda.stop();
+    } finally {
+      failing.forEach(unregisterInteruptableProcess);
+    }
+    // Every service was stopped, the stores once the other ones are done
+    assert.deepStrictEqual([...order].sort(), [...stores, ...others].sort());
+    assert.deepStrictEqual(order.slice(-stores.length).sort(), [...stores].sort());
+    const errors = logs.filter(args => args[0] === "ERROR").map(args => args[1]);
+    assert.deepStrictEqual(
+      errors.slice().sort(),
+      [
+        "Cannot cancel an interruptable process",
+        "Cannot cancel an interruptable process",
+        `Cannot stop service ${others[0]}`,
+        `Cannot stop service ${stores[0]}`
+      ].sort()
+    );
+    assert.strictEqual(State.getCurrentState(this.webda), "stopped");
   }
 
   /**

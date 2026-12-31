@@ -7,6 +7,7 @@ import {
   hasPaths,
   isUnsafeKey,
   isUnsafePath,
+  pathUndo,
   readPatch,
   splitPatch,
   writesOn
@@ -30,6 +31,51 @@ class PathsTest {
     assert.ok(!isUnsafePath("a.b"));
     assert.ok(isUnsafeKey("prototype"));
     assert.ok(!isUnsafeKey("proto"));
+  }
+
+  @test
+  undoesAPath() {
+    const start = () => ({ meta: { deep: { x: 1 }, none: null, list: [1] }, text: "a" }) as any;
+    const object = start();
+    const writes: [string, unknown][] = [
+      ["meta.deep.x", 5],
+      ["meta.deep.y", 6],
+      ["meta.b.c", true],
+      ["meta.b.d", false],
+      ["meta.none.a", 1],
+      ["meta.list.a", 1],
+      ["meta.deep.x", undefined],
+      ["text", "b"],
+      ["text.into", 1],
+      ["top", "t"],
+      ["other.a", 1]
+    ];
+    const undo = writes.map(([path, value]) => {
+      const restore = pathUndo(object, path);
+      applyPath(object, path, value);
+      return restore;
+    });
+    assert.deepStrictEqual(object.meta.b, { c: true, d: false });
+    undo.reverse().forEach(restore => restore());
+    assert.deepStrictEqual(object, start());
+    assert.deepStrictEqual(Object.keys(object), ["meta", "text"]);
+    // An attribute that is an accessor of the class cannot be deleted: it is emptied
+    const holder: any = new (class {
+      stored?: string;
+      /** @returns the value */
+      get value() {
+        return this.stored;
+      }
+      /** @param value - the value */
+      set value(value: string | undefined) {
+        this.stored = value === undefined ? undefined : `${value}!`;
+      }
+    })();
+    const restore = pathUndo(holder, "value");
+    holder.value = "a";
+    assert.strictEqual(holder.value, "a!");
+    restore();
+    assert.strictEqual(holder.value, undefined);
   }
 
   @test

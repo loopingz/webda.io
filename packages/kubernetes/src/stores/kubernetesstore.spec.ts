@@ -13,6 +13,8 @@ import {
   checkCriticalAttributes,
   checkCount,
   checkEmptyValues,
+  checkErrors,
+  checkUpserts,
   checkIncrements,
   checkQueries,
   checkCreateWithoutPrimaryKey,
@@ -388,6 +390,13 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
   }
 
   @test
+  async upsertAndErrorConformance() {
+    // A write is sent again `maxRetries` times when the resource changed meanwhile: fewer writers than that
+    await checkUpserts(this.repository(Item) as any, { concurrency: 4 });
+    await checkErrors(this.repository(Item) as any, { data: index => ({ uuid: `err${index}` }) });
+  }
+
+  @test
   async crud() {
     const item = await this.repo.create({ uuid: "i1", name: "first", count: 1 });
     assert.ok(item instanceof Item);
@@ -421,7 +430,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
       () => this.repo.update({ uuid: "i1", name: "third" }, "name", "first"),
       UpdateConditionFailError
     );
-    await assert.rejects(() => this.repo.update({ uuid: "unknown", name: "third" }), UpdateConditionFailError);
+    await assert.rejects(() => this.repo.update({ uuid: "unknown", name: "third" }), StoreNotFoundError);
 
     await this.repo.patch("i1", { count: 5 } as any);
     await this.repo.patch("i1", { name: "patched" }, "count", 5);
@@ -1096,10 +1105,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
       this.api.resources.delete(key("kept"));
       throw new k8s.ApiException(404, "gone", undefined, {});
     };
-    await assert.rejects(
-      () => repo.patch("kept", { name: "b", _owner: "user2" }),
-      (err: any) => err.code === 404
-    );
+    await assert.rejects(() => repo.patch("kept", { name: "b", _owner: "user2" }), StoreNotFoundError);
     resources.replaceStatus = async () => {
       this.api.failures = [{ method: "DELETE", code: 500 }];
       throw new Error("Unavailable");

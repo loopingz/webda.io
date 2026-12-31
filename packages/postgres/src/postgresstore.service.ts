@@ -48,7 +48,7 @@ export class PostgresParameters extends SQLStoreParameters {
   /**
    * View name prefix
    * @default ""
-   * @pattern /^[a-zA-Z_][a-zA-Z0-9_]*$/
+   * @pattern ^[a-zA-Z_][a-zA-Z0-9_]*$
    * @example "app_"
    * @example "v_"
    * @example "view_"

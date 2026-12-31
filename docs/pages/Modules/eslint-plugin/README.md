@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/eslint-plugin"
 ---
-
 # eslint-plugin
 
 ESLint plugin enforcing Webda.io architecture and code style best practices.

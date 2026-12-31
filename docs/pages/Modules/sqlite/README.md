@@ -54,7 +54,7 @@ backfill` drive the expand/contract cycle. It is never the `Registry` and only s
 
 `"transaction": "operation"` runs every statement of an operation in one transaction (`BEGIN IMMEDIATE` on its first
 statement, `COMMIT` when it succeeds, `ROLLBACK` when it fails), with the same lifecycle, `withTransaction()` helper
-and `@Operation({ transaction: false })` opt-out as [`PostgresStore`](https://github.com/loopingz/webda.io/tree/main/packages/postgres/README.md#transactions).
+and `@Operation({ transaction: false })` opt-out as [`PostgresStore`](../postgres/README.md#transactions).
 
 The services of a database share its single connection, so:
 

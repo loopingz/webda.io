@@ -1,4 +1,4 @@
-import { UuidModel, ManyToOne } from "@webda/models";
+import { UuidModel, ManyToOne, settable } from "@webda/models";
 import type { User } from "./User.model.js";
 import type { Post } from "./Post.model.js";
 import type { IOperationContext } from "@webda/core";
@@ -59,7 +59,7 @@ export class Comment extends UuidModel {
    * @param context - the caller context
    */
   prepareCreate(context: IOperationContext): void {
-    (this as any).author = context.getCurrentUserId();
+    this.author = settable(context.getCurrentUserId());
     this.createdAt ??= new Date();
     this.updatedAt ??= this.createdAt;
     this.isEdited = false;

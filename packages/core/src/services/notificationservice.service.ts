@@ -1,4 +1,4 @@
-import { ServiceName, useDynamicService } from "../core/hooks.js";
+import { useDynamicService } from "../core/hooks.js";
 import { AbstractService } from "../core/icore.js";
 import type { Ident } from "../models/ident.model.js";
 import type { User } from "../models/user.model.js";
@@ -33,13 +33,16 @@ export interface NotificationService extends AbstractService {
  */
 export class MultiNotificationParameters extends ServiceParameters {
   /**
-   * Notification service that will send
+   * Names of the notification services of the application that will send
    * The order of the array is important if multiple is false
    * When multiple is `false` the first available NotificationService will
    * be used, otherwise every available NotificationService will be used
+   *
+   * Any service name is accepted here: a name that is not a service of the application is refused when the
+   * service resolves
    * @default []
    */
-  senders: ServiceName[];
+  senders: string[];
   /**
    * Define if it sends one or several notification per user
    * @default false

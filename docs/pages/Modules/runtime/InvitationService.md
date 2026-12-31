@@ -32,6 +32,7 @@ or the identifier of an account on another provider. The invited person may not 
 | `autoAccept`                 | `false`                      | Add the users without asking them                                              |
 | `notification`               |                              | Template to send. Nothing is sent without it                                   |
 | `notificationService`        | `Mailer`                     | Service that sends it                                                          |
+| `authenticationService`      | `Authentication`             | Service that tells when an ident is proven, and gives the user model           |
 | `notificationFields`         | `[]`                         | Fields of the `notification` of the request given to the template              |
 | `maxInvitations`             | `50`                         | Users and idents in one request                                                |
 | `maxNotificationsPerAddress` | `5`                          | Notifications sent to one address during `notificationWindow`, whoever invites |

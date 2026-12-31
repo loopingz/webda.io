@@ -74,12 +74,8 @@ export type JSONed<T> = T extends { toJSON: () => any }
       ? Pick<T, Extract<Attributes<T>, string>>
       : T;
 
-/**
- * Return keys of T whose value extends U (inverse of FilterOutAttributes).
- */
-type FilterOutAttributes2<T, U> = {
-  [K in keyof T]: T[K] extends U ? K : never;
-}[keyof T];
+/** The attributes of an object that are sent: named by a string, and not a method */
+type DataKey<T, K extends keyof T> = K extends string ? (T[K] extends Function ? never : K) : never;
 /**
  * DTO representation of a type: what its `toDTOAsync()` resolves to if it has one, or what its `toDTO()` returns.
  */
@@ -89,36 +85,33 @@ export type DTO<T> = T extends { toDTOAsync: () => infer R }
     ? R
     : SelfDTO<T>;
 /**
- * Deep DTO representation of objects, converting properties recursively and respecting `toDTO()` if available.
- * If `toDTO()` is present, its return type is used directly without further recursion.
+ * What the default `toDTO()` gives for a value. For an object: its attributes, each in its public form, without its
+ * methods and without the attributes named by a symbol. Its own `toDTO()` is not read: {@link DTO} does.
  */
-export type SelfDTO<T> = T extends bigint
+export type SelfDTO<T> = T extends bigint | Date | RegExp
   ? string
   : T extends Array<infer U>
-    ? Array<SelfDTO<U>>
+    ? Array<DTOValue<U>>
     : T extends Map<string, infer MV>
-      ? Record<string, SelfDTO<MV>>
+      ? Record<string, DTOValue<MV>>
       : T extends Set<infer US>
-        ? Array<SelfDTO<US>>
-        : T extends RegExp
-          ? string
-          : T extends object
-            ? {
-                [K in Extract<FilterOutAttributes2<T, Function>, string>]: T[K] extends bigint
-                  ? string
-                  : T[K] extends Array<infer U>
-                    ? Array<SelfDTO<U>>
-                    : T[K] extends Map<string, infer MV>
-                      ? Record<string, SelfDTO<MV>>
-                      : T[K] extends Set<infer US>
-                        ? Array<SelfDTO<US>>
-                        : T[K] extends RegExp
-                          ? string
-                          : T[K] extends object
-                            ? SelfDTO<T[K]>
-                            : T[K];
-              }
-            : T;
+        ? Array<DTOValue<US>>
+        : T extends object
+          ? { [K in keyof T as DataKey<T, K>]: DTOValue<T[K]> }
+          : T;
+/**
+ * The public form of a value held by an object: a model is replaced by its own DTO, a link or a behavior by what its
+ * `toJSON()` returns, a date by a string
+ */
+type DTOValue<T> = T extends { toDTOAsync: () => infer R }
+  ? Awaited<R>
+  : T extends { toDTO: () => infer R }
+    ? R
+    : T extends Date
+      ? string
+      : T extends { toJSON: () => infer R }
+        ? R
+        : SelfDTO<T>;
 /**
  * Serialized representation of a type, respecting `toJSON()` if available.
  */
@@ -126,33 +119,17 @@ export type Serialized<T> = T extends { toJSON: () => infer R } ? R : SelfSerial
 /**
  * Deep serialization of objects into JSON-compatible shapes.
  */
-export type SelfSerialized<T> = T extends bigint
+export type SelfSerialized<T> = T extends bigint | RegExp
   ? string
   : T extends Array<infer U>
-    ? Array<SelfSerialized<U>>
+    ? Array<Serialized<U>>
     : T extends Map<string, infer MV>
-      ? Record<string, SelfSerialized<MV>>
+      ? Record<string, Serialized<MV>>
       : T extends Set<infer US>
-        ? Array<SelfSerialized<US>>
-        : T extends RegExp
-          ? string
-          : T extends object
-            ? {
-                [K in Extract<FilterOutAttributes2<T, Function>, string>]: T[K] extends bigint
-                  ? string
-                  : T[K] extends Array<infer U>
-                    ? Array<SelfSerialized<U>>
-                    : T[K] extends Map<string, infer MV>
-                      ? Record<string, SelfSerialized<MV>>
-                      : T[K] extends Set<infer US>
-                        ? Array<SelfSerialized<US>>
-                        : T[K] extends RegExp
-                          ? string
-                          : T[K] extends object
-                            ? SelfSerialized<T[K]>
-                            : T[K];
-              }
-            : T;
+        ? Array<Serialized<US>>
+        : T extends object
+          ? { [K in keyof T as DataKey<T, K>]: Serialized<T[K]> }
+          : T;
 /**
  * JSON-safe mapping of a model's attributes.
  */
@@ -369,6 +346,26 @@ type SetterOf<T> = [SetMethodParam<T>] extends [never]
     ? T
     : Coerce<T>
   : SetMethodParam<T> | T;
+
+/**
+ * What an attribute of type `T` accepts when it is assigned: the key or the object for a link, a string or a number
+ * for a date, `T` itself in every case
+ */
+export type SettableValue<T> = SetterOf<T>;
+
+/**
+ * Give an attribute a value that its setter accepts, where TypeScript only knows the type the attribute is read with
+ *
+ * The compiler of the framework gives each attribute a setter that takes these values, so `post.author = userId`
+ * compiles with it. A tool that reads the sources as they are written (an editor without the plugin, `tsc`, a test
+ * runner) only sees `author: ModelLink<User>` and refuses the key: write `post.author = settable(userId)`. The value
+ * is returned as it is, the setter of the attribute converts it.
+ * @param value - a value the attribute accepts
+ * @returns the same value, typed as the attribute
+ */
+export function settable<T>(value: SettableValue<NoInfer<T>>): T {
+  return value as T;
+}
 
 /**
  * The "setter view" of an object: each data property is mapped

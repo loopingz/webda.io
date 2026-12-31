@@ -64,7 +64,9 @@ describe("PostgresRepository query translation", () => {
     const literal = `'${text.replaceAll("'", "''").replaceAll("\\", "\\\\")}'`;
     expect(await where(`name = ${literal}`, text)).toBe("data#>>'{name}' = $1");
     expect(await where(WebdaQL.escape(["name = ", ""], ["it's"]), "it's")).toBe("data#>>'{name}' = $1");
-    expect(await where("name LIKE 'o''brien%'", "o'brien%")).toBe("data#>>'{name}' LIKE $1 ESCAPE '!'");
+    expect(await where("name LIKE 'o''brien%'", "o'brien%")).toBe(
+      "(data#>>'{name}' LIKE $1 ESCAPE '!' AND NOT jsonb_typeof(data#>'{name}') = 'array')"
+    );
     expect(await where("name IN ['a''b', 'c']", "a'b", "c")).toBe("data#>>'{name}' = $1 OR data#>>'{name}' = $2");
     expect(await where("tags CONTAINS 'a''b'", '["a\'b"]')).not.toContain("a''b");
   });
@@ -83,8 +85,12 @@ describe("PostgresRepository query translation", () => {
   });
 
   it("writes LIKE patterns with their own escape character", async () => {
-    expect(await where("name LIKE 'a\\%b\\_c_%!'", "a!%b!_c_%!!")).toBe("data#>>'{name}' LIKE $1 ESCAPE '!'");
-    expect(await where("name LIKE 'a\\\\b\\c'", "a\\b\\c")).toBe("data#>>'{name}' LIKE $1 ESCAPE '!'");
+    expect(await where("name LIKE 'a\\%b\\_c_%!'", "a!%b!_c_%!!")).toBe(
+      "(data#>>'{name}' LIKE $1 ESCAPE '!' AND NOT jsonb_typeof(data#>'{name}') = 'array')"
+    );
+    expect(await where("name LIKE 'a\\\\b\\c'", "a\\b\\c")).toBe(
+      "(data#>>'{name}' LIKE $1 ESCAPE '!' AND NOT jsonb_typeof(data#>'{name}') = 'array')"
+    );
   });
 
   it("translates a TRUE filter to match everything", async () => {

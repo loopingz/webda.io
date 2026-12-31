@@ -83,7 +83,7 @@ application session (`session.application`, no user) and `@webda/iam` sees the p
 ## Reference
 
 - Guide: [Application trust with OIDC](../../docs/pages/Security/OIDC.md)
-- Sample: [`sample-apps/oidc-trust`](../../sample-apps/oidc-trust)
+- Sample: [`sample-apps/oidc-trust`](https://github.com/loopingz/webda.io/tree/main/sample-apps/oidc-trust)
 - Source: [`packages/oidc`](https://github.com/loopingz/webda.io/tree/main/packages/oidc)
 - Related: [`@webda/iam`](../iam) for the policies; `@webda/core` `CryptoService` for the keys and the JWKS.
 

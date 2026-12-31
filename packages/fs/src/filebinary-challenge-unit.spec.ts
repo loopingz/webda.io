@@ -844,15 +844,12 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
   }
 
   /**
-   * `store` writes the data when a challenge created the folder but the upload never came
+   * `store` writes the data in a folder without data (earlier versions created it on the challenge)
    */
   @test
   async storeFillsAPendingFolder() {
-    const { hash, challenge } = await this.hashes("awaited");
-    const announcer = await ImageUser.create({ displayName: "announcer" } as any);
-    const info: any = { hash, challenge, size: 7, name: "a.txt", mimetype: "text/plain" };
-    assert.ok((await this.binary.putRedirectUrl(announcer, "images", info, await this.newContext()))?.url);
-    assert.ok(fs.existsSync(this.binary._getPath(hash)) && !fs.existsSync(this.binary._getPath(hash, "data")));
+    const { hash } = await this.hashes("awaited");
+    fs.mkdirSync(this.binary._getPath(hash));
     const user = await ImageUser.create({ displayName: "storer" } as any);
     await this.binary.store(user, "images", new MemoryBinaryFile(Buffer.from("awaited"), { name: "a.txt" }));
     assert.strictEqual(fs.readFileSync(this.binary._getPath(hash, "data")).toString(), "awaited");
@@ -1084,7 +1081,7 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
   }
 
   @test
-  async signedUrlPutUrlFromCtxAndMissingFolderPrecondition() {
+  async signedUrlPutUrlFromCtxAndUploadWithoutFolder() {
     const ctx = await this.newContext();
     const signedUrl = await this.binary.getSignedUrlFromMap({ hash: "a1", mimetype: "text/plain" } as any, 60, ctx);
     assert.ok(signedUrl.includes("/download/data/a1?token="));
@@ -1104,7 +1101,52 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     const token = await this.binary.getToken(hash, "PUT");
     const upload = await this.newContext(content);
     upload.setParameters({ hash, token });
-    await assert.rejects(() => this.binary.storeBinary(upload), WebdaError.PreconditionFailed);
+    // The upload creates the folder of the content it verified
+    await this.binary.storeBinary(upload);
+    assert.strictEqual(fs.readFileSync(this.binary._getPath(hash, "data")).toString(), content);
+  }
+
+  /**
+   * A challenge stores nothing: the folder of a hash comes with its verified content
+   */
+  @test
+  async announcedHashesCreateNoFolder() {
+    const user = await ImageUser.create({ displayName: "announcer" } as any);
+    const before = fs.readdirSync(FOLDER);
+    const pending: { content: string; url: string }[] = [];
+    for (let i = 0; i < 25; i++) {
+      const content = `announced ${i}`;
+      const info: any = {
+        ...(await this.hashes(content)),
+        size: content.length,
+        name: "a.txt",
+        mimetype: "text/plain"
+      };
+      const redirect = await this.binary.putRedirectUrl(user, "images", info, await this.newContext());
+      pending.push({ content, url: redirect!.url });
+    }
+    assert.deepStrictEqual(fs.readdirSync(FOLDER), before, "a challenge creates nothing");
+    // An upload that does not match its announced hash creates nothing either
+    const { content, url } = pending[0];
+    const { hash } = await this.hashes(content);
+    const token = new URL(url, "http://localhost").searchParams.get("token");
+    const wrong = await this.newContext("x".repeat(content.length));
+    wrong.setParameters({ hash, token });
+    await assert.rejects(() => this.binary.storeBinary(wrong), WebdaError.BadRequest);
+    assert.deepStrictEqual(fs.readdirSync(FOLDER), before, "a refused upload creates nothing");
+    // The announced upload still works: stored and attached
+    const upload = await this.newContext(content);
+    upload.setParameters({ hash, token });
+    await this.binary.storeBinary(upload);
+    assert.deepStrictEqual(
+      fs.readdirSync(FOLDER).filter(f => !before.includes(f)),
+      [hash]
+    );
+    assert.strictEqual(fs.readFileSync(this.binary._getPath(hash, "data")).toString(), content);
+    assert.deepStrictEqual(
+      (await this.images(user.getUUID())).map((i: any) => i.hash),
+      [hash]
+    );
   }
 
   @test
@@ -1120,7 +1162,7 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     assert.ok(this.binary.challenge(hash, challenge));
     assert.strictEqual(await this.binary.getUsageCount(hash), 0);
 
-    // The object is deleted between the challenge and the upload: stored, not attached
+    // The object is deleted between the challenge and the upload: nothing is kept
     const user = await ImageUser.create({ displayName: "leaver" } as any);
     const other = "content of a leaver";
     const otherHashes = await this.hashes(other);
@@ -1134,8 +1176,16 @@ class FileBinaryChallengeTest extends WebdaApplicationTest {
     const late = await this.newContext(other);
     late.setParameters({ hash: otherHashes.hash, token: res!.url.split("token=")[1] });
     await this.binary.storeBinary(late);
-    assert.ok(fs.existsSync(this.binary._getPath(otherHashes.hash, "data")));
-    assert.strictEqual(await this.binary.getUsageCount(otherHashes.hash), 0);
+    assert.ok(!fs.existsSync(this.binary._getPath(otherHashes.hash)), "content without usage removed");
+
+    // Unless another object uses the same content
+    const keeper = await ImageUser.create({ displayName: "keeper" } as any);
+    await this.binary.store(keeper, "images", new MemoryBinaryFile(Buffer.from(other), { name: "o.txt" }));
+    const again = await this.newContext(other);
+    again.setParameters({ hash: otherHashes.hash, token: res!.url.split("token=")[1] });
+    await this.binary.storeBinary(again);
+    assert.strictEqual(fs.readFileSync(this.binary._getPath(otherHashes.hash, "data")).toString(), other);
+    assert.strictEqual(await this.binary.getUsageCount(otherHashes.hash), 1);
   }
 
   @test

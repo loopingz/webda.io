@@ -37,10 +37,17 @@ export class CaptchaServiceParameters extends ServiceParameters {
    */
   format?: "form" | "json";
   /**
-   * Minimum score threshold (0.0 - 1.0) for score-based providers such as Google reCAPTCHA v3
-   * @default 0.5
+   * Minimum score (0.0 - 1.0) the answer of the provider must carry, for a score provider such as Google reCAPTCHA
+   * v3. When set, an answer without a score is refused (error code `missing-score`), so do not set it with a
+   * provider that gives none (reCAPTCHA v2, hCaptcha without scores); it is refused at start with `cloudflare`,
+   * whose answers never carry one.
+   *
+   * Not set: the `google` provider and a custom `verifyUrl` provider refuse an answer whose score is under 0.5, and
+   * accept an answer without a score
+   * @minimum 0
+   * @maximum 1
    */
-  minScore: number = 0.5;
+  minScore?: number;
   /**
    * Expected action name when validating action-bound tokens
    */
@@ -133,6 +140,10 @@ export class CaptchaService<T extends CaptchaServiceParameters = CaptchaServiceP
       case "google":
         return new GoogleRecaptchaProvider(secret, { verifyUrl, defaultMinScore: minScore, timeoutMs });
       case "cloudflare":
+        if (minScore !== undefined) {
+          // Every answer would be refused for its missing score
+          throw new Error(`${this.getName()}: minScore cannot be used with the cloudflare provider, it gives no score`);
+        }
         return new CloudflareTurnstileProvider(secret, { verifyUrl, timeoutMs });
       case "hcaptcha":
         return new HCaptchaProvider(secret, { siteKey, verifyUrl, timeoutMs });
@@ -144,7 +155,7 @@ export class CaptchaService<T extends CaptchaServiceParameters = CaptchaServiceP
               secret,
               siteKey,
               format,
-              defaultMinScore: minScore,
+              defaultMinScore: minScore ?? 0.5,
               timeoutMs
             })
           : undefined;
@@ -274,11 +285,9 @@ export class CaptchaService<T extends CaptchaServiceParameters = CaptchaServiceP
     providerName?: string
   ): Promise<CaptchaVerificationResult> {
     const provider = this.getProvider(providerName);
-    return provider.verify(token, {
-      minScore: this.parameters.minScore,
-      expectedAction: this.parameters.expectedAction,
-      ...options
-    });
+    const { minScore, expectedAction } = this.parameters;
+    // A configured `minScore` requires a score: it is only given to the provider when it is set
+    return provider.verify(token, { ...(minScore !== undefined && { minScore }), expectedAction, ...options });
   }
 
   /**

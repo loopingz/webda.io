@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/oauth"
 ---
-
 # oauth
 
 <!-- webda-video:webda-oauth -->
@@ -25,8 +24,6 @@ operations, and the issued access token can only call those.
   `@webda/oidc`.
 - One refresh token for several resources of the application (RFC 8707 §2.2): a grant allowed several `resource`s,
   or a client configured with `resources`, mints an access token for any of them from the same family.
-
-See the full documentation in [docs/pages/Modules/oauth/README.md](https://github.com/loopingz/webda.io/tree/main/docs/pages/Modules/oauth/README.md).
 
 ## Minimal configuration
 

@@ -96,7 +96,7 @@ The sample's `TestBean` also memoizes `getVersion()` with `@InstanceCache` and h
 
 A service connecting to an external system uses the lifecycle hooks:
 
-```typescript
+```typescript fragment
 resolve(): this {
   super.resolve();
   // Synchronous: read and check the configuration, resolve dependencies
@@ -142,7 +142,7 @@ curl -s -X PUT http://localhost:18080/testbean/testoperation \
 # → 2a
 ```
 
-Service operations have no model, so no `canAct` applies: they are open to every caller. Check `useContext().getCurrentUserId()` inside the method when an operation must be restricted.
+Service operations have no model, so no `canAct` applies: without a `permission` they are open to every caller, anonymous ones included. Restrict one with `@Operation({ permission: "roles CONTAINS 'admin'" })`, a WebdaQL query on the session checked before the method runs, or check `useContext().getCurrentUserId()` inside the method.
 
 ## What's next
 

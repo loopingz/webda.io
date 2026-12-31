@@ -27,7 +27,7 @@ No `webda.config.json` entry needed. Import and use decorators in your spec file
 
 ## Usage
 
-```typescript
+```typescript fragment
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import { useDynamicService } from "@webda/core";

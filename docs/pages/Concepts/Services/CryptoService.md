@@ -298,7 +298,7 @@ verified as it is signed:
   (bound to the cookie name) and for the download and upload links of binaries; its other tokens (access tokens,
   emailed links, MFA proofs, trace tokens) are bound by their audience
 
-```typescript
+```typescript fragment
 const token = await useCrypto().jwtSign({ order: "42" }, { purpose: "order-link", expiresIn: 600 });
 const { order } = await useCrypto().jwtVerify(token, { purpose: "order-link" });
 ```
@@ -336,11 +336,11 @@ Otherwise `get()` fails with an error that says so, and `webda crypto reencrypt`
 A field that is not an attribute of a model, nested in an object or in a behavior of your own, is bound to nothing
 unless you say where it is. `webda crypto reencrypt` keeps it so:
 
-```typescript
+```typescript fragment
 class Connection {
   secret = new EncryptedField<string>().bind(() => ({
-    instance: this.parent.instance, // the model
-    path: `${this.parent.attribute}.secret` // the path of the field in the record
+    instance: (this as any).parent.instance, // the model
+    path: `${(this as any).parent.attribute}.secret` // the path of the field in the record
   }));
 }
 ```

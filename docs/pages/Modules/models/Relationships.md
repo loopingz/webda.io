@@ -20,34 +20,40 @@ sidebar_label: Relationships
 
 See [Delete policies](#delete-policies) for what happens to the dependents of a deleted model.
 
-## BelongTo — Many-to-one reference
+## BelongTo — The parent of a model
 
-`BelongTo<T>` stores the primary key of the referenced model. It creates a "belongs to" foreign key relationship.
+`BelongTo<T>` (an alias of `ModelParent<T>`) stores the primary key of the model this one belongs to. A model has
+**one parent at most**: `webdac build` fails on a second `BelongTo`, use `ManyToOne<T>` for the other references.
 
-```typescript
-import { UuidModel, BelongTo } from "@webda/models";
+```typescript fragment
+import { UuidModel, BelongTo, ManyToOne } from "@webda/models";
 import type { User } from "./User";
 import type { Post } from "./Post";
 
 export class Comment extends UuidModel {
   content!: string;
 
-  post!: BelongTo<Post>; // Comment belongs to a Post
-  author!: BelongTo<User>; // Comment belongs to a User
+  post!: BelongTo<Post>; // the parent: a Comment belongs to a Post
+  author!: ManyToOne<User>; // a plain reference
 }
 ```
 
 REST implications:
 
-- `Comment.postId` (the raw FK) is stored in the document
-- `GET /comments/:uuid` includes the `postId` field
-- Resolving the Post requires a separate `GET /posts/:slug`
+- The attribute holds the key of the target, under its own name: `{ "post": "hello-world", "author": "<uuid>" }`.
+  There is no `postId` attribute.
+- A model with a parent is served **under its parent**, and not at the root: `PUT /posts/{pid.0}/comments` (query),
+  `POST /posts/{pid.0}/comments` (create, the parent comes from the URL) and
+  `GET|PUT|PATCH|DELETE /posts/{pid.0}/comments/{uuid}`. `pid.0` is the name of the path parameter that holds the key
+  of the parent.
+- The parent is the only relation that changes the routes. With `ManyToOne` on both attributes, as in the
+  blog-system sample, `Comment` is served at `/comments` and `/comments/{uuid}`.
 
 ## Contains — One-to-many with ownership
 
 `Contains<T>` declares that the model "owns" the child models. The children are stored separately but associated with the parent.
 
-```typescript
+```typescript fragment
 import { Model, WEBDA_PRIMARY_KEY, Contains } from "@webda/models";
 import type { Comment } from "./Comment";
 
@@ -64,8 +70,8 @@ export class Post extends Model {
 
 REST implications:
 
-- `PUT /posts/:slug/comments` — query the comments of this post (WQL in the body)
-- `POST /posts/:slug/comments` — create a comment on this post
+- `Contains` adds no route: the comments are read and written through the routes of `Comment`. Query the ones of a
+  post with a filter on their own link: `PUT /comments` with `{ "q": "post = 'hello-world'" }`.
 - Deleting the Post deletes the Comments it lists (`CASCADE`, see [Delete policies](#delete-policies))
 
 The list decides what the cascade deletes, so it is **never taken from a client**: it is dropped from the input of every
@@ -87,7 +93,7 @@ checked when they are followed, not when they are written.
 
 When callers link objects they are not expected to read, list the attributes in `getUnverifiedLinks()`:
 
-```typescript
+```typescript fragment
 export class Ticket extends UuidModel {
   assignee?: ModelLink<User>; // the profiles are private
 
@@ -99,9 +105,10 @@ export class Ticket extends UuidModel {
 
 ## OneToMany — One-to-many via foreign key
 
-`OneToMany<T, Owner, Field>` is the inverse side of a `BelongTo`. It exposes a queryable collection without ownership.
+`OneToMany<T, Owner, Field>` is the inverse side of a link (`ManyToOne`, `BelongTo`). It exposes a queryable
+collection without ownership, and stores nothing.
 
-```typescript
+```typescript fragment
 import { UuidModel, OneToMany } from "@webda/models";
 import type { Post } from "./Post";
 import type { UserFollow } from "./UserFollow";
@@ -123,51 +130,51 @@ export class User extends UuidModel {
 
 REST implications:
 
-- `GET /users/:uuid/posts` — list all posts by this user (queryable with WQL)
+- `OneToMany` adds no route and no attribute to the stored object. List the posts of a user with a query on the
+  link it mirrors: `PUT /posts` with `{ "q": "author = '<uuid>'" }`. In the code, `user.posts.query(...)` does it.
 
 ## ManyToMany — Many-to-many via join table
 
 `ManyToMany<T>` expresses a many-to-many relationship. It requires a join table model on both sides.
 
 ```typescript
-// Post side
-import { ManyToMany } from "@webda/models";
-import type { Tag } from "./Tag";
+import { ManyToMany, ManyToOne, Model, OneToMany, RelateTo, WEBDA_PRIMARY_KEY } from "@webda/models";
 
+// Post side
 export class Post extends Model {
+  [WEBDA_PRIMARY_KEY] = ["slug"] as const;
+  slug!: string;
+
   tags!: ManyToMany<Tag>;
 }
 
 // Tag side
-import { OneToMany } from "@webda/models";
-import type { Post } from "./Post";
-
 export class Tag extends Model {
+  [WEBDA_PRIMARY_KEY] = ["slug"] as const;
+  slug!: string;
+
   posts!: OneToMany<Post, Tag, "tags">;
 }
 
 // Join table — PostTag
-import { Model, WEBDA_PRIMARY_KEY, BelongTo } from "@webda/models";
-import type { Post } from "./Post";
-import type { Tag } from "./Tag";
-
 export class PostTag extends Model {
   [WEBDA_PRIMARY_KEY] = ["post", "tag"] as const;
 
-  post!: BelongTo<Post>;
-  tag!: BelongTo<Tag>;
+  post!: ManyToOne<Post>;
+  tag!: RelateTo<Tag>;
 }
 ```
 
 REST implications:
 
-- `GET /posts/:slug/tags` — list all tags for a post
-- `POST /posts/:slug/tags/:tagSlug` — add a tag to a post
-- `DELETE /posts/:slug/tags/:tagSlug` — remove a tag from a post
+- `ManyToMany` adds no route. The tags of a post are the `tags` attribute of the post, written with the post
+  (`PATCH /posts/{slug}` with `{ "tags": [...] }`).
+- A join model has its own routes, with one path segment per field of its key: `POST /postTags` creates a link,
+  `DELETE /postTags/{post}/{tag}` removes it.
 
 ## Self-referential (User follows User)
 
-```typescript
+```typescript fragment
 import { UuidModel, OneToMany } from "@webda/models";
 import type { UserFollow } from "./UserFollow";
 
@@ -177,16 +184,16 @@ export class User extends UuidModel {
 }
 ```
 
-```typescript
+```typescript fragment
 // UserFollow join table — composite key
-import { Model, WEBDA_PRIMARY_KEY, BelongTo } from "@webda/models";
+import { Model, WEBDA_PRIMARY_KEY, ManyToOne } from "@webda/models";
 import type { User } from "./User";
 
 export class UserFollow extends Model {
   [WEBDA_PRIMARY_KEY] = ["follower", "following"] as const;
 
-  follower!: BelongTo<User>;
-  following!: BelongTo<User>;
+  follower!: ManyToOne<User>;
+  following!: ManyToOne<User>;
   createdAt!: Date;
 }
 ```
@@ -237,9 +244,21 @@ webda mapper recompute --model MyApp/Member # the ones this model declares or is
 webda mapper recompute --dry-run            # count the owners to correct, write nothing
 ```
 
-`useCore().getService<Mapper>("Mapper").recompute(model?, dryRun?)` does the same from the code and returns the number
-of owners corrected. It reads every object of the mapped models and keeps their items in memory until the owners are
-written. Disable the service with `{ "type": "Webda/Mapper", "enabled": false }`.
+`recompute(model?, dryRun?)` of the service does the same from the code and resolves to the number of owners whose
+list was not as expected:
+
+```typescript
+import { useDynamicService, type Mapper } from "@webda/core";
+
+const mapper = useDynamicService<Mapper>("Mapper");
+const wrong = await mapper.recompute("MyApp/Member", true); // dry run: counts, writes nothing
+if (wrong > 0) {
+  await mapper.recompute("MyApp/Member");
+}
+```
+
+It reads every object of the mapped models and keeps their items in memory until the owners are written. Disable the
+service with `{ "type": "Webda/Mapper", "enabled": false }`.
 
 `@CascadeDelete` on the attribute deletes the mapped models with their owner.
 
@@ -271,16 +290,16 @@ The default comes from the relation kind:
 
 Override it with a JSDoc tag on the attribute; `@CascadeDelete` is a synonym of `@OnDelete CASCADE`:
 
-```typescript
+```typescript fragment
 export class Comment extends UuidModel {
   post!: BelongTo<Post>; // CASCADE (default)
   /** @OnDelete RESTRICT */
-  author!: BelongTo<User>; // a User with comments cannot be deleted
+  author!: ManyToOne<User>; // a User with comments cannot be deleted
   /** @OnDelete SET_NULL */
   reviewer?: RelateTo<User>; // the attribute is removed when the User is deleted
 }
 
-export class Post extends Model {
+export class Post extends UuidModel {
   comments!: Contains<Comment>; // deleting the Post deletes the listed comments
 }
 ```
@@ -335,7 +354,7 @@ Limits:
 `link.get()` reads the target and throws a `ModelNotFoundError` when it does not exist; `link.getOrNull()` answers
 `null` instead. The items of a list of links are references with the same methods.
 
-```typescript
+```typescript fragment
 const author = await post.author.get();
 const tags = await Promise.all(post.tags.map(tag => tag.get()));
 ```
@@ -349,12 +368,18 @@ The reverse side of a relation (`OneToMany`) exposes a `.query(wql)` method that
 single link it selects the models whose link is this one (`author = '<key>'`), over a list of links the ones whose
 list contains it (`tags CONTAINS '<key>'`):
 
-```typescript
+```typescript fragment
 // Get all published posts by a user
 const { results } = await user.posts.query(`status = 'published' ORDER BY createdAt DESC LIMIT 10`);
 
-// Get recent comments on a post
-const { results: comments } = await post.comments.query(`ORDER BY createdAt DESC LIMIT 5`);
+```
+
+`Contains` and the other lists of links have no `query()`: they are arrays of references, read them with `get()` or
+with the [`hydrate` option](#loading-the-linked-models). Query the model they list instead:
+
+```typescript fragment
+// Recent comments of a post
+const { results: comments } = await Comment.query(bind("post = ? ORDER BY createdAt DESC LIMIT 5", [post.slug]));
 ```
 
 ## Loading the linked models
@@ -362,7 +387,7 @@ const { results: comments } = await post.comments.query(`ORDER BY createdAt DESC
 A link is read with `get()`: one store read per link, so one per result on a list. The `hydrate` option of the methods
 that load models reads the links with them, whatever the number of models:
 
-```typescript
+```typescript fragment
 // One read for the task, one for its owner, one for its project, one for the customer of the project
 const task = await Task.ref(id).get({ hydrate: ["owner", "project.customer"] });
 
@@ -379,6 +404,7 @@ const { results } = await Task.query("status = 'open' LIMIT 50", { hydrate: ["ow
 | `Model.query()` / `iterate()`, JSON filter       | `Task.query({ status: "open" }, { limit: 10, hydrate: [...] })` |
 | Models loaded another way                        | `await hydrateLinks(tasks, [...])`                              |
 
+`getForUpdate()` does not take the option: hydrate what it returned with `hydrateLinks([model], [...])`.
 `iterate()` hydrates the objects by groups of 100. The repositories are not involved: the option is the one of the
 model methods above, and `hydrateLinks(models, paths)` of `@webda/models` does the same on models you already hold.
 
@@ -393,7 +419,7 @@ customer of each project. `"watchers.manager"` loads every watcher of the list, 
 
 The names are checked at build time against the links that the model declares, on three levels (`"a.b.c"`):
 
-```typescript
+```typescript fragment
 await Task.ref(id).get({ hydrate: ["ownr"] }); // does not compile: unknown name
 await Project.ref(id).get({ hydrate: ["tasks"] }); // does not compile: reverse relation
 ```
@@ -405,7 +431,7 @@ A reverse relation (`ModelRelated`, `OneToMany`) cannot be hydrated: it is a que
 
 Its type and what it serializes to do not change. What changes is where it answers from:
 
-```typescript
+```typescript fragment
 const owner = await task.owner.get(); // no store read
 task.project.loaded.customer.loaded.name; // synchronous
 task.watchers[0].loaded; // each item of a list
@@ -460,7 +486,7 @@ npx vitest run src/relations.spec.ts
 
 Use `ModelLinksAny<CustomData, Target>` for a collection whose targets can belong to different model classes:
 
-```typescript
+```typescript fragment
 import { ModelLinksAny, UuidModel } from "@webda/models";
 import { findModelBacklinks } from "@webda/core";
 import { Task } from "./Task.js";

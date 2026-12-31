@@ -123,7 +123,7 @@ A mutation calls the model operation the REST route calls (`<Model>.Create`, `.U
 
 When a model defines `@Operation()` methods, they become additional mutations (queries for read-only operations), named after the operation id (`Post.Publish` → `postPublish`):
 
-```typescript
+```typescript fragment
 // Post model
 @Operation()
 async publish(destination: "linkedin" | "twitter"): Promise<string> {

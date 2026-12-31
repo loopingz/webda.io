@@ -16,7 +16,8 @@
     "update:readme": "node ./readme.js",
     "sync:debug-ui": "node ./sync-debug-ui.js",
     "test": "node --test test/*.test.js",
-    "check:analytics": "node ./check-analytics.js"
+    "check:analytics": "node ./check-analytics.js",
+    "check:snippets": "node ./check-snippets.js"
   },
   "dependencies": {
     "@docusaurus/core": "^3.10.2",

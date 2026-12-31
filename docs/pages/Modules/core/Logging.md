@@ -9,7 +9,7 @@ Webda logs through `@webda/workout`. Every service and model should log through 
 
 ## `useLog(level, ...args)`
 
-```typescript
+```typescript fragment
 import { useLog } from "@webda/workout"; // also re-exported by @webda/core
 
 useLog("INFO", "Service started", "https://api.example.com");
@@ -41,7 +41,7 @@ logger.log("INFO", "Started");
 
 `Service` has a `log(level, ...args)` method that prefixes the message with the service name:
 
-```typescript
+```typescript fragment
 import { Service, Bean } from "@webda/core";
 
 @Bean
@@ -144,11 +144,11 @@ everything. The framework itself logs a request as its method and path, without 
 
 ## Memory log sink (testing)
 
-`WebdaTest` (from `@webda/core/lib/test`, base of `WebdaApplicationTest`) wraps every test with a memory logger. When the test fails, or when the `WEBDA_TEST_LOGS` environment variable is set, the logs are written to `.webda/tests/<Suite>/<test>.log`:
+`WebdaTest` (from `@webda/core/lib/test/index.js`, base of `WebdaApplicationTest`) wraps every test with a memory logger. When the test fails, or when the `WEBDA_TEST_LOGS` environment variable is set, the logs are written to `.webda/tests/<Suite>/<test>.log`:
 
 ```typescript
 import { suite, test } from "@webda/test";
-import { WebdaApplicationTest } from "@webda/core/lib/test";
+import { WebdaApplicationTest } from "@webda/core/lib/test/index.js";
 
 @suite
 class MyServiceTest extends WebdaApplicationTest {

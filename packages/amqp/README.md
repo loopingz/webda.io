@@ -97,6 +97,38 @@ export class OrderService extends Service {
 // by calling queue.consume(async (msg) => { ... })
 ```
 
+## Reconnection
+
+Both services open their connection again when the broker or the network closes it: nothing to configure.
+
+- The first attempt is made as soon as the consumers are detached, then after 500 ms, doubled after each failure, 30 s
+  at most between two attempts, for as long as the service runs. Each failure is logged at `ERROR`
+  (`Cannot reconnect to AMQP, attempt <n>`), the loss itself at `WARN`.
+- Meanwhile `sendMessage()` (and `receiveMessage()` of a queue) fails with a `WebdaError.CodeError` whose code is
+  `AMQP_NOT_CONNECTED`: nothing is buffered, the caller decides whether to retry.
+- The consumers started with `consume()` wait, and are subscribed again once the connection is back. A queue keeps
+  its messages meanwhile. A pub/sub does not: a message published while a subscriber was away is lost for it, and
+  `AMQPPubSub` does not emit `PubSub.MessagesMissed`. A subscriber that caches something reads it again on a
+  schedule, or uses a queue.
+- The delays are the `reconnectDelay(attempt)` method of the service: override it in a subclass to change them.
+
+```typescript
+import { useDynamicService, WebdaError } from "@webda/core";
+import type { AMQPQueue } from "@webda/amqp";
+
+async function enqueue(job: { id: string }): Promise<boolean> {
+  try {
+    await useDynamicService<AMQPQueue>("taskQueue").sendMessage(job);
+    return true;
+  } catch (err) {
+    if (err instanceof WebdaError.CodeError && err.code === "AMQP_NOT_CONNECTED") {
+      return false; // the broker is away: keep the job and send it later
+    }
+    throw err;
+  }
+}
+```
+
 ## Reference
 
 - API reference: see the auto-generated typedoc at `docs/pages/Modules/amqp/`.

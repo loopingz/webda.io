@@ -35,7 +35,7 @@ class DatabaseService {}
 
 **Signature:**
 
-```typescript
+```typescript fragment
 function createClassDecorator<TArgs extends any[]>(
   impl: <C extends AnyCtor>(
     value: C,
@@ -56,7 +56,7 @@ Detection: direct use vs. factory use is determined by checking `context.kind ==
 
 Creates a **dual-mode method decorator** that can intercept, wrap, or replace the decorated method.
 
-```typescript
+```typescript fragment
 import { createMethodDecorator } from "@webda/decorators";
 
 /**
@@ -88,7 +88,7 @@ class ReportService {
 
 **Signature:**
 
-```typescript
+```typescript fragment
 function createMethodDecorator<T extends AnyMethod, C extends ClassMethodDecoratorContext, TArgs extends any[]>(
   implementation: (value: T, context: C, ...args: TArgs) => T | void
 ): {
@@ -127,7 +127,7 @@ class UserInput {
 
 **Signature:**
 
-```typescript
+```typescript fragment
 function createPropertyDecorator<TArgs extends any[], C extends ClassFieldDecoratorContext>(
   impl: (context: C, ...args: TArgs) => ((target: undefined, context: C) => void) | void
 ): {

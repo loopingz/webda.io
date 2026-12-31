@@ -21,7 +21,7 @@ import ReferenceDiagram from "@site/src/components/ReferenceDiagram";
 
 Called when the framework instantiates the service. The constructor must call `super(name, params)`. Do **not** do async work here.
 
-```typescript
+```typescript fragment
 export class MyService extends Service<MyServiceParameters> {
   protected connection: DatabaseConnection;
 
@@ -36,13 +36,13 @@ export class MyService extends Service<MyServiceParameters> {
 
 Called immediately when each service is instantiated on first use (dependencies first), before `init()`. **Synchronous** — `resolve()` returns `this`, not a Promise. Use it to:
 
-- Manually validate `this.parameters` (service parameters are not automatically validated against JSON Schema at startup; unknown keys are filtered, and you should check required values here)
+- Validate `this.parameters`: at startup, the parameters are checked against the JSON Schema of the parameters class, but a value it refuses (another type, a missing required parameter) is only logged as a warning, and the service still starts. Unknown keys are filtered, with a warning too. Throw here for a value the service cannot run with
 - Read `@Inject` dependencies (populated during the service's own `resolve()`, which resolves dependencies on demand)
 - Wire up cross-service references that don't require I/O
 
 If you need to do async work, defer it to `init()`.
 
-```typescript
+```typescript fragment
 resolve(): this {
   super.resolve();  // always call super first
 
@@ -65,7 +65,7 @@ Called after `resolve()`. Use `init()` for async initialization:
 - Start background tasks
 - Register event handlers
 
-```typescript
+```typescript fragment
 async init(): Promise<this> {
   await super.init();
 
@@ -89,7 +89,7 @@ client, a timer.
 
 A synchronous callback, registered in `resolve()`:
 
-```typescript
+```typescript fragment
 export class GateService extends Service<GateParameters> {
   private allowed: RegExp[] = [];
 
@@ -107,7 +107,7 @@ export class GateService extends Service<GateParameters> {
 An asynchronous callback, awaited in `init()`. The function that it returns is its teardown: it releases what the run
 created.
 
-```typescript
+```typescript fragment
 export class GateService extends Service<GateParameters> {
   private client?: Client;
 
@@ -181,7 +181,7 @@ the models that a store owns, a value that another service captured.
 - `getStartReads("ServiceName")` returns the sorted names of the parameters that the service read at its start outside a
   `with()` callback. Compare it with the list that you expect: a new read at the start then fails the test.
 
-```typescript
+```typescript fragment
 @test
 async theAddressFollowsTheConfiguration() {
   assert.deepStrictEqual(getStartReads("Gate"), []);
@@ -196,7 +196,7 @@ async theAddressFollowsTheConfiguration() {
 
 Called during graceful shutdown (SIGINT, `Core.stop()`). `Core.stop()` stops all services concurrently via `Promise.all(...)`. Inside a service, release its own resources before calling `await super.stop()`:
 
-```typescript
+```typescript fragment
 async stop(): Promise<void> {
   this.log("INFO", "Shutting down");
 
@@ -237,7 +237,7 @@ A service is critical when `isCritical()` returns `true`: the stores, `CryptoSer
 `TokenService`, `AuditService`, `Fail2BanService` and the services that filter the requests (`checkRequest()`). Override it
 in a service that protects the application in another way:
 
-```typescript
+```typescript fragment
 export class Quota extends Service {
   /** @override */
   isCritical(): boolean {
@@ -258,7 +258,7 @@ the audit is down.
 
 `init()` is called again through `retryInit()`. Override it when a failed `init()` leaves something to release:
 
-```typescript
+```typescript fragment
   /** @override */
   async retryInit(): Promise<this> {
     await this.stop();
@@ -301,7 +301,7 @@ containers:
 
 ## Complete example
 
-```typescript
+```typescript fragment
 import { Service, ServiceParameters, Inject } from "@webda/core";
 import { Bean } from "@webda/core";
 

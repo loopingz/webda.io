@@ -6,7 +6,7 @@ Unlike model-attached `BinaryService` methods (`store`, `_get`), `getContent` an
 
 ## Usage
 
-```ts
+```ts fragment
 import { getContent, putContent } from "@webda/core";
 
 // Stream a file directly to S3
@@ -31,7 +31,7 @@ const stream = await getContent("gs://my-bucket/exports/2026.ndjson.gz");
 
 Add an `endpoint` query parameter to select a server for one content operation:
 
-```ts
+```ts fragment
 await putContent("s3://photos/image.jpg?endpoint=http%3A%2F%2F127.0.0.1%3A9000", image);
 await getContent("gs://photos/image.jpg?endpoint=http%3A%2F%2F127.0.0.1%3A4443");
 ```
@@ -67,7 +67,7 @@ Use `?credential=<profile-name>` to select named credentials configured on the p
 }
 ```
 
-```ts
+```ts fragment
 const input = await getContent("s3://source-bucket/archive.bin?credential=source");
 await putContent("gs://destination-bucket/archive.bin?credential=destination", input);
 ```

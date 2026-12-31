@@ -42,7 +42,7 @@ parse("SELECT name, profile.email WHERE age > 18").fields; // ["name", "profile.
 A `SELECT` with aggregate functions or a `GROUP BY` is an aggregation, parsed into the same AST as the object form
 of [`Model.aggregate()`](../../Concepts/Stores/Repositories.md#aggregation):
 
-```typescript
+```typescript fragment
 const q = parse(
   "SELECT status, owner.uuid, COUNT(*) AS n, COUNT(DISTINCT tag) AS tags, SUM(points) AS total, " +
     "AVG(points) AS mean, MIN(createdAt) AS first, MAX(points) AS top " +
@@ -158,7 +158,7 @@ A field that `toDTO()` hides from the caller is absent too, not an error: whethe
 
 ## Bulk operations on repositories
 
-```typescript
+```typescript fragment
 import { useRepository } from "@webda/core";
 
 const deleted = await useRepository(Task).deleteMany("DELETE WHERE status = ? LIMIT 100", ["done"]);

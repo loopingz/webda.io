@@ -19,7 +19,7 @@ The in-memory repository (`packages/models/src/repositories/memory.ts`, used by 
 
 **How it works:**
 
-```typescript
+```typescript fragment
 // Simplified from MemoryRepository.query()
 const results = Object.values(this.storage).filter(obj => query.filter.eval(obj));
 ```
@@ -69,7 +69,7 @@ The MongoDB store (`packages/mongodb/src/mongodb.service.ts`) translates the WQL
 
 **Code reference (simplified):**
 
-```typescript
+```typescript fragment
 // From packages/mongodb/src/mongodb.service.ts
 export function mapExpression(expression: WebdaQL.Expression): any {
   if (expression instanceof WebdaQL.AndExpression) {

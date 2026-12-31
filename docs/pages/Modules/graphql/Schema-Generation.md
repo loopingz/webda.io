@@ -40,7 +40,7 @@ TypeScript / JSON Schema types are mapped to GraphQL scalar types:
 
 The `Post` model from `sample-apps/blog-system/src/models/Post.model.ts`:
 
-```typescript
+```typescript fragment
 export class Post extends Model {
   [WEBDA_PRIMARY_KEY] = ["slug"] as const;
 
@@ -134,7 +134,7 @@ When `exposeGraphiQL: true` (it is off by default), navigating to `https://local
 
 When a model defines a method with `@Operation()`, the GraphQL service detects it and adds a corresponding mutation (or query, for a read-only operation), named after the operation id (`Post.Publish` → `postPublish`):
 
-```typescript
+```typescript fragment
 // From Post model
 @Operation()
 async publish(destination: "linkedin" | "twitter"): Promise<string> {
@@ -155,10 +155,12 @@ mutation {
 You can inspect the generated SDL at runtime:
 
 ```typescript
+import { useDynamicService } from "@webda/core";
+import type { GraphQLService } from "@webda/graphql";
 import { printSchema } from "graphql";
 
 // In a service or test, after the GraphQLService is initialized:
-const graphqlService = useCore().getService("GraphQLService");
+const graphqlService = useDynamicService<GraphQLService>("GraphQLService");
 console.log(printSchema(graphqlService.schema));
 ```
 

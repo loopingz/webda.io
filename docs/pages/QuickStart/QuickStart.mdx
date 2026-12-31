@@ -47,7 +47,8 @@ npm create @webda my-app -- --store postgres --transports rest,graphql --yes
 
 | Option                     | Values                                         | Default                                 |
 | -------------------------- | ---------------------------------------------- | --------------------------------------- |
-| `--store`                  | `memory`, `file`, `mongodb`, `postgres`        | `memory`                                |
+| `--store`                  | `memory`, `file`, `sqlite`, `mongodb`, `postgres` | `memory`                             |
+| `--sdk`                    | generate the frontend SDK (`@webda/sdk`)       | off                                     |
 | `--transports`             | comma list of `rest`, `graphql`, `grpc`, `mcp` | `rest`                                  |
 | `--namespace`              | application namespace                          | from the directory name                 |
 | `--pm`                     | `pnpm`, `npm`, `yarn`                          | the package manager running the command |

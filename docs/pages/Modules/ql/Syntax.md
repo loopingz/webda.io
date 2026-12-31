@@ -122,7 +122,7 @@ refused rows, the total, the fields of one GraphQL operation. Each event of a Gr
 Past the limit the query fails with a `WebdaQL.QueryCostError`, answered as a 400. The default is a few tenths of a second of processor time: 25 MB of text
 searched once.
 
-```typescript
+```typescript fragment
 // Evaluate a filter on many rows with one budget
 const filter = new WebdaQL.QueryValidator(query).getExpression();
 const budget = WebdaQL.evaluationBudget();
@@ -180,11 +180,12 @@ Offsets can combine segments, such as `NOW('-1d2h')` (1 day and 2 hours in the p
 
 Unlike static literals, `NOW()` returns a dynamic timestamp resolved when the query is evaluated or executed:
 
-```typescript
+```typescript fragment
 @Operation({
   id: "SensitiveAction",
   permission: "mfa = 'verified' AND mfaAt > NOW('-10m')"
 })
+async sensitiveAction() {}
 ```
 
 Cached queries dynamically re-evaluate `NOW()` against the current clock time each time permissions or filters are checked.

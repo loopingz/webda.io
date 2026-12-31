@@ -25,6 +25,7 @@ npm install bcryptjs @webda/ql
 
 ```typescript title="src/models/User.model.ts"
 import { UuidModel, WEBDA_EVENTS, WEBDA_STORAGE, ModelEvents } from "@webda/models";
+import type { ReadOnly } from "@webda/models";
 import bcrypt from "bcryptjs";
 import { Operation, useContext, WebdaError } from "@webda/core";
 import type { IOperationContext } from "@webda/core";
@@ -165,7 +166,7 @@ export class User extends UuidModel {
   /**
    * Server-side query: private fields can be queried here, not by clients
    */
-  static async findByEmail(email: string): Promise<User | undefined> {
+  static async findByEmail(email: string): Promise<ReadOnly<User> | undefined> {
     // bind() escapes the value: it can never change the query structure
     return (await User.query(bind("__email = ?", [email]))).results.pop();
   }
@@ -207,7 +208,8 @@ export class User extends UuidModel {
       throw new WebdaError.Forbidden("Invalid email or password");
     }
     useContext().getSession()?.login(user.getUUID(), "email");
-    await User.getRepository().emit("Login", { user });
+    // A query returns read-only objects: forUpdate() gives the editable form the event carries
+    await User.getRepository().emit("Login", { user: user.forUpdate() });
     return true;
   }
 

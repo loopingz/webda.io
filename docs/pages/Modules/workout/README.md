@@ -43,7 +43,7 @@ LOG_LEVEL=DEBUG node your-app.js
 
 ## Usage
 
-```typescript
+```typescript fragment
 import { useLog, useLogLevel, useWorkerOutput, ConsoleLogger, MemoryLogger } from "@webda/workout";
 
 // Initialize a logger backend once (e.g. in your app entry point)
@@ -86,7 +86,7 @@ Every log record goes through a filter before any logger reads it — console, f
 to a parent process by `Fork`, and any logger built on `WorkerLogger` or on the `message` event. It is on by default and
 needs no configuration.
 
-```typescript
+```typescript fragment
 useLog("INFO", "login", { user: "bob", password: "hunter2" }, "card 4111 1111 1111 1111");
 // → login { user: 'bob', password: '[REDACTED:secret]' } card [REDACTED:card]
 ```

@@ -39,7 +39,7 @@ pnpm add @webda/auth @webda/google-auth
       "type": "Webda/GoogleAuthentication",
       "client_id": "1234-web.apps.googleusercontent.com",
       // Values are not interpolated: commit the secret encrypted (webda config encrypt). Name the encrypter
-      // (local, gcp, aws...) unless parameters.configurationEncryption.default is set
+      // (local, pki, gcp, azure...) unless parameters.configurationEncryption.default is set
       "client_secret": "encrypt:local:<client secret>",
       // Register exactly this url in the Google Cloud console; set it explicitly behind a proxy
       "redirect_uri": "https://api.example.com/auth/google/callback",
@@ -89,7 +89,7 @@ Google manages the address: `@gmail.com`, or the domain of the Workspace account
 existing account is not opened (`ACCOUNT_EXISTS`: log in, then link), and `allowedEmailDomains` refuses the login.
 Google credentials are stored encrypted on the ident (`await ident.tokens.get()`) and published after each login:
 
-```typescript
+```typescript fragment
 useService("google").on("GoogleAuth.Tokens", async ({ tokens, context }) => {
   // tokens.access_token, tokens.refresh_token (access_type "offline")
 });

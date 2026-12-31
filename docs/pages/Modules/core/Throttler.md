@@ -4,7 +4,7 @@
 
 ## Usage
 
-```typescript
+```typescript fragment
 import { Throttler } from "@webda/utils";
 
 // To limit to 20 parallel execution

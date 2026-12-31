@@ -1414,7 +1414,8 @@ export class Core implements ICore {
    *
    * Every interruptable process is cancelled and every service is stopped, whatever fails: a failure is logged and
    * does not keep the others from stopping. The stores are stopped once the other services are, as they are
-   * initialized before them: a service can still write while it stops.
+   * initialized before them: a service can still write while it stops. Each of them has the `stopTimeout` application
+   * parameter to end (30 seconds by default): the shutdown goes on without one that takes longer.
    */
   @CoreState({ start: "stopping", end: "stopped" })
   async stop() {
@@ -1423,27 +1424,57 @@ export class Core implements ICore {
     const services = this.getServices();
     const stopAll = (names: string[]) =>
       Promise.all(
-        names.map(async name => {
-          try {
-            await services[name]?.stop();
-          } catch (err) {
-            this.log("ERROR", `Cannot stop service ${name}`, err);
-          }
-        })
+        names.map(name =>
+          this.stopWithin(() => services[name]?.stop(), `Cannot stop service ${name}`, `Service ${name} did not stop`)
+        )
       );
     const isStore = (name: string) => services[name] instanceof Store;
     await Promise.all([
       // Stop all interuptables
-      ...[...useInstanceStorage().interruptables.values()].map(async interruptable => {
-        try {
-          await interruptable.cancel();
-        } catch (err) {
-          this.log("ERROR", "Cannot cancel an interruptable process", err);
-        }
-      }),
+      ...[...useInstanceStorage().interruptables.values()].map(interruptable =>
+        this.stopWithin(
+          () => interruptable.cancel(),
+          "Cannot cancel an interruptable process",
+          "An interruptable process was not cancelled"
+        )
+      ),
       stopAll(Object.keys(services).filter(name => !isStore(name)))
     ]);
     await stopAll(Object.keys(services).filter(isStore));
+  }
+
+  /**
+   * Run one step of the stop, for the `stopTimeout` application parameter at most: a step that never ends does not
+   * keep the application from stopping
+   * @param step - what stops
+   * @param failure - logged with the error when the step fails
+   * @param late - logged when the step does not end in time
+   */
+  protected async stopWithin(step: () => unknown, failure: string, late: string): Promise<void> {
+    const timeoutMs = this.getParameters().stopTimeout ?? 30000;
+    let timer: NodeJS.Timeout | undefined;
+    const done = (async () => {
+      try {
+        await step();
+      } catch (err) {
+        this.log("ERROR", failure, err);
+      }
+      return true;
+    })();
+    if (!(timeoutMs > 0)) {
+      await done;
+      return;
+    }
+    const inTime = await Promise.race([
+      done,
+      new Promise<boolean>(resolve => {
+        timer = setTimeout(() => resolve(false), timeoutMs);
+      })
+    ]);
+    clearTimeout(timer);
+    if (!inTime) {
+      this.log("ERROR", `${late} within ${timeoutMs}ms (stopTimeout): the shutdown goes on without it`);
+    }
   }
 
   /**

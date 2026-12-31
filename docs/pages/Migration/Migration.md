@@ -2797,6 +2797,14 @@ applies it again after 1 second, 5 times with a growing delay (`retries`), then 
 names the services each time. `getRefusedServices()` lists them. See
 [A configuration that a service refuses](../Concepts/Services/ConfigurationService.md#a-configuration-that-a-service-refuses).
 
+### A service that does not stop no longer blocks the shutdown
+
+`Core.stop()` waited for the `stop()` of every service without limit: one that never resolved kept the process alive
+until it was killed, and the stores were never stopped. Each service now has the `stopTimeout` application parameter
+to stop: 30 seconds by default. After it, an error names the service and the shutdown goes on. Raise it for a service
+that needs longer to end its work, or set `0` to wait without limit as before. See
+[`stop()`](../Modules/core/Lifecycle.md#5-stop-promisevoid).
+
 ## Name of an uploaded file
 
 The direct upload of a binary (`POST /<models>/{uuid}/<attribute>`) reads the name, the media type and the size of the

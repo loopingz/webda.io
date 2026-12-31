@@ -7,7 +7,7 @@ import {
   WaitDelayerFactories
 } from "@webda/utils";
 import { PubSubService } from "./pubsubservice.js";
-import { useDynamicService } from "../core/hooks.js";
+import { useCore, useDynamicService } from "../core/hooks.js";
 
 /**
  * Raw message from queue
@@ -333,8 +333,34 @@ abstract class CountedQueue<T = any, K extends CountedQueueParameters = CountedQ
       if (params.deadLetterQueue === this.getName()) {
         throw new Error(`${this.getName()}: deadLetterQueue cannot be the queue itself`);
       }
+      this.checkDeadLetterQueue(params.deadLetterQueue);
     });
     return this;
+  }
+
+  /**
+   * Refuse a `deadLetterQueue` that is not a queue service, or that leads back to a queue it comes from
+   *
+   * Otherwise both would only show when a message is moved: it would stay in the queue, or go round forever.
+   * @param target - the `deadLetterQueue` of this queue
+   */
+  protected checkDeadLetterQueue(target?: string): void {
+    if (!target) return;
+    const core = useCore();
+    const chain = [this.getName()];
+    // Read from the parameters: getting a service creates it, which would never end with a cycle
+    for (let name: string | undefined = target; name;) {
+      const cycle = chain.includes(name);
+      chain.push(name);
+      if (cycle) {
+        throw new Error(`${this.getName()}: deadLetterQueue makes a cycle: ${chain.join(" -> ")}`);
+      }
+      const created = core.getServices()[name] as CountedQueue | undefined;
+      name = (created?.getParameters() ?? core.getConfiguration()[name])?.deadLetterQueue;
+    }
+    if (!(useDynamicService(target) instanceof Queue)) {
+      throw new Error(`${this.getName()}: deadLetterQueue '${target}' is not a queue service`);
+    }
   }
 
   /**

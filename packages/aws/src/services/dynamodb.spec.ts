@@ -34,9 +34,12 @@ import {
   checkProtectedWrites,
   checkCriticalAttributes,
   checkEmptyValues,
+  checkErrors,
+  checkUpserts,
   checkIncrements,
   checkQueries
 } from "@webda/core/lib/test/index.js";
+import { NotANumberError } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
 import { suite, test } from "@webda/test";
 import { WorkerOutput } from "@webda/workout";
@@ -238,6 +241,32 @@ class DynamoDBTest extends WebdaAwsTest {
   async valueConformance() {
     await checkIncrements(this.sharedRepository("Test/Increments"), { data: index => ({ uuid: `inc${index}` }) });
     await checkEmptyValues(this.sharedRepository("Test/Empty"), { data: index => ({ uuid: `empty${index}` }) });
+  }
+
+  @test
+  async upsertAndErrorConformance() {
+    await checkUpserts(this.sharedRepository("Test/Upserts"));
+    await checkErrors(this.sharedRepository("Test/Errors"), { data: index => ({ uuid: `err${index}` }) });
+    // An increment that is not a number is refused before DynamoDB, another error of DynamoDB is not hidden
+    const repo = this.sharedRepository("Test/Nulls");
+    await repo.create({ uuid: "nulls", score: null, label: "text" });
+    await assert.rejects(() => repo.incrementAttributes("nulls", { score: "1" }), NotANumberError);
+    await assert.rejects(
+      () => repo.incrementAttributes("nulls", { "label.x": 1 }),
+      (err: any) => err.name === "ValidationException"
+    );
+    // The null is replaced by another write once it is read: the increment adds to the number
+    const client = repo.client;
+    const get = client.get;
+    client.get = async (...args: any[]) => {
+      client.get = get;
+      const read = await get.apply(client, args);
+      await repo.patch("nulls", { score: 5 });
+      return read;
+    };
+    await repo.incrementAttributes("nulls", { score: 2 });
+    assert.strictEqual((await repo.get("nulls")).score, 7);
+    await repo.delete("nulls");
   }
 
   @test

@@ -932,6 +932,8 @@ export class Core implements ICore {
     if (this.resolveErrors[name]) throw this.resolveErrors[name];
     // If not defined yet, create it and add it to the init order
     if (this.services[name] === undefined) {
+      // An optional dependency that is not configured: nothing to create, nothing to initialize
+      if (this.configuration[name] === undefined) return undefined;
       this.dependencies[name] ??= new Set<string>();
       depsDetector.run(this.dependencies[name], () => {
         try {
@@ -942,7 +944,7 @@ export class Core implements ICore {
           throw err;
         }
       });
-      this.initOrders.push(name);
+      if (!this.initOrders.includes(name)) this.initOrders.push(name);
     }
     return <T>this.services[name];
   }

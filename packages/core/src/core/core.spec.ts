@@ -413,6 +413,22 @@ class CoreTest extends WebdaInternalTest {
   }
 
   @test
+  async aServiceThatIsNotConfiguredIsNotLookedForTwice() {
+    const webda: any = this.webda;
+    const logs = this.stub(webda, "log");
+    const orders = webda.initOrders.length;
+    assert.strictEqual(webda.getService("__NotConfigured"), undefined);
+    assert.strictEqual(webda.getService("__NotConfigured"), undefined);
+    // An optional dependency that is not there is no error, and is not a service to initialize
+    assert.deepStrictEqual(
+      logs.getCalls().filter((call: any) => call.args[0] === "ERROR"),
+      []
+    );
+    assert.strictEqual(webda.initOrders.length, orders);
+    assert.ok(!("__NotConfigured" in webda.services));
+  }
+
+  @test
   async aStopDuringTheStartInitializesNoOtherService() {
     const webda: any = this.webda;
     const calls: string[] = [];

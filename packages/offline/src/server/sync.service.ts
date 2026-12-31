@@ -403,19 +403,21 @@ export class SyncService extends Service<SyncServiceParameters> {
     let last = "";
     let page: ReadOnly<SyncChange>[];
     do {
-      page = (
-        await SyncChange.query(
-          escape(
-            [
-              "subjectModel = ",
-              " AND subjectKey = ",
-              " AND op = 'delete' AND seq > ",
-              ` ORDER BY seq ASC LIMIT ${pageSize}`
-            ],
-            [modelId, canonical, last]
-          ) as any
-        )
-      ).results;
+      page = this.inOrder(
+        (
+          await SyncChange.query(
+            escape(
+              [
+                "subjectModel = ",
+                " AND subjectKey = ",
+                " AND op = 'delete' AND seq > ",
+                ` ORDER BY seq ASC LIMIT ${pageSize}`
+              ],
+              [modelId, canonical, last]
+            ) as any
+          )
+        ).results
+      );
       for (const entry of page) {
         last = entry.seq;
         if (!entry.tombstone) continue;
@@ -424,6 +426,25 @@ export class SyncService extends Service<SyncServiceParameters> {
       }
     } while (page.length === pageSize);
     return cleared;
+  }
+
+  /**
+   * A page of the change log, checked to be in the order it was asked in
+   *
+   * A cursor moves to the last entry of a page: with a store that returns a page in another order, every entry of a
+   * lower `seq` left for the next page would never be sent.
+   * @param entries - the page, read with `ORDER BY seq ASC`
+   * @returns the page
+   * @throws WebdaError.CodeError `SYNC_UNORDERED_LOG` when the store did not sort the page
+   */
+  protected inOrder<E extends { seq: string }>(entries: E[]): E[] {
+    if (entries.some((entry, i) => i > 0 && entry.seq < entries[i - 1].seq)) {
+      throw new WebdaError.CodeError(
+        "SYNC_UNORDERED_LOG",
+        "The store of the change log did not sort a page by seq: it cannot hold the change log"
+      );
+    }
+    return entries;
   }
 
   /**
@@ -887,7 +908,7 @@ export class SyncService extends Service<SyncServiceParameters> {
       ["subjectModel IN [", ...models.slice(1).map(() => ", "), "] AND seq > ", ` ORDER BY seq ASC LIMIT ${pageSize}`],
       [...models, since]
     );
-    const entries = (await SyncChange.query(filter as any)).results;
+    const entries = this.inOrder((await SyncChange.query(filter as any)).results);
     const latest = new Map<string, ReadOnly<SyncChange>>();
     for (const entry of entries) {
       latest.set(refId({ model: entry.subjectModel, key: entry.subjectKey }), entry);

@@ -179,7 +179,7 @@ describe("SQLiteDialect writes", () => {
     expect(last().values).toEqual(["n", "a"]);
     await repo.incrementAttributes("a", { count: 2, other: -1 } as any);
     expect(last().q).toBe(
-      "UPDATE items SET data = json_set(data, '$.count', COALESCE(data ->> '$.count', 0) + ?1, '$.other', COALESCE(data ->> '$.other', 0) + ?2) WHERE uuid=?3"
+      "UPDATE items SET data = json_set(data, '$.count', COALESCE(data ->> '$.count', 0) + ?1, '$.other', COALESCE(data ->> '$.other', 0) + ?2) WHERE uuid=?3 AND (NULLIF(data -> '$.count', 'null') IS NULL OR json_type(NULLIF(data -> '$.count', 'null')) IN ('integer', 'real')) AND (NULLIF(data -> '$.other', 'null') IS NULL OR json_type(NULLIF(data -> '$.other', 'null')) IN ('integer', 'real'))"
     );
     expect(last().values).toEqual([2, -1, "a"]);
     await repo.upsertItemToCollection("a", "files" as any, { name: "l'été" } as any);
@@ -213,7 +213,9 @@ describe("SQLiteDialect writes", () => {
       );
       await repo.incrementAttributes("a", { count: 2 } as any);
       expect(last().q).toMatch(
-        new RegExp(`^UPDATE items SET data = json_set\\(json_set\\(data, '\\$\\.count', .* \\+ \\?1\\)${at}2$`)
+        new RegExp(
+          `^UPDATE items SET data = json_set\\(json_set\\(data, '\\$\\.count', .* \\+ \\?1\\)${at}2 AND \\(.*\\)$`
+        )
       );
       await repo.upsertItemToCollection("a", "files" as any, { name: "x" } as any);
       expect(last().q).toMatch(

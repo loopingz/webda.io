@@ -8,6 +8,9 @@ import {
   checkConcurrentCreations,
   checkConditionalWrites,
   checkCount,
+  checkEmptyValues,
+  checkIncrements,
+  checkQueries,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
   checkCriticalAttributes,
@@ -273,6 +276,17 @@ class ValkeyStoreTest extends WebdaApplicationTest {
     await checkCountClassFilter(this.repository(), this.repository(SubItem), async (repo: any, uuid) => {
       await repo.create({ uuid });
     });
+  }
+
+  @test
+  async queryConformance() {
+    await checkQueries(this.repository());
+  }
+
+  @test
+  async valueConformance() {
+    await checkIncrements(this.repository(), { data: index => ({ uuid: `inc${index}` }) });
+    await checkEmptyValues(this.repository(), { data: index => ({ uuid: `empty${index}` }) });
   }
 
   @test

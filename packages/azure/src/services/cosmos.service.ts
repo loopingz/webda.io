@@ -557,15 +557,22 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
    * @override
    */
   async delete(primaryKey: any, field?: any, expected?: any): Promise<void> {
-    await this.writeAt(primaryKey, async located => {
-      const original = await this.read(located);
-      this.checkWriteCondition(located, original, field, expected);
-      try {
-        await this.item(located).delete({ accessCondition: { type: "IfMatch", condition: original._etag! } });
-      } catch (error) {
-        this.translateError(located, error);
+    try {
+      await this.writeAt(primaryKey, async located => {
+        const original = await this.read(located);
+        this.checkWriteCondition(located, original, field, expected);
+        try {
+          await this.item(located).delete({ accessCondition: { type: "IfMatch", condition: original._etag! } });
+        } catch (error) {
+          this.translateError(located, error);
+        }
+      });
+    } catch (error) {
+      // Nothing is left to delete: as in every store, a delete without condition is then done
+      if (!(error instanceof StoreNotFoundError) || (field !== undefined && field !== null)) {
+        throw error;
       }
-    });
+    }
   }
   /**
    * Perform remove attribute.

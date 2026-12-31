@@ -4,6 +4,7 @@ import {
   keyToken,
   type PageStart,
   ModelNotFoundError,
+  NotANumberError,
   readPageToken,
   scanBudget,
   ScanLimitError,
@@ -729,11 +730,25 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
           )
         : Object.entries(info).map(([property, value]) => ({ property: String(property), value: value as number }));
       let q = `UPDATE ${this.table} SET data = ${this.dialect.increment(entries, this.updatedAt(), args)} WHERE ${this.rowCondition(located, args)}`;
+      // An increment only adds to a number: the text of any other value is not read as one
+      const numbers = entries
+        .map(({ property }) => this.dialect.jsonValueOrNull([property]))
+        .map(x => `(${x} IS NULL OR ${this.dialect.isType(x, "number")})`)
+        .join(" AND ");
+      q += ` AND ${numbers}`;
       if (conditionField) {
         q += this.getQueryCondition(condition, conditionField as string, args);
       }
       const res = await this.execute(q, args);
       if (res.rowCount === 0) {
+        const row: any[] = [];
+        const refused = await this.executeRead(
+          `SELECT uuid FROM ${this.table} WHERE ${this.rowCondition(located, row)} AND NOT (${numbers})`,
+          row
+        );
+        if (refused.rows.length) {
+          throw new NotANumberError(entries.map(({ property }) => property).join(", "));
+        }
         throw conditionField
           ? new UpdateConditionFailError(key as any, conditionField as string, condition)
           : new StoreNotFoundError(key as any, this.table);
@@ -860,7 +875,9 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     if (classCondition) {
       sql = `(${sql}) AND ${classCondition}`;
     }
-    const order = (parsed.orderBy ?? []).map(c => `${this.mapExpressionAttribute(c.field.split("."))} ${c.direction}`);
+    const order = (parsed.orderBy ?? []).flatMap(c =>
+      this.orderKeys(this.valueSortKeys(this.jsonPath(c.field)), c.direction)
+    );
     const { offset, after, keys, next } = this.startOfPage((parsed as any).continuationToken, order.length > 0, [
       { column: "uuid", text: true }
     ]);
@@ -920,6 +937,34 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
   }
 
   /**
+   * Sort keys of a JSON value, the same order in every store: nothing first, then the numbers by value, the texts in
+   * code unit order, then any other value
+   *
+   * The text of a number sorts 10 before 9, and the collation of a database sorts texts its own way.
+   * @param x - a JSON value expression, a JSON null folded into SQL NULL
+   * @returns the sort expressions
+   */
+  protected valueSortKeys(x: string): string[] {
+    const d = this.dialect;
+    return [
+      `CASE WHEN ${x} IS NULL THEN NULL WHEN ${d.isType(x, "number")} THEN 1 WHEN ${d.isType(x, "string")} THEN 2 ELSE 3 END`,
+      `CASE WHEN ${d.isType(x, "number")} THEN ${d.asNumber(x)} END`,
+      `(CASE WHEN ${d.isType(x, "string")} THEN ${d.asString(x)} END) ${d.binaryCollation}`,
+      x
+    ];
+  }
+
+  /**
+   * Sort expressions in a direction, a NULL first when ascending and last when descending
+   * @param keys - the sort expressions
+   * @param direction - the direction
+   * @returns the items of an ORDER BY
+   */
+  protected orderKeys(keys: string[], direction: "ASC" | "DESC"): string[] {
+    return keys.map(key => `${key} ${direction} NULLS ${direction === "ASC" ? "FIRST" : "LAST"}`);
+  }
+
+  /**
    * JSON expression of a dotted path, JSON null folded into SQL NULL
    * @param path - validated dotted path
    * @returns the SQL expression
@@ -958,12 +1003,7 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
       const x = this.jsonPath(path);
       columns.push(`${x} AS "g${i}"`);
       groupColumns.push(String(i + 1));
-      sortKeys[path] = [
-        `CASE WHEN ${x} IS NULL THEN NULL WHEN ${d.isType(x, "number")} THEN 1 WHEN ${d.isType(x, "string")} THEN 2 ELSE 3 END`,
-        num(x),
-        str(x),
-        x
-      ];
+      sortKeys[path] = this.valueSortKeys(x);
     });
     metrics.forEach(([alias, metric], i) => {
       const x = metric.field ? this.jsonPath(metric.field) : "";
@@ -1009,11 +1049,9 @@ export class SQLRepository<T extends ModelClass> extends MemoryRepository<T> {
     if (groupColumns.length) {
       sql += ` GROUP BY ${groupColumns.join(", ")}`;
     }
-    const order = (keys: string[], direction: "ASC" | "DESC") =>
-      keys.map(key => `${key} ${direction} NULLS ${direction === "ASC" ? "FIRST" : "LAST"}`);
-    const orders = (query.orderBy ?? []).flatMap(o => order(sortKeys[o.key], o.direction));
+    const orders = (query.orderBy ?? []).flatMap(o => this.orderKeys(sortKeys[o.key], o.direction));
     if (!orders.length) {
-      orders.push(...query.groupBy.flatMap(path => order(sortKeys[path], "ASC")));
+      orders.push(...query.groupBy.flatMap(path => this.orderKeys(sortKeys[path], "ASC")));
     }
     if (orders.length) {
       sql += ` ORDER BY ${orders.join(", ")}`;

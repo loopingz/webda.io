@@ -1,7 +1,10 @@
 import { Firestore } from "@google-cloud/firestore";
 import {
   EventRepository,
+  InvalidPageTokenError,
   ModelNotFoundError,
+  runWithScanBudget,
+  ScanBudget,
   StoreNotFoundError,
   UpdateConditionFailError,
   useModel,
@@ -13,6 +16,9 @@ import {
   checkAccountWrites,
   checkCompareAndSet,
   checkConditionalWrites,
+  checkEmptyValues,
+  checkIncrements,
+  checkQueries,
   checkPathPatches,
   checkProtectedWrites,
   checkCriticalAttributes,
@@ -262,6 +268,27 @@ class FireStoreTest extends WebdaApplicationTest {
   }
 
   @test
+  async queryConformance() {
+    await checkQueries(this.sharedRepository("Test/Queries"), {
+      skip: [
+        // Firestore sorts the documents with the same values by their key in the direction of the last field
+        "ORDER BY a number descending",
+        "ORDER BY a text descending",
+        "ORDER BY a date descending",
+        // Firestore leaves out of an ordered query the documents without the ordered field
+        "ORDER BY a date ascending",
+        "ORDER BY a nested attribute"
+      ]
+    });
+  }
+
+  @test
+  async valueConformance() {
+    await checkIncrements(this.sharedRepository("Test/Increments"), { data: index => ({ uuid: `inc${index}` }) });
+    await checkEmptyValues(this.sharedRepository("Test/Empty"), { data: index => ({ uuid: `empty${index}` }) });
+  }
+
+  @test
   async pathPatches() {
     await checkPathPatches(this.sharedRepository("Test/Paths"), { data: index => ({ uuid: `path${index}` }) });
   }
@@ -473,11 +500,98 @@ class FireStoreTest extends WebdaApplicationTest {
     res.results.forEach((c: any) => {
       assert.deepStrictEqual({ teamId: 0, state: "CA" }, { teamId: c.team.id, state: c.state });
     });
-    // It should not fail even if index is not found or does not match
-    await repo.query("ORDER BY state ASC, team.id DESC LIMIT 10");
-    await repo.query("ORDER BY state ASC, order DESC LIMIT 10");
-    await repo.query("order > 900 ORDER BY team.id ASC LIMIT 10");
-    await repo.query("ORDER BY team.id ASC, order DESC LIMIT 10");
+    // An order Firestore cannot apply (no index, another direction, a range on another attribute) is applied on the
+    // documents read: it is never skipped
+    const all: any[] = (await repo.query("LIMIT 1000")).results;
+    const sorted = (keys: [(item: any) => any, 1 | -1][], filter: (item: any) => boolean = () => true) =>
+      all
+        .filter(filter)
+        .sort((a, b) => {
+          for (const [key, direction] of keys) {
+            if (key(a) !== key(b)) return (key(a) < key(b) ? -1 : 1) * direction;
+          }
+          return a.uuid < b.uuid ? -1 : 1;
+        })
+        .map(item => item.uuid);
+    const uuids = async (query: string) => (await repo.query(query)).results.map((item: any) => item.uuid);
+    const state = (item: any) => item.state;
+    const team = (item: any) => item.team.id;
+    const order = (item: any) => item.order;
+    assert.deepStrictEqual(
+      await uuids("ORDER BY state ASC, team.id DESC LIMIT 10"),
+      sorted([
+        [state, 1],
+        [team, -1]
+      ]).slice(0, 10)
+    );
+    assert.deepStrictEqual(
+      await uuids("ORDER BY state ASC, order DESC LIMIT 10"),
+      sorted([
+        [state, 1],
+        [order, -1]
+      ]).slice(0, 10)
+    );
+    assert.deepStrictEqual(
+      await uuids("order > 900 ORDER BY team.id ASC LIMIT 10"),
+      sorted([[team, 1]], item => item.order > 900).slice(0, 10)
+    );
+    assert.deepStrictEqual(
+      await uuids("ORDER BY team.id ASC, order DESC LIMIT 10"),
+      sorted([
+        [team, 1],
+        [order, -1]
+      ]).slice(0, 10)
+    );
+    // Its pages count the results, and are iterated
+    const second = await repo.query("order > 900 ORDER BY team.id ASC LIMIT 10 OFFSET '10'");
+    assert.deepStrictEqual(
+      second.results.map((item: any) => item.uuid),
+      sorted([[team, 1]], item => item.order > 900).slice(10, 20)
+    );
+    assert.strictEqual(second.continuationToken, "20");
+    const iterated: string[] = [];
+    for await (const item of repo.iterate("order > 900 ORDER BY team.id ASC")) {
+      iterated.push((item as any).uuid);
+    }
+    assert.deepStrictEqual(
+      iterated,
+      sorted([[team, 1]], item => item.order > 900)
+    );
+    // A client query is refused when it would sort more than its budget reads
+    await assert.rejects(
+      () =>
+        runWithScanBudget(new ScanBudget({ maxItems: 100, maxTime: 60_000 }), () =>
+          repo.query("ORDER BY team.id ASC, order DESC LIMIT 10")
+        ),
+      /ORDER BY on more than 100 objects/
+    );
+    await assert.rejects(
+      () =>
+        runWithScanBudget(new ScanBudget({ maxItems: 100, maxTime: 60_000 }), () =>
+          repo.query("state LIKE 'C%' ORDER BY team.id ASC, order DESC LIMIT 10")
+        ),
+      /ORDER BY on more than 100 objects/
+    );
+    assert.deepStrictEqual(
+      (
+        await runWithScanBudget(new ScanBudget({ maxItems: 5000, maxTime: 60_000 }), () =>
+          repo.query("state LIKE 'C%' ORDER BY team.id ASC, order DESC LIMIT 10")
+        )
+      ).results.map((item: any) => item.uuid),
+      sorted(
+        [
+          [team, 1],
+          [order, -1]
+        ],
+        item => item.state === "CA"
+      ).slice(0, 10)
+    );
+    // A token that is not one of this store
+    for (const token of ["abc", "-5", "t", "k%5B1%5D"]) {
+      await assert.rejects(() => repo.query(`LIMIT 2 OFFSET "${token}"`), InvalidPageTokenError);
+    }
+    // A text that only looks like a date is compared as a text
+    assert.deepStrictEqual(await uuids("state = '2026-13-45T10:00:00.000Z'"), []);
     // A key that is not a document id is refused as a key, before the database is reached
     for (const key of ["a/b", "/", ".", "..", "__name__", "____"]) {
       for (const operation of [() => repo.exists(key), () => repo.get(key), () => repo.delete(key)]) {

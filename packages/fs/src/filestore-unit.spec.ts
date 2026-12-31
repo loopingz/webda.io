@@ -4,8 +4,28 @@ import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
 import { FileStore, FileStoreParameters } from "./filestore.service.js";
-import { MemoryRepository, runWithInstanceStorage } from "@webda/core";
-import { checkFormerKeys, checkSharedFormerKeys, JoinedKeyRecord } from "@webda/core/lib/test";
+import { MemoryRepository, runWithInstanceStorage, UuidModel } from "@webda/core";
+import {
+  checkEmptyValues,
+  checkFormerKeys,
+  checkIncrements,
+  checkQueries,
+  checkSharedFormerKeys,
+  JoinedKeyRecord
+} from "@webda/core/lib/test";
+
+/** Schemaless model of the query and value checks */
+class ContractRow extends UuidModel {
+  /**
+   * @param data - initial data
+   */
+  constructor(data?: any) {
+    super(data);
+    Object.assign(this, data);
+  }
+}
+ContractRow.registerSerializer();
+(ContractRow as any).Metadata = { Identifier: "Test/ContractRow", PrimaryKey: ["uuid"], Subclasses: [] };
 
 /**
  * Helper to create a FileStore instance with proper parameters,
@@ -67,6 +87,21 @@ class FileBackedMapTest {
       const CountRow: any = class CountRow {};
       CountRow.Metadata = { Identifier: "Test/CountRow", PrimaryKey: ["uuid"], Subclasses: [] };
       await checkCount(this.store.getRepository(CountRow), { native: true });
+    });
+  }
+
+  @test
+  async queryConformance() {
+    await runWithInstanceStorage({}, async () => {
+      await checkQueries(this.store.getRepository(ContractRow as any));
+    });
+  }
+
+  @test
+  async valueConformance() {
+    await runWithInstanceStorage({}, async () => {
+      await checkIncrements(this.store.getRepository(ContractRow as any));
+      await checkEmptyValues(this.store.getRepository(ContractRow as any));
     });
   }
 

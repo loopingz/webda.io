@@ -270,9 +270,10 @@ class Parser {
       ranges.push(...item.ranges);
       return;
     }
+    // The ranges of an escape are sorted, apart from each other, and none starts at 0
     let from = 0;
     for (const [low, high] of item.ranges) {
-      if (low > from) ranges.push([from, low - 1]);
+      ranges.push([from, low - 1]);
       from = high + 1;
     }
     ranges.push([from, 0xffff]);

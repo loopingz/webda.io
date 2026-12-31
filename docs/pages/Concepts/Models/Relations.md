@@ -5,6 +5,28 @@ It has helpers injected in the attribute that will help define the relation.
 
 These relation attributes are self-managed and should not be modified directly.
 
+# Declaring a relation
+
+A relation is read from the declared type of the attribute. The type is the relation, alone or with `null` and
+`undefined`, directly or behind a type alias:
+
+```typescript
+type Owner = BelongTo<User>;
+
+export class Post extends UuidModel {
+  owner: Owner;
+  /** @OnDelete SET_NULL */
+  editor: ModelLink<User> | null;
+  reviewer?: ModelLink<User>;
+}
+```
+
+Any other form fails the build, with the file, the model and the attribute: a relation among other types
+(`ModelLink<User> | ModelLink<Group>`, `ModelLink<User> | string`), in an array, a tuple, a `Record` or a `Promise`
+(`ModelLink<User>[]`: use `ModelLinksSimpleArray<User>`), in an intersection, or an attribute without declared type
+(`owner = new ModelLink(User)`). Such an attribute would be stored as it is given, without link, delete policy or
+conversion. The `@ignore` tag leaves an attribute out of the relations of the model.
+
 # ModelParent
 
 The `ModelParent` is used to define a hierarchy between models.

@@ -23,8 +23,9 @@ import { classPropertiesInTs6Order } from "./property-order.ts";
 import {
   backfillRelations,
   LINK_KINDS,
+  literalNamesOf,
   relationPolicyOf,
-  resolveRelationType,
+  resolveRelation,
   type DeletePolicy,
   type RelationDependent
 } from "./relations.ts";
@@ -740,12 +741,12 @@ export function buildRelations(
     if (!member || !is.isPropertyDeclaration(member)) continue;
 
     const owner = (member as any).getSourceFile?.() ?? (member as any)._sourceFile ?? sf;
-    const typeNode = (member as any).type;
-    if (!typeNode || !is.isTypeReferenceNode(typeNode)) continue;
+    if (!(member as any).type) continue;
 
-    const { type: typeName, contains } = resolveRelationType(ctx, typeNode);
+    const { type: typeName, contains, relation, typeArguments } = resolveRelation(ctx, (member as any).type);
+    // What is not a relation, or cannot be read as one, is reported by the module generator
+    if (!relation) continue;
     const where = `${cls.name.text}.${attribute}`;
-    const typeArguments = (typeNode as any).typeArguments ?? [];
     if (typeName === "ModelLinksAny") {
       const targets = polymorphicTargetTypes(ctx, property, cls);
       const models = targets?.map(target => resolveModelId(target.getSymbol?.()?.name)).filter(Boolean) as
@@ -777,7 +778,9 @@ export function buildRelations(
     } else if (typeName === "ModelRelated") {
       if (!model) continue;
       relations.queries ??= [];
-      const targetAttribute = typeArguments[2] ? ctx.textOf(owner, typeArguments[2]).replace(/"/g, "") : undefined;
+      const targetAttribute = typeArguments[2]
+        ? literalNamesOf(typeArguments[2], node => ctx.textOf(node.getSourceFile(), node))[0]
+        : undefined;
       relations.queries.push({
         attribute,
         model,

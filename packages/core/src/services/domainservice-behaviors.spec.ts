@@ -508,22 +508,24 @@ class DomainServiceBehaviorOperationsTest extends WebdaApplicationTest {
       reset() {}
     }
     class Stale {
+      // `length` is 0 for a first parameter with a default value, and for a rest parameter
       @Operation()
-      static rebuild(full: boolean) {
+      static rebuild(full: boolean = true) {
         return full;
       }
       @Operation()
-      archive(reason: string) {
-        return reason;
+      archive(...reasons: string[]) {
+        return reasons;
       }
       @Operation()
-      touch() {}
+      touch(/* nothing */) {}
       /** Hydrate the behavior as the compiler does */
       __hydrateBehaviors() {
         (this as any).mfa = new Behavior();
       }
     }
     const logger = new MemoryLogger(useWorkerOutput(), "ERROR");
+    const app = useApplication<Application>() as any;
     const User = useModel("User") as any;
     try {
       // The methods of the instance actions are read on the prototype
@@ -533,7 +535,22 @@ class DomainServiceBehaviorOperationsTest extends WebdaApplicationTest {
         { rebuild: { global: true }, archive: {}, touch: {} },
         { rename: {}, reset: {} },
         async () => {
+          const compiled = User.Metadata;
+          // Classes that the module does not import, those of a test: reported only
+          User.Metadata = Object.freeze({ ...compiled, Import: "lib/models/other:Other" });
           this.setupBehaviorDispatcher();
+          // The class of the behavior is the one its module imports: the application does not start
+          app.behaviors["Test/MFA"].metadata.Import = "lib/behaviors/mfa:Behavior";
+          assert.throws(
+            () => this.setupBehaviorDispatcher(),
+            /Operation User\.Mfa\.Rename: its method has parameters and the application has no input schema 'Test\/MFA\.rename\.input'/
+          );
+          // Nor with a model whose module is older than its code
+          User.Metadata = compiled;
+          assert.throws(
+            () => this.setupBehaviorDispatcher(),
+            /Operation User\.Rebuild: its method has parameters and the application has no input schema 'WebdaDemo\/User\.rebuild\.input'/
+          );
         }
       );
     } finally {

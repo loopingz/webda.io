@@ -360,11 +360,14 @@ without schema is reported with a warning at start: its operations do not valida
 The compiler writes an input schema for every method it exposes, even without parameter. A method that has parameters
 and no input schema is therefore one the module does not know yet. It is never registered in silence:
 
-- a service whose class the module declares does not start: `Operation Orders.Refund: its method has parameters and
-  the application has no input schema 'Orders.refund.input' for it, its input is not validated: build the application
-  (webdac build), its webda.module.json is older than its code`;
-- an action of a model or of a behavior, and a service class the module does not declare (a class defined in a test),
-  log the same message as an error, once, and are registered without input validation as before.
+- a service, a model or a behavior whose class the module declares does not start the application:
+  `Operation Orders.Refund: its method has parameters and the application has no input schema 'Orders.refund.input'
+  for it, its input is not validated: build the application (webdac build), its webda.module.json is older than its
+  code`;
+- a class the module does not declare (a service, a model or a behavior defined in a test) logs the same message as an
+  error, once, and is registered without input validation as before.
+
+A parameter with a default value and a rest parameter count as parameters.
 
 The result of an operation is **not** validated by default: the output schema describes the response (OpenAPI,
 GraphQL, gRPC, the generated clients). Set the `operationOutputValidation` application parameter to check it:

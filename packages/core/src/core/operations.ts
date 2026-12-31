@@ -2077,6 +2077,21 @@ export function listFullOperations(): { [key: string]: OperationDefinition } {
 const reportedMissingInputSchemas = new Set<string>();
 
 /**
+ * Tell whether a function declares a parameter
+ *
+ * `length` stops at the first parameter that has a default value and does not count a rest parameter: the source of
+ * the function tells for them.
+ * @param method - the function
+ * @returns true when it declares one
+ */
+export function declaresParameters(method: Function): boolean {
+  if (method.length > 0) return true;
+  const source = Function.prototype.toString.call(method).replace(/\/\*[\s\S]*?\*\//g, "");
+  const open = source.indexOf("(");
+  return open >= 0 && !/^\s*\)/.test(source.substring(open + 1));
+}
+
+/**
  * Report a method that has parameters while the application has no input schema for it: the operation would be
  * registered with `"void"`, take anything and hand the context to its method. The compiler writes an input schema for
  * every method it exposes, so the `webda.module.json` is older than the code, or the class was never compiled
@@ -2096,7 +2111,7 @@ export function reportMissingInputSchema(
   while (typeof (method as any)?.__original === "function") {
     method = (method as any).__original;
   }
-  if (typeof method !== "function" || method.length === 0) {
+  if (typeof method !== "function" || !declaresParameters(method)) {
     return;
   }
   const message =

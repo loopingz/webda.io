@@ -675,6 +675,7 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
     if (this.loaded) {
       await this.persist();
     }
+    await super.stop();
   }
 
   /**

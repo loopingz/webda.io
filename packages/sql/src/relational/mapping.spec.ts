@@ -1,7 +1,8 @@
+import { WebdaError } from "@webda/core";
 import { buildSchemaPlan } from "@webda/sql-schema";
 import type { SchemaModelMetadata } from "@webda/sql-schema";
 import { describe, expect, it } from "vitest";
-import { TableMapping } from "./mapping.js";
+import { MAX_RELATION_DEPTH, TableMapping } from "./mapping.js";
 
 /**
  * Model metadata as compiled in webda.module.json
@@ -379,5 +380,90 @@ describe("TableMapping", () => {
         table("app_post").columns.find(c => c.name === "title")!
       )
     ).toBe("1");
+  });
+
+  it("resolvesRelationPathsAndEnforcesMaxDepth", () => {
+    const chainModels = [
+      model("App/Org", { uuid, name: { type: "string" }, tier: { type: "string" } }),
+      model(
+        "App/Author",
+        { uuid, name: { type: "string" }, org: { type: "string" }, tags: { type: "array", items: { type: "string" } } },
+        {
+          Relations: {
+            links: [
+              { attribute: "org", model: "App/Org", type: "LINK" },
+              { attribute: "tags", model: "App/Tag", type: "LINKS_SIMPLE_ARRAY" }
+            ],
+            queries: [{ attribute: "posts", model: "App/Article", targetAttribute: "author" }]
+          }
+        }
+      ),
+      model(
+        "App/Article",
+        { uuid, title: { type: "string" }, author: { type: "string" } },
+        { Relations: { parent: { attribute: "author", model: "App/Author" } } }
+      ),
+      model("App/Tag", { uuid, label: { type: "string" } }),
+      model(
+        "App/Node",
+        { uuid, label: { type: "string" }, parent: { type: "string" } },
+        { Relations: { links: [{ attribute: "parent", model: "App/Node", type: "LINK" }] } }
+      )
+    ];
+    const chainPlan = buildSchemaPlan(chainModels, { extraColumn: false });
+    const tbl = (name: string) => chainPlan.tables.find(t => t.name === name)!;
+    const articles = new TableMapping(chainPlan, tbl("app_article"));
+    const authors = new TableMapping(chainPlan, tbl("app_author"));
+    const nodes = new TableMapping(chainPlan, tbl("app_node"));
+
+    expect(MAX_RELATION_DEPTH).toBe(4);
+    // Single-segment reference stays on the direct column fast path
+    expect(articles.resolve(["author"])).toMatchObject({
+      kind: "column",
+      column: { name: "author", role: "reference" }
+    });
+    // Single-hop related column
+    const authorName = articles.resolve(["author", "name"]);
+    expect(authorName.kind).toBe("related");
+    if (authorName.kind === "related") {
+      expect(authorName.hops).toHaveLength(1);
+      expect(authorName.hops[0].attribute).toBe("author");
+      expect(authorName.hops[0].targetTable.name).toBe("app_author");
+      expect(authorName.hops[0].targetTypes).toEqual(["App/Author"]);
+      expect(authorName.hops[0].targetUntyped).toBe(true);
+      expect(authorName.target).toMatchObject({ kind: "column", column: { name: "name" } });
+    }
+    // Multi-hop flattened relation path
+    const orgTier = articles.resolve(["author", "org", "tier"]);
+    expect(orgTier.kind).toBe("related");
+    if (orgTier.kind === "related") {
+      expect(orgTier.hops.map(h => h.attribute)).toEqual(["author", "org"]);
+      expect(orgTier.hops.map(h => h.targetTable.name)).toEqual(["app_author", "app_org"]);
+      expect(orgTier.target).toMatchObject({ kind: "column", column: { name: "tier" } });
+    }
+    // Related junction
+    const authorTags = articles.resolve(["author", "tags"]);
+    expect(authorTags.kind).toBe("related");
+    if (authorTags.kind === "related") {
+      expect(authorTags.target).toMatchObject({ kind: "junction", table: { name: "app_author_tags" } });
+    }
+    // OneToMany (query) resolves as mapped
+    const authorPosts = authors.resolve(["posts", "title"]);
+    expect(authorPosts.kind).toBe("mapped");
+    // Unknown target attribute on strict related table throws BadRequest
+    expect(() => articles.resolve(["author", "doesNotExist"])).toThrow(WebdaError.BadRequest);
+    // Self-reference up to MAX_RELATION_DEPTH (4 hops) succeeds, reusing the same mapping
+    const fourHops = nodes.resolve(["parent", "parent", "parent", "parent", "label"]);
+    expect(fourHops.kind).toBe("related");
+    if (fourHops.kind === "related") {
+      expect(fourHops.hops).toHaveLength(4);
+      expect(fourHops.hops.every(h => h.targetMapping === nodes)).toBe(true);
+    }
+    // 5 hops exceeds MAX_RELATION_DEPTH and throws BadRequest
+    expect(() => nodes.resolve(["parent", "parent", "parent", "parent", "parent", "label"])).toThrow(
+      WebdaError.BadRequest
+    );
+    // Empty path returns unknown
+    expect(articles.resolve([])).toEqual({ kind: "unknown" });
   });
 });

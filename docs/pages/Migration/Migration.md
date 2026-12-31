@@ -2891,6 +2891,25 @@ the application uses the Kubernetes API. Before you deploy:
 `Filters_Number`). The schemas keep only the keywords of OpenAPI 3.0: `const` is an `enum` of one value, a type that
 accepts `null` is `nullable`. A client generated from the former document has to be generated again.
 
+## Queries on a DynamoDB index, the change log of offline sync, page tokens
+
+**DynamoDB.** A query with `=` on the hash key of a global index that has a sort key reads that index only when it
+also compares the sort key: an index does not hold the items without its sort attribute, and they were left out of the
+answer. Otherwise the query is a Scan, unless an index on the same hash key without sort key is declared. Declare that
+index, or add `AND sortKey IS NOT NULL` to the query when every item has the attribute. A `null` in a key attribute of
+an index is no longer stored, as for an empty text: it reads back as missing.
+
+**Offline sync.** `Sync.Pull` reads the change log with one query per model, within the scan limits. A store that
+cannot serve `subjectModel = ? AND seq > ? ORDER BY seq` from an index fails the pull with `SYNC_LOG_SCAN` once it
+cannot reach an entry within `maxItems` or `maxTime`, where it read the whole log on each pull. Declare the indexes
+listed in "The store of the change log" of the offline module, or raise the limits with `setScanLimits`.
+
+**Kubernetes.** A client query whose list is over `maxItems` resources or `maxTime` is refused with a `400`; it was
+served in pages after reading every resource. Results without `ORDER BY` come in key order.
+
+**File, Valkey and Kubernetes stores.** The token of a page without `ORDER BY` is the last key read, so an object
+deleted between two pages no longer makes the next page skip one. A numeric token issued before is still read.
+
 ## Offline sync, GraphQL sockets and MCP: the rules of the operations
 
 **Offline sync.** `Sync.Push`, `Sync.Pull` and `Sync.Snapshot` apply the rules of the model operations they stand for

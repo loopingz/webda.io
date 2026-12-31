@@ -1,8 +1,9 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { useApplication, useModel, UuidModel } from "@webda/core";
+import { runWithScanBudget, ScanBudget, useApplication, useModel, UuidModel } from "@webda/core";
 import { WEBDA_TEST } from "@webda/models";
 import {
+  checkPagingUnderDeletes,
   checkAggregation,
   checkCompareAndSet,
   checkConcurrentCreations,
@@ -176,6 +177,36 @@ class ValkeyStoreTest extends WebdaApplicationTest {
     assert.strictEqual(await this.store.client!.hlen(TABLE), 20);
     await repo[WEBDA_TEST].clear();
     assert.strictEqual(await this.store.client!.hlen(TABLE), 0);
+  }
+
+  @test
+  async clientQueryOnALargeTable() {
+    const repo = this.repository();
+    for (let i = 0; i < 5; i++) {
+      await repo.create({ uuid: `q${i}`, count: i });
+    }
+    const warnings: string[] = [];
+    (this.store as any).log = (level: string, message: string) => level === "WARN" && warnings.push(message);
+    const within = (maxItems: number, query: string) =>
+      runWithScanBudget(new ScanBudget({ maxItems, maxTime: 60_000 }), () => repo.query(query));
+    // A query of the application, or of a client on a table within its budget
+    await repo.query("count >= 0");
+    assert.strictEqual((await within(5, "count >= 0")).results.length, 5);
+    assert.deepStrictEqual(warnings, []);
+    // The budget stops the evaluation, not the read of the hash: reported once
+    const page = await within(3, "count >= 0");
+    assert.deepStrictEqual(
+      page.results.map((item: Item) => item.uuid),
+      ["q0", "q1", "q2"]
+    );
+    assert.strictEqual((await within(3, `count >= 0 OFFSET "${page.continuationToken}"`)).results[0].uuid, "q3");
+    assert.strictEqual(warnings.length, 1);
+    assert.match(warnings[0], /holds 5 objects, more than a client query reads \(3\)/);
+  }
+
+  @test
+  async pagesSurviveDeletes() {
+    await checkPagingUnderDeletes(this.repository());
   }
 
   @test

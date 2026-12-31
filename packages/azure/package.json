@@ -28,7 +28,7 @@
     "package.json"
   ],
   "author": "loopingz",
-  "license": "LGPL-3.0-only",
+  "license": "MIT",
   "bugs": {
     "url": "https://github.com/loopingz/webda.io/issues"
   },
@@ -46,7 +46,6 @@
     "@azure/service-bus": "^7.10.0",
     "@azure/storage-blob": "^12.34.0",
     "@webda/core": "workspace:*",
-    "@webda/models": "workspace:*",
     "@webda/oci": "workspace:*",
     "@webda/ql": "workspace:*",
     "@webda/utils": "workspace:*",

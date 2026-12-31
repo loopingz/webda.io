@@ -82,7 +82,8 @@ export default class ValkeyStore<K extends ValkeyStoreParameters = ValkeyStorePa
   protected table = new ValkeyTable(
     () => requireValkey(this.client),
     () => this.parameters.table ?? this.getName(),
-    () => this.parameters.maxRetries as number
+    () => this.parameters.maxRetries as number,
+    message => this.log("WARN", message)
   );
 
   /**

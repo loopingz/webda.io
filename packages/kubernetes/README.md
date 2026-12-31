@@ -7,7 +7,7 @@ This module is part of Webda Application Framework that allows you to quickly de
 ![CI](https://github.com/loopingz/webda.io/workflows/CI/badge.svg)
 [![npm](https://img.shields.io/npm/v/@webda/kubernetes)](https://www.npmjs.com/package/@webda/kubernetes)
 
-[![Join the chat at https://gitter.im/loopingz/webda](https://badges.gitter.im/loopingz/webda.svg)](https://gitter.im/loopingz/webda?utm_source=badge&utm_medium=badge&utm_campaign=pr-badge&utm_content=badge)
+[![GitHub Discussions](https://img.shields.io/github/discussions/loopingz/webda.io)](https://github.com/loopingz/webda.io/discussions)
 [![codecov](https://codecov.io/gh/loopingz/webda.io/branch/main/graph/badge.svg?token=8N9DNM3K3O)](https://codecov.io/gh/loopingz/webda.io)
 [![SonarCloud.io](https://sonarcloud.io/api/project_badges/measure?project=loopingz_webda.io&metric=alert_status)](https://sonarcloud.io/summary/new_code?id=loopingz_webda.io)
 ![CodeQL](https://github.com/loopingz/webda.io/workflows/CodeQL/badge.svg)
@@ -226,6 +226,11 @@ These commands, and `webda kubernetes cronExport`, need no service in the config
 Kubernetes is not a database: use it for configuration-like models (tens to thousands of objects, at most ~1.5 MiB
 each). A label field must hold label-compatible values; resources created with kubectl need the labels too to be found
 by a query on them.
+
+Each page of a query lists the resources of the model, 500 per request to the API server, or the ones a `=` or `IN` on
+its `labelFields` keeps: a page costs the whole list, whatever its `LIMIT`. The query of a client is refused with a
+`400` when that list holds more resources than its [limits](../../docs/pages/Modules/core/Stores.md#work-done-for-a-client-query) let it read (`maxItems`), or takes longer than
+`maxTime`: a list cannot be continued from where it stopped. Filter on a label field to shorten it.
 
 ### KubernetesOperator (reconcile models)
 

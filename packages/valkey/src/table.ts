@@ -1,5 +1,5 @@
-import { WebdaError } from "@webda/core";
-import { WEBDA_TEST } from "@webda/models";
+import { scanBudget, WebdaError } from "@webda/core";
+import { keyOrderPaging, WEBDA_TEST } from "@webda/models";
 import { AsyncLocalStorage } from "node:async_hooks";
 import type { ValkeyClient } from "./connection.js";
 
@@ -67,6 +67,11 @@ return 1
  * The fields of a table as a map, for the code that runs inside an operation
  */
 class TableMap extends Map<string, string> {
+  /** The fields are listed by name: a page of a query continues after the last field of the one before */
+  readonly placeOf = keyOrderPaging.placeOf;
+  /** See {@link placeOf} */
+  readonly after = keyOrderPaging.after;
+
   /**
    * Create the map of a table
    * @param views - gives the view of the running operation
@@ -177,17 +182,21 @@ export class ValkeyTable {
   private readonly shared = new WeakMap<object, object>();
   /** The operations of this process that lost a write wait for each other, not to lose again to one another */
   private turn: Promise<void> = Promise.resolve();
+  /** The table was reported as larger than what a client query reads */
+  private reported = false;
 
   /**
    * Create a table
    * @param client - gives the connection
    * @param key - gives the key of the hash
    * @param maxRetries - gives how many times an operation runs again when another writer changed what it read
+   * @param warn - logs a warning
    */
   constructor(
     private readonly client: () => ValkeyClient,
     private readonly key: () => string,
-    private readonly maxRetries: () => number
+    private readonly maxRetries: () => number,
+    private readonly warn: (message: string) => void
   ) {}
 
   /**
@@ -211,7 +220,17 @@ export class ValkeyTable {
    */
   protected async refresh(view: TableView): Promise<TableView> {
     if (view.full || view.needsAll) {
-      return newView(new Map(Object.entries(await this.client().hgetall(this.key()))), true);
+      const fields = new Map(Object.entries(await this.client().hgetall(this.key())));
+      const limits = scanBudget()?.limits;
+      // The budget of a client query counts the objects evaluated: it cannot bound the read of the hash
+      if (limits && fields.size > limits.maxItems && !this.reported) {
+        this.reported = true;
+        this.warn(
+          `The table '${this.key()}' holds ${fields.size} objects, more than a client query reads (${limits.maxItems}): ` +
+            "each page of a query reads them all and an ORDER BY is refused. Move the models that clients query to a database"
+        );
+      }
+      return newView(fields, true);
     }
     return newView(await this.read([...new Set([...view.loaded.keys(), ...view.assumed, ...view.writes.keys()])]));
   }

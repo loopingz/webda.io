@@ -24,39 +24,11 @@
     "codemod": "jscodeshift --parser=ts --extensions=tsx,ts -t ../codemod/current.mjs src"
   },
   "dependencies": {
-    "@types/json-schema": "^7.0.15",
     "@webda/core": "workspace:*",
     "@webda/models": "workspace:*",
     "@webda/ql": "workspace:*",
     "@webda/workout": "workspace:*",
-    "accept-language": "^3.0.20",
-    "ajv": "^8.20.0",
-    "ajv-formats": "^3.0.1",
-    "antlr4ts": "0.5.0-alpha.4",
-    "bcryptjs": "^3.0.3",
-    "cookie": "^2.0.2",
-    "dateformat": "^5.0.5",
-    "deepmerge-ts": "^8.0.3",
-    "glob": "^15.0.9",
-    "global": "^4.4.0",
-    "json-schema": "^0.4.0",
-    "jsonc-parser": "^3.3.1",
-    "jsonpath": "^1.3.0",
-    "jsonwebtoken": "^9.0.3",
-    "merge": "^2.1.1",
-    "mime-types": "^3.0.2",
-    "node-cron": "^4.6.0",
-    "node-machine-id": "^1.1.12",
-    "openapi-types": "^13.1.1",
-    "password-prompt": "^1.1.3",
-    "pem-jwk": "^2.0.0",
-    "prom-client": "^15.1.3",
-    "sanitize-html": "^2.19.0",
-    "semver": "^7.8.6",
-    "stream-buffers": "^3.0.3",
-    "ts-method-cache": "^3.3.1",
-    "uri-templates": "^0.2.0",
-    "yaml": "^2.9.1"
+    "password-prompt": "^1.1.3"
   },
   "devDependencies": {
     "@types/node": "26.6.12",
@@ -89,5 +61,5 @@
   "engines": {
     "node": "^24.24.0 || >=26.15.0"
   },
-  "license": "LGPL-3.0-only"
+  "license": "MIT"
 }

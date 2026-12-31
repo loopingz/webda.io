@@ -805,7 +805,7 @@ webda debug  # Starts the app on port 18080 with hot reload, debug dashboard on 
 - **Main Documentation**: https://webda.io/docs
 - **GitHub Repository**: https://github.com/loopingz/webda.io
 - **GitHub Issues**: https://github.com/loopingz/webda.io/issues
-- **Gitter Chat**: https://gitter.im/loopingz/webda
+- **Community Discussions**: https://github.com/loopingz/webda.io/discussions
 - **Sample Application**: [sample-app/](sample-app/)
 
 ## Quick Reference: File Locations

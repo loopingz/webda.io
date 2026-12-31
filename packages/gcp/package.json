@@ -31,7 +31,7 @@
     "package.json"
   ],
   "author": "abalam666",
-  "license": "LGPL-3.0-only",
+  "license": "MIT",
   "bugs": {
     "url": "https://github.com/loopingz/webda.io/issues"
   },

@@ -112,6 +112,7 @@ export {
   scanBudget,
   collect,
   InvalidPageTokenError,
+  keyOrderPaging,
   keyToken,
   readPageToken,
   ScanBudget,

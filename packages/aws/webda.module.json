@@ -916,7 +916,7 @@
                 "type": "string"
               },
               "sort": {
-                "description": "Range key of the index",
+                "description": "Range key of the index\n\nAn item without it is not in the index: the index is read only by a query that compares this attribute",
                 "type": "string"
               }
             },

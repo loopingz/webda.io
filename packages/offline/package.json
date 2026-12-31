@@ -43,8 +43,7 @@
     "@webda/core": "workspace:*",
     "@webda/models": "workspace:*",
     "@webda/ql": "workspace:*",
-    "@webda/versioning": "workspace:*",
-    "@webda/workout": "workspace:*"
+    "@webda/versioning": "workspace:*"
   },
   "devDependencies": {
     "@types/node": "26.6.12",
@@ -75,5 +74,5 @@
   "engines": {
     "node": "^24.24.0 || >=26.15.0"
   },
-  "license": "LGPL-3.0-only"
+  "license": "MIT"
 }

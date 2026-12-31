@@ -261,6 +261,7 @@ export class PrometheusService<T extends PrometheusParameters = PrometheusParame
     this.http?.close();
     this.http = undefined;
     this.unsubscribe.splice(0).forEach(off => off());
+    await super.stop();
   }
 
   /**

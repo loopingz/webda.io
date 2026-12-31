@@ -45,6 +45,10 @@ jobs:
       - name: Check published package files
         run: node --test scripts/check-package-files.test.mjs
 
+      # Published packages must not accumulate unused runtime dependencies
+      - name: Check unused runtime dependencies
+        run: node --test scripts/check-unused-deps.test.mjs
+
       - name: Check formatting
         run: pnpm run format
 

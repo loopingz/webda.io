@@ -36,7 +36,7 @@
     "typescript": "7.1.2"
   },
   "type": "module",
-  "license": "LGPL-3.0-only",
+  "license": "MIT",
   "webda": {
     "namespace": "OidcTrust"
   }

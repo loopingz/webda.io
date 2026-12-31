@@ -56,7 +56,7 @@ Error
 
 ### Throwing standard errors
 
-```typescript
+```typescript fragment
 import { WebdaError } from "@webda/core";
 
 // Not found
@@ -93,7 +93,7 @@ throw new WebdaError.TooManyRequests("Rate limit exceeded — please try again l
 
 ### Redirect
 
-```typescript
+```typescript fragment
 // Redirect to login page
 throw new WebdaError.Redirect("Login required", "https://example.com/login");
 ```

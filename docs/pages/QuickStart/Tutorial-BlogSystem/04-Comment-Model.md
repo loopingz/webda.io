@@ -15,7 +15,7 @@ sidebar_label: "04 — Comment Model"
 
 ### 1. Create `src/models/Comment.model.ts`
 
-```typescript title="src/models/Comment.model.ts"
+```typescript fragment title="src/models/Comment.model.ts"
 import { UuidModel, ManyToOne } from "@webda/models";
 import type { User } from "./User.model.js";
 import type { Post } from "./Post.model.js";
@@ -95,18 +95,20 @@ export class Comment extends UuidModel {
 
 ### 2. Declare the other sides
 
-```typescript title="src/models/Post.model.ts (additions)"
+```typescript fragment title="src/models/Post.model.ts (additions)"
 import { Contains, ManyToOne, Model, WEBDA_PRIMARY_KEY } from "@webda/models";
 import type { Comment } from "./Comment.model.js";
 
 export class Post extends Model {
+  [WEBDA_PRIMARY_KEY] = ["slug"] as const;
+  slug!: string;
   // ...
   author!: ManyToOne<User>;
   comments!: Contains<Comment>;
 }
 ```
 
-```typescript title="src/models/User.model.ts (additions)"
+```typescript fragment title="src/models/User.model.ts (additions)"
 import type { Comment } from "./Comment.model.js";
 
 export class User extends UuidModel {

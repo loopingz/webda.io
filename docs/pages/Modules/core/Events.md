@@ -43,7 +43,7 @@ Available Core events:
 
 Every model Repository emits typed events around CRUD operations. App code listens through `useRepository(Model)` (stores are internal):
 
-```typescript
+```typescript fragment
 import { useRepository } from "@webda/core";
 
 const posts = useRepository(Post);
@@ -83,6 +83,8 @@ export class PostEvents<T extends Post> {
 export class Post extends Model {
   [WEBDA_PRIMARY_KEY] = ["slug"] as const;
   [WEBDA_EVENTS]: ModelEvents<this> & PostEvents<this>;
+  slug!: string;
+  status!: "draft" | "published";
 
   async publish(): Promise<void> {
     this.status = "published";
@@ -94,7 +96,7 @@ export class Post extends Model {
 
 Listen on the repository:
 
-```typescript
+```typescript fragment
 Post.getRepository().on("Publish", ({ post }) => {
   console.log("Published:", post.slug);
 });
@@ -102,11 +104,16 @@ Post.getRepository().on("Publish", ({ post }) => {
 
 ## Service-level events
 
-Services can emit their own events using `this.emit()`:
+Services can emit their own events using `this.emit()`. The events and their payload are the second type argument of
+`Service`:
 
-```typescript
+```typescript fragment
+type NotificationEvents = {
+  "Notification.Sent": { to: string; message: string; timestamp: number };
+};
+
 @Bean
-export class NotificationService extends Service {
+export class NotificationService extends Service<ServiceParameters, NotificationEvents> {
   async send(to: string, message: string): Promise<void> {
     // ... send
     this.emit("Notification.Sent", { to, message, timestamp: Date.now() });

@@ -15,7 +15,7 @@ sidebar_label: "03 — Post Model"
 
 ### 1. Create `src/models/Post.model.ts`
 
-```typescript title="src/models/Post.model.ts"
+```typescript fragment title="src/models/Post.model.ts"
 import { ManyToOne, Model, WEBDA_PRIMARY_KEY } from "@webda/models";
 import type { User } from "./User.model.js";
 import { Operation } from "@webda/core";
@@ -157,7 +157,7 @@ export class Post extends Model {
 
 ### 2. Add the reverse relation on `User`
 
-```typescript title="src/models/User.model.ts (additions)"
+```typescript fragment title="src/models/User.model.ts (additions)"
 import { UuidModel, OneToMany, WEBDA_EVENTS, ModelEvents } from "@webda/models";
 import type { Post } from "./Post.model.js";
 
@@ -183,9 +183,7 @@ Related models are imported with `import type`: the compiler reads the types, an
 
 **`@Operation()` on an instance method** — becomes the operation `Post.Publish`, exposed as `PUT /posts/{slug}/publish`. The post is loaded from the key in the URL, `canAct(context, "publish")` is asked, then the method runs on that post.
 
-:::caution Instance operation arguments
-In 4.0.0-beta.6, an instance operation does not receive the body fields as method arguments: `destination` gets the whole request body. Read the input from the context instead, as `follow` does on [page 06](./06-UserFollow.md): `const { destination } = await useContext<OperationContext<{ destination: string }>>().getInput();`. Static operations (`User.register`, `User.login`) and service operations do receive their arguments.
-:::
+An instance operation receives its typed parameters from the request body, like a static one: `publish` is called with the `destination` of `{ "destination": "linkedin" }`. To read the whole input, or the caller, use `useContext()` as `follow` does on [page 06](./06-UserFollow.md).
 
 :::note Binaries
 The sample's `Post` also has `mainImage: Binary<{ width: number; height: number }>` and `images: Binaries<…>` attachments, stored by a `Webda/FileBinary` service. They are left out of this tutorial.

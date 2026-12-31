@@ -12,8 +12,8 @@ Services are the primary building block of Webda application logic. Every servic
 ```typescript
 import { Service, ServiceParameters } from "@webda/core";
 
-// 1. Define typed configuration
-interface MyServiceParameters extends ServiceParameters {
+// 1. Define typed configuration: a class, so that `webdac build` generates its schema and its defaults apply
+class MyServiceParameters extends ServiceParameters {
   apiUrl: string;
   maxRetries?: number;
 }
@@ -38,7 +38,7 @@ export class MyService extends Service<MyServiceParameters> {
 
 `@Bean` registers a class as an auto-discovered singleton service. The framework instantiates it automatically when the application starts.
 
-```typescript
+```typescript fragment
 import { Bean } from "@webda/core";
 
 @Bean
@@ -67,11 +67,11 @@ export class OrderService extends Service {
 
   // Inject from configuration parameter value, with a default service name
   @Inject("notificationServiceName", "NotificationService")
-  notifier: NotificationService;
+  notifier: Service;
 
   // Optional injection (does not throw if service is missing)
   @Inject("CacheService", undefined, true)
-  cache?: CacheService;
+  cache?: Service;
 }
 ```
 
@@ -87,7 +87,7 @@ export class OrderService extends Service {
 
 `@Route` registers a service method as an HTTP endpoint:
 
-```typescript
+```typescript fragment
 import { Service, Route, WebContext } from "@webda/core";
 import { Bean } from "@webda/core";
 
@@ -150,7 +150,7 @@ export class ReportService extends Service {
 
 Define your service's configuration shape by extending `ServiceParameters`:
 
-```typescript
+```typescript fragment
 import { ServiceParameters } from "@webda/core";
 
 export class PublisherParameters extends ServiceParameters {
@@ -174,7 +174,7 @@ Defaults are `@default` tags, applied before the `load()` of the class: see
 
 From anywhere in a request handler or service method:
 
-```typescript
+```typescript fragment
 import { useService, useDynamicService } from "@webda/core";
 
 // Typed access
@@ -208,7 +208,7 @@ Services (other than `@Bean`) must be declared in config:
 
 Use the `log(level, ...args)` method of `Service`:
 
-```typescript
+```typescript fragment
 @Bean
 export class MyService extends Service {
   async doWork(): Promise<void> {

@@ -1466,9 +1466,25 @@ export class ModelRefCustomMap<T extends Storable, K> extends ModelRefCustom<T, 
 }
 
 /**
- * One item of a {@link ModelsMapped}: the copied attributes of a model, and its `uuid`
+ * What a {@link ModelsMapped} item holds for an attribute: the JSON form of a link (the key of its target, or its
+ * stored data), any other value as it is
  */
-export type ModelMapped<T extends Storable, L extends keyof T> = Readonly<Omit<Pick<T, L>, "uuid"> & { uuid: string }>;
+export type ModelMappedValue<V> = V extends ModelLinker | ModelRef<any>
+  ? V extends { toJSON: () => infer R }
+    ? R
+    : V
+  : V extends Record<string, ModelRef<any>>
+    ? { [Key in keyof V]: ModelMappedValue<V[Key]> }
+    : V;
+
+/**
+ * One item of a {@link ModelsMapped}: the copied attributes of a model, and its `uuid`
+ *
+ * A copied link is its key, not a link: `item.employer` is `"c1"`, read the target with `Company.ref(item.employer)`.
+ */
+export type ModelMapped<T extends Storable, L extends keyof T> = Readonly<
+  { [A in keyof Omit<Pick<T, L>, "uuid">]: ModelMappedValue<Omit<Pick<T, L>, "uuid">[A]> } & { uuid: string }
+>;
 
 /**
  * Copies of the models that link to this one: for each of them, the attributes `L` and its `uuid`

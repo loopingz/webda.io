@@ -92,10 +92,11 @@ interface AllowedOrigin {
 /**
  * CORS filter on the request `Origin` header
  *
- * Each entry is an origin compared exactly (scheme, host, port; host case-insensitively), not a regular
- * expression: `https://ui.example.com`, `http://localhost:5173`. A `*.` host prefix matches the subdomains
- * only (`https://*.example.com` accepts `https://a.example.com`, not `https://example.com`), and `"*"` accepts
- * any origin. The opaque `null` origin is never accepted.
+ * Each entry is an origin compared exactly (scheme, host, port; host case-insensitively): `https://ui.example.com`,
+ * `http://localhost:5173`. A `*.` host prefix matches the subdomains only (`https://*.example.com` accepts
+ * `https://a.example.com`, not `https://example.com`), and `"*"` accepts any origin. An entry prefixed with `regex:`
+ * is a regular expression that must match the whole origin, as browsers write it (lowercase host, no default port).
+ * The opaque `null` origin is never accepted.
  *
  * @category CoreFeatures
  */
@@ -106,6 +107,10 @@ export class CorsOriginFilter implements CORSFilter<IWebContext> {
    * Origins
    */
   protected origins: AllowedOrigin[] = [];
+  /**
+   * Patterns of the `regex:` entries
+   */
+  protected patterns: RegExp[] = [];
 
   /**
    * Create a new CorsOriginFilter instance
@@ -117,13 +122,25 @@ export class CorsOriginFilter implements CORSFilter<IWebContext> {
         this.any = true;
         continue;
       }
+      if (typeof entry === "string" && entry.startsWith("regex:")) {
+        try {
+          this.patterns.push(RegExpValidator.getRegExp(entry.substring("regex:".length)));
+        } catch (err) {
+          useLog("WARN", `Ignoring invalid CORS origin '${entry}': not a regular expression, ${err.message}`);
+        }
+        continue;
+      }
       const wildcard = /^[a-z][a-z0-9+.-]*:\/\/\*\./i.test(entry);
       const url = CorsOriginFilter.parse(wildcard ? entry.replace("://*.", "://") : entry);
       if (!url) {
         useLog(
           "WARN",
           `Ignoring invalid CORS origin '${entry}': write the origin of the pages with its scheme and without path, ` +
-            "such as https://ui.example.com"
+            "such as https://ui.example.com" +
+            // Webda 3 read every entry of `csrfOrigins` as a regular expression
+            (/[\\^$()|[\]+?]|\.\*/.test(entry)
+              ? ", or prefix a regular expression with 'regex:', such as regex:https://.*\\.example\\.com"
+              : "")
         );
         continue;
       }
@@ -160,7 +177,7 @@ export class CorsOriginFilter implements CORSFilter<IWebContext> {
     if (!origin || origin === "null") return false;
     const url = CorsOriginFilter.parse(origin);
     if (!url) return false;
-    if (this.any) return true;
+    if (this.any || this.patterns.some(pattern => pattern.test(url.origin))) return true;
     return this.origins.some(allowed => {
       if (allowed.protocol !== url.protocol || allowed.port !== url.port) return false;
       return allowed.wildcard ? url.hostname.endsWith(`.${allowed.hostname}`) : url.hostname === allowed.hostname;

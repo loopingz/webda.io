@@ -48,6 +48,20 @@ them, `"https://*.example.com"` for the subdomains and `"*"` for any origin. The
 is the same as its `url`. An entry that is not an origin (a host without its scheme, a path, another object) is ignored:
 the application logs a warning that names it, and the pages of that site cannot call the API.
 
+An entry prefixed with `regex:` is a regular expression, for the origins that the other forms cannot describe:
+
+```json
+{
+  "parameters": {
+    "website": ["https://ui.example.com", "regex:https://(beta|pr\\d+)\\.ui\\.example\\.com"]
+  }
+}
+```
+
+It must match the whole `Origin` header: the scheme, the host in lowercase, and the port unless it is the default one.
+It is never compared with the host of the API. Escape the dots, and keep one before the domain: `regex:https://.*example\\.com`
+also accepts `https://evilexample.com`.
+
 ## Requests sent by another site
 
 A browser adds the session cookie and the client certificate to a request by itself, whichever page asked for it. The
@@ -61,7 +75,7 @@ upgrade. It is accepted when its `Origin` header is:
 - the origin of the API itself (scheme, host and port of the request, as seen through the trusted proxies);
 - an origin accepted by a CORS filter, such as the `website` parameter;
 - an origin of the `csrfOrigins` parameter. Same syntax as `website` (`https://forms.example.com`,
-  `https://*.example.com`). These origins may send requests, for instance a form posted to the API, but get no CORS
+  `https://*.example.com`, `regex:...`). These origins may send requests, for instance a form posted to the API, but get no CORS
   header: their pages cannot read the answers.
 
 Any other origin, `Origin: null` included, gets a 403 before the route runs. The decision does not depend on the

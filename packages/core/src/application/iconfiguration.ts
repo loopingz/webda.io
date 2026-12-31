@@ -150,7 +150,8 @@ export type UnpackedConfiguration = {
     /**
      * Origins allowed to call the API from a browser (CORS), matched on the request `Origin` header
      *
-     * Exact origins, `https://*.example.com` for the subdomains, or "*" for any origin
+     * Exact origins, `https://*.example.com` for the subdomains, `regex:` followed by a regular expression matching
+     * the whole origin, or "*" for any origin
      *
      * {@link CorsOriginFilter}
      */

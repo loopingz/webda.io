@@ -243,6 +243,75 @@ class RouterCorsTest extends WebdaApplicationTest {
   }
 
   @test
+  async corsOriginFilterRegex() {
+    const filter = new CorsOriginFilter([
+      "regex:https://(beta|pr\\d+)\\..*\\.example\\.com",
+      "regex:^http://localhost:\\d+$",
+      "https://ui.example.org"
+    ]);
+    assert.ok(filter.matches("https://beta.kite.example.com"));
+    assert.ok(filter.matches("https://pr12.kite.example.com"));
+    assert.ok(filter.matches("http://localhost:5173"));
+    assert.ok(filter.matches("https://ui.example.org"));
+    // Compared in the form of a browser: lowercase host, no default port
+    assert.ok(filter.matches("https://Beta.Kite.Example.com:443"));
+    // The whole origin must match, scheme and port included
+    assert.ok(!filter.matches("https://kite.example.com"));
+    assert.ok(!filter.matches("http://beta.kite.example.com"));
+    assert.ok(!filter.matches("https://beta.kite.example.com:8443"));
+    assert.ok(!filter.matches("https://beta.kite.example.com.evil.com"));
+    assert.ok(!filter.matches("https://evil.com/https://beta.kite.example.com"));
+    // Each alternative is anchored
+    const alternatives = new CorsOriginFilter("regex:https://a\\.io|https://b\\.io");
+    assert.ok(alternatives.matches("https://b.io"));
+    assert.ok(!alternatives.matches("https://a.io.evil.com"));
+    // Neither the opaque origin nor another scheme, whatever the pattern
+    const all = new CorsOriginFilter("regex:.*");
+    assert.ok(all.matches("https://a.io"));
+    assert.ok(!all.matches("null"));
+    assert.ok(!all.matches("chrome-extension://abc"));
+    assert.ok(!all.matches(undefined));
+  }
+
+  @test
+  async corsOriginFilterRegexWarnings() {
+    const logger = new MemoryLogger(useWorkerOutput(), "WARN");
+    let filter: CorsOriginFilter;
+    let messages: string[];
+    try {
+      filter = new CorsOriginFilter(["regex:https://(", ".*\\.example\\.com", "example.com", "https://ok.example.com"]);
+      messages = logger.getLogs().map(l => l.log?.args.join(" "));
+    } finally {
+      logger.close();
+    }
+    // An entry that cannot be read allows nothing, the others apply
+    assert.ok(filter.matches("https://ok.example.com"));
+    assert.ok(!filter.matches("https://a.example.com"));
+    assert.strictEqual(messages.length, 3);
+    assert.match(messages[0], /Ignoring invalid CORS origin 'regex:https:\/\/\('.*regular expression/);
+    // A Webda 3 pattern is told how to be written, a host without scheme is not
+    assert.match(messages[1], /'regex:'/);
+    assert.doesNotMatch(messages[2], /regex:/);
+  }
+
+  @test
+  async csrfOriginsRegexIgnoresHost() {
+    // Webda 3 also compared the patterns with the host of the API, which accepted the pages of every site
+    const router = new Router(
+      "CsrfRegexRouter",
+      new RouterParameters().load({ csrfOrigins: "regex:https://.*\\.example\\.com" })
+    );
+    router.resolve();
+    const post = (origin: string) => {
+      const ctx = new WebContext(new HttpContext("api.example.com", "POST", "/any", "https", 443, { Origin: origin }));
+      ctx.newSession().login("u1", "i1");
+      return router.checkRequest(ctx);
+    };
+    assert.strictEqual(await post("https://forms.example.com"), true);
+    assert.strictEqual(await post("https://evil.org"), false);
+  }
+
+  @test
   async websiteParameterRegistersOriginFilter() {
     const router = new Router("Router2", new RouterParameters().load({ website: ["https://ui.example.com"] }));
     this.registerService(router);

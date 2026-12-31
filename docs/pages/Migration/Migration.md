@@ -1445,9 +1445,12 @@ What to check:
   another origin. Listing the public origin in `csrfOrigins` works too.
 - A client that is not a browser but sends an `Origin` header must send the origin of the API or an allowed one, or
   none.
-- `csrfOrigins` was a parameter of the HTTP server that nothing read, documented as a list of regular expressions.
-  It is now read by the router, as global parameter or parameter of the `Router` service, with the syntax of
-  `website`: exact origins and `https://*.example.com`.
+- `csrfOrigins` was a list of regular expressions in Webda 3, and nothing read it in the first versions of Webda 4. It
+  is now read by the router, as global parameter or parameter of the `Router` service, with the syntax of `website`:
+  exact origins, `https://*.example.com`, and regular expressions prefixed with `regex:`. Add the prefix and the scheme
+  to yours: `".*\\.example\\.com"` becomes `"regex:https://.*\\.example\\.com"`. Without the prefix they are ignored, with
+  a warning. Webda 3 also compared them with the host of the API, so a pattern matching this host accepted the pages of
+  **every** site: only the `Origin` header is compared now, list all the sites that post to the API.
 - The Lambda and Azure Functions servers no longer answer 401 to an `Origin` the CORS filters do not accept: the
   router decides, as with the HTTP server. A state-changing request gets a 403, a read is answered without CORS
   headers, a preflight gets a 404; the API's own origin and `csrfOrigins` are accepted.

@@ -114,7 +114,7 @@ the encrypted values written since, see [Upgrade and rollback](../Concepts/Servi
 
 - Users whose session cookie is older than 7 days [log in again](#session-cookies-expire-and-can-be-ended).
 - Once you will not go back: remove `hashing.algorithm`, run `webda crypto reencrypt`, then set
-  `legacyEncryption: false` and `legacyTokens: false` (the v4 defaults). Schedule `webda crypto reencrypt` once per
+  `legacyEncryption: false` and `legacyTokens: false` (both default to `true`). Schedule `webda crypto reencrypt` once per
   [rotation period](#keys-of-the-cryptoservice-rotate-and-end).
 - End the access of the [users deleted before](#deleted-users), and ask the users to verify the
   [addresses never verified](#existing-unverified-accounts).
@@ -126,24 +126,31 @@ the encrypted values written since, see [Upgrade and rollback](../Concepts/Servi
   [former rights](#rights-of-the-service-account).
 - Only with encrypted values in YAML: move the data to a new key, and remove the former text.
 
-## Hardened-by-Default Changes in Webda 4.0
+## Security defaults to check in Webda 4.0
 
-Before `4.0.0` GA, several security-sensitive defaults were tightened so fresh deployments start hardened without extra
-configuration. If you are upgrading from Webda 3 or an early `4.0.0-rc`, note these defaults:
+Several security settings keep, by default, the value that lets an application upgraded from Webda 3 start: the
+hardened value is the one to set once the migration is over. Go through this list after the upgrade, and for a new
+application before its first deployment:
 
-| Area | Setting | New v4 Default | Previous / Upgrade Action |
+| Area | Setting | Default in v4 | What to set for production |
 | --- | --- | --- | --- |
-| **Crypto** | `CryptoService.legacyTokens` | `false` | Set `true` only during an active v3→v4 migration until legacy keys expire. |
-| **Crypto** | `CryptoService.legacyEncryption` | `false` | Set `true` only until `webda crypto reencrypt` finishes, then return to `false`. |
-| **Auth** | `Authentication.compatibility.v3` | `false` | Set `{ "v3": true }` only while migrating v3 `Ident` / `__password` rows via `webda auth migrate`. |
+| **Crypto** | `CryptoService.legacyTokens` | `true` | Set `false` once the tokens and HMACs issued by the earlier version are not needed any more: they are refused at once. An application that starts on Webda 4 sets it from its first start. |
+| **Crypto** | `CryptoService.legacyEncryption` | `true` | Set `false` once no instance of the earlier version runs and `webda crypto reencrypt` completed. An application that starts on Webda 4 sets it from its first start. |
+| **Auth** | `Authentication.compatibility.v3` | `{ "v3": true }` | Set `{ "v3": false }` once the report of `webda auth migrate` is clean, see [the migration of the authentication data](./Authentication-v3-to-v4.md). An application that starts on Webda 4 sets it from its first start. |
 | **HTTP Server** | `HttpServer.maxConnections` | `1000` | Caps concurrent connections per process; set `0` to disable the cap. |
-| **Containers** | `ContainerDeployer.user` | `"1000:1000"` | Built OCI images run as non-root by default; set `""` only if you explicitly need the base image user. |
+| **Containers** | `ContainerDeployer.user` | not set: the user of the base image, `root` for the default `node:26-slim` | Set `"1000:1000"` (the `node` user of the Node.js images) to run the image as a user that is not `root`. |
 | **Cloud Storage** | `S3Binary` / `StorageService` `allowedEndpoints` | Fail-closed (empty) | Custom S3/GCS endpoints must be listed explicitly in `allowedEndpoints` to prevent SSRF/credential leakage. |
-| **OIDC** | `OIDCVerifier` `jwks_uri` | HTTPS only for HTTPS issuers | `http://localhost` / `127.0.0.1` `jwks_uri` is only accepted when the configured `issuer` is itself loopback `http://`. |
+| **OIDC** | `OIDCVerifier` `jwks_uri` | `https://`, or `http://` for a loopback host | Nothing to set. An `http://` `jwks_uri` is accepted for `localhost`, `127.0.0.1` and `[::1]`, whatever the scheme of the issuer, and refused for any other host. |
+| **HTTP Server** | `HttpServer.trustedProxies` | `[]` | List the proxies in front of the application: a request with `X-Forwarded-*` headers from another address is answered `400`, it is not served with the headers ignored. |
 | **Passwords** | `Password` max byte length | `1024` bytes (`72` for bcrypt) | Rejects oversized passwords before KDF execution to prevent CPU/memory DoS. |
-| **License** | All `@webda/*` packages | `MIT` | Relicensed to MIT across the workspace. |
 
-See the [Production Hardening Checklist](../Security/ProductionHardening.md) for the full production verification list.
+The model that holds the keys of the `CryptoService` is `Webda/RegistryEntry`: map it to a store that every instance
+reaches.
+
+The `@webda/*` packages are published under the `LGPL-3.0-only` licence.
+
+See the [Production Hardening Checklist](../Security/ProductionHardening.md) for the security settings and
+[Running in production](../Deployments/Production.md) for the operational ones.
 
 ## Exposure of the models
 

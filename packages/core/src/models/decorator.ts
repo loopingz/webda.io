@@ -168,17 +168,3 @@ export function applyMask(value: unknown, mask?: string): unknown {
   }
   return result;
 }
-
-/**
- * Refused: it never encrypted anything (it only prefixed the value with "ENCRYPTED:")
- *
- * Declaring a field with it throws when the class is defined, so a field is not believed encrypted while it
- * is stored in clear. Declare the field as `EncryptedField<T>` (`Webda/Encrypted` behavior), encrypted with
- * the CryptoService.
- * @deprecated use the {@link EncryptedField} behavior (`field: EncryptedField<T>`)
- */
-export const Encrypted = createPropertyDecorator((context: ClassFieldDecoratorContext) => {
-  throw new Error(
-    `@Encrypted does not encrypt (field ${String(context.name)}): declare the field as EncryptedField<T>, encrypted with the CryptoService`
-  );
-});

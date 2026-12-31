@@ -588,8 +588,6 @@ one (and replaced in the store, when the field is an attribute of a stored model
 value of a previous version or bound to a former name of the model stays as it is),
 and `webda crypto reencrypt` does it for the
 values nobody reads, see [key rotation](../Concepts/Services/CryptoService.md#rotation). Declare it like any behavior: `secret: EncryptedField<MyType>;`.
-The deprecated `@Encrypted` field decorator never encrypted (it only prefixed the value): it now throws when the
-class is defined, use `EncryptedField<T>` instead.
 **Every instance must share the CryptoService keys** (the `Registry` store): an instance without the key cannot
 decrypt. When the Registry is in the same database as the encrypted data, read the keys from a secret file with
 the CryptoService `keysFile` parameter, so a database dump does not contain them (see

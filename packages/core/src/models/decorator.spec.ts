@@ -1,6 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { Encrypted, Masked, applyMask, getMaskedFields } from "./decorator.js";
+import { Masked, applyMask, getMaskedFields } from "./decorator.js";
 import { maskArguments } from "../core/operations.js";
 
 /** Class carrying masked fields */
@@ -71,27 +71,5 @@ class MaskedDecoratorTest {
     ]);
     // The instance is not modified
     assert.strictEqual(card.number, "1234-5678-9012-3456");
-  }
-}
-
-@suite
-class EncryptedDecoratorTest {
-  @test
-  refusesAtDefinition() {
-    assert.throws(() => {
-      class Secret {
-        @Encrypted
-        value: string = "";
-      }
-      return Secret;
-    }, /@Encrypted does not encrypt.*EncryptedField/);
-    assert.throws(() => {
-      class Secret {
-        // @ts-ignore factory form
-        @Encrypted()
-        value: string = "";
-      }
-      return Secret;
-    }, /@Encrypted does not encrypt/);
   }
 }

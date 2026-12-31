@@ -231,6 +231,16 @@ export type UnpackedConfiguration = {
       allowRequest?: boolean;
     };
     /**
+     * Check what an operation returns against its output schema, before it is written: `warn` logs a result that does
+     * not match and sends it, `error` refuses it (the caller gets a 500). Not checked by default: it costs one more
+     * pass over each result
+     *
+     * A streamed result, and what a method writes to the context itself, are not checked.
+     *
+     * @default "off"
+     */
+    operationOutputValidation?: "off" | "warn" | "error";
+    /**
      * Operation ids or patterns (`"Mailer.*"`) of the modules this application may not have: a rule naming one of them
      * does not stop the start while none of these operations is registered
      */

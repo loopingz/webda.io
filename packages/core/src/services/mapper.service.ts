@@ -64,6 +64,33 @@ export interface MappedAttribute {
 type MappedItem = { uuid: string } & Record<string, unknown>;
 
 /**
+ * What the service knows of an object while it is written
+ */
+type PendingWrites = {
+  /** Owners that may list the object, by `ModelsMapped` attribute: read before each write, written after */
+  owners: Map<MappedAttribute, Set<string>>;
+  /** Writes that read the owners and did not update the lists yet */
+  writes: number;
+  /** Whether writes overlapped: the object given by an event may not be the stored one anymore */
+  overlap: boolean;
+  /** Updates of the lists, waiting or running: one at a time */
+  updates: number;
+  /** The last update of the lists */
+  queue: Promise<void>;
+  /** When the last write started */
+  since: number;
+};
+
+/**
+ * Time after which a write that did not complete is taken as failed in the store, in ms
+ */
+const ABANDONED_WRITE = 60_000;
+/**
+ * Number of objects being written above which the ones of failed writes are looked for
+ */
+const PENDING_SWEEP = 1024;
+
+/**
  * Compare two lists of items, whatever their order
  * @param a - a list
  * @param b - another one
@@ -77,6 +104,11 @@ function sameItems(a: MappedItem[], b: MappedItem[]): boolean {
 }
 
 /**
+ * In place of the object of an event that does not carry it: it is read from its repository
+ */
+const READ_AGAIN = Symbol("read again");
+
+/**
  * Keeps the `ModelsMapped` attributes of the stores that do not compute them (`Repository.computesAttribute`)
  *
  * A `ModelsMapped<T, Link, Attributes>` lists, in its owner, a copy of some attributes of each `T` linking to it. The
@@ -88,7 +120,9 @@ function sameItems(a: MappedItem[], b: MappedItem[]): boolean {
  *   written in the ones it links to
  *
  * A new owner starts with an empty list. An item is written with the collection operations of the owner repository,
- * on the condition that the list did not move meanwhile.
+ * on the condition that the list did not move meanwhile. The lists are updated for one write of an object at a time:
+ * when writes of the same object overlap in this process, the object is read again and its item removed from every
+ * owner one of them read.
  *
  * Limits:
  * - `Repository.deleteMany` and `updateMany` emit no per-object event: run {@link recompute} after them
@@ -126,10 +160,10 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
   @NotEnumerable
   protected hookedOwners: WeakSet<Repository<any>> = new WeakSet();
   /**
-   * Owners an object linked to before a write, by repository and uid
+   * Objects being written, by repository and uid
    */
   @NotEnumerable
-  protected pending: WeakMap<Repository<any>, Map<string, Map<MappedAttribute, string[]>>> = new WeakMap();
+  protected pending: WeakMap<Repository<any>, Map<string, PendingWrites>> = new WeakMap();
 
   /**
    * @override
@@ -210,7 +244,7 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
     };
     repository.on(
       "Created",
-      enabled((evt: any) => this.after(repository, evt.object_id, evt.object, true))
+      enabled((evt: any) => this.after(repository, evt.object_id, evt.object, undefined, false))
     );
     repository.on(
       "Update",
@@ -218,7 +252,7 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
     );
     repository.on(
       "Updated",
-      enabled((evt: any) => this.after(repository, evt.object_id, evt.object, true))
+      enabled((evt: any) => this.after(repository, evt.object_id, evt.object))
     );
     repository.on(
       "Patch",
@@ -226,7 +260,7 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
     );
     repository.on(
       "Patched",
-      enabled((evt: any) => this.after(repository, evt.object_id, evt.object))
+      enabled((evt: any) => this.after(repository, evt.object_id, evt.object, evt.patch && Object.keys(evt.patch)))
     );
     repository.on(
       "PartialUpdate",
@@ -234,12 +268,7 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
     );
     repository.on(
       "PartialUpdated",
-      enabled(async (evt: any) => {
-        if (!this.pending.get(repository)!.has(repository.getUID(evt.object_id))) return;
-        // Gone meanwhile: its Deleted event removes the items
-        const object = await repository.get(evt.object_id).catch((): undefined => undefined);
-        if (object) await this.after(repository, evt.object_id, object);
-      })
+      enabled((evt: any) => this.after(repository, evt.object_id, READ_AGAIN, partial(evt)))
     );
     repository.on(
       "Delete",
@@ -402,51 +431,144 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
   }
 
   /**
+   * Whether a write changes what the lists hold
+   * @param repository - the repository of the object
+   * @param names - the attributes the write changes, all of them when not given
+   * @returns true when one of them is a link to an owner or is copied in an item
+   */
+  protected watches(repository: Repository<any>, names?: string[]): boolean {
+    const watched = this.hooked.get(repository)!;
+    return !names || names.some(name => typeof name === "string" && watched.has(name.split(".")[0]));
+  }
+
+  /**
    * Before a write: read the owners the object links to
    * @param repository - the repository of the object
    * @param objectId - its primary key
    * @param names - the attributes the write changes, all of them when not given
    */
   protected async before(repository: Repository<any>, objectId: any, names?: string[]): Promise<void> {
-    const pending = this.pending.get(repository)!;
-    const uid = repository.getUID(objectId);
-    // Left by a previous write of the same object that failed in the store
-    pending.delete(uid);
-    const watched = this.hooked.get(repository)!;
-    if (names && !names.some(name => typeof name === "string" && watched.has(name.split(".")[0]))) {
+    if (!this.watches(repository, names)) {
       return;
     }
+    const pending = this.pending.get(repository)!;
+    const uid = repository.getUID(objectId);
+    const now = Date.now();
+    if (pending.size >= PENDING_SWEEP) {
+      // Writes that failed in the store never update the lists
+      for (const [key, entry] of pending) {
+        if (!entry.updates && now - entry.since > ABANDONED_WRITE) pending.delete(key);
+      }
+    }
+    let writes = pending.get(uid);
+    if (writes && !writes.updates && now - writes.since > ABANDONED_WRITE) {
+      // Left by a previous write of the same object that failed in the store: the owners it read may still list it
+      writes.writes = 0;
+      writes.overlap = false;
+    }
+    if (!writes) {
+      writes = { owners: new Map(), writes: 0, overlap: false, updates: 0, queue: Promise.resolve(), since: now };
+      pending.set(uid, writes);
+    }
+    writes.since = now;
+    writes.overlap ||= writes.writes > 0 || writes.updates > 0;
+    writes.writes++;
     // Not found: the write fails, or creates it
     const object = await repository.get(objectId).catch((): undefined => undefined);
     if (!object) return;
-    pending.set(uid, new Map(this.mappedOfObject(repository, object).map(map => [map, this.ownerKeys(map, object)])));
+    for (const map of this.mappedOfObject(repository, object)) {
+      const owners = writes.owners.get(map) ?? new Set();
+      this.ownerKeys(map, object).forEach(key => owners.add(key));
+      writes.owners.set(map, owners);
+    }
   }
 
   /**
    * After a write: remove the item from the owners the object left, write it in the ones it links to
+   *
+   * One write of an object at a time. When writes of the object overlapped, the event of one can carry the object as
+   * it was before the other: it is read again.
    * @param repository - the repository of the object
    * @param objectId - its primary key
-   * @param object - the object as written, undefined once deleted
-   * @param always - also when the owners were not read before the write
+   * @param object - the object as written, undefined once deleted, READ_AGAIN when the event does not carry it
+   * @param names - the attributes the write changed, all of them when not given
+   * @param read - whether the owners were read before the write ({@link before})
+   * @returns once the lists are written
    */
-  protected async after(repository: Repository<any>, objectId: any, object?: any, always?: boolean): Promise<void> {
+  protected async after(
+    repository: Repository<any>,
+    objectId: any,
+    object?: any,
+    names?: string[],
+    read: boolean = true
+  ): Promise<void> {
+    if (!this.watches(repository, names)) {
+      return;
+    }
     const pending = this.pending.get(repository)!;
     const uid = repository.getUID(objectId);
-    const previous = pending.get(uid);
-    pending.delete(uid);
-    if (!previous && !always) return;
-    const maps = new Set([...(previous?.keys() ?? []), ...(object ? this.mappedOfObject(repository, object) : [])]);
+    let writes = pending.get(uid);
+    if (!writes) {
+      writes = {
+        owners: new Map(),
+        writes: 0,
+        overlap: false,
+        updates: 0,
+        queue: Promise.resolve(),
+        since: Date.now()
+      };
+      pending.set(uid, writes);
+    } else if (!read) {
+      // A write started before the lists hold the new object
+      writes.overlap = true;
+    }
+    const entry = writes;
+    entry.updates++;
+    const update = async () => {
+      try {
+        let current = object;
+        if (object !== undefined && (entry.overlap || object === READ_AGAIN)) {
+          current = await repository.get(objectId).catch((): undefined => undefined);
+          // Gone meanwhile: its Deleted event removes the items
+          if (!current) return;
+        }
+        await this.updateLists(repository, uid, entry.owners, current);
+      } finally {
+        entry.updates--;
+        if (read) entry.writes--;
+        if (entry.writes <= 0 && !entry.updates && pending.get(uid) === entry) pending.delete(uid);
+      }
+    };
+    entry.queue = entry.queue.then(update, update);
+    return entry.queue;
+  }
+
+  /**
+   * Remove the item of an object from the owners it left, write it in the ones it links to
+   * @param repository - the repository of the object
+   * @param uid - its uid
+   * @param listing - the owners that may list the object, by attribute: the ones that list it once done
+   * @param object - the object as stored, undefined once deleted
+   */
+  protected async updateLists(
+    repository: Repository<any>,
+    uid: string,
+    listing: Map<MappedAttribute, Set<string>>,
+    object?: any
+  ): Promise<void> {
+    const maps = new Set([...listing.keys(), ...(object ? this.mappedOfObject(repository, object) : [])]);
     for (const map of maps) {
       const owners = this.ownerRepository(map);
       if (!owners) continue;
-      const keys = object ? this.ownerKeys(map, object) : [];
       try {
-        for (const key of previous?.get(map) ?? []) {
+        const keys = object ? this.ownerKeys(map, object) : [];
+        for (const key of listing.get(map) ?? []) {
           if (!keys.includes(key)) await this.writeItem(owners, key, map, uid);
         }
         for (const key of keys) {
           await this.writeItem(owners, key, map, uid, this.itemOf(map, uid, object));
         }
+        listing.set(map, new Set(keys));
       } catch (err) {
         this.log(
           "WARN",
@@ -500,7 +622,8 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
   /**
    * Compute the `ModelsMapped` attributes again from the objects linking to their owners
    *
-   * Every object of the listed models is read, and its item kept in memory until the owners are written.
+   * Every object of the listed models is read, and its item kept in memory until the owners are written. An object
+   * whose item cannot be computed is logged and left out: the others are listed.
    * @param model - only the attributes this model declares or is listed by
    * @param dryRun - count the owners to correct, write nothing
    * @returns the number of owners whose list was not as expected
@@ -508,6 +631,7 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
   async recompute(model?: string, dryRun: boolean = false): Promise<number> {
     this.buildIndex(useApplication().getModels() as any);
     let corrected = 0;
+    let skipped = 0;
     for (const map of [...this.owned.values()].flat()) {
       const owners = this.ownerRepository(map);
       if (!owners || (model && map.owner !== model && map.model !== model)) continue;
@@ -521,9 +645,20 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
       for (const repository of repositories) {
         for await (const object of repository.iterate("" as any)) {
           const uuid = repository.getUID(repository.getPrimaryKey(object));
-          for (const key of this.ownerKeys(map, object)) {
-            if (!lists.has(key)) lists.set(key, new Map());
-            lists.get(key)!.set(uuid, this.itemOf(map, uuid, object));
+          try {
+            const item = this.itemOf(map, uuid, object);
+            for (const key of this.ownerKeys(map, object)) {
+              if (!lists.has(key)) lists.set(key, new Map());
+              lists.get(key)!.set(uuid, item);
+            }
+          } catch (err) {
+            // A link without a key, for example: the other objects are still listed
+            skipped++;
+            this.log(
+              "WARN",
+              `${map.model} ${JSON.stringify(uuid)} cannot be listed in ${map.owner}.${map.attribute}: skipped`,
+              err
+            );
           }
         }
       }
@@ -535,6 +670,9 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
         corrected++;
         if (!dryRun) await owners.patch(key, { [map.attribute]: expected } as any);
       }
+    }
+    if (skipped) {
+      this.log("WARN", `${skipped} item(s) could not be computed and are not listed: see the warnings above`);
     }
     return corrected;
   }

@@ -1,4 +1,4 @@
-import { MessageReceipt, Queue, QueueParameters } from "@webda/core";
+import { CountedMessage, CountedQueue, CountedQueueParameters, MessageReceipt } from "@webda/core";
 import { createIfMissing, mapStatementError } from "@webda/sql";
 import { CancelablePromise, JSONUtils } from "@webda/utils";
 import { useLog } from "@webda/workout";
@@ -10,7 +10,7 @@ import { HEARTBEAT_INTERVAL, PostgresListener } from "./pglisten.js";
 /**
  * Configuration for {@link PostgresQueueService}.
  */
-export class PostgresQueueParameters extends QueueParameters {
+export class PostgresQueueParameters extends CountedQueueParameters {
   /**
    * Table name backing the queue. Auto-created on init if missing.
    *
@@ -125,7 +125,7 @@ export class PostgresQueueParameters extends QueueParameters {
 export default class PostgresQueueService<
   T = any,
   K extends PostgresQueueParameters = PostgresQueueParameters
-> extends Queue<T, K> {
+> extends CountedQueue<T, K> {
   /**
    * Backing pg client or pool. Pools are preferred under load — receive
    * locks rotate across connections and benefit from concurrency.
@@ -275,9 +275,12 @@ export default class PostgresQueueService<
         id BIGSERIAL PRIMARY KEY,
         payload JSONB NOT NULL,
         created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
-        locked_until TIMESTAMPTZ
+        locked_until TIMESTAMPTZ,
+        deliveries INTEGER NOT NULL DEFAULT 0
       )
     `);
+    // A table created before the deliveries were counted
+    await create(`ALTER TABLE ${this.table} ADD COLUMN IF NOT EXISTS deliveries INTEGER NOT NULL DEFAULT 0`);
     // PG rejects STABLE functions like now() in index predicates ("functions
     // in index predicate must be marked IMMUTABLE"), so the partial index
     // covers only the unlocked half. Expired locks fall back to the
@@ -344,7 +347,7 @@ export default class PostgresQueueService<
     const deadline = Date.now() + (this.canWait() ? waitMs : 0);
     for (;;) {
       const notifications = this.notifications;
-      const messages = await this.lockMessages(proto);
+      const messages = await this.deliver<L>(await this.lockMessages(), proto);
       const remaining = deadline - Date.now();
       if (messages.length > 0 || remaining <= 0 || !this.canWait()) {
         return messages;
@@ -448,12 +451,11 @@ export default class PostgresQueueService<
   }
 
   /**
-   * Lock a batch of pending messages
+   * Lock a batch of pending messages, and count this delivery of each
    *
-   * @param proto - optional prototype to rehydrate the payload into
    * @returns the locked batch, empty if no message is visible
    */
-  protected async lockMessages<L>(proto?: { new (): L }): Promise<MessageReceipt<L>[]> {
+  protected async lockMessages(): Promise<CountedMessage[]> {
     if (!this.client) throw new Error("PostgresQueue not connected");
     // Atomically lock a batch: lock_until is set to now() + visibilityTimeout
     // for rows whose previous lock has expired (or that are pending). Other
@@ -461,10 +463,11 @@ export default class PostgresQueueService<
     // semantics from the inner SELECT, so each row goes to exactly one
     // worker per visibility window.
     const visibilityMs = this.parameters.visibilityTimeout! * 1000;
-    const res = await this.client.query<{ id: string; payload: any }>(
+    const res = await this.client.query<{ id: string; payload: any; deliveries: number }>(
       `
       UPDATE ${this.table}
-      SET locked_until = now() + ($1::bigint || ' milliseconds')::interval
+      SET locked_until = now() + ($1::bigint || ' milliseconds')::interval,
+          deliveries = deliveries + 1
       WHERE id IN (
         SELECT id FROM ${this.table}
         WHERE locked_until IS NULL OR locked_until < now()
@@ -472,14 +475,14 @@ export default class PostgresQueueService<
         FOR UPDATE SKIP LOCKED
         LIMIT $2
       )
-      RETURNING id, payload
+      RETURNING id, payload, deliveries
       `,
       [visibilityMs, this.parameters.batchSize]
     );
-    return res.rows.map(row => ({
-      ReceiptHandle: row.id,
-      Message: proto ? this.fillEvent(new proto(), row.payload) : (row.payload as L)
-    }));
+    // RETURNING order is unspecified
+    return res.rows
+      .sort((a, b) => Number(a.id) - Number(b.id))
+      .map(row => ({ receipt: row.id, deliveries: row.deliveries, payload: row.payload }));
   }
 
   /**

@@ -7,6 +7,7 @@ import {
   WaitDelayerFactories
 } from "@webda/utils";
 import { PubSubService } from "./pubsubservice.js";
+import { useDynamicService } from "../core/hooks.js";
 
 /**
  * Raw message from queue
@@ -88,10 +89,6 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
    */
   protected _timeout: NodeJS.Timeout;
   /**
-   * Callback function to call for each message
-   */
-  private callback: (event: T) => Promise<void>;
-  /**
    * Current pause instance
    */
   protected failedIterations: number;
@@ -104,11 +101,6 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
    */
   protected idleDelayer: WaitDelayer;
   /**
-   * Event prototype
-   */
-  eventPrototype: new () => T;
-
-  /**
    * Receive one or several messages
    */
   abstract receiveMessage<L>(proto?: { new (): L }): Promise<MessageReceipt<L>[]>;
@@ -118,6 +110,17 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
    * @param id
    */
   abstract deleteMessage(id: string): Promise<void>;
+
+  /**
+   * Called by the worker when the callback of a message failed, or when the message could not be deleted
+   *
+   * Most queues deliver the message again by themselves once its visibility timeout is over. A queue that has to
+   * give the message back explicitly does it here; it must not throw.
+   * @param _receipt - the message
+   */
+  protected async messageFailed(_receipt: MessageReceipt): Promise<void> {
+    // Redelivered by the queue
+  }
 
   /**
    * Create the delayers
@@ -135,15 +138,20 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
   /**
    * Receive and process message from the queue
    *
+   * @param callback - the callback of the consumer
+   * @param eventPrototype - the event prototype of the consumer
    * @returns the result
    */
-  protected async consumerReceiveMessage(): Promise<{
+  protected async consumerReceiveMessage(
+    callback: (event: T) => Promise<void>,
+    eventPrototype?: { new (): T }
+  ): Promise<{
     speed: number;
     items: number;
   }> {
     try {
       let speed = Date.now();
-      const items = await this.receiveMessage(this.eventPrototype);
+      const items = await this.receiveMessage(eventPrototype);
       this.metrics.messages_received.inc(items.length);
       speed = Date.now() - speed;
       this.failedIterations = 0;
@@ -153,11 +161,12 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
       const msgWorker = async msg => {
         const end = this.metrics.processing_duration.startTimer();
         try {
-          await this.callback(msg.Message);
+          await callback(msg.Message);
           await this.deleteMessage(msg.ReceiptHandle);
         } catch (err) {
           this.metrics.errors.inc();
           this.log("ERROR", `Message ${msg.ReceiptHandle}`, err);
+          await this.messageFailed(msg);
         } finally {
           end();
         }
@@ -214,8 +223,6 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
    */
   consume(callback: (event: T) => Promise<void>, eventPrototype?: { new (): T }): CancelablePromise {
     this.failedIterations = 0;
-    this.callback = callback;
-    this.eventPrototype = eventPrototype;
     const consumers = new Set<CancelableLoopPromise>();
     let emptyReceives = 0;
     let cancelled = false;
@@ -227,14 +234,14 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
         idle = undefined;
       });
     const childQueueCallback = async (canceller: () => Promise<void>) => {
-      const res = await this.consumerReceiveMessage();
+      const res = await this.consumerReceiveMessage(callback, eventPrototype);
       // If an error occured or no results found, stop the child
       if (res.items <= 0) {
         await canceller();
       }
     };
     const parentQueueCallback = async (_canceller: () => Promise<void>) => {
-      const res = await this.consumerReceiveMessage();
+      const res = await this.consumerReceiveMessage(callback, eventPrototype);
       if (res.items === 0) {
         // Do not poll an empty queue in a tight loop: wait, minus the time the receive already waited
         emptyReceives++;
@@ -269,4 +276,135 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
   }
 }
 
-export { Queue };
+/**
+ * Configuration parameters of a queue that counts the deliveries of its messages
+ * @inheritdoc
+ */
+export class CountedQueueParameters extends QueueParameters {
+  /**
+   * Number of times a message is delivered before it is moved to `deadLetterQueue`, 0 for no limit
+   *
+   * A message is delivered again each time its visibility timeout ends before it is deleted: because its callback
+   * failed, or because its worker died. Without a limit, a message that always fails is delivered forever.
+   * `deadLetterQueue` is required with a limit.
+   *
+   * @default 0
+   */
+  maxDeliveries?: number;
+  /**
+   * Name of the queue service that receives the messages delivered `maxDeliveries` times without being deleted
+   */
+  deadLetterQueue?: string;
+}
+
+/**
+ * A message as its queue stores it: `body` is its JSON text, `payload` its value when the storage parses it
+ */
+export type CountedMessage = {
+  /**
+   * Id of the message to acknowledge
+   */
+  receipt: string;
+  /**
+   * Deliveries of the message, this one included
+   */
+  deliveries: number;
+} & ({ body: string } | { payload: unknown });
+
+/**
+ * A queue that counts the deliveries of each message, and moves the ones delivered too many times to another queue
+ *
+ * The implementation increments the count of a message each time it gives it to a receiver, and returns what
+ * {@link deliver} keeps.
+ *
+ * @category CoreServices
+ */
+abstract class CountedQueue<T = any, K extends CountedQueueParameters = CountedQueueParameters> extends Queue<T, K> {
+  /**
+   * Refuse a limit of deliveries without a queue for the messages over it
+   * @override
+   */
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(params => {
+      if (params.maxDeliveries! > 0 && !params.deadLetterQueue) {
+        throw new Error(`${this.getName()}: maxDeliveries requires deadLetterQueue`);
+      }
+      if (params.deadLetterQueue === this.getName()) {
+        throw new Error(`${this.getName()}: deadLetterQueue cannot be the queue itself`);
+      }
+    });
+    return this;
+  }
+
+  /**
+   * Turn the messages just locked into what a receiver gets
+   *
+   * A message already delivered `maxDeliveries` times is moved to `deadLetterQueue` instead. A message that cannot
+   * be read is skipped and logged, so the rest of its batch is still delivered: it is counted like the others, and
+   * moved in its turn.
+   * @param entries - the messages locked, with their count of deliveries
+   * @param proto - optional prototype to rehydrate the messages into
+   * @returns the messages to deliver
+   */
+  protected async deliver<L>(entries: CountedMessage[], proto?: { new (): L }): Promise<MessageReceipt<L>[]> {
+    const max = this.parameters.maxDeliveries!;
+    const messages: MessageReceipt<L>[] = [];
+    for (const entry of entries) {
+      let payload: unknown;
+      let unreadable: unknown;
+      try {
+        payload = "body" in entry ? JSON.parse(entry.body) : entry.payload;
+      } catch (err) {
+        unreadable = err;
+        // Kept as it is stored
+        payload = (entry as { body: string }).body;
+      }
+      if (max > 0 && entry.deliveries > max) {
+        await this.deadLetter(entry, payload);
+      } else if (unreadable) {
+        this.metrics.errors.inc();
+        this.log("ERROR", `Message ${entry.receipt} cannot be read, it stays in the queue`, unreadable);
+      } else {
+        messages.push({
+          ReceiptHandle: entry.receipt,
+          Message: proto ? this.fillEvent(new proto(), payload) : (payload as L)
+        });
+      }
+    }
+    return messages;
+  }
+
+  /**
+   * Get the queue of the messages delivered too many times
+   * @returns the `deadLetterQueue` service
+   */
+  protected getDeadLetterQueue(): Queue {
+    return useDynamicService<Queue>(this.parameters.deadLetterQueue!);
+  }
+
+  /**
+   * Move a message to `deadLetterQueue`
+   *
+   * It is sent there before it is deleted here: when one of the two fails the message stays in this queue, and is
+   * moved at its next delivery.
+   * @param entry - the message
+   * @param payload - its value
+   */
+  protected async deadLetter(entry: CountedMessage, payload: unknown): Promise<void> {
+    const target = this.parameters.deadLetterQueue!;
+    try {
+      await this.getDeadLetterQueue().sendMessage(payload);
+      await this.deleteMessage(entry.receipt);
+    } catch (err) {
+      this.log("ERROR", `Message ${entry.receipt} cannot be moved to ${target}, it stays in the queue`, err);
+      return;
+    }
+    this.log(
+      "ERROR",
+      `Message ${entry.receipt} moved to ${target}: delivered ${entry.deliveries - 1} times without being deleted`
+    );
+  }
+}
+
+export { Queue, CountedQueue };

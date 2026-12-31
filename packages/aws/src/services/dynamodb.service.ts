@@ -12,8 +12,10 @@ import {
   RawRowNotFound,
   EventRepository,
   InstanceCache,
+  InvalidPageTokenError,
   MemoryRepository,
   scanBudget,
+  ScanLimitError,
   SecretString,
   secondKeyPrefix,
   Store,
@@ -173,6 +175,25 @@ function pageToken(key: Record<string, any>): string {
 }
 
 /**
+ * DynamoDB key of a continuation token
+ * @param token - a token written by {@link pageToken}
+ * @returns the key to start after
+ * @throws InvalidPageTokenError for any other token
+ */
+function startKey(token: string): Record<string, any> {
+  let key: unknown;
+  try {
+    key = JSON.parse(Buffer.from(token, "base64").toString());
+  } catch {
+    throw new InvalidPageTokenError();
+  }
+  if (key === null || typeof key !== "object" || Array.isArray(key)) {
+    throw new InvalidPageTokenError();
+  }
+  return key;
+}
+
+/**
  * Serialize a date for DynamoDB
  * @param date - the date to serialize
  * @returns ISO string
@@ -184,8 +205,8 @@ function serializeDate(date: Date): string {
 /**
  * Clean an object to store in DynamoDB
  *
- * Dates are converted to ISO strings, empty strings and undefined values are removed. It is the stored form of the
- * object: its critical attributes are part of it.
+ * Dates are converted to ISO strings, undefined values are removed. An empty string is a value and is kept. It is the
+ * stored form of the object: its critical attributes are part of it.
  *
  * @param object - the value to clean
  * @returns the cleaned value
@@ -212,7 +233,9 @@ function cleanValue(object: any): any {
   }
   const res: any = Array.isArray(object) ? [] : {};
   for (const i in object) {
-    if (object[i] === "" || object[i] === undefined || typeof object[i] === "function") {
+    if (object[i] === undefined || typeof object[i] === "function") {
+      // A list keeps its length: the items after a hole would move
+      if (Array.isArray(object)) res[i] = null;
       continue;
     }
     res[i] = cleanValue(object[i]);
@@ -241,7 +264,7 @@ export function itemWrites(patch: object): PathWrite[] {
   ];
   for (const { path, value } of [...paths].sort((a, b) => a.path.length - b.path.length)) {
     const cleaned = cleanObject({ value }).value;
-    // An empty text is not stored, in an attribute either
+    // A function is not stored, in an attribute either
     if (value !== undefined && cleaned === undefined) continue;
     const holder = writes.find(write => write.path.length < path.length && write.path.every((k, i) => k === path[i]));
     if (!holder) {
@@ -362,6 +385,15 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   }
 
   /**
+   * The attributes that are a key of a global index: DynamoDB refuses an empty string there, the attribute is then
+   * not stored and the item is not in the index
+   * @returns the names of the attributes
+   */
+  protected indexKeys(): string[] {
+    return Object.values(this.globalIndexes).flatMap(({ key, sort }) => (sort ? [key, sort] : [key]));
+  }
+
+  /**
    * Convert a model or plain object to a DynamoDB item
    * @param data - the object to convert
    * @param type - the type to stamp, null for none: by default the one of the object, else of the model
@@ -374,6 +406,9 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     key: string = this.getKey(data)
   ): any {
     const item = cleanObject(data);
+    for (const name of this.indexKeys()) {
+      if (item[name] === "") delete item[name];
+    }
     const own = item[KEY_ATTRIBUTE];
     item[KEY_ATTRIBUTE] = key;
     // A type found in the data is never trusted
@@ -829,9 +864,14 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     await this.writeAt(primaryKey, async located => {
       const key = this.getKey(located);
       const refused = () => this.refusedWrite(key, Boolean(conditionField), conditionField, condition);
-      const all = itemWrites(data ?? {}).filter(
-        ({ path: [name] }) => name !== KEY_ATTRIBUTE && name !== TYPE_ATTRIBUTE && !this.pks.includes(name)
-      );
+      const indexKeys = this.indexKeys();
+      const all = itemWrites(data ?? {})
+        .filter(({ path: [name] }) => name !== KEY_ATTRIBUTE && name !== TYPE_ATTRIBUTE && !this.pks.includes(name))
+        .map(write =>
+          write.value === "" && write.path.length === 1 && indexKeys.includes(write.path[0])
+            ? { path: write.path, value: undefined }
+            : write
+        );
       let plan: { writes: PathWrite[]; replaced: string[][] } = { writes: all, replaced: [] };
       for (let attempt = 0; ; attempt++) {
         const params = this.patchParams(key, plan.writes, plan.replaced);
@@ -1203,10 +1243,6 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     let scan = true;
     let IndexName = undefined;
     const limit = query.limit || 1000;
-    const primaryKeys = { [KEY_ATTRIBUTE]: null };
-    Object.keys(this.globalIndexes).forEach(name => {
-      primaryKeys[this.globalIndexes[name].key] = name;
-    });
     // We could use PartQL but localstack is not compatible
     const filter: WebdaQL.AndExpression = new WebdaQL.AndExpression([]);
     let KeyConditionExpression = "";
@@ -1214,7 +1250,9 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     const FilterExpression: string[] = [];
     let ExpressionAttributeNames = {};
     let indexNode;
-    let sortOrder = "ASC";
+    // Only an ORDER BY that DynamoDB applies comes here, see sortsNatively
+    const sortOrder = query.orderBy?.[0]?.direction ?? "ASC";
+    let sorted = false;
 
     let processingExpression: WebdaQL.AndExpression;
     if (!(query.filter instanceof WebdaQL.AndExpression)) {
@@ -1232,31 +1270,16 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     );
 
     // Search for the index
-    processingExpression.children.some(child => {
-      if (child instanceof WebdaQL.ComparisonExpression) {
-        // Primary key requires equal operator
-        if (child.operator === "=" && child.attribute.length === 1 && primaryKeys[child.attribute[0]] !== undefined) {
-          // Query not scan
-          scan = false;
-          IndexName = primaryKeys[child.attribute[0]] ?? undefined;
-          indexNode = child;
-          KeyConditionExpression = `#${child.attribute[0]} = :${child.attribute[0]}`;
-          ExpressionAttributeNames[`#${child.attribute[0]}`] = child.attribute[0];
-          ExpressionAttributeValues[`:${child.attribute[0]}`] = child.value;
-          if (IndexName && query.orderBy && this.globalIndexes[IndexName].sort) {
-            const sortKey = this.globalIndexes[IndexName].sort;
-            // Might update sort order
-            query.orderBy.forEach(order => {
-              if (order.field === sortKey) {
-                sortOrder = order.direction;
-              }
-            });
-          }
-          return true;
-        }
-      }
-      return false;
-    });
+    const keyCondition = this.keyCondition(processingExpression);
+    if (keyCondition) {
+      // Query not scan
+      scan = false;
+      IndexName = keyCondition.index;
+      indexNode = keyCondition.node;
+      KeyConditionExpression = `#${indexNode.attribute[0]} = :${indexNode.attribute[0]}`;
+      ExpressionAttributeNames[`#${indexNode.attribute[0]}`] = indexNode.attribute[0];
+      ExpressionAttributeValues[`:${indexNode.attribute[0]}`] = indexNode.value;
+    }
     let count = 1;
     // Build the Query/Filter
     processingExpression.children.forEach(child => {
@@ -1280,14 +1303,15 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
           filter.children.push(child);
           return;
         }
-        const isSortKey = IndexName && this.globalIndexes[IndexName].sort === child.attribute[0];
-        // A sort key cannot be used in a filter expression and IN is not allowed in a key condition
-        if (isSortKey && child.operator === "IN") {
+        // A filter expression refuses a key of the request: any other condition on it is applied on the results
+        if (indexNode && child.attribute.length === 1 && child.attribute[0] === indexNode.attribute[0]) {
           filter.children.push(child);
           return;
         }
-        // Function conditions (IS NULL / IS NOT NULL) are not allowed on a sort key either
-        if (isSortKey && (child.operator === "IS NULL" || child.operator === "IS NOT NULL")) {
+        const isSortKey =
+          IndexName && child.attribute.length === 1 && this.globalIndexes[IndexName].sort === child.attribute[0];
+        // A key condition takes one comparison of the sort key, a filter expression none
+        if (isSortKey && (sorted || !["=", "<", "<=", ">", ">="].includes(child.operator))) {
           filter.children.push(child);
           return;
         }
@@ -1303,7 +1327,6 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
         ExpressionAttributeNames[`#${attr}`] = child.attribute[0];
 
         // IS NULL matches a missing attribute or one stored with the NULL type (JS null).
-        // Empty strings are not stored (see cleanObject), so they also match IS NULL here.
         if (child.operator === "IS NULL" || child.operator === "IS NOT NULL") {
           ExpressionAttributeValues[`:${attr}`] = "NULL";
           FilterExpression.push(
@@ -1333,7 +1356,10 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
 
         // Manage CONTAINS
         if (child.operator === "CONTAINS") {
-          FilterExpression.push(`contains(${fullAttr}, :${attr})`);
+          // `contains` alone also matches a text holding the value
+          const listType = `:a${count++}`;
+          ExpressionAttributeValues[listType] = "L";
+          FilterExpression.push(`(attribute_type(${fullAttr}, ${listType}) AND contains(${fullAttr}, :${attr}))`);
           return;
         }
 
@@ -1341,6 +1367,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
         if (isSortKey) {
           // Sort key
           KeyConditionExpression += ` AND ${fullAttr} ${operator} ${valueExpression}`;
+          sorted = true;
           return;
         }
         if (child.operator === "!=") {
@@ -1365,9 +1392,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     if (!Object.keys(ExpressionAttributeValues).length) {
       ExpressionAttributeValues = undefined;
     }
-    const ExclusiveStartKey = query.continuationToken
-      ? JSON.parse(Buffer.from(query.continuationToken, "base64").toString())
-      : undefined;
+    const ExclusiveStartKey = query.continuationToken ? startKey(query.continuationToken) : undefined;
     const params = {
       TableName: this.table,
       ExclusiveStartKey,
@@ -1408,6 +1433,79 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
   }
 
   /**
+   * The condition a request reads the items of one key with: an `=` on the hash key of the table, or of a global index
+   * @param filter - the filter of the query
+   * @returns the condition and the index it reads, undefined when the query is a Scan
+   */
+  protected keyCondition(
+    filter: WebdaQL.Expression
+  ): { node: WebdaQL.ComparisonExpression; index?: string } | undefined {
+    const children = filter instanceof WebdaQL.AndExpression ? filter.children : [filter];
+    for (const child of children) {
+      // A key is never an empty string
+      if (
+        !(child instanceof WebdaQL.ComparisonExpression) ||
+        child.operator !== "=" ||
+        child.attribute.length !== 1 ||
+        child.value === ""
+      ) {
+        continue;
+      }
+      const index = Object.keys(this.globalIndexes)
+        .filter(name => this.globalIndexes[name].key === child.attribute[0])
+        .pop();
+      if (index || child.attribute[0] === KEY_ATTRIBUTE) {
+        return { node: child, index };
+      }
+    }
+    return undefined;
+  }
+
+  /**
+   * Whether DynamoDB returns the results of a query in its order: without ORDER BY, or with the sort key of the global
+   * index the query reads, alone
+   *
+   * Any other ORDER BY is applied here, on every match (see {@link MemoryRepository.sortedPage}): it is never skipped.
+   * @param query - the parsed query
+   * @returns true when DynamoDB sorts
+   */
+  protected sortsNatively(query: WebdaQL.Query): boolean {
+    if (!query.orderBy?.length) {
+      return true;
+    }
+    const index = this.keyCondition(query.filter)?.index;
+    return (
+      query.orderBy.length === 1 && index !== undefined && this.globalIndexes[index].sort === query.orderBy[0].field
+    );
+  }
+
+  /**
+   * Read every match of a query, in any order
+   * @param query - the parsed query
+   * @returns the matches
+   * @throws ScanLimitError when the query of a client matches more than its scan budget reads
+   */
+  protected async findAll(query: WebdaQL.Query): Promise<InstanceType<T>[]> {
+    const results: InstanceType<T>[] = [];
+    const budget = scanBudget();
+    const steps = WebdaQL.evaluationBudget();
+    let continuationToken: string | undefined;
+    let round = 0;
+    do {
+      const page = await this.find(
+        { ...query, filter: query.filter, orderBy: undefined, limit: MAX_PAGE, continuationToken } as WebdaQL.Query,
+        round++
+      );
+      results.push(...page.results.filter(item => page.filter.eval(item, steps)));
+      continuationToken = page.continuationToken;
+      if (continuationToken && budget?.exhausted) {
+        throw new ScanLimitError(`ORDER BY on more than ${budget.limits.maxItems} objects`);
+      }
+    } while (continuationToken);
+    return results;
+  }
+
+  /**
    * Delete in bulk: the generic fallback (matching keys collected up to LIMIT, then deleted one by one with
    * this repository's `delete`), no per-object event. A native DynamoDB batch write is a follow-up.
    * @override
@@ -1440,6 +1538,9 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     const parsed: WebdaQL.Query = typeof query === "string" ? WebdaQL.parse(query) : WebdaQL.normalizeQuery(query);
     // DELETE / UPDATE go to deleteMany / updateMany; a field list is not a projection here
     WebdaQL.assertFilterQuery(parsed);
+    if (!this.sortsNatively(parsed)) {
+      return this.sortedPage(parsed as any, () => this.findAll(parsed));
+    }
     const limit = parsed.limit || 1000;
     const results: InstanceType<T>[] = [];
     const budget = scanBudget();

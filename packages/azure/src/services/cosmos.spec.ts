@@ -11,6 +11,8 @@ import {
 import {
   checkCompareAndSet,
   checkConditionalWrites,
+  checkEmptyValues,
+  checkIncrements,
   checkPathPatches,
   checkProtectedWrites,
   checkCriticalAttributes,
@@ -186,6 +188,13 @@ class CosmosTest extends AzureTest {
     await checkPathPatches(store.getRepository(useModel("WebdaTest/Task")), {
       data: index => ({ uuid: `path${index}`, name: "paths" })
     });
+  }
+
+  @test async valueConformance() {
+    const store = useDynamicService<CosmosStore>("Cosmos");
+    const repo = store.getRepository(useModel("WebdaTest/Task"));
+    await checkIncrements(repo, { data: index => ({ uuid: `inc${index}`, name: "increments" }) });
+    await checkEmptyValues(repo, { data: index => ({ uuid: `empty${index}`, name: "empty" }) });
   }
 
   @test async criticalAttributes() {

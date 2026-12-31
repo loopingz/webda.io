@@ -190,25 +190,27 @@ export function mapExpression(expression: WebdaQL.Expression): any {
     };
   } else if (expression instanceof WebdaQL.ComparisonExpression) {
     const attribute = expression.attribute.join(".");
+    // MongoDB compares a list by each of its items: only CONTAINS reads the items of a list
+    const scalar = (condition: any) => ({ [attribute]: { ...condition, $not: { $type: "array" } } });
     switch (expression.operator) {
       case "=":
-        return { [attribute]: expression.value };
+        return scalar({ $eq: expression.value });
       case "CONTAINS":
         // Only an array holding the value (a plain `{a: v}` would also match a scalar equal to v)
         return { [attribute]: { $elemMatch: { $eq: expression.value } } };
       case "<":
-        return { [attribute]: { $lt: expression.value } };
+        return scalar({ $lt: expression.value });
       case ">":
-        return { [attribute]: { $gt: expression.value } };
+        return scalar({ $gt: expression.value });
       case "<=":
-        return { [attribute]: { $lte: expression.value } };
+        return scalar({ $lte: expression.value });
       case ">=":
-        return { [attribute]: { $gte: expression.value } };
+        return scalar({ $gte: expression.value });
       case "!=":
         // `$ne` alone also matches a missing or null field
         return { [attribute]: { $nin: [expression.value, null] } };
       case "IN":
-        return { [attribute]: { $in: expression.value } };
+        return scalar({ $in: expression.value });
       case "LIKE":
         return { [attribute]: { $regex: likeToMongoRegex(<string>expression.value), $options: "s" } };
       case "IS NULL":

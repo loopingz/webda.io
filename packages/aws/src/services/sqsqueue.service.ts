@@ -1,6 +1,6 @@
 import { ReceiveMessageRequest, SendMessageCommandInput, SQS } from "@aws-sdk/client-sqs";
 import { MessageReceipt, Queue, QueueParameters, SecretString, WebdaError } from "@webda/core";
-import { createHash } from "crypto";
+import { randomUUID } from "crypto";
 import { AWSServiceParameters, getAWSClientConfig, loadAWSParameters } from "./aws-parameters.js";
 import type { CloudFormationContributor, CloudFormationDeployerInfo } from "./contributors.js";
 
@@ -129,7 +129,9 @@ export default class SQSQueue<T = any, K extends SQSQueueParameters = SQSQueuePa
       sqsParams.MessageGroupId = this.parameters.MessageGroupId;
     }
     if (this.parameters.queue.endsWith(".fifo")) {
-      sqsParams.MessageDeduplicationId = createHash("sha256").update(sqsParams.MessageBody).digest("hex");
+      // One per call: with the hash of the content, a message equal to another one sent in the last five minutes
+      // would be dropped by SQS. The retries of the client send the same id
+      sqsParams.MessageDeduplicationId = randomUUID();
     }
     await this.sqs.sendMessage(sqsParams);
   }
@@ -146,11 +148,17 @@ export default class SQSQueue<T = any, K extends SQSQueueParameters = SQSQueuePa
       MaxNumberOfMessages: this.parameters.maxConsumers > 10 ? 10 : this.parameters.maxConsumers
     };
     const data = await this.sqs.receiveMessage(queueArg);
-    data.Messages ??= [];
-    return data.Messages.map(m => ({
-      ReceiptHandle: m.ReceiptHandle,
-      Message: this.unserialize(m.Body, proto)
-    }));
+    const messages: MessageReceipt<L>[] = [];
+    for (const m of data.Messages ?? []) {
+      try {
+        messages.push({ ReceiptHandle: m.ReceiptHandle, Message: this.unserialize(m.Body, proto) });
+      } catch (err) {
+        // The rest of the batch is delivered; SQS gives this one again, up to the redrive policy of the queue
+        this.metrics.errors.inc();
+        this.log("ERROR", `Message ${m.MessageId} cannot be read, it stays in the queue`, err);
+      }
+    }
+    return messages;
   }
 
   /**

@@ -105,6 +105,7 @@ const operators: Record<string, string> = {
  */
 function toFilterValue(value: any): any {
   if (Array.isArray(value)) return value.map(toFilterValue);
+  if (value === undefined) throw new WebdaQLError("undefined in a filter list: remove the value or use null");
   if (!(value instanceof Date)) return value;
   if (isNaN(value.getTime())) throw new WebdaQLError("Invalid date in filter");
   return value.toISOString();
@@ -112,8 +113,10 @@ function toFilterValue(value: any): any {
 /**
  * Convert a JSON filter to a WebdaQL expression
  *
- * Keys set to `undefined` are ignored, so optional criteria can be spread in. A plain object without
- * operators matches its nested fields: `{ address: { city: "Paris" } }` is `address.city = "Paris"`.
+ * A key set to `undefined` is refused: ignoring it would turn a filter built from a missing value, such as
+ * `{ owner: session.userId }`, into one that matches every object. Leave the key out for an optional criterion, and
+ * use `null` to match a missing value. A plain object without operators matches its nested fields:
+ * `{ address: { city: "Paris" } }` is `address.city = "Paris"`.
  * @param filter - the JSON filter
  * @returns the expression
  * @throws {WebdaQLError} for an invalid filter
@@ -124,7 +127,7 @@ export function filterToExpression(filter: ModelFilter): Expression {
   const parts: Expression[] = [];
   for (const key of Object.keys(filter)) {
     const value: any = (filter as any)[key];
-    if (value === undefined) continue;
+    refuseUndefined(key, value);
     if (key === "$or" || key === "$and") {
       if (!Array.isArray(value) || !value.length) throw new WebdaQLError(`${key} requires a non-empty array`);
       parts.push(
@@ -138,6 +141,19 @@ export function filterToExpression(filter: ModelFilter): Expression {
     fieldToExpressions(key, value, parts);
   }
   return new AndExpression(parts);
+}
+/**
+ * Refuse a filter value that is `undefined`
+ * @param key - the field path or the operator, to name it in the error
+ * @param value - the filter value
+ * @throws {WebdaQLError} when the value is `undefined`
+ */
+function refuseUndefined(key: string, value: unknown): void {
+  if (value === undefined) {
+    throw new WebdaQLError(
+      `Filter value of '${key}' is undefined: leave the key out to ignore it, or use null to match a missing value`
+    );
+  }
 }
 /**
  * Add the conditions on one field
@@ -160,17 +176,16 @@ function fieldToExpressions(key: string, value: any, parts: Expression[]): void 
   const operatorKeys = keys.filter(k => k.startsWith("$"));
   if (!operatorKeys.length) {
     // Nested object: match each of its fields
-    const before = parts.length;
     for (const sub of keys) {
-      if (value[sub] !== undefined) fieldToExpressions(`${key}.${sub}`, value[sub], parts);
+      refuseUndefined(`${key}.${sub}`, value[sub]);
+      fieldToExpressions(`${key}.${sub}`, value[sub], parts);
     }
-    if (parts.length === before) throw new WebdaQLError(`Empty filter object for '${key}'`);
     return;
   }
   if (operatorKeys.length !== keys.length) throw new WebdaQLError(`Cannot mix operators and fields in '${key}'`);
   for (const op of keys) {
     const operand = value[op];
-    if (operand === undefined) continue;
+    refuseUndefined(`${key}.${op}`, operand);
     if (op === "$exists") {
       if (typeof operand !== "boolean") throw new WebdaQLError("$exists must be a boolean");
       parts.push(new ComparisonExpression(operand ? "IS NOT NULL" : "IS NULL", key, true));

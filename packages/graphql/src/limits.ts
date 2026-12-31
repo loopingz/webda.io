@@ -85,6 +85,18 @@ export interface GraphQLLimits {
    * @default 1048576
    */
   messageSize: number;
+  /**
+   * Operations one WebSocket runs at the same time: its subscriptions, and its queries and mutations still running.
+   * One more is refused with a `TOO_MANY_SUBSCRIPTIONS` error, and the socket stays open
+   * @default 100
+   */
+  socketOperations: number;
+  /**
+   * Operations all the WebSockets of one user run at the same time, on one node. The sockets opened without user are
+   * not added up
+   * @default 1000
+   */
+  userOperations: number;
 }
 
 /** The limits of a service that configures none */
@@ -99,7 +111,9 @@ export const DEFAULT_LIMITS: GraphQLLimits = {
   filtersSize: 100_000,
   cost: 100_000,
   responseSize: 10 * 1024 * 1024,
-  messageSize: 1024 * 1024
+  messageSize: 1024 * 1024,
+  socketOperations: 100,
+  userOperations: 1000
 };
 
 /** Items a list is assumed to hold when no query gives its page size */

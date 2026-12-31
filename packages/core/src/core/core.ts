@@ -717,9 +717,7 @@ export class Core implements ICore {
   async init() {
     await this.resolve();
     this.checkServices();
-    for (const service of this.initOrders) {
-      await this.initService(service);
-    }
+    if (!(await this.initServices())) return;
     this.checkOperationRules();
     this.checkInputPatterns();
     await emitCoreEvent("Webda.Init.Services", this.services);
@@ -731,6 +729,29 @@ export class Core implements ICore {
         .map(([, service]) => service)
     );
     this.scheduleRetry();
+  }
+
+  /**
+   * Initialize the services, in their order, until the application is asked to stop
+   *
+   * `stop()` stops the services while one of them may still be in its `init()`: that one is stopped again once its
+   * `init()` is done, and the next ones are not initialized.
+   * @returns false when the application was asked to stop meanwhile
+   */
+  protected async initServices(): Promise<boolean> {
+    for (const service of this.initOrders) {
+      if (!this.stopRequested) await this.initService(service);
+      if (this.stopRequested) {
+        this.log("INFO", `Asked to stop while starting: ${service} and the next services are not left initialized`);
+        try {
+          await this.services[service]?.stop();
+        } catch (err) {
+          this.log("ERROR", `Cannot stop service ${service}`, err);
+        }
+        return false;
+      }
+    }
+    return true;
   }
 
   /**
@@ -911,6 +932,8 @@ export class Core implements ICore {
     if (this.resolveErrors[name]) throw this.resolveErrors[name];
     // If not defined yet, create it and add it to the init order
     if (this.services[name] === undefined) {
+      // An optional dependency that is not configured: nothing to create, nothing to initialize
+      if (this.configuration[name] === undefined) return undefined;
       this.dependencies[name] ??= new Set<string>();
       depsDetector.run(this.dependencies[name], () => {
         try {
@@ -921,7 +944,7 @@ export class Core implements ICore {
           throw err;
         }
       });
-      this.initOrders.push(name);
+      if (!this.initOrders.includes(name)) this.initOrders.push(name);
     }
     return <T>this.services[name];
   }
@@ -985,8 +1008,8 @@ export class Core implements ICore {
       this.log("DEBUG", "Configuration change ignored: the application is stopping");
       return;
     }
-    updates.services ??= {};
-    updates.parameters ??= {};
+    // What the caller gave is left as it is
+    updates = { ...updates, services: { ...updates.services }, parameters: updates.parameters ?? {} };
     const configuration = this.applicationConfiguration;
     const newConfiguration = {};
     for (const key in updates.services) {
@@ -1018,6 +1041,7 @@ export class Core implements ICore {
       newConfiguration[key].type = this.configuration[key].type;
     }
     // Kept even when no service changes: an application without services still reads them
+    const formerParameters = this.applicationParameters;
     this.applicationParameters = overrideConfiguration(configuration.parameters || {}, updates.parameters);
     // Secrets are compared through a fingerprint: their value is not enumerable
     const delta = jsondiffpatch.diff(fingerprintSecrets(this.configuration), fingerprintSecrets(newConfiguration));
@@ -1067,6 +1091,10 @@ export class Core implements ICore {
     for (const service of refused) {
       newConfiguration[service] = this.configuration[service];
       delete delta[service];
+    }
+    if (refused.length && applied.size === 0) {
+      // No service runs with the new values: the application does not either
+      this.applicationParameters = formerParameters;
     }
     for (const service of applied.keys()) {
       this.warnStartReads(service, this.changedParameters[service] ?? []);
@@ -1380,24 +1408,39 @@ export class Core implements ICore {
 
   /**
    * Stop all services
+   *
+   * Every interruptable process is cancelled and every service is stopped, whatever fails: a failure is logged and
+   * does not keep the others from stopping. The stores are stopped once the other services are, as they are
+   * initialized before them: a service can still write while it stops.
    */
   @CoreState({ start: "stopping", end: "stopped" })
   async stop() {
     this.stopRequested = true;
     clearTimeout(this.retryTimer);
     const services = this.getServices();
+    const stopAll = (names: string[]) =>
+      Promise.all(
+        names.map(async name => {
+          try {
+            await services[name]?.stop();
+          } catch (err) {
+            this.log("ERROR", `Cannot stop service ${name}`, err);
+          }
+        })
+      );
+    const isStore = (name: string) => services[name] instanceof Store;
     await Promise.all([
       // Stop all interuptables
-      ...[...useInstanceStorage().interruptables.values()].map(i => i.cancel()),
-      // Stop all services
-      ...Object.keys(services).map(async s => {
+      ...[...useInstanceStorage().interruptables.values()].map(async interruptable => {
         try {
-          await services[s]?.stop();
+          await interruptable.cancel();
         } catch (err) {
-          this.log("ERROR", `Cannot stop service ${s}`, err);
+          this.log("ERROR", "Cannot cancel an interruptable process", err);
         }
-      })
+      }),
+      stopAll(Object.keys(services).filter(name => !isStore(name)))
     ]);
+    await stopAll(Object.keys(services).filter(isStore));
   }
 
   /**

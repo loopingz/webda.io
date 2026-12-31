@@ -11,6 +11,9 @@ import {
   checkConditionalWrites,
   checkPathPatches,
   checkCount,
+  checkEmptyValues,
+  checkIncrements,
+  checkQueries,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
   WebdaApplicationTest
@@ -912,6 +915,18 @@ export class RelationalRepositoryTest extends WebdaApplicationTest {
   @test
   async aggregationConformance() {
     await checkAggregation(this.repo(RelAggRow) as any, { native: true });
+  }
+
+  @test
+  async queryConformance() {
+    await checkQueries(this.repo(RelAggRow) as any);
+  }
+
+  @test
+  async valueConformance() {
+    await checkIncrements(this.repo(RelAggRow) as any);
+    // A column holds NULL for an attribute that is null and for one that is not there
+    await checkEmptyValues(this.repo(RelAggRow) as any, { skip: ["null"] });
   }
 
   @test

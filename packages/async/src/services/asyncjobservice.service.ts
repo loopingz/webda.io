@@ -26,9 +26,7 @@ import {
   validateSchema,
   ValidationError,
   WebContext,
-  WebdaError,
-  useCluster,
-  whenLeader
+  WebdaError
 } from "@webda/core";
 import type { ModelClass } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
@@ -1198,21 +1196,32 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
   /**
    * Get the cron callback function
    *
-   * Each tick launches the cron operation as an AsyncOperationAction, called as the system with the cron input
+   * Each tick launches the cron operation as an AsyncOperationAction, called as the system with the cron input.
+   * The action of a tick has an identifier made from the cron and the time of the tick: every scheduler runs the
+   * crons, and the one that creates the action is the one that launches it. A tick is launched once, whatever the
+   * number of schedulers, with or without a cluster service.
    * @param cron - the cron definition
-   * @returns the cron callback
+   * @returns the cron callback, called with the date of the tick
    */
   getCronExecutor(cron: CronDefinition) {
-    return async () => {
-      // An instance that was suspended runs a waiting tick before it learns that another one leads
-      if (!useCluster().isLeader()) {
-        this.log("WARN", `Not leading the cluster anymore: skip a tick of the cron ${cron.toString()}`);
-        return;
-      }
+    return async (tick?: { date?: Date }) => {
       try {
-        this.log("INFO", `Execute cron ${cron.toString()} as an AsyncOperationAction`);
         const model = this.operationModel ?? this.getOperationModel();
-        await this.launchAction(new model(cron.operationId, useSystem(cron.input)));
+        const action = new model(cron.operationId, useSystem(cron.input));
+        const time = Math.floor((tick?.date ?? new Date()).getTime() / 1000);
+        action.uuid = `cron-${CronService.getExportId(cron)}-${time}`;
+        action.status = "QUEUED";
+        const repository = model.getRepository();
+        let created: AsyncAction;
+        try {
+          created = await repository.create(action);
+        } catch (err) {
+          // Another scheduler created the action of this tick first: it launches it
+          if (await repository.exists(action.uuid)) return;
+          throw err;
+        }
+        this.log("INFO", `Execute cron ${cron.toString()} as an AsyncOperationAction`);
+        await this.launchAction(created.forUpdate());
       } catch (err) {
         this.log("ERROR", `Execution error cron ${cron.toString()} - ${err}`);
       }
@@ -1220,61 +1229,78 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
   }
 
   /**
-   * Launch an action whose time has come; one that cannot be launched (its queue refuses the message) stays
-   * scheduled, so the next tick launches it
+   * Take a scheduled action for this scheduler
+   *
+   * The status is written on the condition that it is still `SCHEDULED`: when several schedulers find the same
+   * action, one of them takes it.
+   * @param action - the action, read as scheduled
+   * @returns true when this scheduler is the one that launches the action
+   */
+  protected async claimScheduled(action: AsyncAction): Promise<boolean> {
+    const repository = action.getRepository();
+    try {
+      await repository.patch(action.uuid, { status: "QUEUED" }, "status", "SCHEDULED");
+      return true;
+    } catch (err) {
+      // The stores do not all raise the same error for a condition that does not hold
+      const current = await repository.get(action.uuid).catch(() => undefined);
+      if (current?.status === "SCHEDULED") throw err;
+      // Taken by another scheduler, or deleted
+      return false;
+    }
+  }
+
+  /**
+   * Launch an action whose time has come, once it is taken with {@link claimScheduled}; one that cannot be
+   * launched (its queue refuses the message) goes back to scheduled, so the next tick launches it
    * @param action - the action, obtained for update
    */
   protected async launchScheduled(action: AsyncAction): Promise<void> {
+    let claimed = false;
     try {
-      await this.launchAction(action);
+      claimed = await this.claimScheduled(action);
+      if (claimed) await this.launchAction(action);
     } catch (err) {
       this.log("ERROR", `Cannot launch the scheduled action ${action.uuid}: it stays scheduled`, err);
-      action.status = "SCHEDULED";
-      await action.save();
+      if (!claimed) return;
+      // Unless a worker started it: the queue can take a message and still report a failure
+      await action
+        .getRepository()
+        .patch(action.uuid, { status: "SCHEDULED" }, "status", "QUEUED")
+        .catch(failure => this.log("WARN", `The action ${action.uuid} is not scheduled again`, failure));
     }
   }
 
   /**
    * Manage scheduled actions and crontab actions
    *
-   * The crons are scheduled, and the actions that are due are launched, on the cluster leader only: each one is
-   * launched once across the replicas. A failure to read or to launch them is logged and the loop goes on.
+   * Several schedulers can run, with or without a cluster service: each scheduled action and each cron tick is
+   * taken by one of them with a conditional write in the store of the actions, so it is launched once. A failure to
+   * read or to launch them is logged and the loop goes on.
    * @returns a cancelable loop promise
    */
   @Command("async scheduler", { description: "Launch the async actions scheduler" })
   scheduler(): CancelableLoopPromise {
     // Map cron to an AsyncOperationAction
     // It allows you to keep a trace of the cron execution in the AsyncAction
-    let unregister: (() => void) | undefined;
+    const tasks: { stop: () => any }[] = [];
     if (this.parameters.includeCron) {
-      const crons = CronService.resolveCrons();
-      const tasks: { stop: () => any }[] = [];
-      unregister = whenLeader(
-        () => {
-          crons.forEach(cron => {
-            this.log("INFO", `Schedule cron ${cron.toString()}`);
-            tasks.push(crontabSchedule(cron.cron, this.getCronExecutor(cron)));
-          });
-        },
-        () => {
-          tasks.splice(0).forEach(task => task.stop());
-        }
-      );
+      CronService.resolveCrons().forEach(cron => {
+        this.log("INFO", `Schedule cron ${cron.toString()}`);
+        tasks.push(crontabSchedule(cron.cron, this.getCronExecutor(cron)));
+      });
     }
     // Every schedulerResolution will check for scheduled task
     return new CancelableLoopPromise(
       async () => {
         let time = Date.now();
         time -= time % this.parameters.schedulerResolution;
-        // One scheduler launches them: two would each launch every action that is due
-        if (useCluster().isLeader()) {
-          try {
-            const due = (await this.model.query(`status = 'SCHEDULED' AND scheduled < ${time + 1}`)).results;
-            await Promise.all(due.map(action => this.launchScheduled(action.forUpdate())));
-          } catch (err) {
-            // The next tick tries again
-            this.log("ERROR", "Cannot launch the scheduled actions", err);
-          }
+        try {
+          const due = (await this.model.query(`status = 'SCHEDULED' AND scheduled < ${time + 1}`)).results;
+          await Promise.all(due.map(action => this.launchScheduled(action.forUpdate())));
+        } catch (err) {
+          // The next tick tries again
+          this.log("ERROR", "Cannot launch the scheduled actions", err);
         }
         time += this.parameters.schedulerResolution;
         // Wait for next scheduler resolution
@@ -1283,7 +1309,9 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
           /* c8 ignore next */
         }
       },
-      async () => unregister?.()
+      async () => {
+        tasks.splice(0).forEach(task => task.stop());
+      }
     );
   }
 }

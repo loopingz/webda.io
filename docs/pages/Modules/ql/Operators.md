@@ -32,6 +32,15 @@ status != 'draft' OR status IS NULL      -- these too
 
 This matters most in an operation `permission`: `userId != ''` is false for an anonymous caller, who has no `userId`.
 
+### Evaluation in memory
+
+`QueryValidator.eval()` (used by the memory store and by the permission queries) compares a number with its text:
+`age = 18` matches `{ age: "18" }`, and so do `age IN [18]` and `ages CONTAINS '18'` on `{ ages: [18] }`. A database
+may be stricter: store a value with one type.
+
+A path stops at a value that is not an object: `a.b = 0` does not match `{ a: 0 }`, and `a.length = 5` does not match
+`{ a: "hello" }`. Such an attribute is absent.
+
 ### String comparison
 
 ```

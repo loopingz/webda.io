@@ -1212,7 +1212,15 @@ export class DomainService<
       const naming = this.parameters.operationNaming ?? "mixed";
       const itemModelName = naming === "plural" ? plural : shortId;
       const queryModelName = naming === "singular" ? shortId : plural;
-      const modelSchema = modelKey;
+      // A model compiled without schema (an abstract class, a model of a test) takes and answers anything
+      const modelSchema = app.getSchema(modelKey) ? modelKey : "void";
+      const modelInput = modelSchema === "void" ? "void" : modelSchema + "?";
+      if (modelSchema === "void") {
+        this.log(
+          "WARN",
+          `${modelKey} has no schema: its operations do not validate their input, build the application`
+        );
+      }
       const actionsName = Object.keys(Metadata.Actions);
       // Generated operations an action replaces or `@Restrict` keeps out of the domain, and the creation of an
       // abstract class
@@ -1266,7 +1274,7 @@ export class DomainService<
         registerOperation(id, {
           service: this.getName(),
           method: k === "Create" ? "modelCreate" : "modelUpdate",
-          input: modelSchema + "?",
+          input: modelInput,
           output: modelSchema,
           summary: k === "Create" ? `Create a new ${shortId}` : `Update a ${shortId}`,
           tags: [shortId],
@@ -1315,7 +1323,7 @@ export class DomainService<
         registerOperation(id, {
           service: this.getName(),
           method: "modelPatch",
-          input: modelSchema + "?",
+          input: modelInput,
           output: modelSchema,
           summary: `Patch a ${shortId}`,
           tags: [shortId],
@@ -1350,7 +1358,8 @@ export class DomainService<
             : actionInput
               ? this.actionRequestSchema(modelKey, name, actionInput, pkFields)
               : pkSchemaName;
-          info.output = `${modelKey}.${name}.output`;
+          // Only compiled for an action that returns something
+          info.output = app.getSchema(`${modelKey}.${name}.output`) ? `${modelKey}.${name}.output` : "void";
           info.context = {
             model,
             pkFields,

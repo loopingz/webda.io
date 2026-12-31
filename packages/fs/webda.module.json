@@ -146,6 +146,10 @@
         },
         "description": "Configuration parameters for the filesystem-backed FIFO queue.",
         "properties": {
+          "deadLetterQueue": {
+            "description": "Name of the queue service that receives the messages delivered `maxDeliveries` times without being deleted",
+            "type": "string"
+          },
           "expire": {
             "default": 30,
             "description": "Number of seconds before dropping message",
@@ -166,6 +170,11 @@
           "maxConsumers": {
             "default": 10,
             "description": "Max number of queue consumers\nQueue will auto increase to this max number if queue is loaded\nand it will decrease to just one consumer if no messages are available",
+            "type": "number"
+          },
+          "maxDeliveries": {
+            "default": 0,
+            "description": "Number of times a message is delivered before it is moved to `deadLetterQueue`, 0 for no limit\n\nA message is delivered again each time its visibility timeout ends before it is deleted: because its callback\nfailed, or because its worker died. Without a limit, a message that always fails is delivered forever.\n`deadLetterQueue` is required with a limit.",
             "type": "number"
           },
           "maxIdleDelay": {

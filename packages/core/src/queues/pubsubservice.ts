@@ -51,7 +51,12 @@ export default abstract class PubSubService<T = any, K extends ServiceParameters
       name: "messages_pending",
       help: "Number of item in the queue",
       collect: async () => {
-        this.metrics.messages_pending.set(await this.size());
+        try {
+          this.metrics.messages_pending.set(await this.size());
+        } catch (err) {
+          // A queue that cannot be reached does not fail the scrape of every other metric
+          this.log("WARN", "Cannot read the number of pending messages", err);
+        }
       }
     });
   }

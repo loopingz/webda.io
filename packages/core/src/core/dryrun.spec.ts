@@ -23,7 +23,8 @@ import {
 import { registerSchema, hasSchema } from "../schemas/hooks.js";
 import { useApplication } from "../application/hooks.js";
 import { runAsSystem, runWithContext, useCurrentUser, useCurrentUserId } from "../contexts/execution.js";
-import { useDryRun, runDryRun } from "../contexts/dryrun.js";
+import { useDryRun, runDryRun, useDryRunState } from "../contexts/dryrun.js";
+import { useSystem } from "../contexts/globaloperationcontext.js";
 import { useCoreEvents } from "../events/events.js";
 import { Masked } from "../models/decorator.js";
 import { AuditService } from "../services/audit.model.js";
@@ -52,6 +53,9 @@ class DryRunTargetService extends Service {
     this.lastArgs = {};
     this.delegateSawDry = false;
     this.delegateSawDryAfterAwait = false;
+    this.sawAsSystem = [];
+    this.nested = undefined;
+    this.seen = [];
   }
 
   async deleteUser(ctx: OperationContext): Promise<void> {
@@ -86,6 +90,24 @@ class DryRunTargetService extends Service {
   async parentOp(ctx: OperationContext): Promise<void> {
     this.called["parentOp"] = (this.called["parentOp"] || 0) + 1;
     await callOperation(ctx, "Health.Check");
+  }
+
+  sawAsSystem: boolean[] = [];
+  nested?: OperationContext;
+  seen: any[] = [];
+
+  async asSystem(): Promise<void> {
+    await runAsSystem(async () => {
+      this.sawAsSystem.push(useDryRun());
+      await callOperation(useSystem(), "User.Delete");
+      this.sawAsSystem.push(useDryRun());
+    });
+  }
+
+  async callsDelete(ctx: OperationContext): Promise<void> {
+    const before = [ctx.getExtension("operation"), ctx.getExtension("operationContext")];
+    await callOperation(this.nested ?? ctx, "User.Delete");
+    this.seen = [before, [ctx.getExtension("operation"), ctx.getExtension("operationContext")], useDryRun()];
   }
 }
 
@@ -223,7 +245,99 @@ class DryRunTest extends WebdaApplicationTest {
       dryRun: "delegate"
     });
 
+    tryRegister("System.Switch", {
+      service: "DryTarget",
+      method: "asSystem",
+      input: "void",
+      output: "void",
+      dryRun: "delegate"
+    });
+
+    tryRegister("Order.Checkout", {
+      service: "DryTarget",
+      method: "callsDelete",
+      input: "void",
+      output: "void",
+      context: { model: "Order" },
+      dryRun: "delegate"
+    });
+
     this.targetService = this.getService<DryRunTargetService>("DryTarget");
+  }
+
+  @test
+  async dryRunFollowsTheExecutionAcrossContexts() {
+    this.registerOps();
+    const ctx = new OperationContext();
+    ctx.setExtension("requestedDryRun", true);
+    await callOperation(ctx, "System.Switch");
+    // Dry inside runAsSystem, and the operation called with a system context did not run
+    assert.deepStrictEqual(this.targetService.sawAsSystem, [true, true]);
+    assert.strictEqual(this.targetService.called["deleteUser"], undefined);
+    assert.strictEqual(useDryRun(), false);
+    assert.strictEqual(useDryRunState(), undefined);
+
+    await runDryRun(() => runAsSystem(() => callOperation(useSystem(), "User.Delete")));
+    assert.strictEqual(this.targetService.called["deleteUser"], undefined);
+  }
+
+  @test
+  async runDryRunGivesBackTheStateOfItsCaller() {
+    this.registerOps();
+    const ctx = new OperationContext();
+    await runWithContext(ctx, async () => {
+      await runDryRun(async () => {
+        assert.strictEqual(useDryRun(), true);
+        await callOperation(ctx, "User.Delete");
+      });
+      assert.strictEqual(this.targetService.called["deleteUser"], undefined);
+      assert.strictEqual(useDryRun(), false);
+      await callOperation(ctx, "User.Delete");
+      assert.strictEqual(this.targetService.called["deleteUser"], 1);
+    });
+    // With a context, the function runs with it
+    const other = new OperationContext();
+    other.getCurrentUserId = () => "other";
+    assert.strictEqual(
+      runDryRun(() => useCurrentUserId(), other),
+      "other"
+    );
+  }
+
+  @test
+  async nestedDryCallLeavesTheCallerAsItWas() {
+    this.registerOps();
+    const config = useApplication().getConfiguration();
+    config.parameters.dryRun = { enforce: ["User.Delete"] };
+    const ctx = new WebContext(new HttpContext("localhost", "POST", "/orders/checkout", "http", 80, {}));
+    await callOperation(ctx, "Order.Checkout");
+    assert.strictEqual(this.targetService.called["deleteUser"], undefined);
+    const [before, after, dry] = this.targetService.seen;
+    assert.deepStrictEqual(before, ["Order.Checkout", { model: "Order" }]);
+    // The nested operation gave back the operation of its caller, which is not dry
+    assert.deepStrictEqual(after, before);
+    assert.strictEqual(dry, false);
+    // The call of the transport ran for real
+    assert.strictEqual(ctx.getResponseHeaders()["X-Webda-Dry-Run"], undefined);
+    assert.strictEqual(ctx.getExtension("operationDepth"), undefined);
+  }
+
+  @test
+  async requestDeclinedByAnExcludedOperationIsNotAskedAgainOnItsContext() {
+    this.registerOps();
+    const config = useApplication().getConfiguration();
+    config.parameters.dryRun = { allowRequest: true, exclude: ["Order.*"] };
+    const ctx = new WebContext(
+      new HttpContext("localhost", "POST", "/orders/checkout", "http", 80, { "x-webda-dry-run": "true" })
+    );
+    await callOperation(ctx, "Order.Checkout");
+    assert.strictEqual(this.targetService.called["deleteUser"], 1);
+    assert.strictEqual(ctx.getResponseHeaders()["X-Webda-Dry-Run"], undefined);
+    // A call made with another context is resolved with that context
+    this.targetService.nested = new OperationContext().setExtension("requestedDryRun", true);
+    await callOperation(ctx, "Order.Checkout");
+    assert.strictEqual(this.targetService.called["deleteUser"], 1);
+    assert.strictEqual(JSON.parse(this.targetService.nested.getOutput()).dryRun, true);
   }
 
   @test
@@ -639,8 +753,8 @@ class DryRunTest extends WebdaApplicationTest {
     }, ctx);
 
     assert.strictEqual(this.targetService.called["parentOp"], 1);
-    // Nested Health.Check ran under a dry context, so it stayed dry!
-    assert.strictEqual(ctx.getExtension("dryRun"), true);
+    // The caller is not dry once runDryRun returned
+    assert.strictEqual(useDryRun(), false);
   }
 
   @test

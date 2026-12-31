@@ -103,23 +103,56 @@ class AMQPPubSubTest extends WebdaApplicationTest {
       (await settled).map(r => r.status),
       ["rejected", "rejected"]
     );
-    // Simulate a consumer cancelled by the server: amqplib calls back with null
+    // A consumer cancelled by the server subscribes again: amqplib calls back with null
     const channel = this.pubsub.channel;
     const original = channel.consume;
     channel.consume = (async (_queue, call) => {
+      channel.consume = original;
       call(null);
       return { consumerTag: "" };
     }) as typeof channel.consume;
-    try {
-      await assert.rejects(
-        () =>
-          this.pubsub.consume(async () => {
-            counter++;
-          }),
-        /Cancelled by server/
+    (this.pubsub as any).reconnectDelay = () => 10;
+    let missed = 0;
+    this.pubsub.on("PubSub.MessagesMissed", () => {
+      missed++;
+    });
+    let received = 0;
+    let bound = 0;
+    const consumer = this.pubsub.consume(
+      async () => {
+        received++;
+      },
+      undefined,
+      () => bound++
+    );
+    const done = consumer.catch(err => err);
+    const until = (condition: () => boolean, title: string) =>
+      WaitFor(
+        async resolve => {
+          if (condition()) {
+            resolve();
+            return true;
+          }
+          return false;
+        },
+        100,
+        title,
+        undefined,
+        WaitLinearDelay(10)
       );
+    try {
+      await until(() => bound === 1, "Subscribed again");
+      assert.strictEqual(missed, 1);
+      assert.strictEqual(this.pubsub.isConnected(), true);
+      await this.pubsub.sendMessage("after");
+      await until(() => received === 1, "Received on the new subscription");
+      // Reading the size declares no queue, and leaves the channel open
+      assert.strictEqual(await this.pubsub.size(), 0);
+      assert.strictEqual(this.pubsub.channel, channel);
     } finally {
       channel.consume = original;
+      await consumer.cancel();
     }
+    assert.strictEqual(await done, "Cancelled");
   }
 }

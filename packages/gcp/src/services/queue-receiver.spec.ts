@@ -59,6 +59,73 @@ class QueueReceiverTest extends WebdaApplicationTest {
   }
 
   @test
+  async givesBackAMessageThatFailedOrCannotBeRead() {
+    const queue = await this.addService(GCPQueue, { mode: "receiver", timeout: 10 });
+    const logs: string[] = [];
+    queue.log = ((level: string, ...args: any[]) => logs.push(`${level} ${args[0]}`)) as any;
+    const subscription = Object.assign(new EventEmitter(), { close: async () => {} });
+    queue.subscription = subscription as any;
+    const answers: string[] = [];
+    const message = (ackId: string, data: string) => ({
+      ackId,
+      data: Buffer.from(data),
+      nack: () => answers.push(`nack ${ackId}`),
+      ackWithResponse: async () => answers.push(`ack ${ackId}`)
+    });
+    try {
+      // Unreadable: given back instead of being held until its lease ends, and the receive does not fail
+      let pending = queue.receiveMessage();
+      subscription.emit("message", message("broken", "{not json"));
+      assert.deepStrictEqual(await pending, []);
+      assert.deepStrictEqual(answers.splice(0), ["nack broken"]);
+      assert.deepStrictEqual(queue.messages, {});
+      assert.deepStrictEqual(logs, ["ERROR Message broken cannot be read, it goes back to the subscription"]);
+
+      // The caller could not process it
+      pending = queue.receiveMessage();
+      subscription.emit("message", message("failed", "{}"));
+      const [receipt] = await pending;
+      await queue.messageFailed(receipt);
+      assert.deepStrictEqual(answers.splice(0), ["nack failed"]);
+      assert.deepStrictEqual(queue.messages, {});
+      // Once only, and it cannot be acknowledged anymore
+      await queue.messageFailed(receipt);
+      assert.deepStrictEqual(answers, []);
+      await assert.rejects(() => queue.deleteMessage(receipt.ReceiptHandle), /Message failed is not held by GCPQueue/);
+
+      pending = queue.receiveMessage();
+      subscription.emit("message", message("done", "{}"));
+      await queue.deleteMessage((await pending)[0].ReceiptHandle);
+      assert.deepStrictEqual(answers, ["ack done"]);
+      assert.deepStrictEqual(queue.messages, {});
+    } finally {
+      await queue.stop();
+    }
+  }
+
+  @test
+  async aSubscriptionErrorRejectsTheConsumer() {
+    const queue = await this.addService(GCPQueue, {});
+    const logs: string[] = [];
+    queue.log = ((level: string, ...args: any[]) => logs.push(`${level} ${args[0]}`)) as any;
+    const subscription = Object.assign(new EventEmitter(), { close: async () => {} });
+    queue.subscription = subscription as any;
+    try {
+      const consumer = queue.consume(async () => {});
+      await new Promise(resolve => setTimeout(resolve, 10));
+      // Without a listener, emitting the error would throw it
+      subscription.emit("error", new Error("Subscription deleted"));
+      await assert.rejects(consumer, /Subscription deleted/);
+      assert.deepStrictEqual(logs, ["ERROR GCPQueue subscription error"]);
+      await consumer.cancel();
+      assert.strictEqual(subscription.listenerCount("message"), 0);
+      assert.strictEqual(subscription.listenerCount("error"), 0);
+    } finally {
+      await queue.stop();
+    }
+  }
+
+  @test
   async consumesAnExistingSubscription() {
     const pubsub = await this.addService(GCPPubSubService, { topic: "unit" });
     const createSubscription = vi.fn();

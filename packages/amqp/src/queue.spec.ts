@@ -232,6 +232,118 @@ class AMQPQueueTest extends QueueTest {
   }
 
   @test
+  async aConsumerSurvivesAFailedCallbackAndAnUnreadableMessage() {
+    const workerDelayer = { type: "linear", interval: 50 };
+    for (const push of [true, false]) {
+      const queue = await this.makeQueue({ push, workerDelayer, idleDelayer: { type: "linear", interval: 20 } });
+      await this.consumeFailures(queue, async body => {
+        queue.channel!.sendToQueue(queue.getParameters().queue, Buffer.from(body));
+      });
+      await queue.__clean();
+      await queue.stop();
+    }
+  }
+
+  @test
+  async pollingGivesBackAnUnreadableMessage() {
+    const queue = await this.makeQueue({ push: false, workerDelayer: { type: "linear", interval: 50 } });
+    const logs: string[] = [];
+    queue.log = ((level: string, ...args: any[]) => logs.push(`${level} ${args[0]}`)) as any;
+    queue.channel!.sendToQueue(queue.getParameters().queue, Buffer.from("{not json"));
+    let size = 0;
+    for (let i = 0; i < 100 && size === 0; i++) {
+      await this.sleep(10);
+      size = await queue.size();
+    }
+    assert.strictEqual(size, 1);
+    // Not delivered, and not kept by this receiver either: the broker has it again after the delay
+    assert.deepStrictEqual(await queue.receiveMessage(), []);
+    assert.strictEqual(await queue.size(), 0);
+    assert.match(logs[0], /^ERROR Message \d+ cannot be read, it goes back to the queue$/);
+    size = 0;
+    for (let i = 0; i < 100 && size === 0; i++) {
+      await this.sleep(10);
+      size = await queue.size();
+    }
+    assert.strictEqual(size, 1, "the message is ready again");
+    await queue.__clean();
+  }
+
+  @test
+  async eachMessageHasItsOwnFailureDelay() {
+    const q = this.registerService(
+      new AMQPQueue("q-failures", new AMQPQueueParameters().load({ queue: "q", push: true }))
+    ).resolve();
+    q.log = (() => {}) as any;
+    const delays: number[] = [];
+    let failed = 0;
+    (q as any).delayer = (failures: number) => {
+      failed++;
+      delays.push(failures);
+      return 1;
+    };
+    let deliver: (msg: any) => void;
+    let tag = 0;
+    const nacked: any[] = [];
+    const acked: any[] = [];
+    q.conn = {
+      createChannel: async () => ({
+        on: () => {},
+        prefetch: async () => {},
+        ack: (msg: any) => acked.push(msg.properties?.messageId),
+        nack: (msg: any) => nacked.push(msg.properties?.messageId),
+        close: async () => {},
+        cancel: async () => {},
+        consume: async (_queue: string, cb: (msg: any) => void) => {
+          deliver = cb;
+          return { consumerTag: "tag-1" };
+        }
+      })
+    } as any;
+    const send = async (content: string, ...messageIds: (string | undefined)[]) => {
+      const count = failed + acked.length + (messageIds.length || 1);
+      for (const messageId of messageIds.length ? messageIds : [undefined]) {
+        deliver({ content: Buffer.from(content), fields: { deliveryTag: ++tag }, properties: { messageId } });
+      }
+      await waitFor(() => failed + acked.length === count);
+    };
+    const consumer = q.consume(async (event: any) => {
+      if (event.fail) throw new Error("induced failure");
+    });
+    try {
+      await waitFor(() => deliver !== undefined);
+      const fail = JSON.stringify({ fail: true });
+      await send(fail, "a");
+      await send(fail, "b");
+      await send(fail, "a");
+      // A message that cannot be read fails like the others
+      await send("{not json", "a");
+      assert.deepStrictEqual(delays.splice(0), [1, 1, 2, 3]);
+      // Without an id nothing tells two deliveries of a message from two messages
+      await send(fail);
+      await send(fail);
+      assert.deepStrictEqual(delays.splice(0), [1, 1]);
+      // A success forgets the failures of the message
+      await send("{}", "a");
+      await send(fail, "a");
+      await send(fail, "b");
+      assert.deepStrictEqual(delays.splice(0), [1, 2]);
+      assert.deepStrictEqual(acked, ["a"]);
+      // The failures remembered are bounded: the message that failed the longest ago is forgotten
+      await send(fail, ...Array.from({ length: 999 }, (_, i) => `other-${i}`));
+      await send(fail, "b");
+      await send(fail, "a");
+      assert.deepStrictEqual(delays.slice(-2), [3, 1]);
+      // Each of them was given back to the broker
+      await waitFor(() => nacked.length === failed);
+    } finally {
+      await consumer.cancel();
+      await consumer;
+      q.conn = undefined;
+    }
+  }
+
+  @test
   async unitEdgeCases() {
     const q = this.registerService(
       new AMQPQueue(

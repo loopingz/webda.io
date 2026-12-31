@@ -205,6 +205,18 @@ export default class AsyncAction extends CoreModel {
   public __inWorker?: boolean;
 
   /**
+   * Time (ms) after which the scheduler sends the message of the action again, while it is still queued
+   * @serverOnly
+   */
+  public __relaunchAt?: number;
+
+  /**
+   * Times the scheduler sent the message of the action again since it was queued
+   * @serverOnly
+   */
+  public __relaunches?: number;
+
+  /**
    * Expected action for the job
    *
    * It should be a verb

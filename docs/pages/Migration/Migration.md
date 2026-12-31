@@ -2167,6 +2167,110 @@ The [`InvitationService`](../Modules/runtime/InvitationService.md) changes:
 - The `emitterId` of the `ClusterService` is the one of the process, new at each start, and no longer the id of the
   machine: two processes of one host now receive the events of each other.
 
+## Leader leases, AMQP and SQS messages
+
+These changes came between two release candidates of Webda 4: check them when you upgrade from an earlier one.
+
+### Kubernetes Lease of the crons
+
+With a cluster service, `CronService` no longer follows the lease of the application: it has its own,
+[named `cron`](../Modules/core/Cluster.md#named-leases), that only the replicas running `webda cron` compete for. For
+`KubernetesClusterService` it is another Lease object, `<leaseName>-cron` (`leader-cron` by default), and a
+`MigrationStore` with `autoStart` takes `<leaseName>-migration-<store name>` the same way.
+
+**A Role exported before, when it names its Leases, names the one of the application only.** The replicas that run the crons cannot read the
+new Lease: no cron runs, and they log `Cannot acquire or renew the cluster lease leader-cron` as an `ERROR` at each
+`renewInterval`. Before you deploy the new version, export the rights again with `webda kubernetes rbac export` and
+apply the file: it names the Lease of the application and those the configured services declare.
+
+- A service of your own that leads with a named lease (`whenLeader(fn, stop, { lease: "reports" })`) lists it in
+  `getLeaderLeases()`, or the export does not know it.
+- An operation run by a cron that checked `useCluster().isLeader()` checks the lease of the application, which
+  another replica can hold: use `isLeader("cron")`.
+- `StoreClusterService` needs nothing: each named lease is one more entry of the Registry.
+
+### `acquireOrRenew` and `release` of a `ClusterService`
+
+A cluster service of your own now holds one lease per name. The two methods receive the lease they are called for,
+as `getLeaseName()` returns it (`leaseName`, or `<leaseName>-<name>`):
+
+```ts no-check
+// Before
+protected acquireOrRenew(): Promise<boolean>;
+protected release(): Promise<void>;
+```
+
+```ts fragment
+// After
+class MyClusterService extends ClusterService {
+  protected async acquireOrRenew(lease: string): Promise<boolean> {
+    return this.backend.acquire(lease, this.getInstanceId());
+  }
+
+  protected async release(lease: string): Promise<void> {
+    await this.backend.release(lease, this.getInstanceId());
+  }
+}
+```
+
+**An implementation that does not take the argument still compiles**, and answers for a single lease whatever the one
+asked: the replica that leads the application would also lead the crons without running them, or the reverse. Key
+what you store by `lease`.
+
+### AMQP: confirmed and persistent messages
+
+`sendMessage()` of `AMQPQueue` and `AMQPPubSubService` used to return as soon as the message was written to the
+socket. It now waits for the confirmation of the broker, and the messages are persistent:
+
+- `await sendMessage()` takes a round trip to the broker, and **rejects** when the broker refuses the message or when
+  the connection is lost before the confirmation: handle the rejection, the message may not be in the queue. While the
+  service reconnects it fails with `AMQP_NOT_CONNECTED`.
+- A sender that published many messages without waiting for each one now waits for them: send them in parallel
+  (`Promise.all`) rather than one after the other to keep the rate.
+- Persistent messages are written to disk by the broker when the queue is durable: they survive its restart, and cost
+  more than the transient ones.
+- `"confirm": false` and `"persistent": false` restore the former behaviour, one by one.
+- Each message of an `AMQPQueue` has a `messageId`. With `push`, the delay before a message that failed is delivered
+  again follows the failures of that message, no longer those of all the messages of the consumer.
+- A message that cannot be read is given back to the queue after the `workerDelayer` delay while polling too
+  (`push: false`): it used to stay unacknowledged until the channel closed.
+
+See [the module page](../Modules/amqp/README.md).
+
+### SQS FIFO: equal messages are all delivered
+
+For a FIFO queue, `SQSQueue.sendMessage()` set the hash of the content as `MessageDeduplicationId`: SQS dropped,
+without an error, a message equal to another one sent in the five minutes before. The id is now unique per call, so
+**two equal messages are two deliveries**; the retries of one call by the AWS client still send the same id.
+
+If you relied on SQS to drop the repeated messages, make the consumer idempotent, or leave the repetition out before
+you send. The content-based deduplication of the queue itself does not bring it back, since a message that has an id
+is not compared by its content.
+
+### Dead-letter queue of a queue
+
+`deadLetterQueue` is checked when the service starts: a name that is not a queue service, or that leads back to the
+queue through the dead-letter queues of the others, stops the start with an error naming the chain. Both used to show
+only when a message was moved. See [Queues](../Modules/core/Queues.md).
+
+### Google Cloud queue
+
+- An error of the subscription of `GoogleCloudQueue.consume()` (the subscription was deleted, the credentials are
+  refused) rejects the promise of the consumer, after an `ERROR` log: it used to end the process as an uncaught error.
+  Await the consumer, or handle its rejection, to restart it.
+- In `receiver` mode, `receiveMessage()` answers without a message that cannot be read, and gives it back to
+  Pub/Sub. `messageFailed(receipt)` is public: call it for a message you received and could not process, or nothing
+  else is received until its lease ends. `deleteMessage()` of a message that is not held throws an explicit error.
+
+### Async actions left `QUEUED`
+
+The scheduler of an `AsyncJobService` sends again the message of an action that is still `QUEUED` after
+`relaunchDelay` (10 minutes, doubled each time): an action whose launcher stopped before the message was sent is
+launched instead of staying queued forever. With a queue where the messages usually wait longer, raise it, or the
+queue receives messages that launch nothing. The scheduler also launches the scheduled operations
+(`PUT <url>/{operationId}?schedule=`), which it did not read, and every scheduled action whose time has come instead
+of the first page. See [Launch and retries](../Modules/async/README.md#launch-and-retries).
+
 ## Connections to PostgreSQL
 
 Opening a connection to PostgreSQL, for a store, a queue or a pub/sub, fails after 10 seconds instead of waiting for the

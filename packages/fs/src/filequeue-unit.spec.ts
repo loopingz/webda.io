@@ -351,6 +351,95 @@ class FileQueueUnitTest {
   }
 
   @test
+  async anExpiredLockIsTakenOverByOneReceiver() {
+    const queue = createFileQueue(this.tmpDir, { timeout: 0, expire: 0.05 });
+    await queue.sendMessage({ n: 1 });
+    const [first] = await queue.receiveMessage();
+    const lock = queue.getFile(first.ReceiptHandle) + ".lock";
+    const files = () => fs.readdirSync(this.tmpDir).sort();
+    const expected = ["", ".deliveries", ".lock"].map(suffix => `${first.ReceiptHandle}.json${suffix}`);
+    const listFolder = queue["listFolder"].bind(queue);
+    const lockExpired = queue["lockExpired"].bind(queue);
+    await new Promise(resolve => setTimeout(resolve, 80));
+
+    // Another receiver took the message over after this one found its lock expired: its lock is left to it
+    let checks = 0;
+    queue["lockExpired"] = (file: string, expireBefore: number) => {
+      if (++checks === 1) {
+        fs.unlinkSync(lock);
+        fs.writeFileSync(lock, "", { flag: "wx" });
+        return true;
+      }
+      return lockExpired(file, expireBefore);
+    };
+    assert.deepStrictEqual(await queue.receiveMessage(), []);
+    assert.strictEqual(checks, 2);
+    assert.deepStrictEqual(files(), expected);
+    assert.ok(!lockExpired(lock, Date.now() - 50), "the lock of the other receiver is put back as it was");
+
+    // A third receiver locked the message while the lock was checked: it keeps it
+    await new Promise(resolve => setTimeout(resolve, 80));
+    checks = 0;
+    queue["lockExpired"] = (file: string, expireBefore: number) => {
+      if (++checks === 1) {
+        fs.unlinkSync(lock);
+        fs.writeFileSync(lock, "", { flag: "wx" });
+        return true;
+      }
+      fs.writeFileSync(lock, "third", { flag: "wx" });
+      return lockExpired(file, expireBefore);
+    };
+    assert.deepStrictEqual(await queue.receiveMessage(), []);
+    assert.deepStrictEqual(files(), expected);
+    assert.strictEqual(fs.readFileSync(lock).toString(), "third");
+    queue["lockExpired"] = lockExpired;
+
+    // The lock was removed since the folder was read: the receive does not fail
+    await new Promise(resolve => setTimeout(resolve, 80));
+    queue["listFolder"] = () => {
+      const entries = listFolder();
+      fs.rmSync(lock, { force: true });
+      return entries;
+    };
+    assert.deepStrictEqual(
+      (await queue.receiveMessage()).map(msg => msg.Message),
+      [{ n: 1 }]
+    );
+    assert.strictEqual(fs.readFileSync(queue.getFile(first.ReceiptHandle) + ".deliveries").toString(), "2");
+    assert.deepStrictEqual(files(), expected);
+
+    // The message was deleted since the folder was read
+    queue["listFolder"] = () => {
+      const entries = listFolder().filter(entry => !entry.endsWith(".lock"));
+      fs.rmSync(queue.getFile(first.ReceiptHandle));
+      return entries;
+    };
+    assert.deepStrictEqual(await queue.receiveMessage(), []);
+    // Or once it was chosen: its lock is not left behind
+    queue["listFolder"] = listFolder;
+    queue["oldestMessage"] = (skipped: Set<string>) => (skipped.has("gone") ? undefined : "gone");
+    assert.deepStrictEqual(await queue.receiveMessage(), []);
+    assert.ok(!fs.existsSync(queue.getFile("gone") + ".lock"));
+    // Any other failure is reported: a message that cannot be read from the disk
+    fs.mkdirSync(queue.getFile("folder"));
+    queue["oldestMessage"] = () => "folder";
+    await assert.rejects(() => queue.receiveMessage(), /EISDIR/);
+    // A lock that cannot be checked
+    queue["lockExpired"] = () => {
+      throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
+    };
+    assert.throws(() => queue["releaseExpiredLock"](lock, Date.now()), /EACCES/);
+    // A lock that cannot be put back
+    fs.writeFileSync(lock, "");
+    checks = 0;
+    queue["lockExpired"] = (file: string) => {
+      if (++checks === 2) fs.unlinkSync(file);
+      return checks === 1;
+    };
+    assert.throws(() => queue["releaseExpiredLock"](lock, Date.now()), /ENOENT/);
+  }
+
+  @test
   async sizeIgnoresNonJsonFiles() {
     fs.writeFileSync(path.join(this.tmpDir, "notjson.txt"), "hello");
     fs.writeFileSync(path.join(this.tmpDir, "test.json.lock"), "lock");
@@ -413,4 +502,19 @@ class FileQueueUnitTest {
   }
 }
 
-export { FileQueueUnitTest };
+@suite
+class FileQueueConsumerTest extends QueueTest {
+  @test
+  async aConsumerSurvivesAFailedCallbackAndAnUnreadableMessage() {
+    const folder = fs.mkdtempSync(path.join(os.tmpdir(), "fq-consumer-"));
+    try {
+      const parameters = new FileQueueParameters().load({ folder, timeout: 0.01, pollInterval: 5, expire: 0.05 });
+      const queue = await this.registerService(new FileQueue("Failing", parameters)).resolve().init();
+      await this.consumeFailures(queue, async body => fs.writeFileSync(queue.getFile("raw"), body));
+    } finally {
+      rmrf(folder);
+    }
+  }
+}
+
+export { FileQueueUnitTest, FileQueueConsumerTest };

@@ -30,7 +30,16 @@ import {
 } from "@webda/core";
 import type { ModelClass } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
-import { CancelableLoopPromise, CancelablePromise, Duration, FileUtils, getUuid, JSONUtils, sleep } from "@webda/utils";
+import {
+  CancelableLoopPromise,
+  CancelablePromise,
+  Duration,
+  FileUtils,
+  getUuid,
+  JSONUtils,
+  sleep,
+  Throttler
+} from "@webda/utils";
 import { WorkerLogLevel } from "@webda/workout";
 import axios, { AxiosResponse } from "axios";
 import { JSONSchema7 } from "json-schema";
@@ -136,6 +145,16 @@ const MAX_LAUNCH_ATTEMPTS = 5;
  * Milliseconds after which a worker that did not finish to hand a job over is considered lost
  */
 const HANDOVER_TIMEOUT = 300_000;
+
+/**
+ * Actions that a scheduler launches at the same time
+ */
+const SCHEDULER_CONCURRENCY = 10;
+
+/**
+ * Longest delay (ms) between two messages of an action that stays queued: a day
+ */
+const MAX_RELAUNCH_DELAY = 86400 * 1000;
 
 /**
  * Heartbeats that can be missed, or lost in the difference between the clocks of two machines
@@ -253,6 +272,19 @@ export class AsyncJobServiceParameters extends ServiceParameters {
    * @default 60000
    */
   schedulerResolution!: number;
+
+  /**
+   * Milliseconds after which the scheduler sends again the message of an action that is still `QUEUED`
+   *
+   * The message of a queued action is lost when its launcher stops before it sends it, or when the queue drops it:
+   * nothing else would launch the action. A worker launches an action once whatever the number of its messages,
+   * so a message that was only waiting in the queue is not launched twice: keep the delay above the time a message
+   * usually waits, or the queue gets messages for nothing. The delay doubles each time for an action, up to a day.
+   * 0 to never send a message again.
+   *
+   * @default 600000
+   */
+  relaunchDelay!: number;
 
   /**
    * How far ahead (ms) a caller may schedule an operation with `?schedule=`
@@ -623,7 +655,9 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       _lastJobUpdate: Date.now(),
       __attempts: attempts,
       __launch: getUuid(),
-      __inWorker: selectedRunner.runsInWorker()
+      __inWorker: selectedRunner.runsInWorker(),
+      // A scheduler that was about to send the message again does not
+      __relaunchAt: 0
     };
     action.load(claim as any);
     await repository.patch(action.uuid, claim as any, field as any, expected as any);
@@ -709,7 +743,12 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     }
     if (action.__attempts === undefined) {
       // Launched by a former version: without a field that each launch changes, several workers could launch it now
-      await repository.patch(action.uuid, { status: "QUEUED" } as any, "status" as any, "STARTING" as any);
+      await repository.patch(
+        action.uuid,
+        { status: "QUEUED", ...this.queuedFields() } as any,
+        "status" as any,
+        "STARTING" as any
+      );
       throw new WebdaError.Conflict(`Action ${action.uuid} is queued again`);
     }
     return true;
@@ -731,7 +770,9 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       throw err;
     }
     const retry = attempts < MAX_LAUNCH_ATTEMPTS && !this.parameters.localLaunch;
-    const update = retry ? { status: "QUEUED" } : { status: "ERROR", errorMessage: LAUNCH_ERROR };
+    const update = retry
+      ? { status: "QUEUED", ...this.queuedFields() }
+      : { status: "ERROR", errorMessage: LAUNCH_ERROR };
     await action.getRepository().patch(action.uuid, update as any, "status" as any, "STARTING" as any);
     if (retry) throw err;
   }
@@ -931,10 +972,20 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     action.__lastJobTime = 0;
     action.__attempts = 0;
     action.__launch = getUuid();
+    Object.assign(action, this.queuedFields());
     // The one of a previous launch
     if (action.job) action.job = null;
     await action.save();
     await action.clearError();
+    await this.enqueue(action);
+    return action;
+  }
+
+  /**
+   * Send the message that makes a worker launch a queued action
+   * @param action - the action, with its secret
+   */
+  protected async enqueue(action: Pick<AsyncAction, "uuid" | "__secretKey" | "type">): Promise<void> {
     // eslint-disable-next-line webda/no-critical-read -- the queue message proves it comes from this launch
     const item = { uuid: action.uuid, __secretKey: action.__secretKey, type: action.type };
     if (this.parameters.localLaunch) {
@@ -943,7 +994,16 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     } else {
       await this.queue!.sendMessage(item);
     }
-    return action;
+  }
+
+  /**
+   * What an action stores when it becomes `QUEUED`, for the scheduler to send its message again if it is lost
+   * @param relaunches - times its message was already sent again
+   * @returns the time of the next message, `relaunchDelay` doubled each time, and the count
+   */
+  protected queuedFields(relaunches: number = 0): { __relaunchAt: number; __relaunches: number } {
+    const delay = Math.min(this.parameters.relaunchDelay * 2 ** relaunches, MAX_RELAUNCH_DELAY);
+    return { __relaunchAt: Date.now() + delay, __relaunches: relaunches };
   }
 
   /**
@@ -1211,6 +1271,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
         const time = Math.floor((tick?.date ?? new Date()).getTime() / 1000);
         action.uuid = `cron-${CronService.getExportId(cron)}-${time}`;
         action.status = "QUEUED";
+        Object.assign(action, this.queuedFields());
         const repository = model.getRepository();
         let created: AsyncAction;
         try {
@@ -1239,7 +1300,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
   protected async claimScheduled(action: AsyncAction): Promise<boolean> {
     const repository = action.getRepository();
     try {
-      await repository.patch(action.uuid, { status: "QUEUED" }, "status", "SCHEDULED");
+      await repository.patch(action.uuid, { status: "QUEUED", ...this.queuedFields() }, "status", "SCHEDULED");
       return true;
     } catch (err) {
       // The stores do not all raise the same error for a condition that does not hold
@@ -1272,11 +1333,79 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
   }
 
   /**
+   * Send again the message of an action that is still queued after its delay, see `relaunchDelay`
+   *
+   * Its launcher stopped between the write of the action and the message, or the queue lost the message. The
+   * action is taken with a conditional write, so one scheduler sends the message, and not when a worker started the
+   * action meanwhile. The launcher of a cron tick or of a scheduled action can have stopped before the action had
+   * its secret: it gets one in the same write.
+   * @param action - the action, read as queued
+   */
+  protected async relaunchQueued(action: AsyncAction): Promise<void> {
+    const repository = action.getRepository();
+    // Written with the time that made the query return the action
+    const update: Partial<AsyncAction> = this.queuedFields(action.__relaunches! + 1);
+    // eslint-disable-next-line webda/no-critical-read -- an action without a secret was never sent to the queue
+    if (!action.__secretKey) {
+      Object.assign(update, {
+        type: action.constructor.name,
+        __secretKey: getUuid(),
+        __lastJobTime: 0,
+        __attempts: 0,
+        __launch: getUuid()
+      });
+    }
+    try {
+      await repository.patch(action.uuid, update as any, "__relaunchAt" as any, action.__relaunchAt as any);
+    } catch (err) {
+      const current = await repository.get(action.uuid).catch(() => undefined);
+      // Otherwise taken by another scheduler, started by a worker or deleted
+      if (current?.status === "QUEUED" && current.__relaunchAt === action.__relaunchAt) {
+        this.log("ERROR", `Cannot send again the message of the queued action ${action.uuid}`, err);
+      }
+      return;
+    }
+    this.log("WARN", `The action ${action.uuid} is still queued: its message is sent again (${update.__relaunches})`);
+    try {
+      await this.enqueue(action.load(update as any));
+    } catch (err) {
+      this.log("ERROR", `Cannot send again the message of the queued action ${action.uuid}`, err);
+    }
+  }
+
+  /**
+   * Launch the scheduled actions whose time has come, and the actions that are queued for too long
+   *
+   * Every page is read before the first launch, which changes what the query returns, and a bounded number of
+   * actions are launched at the same time.
+   * @param time - the time (ms) of the tick
+   */
+  protected async launchDue(time: number): Promise<void> {
+    const launches = new Map<string, () => Promise<void>>();
+    // The actions of the crons and of the scheduled operations have their own model
+    for (const model of new Set<ModelClass<AsyncAction>>([
+      this.model,
+      this.operationModel ?? this.getOperationModel()
+    ])) {
+      for await (const action of model.iterate(`status = 'SCHEDULED' AND scheduled < ${time + 1}`)) {
+        launches.set(action.uuid, () => this.launchScheduled(action.forUpdate()));
+      }
+      if (this.parameters.relaunchDelay > 0) {
+        for await (const action of model.iterate(`status = 'QUEUED' AND __relaunchAt < ${Date.now()}`)) {
+          launches.set(action.uuid, () => this.relaunchQueued(action.forUpdate()));
+        }
+      }
+    }
+    await Throttler.run([...launches.values()], SCHEDULER_CONCURRENCY);
+  }
+
+  /**
    * Manage scheduled actions and crontab actions
    *
    * Several schedulers can run, with or without a cluster service: each scheduled action and each cron tick is
    * taken by one of them with a conditional write in the store of the actions, so it is launched once. A failure to
-   * read or to launch them is logged and the loop goes on.
+   * read or to launch them is logged and the loop goes on. An action that stays queued, because its launcher
+   * stopped before it sent its message, has its message sent again after `relaunchDelay`.
    * @returns a cancelable loop promise
    */
   @Command("async scheduler", { description: "Launch the async actions scheduler" })
@@ -1296,8 +1425,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
         let time = Date.now();
         time -= time % this.parameters.schedulerResolution;
         try {
-          const due = (await this.model.query(`status = 'SCHEDULED' AND scheduled < ${time + 1}`)).results;
-          await Promise.all(due.map(action => this.launchScheduled(action.forUpdate())));
+          await this.launchDue(time);
         } catch (err) {
           // The next tick tries again
           this.log("ERROR", "Cannot launch the scheduled actions", err);

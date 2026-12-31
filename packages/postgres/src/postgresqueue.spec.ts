@@ -165,6 +165,14 @@ class PostgresQueueTest extends WebdaApplicationTest {
   }
 
   @test
+  async aConsumerSurvivesAFailedCallback() {
+    const q = await this.makeQueue("q", "webda_test_q_failures", { visibilityTimeout: 0.2 });
+    await q.__clean();
+    // The column only takes JSON: there is no message that cannot be read
+    await QueueTest.prototype.consumeFailures(q);
+  }
+
+  @test
   async poisonMessagesAreMovedToTheDeadLetterQueue() {
     const dead = await this.makeQueue("Dead", "webda_test_q_dead", { visibilityTimeout: 0.2 });
     await dead.__clean();

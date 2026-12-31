@@ -228,6 +228,11 @@ The owners of an object are read before it is written (`Update`, `Patch`, `Delet
 previous object. The lists are written at system level with the collection operations of the owner repository, so the
 `PartialUpdated` event of the owner fires. A failure is logged and leaves the write of the mapped object as it is.
 
+The lists are updated for one write of an object at a time. When two writes of the same object overlap in a process,
+the object is read again after each of them and its item is removed from every owner either of them read: the lists
+end as the stored object says, whatever the order. Writes made by two processes at the same time are not ordered: run
+`webda mapper recompute` when a list is suspected.
+
 `Repository.deleteMany` and `updateMany` emit no per-object event, and data written before the attribute existed is
 not listed. Compute the lists again from the mapped objects:
 
@@ -239,7 +244,8 @@ webda mapper recompute --dry-run            # count the owners to correct, write
 
 `useCore().getService<Mapper>("Mapper").recompute(model?, dryRun?)` does the same from the code and returns the number
 of owners corrected. It reads every object of the mapped models and keeps their items in memory until the owners are
-written. Disable the service with `{ "type": "Webda/Mapper", "enabled": false }`.
+written. An object whose item cannot be computed (a link without a key, for example) is logged and left out, the
+others are listed. Disable the service with `{ "type": "Webda/Mapper", "enabled": false }`.
 
 `@CascadeDelete` on the attribute deletes the mapped models with their owner.
 

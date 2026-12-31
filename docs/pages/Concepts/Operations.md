@@ -330,6 +330,15 @@ Dry mode can be activated via:
    ```
 3. **Programmatically**: Using the `runDryRun(fn)` helper in tests or scripts.
 
+Dry mode belongs to the execution, not to the context. Once a call is dry, everything it runs is dry: `useDryRun()` is
+`true` and nested operations stay dry inside `runAsSystem()`, `runWithContext()` or a `callOperation()` made with a new
+context such as `useSystem()`. It ends with the call: after `runDryRun(fn)` returns, or after a dry operation called
+from a real one returns, the caller is not dry.
+
+An operation listed in `exclude` runs for real when its request asks for dry mode, and so do the operations it calls on
+its own context. The `X-Webda-Dry-Run: true` response header tells that the call made by the transport ran dry: an
+operation that runs dry inside a real one (through `enforce`) does not set it.
+
 ## Unknown input properties
 
 A property the input schema does not declare is refused with a `400` naming it, on every transport: a misnamed `query`

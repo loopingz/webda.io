@@ -26,6 +26,7 @@ import { AnyMethod } from "@webda/decorators";
 import type { Service } from "../services/service.js";
 import type { Model } from "@webda/models";
 import { runWithContext, useContext } from "../contexts/execution.js";
+import { runWithDryRunState, useDryRunState } from "../contexts/dryrun.js";
 import { getMarkdownBudget } from "../contexts/markdownbudget.js";
 import { toOperationOutputAsync } from "../contexts/output.js";
 import { checkStaticModelPermission, isModelActionAllowed, loadModelForAction } from "../models/permissions.js";
@@ -1432,29 +1433,25 @@ export function isReadOnlyOperation(id: string, op?: Partial<OperationDefinition
  * Decide whether an operation call should run in dry-run mode.
  *
  * Resolution order:
- * 1. Already dry: if context.getExtension("dryRun") === true, nested operations stay dry.
+ * 1. Already dry: the execution is dry (`useDryRun()`), whatever the context of the call: an operation called by a
+ *    dry operation or inside `runDryRun` stays dry, also under `runAsSystem` or with a new context.
  * 2. Enforce: if operation matches parameters.dryRun.enforce, always dry (wins over exclude).
  * 3. Exclude: if operation matches parameters.dryRun.exclude, turns off sources 4 & 5 (never overrides enforce).
  * 4. Global switch: parameters.dryRun.enabled === true.
- * 5. Per-call request:
- *    - context.getExtension("requestedDryRun") === true
- *    - REST header `X-Webda-Dry-Run: true` when parameters.dryRun.allowRequest === true
+ * 5. Per-call request ({@link isDryRunRequested}), unless the operation that makes the call on this context was
+ *    asked the same and runs for real (source 3).
  *
  * @param context - execution context
  * @param operationId - operation id
  * @returns true if the call should run in dry mode
  */
 export function resolveDryRun(context: OperationContext, operationId: string): boolean {
-  if (context?.getExtension?.("dryRun") === true) {
+  const state = useDryRunState();
+  if (state?.dry === true) {
     return true;
   }
 
-  let dryRunConfig: any;
-  try {
-    dryRunConfig = useParameters()?.dryRun;
-  } catch {
-    // Outside an application or during bootstrap
-  }
+  const dryRunConfig = useDryRunParameters();
 
   // 1. Enforce
   if (matchesAnyPattern(dryRunConfig?.enforce, operationId)) {
@@ -1473,18 +1470,41 @@ export function resolveDryRun(context: OperationContext, operationId: string): b
   }
 
   // 3. Per-call request
+  if (state?.declined && state.context === context) {
+    return false;
+  }
+  return isDryRunRequested(context, dryRunConfig);
+}
+
+/**
+ * Read the `dryRun` parameter of the application
+ * @returns the parameter, undefined outside an application or during bootstrap
+ */
+function useDryRunParameters(): any {
+  try {
+    return useParameters()?.dryRun;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether a context asks for a dry run:
+ * - context.getExtension("requestedDryRun") === true
+ * - REST header `X-Webda-Dry-Run: true` when parameters.dryRun.allowRequest === true
+ * @param context - execution context
+ * @param dryRunConfig - the `dryRun` parameter of the application
+ * @returns true if the context asks for it
+ */
+function isDryRunRequested(context: OperationContext, dryRunConfig: any): boolean {
   if (context?.getExtension?.("requestedDryRun") === true) {
     return true;
   }
-
   if (dryRunConfig?.allowRequest === true) {
     const httpCtx = (context as any)?.getHttpContext?.();
     const header = httpCtx?.getHeader?.("x-webda-dry-run") ?? (context as any)?.getHeader?.("x-webda-dry-run");
-    if (header === "true" || (Array.isArray(header) && header[0] === "true")) {
-      return true;
-    }
+    return header === "true" || (Array.isArray(header) && header[0] === "true");
   }
-
   return false;
 }
 
@@ -1575,18 +1595,33 @@ export async function callOperation(
   // A nested operation joins the transaction of the outermost one
   const transaction =
     participants.length > 0 && !useOperationTransaction() ? new OperationTransaction(context) : undefined;
+  // Dry for this call and the ones it makes, under any context, not for what the caller does next
+  const dry = resolveDryRun(context, operationId);
+  const state = { dry, context, declined: !dry && isDryRunRequested(context, useDryRunParameters()) };
   return runWithContext(context, () =>
-    transaction
-      ? transaction.run(() => executeOperation(context, operationId, options, transaction, participants))
-      : executeOperation(context, operationId, options)
+    runWithDryRunState(state, () =>
+      transaction
+        ? transaction.run(() => executeOperation(context, operationId, options, dry, transaction, participants))
+        : executeOperation(context, operationId, options, dry)
+    )
   );
 }
+
+/**
+ * Number of operations running on a context, kept as an extension of it
+ */
+const OPERATION_DEPTH = "operationDepth";
+/**
+ * The extensions an operation sets on its context for the time of its call
+ */
+const OPERATION_EXTENSIONS = ["operation", "operationContext", "operationResolvedInput"];
 
 /**
  * Run an operation, within its context: checks, events, method call and result writing
  * @param context - the execution context
  * @param operationId - the operation identifier
  * @param options - what the transport does along the call
+ * @param isDry - whether the call runs in dry mode
  * @param transaction - the transaction to drive, undefined when the operation does not own one
  * @param participants - the participants to enlist in the transaction
  */
@@ -1594,6 +1629,7 @@ async function executeOperation(
   context: OperationContext,
   operationId: string,
   options: CallOperationOptions,
+  isDry: boolean,
   transaction?: OperationTransaction,
   participants: OperationTransactionParticipant[] = []
 ): Promise<void> {
@@ -1616,19 +1652,18 @@ async function executeOperation(
   const callerSubject = context.getExtension(DECLARED_SUBJECT);
   context.setExtension(DECLARED_SUBJECT, undefined);
 
-  // Dry for this call and the ones it makes, not for the next call on the same context
-  const callerDry = context.getExtension("dryRun");
-  const isDry = resolveDryRun(context, operationId);
-  const prevRequestedDry = context.getExtension("requestedDryRun");
-  if (isDry) {
-    context.setExtension("dryRun", true);
+  // An operation called on the context of another one gives it back as it was
+  const depth = context.getExtension<number>(OPERATION_DEPTH) ?? 0;
+  const callerExtensions = OPERATION_EXTENSIONS.map(name => context.getExtension(name));
+  context.setExtension(OPERATION_DEPTH, depth + 1);
+
+  // The header tells how the call of the transport ran: an operation it calls on its context does not answer for it
+  if (isDry && depth === 0) {
     try {
       context.setHeader?.("X-Webda-Dry-Run", "true");
     } catch {
       // Stream or context does not support setHeader
     }
-  } else if (prevRequestedDry === true) {
-    context.setExtension("requestedDryRun", false);
   }
 
   try {
@@ -1775,11 +1810,9 @@ async function executeOperation(
     context.setExtension("operationDisabled", undefined);
     context.setExtension("event", undefined);
     context.setExtension(DECLARED_SUBJECT, callerSubject);
-    if (isDry) {
-      context.setExtension("dryRun", callerDry);
-    }
-    if (!isDry && prevRequestedDry === true) {
-      context.setExtension("requestedDryRun", prevRequestedDry);
+    context.setExtension(OPERATION_DEPTH, depth || undefined);
+    if (depth > 0) {
+      OPERATION_EXTENSIONS.forEach((name, index) => context.setExtension(name, callerExtensions[index]));
     }
   }
 }

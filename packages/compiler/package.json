@@ -1,11 +1,13 @@
 {
   "name": "@webda/compiler",
   "version": "4.0.0-rc.2",
-  "description": "Expose API with Lambda",
+  "description": "Webda.io TypeScript compiler, module metadata generator, and v3-to-v4 code migration CLI (webdac)",
   "keywords": [
-    "aws",
-    "lamda",
-    "api gateway"
+    "webda",
+    "typescript",
+    "compiler",
+    "codegen",
+    "cli"
   ],
   "author": "Remi Cattiau <remi@cattiau.com>",
   "repository": {
@@ -37,7 +39,6 @@
     "@webda/content-mapper": "workspace:*",
     "@webda/utils": "workspace:^",
     "@webda/workout": "workspace:*",
-    "accept-language": "^3.0.20",
     "diff": "^9.0.0",
     "ts-morph": "^29.0.1",
     "typescript": "7.1.2",
@@ -67,5 +68,5 @@
   "engines": {
     "node": "^24.24.0 || >=26.15.0"
   },
-  "license": "LGPL-3.0-only"
+  "license": "MIT"
 }

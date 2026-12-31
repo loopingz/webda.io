@@ -31,13 +31,12 @@
     "webda.module.json"
   ],
   "author": "loopingz",
-  "license": "LGPL-3.0-only",
+  "license": "MIT",
   "bugs": {
     "url": "https://github.com/loopingz/webda.io/issues"
   },
   "homepage": "https://github.com/loopingz/webda.io#readme",
   "dependencies": {
-    "@types/mocha": "^10.0.10",
     "@webda/serialize": "workspace:^"
   },
   "peerDependencies": {
@@ -56,7 +55,8 @@
     "skott": "^0.35.12",
     "type-fest": "^6.0.3",
     "vite": "^7.3.8",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "@types/mocha": "^10.0.10"
   },
   "type": "module",
   "engines": {

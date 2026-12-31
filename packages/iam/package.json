@@ -27,8 +27,7 @@
     "@webda/models": "workspace:*",
     "@webda/utils": "workspace:^",
     "@webda/workout": "workspace:*",
-    "casbin": "^5.51.1",
-    "minimatch": "^11.0.21"
+    "casbin": "^5.51.1"
   },
   "devDependencies": {
     "@types/node": "26.6.12",
@@ -57,5 +56,5 @@
   "engines": {
     "node": "^24.24.0 || >=26.15.0"
   },
-  "license": "LGPL-3.0-only"
+  "license": "MIT"
 }

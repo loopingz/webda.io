@@ -60,6 +60,18 @@ export function applyRange(range, check) {
   for (const file of files) {
     const path = join(root, file);
     const content = readFileSync(path, "utf8");
+    // Published packages under packages/ must declare `engines.node` so security floors cannot be silently skipped
+    if (file.startsWith("packages/")) {
+      const pkg = JSON.parse(content);
+      if (!pkg.private && !pkg.engines?.node) {
+        outdated.push(file);
+        if (!check) {
+          const patched = content.replace(/\n\}\s*$/, `,\n  "engines": {\n    "node": "${range}"\n  }\n}\n`);
+          writeFileSync(path, patched);
+        }
+        continue;
+      }
+    }
     // Keep the formatting of the file: only the value changes
     const updated = content.replace(/("engines":\s*\{[^}]*?"node":\s*")[^"]*(")/, `$1${range}$2`);
     if (updated === content) continue;

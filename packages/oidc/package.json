@@ -68,5 +68,5 @@
       "@webda/core"
     ]
   },
-  "license": "LGPL-3.0-only"
+  "license": "MIT"
 }

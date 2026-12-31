@@ -30,8 +30,7 @@
     "@webda/cache": "workspace:^",
     "@webda/core": "workspace:*",
     "hawk": "^9.0.2",
-    "is-in-subnet": "^4.0.1",
-    "jsonwebtoken": "^9.0.3"
+    "is-in-subnet": "^4.0.1"
   },
   "files": [
     "lib",
@@ -66,5 +65,5 @@
       "@webda/core"
     ]
   },
-  "license": "LGPL-3.0-only"
+  "license": "MIT"
 }

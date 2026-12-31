@@ -150,6 +150,14 @@ const HANDOVER_TIMEOUT = 300_000;
  * Actions that a scheduler launches at the same time
  */
 const SCHEDULER_CONCURRENCY = 10;
+/**
+ * Actions the scheduler reads before it launches them: what a tick keeps in memory
+ */
+const SCHEDULER_PAGE = 100;
+/**
+ * Status of an action that will not change anymore
+ */
+const ENDED_STATUS = ["SUCCESS", "ERROR", "TIMEOUT"];
 
 /**
  * Longest delay (ms) between two messages of an action that stays queued: a day
@@ -285,6 +293,17 @@ export class AsyncJobServiceParameters extends ServiceParameters {
    * @default 600000
    */
   relaunchDelay!: number;
+
+  /**
+   * Milliseconds the scheduler keeps an action that ended (`SUCCESS`, `ERROR` or `TIMEOUT`), counted from its last
+   * status report, before it deletes it
+   *
+   * Each cron tick and each launch writes an action, and nothing else removes them. 0 keeps them forever: delete
+   * them yourself, or with an expiration of your store.
+   *
+   * @default 0
+   */
+  retention?: number;
 
   /**
    * How far ahead (ms) a caller may schedule an operation with `?schedule=`
@@ -629,7 +648,8 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     if (selectedRunner === undefined && this.parameters.fallbackOnFirst) {
       selectedRunner = this.runners[0];
     }
-    if (action.status !== "QUEUED" && !(await this.canLaunchAgain(action, selectedRunner))) {
+    const message = event.relaunch ?? 0;
+    if (action.status !== "QUEUED" && !(await this.canLaunchAgain(action, selectedRunner, message))) {
       return;
     }
     if (selectedRunner === undefined) {
@@ -656,6 +676,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       __attempts: attempts,
       __launch: getUuid(),
       __inWorker: selectedRunner.runsInWorker(),
+      __message: message,
       // A scheduler that was about to send the message again does not
       __relaunchAt: 0
     };
@@ -710,13 +731,16 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    * Decide what to do with the message of a job that was already launched
    *
    * A job that runs in its worker stops with it, and its message is all that is left to end it. The other jobs outlive the
-   * worker: they are left alone.
+   * worker: they are left alone. The message the scheduler sent again for an action that was only waiting is another
+   * message than the one that launched the job: it is acknowledged while the job is in progress, as the first one is
+   * still there to end it.
    * @param action - the job
    * @param runner - the runner of this type of job
+   * @param message - `relaunch` of the message
    * @returns true to launch the job, false to acknowledge the message
    * @throws when the queue has to deliver the message again
    */
-  protected async canLaunchAgain(action: AsyncAction, runner?: Runner): Promise<boolean> {
+  protected async canLaunchAgain(action: AsyncAction, runner?: Runner, message: number = 0): Promise<boolean> {
     // A former version did not store it
     const inWorker = action.__inWorker ?? runner?.runsInWorker() ?? false;
     const starting = action.status === "STARTING" && (inWorker || !action.job);
@@ -726,6 +750,10 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     }
     const timeout = inWorker ? this.parameters.heartbeatTimeout : HANDOVER_TIMEOUT;
     if (Date.now() - (action._lastJobUpdate || 0) < timeout) {
+      if ((action.__message ?? 0) !== message) {
+        this.log("INFO", `Action ${action.uuid} is in progress, launched by another message: skipping event`);
+        return false;
+      }
       throw new WebdaError.Conflict(`Action ${action.uuid} is in progress in another worker`);
     }
     const repository = action.getRepository();
@@ -985,9 +1013,15 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    * Send the message that makes a worker launch a queued action
    * @param action - the action, with its secret
    */
-  protected async enqueue(action: Pick<AsyncAction, "uuid" | "__secretKey" | "type">): Promise<void> {
-    // eslint-disable-next-line webda/no-critical-read -- the queue message proves it comes from this launch
-    const item = { uuid: action.uuid, __secretKey: action.__secretKey, type: action.type };
+  protected async enqueue(action: Pick<AsyncAction, "uuid" | "__secretKey" | "type" | "__relaunches">): Promise<void> {
+    const item: AsyncActionQueueItem = {
+      uuid: action.uuid,
+      // eslint-disable-next-line webda/no-critical-read -- the queue message proves it comes from this launch
+      __secretKey: action.__secretKey,
+      type: action.type,
+      // Tells the message the scheduler sends again from the one that launched the job
+      ...(action.__relaunches ? { relaunch: action.__relaunches } : {})
+    };
     if (this.parameters.localLaunch) {
       // Directly call the handler but not wait for its result
       this.handleEvent(item).catch(err => this.log("ERROR", `Cannot handle the action ${action.uuid}`, err));
@@ -1315,20 +1349,23 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    * Launch an action whose time has come, once it is taken with {@link claimScheduled}; one that cannot be
    * launched (its queue refuses the message) goes back to scheduled, so the next tick launches it
    * @param action - the action, obtained for update
+   * @returns false when the action stays scheduled
    */
-  protected async launchScheduled(action: AsyncAction): Promise<void> {
+  protected async launchScheduled(action: AsyncAction): Promise<boolean> {
     let claimed = false;
     try {
       claimed = await this.claimScheduled(action);
       if (claimed) await this.launchAction(action);
+      return true;
     } catch (err) {
       this.log("ERROR", `Cannot launch the scheduled action ${action.uuid}: it stays scheduled`, err);
-      if (!claimed) return;
+      if (!claimed) return false;
       // Unless a worker started it: the queue can take a message and still report a failure
       await action
         .getRepository()
         .patch(action.uuid, { status: "SCHEDULED" }, "status", "QUEUED")
         .catch(failure => this.log("WARN", `The action ${action.uuid} is not scheduled again`, failure));
+      return false;
     }
   }
 
@@ -1340,8 +1377,9 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    * action meanwhile. The launcher of a cron tick or of a scheduled action can have stopped before the action had
    * its secret: it gets one in the same write.
    * @param action - the action, read as queued
+   * @returns false when the action is still due: its delay could not be written
    */
-  protected async relaunchQueued(action: AsyncAction): Promise<void> {
+  protected async relaunchQueued(action: AsyncAction): Promise<boolean> {
     const repository = action.getRepository();
     // Written with the time that made the query return the action
     const update: Partial<AsyncAction> = this.queuedFields(action.__relaunches! + 1);
@@ -1362,8 +1400,9 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       // Otherwise taken by another scheduler, started by a worker or deleted
       if (current?.status === "QUEUED" && current.__relaunchAt === action.__relaunchAt) {
         this.log("ERROR", `Cannot send again the message of the queued action ${action.uuid}`, err);
+        return false;
       }
-      return;
+      return true;
     }
     this.log("WARN", `The action ${action.uuid} is still queued: its message is sent again (${update.__relaunches})`);
     try {
@@ -1371,32 +1410,101 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     } catch (err) {
       this.log("ERROR", `Cannot send again the message of the queued action ${action.uuid}`, err);
     }
+    return true;
   }
 
   /**
-   * Launch the scheduled actions whose time has come, and the actions that are queued for too long
+   * Delete an action that ended longer ago than `retention`
+   * @param action - the action, read as ended
+   * @returns false when the action could not be deleted
+   */
+  protected async purgeEnded(action: AsyncAction): Promise<boolean> {
+    try {
+      await action.delete();
+      return true;
+    } catch (err) {
+      this.log("ERROR", `Cannot delete the ended action ${action.uuid}`, err);
+      return false;
+    }
+  }
+
+  /**
+   * Handle the actions a query returns, a page at a time: a tick keeps `SCHEDULER_PAGE` actions in memory, whatever
+   * the number of actions that are due
    *
-   * Every page is read before the first launch, which changes what the query returns, and a bounded number of
-   * actions are launched at the same time.
+   * Handling an action takes it out of the query. A store that pages by position then skips as many actions as were
+   * handled before the next page: the query is read again while it returned more than a page and some actions left it.
+   * @param model - the model of the actions
+   * @param query - the query
+   * @param skip - models whose actions were handled already
+   * @param handle - handles an action obtained for update, false when the action still matches the query
+   */
+  protected async sweep(
+    model: ModelClass<AsyncAction>,
+    query: string,
+    skip: ModelClass<AsyncAction>[],
+    handle: (action: AsyncAction) => Promise<boolean>
+  ): Promise<void> {
+    let read: number;
+    let handled: number;
+    const flush = async (page: (() => Promise<boolean>)[]) => {
+      await Throttler.run(
+        page.splice(0).map(task => async () => {
+          if (await task()) handled++;
+        }),
+        SCHEDULER_CONCURRENCY
+      );
+    };
+    do {
+      read = 0;
+      handled = 0;
+      const page: (() => Promise<boolean>)[] = [];
+      for await (const action of model.iterate(query)) {
+        read++;
+        // A store shared with the models read before returns their actions again
+        if (skip.some(other => action instanceof other)) continue;
+        page.push(() => handle(action.forUpdate()));
+        if (page.length === SCHEDULER_PAGE) await flush(page);
+      }
+      await flush(page);
+    } while (read > SCHEDULER_PAGE && handled > 0);
+  }
+
+  /**
+   * Launch the scheduled actions whose time has come and the actions that are queued for too long, and delete the
+   * actions that ended longer ago than `retention`
+   *
+   * The actions are read and launched a page at a time, a bounded number of them at the same time. The models read
+   * are the ones {@link findJob} looks into: the model of the service methods, the one of the operations (crons and
+   * scheduled operations), then `AsyncAction` for the actions of the application that are in its store.
    * @param time - the time (ms) of the tick
    */
   protected async launchDue(time: number): Promise<void> {
-    const launches = new Map<string, () => Promise<void>>();
-    // The actions of the crons and of the scheduled operations have their own model
+    const swept: ModelClass<AsyncAction>[] = [];
     for (const model of new Set<ModelClass<AsyncAction>>([
       this.model,
-      this.operationModel ?? this.getOperationModel()
+      this.operationModel ?? this.getOperationModel(),
+      AsyncAction
     ])) {
-      for await (const action of model.iterate(`status = 'SCHEDULED' AND scheduled < ${time + 1}`)) {
-        launches.set(action.uuid, () => this.launchScheduled(action.forUpdate()));
-      }
+      await this.sweep(model, `status = 'SCHEDULED' AND scheduled < ${time + 1}`, swept, action =>
+        this.launchScheduled(action)
+      );
       if (this.parameters.relaunchDelay > 0) {
-        for await (const action of model.iterate(`status = 'QUEUED' AND __relaunchAt < ${Date.now()}`)) {
-          launches.set(action.uuid, () => this.relaunchQueued(action.forUpdate()));
-        }
+        await this.sweep(model, `status = 'QUEUED' AND __relaunchAt < ${Date.now()}`, swept, action =>
+          this.relaunchQueued(action)
+        );
       }
+      if (this.parameters.retention! > 0) {
+        const status = ENDED_STATUS.map(value => `'${value}'`).join(", ");
+        await this.sweep(
+          model,
+          `status IN [${status}] AND _lastJobUpdate < ${Date.now() - this.parameters.retention!}`,
+          swept,
+          action => this.purgeEnded(action)
+        );
+      }
+      swept.push(model);
     }
-    await Throttler.run([...launches.values()], SCHEDULER_CONCURRENCY);
   }
 
   /**

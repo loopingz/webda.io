@@ -60,6 +60,7 @@ pnpm add @webda/async
 | `schedulerResolution`      | number   | `60000`               | No       | Scheduler tick interval in milliseconds                                                                                          |
 | `maxScheduleDelay`         | number   | `2592000000`          | No       | How far ahead, in milliseconds, a caller may schedule an operation with `?schedule=` (30 days)                                   |
 | `relaunchDelay`            | number   | `600000`              | No       | Milliseconds an action stays `QUEUED` before the scheduler sends its message again, see below. `0` never sends it again          |
+| `retention`                | number   | `0`                   | No       | Milliseconds the scheduler keeps an action that ended before it deletes it, see below. `0` keeps them                            |
 | `remoteHook`               | string   | —                     | No       | Status hook of another application whose jobs this one runs when it is called with them (`https://api.example.com/async/status`) |
 | `heartbeatInterval` | number | `60000` | No | Milliseconds between two heartbeats of a job that runs in the worker, as with the `ServiceRunner` |
 | `heartbeatTimeout` | number | `300000` | No | Milliseconds without a heartbeat after which the worker of a job is considered lost. At least 3 times `heartbeatInterval` |
@@ -209,6 +210,45 @@ action that is still `QUEUED` after `relaunchDelay` (10 minutes by default), and
 time for an action, up to a day. An action that was only waiting in a long queue gets a second message, which launches
 nothing: set `relaunchDelay` above the time a message usually waits. It needs a scheduler to run, and only applies to
 the actions queued since this version.
+
+A second message that arrives while the job is in progress is acknowledged, with an `INFO` log: the message that
+launched the job is the one that stays in the queue to end it if its worker stops.
+
+#### What the scheduler reads
+
+At each `schedulerResolution` (a minute by default) the scheduler reads, a page of 100 actions at a time, launching
+each page before it reads the next:
+
+| Query                                                                  | For                                         |
+| ---------------------------------------------------------------------- | ------------------------------------------- |
+| `status = 'SCHEDULED' AND scheduled < <now>`                           | The scheduled actions whose time has come   |
+| `status = 'QUEUED' AND __relaunchAt < <now>`                           | The messages to send again                  |
+| `status IN ['SUCCESS', 'ERROR', 'TIMEOUT'] AND _lastJobUpdate < <now>` | The ended actions to delete, with `retention` |
+
+They run on the model of the service methods (`asyncActionModel`), on the model of the operations
+(`asyncOperationModel`), then on `AsyncAction` for the other actions of your application its store holds. An action
+of your own model that is in another store is not read: launch it with `launchAction`, not `scheduleAction`.
+
+The store answers these queries every minute, and the actions that match are few among the actions it keeps:
+declare an index on `status`, alone or with `scheduled`, `__relaunchAt` and `_lastJobUpdate`, the way your store
+declares its indexes. Without one it reads every action at each tick.
+
+#### Actions that ended
+
+Each launch, each scheduled operation and each tick of a cron (`cron-<id>-<time>`) writes an action, and by default
+nothing removes them: a cron that runs every minute leaves half a million actions a year. Set `retention`
+(milliseconds, `0` by default to keep them) and the scheduler deletes the actions that are `SUCCESS`, `ERROR` or
+`TIMEOUT` and whose last status report is older. An action that never reported a status is kept.
+
+```json
+{
+  "AsyncJobService": {
+    "type": "Webda/AsyncJobService",
+    "queue": "AsyncQueue",
+    "retention": 2592000000
+  }
+}
+```
 
 #### Jobs that run in the worker
 

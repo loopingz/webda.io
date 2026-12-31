@@ -37,6 +37,10 @@ export interface AsyncActionQueueItem {
    * Type of action
    */
   type: string;
+  /**
+   * Times the scheduler had sent the message of the action again when it sent this one, absent for the first message
+   */
+  relaunch?: number;
 }
 
 /**
@@ -215,6 +219,12 @@ export default class AsyncAction extends CoreModel {
    * @serverOnly
    */
   public __relaunches?: number;
+
+  /**
+   * `relaunch` of the message that launched the job: another message of the action is a duplicate of it
+   * @serverOnly
+   */
+  public __message?: number;
 
   /**
    * Expected action for the job

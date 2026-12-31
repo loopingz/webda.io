@@ -133,6 +133,11 @@
             "description": "Status hook of another application whose jobs this one runs when it is called with them, as a Lambda function is:\n`https://api.example.com/async/status`\n\nThe jobs that report to the store or to the hook of this service do not need it, any other hook is refused",
             "type": "string"
           },
+          "retention": {
+            "default": 0,
+            "description": "Milliseconds the scheduler keeps an action that ended (`SUCCESS`, `ERROR` or `TIMEOUT`), counted from its last\nstatus report, before it deletes it\n\nEach cron tick and each launch writes an action, and nothing else removes them. 0 keeps them forever: delete\nthem yourself, or with an expiration of your store.",
+            "type": "number"
+          },
           "runners": {
             "default": [],
             "description": "Runners to use",
@@ -652,6 +657,9 @@
         "__relaunches": {
           "type": "number"
         },
+        "__message": {
+          "type": "number"
+        },
         "action": {
           "type": "\"STOP\" | string"
         },
@@ -852,6 +860,11 @@
               "serverOnly": true,
               "type": "string"
             },
+            "__message": {
+              "description": "`relaunch` of the message that launched the job: another message of the action is a duplicate of it",
+              "serverOnly": true,
+              "type": "number"
+            },
             "__relaunchAt": {
               "description": "Time (ms) after which the scheduler sends the message of the action again, while it is still queued",
               "serverOnly": true,
@@ -960,6 +973,9 @@
               "serverOnly": true
             },
             "__launch": {
+              "serverOnly": true
+            },
+            "__message": {
               "serverOnly": true
             },
             "__relaunchAt": {
@@ -1084,6 +1100,9 @@
           "type": "number"
         },
         "__relaunches": {
+          "type": "number"
+        },
+        "__message": {
           "type": "number"
         },
         "action": {
@@ -1330,6 +1349,11 @@
               "serverOnly": true,
               "type": "string"
             },
+            "__message": {
+              "description": "`relaunch` of the message that launched the job: another message of the action is a duplicate of it",
+              "serverOnly": true,
+              "type": "number"
+            },
             "__relaunchAt": {
               "description": "Time (ms) after which the scheduler sends the message of the action again, while it is still queued",
               "serverOnly": true,
@@ -1465,6 +1489,9 @@
             "__launch": {
               "serverOnly": true
             },
+            "__message": {
+              "serverOnly": true
+            },
             "__relaunchAt": {
               "serverOnly": true
             },
@@ -1584,6 +1611,9 @@
           "type": "number"
         },
         "__relaunches": {
+          "type": "number"
+        },
+        "__message": {
           "type": "number"
         },
         "action": {
@@ -1826,6 +1856,11 @@
               "serverOnly": true,
               "type": "string"
             },
+            "__message": {
+              "description": "`relaunch` of the message that launched the job: another message of the action is a duplicate of it",
+              "serverOnly": true,
+              "type": "number"
+            },
             "__relaunchAt": {
               "description": "Time (ms) after which the scheduler sends the message of the action again, while it is still queued",
               "serverOnly": true,
@@ -1954,6 +1989,9 @@
               "serverOnly": true
             },
             "__launch": {
+              "serverOnly": true
+            },
+            "__message": {
               "serverOnly": true
             },
             "__relaunchAt": {

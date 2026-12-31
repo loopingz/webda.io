@@ -292,8 +292,9 @@ async function checkModelOperation(
   }
   try {
     checkOperationMfa(opContext, primaryId, op);
-  } catch {
-    throw permissionDenied();
+  } catch (err) {
+    // Told apart from a refusal, as the operation tells it: the client can verify again
+    throw operationError(err);
   }
   await refreshSessionRoles(opContext);
   if (

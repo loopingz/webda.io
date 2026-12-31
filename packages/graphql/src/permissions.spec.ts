@@ -409,8 +409,8 @@ describe("GraphQL permissions go through the core helper", () => {
       assert.deepStrictEqual(
         await error(() => createFromInput(OpenDoc, { name: "mfa-blocked" }, makeCtx({ mfa: "none" }))),
         {
-          message: "Permission denied",
-          code: "PERMISSION_DENIED"
+          message: "OpenDoc.Create requires a second factor",
+          code: "OPERATION_REFUSED"
         }
       );
 

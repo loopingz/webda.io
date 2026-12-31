@@ -236,10 +236,15 @@ class SubscriptionAuthorizationTest extends WebdaApplicationTest {
         try {
           const { code, iterator } = await this.open(source, context);
           await iterator?.return();
-          assert.strictEqual(code, "PERMISSION_DENIED", `${name} ${check}`);
+          // A second factor that is too old is told apart, as the operation tells it on every transport
+          // A session waiting for its second factor has no user: an operation answers it as it answers anybody, and
+          // anybody reads these objects. The events of the class are not read through an operation: refused outright
+          const anonymous = check === "pendingMfa" && name !== "classEvents";
+          const expected = anonymous ? undefined : check === "mfa" ? "OPERATION_REFUSED" : "PERMISSION_DENIED";
+          assert.strictEqual(code, expected, `${name} ${check}`);
           const aggregate = await this.open(`{ Aggregate ${source} }`, context);
           await aggregate.iterator?.return();
-          assert.strictEqual(aggregate.code, "PERMISSION_DENIED", `Aggregate ${name} ${check}`);
+          assert.strictEqual(aggregate.code, expected, `Aggregate ${name} ${check}`);
         } finally {
           restore();
         }

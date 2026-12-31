@@ -554,6 +554,14 @@ class GraphQLServiceTest extends WebdaApplicationTest {
         ["BAD_USER_INPUT"]
       );
       assert.deepStrictEqual(seen.failure, ["Teachers.Query"]);
+      // So is one that does not parse, before the operation starts, as over REST
+      seen.failure.length = seen.before.length = 0;
+      result = await this.gql(`{ Teachers(query: "name = ") { results { name } } }`, "test");
+      assert.deepStrictEqual(
+        result.errors.map((error: any) => [error.extensions.code, error.message]),
+        [["BAD_USER_INPUT", "Query syntax error"]]
+      );
+      assert.deepStrictEqual([seen.before, seen.failure], [[], ["Teachers.Query"]]);
     } finally {
       stop();
     }

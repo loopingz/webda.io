@@ -1968,7 +1968,14 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     relation?: { merged: string; condition: string }
   ): Promise<QueryResultWithTotal> {
     const res: QueryResultWithTotal = await this.callReadOperation(id, context, async ctx => {
-      this.assertFilterQuery(query);
+      let validator: WebdaQL.QueryValidator;
+      try {
+        validator = new WebdaQL.QueryValidator(query);
+      } catch {
+        // Refused before the operation runs, with the message of the other transports: the query is not echoed
+        throw new WebdaError.BadRequest("Query syntax error");
+      }
+      this.assertNoStatement(validator);
       if (relation) {
         ctx.setExtension(CONDITIONED_QUERY, { query: relation.merged, client: query, condition: relation.condition });
       }

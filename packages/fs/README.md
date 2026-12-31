@@ -54,10 +54,10 @@ pnpm add @webda/fs
 
 ### FileStore parameters
 
-| Parameter | Type | Default | Required | Description |
-|---|---|---|---|---|
-| `folder` | string | — | Yes | Directory where each model instance is stored as one `<key>.json` file (see below) |
-| `beautify` | string \| number | — | No | Indentation passed to `JSON.stringify` (e.g. `2` for pretty-print) |
+| Parameter  | Type             | Default | Required | Description                                                                        |
+| ---------- | ---------------- | ------- | -------- | ---------------------------------------------------------------------------------- |
+| `folder`   | string           | —       | Yes      | Directory where each model instance is stored as one `<key>.json` file (see below) |
+| `beautify` | string \| number | —       | No       | Indentation passed to `JSON.stringify` (e.g. `2` for pretty-print)                 |
 
 A file holds the `@webda/serialize` envelope of the instance, not a plain object:
 `{"$serializer": {...}, "value": {...}, "__type": "MyApp/Post"}`. The fields are under `value`, and `$serializer` keeps the
@@ -66,11 +66,11 @@ types (dates, sets, binaries...) needed to load it back. Read and write the file
 
 ### FileBinary parameters
 
-| Parameter | Type | Default | Required | Description |
-|---|---|---|---|---|
-| `folder` | string | — | Yes | Directory where uploaded binaries are stored |
-| `maxSize` | number | `10485760` | No | Maximum accepted upload size in bytes (default 10 MB) |
-| `url` | string | — | No | URL prefix for direct-download links |
+| Parameter | Type   | Default    | Required | Description                                                                                                                                                                                                                                                                   |
+| --------- | ------ | ---------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `folder`  | string | —          | Yes      | Directory where uploaded binaries are stored                                                                                                                                                                                                                                  |
+| `maxSize` | number | `10485760` | No       | Largest content accepted by the upload route (`url`), in bytes (default 10 MB). An upload is also limited by `maxUploadSize` and by the `size` its challenge announced: the token is checked first, then the body is read up to that size and refused when it has another one |
+| `url`     | string | —          | No       | URL prefix for direct-download links                                                                                                                                                                                                                                          |
 
 ## Usage
 

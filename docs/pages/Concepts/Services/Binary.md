@@ -34,12 +34,12 @@ A pending S3 upload that is never completed is swept after `pendingTimeout` seco
 
 ### Parameters
 
-| Parameter        | Default | Description                                                                                                                                                                                                |
-| ---------------- | ------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `maxUploadSize`  | none    | Maximum size in bytes. When set, the challenge must announce a finite, non-negative `size` no larger than the limit. S3Binary signs the URL with that `ContentLength` and checks the stored size on dedup. |
-| `maxBinaries`    | `100`   | Maximum number of binaries of a `Binaries` attribute that does not declare its own.                                                                                                                        |
-| `urlExpiry`      | `30`    | Lifetime, in seconds, of the presigned URLs.                                                                                                                                                               |
-| `pendingTimeout` | `86400` | S3Binary only: seconds before a pending upload is swept.                                                                                                                                                   |
+| Parameter        | Default    | Description                                                                                                                                                                                                                                                                                            |
+| ---------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `maxUploadSize`  | `"100 MB"` | Maximum size of a direct upload, in bytes or as a size (`"2 GB"`). The challenge must announce a finite, non-negative `size` no larger than the limit. S3Binary signs the URL with that `ContentLength` and checks the stored size on dedup; FileBinary stops reading an upload at the announced size. |
+| `maxBinaries`    | `100`      | Maximum number of binaries of a `Binaries` attribute that does not declare its own.                                                                                                                                                                                                                    |
+| `urlExpiry`      | `30`       | Lifetime, in seconds, of the presigned URLs.                                                                                                                                                                                                                                                           |
+| `pendingTimeout` | `86400`    | S3Binary only: seconds before a pending upload is swept.                                                                                                                                                                                                                                               |
 
 ### Number of binaries in a collection
 

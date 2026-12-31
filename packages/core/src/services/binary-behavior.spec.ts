@@ -607,7 +607,10 @@ class BinaryBehaviorTest extends WebdaApplicationTest {
     const p = new BinaryParameters().load({ maxUploadSize: "1 KB" });
     assert.strictEqual(p.maxUploadSize, 1024);
     assert.strictEqual(p.urlExpiry, 30);
-    assert.strictEqual(new BinaryParameters().load({}).maxUploadSize, undefined);
+    // Without a limit of its own a direct upload is still limited
+    assert.strictEqual(new BinaryParameters().load({}).maxUploadSize, 100 * 1024 * 1024);
+    p.maxUploadSize = undefined;
+    assert.strictEqual(p.maxUploadSize, undefined);
   }
 
   /**

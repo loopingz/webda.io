@@ -2213,6 +2213,15 @@ accepted: these clients resync at random times within the first interval after t
 to two resyncs per client and per day. See
 [What is kept of a deleted object](../Modules/offline/README.md#what-is-kept-of-a-deleted-object).
 
+## Direct uploads have a size limit
+
+- `maxUploadSize` of the binary services defaults to `"100 MB"`: it had no default, so a direct upload had no limit
+  but the one of the bucket. With a limit, the challenge must announce the `size` of the content (`400` otherwise,
+  `size is required`), and a larger one is refused. Set `maxUploadSize` to what your application accepts.
+- The upload route of `FileBinary` checks the token before it reads the body, and reads it up to the smallest of
+  `maxSize`, `maxUploadSize` and the announced `size`: a longer body is refused with `413`, a body that does not have
+  the announced size with `400`. It accepted any size up to `maxSize` and stored the size it received.
+
 ## Binaries are served as downloads
 
 A binary that the framework sends itself (a binary service without download link, like a `FileBinary` without `url`:

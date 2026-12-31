@@ -2930,6 +2930,15 @@ authorizers once, where it asked them twice.
 context in place of a session. A refused tool call is reported with the transport `mcp` and the address of the
 caller.
 
+## WebSocket operations, sync refusals and scheduled calls: one authorization, the events of a call
+
+**WebSocket of a bidirectional operation.** The upgrade is accepted by the call of the operation, once its caller is
+authorized: the authorizers are asked once where they were asked at the upgrade and again by the call, and a refused
+upgrade emits `Webda.OperationRefused` then `Webda.OperationFailure`. The upgrade answers the HTTP status of the
+refusal, where every refusal was a `403`: `401` without the second factor the operation asks, `429` for a caller
+fail2ban banned. An authorizer that only refused when `probe` was `false` closed the socket with `4403`: it now
+answers the upgrade with `403`.
+
 ## Listeners of the operation events
 
 `callOperation` now waits for the listeners of its events:

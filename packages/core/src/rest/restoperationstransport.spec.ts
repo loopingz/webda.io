@@ -1344,7 +1344,7 @@ class RESTOperationsTransportTest extends WebdaApplicationTest {
     assert.strictEqual(destroyed, true);
     transport.upgradeOperation = origUpgrade;
 
-    // 3. upgradeOperation when runWebSocketOperation rejects -> ws.close(1011, "Internal server error")
+    // 3. upgradeOperation when runWebSocketOperation rejects before the upgrade is accepted -> an HTTP 500
     useInstanceStorage().operations!["Ws.Fail"] = {
       id: "Ws.Fail",
       service: "RestBindingService",
@@ -1362,23 +1362,18 @@ class RESTOperationsTransportTest extends WebdaApplicationTest {
       }
     };
     this.registerService(fakeHttpService);
-    let closedCode = 0;
-    transport.webSocketServer = {
-      handleUpgrade: (_req: any, _socket: any, _head: any, cb: (ws: any) => void) => {
-        cb({
-          on: () => {},
-          close: (code: number) => {
-            closedCode = code;
-          }
-        });
-      }
-    };
+    const runOperation = transport.runWebSocketOperation;
     transport.runWebSocketOperation = async () => {
       throw new Error("ws op boom");
     };
-    await transport.upgradeOperation("Ws.Fail", fakeServer, {} as any, {} as any, Buffer.alloc(0));
-    await new Promise(resolve => setImmediate(resolve));
-    assert.strictEqual(closedCode, 1011);
+    let answer = "";
+    const rawSocket: any = { destroyed: false, end: (data: string) => (answer = data) };
+    try {
+      await transport.upgradeOperation("Ws.Fail", fakeServer, {} as any, rawSocket, Buffer.alloc(0));
+    } finally {
+      transport.runWebSocketOperation = runOperation;
+    }
+    assert.ok(answer.startsWith("HTTP/1.1 500 Internal Server Error"), answer);
     delete useInstanceStorage().operations!["Ws.Fail"];
   }
 

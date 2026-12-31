@@ -26,17 +26,25 @@ export class WebSocketOperationContext extends StreamingOperationContext {
   /**
    * Create a new WebSocketOperationContext instance
    * @param httpContext - the upgrade request
-   * @param socket - the accepted socket
+   * @param socket - the accepted socket, undefined while the upgrade waits for the authorization of its caller
    * @param session - the session already loaded for the upgrade request, if any
    */
   constructor(
     httpContext: HttpContext,
-    private readonly socket: WebSocket,
+    private socket?: WebSocket,
     session?: Session
   ) {
     super(httpContext);
     this.setExtension("transport", "websocket");
     if (session) this.session = session;
+  }
+
+  /**
+   * Give the context the socket of its upgrade, once it is accepted
+   * @param socket - the accepted socket
+   */
+  attach(socket: WebSocket): void {
+    this.socket = socket;
   }
 
   /**
@@ -48,11 +56,11 @@ export class WebSocketOperationContext extends StreamingOperationContext {
   }
 
   /**
-   * The socket is closing or closed
+   * The socket is closing or closed: nothing is sent either before the upgrade is accepted
    * @override
    */
   protected get connectionEnded(): boolean {
-    return this.socket.readyState >= CLOSING;
+    return !this.socket || this.socket.readyState >= CLOSING;
   }
 
   /**

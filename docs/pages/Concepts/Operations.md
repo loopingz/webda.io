@@ -129,7 +129,7 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
 - The operation authorizers (token scopes, IAM policies, fail2ban, `registerOperationAuthorizer`) run once, before the
   first message is read, with `probe: false` and no `input`. The messages are not submitted to them: an authorizer that
   needs the input refuses the call, and a rule on the content of a message belongs in the operation. A WebSocket is
-  also checked at its upgrade, with `probe: true`; a refusal that only comes with the call closes it with `4403`.
+  accepted by the call itself, once they allowed it: they are asked once, and their refusal answers the upgrade.
 - The request headers (gRPC metadata included) and the session are available through `useContext()`, also after a
   `yield`.
 - When the client goes away, the generator is closed (`finally` blocks run) at its next write or `drained()` call, on
@@ -210,8 +210,13 @@ A bidirectional operation is served as a WebSocket on its REST route by `Webda/R
 listener is only attached when at least one such route exists.
 
 - One JSON text message per item each way.
-- The upgrade is checked like a normal request: the `Webda.Request` event and the router request filters run first,
-  then the operation permission; a refused upgrade answers HTTP `403` (`400` when the request cannot be read).
+- The upgrade is checked like a normal request: the `Webda.Request` event and the router request filters run first
+  (HTTP `403`, `400` when the request cannot be read). The operation is then called, and the upgrade is accepted once
+  its caller is authorized (steps 1 to 3 of the [order of the checks](#order-of-the-checks)): the caller is
+  authorized once, for the upgrade and the call. A call refused before that answers the upgrade with the HTTP status
+  of its error (`403`, `401` without the second factor the operation asks, `404` behind a feature flag, `429` from
+  fail2ban), and emits `Webda.OperationRefused` then `Webda.OperationFailure` like any refused call. What refuses the
+  call afterwards (a `Webda.BeforeOperation` listener, `canAct`, the method) closes the socket with `4000 + status`.
 - A plain HTTP request to the URL answers `426 Upgrade Required`.
 - Close codes: `1000` when the generator returns; `4000 + status` for any `WebdaError` with a response code (e.g.
   `4404`); `4401` when the session is over and `1013` when it cannot be checked; only a 4xx keeps its message as the reason (truncated to 123 bytes of UTF-8), a 5xx closes with the generic

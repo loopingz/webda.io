@@ -13,22 +13,15 @@ import { emitCoreEvent, useCoreEvents } from "../events/events.js";
 import { useApplication, useParameters } from "../application/hooks.js";
 import { useCore, useModelMetadata } from "../core/hooks.js";
 import { runWithInstanceStorage, useInstanceStorage } from "../core/instancestorage.js";
-import {
-  callOperation,
-  canCallOperation,
-  getOperationStreaming,
-  parseOperationQuery,
-  readOperationBody
-} from "../core/operations.js";
+import { callOperation, getOperationStreaming, parseOperationQuery, readOperationBody } from "../core/operations.js";
 import { InputTimeout } from "../contexts/clock.js";
 import { DEFAULT_SANITIZE_OPTIONS } from "../contexts/sanitize.js";
-import { isOperationCallEnabled } from "../services/featureflags.js";
 import { runOperation } from "./streaming.js";
 import { AsyncQueue, queueFlow } from "../core/asyncqueue.js";
 import { WebContext } from "../contexts/webcontext.js";
 import { WebSocketOperationContext } from "../contexts/websocketcontext.js";
 import { toSocketClose, whileSessionLives } from "../session/live.js";
-import type { IncomingMessage, Server } from "node:http";
+import { STATUS_CODES, type IncomingMessage, type Server } from "node:http";
 import type { Duplex } from "node:stream";
 import { WebSocket, WebSocketServer } from "ws";
 import { hasSchema } from "../schemas/hooks.js";
@@ -299,20 +292,23 @@ export class RESTOperationsTransport<
    * Answer an upgrade with an HTTP error
    * @param socket - the raw socket
    * @param status - HTTP status
-   * @param message - reason phrase
    */
-  private refuseUpgrade(socket: Duplex, status: number, message: string): void {
-    socket.end(`HTTP/1.1 ${status} ${message}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  private refuseUpgrade(socket: Duplex, status: number): void {
+    socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
   }
 
   /**
-   * Check the caller like a normal request (Webda.Request, router request filters, permission) and accept the WebSocket
+   * Check the request like a normal one (Webda.Request, router request filters), then call the operation: the
+   * WebSocket is accepted by the call, once its caller is authorized
+   *
+   * A call refused before that is answered as an HTTP request, with the status of its error. The caller is authorized
+   * once, and a refusal has the events of any refused call.
    * @param opId - the bidirectional operation
    * @param server - the HTTP server
    * @param req - the upgrade request
    * @param socket - the raw socket
    * @param head - first packet of the upgraded stream
-   * @returns a promise settled once the upgrade is accepted or refused
+   * @returns a promise settled once the upgrade is refused, or the operation over
    */
   protected async upgradeOperation(
     opId: string,
@@ -327,52 +323,63 @@ export class RESTOperationsTransport<
       s => (s as any)?.server === server && typeof (s as any).getContextFromRequest === "function"
     ) as any;
     const base: WebContext | undefined = http && (await http.getContextFromRequest(req));
-    if (!base) return this.refuseUpgrade(socket, 400, "Bad Request");
+    if (!base) return this.refuseUpgrade(socket, 400);
     await base.init();
-    const status = await runWithContext(base, async () => {
+    const allowed = await runWithContext(base, async () => {
       try {
         emitCoreEvent("Webda.Request", { context: base });
       } catch {
         // listener error
       }
-      if (!(await isOperationCallEnabled(base, opId))) {
-        return 404;
-      }
-      if (!(await useRouter().checkRequest(base)) || !(await canCallOperation(base, opId, { step: "access" }))) {
-        return 403;
-      }
-      return 200;
+      return useRouter().checkRequest(base);
     });
-    if (status !== 200) return this.refuseUpgrade(socket, status, status === 404 ? "Not Found" : "Forbidden");
-    const storage = useInstanceStorage();
+    if (!allowed) return this.refuseUpgrade(socket, 403);
     this.webSocketServer ??= new WebSocketServer({
       noServer: true,
       maxPayload: this.parameters.webSocketMaxPayload
     });
-    this.webSocketServer.handleUpgrade(req, socket, head, ws => {
-      ws.on("error", err => useLog("DEBUG", "WebSocket error", opId, err));
-      runWithInstanceStorage(storage, () => {
-        this.runWebSocketOperation(opId, base.getHttpContext(), ws, base.getSession()).catch(err => {
-          useLog("ERROR", "WebSocket operation failed", opId, err);
-          ws.close(1011, "Internal server error");
+    const accept = () =>
+      new Promise<WebSocket>((resolve, reject) => {
+        // `ws` answers a request it refuses, or a client that left, without calling back
+        const gone = () => reject(new WebdaError.OperationCancelledError());
+        if (socket.destroyed) return gone();
+        socket.once("close", gone);
+        this.webSocketServer.handleUpgrade(req, socket, head, ws => {
+          socket.off("close", gone);
+          ws.on("error", err => useLog("DEBUG", "WebSocket error", opId, err));
+          resolve(ws);
         });
       });
-    });
+    try {
+      await this.runWebSocketOperation(opId, base.getHttpContext(), accept, base.getSession());
+    } catch (err) {
+      if (socket.destroyed) return;
+      const status = WebdaError.getErrorStatus(err) ?? 500;
+      if (status >= 500) useLog("ERROR", "WebSocket operation failed", opId, err);
+      this.refuseUpgrade(socket, status);
+    }
   }
 
   /**
-   * Run a bidirectional operation over an accepted WebSocket: messages in, chunks out
+   * Run a bidirectional operation over a WebSocket: messages in, chunks out
    * @param opId - the operation
    * @param httpContext - the upgrade request
-   * @param ws - the socket
-   * @param session - the session loaded when the upgrade was authorized
+   * @param accept - accepts the upgrade: called once the caller is authorized, before anything is read
+   * @param session - the session loaded for the upgrade request
+   * @throws the error of a call that ends before its upgrade is accepted
    */
-  protected async runWebSocketOperation(opId: string, httpContext: any, ws: WebSocket, session?: any): Promise<void> {
-    const ctx = new WebSocketOperationContext(httpContext, ws, session);
+  protected async runWebSocketOperation(
+    opId: string,
+    httpContext: any,
+    accept: () => Promise<WebSocket>,
+    session?: any
+  ): Promise<void> {
+    const ctx = new WebSocketOperationContext(httpContext, undefined, session);
     await ctx.init();
     const maxQueued = this.parameters.webSocketMaxQueuedMessages;
     const maxQueuedBytes = this.parameters.webSocketMaxQueuedBytes;
     let probe: NodeJS.Timeout | undefined;
+    let ws: WebSocket | undefined;
     const input = new AsyncQueue<unknown>({
       flow: queueFlow(
         maxQueued,
@@ -391,46 +398,50 @@ export class RESTOperationsTransport<
     ctx.setExtension("operationInputStream", input);
     const isOver = () => !input.paused && (input.pending > maxQueued || input.pendingBytes > maxQueuedBytes);
     let checking = false;
-    // Nothing is read before the caller is authorized. The socket stays open on a refusal until its close is answered:
-    // what still comes is dropped
-    ws.pause?.();
-    ws.on("message", data => {
-      if (ws.readyState !== WebSocket.OPEN) return;
-      let message: unknown;
-      try {
-        message = JSON.parse(String(data));
-      } catch {
-        ws.close(4400, "Invalid JSON message");
-        return;
-      }
-      input.push(message, rawLength(data));
-      if (!isOver() || checking) return;
-      // The messages of a packet come all at once: an operation that keeps up reads them before this runs
-      checking = true;
-      setImmediate(() => {
-        checking = false;
-        if (!isOver() || ws.readyState !== WebSocket.OPEN) return;
-        // The operation does not keep up: stop it rather than buffering without limit
-        const bytes = input.pendingBytes > maxQueuedBytes;
-        ctx.cancel();
-        input.fail(new WebdaError.OperationCancelledError(), true);
-        ws.close(4413, bytes ? "Too many queued bytes" : "Too many queued messages");
+    // Nothing of the client is read before its caller is authorized: its socket does not exist yet
+    const open = async () => {
+      ws = await accept();
+      ctx.attach(ws);
+      ws.on("message", data => {
+        if (ws.readyState !== WebSocket.OPEN) return;
+        let message: unknown;
+        try {
+          message = JSON.parse(String(data));
+        } catch {
+          ws.close(4400, "Invalid JSON message");
+          return;
+        }
+        input.push(message, rawLength(data));
+        if (!isOver() || checking) return;
+        // The messages of a packet come all at once: an operation that keeps up reads them before this runs
+        checking = true;
+        setImmediate(() => {
+          checking = false;
+          if (!isOver() || ws.readyState !== WebSocket.OPEN) return;
+          // The operation does not keep up: stop it rather than buffering without limit
+          const bytes = input.pendingBytes > maxQueuedBytes;
+          ctx.cancel();
+          input.fail(new WebdaError.OperationCancelledError(), true);
+          ws.close(4413, bytes ? "Too many queued bytes" : "Too many queued messages");
+        });
       });
-    });
-    // The client is gone: the operation's writes throw and its pending read ends so its finally blocks run
-    ws.on("close", code => {
-      ctx.cancel();
-      // Only a normal closure (1000, or 1005 without a code) is the end of the messages
-      if (code === 1000 || code === 1005) input.end();
-      else input.fail(new WebdaError.OperationCancelledError());
-    });
+      // The client is gone: the operation's writes throw and its pending read ends so its finally blocks run
+      ws.on("close", code => {
+        ctx.cancel();
+        // Only a normal closure (1000, or 1005 without a code) is the end of the messages
+        if (code === 1000 || code === 1005) input.end();
+        else input.fail(new WebdaError.OperationCancelledError());
+      });
+    };
     try {
-      await whileSessionLives(ctx, () => callOperation(ctx, opId, { prepareInput: async () => ws.resume?.() }));
+      await whileSessionLives(ctx, () => callOperation(ctx, opId, { prepareInput: open }));
       if (ctx.isCancelled) return;
       const output = ctx.getExtension("operationStreaming") ? undefined : ctx.getOutput();
       if (output) ws.send(output);
       ws.close(1000);
     } catch (err: any) {
+      // Refused, or left, before the upgrade was accepted: answered as an HTTP request
+      if (!ws) throw err;
       // Only a client that went away is a silent cancel: an operation raising it while connected is an error
       if (ctx.isCancelled) return;
       // The operation may still be waiting for a message, when its caller lost its session or its rights
@@ -449,7 +460,7 @@ export class RESTOperationsTransport<
       ws.close(status ? 4000 + status : 1011, "Internal server error");
     } finally {
       clearInterval(probe);
-      ws.resume?.();
+      ws?.resume?.();
     }
   }
 

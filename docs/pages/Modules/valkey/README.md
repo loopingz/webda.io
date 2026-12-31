@@ -83,7 +83,7 @@ The server keeps the data as its [persistence](https://valkey.io/topics/persiste
 
 The messages are entries of a [stream](https://valkey.io/topics/streams-intro/). A message goes to one worker of the group, and is removed from the stream once the worker has processed it. A worker that stops before that leaves the message pending: after `visibilityTimeout` another worker takes it. So a message is delivered **at least once**, and a slow worker can see its message processed twice: set `visibilityTimeout` above the longest processing time, and make the processing safe to repeat.
 
-`size()` counts the messages waiting and the ones being processed. The parameters of every queue (`maxConsumers`, `workerParallelism`, `workerDelayer`, `idleDelayer`) apply.
+`size()` counts the messages waiting and the ones being processed. The parameters of [every queue](../../Concepts/Services/Queues.md#worker-parameters) (`maxConsumers`, `workerParallelism`, `workerDelayer`, `idleDelayer`) apply.
 
 ## ValkeyPubSub
 

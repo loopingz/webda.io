@@ -35,7 +35,8 @@ pnpm add @webda/kubernetes
     "kubeRunner": {
       "type": "KubeRunner",
       "jobImage": "my-registry/my-webda-app:latest",
-      "context": "my-k8s-context"
+      "context": "my-k8s-context",
+      "actions": ["AsyncOperationAction", "AsyncWebdaAction"]
     },
     "asyncJobService": {
       "type": "Webda/AsyncJobService",
@@ -50,6 +51,7 @@ pnpm add @webda/kubernetes
 | -------------- | ---------------- | ------- | -------- | ------------------------------------------------------------------------------------------ |
 | `jobImage`     | string           | —       | Yes*     | Docker image to use for the Kubernetes Job pod (`*` or `jobResources`)                     |
 | `jobResources` | object \| string | —       | Yes*     | Full Kubernetes Job manifest (object or path to YAML file) overriding the default template |
+| `actions` | string[] | `[]` | No | Job types this runner launches: `AsyncOperationAction` for operations, `AsyncWebdaAction` for service methods, see [Runners](../async/README.md#runners). A type listed by no runner is only launched with `fallbackOnFirst` on the `AsyncJobService` |
 | `config`       | string \| object | —       | No       | Kubernetes config path or inline `K8sConfiguration` (defaults to in-cluster config)        |
 | `context`      | string           | —       | No       | Kubernetes context name (from kubeconfig) to use                                           |
 

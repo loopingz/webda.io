@@ -44,6 +44,8 @@ pnpm add @webda/amqp
 | `queueOptions` | object | — | No | Options forwarded to `channel.assertQueue()` (e.g. `{ durable: true }`) |
 | `push` | boolean | `true` | No | `consume()` subscribes with `basic.consume` (prefetch `maxConsumers`); a failed message is requeued after the `workerDelayer` delay. `false` polls with `basic.get` |
 
+The parameters of every queue (`maxConsumers`, `workerParallelism`, `workerDelayer`, `idleDelayer`, `maxIdleDelay`) apply, see [Queues](../../Concepts/Services/Queues.md#worker-parameters).
+
 ### AMQPPubSubService
 
 ```json

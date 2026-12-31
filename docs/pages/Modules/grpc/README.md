@@ -45,6 +45,7 @@ pnpm add @webda/grpc
 | --------------------------- | ------ | -------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------- |
 | `protoFile`                 | string | `".webda/app.proto"` | No       | Path where the generated `.proto` file is written and loaded from                                                                  |
 | `packageName`               | string | `"webda"`            | No       | Protobuf package name used in the generated `.proto`                                                                               |
+| `operations` | string[] | `["*"]` | No | Operations served, with wildcards and exclusions: `["*", "!User.Delete"]` |
 | `maxQueuedMessages`         | number | `1000`               | No       | Most unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED`               |
 | `maxQueuedBytes`            | number | `16777216`           | No       | Most bytes of unconsumed messages a client or bidirectional call may queue; above it the call fails with `RESOURCE_EXHAUSTED`      |
 | `requestTimeout`            | number | `60000`              | No       | Milliseconds a unary or server-streaming call has to send its request message; `0` disables                                        |

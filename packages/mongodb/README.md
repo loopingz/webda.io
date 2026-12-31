@@ -65,7 +65,7 @@ Set the connection URL via the `WEBDA_MONGO_URL` environment variable (recommend
 
 | Parameter | Type | Default | Required | Description |
 |---|---|---|---|---|
-| `mongoUrl` | string | `$WEBDA_MONGO_URL` | Yes | MongoDB connection string (falls back to `WEBDA_MONGO_URL` env variable) |
+| `mongoUrl` | string | `$WEBDA_MONGO_URL` | Yes, unless `WEBDA_MONGO_URL` is set | MongoDB connection string. Can be encrypted with `webda config encrypt` |
 | `collection` | string | — | Yes | MongoDB collection name to store model documents in |
 | `database` | string | — | No | MongoDB database name (uses default from connection string if omitted) |
 | `options` | object | `{}` | No | Additional `MongoClientOptions` passed to the driver |

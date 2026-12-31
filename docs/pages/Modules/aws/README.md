@@ -73,6 +73,8 @@ pnpm add @webda/aws
 | `hostHeader`            | none                | Header the `trustedProxies` write the public host in                                                       |
 | `schemeHeader`          | `X-Forwarded-Proto` | Header the `trustedProxies` write the scheme of the client in                                              |
 | `allowedLaunchServices` | none                | Services a `launch` event may call, see below                                                              |
+| `lambdaRequestHeader` | none | Response header that receives the id of the Lambda request |
+| `waitForEmptyEventLoop` | `false` | Value of `callbackWaitsForEmptyEventLoop`: wait for the pending timers and connections before the invocation ends |
 
 It serves the requests of an API Gateway in the payload format 1.0 (always the one of a REST API) and of an Application
 Load Balancer. A request in another format, such as the 2.0 of a function URL, is answered 501: set the payload format

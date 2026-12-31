@@ -169,6 +169,7 @@ An error reaches the client as it would over REST: the HTTP errors of the framew
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `url` | `/graphql` | HTTP endpoint path |
+| `models` | `["*"]` | Models served. A name without namespace is a model of the application; `!Name` excludes one |
 | `exposeGraphiQL` | `useCore().isDebug()` | Serve the GraphiQL explorer UI |
 | `exposeMe` | `true` | Expose `{ me { ... } }` query for current user |
 | `globalSubscription` | `true` | Expose aggregate `AggregateSubscriptions` subscription |

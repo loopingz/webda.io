@@ -612,6 +612,40 @@ resolved on the object, which gets its public form field by field. The events ar
 Over GraphQL the document is parsed before any operation is known; the arguments are sanitized and validated after the
 authorization.
 
+### Calling an operation from an operation
+
+An operation can call another one with `callOperation`. With a context of its own (`useSystem()`, a new
+`OperationContext`), the result is written on that context, where the caller reads it. On the context of its caller, the
+nested operation runs as the same caller, with the same checks and the same events, and **writes nothing**: the body of
+the context is the answer of the operation the transport called.
+
+```ts fragment
+@Operation()
+async checkout(cart: string): Promise<Receipt> {
+  let stock: StockReport;
+  // What Stock.Reserve returned, as it returned it: nothing is written on the context
+  await callOperation(useContext<OperationContext>(), "Stock.Reserve", {
+    takeResult: result => (stock = result as StockReport)
+  });
+  // The answer of the request is the receipt
+  return this.receipt(cart, stock);
+}
+```
+
+- The nested operation reads its input where its caller did: the parameters and the body of the context. To give it
+  another input, call it with a context of its own.
+- Without `takeResult` the result of the nested operation is dropped.
+- A nested call that runs dry hands its `DryRunResult` to `takeResult`.
+- `writeResult: true` asks the nested operation to answer for its caller: its result, or its `DryRunResult`, is written
+  on the context, and its chunks when it streams. The caller then returns nothing.
+- A nested operation that streams its result needs somewhere to write it: without `writeResult` or a context of its own
+  the call fails, with an error that names the operation.
+- A method that writes on the context itself (`context.write()`) is not stopped: only what `callOperation` writes
+  follows the rule.
+
+During the nested call the `operation`, `operationContext` and declared subject of the context are those of the nested
+operation; the caller gets its own back when the call returns.
+
 ## Rules that name operations
 
 A `deny`, a feature flag or an exclusion that names an operation that does not exist protects nothing. Once every service

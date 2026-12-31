@@ -1690,6 +1690,12 @@ export type CallOperationOptions = {
    * the fields of a model on the object). A streamed result is still written chunk by chunk
    */
   takeResult?: (result: unknown) => void;
+  /**
+   * For an operation called by another one on the context of its caller: write its result on that context, as the
+   * answer of the caller. Without it such a call writes nothing: what the method returned (or the report of a dry call)
+   * goes to `takeResult`, and the caller answers for itself
+   */
+  writeResult?: boolean;
 };
 
 /**
@@ -1776,6 +1782,9 @@ async function executeOperation(
   const depth = context.getExtension<number>(OPERATION_DEPTH) ?? 0;
   const callerExtensions = OPERATION_EXTENSIONS.map(name => context.getExtension(name));
   context.setExtension(OPERATION_DEPTH, depth + 1);
+  // The body of the context is the answer of the operation its transport called: an operation called by that one
+  // gives its result to its caller
+  const answers = depth === 0 || options.writeResult === true;
 
   // The header tells how the call of the transport ran: an operation it calls on its context does not answer for it
   if (isDry && depth === 0) {
@@ -1834,10 +1843,14 @@ async function executeOperation(
         ...(subject ? { subject } : {})
       };
       const streaming = getOperationStreaming(opDef);
-      if (streaming === "server" || streaming === "bidi" || opDef.generator) {
-        context.setExtension("operationStreaming", true);
+      if (!answers) {
+        options.takeResult?.(dryResult);
+      } else {
+        if (streaming === "server" || streaming === "bidi" || opDef.generator) {
+          context.setExtension("operationStreaming", true);
+        }
+        context.write(dryResult);
       }
-      context.write(dryResult);
       // Nothing was written, the transaction still has to end: commit it like a normal call
       await transaction?.commit();
       await waitCoreEvent(
@@ -1880,6 +1893,11 @@ async function executeOperation(
     // both the method and callOperation try to write the same value).
     if (result !== undefined && result !== null) {
       if (typeof result[Symbol.asyncIterator] === "function") {
+        if (!answers) {
+          throw new Error(
+            `${operationId} streams its result: call it with its own context, or with the writeResult option`
+          );
+        }
         // AsyncGenerator — stream each yielded value; flag it so contexts
         // (e.g. MCP) can tell streamed chunks from a single written result.
         // The generator body runs during iteration: wait whenever the client cannot take more (backpressure)
@@ -1889,7 +1907,7 @@ async function executeOperation(
         }
       } else if (options.takeResult) {
         options.takeResult(result);
-      } else if (context.getOutput() === undefined) {
+      } else if (answers && context.getOutput() === undefined) {
         // Normal return — write to context only if nothing written yet, built as the caller (a DTO may depend on it)
         const output = await toOperationOutputAsync(result);
         checkOperationOutput(operationId, opDef, output);

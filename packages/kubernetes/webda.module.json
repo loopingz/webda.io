@@ -1234,6 +1234,11 @@
               "users.authProvider"
             ]
           },
+          "conflictTimeout": {
+            "default": 30000,
+            "description": "Time a read-modify-write is sent again when the resource keeps changing meanwhile, in milliseconds: past it the\nwrite fails with the conflict of the API",
+            "type": "number"
+          },
           "context": {
             "description": "Kubernetes context to use",
             "type": "string"
@@ -1261,11 +1266,6 @@
             "default": 10000,
             "description": "Maximum number of groups an aggregation may produce without LIMIT (or in memory)",
             "minimum": 1,
-            "type": "number"
-          },
-          "maxRetries": {
-            "default": 5,
-            "description": "Attempts of a read-modify-write before giving up on conflicts",
             "type": "number"
           },
           "models": {

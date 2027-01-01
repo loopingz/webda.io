@@ -206,12 +206,12 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     assert.deepStrictEqual(ServiceParameters.getStartReads(this.store.getParameters() as any).sort(), [
       "aggregationFallback",
       "config",
+      "conflictTimeout",
       "context",
       "group",
       "installCrds",
       "labelFields",
       "maxGroups",
-      "maxRetries",
       "models",
       "namespace",
       "scope",
@@ -334,7 +334,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
   async conditionalWrites() {
     // Status and spec are two resources of the API: a condition covers the one it is written with
     for (const options of [{}, { statusFields: ["counter"], labelFields: ["note"] }]) {
-      await checkConditionalWrites(this.repository(Item, { ...options, maxRetries: 20 }) as any, {
+      await checkConditionalWrites(this.repository(Item, options) as any, {
         data: index => ({ uuid: `cond${index}` })
       });
       this.api.resources.clear();
@@ -395,8 +395,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
 
   @test
   async upsertAndErrorConformance() {
-    // A write is sent again `maxRetries` times when the resource changed meanwhile: fewer writers than that
-    await checkUpserts(this.repository(Item) as any, { concurrency: 4 });
+    await checkUpserts(this.repository(Item) as any);
     await checkErrors(this.repository(Item) as any, { data: index => ({ uuid: `err${index}` }) });
   }
 
@@ -559,27 +558,26 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
 
   @test
   async conflicts() {
-    const repo = this.repository(Item, { maxRetries: 50 });
+    const repo = this.repository(Item);
     await repo.create({ uuid: "x", count: 0 });
-    // Concurrent read-modify-writes conflict and retry: no increment is lost
-    await Promise.all(Array.from({ length: 10 }, () => repo.incrementAttributes("x", ["count"] as any)));
-    assert.strictEqual((await repo.get("x")).count, 10);
-    // Retries are bounded
-    const limited = this.repository(Item, { maxRetries: 2 });
-    this.api.failures = [
-      { method: "PUT", code: 409 },
-      { method: "PUT", code: 409 }
-    ];
+    // Concurrent read-modify-writes conflict and are sent again, whatever their number: no increment is lost
+    await Promise.all(Array.from({ length: 24 }, () => repo.incrementAttributes("x", ["count"] as any)));
+    assert.strictEqual((await repo.get("x")).count, 24);
+    // A write of a resource that keeps changing stops after its time
+    const limited = this.repository(Item, { conflictTimeout: 100 });
+    this.api.failures = Array.from({ length: 1000 }, () => ({ method: "PUT", code: 409 }));
     await assert.rejects(
       () => limited.patch("x", { name: "a" }),
       (err: any) => err.code === 409
     );
+    assert.ok(this.api.failures.length < 999, "the write should be sent again during its time");
+    // Once is sent again
     this.api.failures = [{ method: "PUT", code: 409 }];
     await limited.patch("x", { name: "b" });
     assert.strictEqual((await repo.get("x")).name, "b");
     // A delete with a condition retries when the object changed in between
     this.api.failures = [{ method: "DELETE", code: 409 }];
-    await repo.delete("x", "count", 10);
+    await repo.delete("x", "count", 24);
     assert.strictEqual(await repo.exists("x"), false);
     // Other errors are not retried
     this.api.failures = [500];
@@ -818,7 +816,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
 
   @test
   async repositoryEdgeCases() {
-    const repo = this.repository(Item, { statusFields: ["ready"], labelFields: ["name"], maxRetries: 2 });
+    const repo = this.repository(Item, { statusFields: ["ready"], labelFields: ["name"], conflictTimeout: 30 });
     // A resource created without status (e.g. with kubectl): a spec change does not write the status
     this.api.resources.set(`${GROUP}/items/default/bare`, {
       apiVersion: `${GROUP}/v1`,
@@ -853,20 +851,21 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     // Deleted by someone else between the condition check and the delete
     this.api.failures = [{ method: "DELETE", code: 404 }];
     await assert.rejects(() => repo.delete("bare", "count", 2), UpdateConditionFailError);
-    // Other errors and exhausted retries are thrown
+    // Without condition, it is then done
+    this.api.failures = [{ method: "DELETE", code: 404 }];
+    await repo.delete("bare");
+    // Other errors are thrown, and a conflict once its time is over
     this.api.failures = [{ method: "DELETE", code: 500 }];
     await assert.rejects(
       () => repo.delete("bare"),
       (err: any) => err.code === 500
     );
-    this.api.failures = [
-      { method: "DELETE", code: 409 },
-      { method: "DELETE", code: 409 }
-    ];
+    this.api.failures = Array.from({ length: 1000 }, () => ({ method: "DELETE", code: 409 }));
     await assert.rejects(
       () => repo.delete("bare"),
       (err: any) => err.code === 409
     );
+    this.api.failures = [];
     assert.strictEqual(await repo.exists("bare"), true);
 
     // Only values valid as labels, with = or IN, are filtered by the API server
@@ -1099,7 +1098,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
 
   @test
   async concurrentStatusWrites() {
-    const { store, repo } = await this.reservations({ maxRetries: 50 });
+    const { store, repo } = await this.reservations({});
     // An operator changes the status between the creation and the write of the server fields
     const resources = (store.createRepository(useModel("Test/Reservation")) as any).resources;
     const { create } = CustomResources.prototype;

@@ -1351,11 +1351,19 @@ export class SyncService extends Service<SyncServiceParameters> {
    * @returns a `BUSY` rejection the client sends again, however many times
    */
   protected comeBackLater(mutationId: string, error: Error): MutationResult {
-    const retryAfter = Number(useContext<OperationContext>().getResponseHeaders()["Retry-After"]);
+    const header = Object.entries(useContext<OperationContext>().getResponseHeaders()).find(
+      ([name]) => name.toLowerCase() === "retry-after"
+    )?.[1];
+    const retryAfter = Number(header);
     return {
       mutationId,
       status: "rejected",
-      error: { code: BUSY, message: error.message, refused: true, ...(retryAfter > 0 ? { retryAfter } : {}) }
+      error: {
+        code: BUSY,
+        message: error.message,
+        refused: true,
+        ...(Number.isFinite(retryAfter) && retryAfter > 0 ? { retryAfter } : {})
+      }
     };
   }
 

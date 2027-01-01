@@ -1298,7 +1298,7 @@ export async function renewOperationAccess(
   operationId: string,
   options: { input?: any; step?: AuthorizationStep } = {}
 ): Promise<void> {
-  const operation = useInstanceStorage().operations[operationId];
+  const operation = useOperations()[operationId];
   if (!checkOperationPermission(context, operationId, operation)) {
     throw new WebdaError.Forbidden(`${operationId} PermissionDenied`);
   }

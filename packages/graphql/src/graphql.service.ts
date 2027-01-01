@@ -454,6 +454,10 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    */
   wss: WebSocketServer;
   /**
+   * The upgrades being checked: not yet in the clients of the server
+   */
+  protected pendingUpgrades = 0;
+  /**
    * WS handler
    */
   wsHandler: GraphQLWSServer;
@@ -1197,11 +1201,13 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
       http.on("upgrade", (req: IncomingMessage & { webdaContext?: WebContext }, socket: Duplex, head: Buffer) => {
         runWithInstanceStorage(storage, () => {
           if (req.url !== this.parameters.url) return;
-          // Before anything is read of the request: an open socket keeps memory and a session watcher, whoever opened it
-          if (this.wss.clients.size >= this.parameters.limits.sockets) {
+          // Before anything is read of the request: an open socket keeps memory and a session watcher, whoever opened it.
+          // The upgrades still being checked count: they are sockets a moment later
+          if (this.wss.clients.size + this.pendingUpgrades >= this.parameters.limits.sockets) {
             socket.end("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
             return;
           }
+          this.pendingUpgrades++;
           (async () => {
             const httpServer: any = Object.values(useCore().getServices()).find(
               s => (s as any)?.server === http && typeof (s as any).getContextFromRequest === "function"
@@ -1226,10 +1232,12 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
             this.wss.handleUpgrade(req, socket, head, ws => {
               this.wss.emit("connection", ws, req);
             });
-          })().catch(err => {
-            this.log("ERROR", "GraphQL WebSocket upgrade failed", err);
-            socket.destroy();
-          });
+          })()
+            .catch(err => {
+              this.log("ERROR", "GraphQL WebSocket upgrade failed", err);
+              socket.destroy();
+            })
+            .finally(() => this.pendingUpgrades--);
         });
       });
     });
@@ -1900,28 +1908,31 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     this.countOperation(context);
     const ctx = new GraphQLOperationContext(context, input, this.modelsMap[op.output] ? chunk => chunk : publicCopy);
     await ctx.init();
-    // One call, as for a query: the checks, their events and the method. What refuses it before the operation starts
-    // (a feature flag, the caller, the input) is the error of the subscription, what fails afterwards ends the stream
+    // One call, as for a query: the checks, their events and the method. What refuses it before its method gave its
+    // stream (a feature flag, the caller, the input, the object it runs on) is the error of the subscription, what
+    // fails afterwards ends the stream
     let started = false;
+    let refused = false;
     let refusal: unknown;
     await new Promise<void>(resolve => {
-      const off = useCoreEvents("Webda.BeforeOperation", evt => {
-        if (evt.context !== ctx) return;
-        off();
+      ctx.onStreaming = () => {
         started = true;
         resolve();
-      });
+      };
       whileSessionLives(ctx, () => callOperation(ctx, id)).then(
-        () => ctx.finish(),
+        () => {
+          ctx.finish();
+          resolve();
+        },
         err => {
           if (started) return ctx.fail(err);
-          off();
+          refused = true;
           refusal = err;
           resolve();
         }
       );
     });
-    if (!started) {
+    if (refused) {
       throw operationError(refusal);
     }
     return ctx.chunks();

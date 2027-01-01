@@ -15,6 +15,7 @@ import {
   GraphQLParameters,
   canCallOperation,
   probeOperation,
+  getOperationRefusal,
   checkOperationPermission,
   checkOperationMfa,
   registerOperationAuthorizer,
@@ -469,6 +470,42 @@ class RegisterOperationTest extends WebdaApplicationTest {
       unregisterOperationAuthorizer(fails as any);
     }
     assert.strictEqual(await probeOperation(ctx, "OpService.Authorized"), true);
+  }
+
+  @test
+  async theRefusalOfACallIsTheErrorTheCallThrows() {
+    registerOperation("OpService.Refusable", {
+      service: "OpService",
+      method: "doSomething",
+      input: "void",
+      output: "void"
+    });
+    const ctx = new FakeOpContext();
+    await ctx.init();
+    ctx.setSession(new Session());
+    let answer: true | string | Error = true;
+    const authorizer = async () => {
+      if (answer instanceof Error) throw answer;
+      return answer;
+    };
+    const refusal = () => getOperationRefusal(ctx, "OpService.Refusable", { step: "access" });
+    registerOperationAuthorizer(authorizer);
+    try {
+      assert.strictEqual(await refusal(), undefined);
+      // The error an authorizer throws for the client
+      answer = new WebdaError.TooManyRequests("Access temporarily blocked");
+      assert.strictEqual(await refusal(), answer);
+      // A reason, and an error that is not for the client, are only logged
+      for (answer of ["not you", new Error("store down")]) {
+        const error = await refusal();
+        assert.ok(error instanceof WebdaError.Forbidden);
+        assert.strictEqual(error.message, "OpService.Refusable PermissionDenied");
+      }
+    } finally {
+      unregisterOperationAuthorizer(authorizer);
+    }
+    // An operation that does not exist is refused the same way
+    assert.ok((await getOperationRefusal(ctx, "OpService.Missing", {})) instanceof WebdaError.Forbidden);
   }
 
   @test

@@ -129,7 +129,7 @@ async *connect(frames: AsyncIterable<Envelope>): AsyncGenerator<Envelope> {
 - The operation authorizers (token scopes, IAM policies, fail2ban, `registerOperationAuthorizer`) run once, before the
   first message is read, with `probe: false` and no `input`. The messages are not submitted to them: an authorizer that
   needs the input refuses the call, and a rule on the content of a message belongs in the operation. A WebSocket is
-  also checked at its upgrade, with `probe: true`; a refusal that only comes with the call closes it with `4403`.
+  accepted by the call itself, once they allowed it: they are asked once, and their refusal answers the upgrade.
 - The request headers (gRPC metadata included) and the session are available through `useContext()`, also after a
   `yield`.
 - When the client goes away, the generator is closed (`finally` blocks run) at its next write or `drained()` call, on
@@ -210,8 +210,13 @@ A bidirectional operation is served as a WebSocket on its REST route by `Webda/R
 listener is only attached when at least one such route exists.
 
 - One JSON text message per item each way.
-- The upgrade is checked like a normal request: the `Webda.Request` event and the router request filters run first,
-  then the operation permission; a refused upgrade answers HTTP `403` (`400` when the request cannot be read).
+- The upgrade is checked like a normal request: the `Webda.Request` event and the router request filters run first
+  (HTTP `403`, `400` when the request cannot be read). The operation is then called, and the upgrade is accepted once
+  its caller is authorized (steps 1 to 3 of the [order of the checks](#order-of-the-checks)): the caller is
+  authorized once, for the upgrade and the call. A call refused before that answers the upgrade with the HTTP status
+  of its error (`403`, `401` without the second factor the operation asks, `404` behind a feature flag, `429` from
+  fail2ban), and emits `Webda.OperationRefused` then `Webda.OperationFailure` like any refused call. What refuses the
+  call afterwards (a `Webda.BeforeOperation` listener, `canAct`, the method) closes the socket with `4000 + status`.
 - A plain HTTP request to the URL answers `426 Upgrade Required`.
 - Close codes: `1000` when the generator returns; `4000 + status` for any `WebdaError` with a response code (e.g.
   `4404`); `4401` when the session is over and `1013` when it cannot be checked; only a 4xx keeps its message as the reason (truncated to 123 bytes of UTF-8), a 5xx closes with the generic
@@ -227,6 +232,7 @@ listener is only attached when at least one such route exists.
 | `webSocketMaxPayload`        | `1048576` (1 MiB)   | Largest incoming message in bytes; a larger one closes the socket                                           |
 | `webSocketMaxQueuedMessages` | `1000`              | Most received messages waiting to be read by the operation; above it the socket closes with `4413`          |
 | `webSocketMaxQueuedBytes`    | `16777216` (16 MiB) | Most bytes of received messages waiting to be read by the operation; above it the socket closes with `4413` |
+| `webSocketMaxSockets`        | `10000`             | Most WebSockets open at the same time on one node, upgrades being checked included; one more answers `503`  |
 
 ### GraphQL
 
@@ -481,7 +487,7 @@ An operation that does other work for each message can still be too slow for its
 no text: the client waits for an acknowledgement of the operation from time to time, or the limit is raised.
 
 A stream sending without pause takes 3 to 35% of a processor core for its Markdown (measured on a recent laptop). This is
-per stream: a gRPC connection can hold several, nothing limits the number of WebSockets, and 15 streams can fill a core. They
+per stream: a gRPC connection can hold several, a node opens up to `webSocketMaxSockets` WebSockets (10,000), and 15 streams can fill a core. They
 are served in turn, so the other requests wait for one message at most. When the client leaves, nothing more is parsed; the
 messages sent before a normal close of a WebSocket are still received, unless they have to wait for more than 5 seconds.
 
@@ -611,10 +617,9 @@ An authorizer declares that it never looks at the input with `needsInput: false`
 import { registerOperationAuthorizer } from "@webda/core";
 import type { OperationContext } from "@webda/core";
 
-registerOperationAuthorizer(
-  async (context: OperationContext) => context.getSession().isLogged() || "login required",
-  { needsInput: false }
-);
+registerOperationAuthorizer(async (context: OperationContext) => context.getSession().isLogged() || "login required", {
+  needsInput: false
+});
 ```
 
 The option is kept on the function as its `needsInput` property, which can also be set directly
@@ -641,7 +646,9 @@ new call: the stream ends at once, without the grace of the sessions. To keep it
 
 A transport that reads or completes the input itself does it in the `prepareInput` option of `callOperation`, called
 between steps 3 and 4. To check a call without running it, use the two steps of `canCallOperation`:
-`{ step: "access" }` before the input is read, then `{ step: "input", input }`.
+`{ step: "access" }` before the input is read, then `{ step: "input", input }`. `getOperationRefusal` takes the same
+arguments and returns the error the call would throw, `undefined` when it is allowed: a transport that answers the
+call itself tells a ban (`429`) or a missing second factor from a missing permission.
 
 A transport that builds its answer from the objects themselves passes `takeResult`: it receives what the method
 returned, as it returned it, and nothing is written on the context. GraphQL reads this way: the fields of a model are
@@ -715,8 +722,9 @@ Every transport ends in `callOperation`: what the sections above describe does n
 The output is checked only when the `operationOutputValidation` parameter asks for it (`warn` or `error`), see
 [Input and output schemas](#input-and-output-schemas): it is off by default, for every transport alike.
 
-The first five columns are what the tests of the repository compare: `sample-apps/blog-system/test/transport-parity-test.ts`
-runs one scenario through the REST routes, the `/operations` route, GraphQL, gRPC and MCP tools. On a model: create,
+The first five columns, and the calls made by code, are what the tests of the repository compare:
+`sample-apps/blog-system/test/transport-parity-test.ts` runs one scenario through the REST routes, the `/operations`
+route, GraphQL, gRPC, MCP tools, and `callOperation` on a context without request, as a job calls it. On a model: create,
 read, query, update, delete, an object that does not exist, an invalid input, a query that does not parse, a refusal by
 an authorizer, a refusal by `canAct`, and each write in dry mode. On an operation of a service and on a streaming one
 (a GraphQL subscription, a gRPC server stream, the chunks of a REST stream and of an MCP tool): a call, a refusal by an
@@ -727,7 +735,9 @@ the same payload: the transport of the call (`context.getTransport()`), the addr
 their secrets masked, and the subject. A second test compares the read of an MCP resource with the REST read.
 `packages/sdk/src/transport-parity.spec.ts` does it with the generated clients of REST, GraphQL and gRPC. The command
 line, the crons and the async jobs call `callOperation` with a context of their own, the system for the first two and
-the stored caller for a job: no test compares them with the others.
+the stored caller for a job. The scenario runs that call with the session of its caller and no request: the events
+carry the transport `internal` and no address, and nothing else differs. The launch of a job, its queue and its runner
+are tested in `packages/async`, and the system context, which passes the permissions, is not part of the comparison.
 The check of the output is the same code for every caller, and is tested once, not per transport. One difference is
 left out of the comparison: a call refused before its input is read (permission, MFA, an authorizer at its `access`
 step) reports its `Webda.OperationFailure` with the subject on a REST route, which reads the key in its path, and
@@ -748,7 +758,9 @@ What differs, on purpose:
   for each of them the service asks the rules of the model operation it stands for (`<Model>.Create`, `.Patch`,
   `.Delete`, `.Get`, `<Models>.Query`) with the code of the other transports, and sends the events of a call for each
   mutation. What does not depend on the input is asked once per operation and request, a refused mutation is a
-  `FORBIDDEN` result of the push and not an error of the request, and one that runs dry is rejected with `DRY_RUN`.
+  `FORBIDDEN` result of the push and not an error of the request (`BUSY`, which the client sends again, when the
+  refusal is a `429`), and one that runs dry is rejected with `DRY_RUN`. A model that has operations is written
+  through them only: a mutation whose operation is not registered is rejected.
   See [the rules of the model operations](../Modules/offline/README.md#the-rules-of-the-model-operations);
   `packages/offline/src/server/modeloperations.spec.ts` tests them, the sample application has no sync service.
 - **GraphQL calls that are not one operation each.**
@@ -756,8 +768,10 @@ What differs, on purpose:
   - Opening a subscription is one `<Model>.Get` or `<Models>.Query` call. What it delivers afterwards is not a new
     call: the authorization is asked again as a renewal (see [Order of the checks](#order-of-the-checks)), without
     events.
-  - A subscription to a streaming operation is one call of it, authorized once: what refuses it before it starts (a
-    feature flag, the caller, the input) is the error of the subscription, with the events of a refused call.
+  - A subscription to a streaming operation is one call of it, authorized once: what refuses it before its method
+    gives its stream (a feature flag, the caller, the input, a `Webda.BeforeOperation` listener, an object that is
+    missing or that `canAct` refuses) is the error of the subscription, with the events of a refused or failed call.
+    What fails once it streams ends the stream.
   - A subscription to the events of a class reads nothing: it is authorized, and each event is checked for its
     subscriber.
   - `Me` calls `Auth.Me` when a service registers it, as `GET /auth/me` does: its checks, its events and its audit

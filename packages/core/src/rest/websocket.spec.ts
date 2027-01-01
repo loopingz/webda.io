@@ -483,23 +483,169 @@ class WebSocketOperationTest extends WebdaApplicationTest {
   }
 
   @test
-  async aRefusalOfTheRealCallClosesTheSocket() {
+  async theCallerIsAuthorizedOnceAndARefusalHasTheEventsOfACall() {
     const url = await this.url();
-    const probes: boolean[] = [];
-    // Lets the upgrade through, which only asks whether the operation could be called
-    const authorizer: OperationAuthorizer = async (_ctx, _operationId, _operation, { probe }) => {
-      probes.push(probe);
-      return probe;
+    const asked: string[] = [];
+    let answer: true | string | Error = true;
+    const always: OperationAuthorizer = async (_ctx, operationId, _operation, { probe }) => {
+      asked.push(`always ${operationId} ${probe}`);
+      if (answer instanceof Error) throw answer;
+      return answer;
     };
-    registerOperationAuthorizer(authorizer);
+    const withInput: OperationAuthorizer = async (_ctx, operationId, _operation, { probe }) => {
+      asked.push(`input ${operationId} ${probe}`);
+      return true;
+    };
+    const events: string[] = [];
+    const stops = (["Webda.OperationRefused", "Webda.OperationFailure", "Webda.OperationSuccess"] as const).map(name =>
+      useCoreEvents(name, ({ operationId, context }: any) => {
+        events.push(`${name} ${operationId} ${context.getTransport()}`);
+      })
+    );
+    registerOperationAuthorizer(always, { needsInput: false });
+    registerOperationAuthorizer(withInput);
+    const refused = (path: string) =>
+      new Promise<number>(resolve =>
+        new WebSocket(`ws://${url}${path}`).on("unexpected-response", (_req, res) => resolve(res.statusCode!))
+      );
+    try {
+      // Accepted: each authorizer decides once, for the call
+      const ws = new WebSocket(`ws://${url}/ws/connect`);
+      const { closed } = watch(ws);
+      await new Promise(r => ws.on("open", r));
+      ws.send(JSON.stringify({ frame: "bye" }));
+      assert.strictEqual(await closed, 1000);
+      await until(() => events.length === 1);
+      assert.deepStrictEqual(asked, ["always Ws.Connect false", "input Ws.Connect false"]);
+      assert.deepStrictEqual(events, ["Webda.OperationSuccess Ws.Connect websocket"]);
+
+      // Refused by an authorizer: an HTTP answer, nothing started, the two events of a refused call
+      asked.length = events.length = 0;
+      const started = state.started;
+      answer = "not today";
+      assert.strictEqual(await refused("/ws/connect"), 403);
+      assert.deepStrictEqual(asked, ["always Ws.Connect false"]);
+      assert.deepStrictEqual(events, [
+        "Webda.OperationRefused Ws.Connect websocket",
+        "Webda.OperationFailure Ws.Connect websocket"
+      ]);
+      assert.strictEqual(state.started, started, "the operation did not start");
+
+      // The status an authorizer throws is the answer
+      events.length = 0;
+      answer = new WebdaError.TooManyRequests("slow down");
+      assert.strictEqual(await refused("/ws/connect"), 429);
+      assert.deepStrictEqual(events, [
+        "Webda.OperationRefused Ws.Connect websocket",
+        "Webda.OperationFailure Ws.Connect websocket"
+      ]);
+      answer = new WebdaError.ServiceUnavailable("store down");
+      assert.strictEqual(await refused("/ws/connect"), 503);
+
+      // Refused by the permission of the operation
+      events.length = 0;
+      answer = true;
+      assert.strictEqual(await refused("/ws/guarded"), 403);
+      assert.deepStrictEqual(events, [
+        "Webda.OperationRefused Ws.Guarded websocket",
+        "Webda.OperationFailure Ws.Guarded websocket"
+      ]);
+    } finally {
+      unregisterOperationAuthorizer(always);
+      unregisterOperationAuthorizer(withInput);
+      stops.forEach(stop => stop());
+    }
+  }
+
+  @test
+  async aNodeOpensABoundedNumberOfSockets() {
+    const url = await this.url();
+    const rest = useService("RESTService" as any) as any;
+    const router = useRouter();
+    const check = router.checkRequest;
+    let release = false;
+    const attempt = (ws: WebSocket) =>
+      new Promise<number | string>(resolve =>
+        ws.once("unexpected-response", (_req, res) => resolve(res.statusCode!)).once("open", () => resolve("open"))
+      );
+    rest.parameters.webSocketMaxSockets = 2;
+    try {
+      const first = new WebSocket(`ws://${url}/ws/connect`);
+      assert.strictEqual(await attempt(first), "open");
+      // An upgrade that is still checked has its place
+      router.checkRequest = async () => {
+        await until(() => release);
+        return true;
+      };
+      const second = new WebSocket(`ws://${url}/ws/connect`);
+      const pending = attempt(second);
+      await until(() => rest.webSockets === 2);
+      router.checkRequest = check;
+      assert.strictEqual(await attempt(new WebSocket(`ws://${url}/ws/connect`)), 503);
+      release = true;
+      assert.strictEqual(await pending, "open");
+      // A socket that closes frees its place
+      const closed = watch(first).closed;
+      first.send(JSON.stringify({ frame: "bye" }));
+      await closed;
+      await until(() => rest.webSockets === 1);
+      const third = new WebSocket(`ws://${url}/ws/connect`);
+      assert.strictEqual(await attempt(third), "open");
+      second.close();
+      third.close();
+      await until(() => rest.webSockets === 0);
+    } finally {
+      release = true;
+      router.checkRequest = check;
+      delete rest.parameters.webSocketMaxSockets;
+    }
+  }
+
+  @test
+  async aRefusalAfterTheUpgradeClosesTheSocket() {
+    const url = await this.url();
+    // What refuses once the caller is authorized comes after the upgrade is accepted
+    const off = useCoreEvents("Webda.BeforeOperation", () => {
+      throw new WebdaError.Forbidden("Not now");
+    });
     try {
       const started = state.started;
       const { closed } = watch(new WebSocket(`ws://${url}/ws/connect`));
       assert.strictEqual(await closed, 4403);
-      assert.deepStrictEqual(probes, [true, false]);
       assert.strictEqual(state.started, started, "the operation did not start");
     } finally {
-      unregisterOperationAuthorizer(authorizer);
+      off();
+    }
+  }
+
+  @test
+  async anUpgradeTheSocketServerRefusesEndsTheCall() {
+    await this.url();
+    const failures: string[] = [];
+    const off = useCoreEvents("Webda.OperationFailure", ({ error }: any) => {
+      failures.push(error.name);
+    });
+    const socket = connect(this.port, "127.0.0.1");
+    try {
+      const received: Buffer[] = [];
+      socket.on("data", data => received.push(data));
+      // No Sec-WebSocket-Key
+      socket.write(
+        [
+          "GET /ws/connect HTTP/1.1",
+          "Host: localhost",
+          "Connection: Upgrade",
+          "Upgrade: websocket",
+          "Sec-WebSocket-Version: 13",
+          "\r\n"
+        ].join("\r\n")
+      );
+      await until(() => failures.length === 1);
+      assert.deepStrictEqual(failures, ["OperationCancelledError"]);
+      assert.ok(Buffer.concat(received).toString().startsWith("HTTP/1.1 400"), Buffer.concat(received).toString());
+    } finally {
+      off();
+      socket.destroy();
     }
   }
 
@@ -826,7 +972,11 @@ class WebSocketOperationTest extends WebdaApplicationTest {
     const socket = new FakeSocket();
     // The first message cannot be sent: it is only reported to an operation waiting for the drain
     socket.failSend = true;
-    const done = rest.runWebSocketOperation("Ws.Connect", new HttpContext("localhost", "GET", "/ws/connect"), socket);
+    const done = rest.runWebSocketOperation(
+      "Ws.Connect",
+      new HttpContext("localhost", "GET", "/ws/connect"),
+      async () => socket
+    );
     await until(() => socket.sent.length === 1);
     socket.failSend = false;
     // A message received as fragments
@@ -848,7 +998,11 @@ class WebSocketOperationTest extends WebdaApplicationTest {
     const rest = useService("RESTService" as any) as any;
     const run = async () => {
       const socket = new FakeSocket();
-      await rest.runWebSocketOperation("Ws.Reply", new HttpContext("localhost", "GET", "/ws/reply"), socket);
+      await rest.runWebSocketOperation(
+        "Ws.Reply",
+        new HttpContext("localhost", "GET", "/ws/reply"),
+        async () => socket
+      );
       return socket;
     };
     try {

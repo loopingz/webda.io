@@ -171,6 +171,7 @@ async createPost(ctx: WebContext): Promise<void> { /* ... */ }
 | `webSocketMaxPayload` | number | `1048576` | Largest message (bytes) a client may send on a bidirectional WebSocket operation; a bigger one closes the socket |
 | `webSocketMaxQueuedBytes` | number | `16777216` | Most bytes of unconsumed messages a bidirectional operation may have queued; above it the socket closes with 4413 |
 | `webSocketMaxQueuedMessages` | number | `1000` | Most unconsumed messages a bidirectional operation may have queued; above it the socket closes with 4413 |
+| `webSocketMaxSockets` | number | `10000` | Most WebSockets of bidirectional operations open at the same time on one node, the upgrades being checked included; one more is refused with a 503 before anything is read of its request |
 
 <!-- /webda-parameters -->
 

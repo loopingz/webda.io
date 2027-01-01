@@ -527,7 +527,7 @@ class AuthorizationOrderTest extends WebdaApplicationTest {
   /**
    * Open a WebSocket, send messages at once and wait for its end
    * @param messages - what is sent
-   * @returns the messages received and the close code
+   * @returns the messages received and the close code, or the HTTP status of a refused upgrade
    */
   async socket(messages: string[]): Promise<{ received: string[]; code: number }> {
     const ws = new WebSocket(`ws://127.0.0.1:${this.port}/order/echo`);
@@ -539,6 +539,7 @@ class AuthorizationOrderTest extends WebdaApplicationTest {
         ws.close(1000);
       });
       ws.on("close", resolve);
+      ws.on("unexpected-response", (_request, response) => resolve(response.statusCode!));
       ws.on("error", reject);
     });
     return { received, code };
@@ -547,16 +548,26 @@ class AuthorizationOrderTest extends WebdaApplicationTest {
   @test
   async webSocketRefusesBeforeTheMessages() {
     let refuse = true;
-    this.authorize(async (_context, _id, _operation, { probe }) => {
-      // Let the messages arrive before the answer
-      if (!probe) await new Promise(resolve => setTimeout(resolve, 50));
-      return probe || !refuse ? true : "no";
-    });
+    this.authorize(async (_context, _id, _operation, { probe }) => (probe || !refuse ? true : "no"));
+    // The upgrade is not accepted: no message can be sent
     for (const body of [BODIES.valid, BODIES.invalid, BODIES.malformed]) {
-      assert.deepStrictEqual(await this.socket([body]), { received: [], code: 4403 });
+      assert.deepStrictEqual(await this.socket([body]), { received: [], code: 403 });
     }
     assert.deepStrictEqual(seen, { validated: [], sanitized: 0 });
     refuse = false;
+    // Refused once the socket is open: the messages that arrived meanwhile are neither sanitized nor validated
+    const off = useCoreEvents("Webda.BeforeOperation", async () => {
+      await new Promise(resolve => setTimeout(resolve, 50));
+      throw new WebdaError.Forbidden("no");
+    });
+    try {
+      for (const body of [BODIES.valid, BODIES.invalid]) {
+        assert.deepStrictEqual(await this.socket([body]), { received: [], code: 4403 });
+      }
+    } finally {
+      off();
+    }
+    assert.deepStrictEqual(seen, { validated: [], sanitized: 0 });
     assert.deepStrictEqual(await this.socket([BODIES.invalid]), { received: [], code: 4400 });
     assert.deepStrictEqual(await this.socket([BODIES.malformed]), { received: [], code: 4400 });
     assert.deepStrictEqual((await this.socket([BODIES.valid])).received, ['{"n":1}']);

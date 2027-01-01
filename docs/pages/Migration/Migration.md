@@ -2934,6 +2934,42 @@ authorizers once, where it asked them twice.
 context in place of a session. A refused tool call is reported with the transport `mcp` and the address of the
 caller.
 
+## WebSocket operations, sync refusals and scheduled calls: one authorization, the events of a call
+
+**WebSocket of a bidirectional operation.** The upgrade is accepted by the call of the operation, once its caller is
+authorized: the authorizers are asked once where they were asked at the upgrade and again by the call, and a refused
+upgrade emits `Webda.OperationRefused` then `Webda.OperationFailure`. The upgrade answers the HTTP status of the
+refusal, where every refusal was a `403`: `401` without the second factor the operation asks, `429` for a caller
+fail2ban banned. An authorizer that only refused when `probe` was `false` closed the socket with `4403`: it now
+answers the upgrade with `403`.
+
+A node opens at most `webSocketMaxSockets` (10000) of these WebSockets, a new parameter of
+`Webda/RESTOperationsTransport`: one more answers `503`.
+
+**GraphQL.** `limits.sockets` counts the upgrades that are still being checked. A subscription to a streaming
+operation that fails after `Webda.BeforeOperation` and before its method gives its stream (an object that is missing,
+or that `canAct` refuses) answers the error of the subscription, where it opened a stream that ended with the error.
+
+**Offline sync.**
+
+- A mutation whose model operation is refused with a `429` (a caller fail2ban banned) is rejected with `BUSY` in place
+  of `FORBIDDEN`, and the mutations after it have no result: the client sends them again instead of parking them in
+  `error`. A pull or a snapshot fails with the `429`. Another `HttpError` thrown by an authorizer is the error of the
+  refusal, with its message, where it was `<Operation> PermissionDenied`.
+- `Sync.Watch` asks `<Models>.Query` and `<Model>.Get` of the models of its scopes when it opens, as a pull does: a
+  scoped token needs them, and a rule that counts the calls counts them at each connection.
+- A model a `DomainService` exposes is written through its operations only: a mutation whose operation is not
+  registered (a `delete` on a model whose actions do not include it) is rejected with `FORBIDDEN`, where it was
+  applied with the rules of the model. A model no service exposes syncs as before.
+
+**Launch route of `AsyncJobService`.** A refused launch (`PUT <url>/{operationId}`) emits `Webda.OperationFailure`
+after `Webda.OperationRefused`, and an operation a feature flag turns off emits `Webda.OperationDisabled`. It answers
+the error of the operation: `401` for a missing second factor and the status an authorizer throws (`429`), where both
+were a `403`.
+
+`getOperationRefusal(context, operationId, options)` is new in `@webda/core`: `probeOperation` with the error of the
+refusal.
+
 ## Listeners of the operation events
 
 `callOperation` now waits for the listeners of its events:

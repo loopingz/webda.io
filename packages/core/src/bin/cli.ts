@@ -42,7 +42,7 @@ import { runDryRun } from "../contexts/dryrun.js";
 import { useSystem } from "../contexts/globaloperationcontext.js";
 import { callOperation, listOperations } from "../core/operations.js";
 import { runWithInstanceStorage, useInstanceStorage } from "../core/instancestorage.js";
-import { CancelablePromise, FileUtils, parseImportDescriptor, toImportSpecifier } from "@webda/utils";
+import { FileUtils, parseImportDescriptor, toImportSpecifier } from "@webda/utils";
 import {
   InteractiveConsoleLogger,
   patchConsole,
@@ -703,6 +703,10 @@ async function ensureServiceInConfig(app: Application, serviceName: string): Pro
     for (const fullName of Object.keys(sectionEntries!)) {
       if (fullName === serviceName || fullName.endsWith(`/${serviceName}`)) {
         appConfig.services[serviceName] = { type: fullName };
+        // A modda a boot cache skipped is loaded by the application, which knows it as a class of its modules
+        if (section === "moddas") {
+          await app.ensureModda(fullName);
+        }
         // Beans aren't loaded as moddas by default — register them so Core can find the type
         if (!app.getModdas()[fullName]) {
           const meta = sectionEntries![fullName];
@@ -998,15 +1002,8 @@ export function createCommandShutdown(
     })();
     return stopping;
   };
-  const interrupt = async (): Promise<void> => {
-    // Settle the long-running commands (serve, worker) before stopping Core
-    try {
-      await CancelablePromise.cancelAll();
-    } catch (err) {
-      useLog("WARN", "Cannot cancel running processes", err);
-    }
-    await shutdown(0);
-  };
+  // `Core.stop()` cancels the long-running commands (serve, worker) first, each for a bounded time
+  const interrupt = (): Promise<void> => shutdown(0);
   return { shutdown, interrupt };
 }
 
@@ -1032,7 +1029,7 @@ export function onInterrupt(interrupt: () => Promise<void>): void {
 /**
  * Run a service command until it settles, then shut down with its exit code
  *
- * A command that throws exits with code 1.
+ * A command that throws exits with code 1, one that was cancelled with code 0.
  *
  * @param cmdName - the command name, for logs
  * @param execute - run the command and resolve with its exit code
@@ -1047,8 +1044,13 @@ export async function settleServiceCommand(
   try {
     exitCode = await execute();
   } catch (err) {
-    useLog("ERROR", `Command '${cmdName}' failed`, err);
-    exitCode = 1;
+    // The stop of the application cancels a long-running command (serve, worker): it did not fail
+    if (err === "Cancelled") {
+      exitCode = 0;
+    } else {
+      useLog("ERROR", `Command '${cmdName}' failed`, err);
+      exitCode = 1;
+    }
   }
   await shutdown(exitCode);
 }
@@ -1587,6 +1589,8 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
         // Service command: boot Core and execute
         const cmdInfo = serviceCommands[matchedCommand.name];
         const serviceFilter = parseServiceFilter(matchedCommand.args.service);
+        // A boot cache only loads the types the configuration uses: the ones declaring this command are needed too
+        await Promise.all(cmdInfo.services.map(svc => app.ensureModda(svc.type)));
 
         if (selectPhase(cmdInfo.phases, matchedCommand.name) === "application") {
           // Static method on the loaded application, without Core
@@ -1605,6 +1609,7 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
 
         // Auto-inject capability providers required by this command
         resolveCapabilities(app, cmdInfo.requires);
+        await app.ensureConfiguredModdas();
 
         /* v8 ignore start */
         if (matchedCommand.args.watch && hasCompiler) {

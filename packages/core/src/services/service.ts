@@ -468,17 +468,11 @@ abstract class Service<
   }
 
   /**
-   * Tell whether the class of this service is one the compiler read: a service type whose module entry imports it
+   * Tell whether the class of this service is one the compiler read: the one a module entry imports
    * @returns false for a class the application was given without its module, a test class for example
    */
   protected isCompiledClass(): boolean {
-    const app = useApplication();
-    const moddas = app.getModdas();
-    return Object.keys(moddas).some(
-      type =>
-        moddas[type] === this.constructor &&
-        app.getModdaMetadata(type)?.Import?.endsWith(`:${this.constructor.name}`) === true
-    );
+    return useApplication().isModuleClass(this.constructor);
   }
 
   /**

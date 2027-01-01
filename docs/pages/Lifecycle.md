@@ -16,7 +16,7 @@
         - Initialize services sequentially in `initOrders`
         - Emit `Webda.Init.Services` with `this.services`
 - `Core.stop()`:
-    - Cancel interruptables and stop all services concurrently via `Promise.all`
+    - Cancel the interruptable processes (queue consumers, servers), then stop the services concurrently, then the stores
 
 ## Service
 

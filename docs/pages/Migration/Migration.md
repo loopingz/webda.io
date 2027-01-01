@@ -3239,6 +3239,181 @@ returns: the operation its transport called does. `operationStreaming` and the r
 stream stay shared by every call on a context, see
 [Calling an operation from an operation](../Concepts/Operations.md#calling-an-operation-from-an-operation).
 
+## Packaged applications, shutdown and consumers
+
+### A packaged application only loads the configured moddas
+
+`webda package` (and the Lambda, Azure Functions and container packagers that use it) writes in the packaged
+configuration the list of the service types it uses (`cachedModules.bootCache.activeModdas`), and
+`webda config boot-cache` does the same for an application that is not packaged. Such an application imports these
+types only: a type that no service of the configuration names is not imported when it starts, so
+`application.getModda("<type>")` throws `Undefined modda` for it.
+
+- The types of the services of the configuration are always loaded, whatever the list says: a service added to the
+  packaged configuration after it was written (by a packager, or by hand) starts.
+- `Webda/RelationIntegrity` and `Webda/Mapper`, which every application runs without declaring them, are always
+  loaded. With a package or a boot cache written by a former release candidate they started without their
+  parameters: **the delete policies were not applied and the `ModelsMapped` lists were not maintained, without any
+  log**. The list of such a package is completed when the application loads, so it does not have to be built again;
+  rebuild the lists written meanwhile with `webda mapper recompute`, and delete by hand what a `CASCADE` policy
+  should have deleted.
+- Core refuses to start (`DEFAULT_SERVICE_WITHOUT_SCHEMA`) when one of these two services has no schema to take its
+  defaults from, rather than running it disabled.
+- The command line loads the type that declares a command before it runs it: `webda config boot-cache --clear` and
+  the commands of a service that is not configured failed with `Undefined modda` once a boot cache was written.
+- Code of yours that adds a service to the configuration once the application is loaded calls
+  `await application.ensureConfiguredModdas()` before it creates the `Core`, or `await application.ensureModda(type)`
+  for one type. Name in `extraModdas` (`buildBootCache({ extraModdas })`) a type it needs at every start.
+
+See [BootCache](../Concepts/Application.md#bootcache-cold-boot-precomputation).
+
+### A boot cache keeps its deployment, and is built again from itself
+
+An application loaded from `.webda/boot-cache.json` had no deployment: `webda -d <deployment> <command of a unit>`
+answered `select a deployment with -d`, a command of a unit of another type ran on a default instance without the
+parameters of the unit, and `webda -d <deployment> config encrypt` skipped the deployment file. Building the cache
+again while one was in use (`webda config boot-cache` twice) wrote a cache that no longer watched the
+`webda.module.json` files nor the deployment file, and `webda package` from a cached application shipped the modules
+of the development dependencies.
+
+- The cache records its `webda.module.json` files, and the deployment file is read at each start for its `units` and
+  `resources`. **The format of the file changed: a cache written by a former version is ignored**, the application
+  loads as without a cache. Run `webda [-d <deployment>] config boot-cache` again.
+- The cache no longer stores the default persistence key of the `Registry`, the id of the machine that built it, in
+  clear text: each machine that loads the cache uses its own id, as it does without a cache. A cache built in an
+  image was giving every container the key of the build machine: the registry they persisted with it (`.registry`)
+  is not readable with their own key. Configure `Registry.persistence.key` or `keyEnv` when the file has to be shared.
+
+See [BootCache](../Concepts/Application.md#bootcache-cold-boot-precomputation).
+
+### `stopTimeout: 0` of a `WorkflowService`
+
+The services inherit the application parameters, so an application `stopTimeout: 0` (wait without limit) was also the
+`stopTimeout` of its `WorkflowService`, where 0 meant no wait: the running attempts were aborted at once when the
+application stopped, and ran again once their lease expired. 0 now means the same for both: the service waits for its
+running attempts without limit. Set a `stopTimeout` on the service itself to bound that wait.
+
+A `stopTimeout: 0` set on the service only is honoured by the application too: `getStopTimeout()` of a service can
+return `Infinity`, and `Core.stop()` then waits for this service as long as it takes, whatever the `stopTimeout` of
+the application, before it stops the stores.
+
+### A cancelled consumer is not given the messages received after its cancel
+
+A receive in progress when a polled consumer is cancelled is not waited for. The messages it returned afterwards were
+given back only once the queue service was stopping: on SIGINT or SIGTERM the consumers are cancelled before the
+services are stopped, so a long poll that returned meanwhile started a callback that nothing waited for, cut by the
+stop of the services it used. After a plain `consumer.cancel()` too, the callback was still called once.
+
+The callback of a cancelled consumer is not called anymore. These messages are given back to the queue with the new
+`Queue.messageReleased()`, by default as a failed message (`messageFailed()`):
+
+- a `MemoryQueue` delivers them again at once, a polled `AMQPQueue` after its `workerDelayer` delay;
+- a `GCPQueue` is not concerned: its consumer is pushed its messages by the subscription, it has no receive in
+  progress;
+- `SQSQueue`, `ServiceBusQueue`, `FileQueue`, `PostgresQueue`, `SQLiteQueue` and `ValkeyQueue` deliver them once
+  their visibility timeout ends, and count the delivery towards `maxDeliveries` (or the redrive policy of the queue);
+- override `messageReleased()` in a queue of yours that can make a message visible again at once.
+
+See [Stop of a consumer](../Modules/core/Queues.md#stop-of-a-consumer).
+
+### Pushed consumers wait for their callbacks like the polled ones
+
+Cancelling the consumer of a `GCPQueue` in `consumer` mode left the subscription and waited for nothing: the
+callbacks in progress went on while the application stopped its services. Cancelling a pushed consumer of an
+`AMQPQueue`, or a subscription of an `AMQPPubSubService`, waited for its callbacks without limit: one that never
+ended kept the application from stopping. Both now wait for the callbacks in progress for the `stopTimeout`
+application parameter at most (30 seconds by default, `0` for no limit), then log
+`messages are still being processed <n>ms after the consumer was cancelled` and go on, as a polled consumer does.
+The message of a callback that was left is delivered again by its broker.
+
+The pub/sub services follow, each where its consumer lives:
+
+- `ValkeyPubSub` waited without limit and `GCPPubSubService` for nothing: their cancel waits for `stopTimeout` at
+  most. A `GCPPubSubService` consumer keeps its subscription until its callbacks ended, and refuses (`nack`) what it
+  receives meanwhile.
+- The consumers of `SocketPubSubService`, `PostgresPubSubService` and `SQLitePubSubService` are not cancelable
+  processes: their handle is settled as soon as they are subscribed, and its `cancel()` only unsubscribes. Their
+  callbacks were never waited for. The `stop()` of the service now waits for the callbacks in progress, for
+  `stopTimeout` at most, before it closes its connection: the stores are stopped after it.
+- `PubSubService.trackCallback()` and `waitForTrackedCallbacks()` are new, for a service of yours of that kind.
+
+### Signals: `Core.stop()` does all the work
+
+On SIGINT or SIGTERM the command line, and `application.run()`, cancelled every consumer themselves before they
+called `Core.stop()`, and waited for these cancels without limit: one that never ended kept the process from
+stopping any service until it was killed, and with `application.run()` a cancel that threw skipped `Core.stop()`.
+They now call `Core.stop()` only, which cancels the consumers for a bounded time (see below) and always goes on to
+the services and the stores.
+
+- A long-running command (`serve`, `worker`) that the stop cancels is no longer logged as
+  `Command '<name>' failed Cancelled`, and the process exits with 0.
+- `CancelablePromise.cancel()` and `CancelableLoopPromise.cancel()` run their `onCancel` once: another call returns
+  the promise of the first, where it ran the hook again and could end before the first.
+- `WorkflowService` catches the cancellation of its `syncPubSub` consumer: it was an unhandled rejection, which ends
+  the process with the `exit` policy of `ProcessErrors`.
+
+### `Core.stop()` cancels the consumers first
+
+Only the signal handler of the command line (SIGINT, SIGTERM) cancelled the consumers of the queues and the servers
+before it stopped the application. A `Core.stop()` called by your code (a test, an embedded application, a Lambda
+extension) cancelled nothing, and stopped the queue services beside the consumers and the crons still using them.
+`Core.stop()` now works in three steps, each one once the former is over:
+
+1. it cancels the interruptable processes: the ones registered with `registerInteruptableProcess()` and **every
+   `CancelablePromise` and `CancelableLoopPromise` of the process** (`Queue.consume()`, `PubSubService.consume()`,
+   `CronService.work()`, the HTTP server). A consumer waits there for its callbacks in progress;
+2. it stops the services that are not stores;
+3. it stops the stores.
+
+- The promise of a cancelled `CancelablePromise` is rejected with `"Cancelled"`: catch it where your code keeps one
+  and calls `Core.stop()` itself. A process that runs several `Core` shares these promises: stopping one cancels the
+  consumers of the others.
+- `CronService` declares with `getStopTimeout()` the time it waits for its runs, and a cancelled consumer is given
+  as long: the application waits 5 seconds more than they do, so they report the work they left
+  (`<n> cron run(s) still in progress`, `messages are still being processed`) where the application used to log
+  `did not stop within 30000ms` at the same instant.
+- **Worst case with the defaults** (`stopTimeout` of 30 seconds): 35 seconds for the consumers, 35 seconds for the
+  services (a `CronService` or a `WorkflowService` that waits for its work; more for a `ClusterService` with a long
+  lease), 30 seconds for the stores, so **100 seconds** when a callback, a service and a store all hang, where it was
+  65 seconds. A shutdown where nothing hangs takes the time of the work in progress. Lower `stopTimeout` when your
+  platform kills the process sooner (`terminationGracePeriodSeconds` of Kubernetes is 30 seconds by default).
+
+See [`stop()`](../Modules/core/Lifecycle.md#5-stop-promisevoid).
+
+### A class exported as `default` or under an alias does not start without its schemas
+
+A service or a model whose `webda.module.json` is older than its code (an operation whose method has parameters
+and no input schema) stops the application at start. The check recognised a compiled class by the name of its
+export, so a class exported as `default` or under an alias (`export { MyService as Service }`) only logged the
+error and served the operation without validating its input. The class the module imports is now the one that is
+checked, whatever its name: build the application (`webdac build`) when the start reports
+`its webda.module.json is older than its code`. The classes of the behaviors are not imported by the application:
+for them the name of the export is still what tells.
+
+`Application.isModuleClass(clazz)` is new: whether a class is the one an entry of a module imports.
+
+### Async actions: retention, launch of an invalid input
+
+- With `retention`, an action that ended without any status report (no runner for it, a launch that failed for
+  good) was kept forever. It is deleted `retention` after it was queued. The query of the scheduler reads
+  `__relaunchAt` (when it is a date: a started action has 0) as well as `_lastJobUpdate`: add it to the index of
+  your store if you declared one.
+- The cancel of the scheduler (`webda async scheduler`, or the worker with `includeSchedulerInWorker`) waits for
+  the ticks of the crons and the launch of the due actions in progress, for the `stopTimeout` of the application
+  at most: they were left in progress while the stores stopped.
+- The scheduler also reads the actions of a model whose ancestor was read before, when `asyncActionModel` is an
+  ancestor of `asyncOperationModel`: they were skipped, so these scheduled operations were never launched when the
+  two models have their own store.
+- An action that another scheduler deleted first is no longer logged as `Cannot delete the ended action`.
+- The launch of an operation with an input that is invalid, or that cannot be read, emits `Webda.OperationFailure`
+  before it answers `400`, as a call of the operation does.
+
+### `getOperationRefusal` answers `NotFound` for an unknown operation
+
+`getOperationRefusal` returned `Forbidden` for an operation that does not exist or that a feature flag turns off,
+where a call of it throws `NotFound`. It returns `NotFound` (`<operation> Unknown`): a transport of yours that
+relays its error answers `404` for them, and no longer tells that the operation exists.
+
 ## Name of an uploaded file
 
 The direct upload of a binary (`POST /<models>/{uuid}/<attribute>`) reads the name, the media type and the size of the

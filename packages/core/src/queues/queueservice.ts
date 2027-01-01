@@ -3,7 +3,6 @@ import { ServiceParameters } from "../services/serviceparameters.js";
 import {
   CancelableLoopPromise,
   CancelablePromise,
-  settledWithin,
   WaitDelayer,
   WaitDelayerDefinition,
   WaitDelayerFactories
@@ -78,16 +77,11 @@ const DEFAULT_IDLE_DELAYER: WaitDelayerDefinition = { type: "exponential", inter
 const DEFAULT_MAX_IDLE_DELAY = 250;
 
 /**
- * Default time a cancelled consumer waits for the messages being processed, as `stopTimeout` of the application
- */
-const DEFAULT_STOP_TIMEOUT = 30000;
-
-/**
  * State of one `consume()` shared with its receives
  */
 export interface QueueConsumerState {
   /**
-   * Set once the consumer is cancelled: the messages it receives after, once its queue stops, are given back
+   * Set once the consumer is cancelled: the messages a receive in progress returns after are given back
    */
   cancelled: boolean;
   /**
@@ -154,6 +148,17 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
   }
 
   /**
+   * Called by the worker for a message that a cancelled consumer received: its callback is not called
+   *
+   * As a failed message by default: the queue delivers it again once its visibility timeout is over. A queue that
+   * can make the message visible at once, without counting this delivery, does it here; it must not throw.
+   * @param receipt - the message
+   */
+  protected async messageReleased(receipt: MessageReceipt): Promise<void> {
+    await this.messageFailed(receipt);
+  }
+
+  /**
    * Create the delayers
    * @override
    */
@@ -204,14 +209,16 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
           end();
         }
       };
-      if (consumer?.cancelled && ["stopping", "stopped"].includes(this.getState())) {
-        // Received by a consumer cancelled for the shutdown: a callback started now would be cut by it
+      if (consumer?.cancelled) {
+        // The cancel is what the shutdown waits for before it stops the services: nothing waits for a callback
+        // started after it, and the caller of a plain cancel believes its callback is not called anymore
         this.log(
           "DEBUG",
           `${this.getName()}: ${items.length} message(s) received by a cancelled consumer are given back`
         );
-        await Promise.all(items.map(item => this.messageFailed(item)));
-        return { speed, items: items.length };
+        await Promise.all(items.map(item => this.messageReleased(item)));
+        // As an empty receive: it starts no additional consumer, and ends the one that made it
+        return { speed, items: 0 };
       }
       const batch = {};
       const work = currentBatch.run(batch, async () => {
@@ -251,17 +258,7 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
   protected async waitForProcessing(consumer: QueueConsumerState): Promise<void> {
     // Called from a callback of this consumer: its own batch ends after the cancel
     const own = currentBatch.getStore();
-    const works = [...consumer.processing].filter(([batch]) => batch !== own).map(([, work]) => work);
-    if (works.length === 0) {
-      return;
-    }
-    const timeoutMs = useCore().getParameters().stopTimeout ?? DEFAULT_STOP_TIMEOUT;
-    if (!(await settledWithin(works, timeoutMs))) {
-      this.log(
-        "ERROR",
-        `${this.getName()}: messages are still being processed ${timeoutMs}ms after the consumer was cancelled (stopTimeout): it ends without them`
-      );
-    }
+    await this.waitForCallbacks([...consumer.processing].filter(([batch]) => batch !== own).map(([, work]) => work));
   }
 
   /**
@@ -294,7 +291,9 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
    * If the callback is called without exception the `deleteMessage` is called
    *
    * Cancelling the consumer stops the receives, then waits for the messages being processed, for the `stopTimeout`
-   * application parameter at most: the application can stop once the cancel is done.
+   * application parameter at most: the application can stop once the cancel is done. The callback is not called
+   * for the messages a receive in progress returns after the cancel: they are given back to the queue
+   * ({@link messageReleased}).
    * The promise of the consumer resolves once its receives in progress ended: await it before consuming the queue
    * with another callback.
    * @param callback - the callback function
@@ -333,7 +332,8 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
         return;
       }
       emptyReceives = 0;
-      if (res.items > 0 && res.speed < 3000 && consumers.size < this.getMaxConsumers() - 1) {
+      // Not for a consumer cancelled while its callback ran: the receive of a new one would only be given back
+      if (res.items > 0 && !state.cancelled && res.speed < 3000 && consumers.size < this.getMaxConsumers() - 1) {
         this.log("TRACE", `Launching a new queue consumer for ${this.getName()}`);
         const consumer = new CancelableLoopPromise(childQueueCallback);
         // Add consumer to our list

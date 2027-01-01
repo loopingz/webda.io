@@ -198,7 +198,10 @@ export async function settledWithin(promises: Iterable<Promise<unknown>>, timeou
  * All active instances are tracked so that `cancelAll()` can terminate them at once.
  */
 export class CancelablePromise<T = void> extends Promise<T> {
-  /** Cancel the promise, invoking the optional `onCancel` hook and rejecting with `"Cancelled"`. */
+  /**
+   * Cancel the promise, invoking the optional `onCancel` hook and rejecting with `"Cancelled"`. The hook runs once:
+   * another call returns the promise of the first.
+   */
   cancel: () => Promise<void>;
 
   /**
@@ -222,14 +225,17 @@ export class CancelablePromise<T = void> extends Promise<T> {
         CancelablePromise.unregisterInteruptableProcess(ref.self);
       }
     };
+    let cancelling: Promise<void> | undefined;
     super((resolve, reject) => {
-      localReject = async () => {
-        if (onCancel) {
-          await onCancel();
-        }
-        reject("Cancelled");
-        done();
-      };
+      // A second call, while the hook of the first still waits, ends with it
+      localReject = () =>
+        (cancelling ??= (async () => {
+          if (onCancel) {
+            await onCancel();
+          }
+          reject("Cancelled");
+          done();
+        })());
       try {
         callback(
           (...args) => {
@@ -299,7 +305,10 @@ export class CancelablePromise<T = void> extends Promise<T> {
  * Registered with `CancelablePromise` so that `CancelablePromise.cancelAll()` can stop it.
  */
 export class CancelableLoopPromise extends Promise<void> {
-  /** Cancel the loop, stopping future iterations then invoking the optional `onCancel` hook. */
+  /**
+   * Cancel the loop, stopping future iterations then invoking the optional `onCancel` hook. The hook runs once:
+   * another call returns the promise of the first.
+   */
   cancel: () => Promise<void>;
 
   /**
@@ -314,17 +323,20 @@ export class CancelableLoopPromise extends Promise<void> {
     let shouldRun = true;
     // `this` is not available until super() returns, but the first iteration starts synchronously
     const ref: { self?: CancelableLoopPromise } = {};
+    let cancelling: Promise<void> | undefined;
     super(resolve => {
-      localReject = async () => {
-        // Before the hook: no iteration starts while it waits for what the loop left in progress
-        shouldRun = false;
-        if (ref.self) {
-          CancelablePromise.unregisterInteruptableProcess(ref.self);
-        }
-        if (onCancel) {
-          await onCancel();
-        }
-      };
+      // A second call, while the hook of the first still waits, ends with it
+      localReject = () =>
+        (cancelling ??= (async () => {
+          // Before the hook: no iteration starts while it waits for what the loop left in progress
+          shouldRun = false;
+          if (ref.self) {
+            CancelablePromise.unregisterInteruptableProcess(ref.self);
+          }
+          if (onCancel) {
+            await onCancel();
+          }
+        })());
       const loop = (): Promise<void> | undefined => {
         if (shouldRun) {
           return callback(localReject).then(loop);

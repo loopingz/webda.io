@@ -1,4 +1,4 @@
-import { checkServiceDeclarations } from "./deployment.js";
+import { checkServiceDeclarations, getDeploymentFile, loadDeployment } from "./deployment.js";
 import { WorkerOutput } from "@webda/workout";
 import { deepmerge } from "deepmerge-ts";
 import { mergeConfigurations } from "./configurationmerge.js";
@@ -11,8 +11,11 @@ import {
   collectBootCacheInputs,
   computeBootCacheFingerprint,
   createBootCacheMeta,
+  fromBootCachePath,
   loadBootCache,
-  saveBootCache
+  removeMachineRegistryKey,
+  saveBootCache,
+  toBootCachePath
 } from "./bootcache.js";
 import {
   type CachedModule,
@@ -122,14 +125,19 @@ export class UnpackedApplication extends Application {
   }
 
   /**
-   * Skip re-applying the deployment when it is already baked into the loaded BootCache snapshot
+   * Do not apply the deployment again when it is already baked into the loaded BootCache snapshot: only read it
    * @override
    */
   protected override applyCurrentDeployment(): void {
-    if (this.loadedBootCache) {
+    if (!this.loadedBootCache) {
+      super.applyCurrentDeployment();
       return;
     }
-    super.applyCurrentDeployment();
+    // Its units and resources are not part of the configuration: the commands of the deployment read them
+    if (this.currentDeployment) {
+      this.deploymentFile = getDeploymentFile(this.applicationPath, this.currentDeployment);
+      this.deployment = loadDeployment(this.applicationPath, this.currentDeployment);
+    }
   }
 
   /**
@@ -143,6 +151,8 @@ export class UnpackedApplication extends Application {
     await this.load();
     const deployment = this.currentDeployment ?? "";
     const configuration: Configuration = JSON.parse(JSON.stringify(this.baseConfiguration));
+    // The cache can be built on a machine and loaded on others, in an image for example
+    const machineRegistryKey = removeMachineRegistryKey(configuration) !== undefined;
     const meta = createBootCacheMeta(configuration, configuration.cachedModules, options);
     configuration.cachedModules!.bootCache = meta;
     const inputs = collectBootCacheInputs(
@@ -158,6 +168,8 @@ export class UnpackedApplication extends Application {
       fingerprint,
       deployment,
       inputs,
+      moduleFiles: (this.moduleFiles ?? []).map(file => toBootCachePath(this.applicationPath, file)),
+      ...(machineRegistryKey ? { machineRegistryKey } : {}),
       meta,
       configuration
     };
@@ -243,6 +255,10 @@ export class UnpackedApplication extends Application {
         this.loadedBootCache = cached;
         this.baseConfiguration = cached.configuration;
         this.baseConfiguration.cachedModules!.bootCache = cached.meta;
+        this.moduleFiles = cached.moduleFiles.map(moduleFile => fromBootCachePath(this.applicationPath, moduleFile));
+        if (cached.machineRegistryKey) {
+          this.baseConfiguration.services!.Registry.persistence.key = getMachineId();
+        }
         this.log("DEBUG", `Loaded precomputed BootCache (${cached.meta.activeModdas?.length ?? 0} active moddas)`);
         return;
       }
@@ -681,8 +697,8 @@ export class UnpackedApplication extends Application {
    * @throws CodeError MODULE_NOT_DECLARED naming the package to declare
    */
   protected async checkConfiguration(): Promise<void> {
-    // The modules of a cached configuration were not searched
-    if (!this.moduleFiles) {
+    // The modules of a cached configuration were not searched, and a boot cache was checked when it was built
+    if (!this.moduleFiles || this.loadedBootCache) {
       return;
     }
     const { services, cachedModules } = this.baseConfiguration;

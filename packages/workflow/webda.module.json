@@ -169,7 +169,7 @@
           },
           "stopTimeout": {
             "default": 30000,
-            "description": "Grace period of stop() for the running attempts (ms), then they are aborted and their outcome dropped",
+            "description": "Grace period of stop() for the running attempts (ms), then they are aborted and their outcome dropped. `0` waits\nfor them without limit, as the `stopTimeout` of the application does",
             "type": "number"
           },
           "storedWorkflowRole": {

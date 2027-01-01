@@ -1,9 +1,9 @@
 import { suite, test } from "@webda/test";
 import { WEBDA_MODULE_SCHEMA_URL } from "@webda/utils";
 import * as assert from "node:assert";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   BOOT_CACHE_FILE,
   BOOT_CACHE_VERSION,
@@ -13,11 +13,14 @@ import {
   computeActiveModdas,
   computeBootCacheFingerprint,
   createBootCacheMeta,
+  fromBootCachePath,
   loadBootCache,
-  saveBootCache
+  saveBootCache,
+  toBootCachePath
 } from "./bootcache.js";
 import { Application } from "./application.js";
 import { ConfigurationService } from "../configurations/configuration.service.js";
+import { getMachineId } from "../core/hooks.js";
 import { runWithInstanceStorage, useInstanceStorage } from "../core/instancestorage.js";
 import type { CachedModule, Configuration } from "./iconfiguration.js";
 import { UnpackedApplication } from "./unpackedapplication.js";
@@ -140,6 +143,7 @@ class BootCacheTest {
       fingerprint: fp,
       deployment: "",
       inputs,
+      moduleFiles: [],
       meta,
       configuration
     });
@@ -303,5 +307,119 @@ class BootCacheTest {
       await booted.load();
       assert.strictEqual(booted.isBootCached(), true);
     });
+  }
+
+  @test
+  aCachedApplicationKeepsItsDeploymentAndItsModuleFiles() {
+    return runWithInstanceStorage({}, () => this.checkCachedDeployment());
+  }
+
+  /**
+   * Build and load the cache of an application with a deployment
+   */
+  async checkCachedDeployment() {
+    // The path the system gives, not its real one (a link on macOS, a short name on Windows): the files found
+    // through their real path are still the ones of the application
+    const dir = this.makeDir();
+    const write = (file: string, content: any) => {
+      mkdirSync(dirname(join(dir, file)), { recursive: true });
+      writeFileSync(join(dir, file), JSON.stringify(content));
+    };
+    write("package.json", { name: "boot-demo", version: "1.0.0", type: "module" });
+    write("webda.module.json", {
+      $schema: WEBDA_MODULE_SCHEMA_URL,
+      namespace: "BootDemo",
+      moddas: {},
+      models: {},
+      beans: {},
+      deployers: {},
+      schemas: {}
+    });
+    write("webda.config.json", { version: 4, parameters: { env: "base" }, services: {} });
+    const deployment = {
+      parameters: { env: "prod" },
+      units: [{ name: "shipper", type: "BootDemo/Shipper" }],
+      resources: {}
+    };
+    write("deployments/prod.json", deployment);
+    const load = async (name?: string) => {
+      const app = new UnpackedApplication(dir);
+      if (name) app.setCurrentDeployment(name);
+      await app.load();
+      return app;
+    };
+    const first = await (await load("prod")).buildBootCache();
+    assert.deepStrictEqual(first.inputs, [
+      "deployments/prod.json",
+      "package.json",
+      "webda.config.json",
+      "webda.module.json"
+    ]);
+    assert.deepStrictEqual(first.moduleFiles, ["webda.module.json"]);
+    // The module files are restored as they are found: by their real path
+    const real = realpathSync.native(dir);
+    assert.strictEqual(toBootCachePath(dir, join(real, "deployments", "prod.json")), "deployments/prod.json");
+    assert.strictEqual(fromBootCachePath(dir, "deployments/prod.json"), join(real, "deployments", "prod.json"));
+    // One that is outside the application, and one that does not exist
+    assert.strictEqual(
+      toBootCachePath(dir, join(dirname(real), "other", "webda.module.json")),
+      "../other/webda.module.json"
+    );
+    assert.strictEqual(toBootCachePath(join(dir, "missing"), "file.json"), "file.json");
+    // The default key of the Registry is the id of the machine: each machine that loads the cache has its own
+    assert.strictEqual(first.machineRegistryKey, true);
+    assert.deepStrictEqual(first.configuration.services.Registry.persistence, { path: ".registry" });
+
+    const cached = await load("prod");
+    assert.strictEqual(cached.isBootCached(), true);
+    assert.strictEqual(cached.getConfiguration().parameters.env, "prod");
+    assert.strictEqual(cached.getConfiguration().services.Registry.persistence.key, getMachineId());
+    assert.deepStrictEqual(cached.getDeployment()?.units, deployment.units);
+    assert.strictEqual(cached.deploymentFile, join(dir, "deployments/prod.json"));
+    assert.deepStrictEqual((cached as any).moduleFiles, [join(real, "webda.module.json")]);
+    assert.strictEqual(cached.getProductionModules({}), cached.getConfiguration().cachedModules);
+    // Built again from the cache, it watches the same files
+    const second = await cached.buildBootCache();
+    assert.deepStrictEqual(second.inputs, first.inputs);
+    assert.deepStrictEqual(second.moduleFiles, first.moduleFiles);
+    assert.strictEqual(second.fingerprint, first.fingerprint);
+    assert.strictEqual(second.machineRegistryKey, true);
+    // So a deployment or a module that changes is read again
+    write("deployments/prod.json", { ...deployment, parameters: { env: "changed" } });
+    const changed = await load("prod");
+    assert.strictEqual(changed.isBootCached(), false);
+    assert.strictEqual(changed.getConfiguration().parameters.env, "changed");
+    await changed.buildBootCache();
+    assert.strictEqual((await load("prod")).isBootCached(), true);
+    write("webda.module.json", {
+      ...JSON.parse(readFileSync(join(dir, "webda.module.json"), "utf-8")),
+      capabilities: {}
+    });
+    assert.strictEqual((await load("prod")).isBootCached(), false);
+    // Another deployment does not use it
+    assert.strictEqual((await load()).isBootCached(), false);
+
+    // A key of the application is written as it is, and a cache of a former format is not read
+    write("webda.config.json", {
+      version: 4,
+      parameters: {},
+      services: { Registry: { type: "Webda/MemoryStore", persistence: { path: ".registry", key: "mine" } } }
+    });
+    const own = await (await load()).buildBootCache();
+    assert.strictEqual(own.machineRegistryKey, undefined);
+    assert.strictEqual(own.configuration.services.Registry.persistence.key, "mine");
+    const reloaded = await load();
+    assert.strictEqual(reloaded.isBootCached(), true);
+    assert.strictEqual(reloaded.getDeployment(), undefined);
+    // An application given its modules has no module file to watch
+    const given = new UnpackedApplication({
+      parameters: {},
+      services: {},
+      cachedModules: reloaded.getConfiguration().cachedModules
+    } as any);
+    assert.deepStrictEqual((await given.buildBootCache({ cacheFile: join(dir, "given.json") })).moduleFiles, []);
+    const { moduleFiles, ...former } = own;
+    saveBootCache(dir, former as any);
+    assert.strictEqual((await load()).isBootCached(), false);
   }
 }

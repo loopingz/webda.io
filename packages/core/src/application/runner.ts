@@ -1,4 +1,3 @@
-import { CancelablePromise } from "@webda/utils";
 import { Core } from "../core/core.js";
 import { runWithInstanceStorage, useInstanceStorage } from "../core/instancestorage.js";
 import { Application } from "./application.js";
@@ -19,10 +18,10 @@ export async function runApplication(application: Application): Promise<void> {
       // Later signals are ignored while shutting down
       if (interrupted) return;
       interrupted = true;
-      console.log(`Received ${signal}. Cancelling all interuptables.`);
+      console.log(`Received ${signal}. Stopping the application.`);
       let code = 0;
       try {
-        await Promise.all([...CancelablePromise.promises].map(p => p.cancel()));
+        // It cancels the interruptable processes first, each for a bounded time
         await core.stop();
       } catch (err) {
         console.error("The application did not stop properly", err);

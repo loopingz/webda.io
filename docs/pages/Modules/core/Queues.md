@@ -70,11 +70,21 @@ The wait lasts the `stopTimeout` application parameter at most (30 seconds by de
 an `ERROR` is logged and the shutdown goes on. The message of a callback that was cut is delivered again once its
 visibility timeout ends.
 
-- The receive in progress is not waited for. Once the queue service is stopping, the messages it returns are not
-  processed: they are given back to the queue, or delivered again after their visibility timeout.
+- The receive in progress is not waited for, and the callback is not called for the messages it returns after the
+  cancel: nothing would wait for it, and the services it uses may be stopping. They are given back to the queue
+  (`messageReleased()`): a `MemoryQueue` delivers them again at once, a polled `AMQPQueue` after its
+  `workerDelayer` delay, the other polled queues once their visibility timeout ends, and a queue that counts its
+  deliveries counts that one (the `MemoryQueue` does not). A `GCPQueue` is always pushed its messages: it has no
+  receive in progress. Override `messageReleased()` in a queue of yours that can make a message visible again.
 - The promise of the consumer resolves once its receives in progress are over. Await it before you consume the
   queue with another callback: until then a message can still go to the former one.
 - A callback can cancel its own consumer: the cancel does not wait for that callback.
+- The consumers that are pushed their messages wait the same way: the `push` mode of an `AMQPQueue`, the `consumer`
+  mode of a `GCPQueue` and the subscriptions of an `AMQPPubSubService`, a `GCPPubSubService` and a `ValkeyPubSub`.
+- The consumers of a `SocketPubSubService`, a `PostgresPubSubService` and a `SQLitePubSubService` are not
+  cancelable processes: `cancel()` only unsubscribes, at once. The `stop()` of their service waits for the callbacks
+  in progress, for `stopTimeout` at most, so they end before the stores are stopped.
+- A pub/sub does not deliver again the message of a callback that was cut.
 - Give the process more than `stopTimeout` to stop (`terminationGracePeriodSeconds` on Kubernetes), or a long
   callback is killed before the wait ends.
 

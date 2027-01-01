@@ -10,7 +10,7 @@ import * as WebdaError from "../errors/errors.js";
 import { Store } from "../stores/store.js";
 import PubSubService from "../queues/pubsubservice.js";
 import { Logger } from "../loggers/ilogger.js";
-import { getUuid, State, StateOptions, CustomConstructor } from "@webda/utils";
+import { CancelablePromise, getUuid, State, StateOptions, CustomConstructor } from "@webda/utils";
 import { ICore, AbstractService, OperationDefinitionInfo, type ConfigurationUpdateResult } from "./icore.js";
 import { emitCoreEvent } from "../events/events.js";
 import { logOperationRules, verifyOperationRules, type OperationRule } from "./operationrules.js";
@@ -34,6 +34,7 @@ import { findMaskedSecrets, getSecretSchemas, MASKED_SECRET } from "../services/
 import { Mapper, MapperParameters } from "../services/mapper.service.js";
 import { RelationIntegrity, RelationIntegrityParameters } from "../services/relationintegrity.service.js";
 import { installConfigurationFactories } from "../application/application.js";
+import { CORE_DEFAULT_SERVICES } from "../application/bootcache.js";
 import { createHmac, randomBytes } from "node:crypto";
 
 /**
@@ -1381,30 +1382,31 @@ export class Core implements ICore {
    *   `{"type": "Webda/Mapper", "enabled": false}` to disable it
    */
   registerDefaultServices() {
-    const defaults: Record<string, { type: string; service: any; parameters: new () => any }> = {
-      RelationIntegrity: {
-        type: "Webda/RelationIntegrity",
-        service: RelationIntegrity,
-        parameters: RelationIntegrityParameters
-      },
-      Mapper: {
-        type: "Webda/Mapper",
-        service: Mapper,
-        parameters: MapperParameters
-      }
+    const classes: Record<keyof typeof CORE_DEFAULT_SERVICES, { service: any; parameters: new () => any }> = {
+      RelationIntegrity: { service: RelationIntegrity, parameters: RelationIntegrityParameters },
+      Mapper: { service: Mapper, parameters: MapperParameters }
     };
-    for (const [serviceName, { type, service, parameters }] of Object.entries(defaults)) {
+    for (const [serviceName, type] of Object.entries(CORE_DEFAULT_SERVICES)) {
       let modda: any = this.application.getModdas()[type];
       if (!modda) {
-        // The module of @webda/core is not loaded (a test application): the class itself
+        // The module of @webda/core is not loaded (a test application): the class itself, with the schema of the
+        // module when the application knows it
+        const { service, parameters } = classes[serviceName as keyof typeof CORE_DEFAULT_SERVICES];
         modda = service;
-        installConfigurationFactories(modda, parameters);
+        installConfigurationFactories(modda, parameters, this.application.getModules()?.moddas?.[type]?.Schema);
       }
       const configured = Object.values(this.moddas).some(m => m === modda || (m as any)?.prototype instanceof modda);
       if (configured || this.configuration[serviceName]) continue;
-      this.moddas[serviceName] = modda;
       const filtered = modda.filterParameters({ ...this.applicationConfiguration.parameters });
       filtered.type = type;
+      if (modda.createConfiguration(filtered).enabled === undefined) {
+        // It would do nothing and tell nobody: the delete policies and the mapped lists are not optional
+        throw new WebdaError.CodeError(
+          "DEFAULT_SERVICE_WITHOUT_SCHEMA",
+          `The service ${serviceName} (${type}) has no schema to take its defaults from: load the module of @webda/core`
+        );
+      }
+      this.moddas[serviceName] = modda;
       this.configuration = { ...this.configuration, [serviceName]: Object.freeze(filtered) };
     }
   }
@@ -1420,11 +1422,18 @@ export class Core implements ICore {
   /**
    * Stop all services
    *
-   * Every interruptable process is cancelled and every service is stopped, whatever fails: a failure is logged and
-   * does not keep the others from stopping. The stores are stopped once the other services are, as they are
-   * initialized before them: a service can still write while it stops. Each of them has the `stopTimeout` application
-   * parameter to end (30 seconds by default): the shutdown goes on without one that takes longer. A service whose
-   * `getStopTimeout()` declares a longer wait has it, and {@link STOP_MARGIN} more.
+   * In three steps, each one once the former is over, whatever fails (a failure is logged and does not keep the
+   * others from stopping):
+   * 1. the interruptable processes are cancelled: the ones registered with `registerInteruptableProcess` and every
+   *    `CancelablePromise` of the process (the consumers of the queues, the servers), as the command line does on a
+   *    signal. A consumer waits for its callbacks in progress, which still use the services;
+   * 2. the services that are not stores are stopped;
+   * 3. the stores are stopped, as they are initialized before the other services: a service can still write while
+   *    it stops.
+   *
+   * Each of them has the `stopTimeout` application parameter to end (30 seconds by default): the shutdown goes on
+   * without one that takes longer. What waits that long for its own work (a cancelled consumer, a service whose
+   * `getStopTimeout()` declares it) has {@link STOP_MARGIN} more, so that it is the one to report what it left.
    */
   @CoreState({ start: "stopping", end: "stopped" })
   async stop() {
@@ -1443,17 +1452,18 @@ export class Core implements ICore {
         )
       );
     const isStore = (name: string) => services[name] instanceof Store;
-    await Promise.all([
-      // Stop all interuptables
-      ...[...useInstanceStorage().interruptables!.values()].map(interruptable =>
+    const stopTimeout = this.getParameters().stopTimeout ?? 30000;
+    await Promise.all(
+      [...new Set([...useInstanceStorage().interruptables!, ...CancelablePromise.promises])].map(interruptable =>
         this.stopWithin(
           () => interruptable.cancel(),
           "Cannot cancel an interruptable process",
-          "An interruptable process was not cancelled"
+          "An interruptable process was not cancelled",
+          stopTimeout
         )
-      ),
-      stopAll(Object.keys(services).filter(name => !isStore(name)))
-    ]);
+      )
+    );
+    await stopAll(Object.keys(services).filter(name => !isStore(name)));
     await stopAll(Object.keys(services).filter(isStore));
   }
 
@@ -1463,7 +1473,8 @@ export class Core implements ICore {
    * @param step - what stops
    * @param failure - logged with the error when the step fails
    * @param late - logged when the step does not end in time
-   * @param declared - milliseconds the step says it waits for its own work: it gets them when they exceed `stopTimeout`
+   * @param declared - milliseconds the step says it waits for its own work: it gets them when they exceed
+   * `stopTimeout`, and `Infinity` is waited for without limit
    */
   protected async stopWithin(step: () => unknown, failure: string, late: string, declared: number = 0): Promise<void> {
     const stopTimeout = this.getParameters().stopTimeout ?? 30000;
@@ -1479,7 +1490,7 @@ export class Core implements ICore {
       }
       return true;
     })();
-    if (!(timeoutMs > 0)) {
+    if (!(timeoutMs > 0) || declared === Infinity) {
       await done;
       return;
     }

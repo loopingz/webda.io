@@ -1,3 +1,4 @@
+import { useCore } from "@webda/core";
 import { suite, test } from "@webda/test";
 import { WebdaApplicationTest } from "@webda/core/lib/test";
 import * as assert from "assert";
@@ -154,5 +155,42 @@ class ValkeyPubSubTest extends WebdaApplicationTest {
     };
     await assert.rejects(() => service.consume(async () => {}), /refused/);
     assert.strictEqual((service as any).consumers.size, 0);
+  }
+
+  @test
+  async cancelWaitsForItsCallbacksForStopTimeoutAtMost() {
+    const service = await this.make({ channel: "webda-test-cancel" }, "Cancelled").init();
+    const parameters: any = useCore().getParameters();
+    const { stopTimeout } = parameters;
+    const logs: string[] = [];
+    const log = service.log.bind(service);
+    service.log = ((level: string, ...args: any[]) => {
+      if (level === "ERROR") logs.push(args[0]);
+    }) as any;
+    try {
+      parameters.stopTimeout = 200;
+      let started = false;
+      let bound = false;
+      const consumer = service.consume(
+        async () => {
+          started = true;
+          await new Promise<void>(() => {});
+        },
+        undefined,
+        () => (bound = true)
+      );
+      consumer.catch(() => {});
+      await this.until(() => bound);
+      await service.sendMessage(<any>{ id: 1 });
+      await this.until(() => started);
+      // A callback that never ends does not keep the application from stopping
+      await consumer.cancel();
+      assert.deepStrictEqual(logs, [
+        "Cancelled: messages are still being processed 200ms after the consumer was cancelled (stopTimeout): it ends without them"
+      ]);
+    } finally {
+      parameters.stopTimeout = stopTimeout;
+      service.log = log as any;
+    }
   }
 }

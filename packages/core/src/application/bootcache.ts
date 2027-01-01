@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { getMachineId } from "../core/hooks.js";
 import type { BootCacheMeta, CachedModule, Configuration } from "./iconfiguration.js";
 
 /**
@@ -11,7 +12,7 @@ export const BOOT_CACHE_FILE = ".webda/boot-cache.json";
 /**
  * Format version of the serialized {@link BootCacheSnapshot}
  */
-export const BOOT_CACHE_VERSION = 1;
+export const BOOT_CACHE_VERSION = 2;
 
 /**
  * Environment variable that disables reading `.webda/boot-cache.json` when set to `"1"` or `"true"`
@@ -28,6 +29,30 @@ const DEFAULT_ACTIVE_MODDAS = [
   "Webda/TokenService",
   "Webda/CookieSessionManager"
 ] as const;
+
+/**
+ * The services every application runs without declaring them, by name, with their type: `Core` creates them and
+ * a boot cache always loads them
+ */
+export const CORE_DEFAULT_SERVICES = {
+  RelationIntegrity: "Webda/RelationIntegrity",
+  Mapper: "Webda/Mapper"
+} as const;
+
+/**
+ * Remove the default key of the Registry, the id of this machine, from a configuration that is written for other
+ * machines: a package, a boot cache
+ * @param configuration - the configuration to update in place
+ * @returns the persistence of the Registry when its key was removed, undefined when it has another key or none
+ */
+export function removeMachineRegistryKey(configuration: Configuration): Record<string, any> | undefined {
+  const persistence = configuration.services?.Registry?.persistence;
+  if (persistence?.key === undefined || persistence.key !== getMachineId()) {
+    return undefined;
+  }
+  delete persistence.key;
+  return persistence;
+}
 
 /**
  * Serialized precomputed boot cache written to `.webda/boot-cache.json`
@@ -49,6 +74,16 @@ export interface BootCacheSnapshot {
    * Input file paths (relative to applicationPath) covered by `fingerprint`
    */
   inputs: string[];
+  /**
+   * The `webda.module.json` files merged in the cached modules (relative to applicationPath): the application
+   * packages and builds its cache again from them
+   */
+  moduleFiles: string[];
+  /**
+   * Set when the Registry had the default key, the id of the machine: it is not written, each machine that loads
+   * the cache uses its own
+   */
+  machineRegistryKey?: true;
   /**
    * Precomputed boot metadata (active moddas, pre-validation flags)
    */
@@ -105,6 +140,7 @@ export function resolveModdaId(name: string, namespace: string, moddas: Record<s
  *
  * Includes:
  * - Default framework services (`Router`, `MemoryStore`, `CryptoService`, `TokenService`, `CookieSessionManager`)
+ * - The services `Core` creates without configuration ({@link CORE_DEFAULT_SERVICES})
  * - Every service declared in `configuration.services` (by explicit `type` or inferred from the service key)
  * - Any configured `application.configurationService`
  * - Any caller-supplied `extraModdas`
@@ -129,7 +165,7 @@ export function computeActiveModdas(
     if (id) active.add(id);
   };
 
-  for (const def of DEFAULT_ACTIVE_MODDAS) {
+  for (const def of [...DEFAULT_ACTIVE_MODDAS, ...Object.values(CORE_DEFAULT_SERVICES)]) {
     add(def);
   }
   for (const [serviceName, serviceConfig] of Object.entries<any>(configuration.services ?? {})) {
@@ -150,6 +186,43 @@ export function computeActiveModdas(
 }
 
 /**
+ * The real path of a file or a folder: the same directory can be given under several forms (a link, `/tmp` on
+ * macOS, a short name on Windows), and the files found by walking the dependencies are given by their real path
+ * @param path - a path
+ * @returns its real path, the path itself when it does not exist
+ */
+function realPath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/**
+ * The form of a path in a boot cache: relative to the application, with `/` whatever the platform
+ * @param appPath - application root directory
+ * @param file - a file, absolute or relative to the application
+ * @returns the path to store
+ */
+export function toBootCachePath(appPath: string, file: string): string {
+  const root = realPath(appPath);
+  return relative(root, realPath(resolve(root, file)))
+    .split(sep)
+    .join("/");
+}
+
+/**
+ * The file a path of a boot cache stands for, see {@link toBootCachePath}
+ * @param appPath - application root directory
+ * @param stored - the stored path
+ * @returns the absolute path, from the real path of the application
+ */
+export function fromBootCachePath(appPath: string, stored: string): string {
+  return resolve(realPath(appPath), stored);
+}
+
+/**
  * Compute a deterministic SHA-256 fingerprint over all watched input files, deployment name, and Node version.
  * Returns `undefined` if any watched file no longer exists.
  *
@@ -166,7 +239,7 @@ export function computeBootCacheFingerprint(
   const hash = createHash("sha256");
   hash.update(`v${BOOT_CACHE_VERSION}\0${process.version}\0${deployment}\0`);
   for (const rel of [...inputs].sort()) {
-    const abs = resolve(appPath, rel);
+    const abs = fromBootCachePath(appPath, rel);
     if (!existsSync(abs)) {
       return undefined;
     }
@@ -208,6 +281,7 @@ export function loadBootCache(
       snapshot.version !== BOOT_CACHE_VERSION ||
       snapshot.deployment !== deployment ||
       !Array.isArray(snapshot.inputs) ||
+      !Array.isArray(snapshot.moduleFiles) ||
       typeof snapshot.fingerprint !== "string" ||
       !snapshot.configuration?.cachedModules
     ) {
@@ -244,7 +318,7 @@ export function collectBootCacheInputs(
     if (!file) return;
     const abs = isAbsolute(file) ? file : resolve(appPath, file);
     if (existsSync(abs)) {
-      inputs.add(relative(appPath, abs));
+      inputs.add(toBootCachePath(appPath, abs));
     }
   };
   add(configFile);

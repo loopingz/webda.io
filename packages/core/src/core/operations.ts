@@ -339,16 +339,18 @@ export async function probeOperation(
  * @param options - the check to run
  * @param options.input - the operation input
  * @param options.step - the part of the authorizers to ask, all of them by default
- * @returns undefined when the caller may call the operation, otherwise the error a call of it throws: the one of the
- * second factor, the `HttpError` an authorizer threw, or `Forbidden`
+ * @returns undefined when the caller may call the operation, otherwise the error a call of it throws: `NotFound` for
+ * an operation that does not exist or that a feature flag turns off (not reported: see `isOperationCallEnabled`), the
+ * one of the second factor, the `HttpError` an authorizer threw, or `Forbidden`
  */
 export async function getOperationRefusal(
   context: OperationContext,
   operationId: string,
   options: { input?: any; step?: AuthorizationStep }
 ): Promise<Error | undefined> {
-  const { answer, error } = await askOperation(context, operationId, options);
+  const { answer, error, unknown } = await askOperation(context, operationId, options);
   if (answer === true) return undefined;
+  if (unknown) return new WebdaError.NotFound(`${operationId} Unknown`);
   return WebdaError.isHttpError(error) ? error : new WebdaError.Forbidden(`${operationId} PermissionDenied`);
 }
 
@@ -359,21 +361,22 @@ export async function getOperationRefusal(
  * @param options - the operation input for an exact check
  * @param options.input - the operation input
  * @param options.step - the part of the authorizers to ask, all of them by default
- * @returns the answer of {@link probeOperation}, and what was thrown when the answer is a refusal
+ * @returns the answer of {@link probeOperation}, what was thrown when the answer is a refusal, and whether the
+ * operation is unknown to the caller: it does not exist, or a feature flag turns it off
  */
 async function askOperation(
   context: OperationContext,
   operationId: string,
   options?: { input?: any; step?: AuthorizationStep }
-): Promise<{ answer: true | string | false; error?: Error }> {
+): Promise<{ answer: true | string | false; error?: Error; unknown?: boolean }> {
   const operation = useOperations()[operationId];
   if (!operation) {
-    return { answer: false };
+    return { answer: false, unknown: true };
   }
   let answer: true | string | false = false;
   // A flag that cannot be read turns the operation off
   if (!(await isOperationEnabled(context, operationId, operation).catch(() => false))) {
-    return { answer: false };
+    return { answer: false, unknown: true };
   }
   let error: Error | undefined;
   try {

@@ -1,4 +1,5 @@
 import { suite, test } from "@webda/test";
+import { useCore } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test";
 import * as assert from "node:assert";
 import { EventEmitter } from "node:events";
@@ -242,6 +243,59 @@ class QueueReceiverTest extends WebdaApplicationTest {
     } finally {
       pubsub.pubsub = client;
       await pubsub.stop();
+    }
+  }
+
+  @test
+  async cancelOfThePushedConsumerWaitsForItsCallbacks() {
+    const queue = await this.addService(GCPQueue, { mode: "consumer" });
+    const logs: string[] = [];
+    queue.log = ((level: string, ...args: any[]) => logs.push(`${level} ${args[0]}`)) as any;
+    const subscription = Object.assign(new EventEmitter(), { close: async () => {} });
+    queue.subscription = subscription as any;
+    const acked: string[] = [];
+    const nacked: string[] = [];
+    const message = (ackId: string) => ({
+      ackId,
+      data: Buffer.from(JSON.stringify({ ackId })),
+      ackWithResponse: async () => acked.push(ackId),
+      nack: () => nacked.push(ackId)
+    });
+    const parameters = useCore().getParameters();
+    const stopTimeout = parameters.stopTimeout;
+    try {
+      let release: () => void;
+      const consumer = queue.consume(() => new Promise<void>(resolve => (release = resolve)));
+      consumer.catch(() => {});
+      subscription.emit("message", message("waited"));
+      let cancelled = false;
+      const cancel = consumer.cancel().then(() => (cancelled = true));
+      await new Promise(resolve => setTimeout(resolve, 30));
+      // The services are stopped once the cancel is done: the callback in progress is waited for,
+      // keeping the listener attached so Pub/Sub does not close the stream before ackWithResponse()
+      assert.strictEqual(cancelled, false);
+      assert.strictEqual(subscription.listenerCount("message"), 1);
+      // A message delivered while draining is nacked immediately rather than starting new work
+      subscription.emit("message", message("late"));
+      assert.deepStrictEqual(nacked, ["late"]);
+      release();
+      await cancel;
+      assert.strictEqual(subscription.listenerCount("message"), 0);
+      assert.deepStrictEqual(acked, ["waited"]);
+      assert.deepStrictEqual(logs, []);
+
+      // For `stopTimeout` at most
+      parameters.stopTimeout = 30;
+      const stuck = queue.consume(() => new Promise<void>(() => {}));
+      stuck.catch(() => {});
+      subscription.emit("message", message("stuck"));
+      await stuck.cancel();
+      assert.deepStrictEqual(logs, [
+        `ERROR ${queue.getName()}: messages are still being processed 30ms after the consumer was cancelled (stopTimeout): it ends without them`
+      ]);
+    } finally {
+      parameters.stopTimeout = stopTimeout;
+      await queue.stop();
     }
   }
 }

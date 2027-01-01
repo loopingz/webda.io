@@ -1484,6 +1484,59 @@ class AsyncJobServiceTest extends AsyncTest {
   }
 
   @test
+  async theCancelOfTheSchedulerWaitsForWhatItLaunches() {
+    const service = this.getValidService();
+    const parameters = service.getParameters();
+    const core: any = useCore().getParameters();
+    const { includeCron } = parameters;
+    const { stopTimeout } = core;
+    const releases: (() => void)[] = [];
+    const pending = () => new Promise<void>(resolve => releases.push(resolve));
+    const due = stub(service as any, "launchDue").callsFake(pending);
+    const crons = stub(CronService, "resolveCrons").returns([
+      new CronDefinition("* * * * * *", {}, "fake", "cron1", "", "Fake.Cron1")
+    ]);
+    const executor = stub(service, "getCronExecutor").returns(pending as any);
+    const logs: string[] = [];
+    const log = stub(service, "log").callsFake((level: any, ...args: any[]) => {
+      if (level === "ERROR") logs.push(args[0]);
+    });
+    try {
+      parameters.includeCron = true;
+      let p = service.scheduler();
+      // The read of the actions that are due, and a tick of the cron, are in progress
+      for (let i = 0; i < 150 && releases.length < 2; i++) await this.sleep(10);
+      assert.strictEqual(releases.length, 2);
+      let cancelled = false;
+      const cancel = p.cancel().then(() => (cancelled = true));
+      await this.sleep(30);
+      assert.strictEqual(cancelled, false);
+      releases.shift()!();
+      await this.sleep(10);
+      assert.strictEqual(cancelled, false);
+      releases.shift()!();
+      await cancel;
+      assert.deepStrictEqual(logs, []);
+      // For the stopTimeout of the application at most
+      core.stopTimeout = 20;
+      parameters.includeCron = false;
+      p = service.scheduler();
+      await p.cancel();
+      assert.deepStrictEqual(logs, [
+        "The scheduler still launches actions 20ms after it was cancelled (stopTimeout): it ends without them"
+      ]);
+      releases.splice(0).forEach(release => release());
+    } finally {
+      parameters.includeCron = includeCron;
+      core.stopTimeout = stopTimeout;
+      log.restore();
+      executor.restore();
+      crons.restore();
+      due.restore();
+    }
+  }
+
+  @test
   async schedulerLateTick() {
     const fakeService = new FakeService("fake", new ServiceParameters());
     this.registerService(fakeService).resolve();
@@ -1960,11 +2013,84 @@ class AsyncJobServiceTest extends AsyncTest {
       assert.deepStrictEqual(await left(), [...old.slice(0, 3), ...kept].sort());
       await service["launchDue"](Date.now());
       assert.deepStrictEqual(await left(), kept);
+
+      // Ended without any update of its job (no runner for it, or by the application): from the time it was queued
+      logs.length = 0;
+      const never = new AsyncWebdaAction("fake", "scheduled");
+      never.status = "ERROR";
+      (never as any).__relaunchAt = Date.now() - 7200000;
+      await never.save();
+      const recent = new AsyncWebdaAction("fake", "scheduled");
+      recent.status = "ERROR";
+      (recent as any).__relaunchAt = Date.now() - 60000;
+      await recent.save();
+      // Queued long ago and ended within the retention
+      const long = new AsyncWebdaAction("fake", "scheduled");
+      long.status = "SUCCESS";
+      (long as any).__relaunchAt = Date.now() - 7200000;
+      long._lastJobUpdate = Date.now() - 60000;
+      await long.save();
+      // Started, so without a time to send its message again, and ended within the retention: not even read
+      const started = new AsyncWebdaAction("fake", "scheduled");
+      started.status = "SUCCESS";
+      (started as any).__relaunchAt = 0;
+      started._lastJobUpdate = Date.now() - 60000;
+      await started.save();
+      const purged = sinon.spy(service as any, "purgeEnded");
+      try {
+        await service["launchDue"](Date.now());
+        assert.deepStrictEqual(purged.args.map(([action]) => action.uuid).sort(), [never.uuid, long.uuid].sort());
+      } finally {
+        purged.restore();
+      }
+      await started.delete();
+      assert.deepStrictEqual(await left(), [...kept, recent.uuid, long.uuid].sort());
+
+      // Deleted by another scheduler meanwhile: nothing to report
+      const gone = await AsyncWebdaAction.ref(await create("SUCCESS", 7200000)).get();
+      await gone.delete();
+      const missing = stub(gone, "delete").rejects(new Error("not found"));
+      assert.strictEqual(await service["purgeEnded"](gone), true);
+      assert.deepStrictEqual(logs, []);
+      // Unless the store cannot tell
+      const exists = stub(gone.getRepository(), "exists").rejects(new Error("store down"));
+      try {
+        assert.strictEqual(await service["purgeEnded"](gone), false);
+      } finally {
+        exists.restore();
+        missing.restore();
+      }
+      assert.deepStrictEqual(logs, [`ERROR Cannot delete the ended action ${gone.uuid}`]);
     } finally {
       parameters.retention = retention;
       parameters.relaunchDelay = relaunchDelay;
       log.restore();
     }
+  }
+
+  @test
+  async theActionsOfAModelAreSweptWhenAnAncestorWasSweptBefore() {
+    const service = this.getValidService();
+    const operation = new AsyncOperationAction("Fake.Op", {} as any);
+    operation.status = "SCHEDULED";
+    await operation.save();
+    const method = new AsyncWebdaAction("fake", "scheduled");
+    method.status = "SCHEDULED";
+    await method.save();
+    const sweep = async (model: any, skip: any[]) => {
+      const handled: string[] = [];
+      await service["sweep"](model, "status = 'SCHEDULED'", skip, async action => {
+        handled.push(action.uuid);
+        return false;
+      });
+      return handled.sort();
+    };
+    // `asyncActionModel` set to an ancestor of the model of the operations: its store may not hold them
+    assert.deepStrictEqual(await sweep(AsyncOperationAction, [AsyncAction]), [operation.uuid]);
+    assert.deepStrictEqual(await sweep(AsyncOperationAction, [AsyncOperationAction]), [operation.uuid]);
+    // The actions of the models read before are still skipped in the store of an ancestor
+    assert.deepStrictEqual(await sweep(AsyncAction, [AsyncWebdaAction]), [operation.uuid]);
+    assert.deepStrictEqual(await sweep(AsyncAction, [AsyncWebdaAction, AsyncOperationAction]), []);
   }
 
   @test

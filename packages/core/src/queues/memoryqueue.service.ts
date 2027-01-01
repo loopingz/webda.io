@@ -144,6 +144,20 @@ export class MemoryQueue<T = any, K extends MemoryQueueParameters = MemoryQueueP
   }
 
   /**
+   * Make the message visible again, as if it had not been received
+   * @override
+   */
+  protected async messageReleased(receipt: MessageReceipt): Promise<void> {
+    const item = this._queue[receipt.ReceiptHandle];
+    if (!item) {
+      return;
+    }
+    item.Claimed = 0;
+    item.Deliveries--;
+    this.pendingReads.shift()?.();
+  }
+
+  /**
    * Clean up internal test data
    * @inheritdoc
    */

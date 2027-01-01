@@ -642,6 +642,31 @@ class WorkflowServiceTest extends WorkflowTestBase {
   }
 
   @test
+  async stopWithoutLimitWaitsForTheTasks() {
+    const def = this.flow([task("f/slow", "FlowTest.Slow", { lit: {} })]);
+    const uuid = await this.launch(def, {}, "alice");
+    // As with the `stopTimeout: 0` of the application, which every service inherits
+    const worker = new WorkflowService(
+      "Workflow3",
+      new WorkflowServiceParameters().load({ pollInterval: 100000, stopTimeout: 0 })
+    );
+    await worker["poll"]();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.strictEqual(this.ops.calls.slow, 1);
+    // The application does not give up on it either
+    assert.strictEqual(worker.getStopTimeout(), Infinity);
+    let stopped = false;
+    const stop = worker.stop().then(() => (stopped = true));
+    await new Promise(resolve => setTimeout(resolve, 50));
+    assert.strictEqual(stopped, false);
+    assert.strictEqual(this.ops.signals[0].aborted, false);
+    this.ops.releases[0]("done");
+    await stop;
+    assert.strictEqual(this.ops.signals[0].aborted, false);
+    assert.strictEqual((await this.tasks(uuid))[0].status, "SUCCESS");
+  }
+
+  @test
   flowsParameterRegisteredAtResolve() {
     const base = this.flow([{ kind: "return", id: "p/ret", value: { lit: 1 } }]);
     const other = this.registerService(

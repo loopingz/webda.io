@@ -283,7 +283,8 @@ export default class SQLitePubSubService<
    * @param callback - invoked with each event received
    * @param eventPrototype - optional class to rehydrate JSON into
    * @param onBind - invoked once the subscription is registered
-   * @returns a cancelable subscription handle
+   * @returns a subscription handle, already settled: its `cancel()` unsubscribes, and the `stop()` of the service
+   * waits for the callbacks in progress
    */
   consume(
     callback: (event: T) => Promise<void>,
@@ -373,7 +374,7 @@ export default class SQLitePubSubService<
     this.metrics?.messages_received?.inc();
     const event = sub.proto && raw ? this.fillEvent(new sub.proto(), raw) : (raw as T);
     const start = Date.now();
-    sub
+    const work = sub
       .callback(event)
       .catch(err => {
         this.metrics?.errors?.inc();
@@ -382,6 +383,7 @@ export default class SQLitePubSubService<
       .finally(() => {
         this.metrics?.processing_duration?.observe((Date.now() - start) / 1000);
       });
+    this.trackCallback(work);
   }
 
   /**
@@ -402,6 +404,7 @@ export default class SQLitePubSubService<
       clearInterval(this.timer);
       this.timer = undefined;
     }
+    await this.waitForTrackedCallbacks();
     this.disconnect();
     await super.stop();
   }

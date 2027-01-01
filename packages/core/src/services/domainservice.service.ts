@@ -247,12 +247,15 @@ function behaviorClass(model: any, attribute: string): any {
 }
 
 /**
- * Tell whether a class is the one the compiler read: the one its module entry imports
- * @param source - the `Import` of the metadata, `<file>:<class>`
- * @param clazz - the class
+ * Tell whether the class of a behavior is the one the compiler read
+ *
+ * The application does not import the classes of the behaviors, so only the name its module entry exports can tell:
+ * a class exported as `default` or under an alias is not recognised, and a missing schema of its is only logged.
+ * @param source - the `Import` of the metadata, `<file>:<export>`
+ * @param clazz - the class the model hydrates
  * @returns false for a class given to the application without its module, a test class for example
  */
-function isCompiled(source: string | undefined, clazz: any): boolean {
+function isCompiledBehavior(source: string | undefined, clazz: any): boolean {
   return !!clazz?.name && source?.endsWith(`:${clazz.name}`) === true;
 }
 
@@ -1361,7 +1364,7 @@ export class DomainService<
               id,
               actions[name].global ? (model as any)[name] : model.prototype?.[name],
               `${modelKey}.${name}.input`,
-              isCompiled(Metadata.Import, model)
+              app.isModuleClass(model)
             );
           }
           info.input = actions[name].global
@@ -1475,7 +1478,7 @@ export class DomainService<
             id,
             clazz?.prototype?.[actionName],
             inputSchema,
-            isCompiled(behaviorMeta.Import, clazz)
+            isCompiledBehavior(behaviorMeta.Import, clazz)
           );
         }
         // Older hand-written behavior schemas included the implicit parent uuid themselves.

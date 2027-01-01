@@ -67,21 +67,16 @@ class FastPubSub extends AMQPPubSubService {
 }
 
 /**
+ * Without a broker the tests are reported as skipped: a test that returns at once would be reported as passed
+ */
+const reachable = await brokerIsReachable();
+
+/**
  * The reconnection against a real broker: the other specs of it run on a fake of the client library
  */
-@suite
+@(reachable ? suite : suite.skip)
 class AMQPReconnectTest extends WebdaApplicationTest {
   opened: { stop: () => Promise<void> }[] = [];
-  reachable: boolean;
-
-  /** @override */
-  async beforeEach() {
-    await super.beforeEach();
-    this.reachable = await brokerIsReachable();
-    if (!this.reachable) {
-      this.log("WARN", `No AMQP broker on ${URL}: the reconnection is not checked`);
-    }
-  }
 
   /** @override */
   async afterEach() {
@@ -124,7 +119,6 @@ class AMQPReconnectTest extends WebdaApplicationTest {
 
   @test
   async aConsumerResumesAfterTheConnectionIsLost() {
-    if (!this.reachable) return;
     for (const push of [true, false]) {
       const { queue, logs } = await this.makeQueue({ push });
       const received: string[] = [];
@@ -168,7 +162,6 @@ class AMQPReconnectTest extends WebdaApplicationTest {
 
   @test
   async aSendOnALostConnectionIsRejected() {
-    if (!this.reachable) return;
     const { queue } = await this.makeQueue({ push: false });
     await queue.sendMessage({ id: 1 });
     const lost = queue.conn;
@@ -196,7 +189,6 @@ class AMQPReconnectTest extends WebdaApplicationTest {
 
   @test
   async aSubscriberResumesAfterTheConnectionIsLost() {
-    if (!this.reachable) return;
     const pubsub = await this.registerService(
       new FastPubSub(
         `Reconnect-${randomUUID()}`,

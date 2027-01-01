@@ -35,7 +35,7 @@ import {
 import type { BehaviorMetadata, ServiceMetadata } from "@webda/compiler";
 import { installModelTypes } from "./model-types.js";
 import { checkRelations, logDiagnostic } from "./relations-check.js";
-import { resolveModdaId } from "./bootcache.js";
+import { computeActiveModdas, resolveModdaId } from "./bootcache.js";
 
 /**
  * Define a static member that only belongs to `target`
@@ -239,6 +239,11 @@ export class Application {
    * Beans registry
    */
   protected beans: { [key: string]: Modda } = {};
+
+  /**
+   * The classes imported from the entries of the modules, see {@link isModuleClass}
+   */
+  protected moduleClasses = new WeakSet<object>();
 
   /**
    * Behaviors registry
@@ -1003,10 +1008,14 @@ export class Application {
     parent: string
   ): Promise<void> {
     const importPath = this.getModuleFilePath(parent, entry.Import);
-    this[section][key] ??= await this.importFile(importPath);
+    // One added before the module is loaded (a test class) is kept
     if (!this[section][key]) {
-      this.log("ERROR", `Cannot load ${section.substring(0, section.length - 1)} ${key} from ${importPath}`);
-      return;
+      this[section][key] = await this.importFile(importPath);
+      if (!this[section][key]) {
+        this.log("ERROR", `Cannot load ${section.substring(0, section.length - 1)} ${key} from ${importPath}`);
+        return;
+      }
+      this.moduleClasses.add(this[section][key]);
     }
     if (section === "beans" || section === "moddas") {
       // Load the parameters automatically
@@ -1023,6 +1032,16 @@ export class Application {
       }
       installConfigurationFactories(this[section][key], configurationClass, entry.Schema);
     }
+  }
+
+  /**
+   * Tell whether a class is the one a module entry imports: the one the compiler read, whatever name it is exported
+   * under (`default`, an alias)
+   * @param clazz - a service or model class
+   * @returns false for a class given to the application without its module, a test class for example
+   */
+  isModuleClass(clazz: unknown): boolean {
+    return typeof clazz === "function" && this.moduleClasses.has(clazz);
   }
 
   /**
@@ -1045,6 +1064,18 @@ export class Application {
   }
 
   /**
+   * Import the moddas the configuration names now and a boot cache skipped: for what adds services to the
+   * configuration once the application is loaded, as the command line does for the service of a command
+   */
+  async ensureConfiguredModdas(): Promise<void> {
+    const modules = this.baseConfiguration.cachedModules;
+    if (!modules?.bootCache?.activeModdas) {
+      return;
+    }
+    await Promise.all(computeActiveModdas(this.baseConfiguration, modules).map(type => this.ensureModda(type)));
+  }
+
+  /**
    * Load the module,
    *
    * @protected
@@ -1056,7 +1087,17 @@ export class Application {
     }
     const info: Omit<CachedModule, "project"> = module;
     const bootCache = info.bootCache;
-    const activeModdas = bootCache?.activeModdas ? new Set(bootCache.activeModdas) : undefined;
+    // The configuration can name more types than when the list was computed (a packager adds its server, the file
+    // is edited): what it uses now is loaded whatever the list says
+    const activeModdas = bootCache?.activeModdas
+      ? new Set([
+          ...bootCache.activeModdas,
+          ...computeActiveModdas(this.baseConfiguration, {
+            ...this.baseConfiguration.cachedModules,
+            ...info
+          } as CachedModule)
+        ])
+      : undefined;
     const sectionLoader = async (section: Section, parallel: boolean) => {
       const keys: string[] = [];
       const entries = info[section];

@@ -657,7 +657,8 @@ A transport that reads or completes the input itself does it in the `prepareInpu
 between steps 3 and 4. To check a call without running it, use the two steps of `canCallOperation`:
 `{ step: "access" }` before the input is read, then `{ step: "input", input }`. `getOperationRefusal` takes the same
 arguments and returns the error the call would throw, `undefined` when it is allowed: a transport that answers the
-call itself tells a ban (`429`) or a missing second factor from a missing permission.
+call itself tells a ban (`429`) or a missing second factor from a missing permission, and gets `NotFound` for an
+operation that does not exist or that a feature flag turns off.
 
 A transport that builds its answer from the objects themselves passes `takeResult`: it receives what the method
 returned, as it returned it, and nothing is written on the context. GraphQL reads this way: the fields of a model are

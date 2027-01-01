@@ -1,7 +1,13 @@
 import { Counter, Gauge, Histogram } from "../metrics/metrics.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { Service } from "../services/service.js";
-import { CancelablePromise } from "@webda/utils";
+import { CancelablePromise, settledWithin } from "@webda/utils";
+import { useCore } from "../core/hooks.js";
+
+/**
+ * `stopTimeout` of an application that does not set it
+ */
+const DEFAULT_STOP_TIMEOUT = 30000;
 
 /**
  * Events of a PubSubService
@@ -67,6 +73,63 @@ export default abstract class PubSubService<T = any, K extends ServiceParameters
     await this.emit("PubSub.MessagesMissed", {}).catch(() => {
       // Logged by emit
     });
+  }
+
+  /**
+   * Callbacks in progress of the consumers whose cancel does not wait, see {@link trackCallback}
+   */
+  private callbacksInProgress = new Set<Promise<unknown>>();
+
+  /**
+   * Keep a callback in progress for the stop of the service to wait for it, see {@link waitForTrackedCallbacks}
+   *
+   * For a service whose consumers are not cancelable processes: their handle is settled as soon as they are
+   * subscribed, so the application does not cancel them when it stops.
+   * @param work - the callback in progress, which never rejects
+   */
+  protected trackCallback(work: Promise<unknown>): void {
+    const done = () => this.callbacksInProgress.delete(work);
+    this.callbacksInProgress.add(work);
+    work.then(done, done);
+  }
+
+  /**
+   * Wait for the callbacks kept by {@link trackCallback}, as {@link waitForCallbacks} does: to call first in `stop()`
+   */
+  protected async waitForTrackedCallbacks(): Promise<void> {
+    await this.waitForCallbacks([...this.callbacksInProgress]);
+    // The ones that did not end in time are left: another stop does not wait for them again
+    this.callbacksInProgress.clear();
+  }
+
+  /**
+   * The callbacks kept by {@link trackCallback} have the `stopTimeout` application parameter to end
+   * @override
+   */
+  getStopTimeout(): number {
+    return this.callbacksInProgress.size > 0 ? (useCore().getParameters().stopTimeout ?? DEFAULT_STOP_TIMEOUT) : 0;
+  }
+
+  /**
+   * Wait for the callbacks of a cancelled consumer, for the `stopTimeout` application parameter at most
+   *
+   * The application stops its services, then its stores, once its consumers are cancelled. A consumer that is a
+   * cancelable process (polled, or pushed by a broker) waits this way in its cancel; the others are waited for by the
+   * `stop()` of their service ({@link waitForTrackedCallbacks}). A callback that takes longer is left: a queue
+   * delivers its message again, a pub/sub does not.
+   * @param works - the callbacks in progress
+   */
+  protected async waitForCallbacks(works: Promise<unknown>[]): Promise<void> {
+    if (works.length === 0) {
+      return;
+    }
+    const timeoutMs = useCore().getParameters().stopTimeout ?? DEFAULT_STOP_TIMEOUT;
+    if (!(await settledWithin(works, timeoutMs))) {
+      this.log(
+        "ERROR",
+        `${this.getName()}: messages are still being processed ${timeoutMs}ms after the consumer was cancelled (stopTimeout): it ends without them`
+      );
+    }
   }
 
   /**

@@ -286,9 +286,6 @@ class S3BinaryContentStorageTest extends WebdaApplicationTest {
       accessKeyId: "provider-key",
       secretAccessKey: "provider-secret"
     };
-    const selected = (this.s3Binary as any).getContentClient(endpoint) as S3;
-    assert.notStrictEqual(selected, this.s3Binary._s3);
-    assert.strictEqual((this.s3Binary as any).getContentClient(endpoint), selected);
     assert.strictEqual((this.s3Binary as any).getContentClient(), this.s3Binary._s3);
     assert.throws(() => (this.s3Binary as any).getContentClient("not-a-url"), /Invalid S3 content endpoint URL/);
     assert.throws(
@@ -299,10 +296,27 @@ class S3BinaryContentStorageTest extends WebdaApplicationTest {
       () => (this.s3Binary as any).getContentClient("http://user:pass@127.0.0.1:9000"),
       /Invalid S3 content endpoint URL/
     );
-    this.s3Binary.parameters.allowedEndpoints = [endpoint];
+    // Endpoints are denied by default until explicitly listed in allowedEndpoints
+    assert.throws(() => (this.s3Binary as any).getContentClient(endpoint), /not in allowedEndpoints/);
+    this.s3Binary.parameters.allowedEndpoints = ["not-a-valid-url", `${endpoint}/`, "http://127.0.0.1:9002/base"];
+    const selected = (this.s3Binary as any).getContentClient(`${endpoint}///`) as S3;
+    assert.notStrictEqual(selected, this.s3Binary._s3);
     assert.strictEqual((this.s3Binary as any).getContentClient(endpoint), selected);
+    assert.ok((this.s3Binary as any).getContentClient("http://127.0.0.1:9002"));
+    assert.throws(
+      () => (this.s3Binary as any).getContentClient("http://127.0.0.1:9002/other"),
+      /not in allowedEndpoints/
+    );
     assert.throws(() => (this.s3Binary as any).getContentClient("http://127.0.0.1:9001"), /not in allowedEndpoints/);
-    this.s3Binary.parameters.allowedEndpoints = undefined;
+    // Client cache is capped at 32 entries
+    const many = Array.from({ length: 34 }, (_, i) => `http://127.0.0.1:${9200 + i}`);
+    this.s3Binary.parameters.allowedEndpoints = [...this.s3Binary.parameters.allowedEndpoints, ...many];
+    for (const ep of many) {
+      (this.s3Binary as any).getContentClient(ep);
+    }
+    assert.strictEqual((this.s3Binary as any).contentClients.size, 32);
+    // Reset to just endpoint for subsequent assertions
+    this.s3Binary.parameters.allowedEndpoints = [endpoint];
     assert.strictEqual((await selected.config.endpoint()).hostname, "127.0.0.1");
     assert.strictEqual((await selected.config.endpoint()).port, 9000);
     assert.strictEqual(selected.config.forcePathStyle, true);
@@ -322,6 +336,7 @@ class S3BinaryContentStorageTest extends WebdaApplicationTest {
 
   @test
   async credentialProfilesSelectIndependentS3ClientsForTransfers() {
+    this.s3Binary.parameters.allowedEndpoints = ["http://127.0.0.1:9000"];
     this.s3Binary.parameters.credentialProfiles = {
       source: { accessKeyId: "source-key", secretAccessKey: "source-secret" },
       destination: { accessKeyId: "destination-key", secretAccessKey: "destination-secret" }
@@ -388,6 +403,7 @@ class S3BinaryContentStorageTest extends WebdaApplicationTest {
 
   @test
   async endpointPreflightPropagatesUnexpectedErrors() {
+    this.s3Binary.parameters.allowedEndpoints = ["http://localhost:9000"];
     this.mock.on(HeadObjectCommand).rejects(new Error("endpoint unavailable"));
     const url = `s3://${TEST_BUCKET}/key?endpoint=http%3A%2F%2Flocalhost%3A9000`;
     await assert.rejects(this.s3Binary.putContent(url, "body", { ifNotExists: true }), /endpoint unavailable/);
@@ -395,6 +411,7 @@ class S3BinaryContentStorageTest extends WebdaApplicationTest {
 
   @test
   async unexpectedS3ReadAndHeadErrorsPropagate() {
+    this.s3Binary.parameters.allowedEndpoints = ["http://localhost:9000"];
     const url = `s3://${TEST_BUCKET}/error?endpoint=http%3A%2F%2Flocalhost%3A9000`;
     this.mock.on(GetObjectCommand).rejects(new Error("read failed"));
     await assert.rejects(this.s3Binary.getContent(url), /read failed/);
@@ -404,6 +421,7 @@ class S3BinaryContentStorageTest extends WebdaApplicationTest {
 
   @test
   async uploadPreconditionRaceMapsToContentExists() {
+    this.s3Binary.parameters.allowedEndpoints = ["http://localhost:9000"];
     const url = `s3://${TEST_BUCKET}/race?endpoint=http%3A%2F%2Flocalhost%3A9000`;
     this.mock.on(PutObjectCommand).rejects(Object.assign(new Error("precondition"), { name: "PreconditionFailed" }));
     await assert.rejects(this.s3Binary.putContent(url, "body"), ContentExistsError);

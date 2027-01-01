@@ -151,14 +151,6 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
   }
 
   /**
-   * Quote the relational table identifier so reserved SQL keywords are safe in query builders
-   * @returns quoted table name
-   */
-  protected tableRef(): string {
-    return this.q(this.table);
-  }
-
-  /**
    * Get the engine syntax
    * @returns the engine syntax
    */
@@ -306,6 +298,11 @@ export class RelationalRepository<T extends ModelClass> extends SQLRepository<T>
   /** @override */
   protected typeText(): string {
     return this.qualifyBaseColumn(this.mapping.typeColumn);
+  }
+
+  /** @override */
+  protected tableRef(): string {
+    return this.q(this.table);
   }
 
   /** @override */

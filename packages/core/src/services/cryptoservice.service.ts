@@ -1408,10 +1408,10 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   /**
    * Whether a loaded key accepts the tokens and HMACs of the previous versions
    * @param id - the key id
-   * @returns true for a key created by a previous version, unless `legacyTokens` is false
+   * @returns true for a key created by a previous version when `legacyTokens` is enabled
    */
   protected acceptsLegacy(id: string): boolean {
-    return this.parameters.legacyTokens !== false && this.keys[id].v !== KEY_FORMAT;
+    return this.parameters.legacyTokens === true && this.keys[id].v !== KEY_FORMAT;
   }
 
   /**
@@ -2271,7 +2271,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
         (err, result: any) => {
           const claims = result !== null && typeof result === "object" ? result : {};
           // A derived key already binds the purpose; a token of a previous version has none
-          const legacy = found.legacy || (secretOrPublicKey && this.parameters.legacyTokens !== false);
+          const legacy = found.legacy || (secretOrPublicKey && this.parameters.legacyTokens === true);
           const purposeChecked = found.kind === "H" || found.kind === "S" || (legacy && claims.pur === undefined);
           if (err) {
             reject(err);
@@ -3169,7 +3169,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     if (!(await this.checkKey(id, true))) {
       throw this.getUnknownKeyError(id);
     }
-    if (this.parameters.legacyEncryption === false) {
+    if (this.parameters.legacyEncryption !== true) {
       throw new Error("The value has the format of the previous versions, which legacyEncryption refuses");
     }
     const { symetric } = this.keys[id];
@@ -3255,7 +3255,11 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     }
     const bind = (record: string) => [...names].map(name => `field|${name}|${record}|${path}`);
     const keyed = key !== undefined && key !== null && key !== "";
-    return [...(keyed ? bind(JSON.stringify(key)) : []), ...bind(""), undefined];
+    return [
+      ...(keyed ? bind(JSON.stringify(key)) : []),
+      ...bind(""),
+      ...(this.parameters.legacyEncryption === true ? [undefined] : [])
+    ];
   }
 
   /**
@@ -3855,10 +3859,17 @@ function isDebugRun(): boolean {
 
 /**
  * Get the key of the local encrypter
+ * @param machineId - machine identifier (defaults to {@link getMachineId})
  * @returns the key derived from the machine id
  */
-function getLocalKey(): Uint8Array {
-  return new Uint8Array(createHash("sha256").update(getMachineId()).digest());
+export function getLocalKey(machineId: string | undefined = getMachineId()): Uint8Array {
+  if (!machineId) {
+    throw new CodeError(
+      "MACHINE_ID_MISSING",
+      "Cannot determine machine id for 'local' encrypter: set WEBDA_MACHINE_ID"
+    );
+  }
+  return new Uint8Array(createHash("sha256").update(machineId).digest());
 }
 
 /**

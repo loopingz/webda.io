@@ -1,5 +1,6 @@
 import { SecretString } from "@webda/core";
 import { useLog } from "@webda/workout";
+import { createHash } from "node:crypto";
 import pg, { PoolConfig } from "pg";
 
 /**
@@ -60,7 +61,9 @@ const registry = new Map<string, PoolEntry>();
  * @returns the registry key
  */
 export function poolKey(config: PoolConfig | undefined): string {
-  return stableStringify(SecretString.unwrap(config ?? {}));
+  return createHash("sha256")
+    .update(stableStringify(SecretString.unwrap(config ?? {})))
+    .digest("hex");
 }
 
 /**

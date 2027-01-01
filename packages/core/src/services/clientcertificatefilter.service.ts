@@ -3,6 +3,8 @@ import { ServiceParameters } from "./serviceparameters.js";
 import type { RequestFilter } from "../rest/irest.js";
 import type { IWebContext } from "../contexts/icontext.js";
 import { isWithinValidity } from "../contexts/clientcertificate.js";
+import { runWithin } from "../contexts/clock.js";
+import * as WebdaError from "../errors/errors.js";
 
 /** ClientCertificateFilter parameters */
 export class ClientCertificateFilterParameters extends ServiceParameters {
@@ -70,6 +72,10 @@ export class ClientCertificateFilter<T extends ClientCertificateFilterParameters
       return true;
     }
     const path = http.getRelativeUri().split("?")[0];
-    return patterns.some(p => p.test(path));
+    return runWithin(
+      100,
+      () => patterns.some(p => p.test(path)),
+      () => new WebdaError.BadRequest("Client certificate path pattern evaluation timed out")
+    );
   }
 }

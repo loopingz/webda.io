@@ -780,11 +780,11 @@ class CryptoRotationTest extends ClockedTest {
     // A rotation during the run: the values may use the previous key again
     await Ident.ref(key).patch({ tokens: { __ciphertext: stored.tokens.__ciphertext } } as any);
     const encrypt = crypto.encrypt.bind(crypto);
-    const stub = this.stub(crypto, "encrypt").callsFake(async (data: any) => {
+    const stub = this.stub(crypto, "encrypt").callsFake(async (data: any, context?: string) => {
       stub.restore();
       this.clock += 1000;
       await crypto.rotate();
-      return encrypt(data);
+      return encrypt(data, context);
     });
     report = await crypto.reencryptStores();
     assert.strictEqual(report.complete, false);
@@ -949,10 +949,11 @@ class CryptoConcurrentWritesTest extends ClockedTest {
   /**
    * Encrypt a value with the current key
    * @param value - the value
+   * @param key - optional Ident key to bind the field context
    * @returns the stored attribute
    */
-  async encrypted(value: any) {
-    const field = new EncryptedField();
+  async encrypted(value: any, key?: any) {
+    const field = key ? new Ident({ ...key } as any).tokens : new EncryptedField();
     await field.set(value);
     return { __ciphertext: field.__ciphertext };
   }
@@ -961,7 +962,7 @@ class CryptoConcurrentWritesTest extends ClockedTest {
   async readKeepsNewerValue() {
     const key = await this.staleIdent("race1");
     const reader = await Ident.ref(key).get();
-    await Ident.ref(key).patch({ tokens: await this.encrypted("newer") } as any);
+    await Ident.ref(key).patch({ tokens: await this.encrypted("newer", key) } as any);
     const read = reader.tokens.__ciphertext;
     assert.deepStrictEqual(await reader.tokens.get(), SECRET);
     assert.strictEqual(await (await Ident.ref(key).get()).tokens.get(), "newer");
@@ -1033,7 +1034,7 @@ class CryptoConcurrentWritesTest extends ClockedTest {
     const key = await this.staleIdent("race6");
     const repository: any = Ident.getRepository();
     const replace = repository.compareAndSet.bind(repository);
-    const newer = await this.encrypted("newer");
+    const newer = await this.encrypted("newer", key);
     // The value changes between the read and the write of the command
     const stub = this.stub(repository, "compareAndSet").callsFake(async (...args: any[]) => {
       stub.restore();
@@ -1540,7 +1541,7 @@ class CryptoSequencesTest extends ClockedTest {
     let secret: string;
     let refused = 0;
     const start = async () => {
-      const service = await this.newService();
+      const service = await this.newService({ legacyTokens: true, legacyEncryption: true });
       this.stub(service, "generateAsymetricKeys").callsFake(() => ({ publicKey, privateKey }));
       return service.init();
     };
@@ -1736,7 +1737,7 @@ class CryptoKeysFileRotationTest extends ClockedTest {
   @test
   async keysWithoutCreationTime() {
     writeFileSync(this.file, JSON.stringify({ current: "k2", key_k1: newKeySet(), key_k2: { ...newKeySet(), v: 2 } }));
-    const crypto = await this.newInstance({ keysFile: this.file });
+    const crypto = await this.newInstance({ keysFile: this.file, legacyTokens: true });
     const token = jwt.sign({ sub: "u1" }, crypto.keys.k1.symetric, { keyid: "Sk1" });
     this.clock += 400 * DAY;
     // Named by the operator: no age, never rotated, never expired, never reported re-encrypted

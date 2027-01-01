@@ -58,7 +58,7 @@ class GrpcDeadlinesTest extends WebdaApplicationTest {
     return {
       services: {
         ...GRPC_FIXTURE_SERVICES,
-        HttpServer: { type: "Webda/HttpServer", port: 0, h2c: true, maxConcurrentStreams: 300 },
+        HttpServer: { type: "Webda/HttpServer", port: 0, h2c: true, maxConcurrentStreams: 300, maxConnections: 0 },
         Grpc: {
           type: "Webda/GrpcService",
           protoFile,

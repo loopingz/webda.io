@@ -1,7 +1,7 @@
 import { PubSubService, ServiceParameters } from "@webda/core";
 import { CancelablePromise, JSONUtils } from "@webda/utils";
 import { useLog } from "@webda/workout";
-import { existsSync, mkdirSync, unlinkSync } from "fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, unlinkSync } from "fs";
 import * as net from "net";
 import { dirname } from "path";
 
@@ -85,12 +85,17 @@ export default class SocketPubSubService<
    * after we've torn down.
    */
   protected stopping = false;
+  /**
+   * Pending reconnect timer cleared in {@link stop}
+   */
+  protected reconnectTimer?: ReturnType<typeof setTimeout>;
 
   /**
    * @override
    * @returns this service
    */
   async init(): Promise<this> {
+    this.stopping = false;
     await super.init();
     await this.connect();
     return this;
@@ -108,10 +113,12 @@ export default class SocketPubSubService<
     } catch (err) {
       const code = (err as NodeJS.ErrnoException).code;
       if (code !== "ENOENT" && code !== "ECONNREFUSED") throw err;
-      // Stale socket file or no listener — clean up before binding.
+      // Stale socket file or no listener — clean up only an actual Unix socket before binding.
       if (existsSync(path)) {
         try {
-          unlinkSync(path);
+          if (lstatSync(path).isSocket()) {
+            unlinkSync(path);
+          }
         } catch {
           /* race: another peer may have already removed it */
         }
@@ -138,21 +145,33 @@ export default class SocketPubSubService<
    */
   protected bindAsBroker(path: string): Promise<void> {
     const dir = dirname(path);
-    if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+    if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: 0o700 });
 
     return new Promise((resolve, reject) => {
       const server = net.createServer(socket => {
         this.subscribers.add(socket);
-        const reader = makeFrameReader(buf => {
-          this.fanout(buf, socket);
-          this.dispatchToCallbacks(buf);
-        });
+        const reader = makeFrameReader(
+          buf => {
+            this.fanout(buf, socket);
+            this.dispatchToCallbacks(buf);
+          },
+          err => {
+            useLog("WARN", `SocketPubSub dropping peer due to invalid frame: ${err.message}`);
+            this.subscribers.delete(socket);
+            socket.destroy();
+          }
+        );
         socket.on("data", reader);
         socket.on("close", () => this.subscribers.delete(socket));
         socket.on("error", () => this.subscribers.delete(socket));
       });
       server.once("error", reject);
       server.listen(path, () => {
+        try {
+          chmodSync(path, 0o600);
+        } catch {
+          /* ignore on platforms/mocks without real socket inode */
+        }
         this.server = server;
         resolve();
       });
@@ -176,7 +195,13 @@ export default class SocketPubSubService<
       socket.once("connect", () => {
         socket.removeListener("error", onError);
         this.clientSocket = socket;
-        const reader = makeFrameReader(buf => this.dispatchToCallbacks(buf));
+        const reader = makeFrameReader(
+          buf => this.dispatchToCallbacks(buf),
+          err => {
+            useLog("WARN", `SocketPubSub closing broker connection due to invalid frame: ${err.message}`);
+            socket.destroy();
+          }
+        );
         socket.on("data", reader);
         socket.on("close", () => this.handleBrokerDisconnect());
         socket.on("error", err => useLog("WARN", `SocketPubSub broker socket error: ${err.message}`));
@@ -202,12 +227,17 @@ export default class SocketPubSubService<
     if (this.stopping) return;
     this.clientSocket = undefined;
     const delay = this.parameters.reconnectDelay! + Math.floor(Math.random() * 100);
-    setTimeout(() => {
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+    }
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = undefined;
       if (this.stopping) return;
       this.connect()
         .then(() => this.messagesMissed())
         .catch(err => useLog("WARN", `SocketPubSub reconnect failed: ${(err as Error).message}`));
     }, delay);
+    this.reconnectTimer.unref?.();
   }
 
   /**
@@ -319,6 +349,10 @@ export default class SocketPubSubService<
    */
   async stop(): Promise<void> {
     this.stopping = true;
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+      this.reconnectTimer = undefined;
+    }
     this.callbacks.clear();
     if (this.clientSocket) {
       this.clientSocket.destroy();
@@ -331,7 +365,9 @@ export default class SocketPubSubService<
       this.subscribers.clear();
       await new Promise<void>(resolve => server.close(() => resolve()));
       try {
-        unlinkSync(this.parameters.path);
+        if (existsSync(this.parameters.path) && lstatSync(this.parameters.path).isSocket()) {
+          unlinkSync(this.parameters.path);
+        }
       } catch {
         /* already gone */
       }
@@ -360,22 +396,45 @@ const MAX_FRAME_SIZE = 16 * 1024 * 1024;
  * Build a stateful frame decoder. Returns a function that consumes raw
  * socket chunks and calls `onFrame` once for each complete frame read.
  * @param onFrame - invoked with each complete unframed payload
+ * @param onError - optional error callback invoked on oversized frames (throws if omitted)
  * @returns the chunk consumer
  */
-export function makeFrameReader(onFrame: (buf: Buffer) => void): (chunk: Buffer) => void {
-  let pending = Buffer.alloc(0);
+export function makeFrameReader(
+  onFrame: (buf: Buffer) => void,
+  onError?: (err: Error) => void
+): (chunk: Buffer) => void {
+  let chunks: Buffer[] = [];
+  let totalLength = 0;
   return chunk => {
-    pending = Buffer.concat([pending, chunk]);
-    while (pending.length >= 4) {
-      const len = pending.readUInt32BE(0);
+    chunks.push(chunk);
+    totalLength += chunk.length;
+    if (totalLength < 4) return;
+    const pending = chunks.length === 1 ? chunks[0] : Buffer.concat(chunks, totalLength);
+    let offset = 0;
+    while (pending.length - offset >= 4) {
+      const len = pending.readUInt32BE(offset);
       if (len > MAX_FRAME_SIZE) {
-        pending = Buffer.alloc(0);
-        throw new Error("Frame size exceeds maximum allowed");
+        chunks = [];
+        totalLength = 0;
+        const err = new Error("Frame size exceeds maximum allowed");
+        if (onError) {
+          onError(err);
+          return;
+        }
+        throw err;
       }
-      if (pending.length < 4 + len) break;
-      const payload = pending.subarray(4, 4 + len);
-      pending = pending.subarray(4 + len);
+      if (pending.length - offset < 4 + len) break;
+      const payload = pending.subarray(offset + 4, offset + 4 + len);
+      offset += 4 + len;
       onFrame(payload);
+    }
+    if (offset === pending.length) {
+      chunks = [];
+      totalLength = 0;
+    } else if (offset > 0 || chunks.length > 1) {
+      const rest = pending.subarray(offset);
+      chunks = [rest];
+      totalLength = rest.length;
     }
   };
 }

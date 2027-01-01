@@ -58,7 +58,7 @@ export type LinkingPolicy = "never" | "verified" | "always";
 export interface AuthenticationCompatibility {
   /**
    * Read and write v3 data layouts
-   * @default true
+   * @default false
    */
   v3?: boolean;
 }
@@ -126,7 +126,7 @@ export class AuthenticationParameters extends ServiceParameters {
   registration: boolean;
   /**
    * v3 data compatibility
-   * @default { "v3": true }
+   * @default { "v3": false }
    */
   compatibility: AuthenticationCompatibility;
   /**

@@ -189,10 +189,11 @@ class PgPoolTest extends WebdaApplicationTest {
 
   @test
   async unitEdgeCases() {
-    // 1. pgpool array & function serialization and __resetPools error swallow
+    // 1. pgpool array & function serialization, password hashing, and __resetPools error swallow
     const keyWithArrAndFn = poolKey({ arr: ["a", "b"], fn: () => {} } as any);
-    assert.ok(keyWithArrAndFn.includes('["a","b"]'));
-    assert.ok(!keyWithArrAndFn.includes("fn"));
+    assert.strictEqual(keyWithArrAndFn, poolKey({ arr: ["a", "b"] } as any));
+    assert.notStrictEqual(keyWithArrAndFn, poolKey({ arr: ["b", "a"] } as any));
+    assert.ok(!poolKey(cfg).includes(cfg.password), "poolKey must not expose plaintext passwords");
     const p1 = acquirePool({ ...cfg, database: "reset-1" });
     p1.end = (async () => {
       throw new Error("end failed");

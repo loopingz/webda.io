@@ -253,7 +253,9 @@ export async function precompile(options: PrecompileOptions): Promise<Precompile
         transformHtml: html =>
           tokens.toMustache(
             // A raw tag the template writes itself is escaped too, unless it is marked
-            html.replace(/\{{3,}([^{}|]*)\}{3,}/g, (raw, key) => (unescaped.has(key.trim()) ? raw : `{{${key}}}`)),
+            html
+              .replace(/\{{3,}([^{}|]*)\}{3,}/g, (raw, key) => (unescaped.has(key.trim()) ? raw : `{{${key}}}`))
+              .replace(/\{\{&([^{}|]*)\}\}/g, (raw, key) => (unescaped.has(key.trim()) ? raw : `{{${key.trim()}}}`)),
             "html",
             key => unescaped.has(key)
           )

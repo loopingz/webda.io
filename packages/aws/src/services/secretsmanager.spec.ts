@@ -55,7 +55,7 @@ class SecretsManagerTest extends WebdaAwsTest {
     assert.strictEqual(result["Authentication.providers.email.text"], "Bouzouf2");
     assert.ok(!this.service.canTriggerConfiguration(undefined, undefined));
     assert.deepStrictEqual(this.service.getARNPolicy("plop"), {
-      Action: ["secretsmanager:*"],
+      Action: ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"],
       Effect: "Allow",
       Resource: ["arn:aws:secretsmanager:us-east-1:plop:secret:*"],
       Sid: "AWSSecretsManagerAWSSecretsManager"
@@ -64,5 +64,39 @@ class SecretsManagerTest extends WebdaAwsTest {
     const name = `webda-test-unit-test-${Date.now()}`;
     await this.service.create(name, {});
     await this.service.delete(name);
+  }
+}
+
+@suite
+class SecretsManagerUnitTest {
+  @test
+  async policyScopingAndBinarySecretRejection() {
+    const readOnly = new AWSSecretsManager("SM", new AWSSecretsManagerParameters().load({}));
+    assert.deepStrictEqual(readOnly.getARNPolicy("123"), {
+      Sid: "AWSSecretsManagerSM",
+      Effect: "Allow",
+      Action: ["secretsmanager:GetSecretValue", "secretsmanager:DescribeSecret"],
+      Resource: ["arn:aws:secretsmanager:us-east-1:123:secret:*"]
+    });
+    const scopedWritable = new AWSSecretsManager(
+      "SM",
+      new AWSSecretsManagerParameters().load({ region: "eu-west-1", secretPrefix: "prod/app/", allowWrite: true })
+    );
+    assert.deepStrictEqual(scopedWritable.getARNPolicy("123"), {
+      Sid: "AWSSecretsManagerSM",
+      Effect: "Allow",
+      Action: [
+        "secretsmanager:GetSecretValue",
+        "secretsmanager:DescribeSecret",
+        "secretsmanager:CreateSecret",
+        "secretsmanager:PutSecretValue",
+        "secretsmanager:DeleteSecret"
+      ],
+      Resource: ["arn:aws:secretsmanager:eu-west-1:123:secret:prod/app/*"]
+    });
+    (readOnly as any)._client = {
+      getSecretValue: async () => ({ SecretBinary: new Uint8Array([1, 2, 3]) })
+    };
+    await assert.rejects(() => readOnly.get("binary-secret"), /does not contain a SecretString/);
   }
 }

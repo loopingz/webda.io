@@ -81,6 +81,11 @@
             "default": {},
             "description": "Indexes to maintain, the key is the index name"
           },
+          "maxSearchSize": {
+            "default": 1000,
+            "description": "Maximum number of hits returned by {@link search }",
+            "type": "number"
+          },
           "type": {
             "description": "Type of the service",
             "type": "string"

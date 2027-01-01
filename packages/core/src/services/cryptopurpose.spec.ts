@@ -89,8 +89,6 @@ class CryptoStateTest extends WebdaApplicationTest {
     const crypto: any = this.recorded(useCrypto());
     Object.assign(crypto.getParameters(), new CryptoServiceParameters().load({ type: "Webda/CryptoService" }));
     crypto.getParameters().keysEncrypter = undefined;
-    crypto.getParameters().legacyTokens = undefined;
-    crypto.getParameters().legacyEncryption = undefined;
     await useRegistry().delete("keys");
     for (const model of [Ident, User]) {
       let repository: any = model.getRepository();
@@ -285,10 +283,19 @@ class CryptoPurposeTest extends CryptoStateTest {
     const crypto = useCrypto();
     const recent = crypto.current;
     const recentKeys = crypto.keys[recent];
+    // By default v4 refuses legacy v3 formats unless explicitly opted in
+    assert.strictEqual(crypto.getParameters().legacyTokens, false);
+    assert.strictEqual(crypto.getParameters().legacyEncryption, false);
     const id = await this.useLegacyKey();
     const keys = crypto.keys[id];
-    // Signed with the symmetric key itself, without purpose: accepted for the keys created before
     const session = jwt.sign({ userId: "u1" }, keys.symetric, { keyid: `S${id}` });
+    const encrypted = legacyEncrypt(SECRET, id, keys.symetric);
+    await assert.rejects(() => crypto.jwtVerify(session), /Unknown key/);
+    await assert.rejects(() => crypto.decrypt(encrypted), /which legacyEncryption refuses/);
+    // Opt in to v3 compatibility during an upgrade
+    crypto.getParameters().legacyTokens = true;
+    crypto.getParameters().legacyEncryption = true;
+    // Signed with the symmetric key itself, without purpose: accepted for the keys created before
     assert.strictEqual((await crypto.jwtVerify(session)).userId, "u1");
     assert.strictEqual((await this.loadCookie(session)).userId, "u1");
     const mac = `${id}.${createHmac("sha256", keys.symetric).update("data").digest("hex")}`;
@@ -298,7 +305,6 @@ class CryptoPurposeTest extends CryptoStateTest {
     assert.ok(await crypto.jwtVerify(asymmetric, { algorithm: "RS256", purpose: "cookie:webda" }));
     const other = jwt.sign({ userId: "u1", pur: "one" }, keys.privateKey, { algorithm: "RS256", keyid: `A${id}` });
     await assert.rejects(() => crypto.jwtVerify(other, { algorithm: "RS256", purpose: "two" }), /jwt purpose invalid/);
-    const encrypted = legacyEncrypt(SECRET, id, keys.symetric);
     assert.deepStrictEqual(await crypto.decrypt(encrypted), SECRET);
     assert.deepStrictEqual(await crypto.decrypt(encrypted, "any-context"), SECRET);
     assert.strictEqual(crypto.needsReencryption(encrypted), true);
@@ -371,7 +377,8 @@ class CryptoPurposeTest extends CryptoStateTest {
     assert.ok(await crypto.jwtVerify(other, { algorithm: "HS256", audience: "app-b", issuer: "app-b" }));
     // Encrypted values do not depend on the token options
     assert.deepStrictEqual(await crypto.decrypt(await crypto.encrypt(SECRET)), SECRET);
-    crypto.getParameters().legacyTokens = undefined;
+    crypto.getParameters().legacyTokens = false;
+    crypto.getParameters().legacyEncryption = true;
     const legacy = await this.useLegacyKey();
     assert.deepStrictEqual(await crypto.decrypt(legacyEncrypt(SECRET, legacy, crypto.keys[legacy].symetric)), SECRET);
   }
@@ -655,9 +662,11 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
       }
       write({ current: "k2", key_k2: old, "key_2026.01": { ...old, v: 2 } });
       await assert.rejects(service, /Invalid key id '2026.01'/);
-      // The key of a previous version still reads what it produced
+      // The key of a previous version still reads what it produced when legacy modes are enabled
       write({ current: "k2", key_k2: { ...legacyKeySet(), v: 2 }, "key_2026.01": old });
-      const crypto = await service();
+      const crypto = await (
+        await this.newService({ keysFile: file, legacyTokens: true, legacyEncryption: true })
+      ).init();
       assert.deepStrictEqual(await crypto.decrypt(legacyEncrypt(SECRET, "2026.01", old.symetric)), SECRET);
       const mac = `2026.01.${createHmac("sha256", old.symetric).update("data").digest("hex")}`;
       assert.strictEqual(await crypto.hmacVerify("data", mac), true);
@@ -746,7 +755,7 @@ class CryptoKeysWrappingTest extends CryptoStateTest {
     // What it encrypted was not re-encrypted: it is not removed
     assert.deepStrictEqual(await adopted.retireKeys({ all: true }), []);
     delete process.env[KEYS_MIGRATION_ENV];
-    const next = await this.start();
+    const next = await this.startWith({ legacyEncryption: true });
     assert.deepStrictEqual(await next.retireKeys({ all: true }), []);
     assert.deepStrictEqual(await next.decrypt(legacyEncrypt(SECRET, id, added.symetric)), SECRET);
     // The record follows the secret
@@ -1151,6 +1160,9 @@ class EncryptedFieldBindingTest extends CryptoStateTest {
     const crypto = useCrypto();
     const key = Ident.key("bind3", "google");
     const ident = await this.newIdent("bind3");
+    // Without legacyEncryption, unbound ciphertexts are not accepted for model fields
+    assert.ok(!crypto.getFieldContexts(ident, "tokens").includes(undefined));
+    crypto.getParameters().legacyEncryption = true;
     const full = crypto.getFieldContexts(ident, "tokens");
     const weak = full.filter(c => !c?.includes("bind3"));
     assert.ok(full[0].startsWith("field|Webda/Ident|") && full[0].includes("bind3"));
@@ -1239,6 +1251,7 @@ class EncryptedFieldBindingTest extends CryptoStateTest {
   @test
   async fieldsReadWithoutTheirRecord() {
     const crypto = useCrypto();
+    crypto.getParameters().legacyEncryption = true;
     const key = Ident.key("nested1", "google");
     await this.newIdent("nested1");
     const nested = new EncryptedField();
@@ -1278,6 +1291,7 @@ class EncryptedFieldBindingTest extends CryptoStateTest {
   @test
   async storesAreBoundByTheCommand() {
     const crypto = useCrypto();
+    crypto.getParameters().legacyEncryption = true;
     const key = Ident.key("bind4", "google");
     const ident = await this.newIdent("bind4");
     const user = new User({ uuid: "u-walk", displayName: "Alice" } as any);
@@ -1332,6 +1346,8 @@ class CryptoUpgradeTest extends CryptoStateTest {
    */
   async restart(): Promise<any> {
     const crypto: any = useCrypto();
+    crypto.getParameters().legacyTokens = true;
+    crypto.getParameters().legacyEncryption = true;
     Object.assign(crypto, { keys: undefined, current: undefined, age: undefined });
     crypto.unwrapped.clear();
     await crypto.init();
@@ -1455,6 +1471,7 @@ class CryptoUpgradeTest extends CryptoStateTest {
   @test
   async cookiesSignedWithAConfiguredSecret() {
     const crypto = useCrypto();
+    crypto.getParameters().legacyTokens = true;
     const secretOrPublicKey = "configured-secret";
     crypto.getParameters().jwt = { ...crypto.getParameters().jwt, secretOrPublicKey };
     const before = jwt.sign({ userId: "u1" }, secretOrPublicKey);

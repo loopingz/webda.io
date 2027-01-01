@@ -90,13 +90,14 @@ export default class LocalRunner<T extends LocalRunnerParameters = LocalRunnerPa
       ...this.parameters.options?.env,
       ...info
     };
+    const safeEnvKeys = new Set(["JOB_ID", "JOB_HOOK", "JOB_ORCHESTRATOR"]);
     this.log(
       "INFO",
       "Job",
       action.uuid,
       "started with",
       Object.keys(envs)
-        .map(k => `${k}=${k === "JOB_SECRET_KEY" ? "***" : envs[k]}`)
+        .map(k => `${k}=${safeEnvKeys.has(k) ? envs[k] : "***"}`)
         .join(" "),
       this.parameters.command,
       this.parameters.args ? this.parameters.args.map(a => `'${a}'`).join(" ") : ""
@@ -104,7 +105,8 @@ export default class LocalRunner<T extends LocalRunnerParameters = LocalRunnerPa
     const child = this.spawn(this.parameters.command, this.parameters.args || [], {
       ...this.parameters.options,
       env: envs,
-      detached: true
+      detached: true,
+      shell: false
     });
     // Without a listener, the error of a command that does not exist stops the worker
     child.on("error", err => this.log("ERROR", "Job", action.uuid, "cannot run", this.parameters.command, err));
@@ -115,10 +117,12 @@ export default class LocalRunner<T extends LocalRunnerParameters = LocalRunnerPa
     // AutoStatus based on process info
     if (this.parameters.autoStatus) {
       const repository = action.getRepository();
-      // Chain the writes so concurrent output does not lose lines
+      // Chain the writes so concurrent output does not lose lines; swallow per-chunk errors so later logs still persist
       let logs: Promise<void> = Promise.resolve();
       const addLog = (data: Buffer) => {
-        logs = logs.then(() => repository.upsertItemToCollection(action.uuid, "logs", data.toString()));
+        logs = logs
+          .then(() => repository.upsertItemToCollection(action.uuid, "logs", data.toString()))
+          .catch(err => this.log("WARN", "Job", action.uuid, "failed to persist log chunk", err));
         return logs;
       };
       child.stdout?.on("data", addLog);

@@ -171,6 +171,7 @@ class MigrateTest extends EmailTest {
 
   @test
   async collidingRowDoesNotBreakListing() {
+    this.auth.getParameters().compatibility = { v3: true };
     const userId = await seedV3(this.write, "owner_a@x.com", { validated: true, password: "v3password" });
     const ctx = await this.ctx();
     await this.op("Auth.Email.Login", { email: "owner_a@x.com", password: "v3password" }, ctx);

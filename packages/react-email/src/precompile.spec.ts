@@ -101,7 +101,7 @@ class PrecompileTest {
     await this.writeTree(resolve(root, "emails"), {
       "odd/email.tsx": [
         "export default function Odd(props) {",
-        '  return <div>{props["a&b"]} {props["$&"]} {"{{{typed}}}"} {"{{{raw}}}"} {props.raw}</div>;',
+        '  return <div>{props["a&b"]} {props["$&"]} {"{{{typed}}}"} {"{{{raw}}}"} <span dangerouslySetInnerHTML={{ __html: "{{&amp;raw}} {{&typed}} {{&raw}}" }} /> {props.raw}</div>;',
         "}",
         'Odd.PreviewProps = { "a&b": "1", "$&": "2", raw: "3" };',
         'Odd.UnescapedProps = ["raw"];',
@@ -111,7 +111,16 @@ class PrecompileTest {
     const output = resolve(root, "out");
     await precompile({ source: resolve(root, "emails"), output });
     const html = await readFile(resolve(output, "odd/html.mustache"), "utf8");
-    assert.deepStrictEqual(html.match(/\{+[^{}]+\}+/g), ["{{a&b}}", "{{$&}}", "{{typed}}", "{{{raw}}}", "{{{raw}}}"]);
+    assert.deepStrictEqual(html.match(/\{+[^{}]+\}+/g), [
+      "{{a&b}}",
+      "{{$&}}",
+      "{{typed}}",
+      "{{{raw}}}",
+      "{{amp;raw}}",
+      "{{typed}}",
+      "{{&raw}}",
+      "{{{raw}}}"
+    ]);
   }
 
   /**

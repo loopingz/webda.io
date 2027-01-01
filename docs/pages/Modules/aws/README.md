@@ -98,15 +98,15 @@ An empty text and a `null` are not values of a key of an index: the attribute is
 
 ## Requests of the `LambdaServer`
 
-| Parameter               | Default             | Description                                                                                                |
-| ----------------------- | ------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `requestLimit`          | `"10M"`             | Largest body, once decoded from base64: a bigger one is answered 413                                       |
-| `trustedProxies`        | `[]`                | Proxies in front of the gateway (addresses or CIDRs), trusted for the scheme and the address of the client |
-| `hostHeader`            | none                | Header the `trustedProxies` write the public host in                                                       |
-| `schemeHeader`          | `X-Forwarded-Proto` | Header the `trustedProxies` write the scheme of the client in                                              |
-| `allowedLaunchServices` | none                | Services a `launch` event may call, see below                                                              |
-| `lambdaRequestHeader` | none | Response header that receives the id of the Lambda request |
-| `waitForEmptyEventLoop` | `false` | Value of `callbackWaitsForEmptyEventLoop`: wait for the pending timers and connections before the invocation ends |
+| Parameter               | Default             | Description                                                                                                       |
+| ----------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `requestLimit`          | `"10M"`             | Largest body, once decoded from base64: a bigger one is answered 413                                              |
+| `trustedProxies`        | `[]`                | Proxies in front of the gateway (addresses or CIDRs), trusted for the scheme and the address of the client        |
+| `hostHeader`            | none                | Header the `trustedProxies` write the public host in                                                              |
+| `schemeHeader`          | `X-Forwarded-Proto` | Header the `trustedProxies` write the scheme of the client in                                                     |
+| `allowedLaunchServices` | none                | Services a `launch` event may call, see below                                                                     |
+| `lambdaRequestHeader`   | none                | Response header that receives the id of the Lambda request                                                        |
+| `waitForEmptyEventLoop` | `false`             | Value of `callbackWaitsForEmptyEventLoop`: wait for the pending timers and connections before the invocation ends |
 
 It serves the requests of an API Gateway in the payload format 1.0 (always the one of a REST API) and of an Application
 Load Balancer. A request in another format, such as the 2.0 of a function URL, is answered 501: set the payload format
@@ -213,11 +213,13 @@ service.
 }
 ```
 
-| Parameter     | Type   | Default                       | Required | Description                                                    |
-| ------------- | ------ | ----------------------------- | -------- | -------------------------------------------------------------- |
-| `region`      | string | `"us-east-1"`                 | No       | AWS region                                                     |
-| `endpoint`    | string | —                             | No       | Custom endpoint (LocalStack)                                   |
-| `credentials` | object | the AWS environment variables | No       | Static credentials. Can be encrypted with `webda config encrypt` |
+| Parameter      | Type    | Default                       | Required | Description                                                                          |
+| -------------- | ------- | ----------------------------- | -------- | ------------------------------------------------------------------------------------ |
+| `region`       | string  | `"us-east-1"`                 | No       | AWS region                                                                           |
+| `endpoint`     | string  | —                             | No       | Custom endpoint (LocalStack)                                                         |
+| `credentials`  | object  | the AWS environment variables | No       | Static credentials. Can be encrypted with `webda config encrypt`                     |
+| `secretPrefix` | string  | —                             | No       | Optional secret name prefix to scope the generated IAM policy resource ARN           |
+| `allowWrite`   | boolean | `false`                       | No       | Grant write actions (`CreateSecret`, `PutSecretValue`, `DeleteSecret`) in IAM policy |
 
 The service also reads and writes secrets from your code: `get(id)`, `put(id, value)`, `create(id, values)` and
 `delete(id)`, with JSON values.
@@ -293,7 +295,7 @@ when the service stops, with their secrets [redacted](../core/Logging.md#redacti
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `allowedEndpoints` | string[] | — | Optional allowlist of endpoints selectable through `?endpoint=` in content URLs |
+| `allowedEndpoints` | string[] | — | Allowlist of endpoints selectable through `?endpoint=` in content URLs. URL-selected endpoints are rejected unless matched against this list. |
 | `bucket` | string | required | Bucket to store the binaries in |
 | `CloudFormation` | any | — | CloudFormation customization |
 | `CloudFormationSkip` | boolean | — | Skip CloudFormation on deploy |
@@ -405,13 +407,13 @@ The `route53` and `copyTable` commands need no service in the configuration: the
 when the module is installed. `aws package` is the command of a `Webda/LambdaPackager` unit of a
 [deployment](../../Deployments/AWS.md).
 
-| Command                                              | Does                                                                              |
-| ---------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `webda -d <deployment> aws package`                  | Packages the application as a Lambda zip, with the configuration of the deployment |
-| `webda aws route53 export --domain <d> --file <f>`   | Writes the records of a hosted zone to a `.json` or `.yml` file                   |
-| `webda aws route53 import --file <f>`                | Creates or updates the records of an exported file                                |
-| `webda aws route53 sync --file <f> [--pretend]`      | Same, and removes the records that are not in the file; `--pretend` only lists them |
-| `webda aws copyTable --sourceTable <a> --targetTable <b>` | Copies every item of a DynamoDB table into another one                       |
+| Command                                                   | Does                                                                                |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `webda -d <deployment> aws package`                       | Packages the application as a Lambda zip, with the configuration of the deployment  |
+| `webda aws route53 export --domain <d> --file <f>`        | Writes the records of a hosted zone to a `.json` or `.yml` file                     |
+| `webda aws route53 import --file <f>`                     | Creates or updates the records of an exported file                                  |
+| `webda aws route53 sync --file <f> [--pretend]`           | Same, and removes the records that are not in the file; `--pretend` only lists them |
+| `webda aws copyTable --sourceTable <a> --targetTable <b>` | Copies every item of a DynamoDB table into another one                              |
 
 ## Reference
 

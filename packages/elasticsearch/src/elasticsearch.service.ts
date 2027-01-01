@@ -7,6 +7,7 @@ import {
   isModelActionAllowed,
   useContext,
   useModel,
+  useModelId,
   useRegistry,
   useRepository,
   type IOperationContext,
@@ -95,6 +96,12 @@ export class ElasticSearchServiceParameters extends ServiceParameters {
    * @default {}
    */
   indexes: { [key: string]: IndexParameter };
+
+  /**
+   * Maximum number of hits returned by {@link search}
+   * @default 1000
+   */
+  maxSearchSize?: number;
 
   /**
    * @override
@@ -560,12 +567,54 @@ export default class ElasticSearchService<
   }
 
   /**
-   * Convert an object to a plain JSON document
+   * Reject unsafe Elasticsearch DSL keys (Painless scripts, runtime mappings) recursively
+   * @param value - query payload to inspect
+   * @param depth - recursion depth guard
+   */
+  protected assertSafeSearchBody(value: any, depth: number = 0): void {
+    if (depth > 32) {
+      throw new WebdaError.BadRequest("Search query exceeds maximum nesting depth");
+    }
+    if (!value || typeof value !== "object") {
+      return;
+    }
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        this.assertSafeSearchBody(item, depth + 1);
+      }
+      return;
+    }
+    for (const [key, child] of Object.entries(value)) {
+      if (key === "script" || key === "script_fields" || key === "runtime_mappings" || key === "painless") {
+        throw new WebdaError.BadRequest(`Disallowed Elasticsearch query clause: ${key}`);
+      }
+      this.assertSafeSearchBody(child, depth + 1);
+    }
+  }
+
+  /**
+   * Convert an object to a plain JSON document, stripping `@serverOnly` / `@critical` fields via `toDTO()` when
+   * available while retaining `__type` so subclass permission checks run on hydration.
    * @param object - the object to convert
    * @returns the JSON document
    */
   protected toDocument(object: any): any {
-    return object === undefined ? undefined : JSON.parse(JSON.stringify(object));
+    if (object === undefined) {
+      return undefined;
+    }
+    const raw = typeof object.toDTO === "function" ? object.toDTO() : object;
+    const doc = JSON.parse(JSON.stringify(raw));
+    if (doc && typeof doc === "object" && !Array.isArray(doc) && !doc.__type && object.constructor) {
+      try {
+        const modelId = useModelId(object.constructor);
+        if (modelId) {
+          doc.__type = modelId;
+        }
+      } catch {
+        // Plain object without registered model metadata
+      }
+    }
+    return doc;
   }
 
   /**
@@ -608,7 +657,7 @@ export default class ElasticSearchService<
    * @returns the index information
    */
   checkIndex(index: string): IndexInfo {
-    if (!this.indexes[index]) {
+    if (!Object.prototype.hasOwnProperty.call(this.indexes, index)) {
       throw new ESUnknownIndexError(index);
     }
     return this.indexes[index];
@@ -639,9 +688,24 @@ export default class ElasticSearchService<
     from: number = 0,
     context: IOperationContext = useContext()
   ): Promise<K[]> {
-    const model = this.checkIndex(index)._model;
-    const hits = await this.searchUnchecked<K>(index, query, from);
-    const readable = await Promise.all(hits.map(hit => isModelActionAllowed(hit, context, "get", model)));
+    this.checkIndex(index);
+    if (!Number.isSafeInteger(from) || from < 0) {
+      throw new WebdaError.BadRequest("Invalid search offset");
+    }
+    const maxSize = this.parameters.maxSearchSize ?? 1000;
+    let safeQuery = query;
+    if (query && typeof query === "object") {
+      this.assertSafeSearchBody(query);
+      const requestedSize = query.size;
+      if (requestedSize !== undefined && (!Number.isSafeInteger(requestedSize) || requestedSize < 0)) {
+        throw new WebdaError.BadRequest("Invalid search size");
+      }
+      safeQuery = { ...query, size: requestedSize === undefined ? maxSize : Math.min(requestedSize, maxSize) };
+    }
+    const hits = await this.searchUnchecked<K>(index, safeQuery, from);
+    const readable = await Promise.all(
+      hits.map(hit => isModelActionAllowed(hit, context, "get", (hit as any).constructor as ModelClass))
+    );
     return hits.filter((_hit, i) => readable[i]);
   }
 
@@ -666,8 +730,22 @@ export default class ElasticSearchService<
     }
     q.from = from;
     const result = await this._client.search(q);
-    // Build the model linked to the index
-    return result.hits.hits.map(hit => <K>new (<any>idx._model)().load(hit._source));
+    // Build the concrete subclass model when `__type` is present and derives from the index model
+    return result.hits.hits.map(hit => {
+      let targetModel: any = idx._model;
+      const hitType = (hit._source as any)?.__type;
+      if (typeof hitType === "string") {
+        try {
+          const resolved = useModel(hitType);
+          if (resolved && (resolved === idx._model || resolved.prototype instanceof idx._model)) {
+            targetModel = resolved;
+          }
+        } catch {
+          // Unknown subtype falls back to the index model
+        }
+      }
+      return <K>new targetModel().load(hit._source);
+    });
   }
 
   /**

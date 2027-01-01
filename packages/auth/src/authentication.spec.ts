@@ -86,7 +86,7 @@ class AuthenticationSkeletonTest extends AuthTest {
     const params = this.auth.getParameters();
     assert.strictEqual(params.linking, "verified");
     assert.strictEqual(params.registration, true);
-    assert.strictEqual(params.compatibility.v3, true);
+    assert.strictEqual(params.compatibility.v3, false);
     assert.strictEqual(params.userModel, "Webda/User");
     assert.strictEqual(params.identModel, "Webda/Ident");
   }

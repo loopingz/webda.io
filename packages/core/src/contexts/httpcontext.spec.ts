@@ -403,6 +403,14 @@ class HttpContextTest {
     assert.strictEqual(redirectLocation, "https://example.com:8443/admin/login");
     triggerRedirect("evil.com/bad", undefined);
     assert.strictEqual(redirectLocation, "https://localhost/");
+    triggerRedirect("example.com:8443", "@evil.com/phish");
+    assert.strictEqual(redirectLocation, "https://example.com:8443/");
+    // With configured website origins, untrusted Host headers fall back to the first configured host
+    dummy.parameters = { website: ["https://allowed.example.com:8443", "regex:.*\\.example\\.com", "http://[invalid"] };
+    triggerRedirect("ALLOWED.EXAMPLE.COM:8443", "/dashboard");
+    assert.strictEqual(redirectLocation, "https://allowed.example.com:8443/dashboard");
+    triggerRedirect("attacker.example.com", "/dashboard");
+    assert.strictEqual(redirectLocation, "https://allowed.example.com:8443/dashboard");
     dummy.redirectServer.close();
   }
 

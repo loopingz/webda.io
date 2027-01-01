@@ -846,13 +846,16 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
     const types = this.acceptedTypes();
     if (types.length)
       parsed.filter = new QL.AndExpression([new QL.ComparisonExpression("IN", "__type", types), parsed.filter]);
+    if (parsed.limit === 0) {
+      return { results: [] };
+    }
     const parts: (CosmosOrderPart | undefined)[] =
       order.length === 0
         ? [undefined]
         : order[0].direction === "ASC"
           ? ["undefined", "defined"]
           : ["defined", "undefined"];
-    const limit = parsed.limit || 1000;
+    const limit = parsed.limit ?? 1000;
     const results: InstanceType<T>[] = [];
     let [part, token] = readCosmosToken(parsed.continuationToken, parts.length);
     for (;;) {
@@ -940,7 +943,7 @@ export class CosmosStore extends Store<CosmosStoreParameters> implements AzureCo
   /**
    * Client
    */
-  protected client!: CosmosClient;
+  protected client?: CosmosClient;
 
   /**
    * Perform init.
@@ -993,7 +996,12 @@ export class CosmosStore extends Store<CosmosStoreParameters> implements AzureCo
         new CosmosRepository(
           model,
           meta.PrimaryKey,
-          () => this.client.database(this.parameters.database).container(this.parameters.container),
+          () => {
+            if (!this.client) {
+              throw new WebdaError.ServiceUnavailable("CosmosStore is not initialized");
+            }
+            return this.client.database(this.parameters.database).container(this.parameters.container);
+          },
           () => this.parameters.partitionKey,
           meta.PrimaryKeySeparator
         )
@@ -1012,6 +1020,7 @@ export class CosmosStore extends Store<CosmosStoreParameters> implements AzureCo
    */
   async stop(): Promise<void> {
     this.client?.dispose();
+    this.client = undefined;
     await super.stop();
   }
 

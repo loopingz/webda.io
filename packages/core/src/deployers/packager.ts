@@ -325,6 +325,25 @@ function addFolder(
 }
 
 /**
+ * Validate and normalize an archive/package target path so it cannot escape its destination root.
+ * @param target - raw POSIX target path
+ * @returns normalized safe relative path
+ */
+function assertSafeArchiveTarget(target: string): string {
+  if (!target || target.includes("\0") || target.includes("\\") || target.startsWith("/")) {
+    throw new WebdaError.CodeError("PACKAGE_INVALID_TARGET", `Invalid package target path: ${target}`);
+  }
+  const parts = target.split("/").filter(p => p !== "" && p !== ".");
+  if (parts.length === 0) {
+    throw new WebdaError.CodeError("PACKAGE_INVALID_TARGET", `Invalid package target path: ${target}`);
+  }
+  if (parts.some(p => p === "..")) {
+    throw new WebdaError.CodeError("PACKAGE_OUTSIDE_PROJECT", `Package target escapes project: ${target}`);
+  }
+  return parts.join("/");
+}
+
+/**
  * Add a file or folder
  * @param path - the path
  * @param target - its target within the package
@@ -344,6 +363,7 @@ function addPath(
     // Broken symbolic link or missing `files` entry
     return;
   }
+  const safeTarget = target === "" ? "" : assertSafeArchiveTarget(target);
   const source = realpathSync(path);
   const stat = statSync(source);
   if (stat.isFile() && !(rules.accept(path) && rules.accept(source))) {
@@ -359,13 +379,13 @@ function addPath(
     }
   }
   if (stat.isDirectory()) {
-    addFolder(source, target, entries, rules, visited);
+    addFolder(source, safeTarget, entries, rules, visited);
   } else if (stat.isFile()) {
-    if (rules.root !== undefined && !rules.named.has(target) && isKeyFile(target, source)) {
-      warnKeyFile(target);
+    if (rules.root !== undefined && !rules.named.has(safeTarget) && isKeyFile(safeTarget, source)) {
+      warnKeyFile(safeTarget);
       return;
     }
-    entries.push({ target, source, mode: stat.mode });
+    entries.push({ target: safeTarget, source, mode: stat.mode });
   }
 }
 
@@ -555,8 +575,10 @@ export function writeApplicationPackage(pkg: ApplicationPackage, output: string)
   if (existsSync(output) && readdirSync(output).length) {
     throw new WebdaError.CodeError("PACKAGE_OUTPUT_NOT_EMPTY", `Package folder ${output} is not empty`);
   }
+  const resolvedOutput = resolve(output);
   for (const file of pkg.files) {
-    const target = join(output, ...file.target.split("/"));
+    const safeTarget = assertSafeArchiveTarget(file.target);
+    const target = resolve(resolvedOutput, ...safeTarget.split("/"));
     mkdirSync(dirname(target), { recursive: true });
     if (file.source) {
       copyFileSync(file.source, target);

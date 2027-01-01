@@ -773,6 +773,8 @@ class CryptoConfigurationTest {
       if (machineId === undefined) delete process.env.WEBDA_MACHINE_ID;
       else process.env.WEBDA_MACHINE_ID = machineId;
     }
+    const { getLocalKey } = await import("./cryptoservice.service.js");
+    assert.throws(() => getLocalKey(""), /MACHINE_ID_MISSING|Cannot determine machine id/);
     // Legacy AES-256-CTR format is still readable
     const iv = randomBytes(16);
     const key = createHash("sha256").update(getMachineId()).digest();

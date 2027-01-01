@@ -664,4 +664,20 @@ class PackagerTest {
     writeApplicationPackage(await packageApplication(app), output);
     assert.strictEqual(mode(PACKAGED_CONFIGURATION), 0o600);
   }
+
+  @test
+  rejectsUnsafePackageTargets() {
+    const output = join(this.root, "unsafe-out");
+    for (const target of ["", "a\0b", "a\\b", "/abs", ".", "./."]) {
+      assert.throws(
+        () => writeApplicationPackage({ files: [{ target, content: "x" }] } as any, output),
+        (err: any) => err.code === "PACKAGE_INVALID_TARGET",
+        target
+      );
+    }
+    assert.throws(
+      () => writeApplicationPackage({ files: [{ target: "a/../../b", content: "x" }] } as any, output),
+      (err: any) => err.code === "PACKAGE_OUTSIDE_PROJECT"
+    );
+  }
 }

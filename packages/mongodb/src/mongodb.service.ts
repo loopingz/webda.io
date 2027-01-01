@@ -985,7 +985,10 @@ export class MongoRepository<T extends ModelClass> extends MemoryRepository<T> {
     }
     // The key last: a page counts the documents before it, their order must be the same each time
     sort._id ??= 1;
-    const limit = parsed.limit || 1000;
+    if (parsed.limit === 0) {
+      return { results: [] };
+    }
+    const limit = parsed.limit ?? 1000;
     const matching = this.buildFilter(parsed.filter);
     // A seek in the index of the keys, where MongoDB would read every document before a `skip`
     const filter = after ? { $and: [matching, afterId(after)] } : matching;

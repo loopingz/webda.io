@@ -258,7 +258,7 @@ export class CloudWatchLogger<T extends CloudWatchLoggerParameters = CloudWatchL
     return {
       Sid: this.constructor.name + this.getName(),
       Effect: "Allow",
-      Action: ["logs:*"],
+      Action: ["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents"],
       Resource: [
         "arn:aws:logs:" + region + ":" + accountId + ":log-group:" + this.parameters.logGroupName,
         "arn:aws:logs:" + region + ":" + accountId + ":log-group:" + this.parameters.logGroupName + ":*:*"

@@ -30,6 +30,11 @@ export interface PasswordPolicy {
 /** Separates the fingerprint of a password hash from any other keyed digest */
 const FINGERPRINT_LABEL = "webda:password-fingerprint:v1";
 
+/** Maximum password size in UTF-8 bytes accepted for hashing and verification (prevents KDF DoS) */
+export const MAX_PASSWORD_BYTES = 1024;
+/** Maximum password size in UTF-8 bytes accepted by bcrypt without silent truncation */
+const BCRYPT_MAX_BYTES = 72;
+
 const DEFAULT_POLICY: PasswordPolicy = { validate: async p => /.{8,}/.test(p) };
 let currentPolicy: PasswordPolicy = DEFAULT_POLICY;
 
@@ -346,7 +351,8 @@ async function scryptVerify(plain: string, stored: string): Promise<boolean> {
 export async function verifyDummyPassword(plain: string, caller?: PasswordCaller): Promise<boolean> {
   return whenFree(async () => {
     dummyHash ??= hashPassword(randomBytes(16).toString("base64url"));
-    return verifyHash(`${plain}`, await dummyHash);
+    const bounded = typeof plain === "string" && Buffer.byteLength(plain, "utf8") <= MAX_PASSWORD_BYTES ? plain : "";
+    return verifyHash(bounded, await dummyHash);
   }, caller);
 }
 
@@ -417,7 +423,7 @@ export class Password {
    * @returns the fingerprint, undefined without password
    */
   fingerprint(): string | undefined {
-    return this.hasPassword()
+    return this.hasPassword() && this.__hash
       ? Buffer.from(hkdfSync("sha256", this.__hash, "", FINGERPRINT_LABEL, 32)).toString("base64url")
       : undefined;
   }
@@ -430,7 +436,7 @@ export class Password {
    * @throws PasswordBusy when too many hashes are already waiting to be computed
    */
   async verify(plain: string, caller?: PasswordCaller): Promise<boolean> {
-    if (!this.hasPassword() || typeof plain !== "string") {
+    if (!this.hasPassword() || typeof plain !== "string" || Buffer.byteLength(plain, "utf8") > MAX_PASSWORD_BYTES) {
       return false;
     }
     const hash = this.__hash as string;
@@ -471,7 +477,15 @@ export class Password {
    * @param caller - who asks for it
    */
   async set(plain: string, caller?: PasswordCaller): Promise<void> {
-    if (typeof plain !== "string" || !(await usePasswordPolicy().validate(plain, this.getUser()))) {
+    if (typeof plain !== "string") {
+      throw new PasswordPolicyError();
+    }
+    const byteLength = Buffer.byteLength(plain, "utf8");
+    const maxBytes = hashing.algorithm === "bcrypt" ? BCRYPT_MAX_BYTES : MAX_PASSWORD_BYTES;
+    if (byteLength > maxBytes) {
+      throw new PasswordPolicyError(`Password must be at most ${maxBytes} bytes`);
+    }
+    if (!(await usePasswordPolicy().validate(plain, this.getUser()))) {
       throw new PasswordPolicyError();
     }
     this.__hash = await whenFree(() => hashPassword(plain), caller);
@@ -537,6 +551,12 @@ export class Password {
     const changedAt = user?.__credentialChangedAt;
     const counted = { ...user };
     if (user) {
+      const keys = user.keys;
+      if (keys?.isSetup?.() && keys?.hasEscrow?.("password") && !("keys.__revision" in unchanged)) {
+        throw new WebdaError.PreconditionFailed(
+          "The password escrow of the new password is required; use Auth.Password.Change"
+        );
+      }
       // An undeclared counter is not loaded with the owner: its attempts would never be delayed
       if (typeof user._passwordAttempts !== "number") {
         throw new WebdaError.CodeError(

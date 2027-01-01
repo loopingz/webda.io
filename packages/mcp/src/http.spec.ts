@@ -819,6 +819,33 @@ class McpHttpTest extends McpFixtureTest {
     }
   }
 
+  @test
+  async anonymousCallerGets429WhenAuthenticatedSessionsFillCap() {
+    const service = useService("Mcp" as any) as any;
+    await service.sessions.closeAll();
+    const previous = service.parameters.maxSessions;
+    service.parameters.maxSessions = 1;
+    try {
+      const authed = await fetch(await this.url(), {
+        method: "POST",
+        headers: { ...HEADERS, "x-test-user": "alice" },
+        body: JSON.stringify(INIT)
+      });
+      assert.strictEqual(authed.status, 200);
+      await authed.body?.cancel();
+      const anon = await fetch(await this.url(), {
+        method: "POST",
+        headers: HEADERS,
+        body: JSON.stringify(INIT)
+      });
+      assert.strictEqual(anon.status, 429);
+      await anon.body?.cancel();
+    } finally {
+      service.parameters.maxSessions = previous;
+      await service.sessions.closeAll();
+    }
+  }
+
   /**
    * Call Fixture.Headers over a session whose requests carry `headers`
    * @param headers - extra request headers

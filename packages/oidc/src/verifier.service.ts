@@ -264,11 +264,26 @@ function isAccessTokenType(typ: unknown): boolean {
 }
 
 /**
- * Check a key set url: absolute, https (http only for a loopback host)
+ * Check whether an issuer URL is a loopback HTTP address (local development only)
+ * @param issuer - the issuer string
+ * @returns true when the issuer uses http:// on localhost / 127.0.0.1 / [::1]
+ */
+function isLoopbackHttp(issuer: string): boolean {
+  try {
+    const parsed = new URL(issuer);
+    return parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Check a key set url: absolute, https (http on loopback only when permitted by a loopback issuer)
  * @param url - the url
+ * @param allowLoopback - allow http:// on loopback hosts (localhost, 127.0.0.1, [::1])
  * @returns true when acceptable
  */
-function isSecureUrl(url: unknown): boolean {
+function isSecureUrl(url: unknown, allowLoopback: boolean = false): boolean {
   if (typeof url !== "string") {
     return false;
   }
@@ -276,7 +291,7 @@ function isSecureUrl(url: unknown): boolean {
     const parsed = new URL(url);
     return (
       parsed.protocol === "https:" ||
-      (parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname))
+      (allowLoopback && parsed.protocol === "http:" && ["localhost", "127.0.0.1", "[::1]"].includes(parsed.hostname))
     );
   } catch {
     return false;
@@ -399,7 +414,7 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
         throw new OIDCConfigurationError(`${name} is defined twice`);
       }
       if (trusted.jwksUri !== undefined) {
-        if (!isSecureUrl(trusted.jwksUri)) {
+        if (!isSecureUrl(trusted.jwksUri, isLoopbackHttp(trusted.issuer))) {
           throw new OIDCConfigurationError(`${name} jwksUri must be an https URL`);
         }
       } else {
@@ -745,7 +760,7 @@ export class OIDCVerifier<T extends OIDCVerifierParameters = OIDCVerifierParamet
       if (document?.issuer !== issuer) {
         throw new Error("discovery issuer does not match");
       }
-      if (!isSecureUrl(document.jwks_uri)) {
+      if (!isSecureUrl(document.jwks_uri, isLoopbackHttp(issuer))) {
         throw new Error("discovery jwks_uri is not an https URL");
       }
       // Keep the key set, and its cooldown, while the url does not change

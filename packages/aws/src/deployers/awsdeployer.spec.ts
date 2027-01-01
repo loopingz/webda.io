@@ -213,7 +213,14 @@ class AWSDeployerTest extends WebdaApplicationTest {
       deployer.hash("webda", "sha256", "base64"),
       createHash("sha256").update("webda").digest("base64")
     );
-    assert.deepStrictEqual(deployer.getARNPolicy("123", "us-east-1")[0].Resource, ["arn:aws:logs:us-east-1:123:*"]);
+    assert.deepStrictEqual(deployer.getARNPolicy("123", "us-east-1")[0].Resource, [
+      "arn:aws:logs:us-east-1:123:log-group:/aws/lambda/*"
+    ]);
+    (deployer.resources as any).LambdaName = "my-fn";
+    assert.deepStrictEqual(deployer.getARNPolicy("123", "us-east-1")[0].Resource, [
+      "arn:aws:logs:us-east-1:123:log-group:/aws/lambda/my-fn:*"
+    ]);
+    delete (deployer.resources as any).LambdaName;
     // Not prepared and without parameters
     const bare = new TestAWSDeployer("Bare", new AWSDeployerParameters().load({ type: "Test/Deployer" }));
     assert.strictEqual(bare.getRegion(), "us-east-1");

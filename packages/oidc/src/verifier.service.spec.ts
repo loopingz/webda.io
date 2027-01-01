@@ -437,6 +437,7 @@ class OIDCVerifierTest extends OIDCTest {
         { issuer: ISSUER, namespace: "b", claims: {} }
       ],
       [{ issuer: ISSUER, namespace: "idp", claims: {}, jwksUri: "http://issuer.example.com/jwks" }],
+      [{ issuer: "http://localhost:8080", namespace: "local", claims: {}, jwksUri: "http://evil.example.com/jwks" }],
       // An application issuer names its namespace, with no separator in it, and shares it with no other issuer
       [{ issuer: ISSUER }],
       [{ issuer: ISSUER, namespace: "", claims: {} }],
@@ -485,12 +486,18 @@ class OIDCVerifierTest extends OIDCTest {
           jwksUri: "https://k8s.example.com/openid/v1/jwks"
         },
         { issuer: "http://localhost:8080", namespace: "local", claims: {} },
+        {
+          issuer: "http://127.0.0.1:8080",
+          namespace: "local-jwks",
+          claims: {},
+          jwksUri: "http://127.0.0.1:8080/jwks"
+        },
         // The users of an issuer are not applications: no namespace is needed
         { issuer: "https://login.example.com", session: "user", userSpace: "company" },
         { issuer: "https://sso.example.com", session: "user", userSpace: "company" }
       ]
     });
-    assert.deepStrictEqual(verifier.getApplicationNamespaces(), ["k8s", "local"]);
+    assert.deepStrictEqual(verifier.getApplicationNamespaces(), ["k8s", "local", "local-jwks"]);
     await verifier.stop();
   }
 

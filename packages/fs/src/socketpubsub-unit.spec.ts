@@ -1,7 +1,9 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import { EventEmitter } from "events";
-import { existsSync, mkdtempSync, rmSync } from "fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import fsMutable from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "os";
 import { join } from "path";
 import { vi } from "vitest";
@@ -370,20 +372,44 @@ class SocketPubSubUnitTest {
     const header = Buffer.allocUnsafe(4);
     header.writeUInt32BE(32 * 1024 * 1024, 0);
     assert.throws(() => reader(header), /Frame size exceeds maximum allowed/);
+    const errors: Error[] = [];
+    const callbackReader = makeFrameReader(
+      () => {},
+      err => errors.push(err)
+    );
+    callbackReader(header);
+    assert.strictEqual(errors.length, 1);
+    assert.match(errors[0].message, /Frame size exceeds maximum allowed/);
   }
 
   @test
   frameSplitAcrossChunks() {
     const frames: string[] = [];
     const reader = makeFrameReader(b => frames.push(b.toString()));
-    const frame = Buffer.allocUnsafe(9);
-    frame.writeUInt32BE(5, 0);
-    frame.write("hello", 4);
-    // Header complete but payload still partial: nothing is emitted yet
-    reader(frame.subarray(0, 6));
+    const f1 = Buffer.allocUnsafe(9);
+    f1.writeUInt32BE(5, 0);
+    f1.write("hello", 4);
+    const f2 = Buffer.allocUnsafe(9);
+    f2.writeUInt32BE(5, 0);
+    f2.write("world", 4);
+    // Less than 4 bytes buffered first (hits totalLength < 4 early return)
+    reader(f1.subarray(0, 2));
     assert.deepStrictEqual(frames, []);
-    reader(frame.subarray(6));
+    // Second partial chunk brings length >= 4 while payload still incomplete (hits chunks.length > 1 with offset === 0)
+    reader(f1.subarray(2, 6));
+    assert.deepStrictEqual(frames, []);
+    // Complete f1 plus partial f2 in a single chunk (hits offset > 0 remainder copy)
+    reader(Buffer.concat([f1.subarray(6), f2.subarray(0, 6)]));
     assert.deepStrictEqual(frames, ["hello"]);
+    reader(f2.subarray(6));
+    assert.deepStrictEqual(frames, ["hello", "world"]);
+    // Single chunk >= 4 bytes with incomplete payload (hits offset === 0 && chunks.length === 1)
+    const singleFrames: string[] = [];
+    const singleReader = makeFrameReader(b => singleFrames.push(b.toString()));
+    singleReader(f1.subarray(0, 6));
+    assert.deepStrictEqual(singleFrames, []);
+    singleReader(f1.subarray(6));
+    assert.deepStrictEqual(singleFrames, ["hello"]);
   }
 
   @test
@@ -401,7 +427,8 @@ class SocketPubSubUnitTest {
     (svc as any).connect = async () => {
       connects++;
     };
-    // Stopped while a reconnect is scheduled: it is not attempted
+    // Calling disconnect twice replaces the pending timer; stopped while scheduled cancels it
+    (svc as any).handleBrokerDisconnect();
     (svc as any).handleBrokerDisconnect();
     await svc.stop();
     await new Promise(r => setTimeout(r, 150));
@@ -474,5 +501,61 @@ class SocketPubSubUnitTest {
       ["o1", undefined, true]
     );
     sub.cancel();
+  }
+
+  @test
+  async oversizedFrameDropsPeerAndClientAndUnlinksStaleSocket() {
+    const broker = await this.makePeer("broker");
+    const client = await this.makePeer("client");
+    const badHeader = Buffer.allocUnsafe(4);
+    badHeader.writeUInt32BE(32 * 1024 * 1024, 0);
+
+    // Client sends oversized frame -> broker drops peer
+    const clientSock = (client as any).clientSocket;
+    clientSock.write(badHeader);
+    await waitFor(() => (broker as any).subscribers.size === 0);
+
+    // Reconnect a fresh client, then broker sends oversized frame -> client closes connection
+    const client2 = await this.makePeer("client2");
+    const subSock = [...(broker as any).subscribers][0];
+    subSock.write(badHeader);
+    await waitFor(() => (client2 as any).clientSocket === undefined);
+    await client2.stop();
+
+    // Stop broker while socket path still exists and reports isSocket() === true
+    const sockPath = this.socketPath;
+    const origLstat = fsMutable.lstatSync;
+    const lstatSpy = vi.spyOn(fsMutable, "lstatSync").mockImplementation((p: any, ...rest: any[]) => {
+      if (p === sockPath) {
+        return { isSocket: () => true } as any;
+      }
+      return (origLstat as any)(p, ...rest);
+    });
+    syncBuiltinESMExports();
+    try {
+      // Simulate server.close leaving the socket file behind so stop() unlinks it
+      const origClose = (broker as any).server.close.bind((broker as any).server);
+      (broker as any).server.close = (cb?: () => void) =>
+        origClose(() => {
+          writeFileSync(sockPath, "");
+          cb?.();
+        });
+      await broker.stop();
+      this.services = this.services.filter(s => s !== broker);
+      assert.strictEqual(existsSync(sockPath), false);
+
+      // Connect cleans up a stale socket file when lstatSync().isSocket() is true
+      writeFileSync(sockPath, "");
+      const svc = new SocketPubSubService("stale-cleaner", new SocketPubSubParameters().load({ path: sockPath }));
+      (svc as any).connectAsClient = async () => {
+        throw Object.assign(new Error("refused"), { code: "ECONNREFUSED" });
+      };
+      (svc as any).bindAsBroker = async () => {};
+      await (svc as any).connect();
+      assert.strictEqual(existsSync(sockPath), false);
+    } finally {
+      lstatSpy.mockRestore();
+      syncBuiltinESMExports();
+    }
   }
 }

@@ -558,6 +558,24 @@ class FileQueueUnitTest {
     header.writeUInt32BE(32 * 1024 * 1024, 0);
     assert.throws(() => reader(header), /Frame size exceeds maximum allowed/);
   }
+
+  @test
+  async rejectsInvalidReceiptHandles() {
+    for (const bad of ["../escape", "a/b", "a\\b", "a.b", "", 123 as any]) {
+      assert.throws(() => this.queue.getFile(bad), /Invalid queue receipt handle/);
+    }
+    if (process.platform !== "win32") {
+      const target = path.join(os.tmpdir(), `fq-target-${Date.now()}.json`);
+      fs.writeFileSync(target, '{"secret":true}');
+      try {
+        fs.symlinkSync(target, path.join(this.tmpDir, "sym.json"));
+        const q = createFileQueue(this.tmpDir, { timeout: 0 });
+        assert.deepStrictEqual(await q.receiveMessage(), []);
+      } finally {
+        fs.rmSync(target, { force: true });
+      }
+    }
+  }
 }
 
 @suite

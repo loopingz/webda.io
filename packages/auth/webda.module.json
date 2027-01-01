@@ -14,7 +14,7 @@
             "description": "v3 data compatibility options",
             "properties": {
               "v3": {
-                "default": true,
+                "default": false,
                 "description": "Read and write v3 data layouts",
                 "type": "boolean"
               }
@@ -27,7 +27,7 @@
           "compatibility": {
             "$ref": "#/definitions/AuthenticationCompatibility",
             "default": {
-              "v3": true
+              "v3": false
             },
             "description": "v3 data compatibility"
           },

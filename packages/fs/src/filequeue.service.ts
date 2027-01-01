@@ -1,7 +1,7 @@
 import * as fs from "fs";
-import { join } from "path";
+import { join, resolve } from "path";
 import { randomUUID } from "crypto";
-import { CountedQueue, CountedQueueParameters } from "@webda/core";
+import { CountedQueue, CountedQueueParameters, WebdaError } from "@webda/core";
 import { JSONUtils } from "@webda/utils";
 import type { MessageReceipt } from "@webda/core";
 
@@ -91,7 +91,10 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
    * @returns the file path
    */
   getFile(uid: string): string {
-    return join(this.parameters.folder, `${uid}.json`);
+    if (typeof uid !== "string" || !/^[A-Za-z0-9_-]+$/.test(uid)) {
+      throw new WebdaError.BadRequest("Invalid queue receipt handle");
+    }
+    return resolve(resolve(this.parameters.folder), `${uid}.json`);
   }
 
   /**
@@ -262,8 +265,12 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
       if (delivery > 0 && !this.lockExpired(this.getLock(uid, delivery), expireBefore)) {
         continue;
       }
-      // Deleted by its receiver since the folder was read
-      const birthtimeMs = fs.lstatSync(join(folder, f), { throwIfNoEntry: false })?.birthtimeMs ?? Infinity;
+      // Deleted by its receiver since the folder was read, or symlink
+      const stat = fs.lstatSync(join(folder, f), { throwIfNoEntry: false });
+      if (!stat || stat.isSymbolicLink()) {
+        continue;
+      }
+      const birthtimeMs = stat.birthtimeMs;
       if (birthtimeMs < oldestBirthtime) {
         oldestBirthtime = birthtimeMs;
         oldest = { uid, delivery: delivery + 1 };

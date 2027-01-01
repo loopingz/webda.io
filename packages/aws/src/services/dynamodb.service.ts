@@ -1078,6 +1078,9 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     const names: Record<string, string> = {};
     const target = path.reduce<string>((expression, segment, i) => {
       if (typeof segment === "number") {
+        if (!Number.isInteger(segment) || segment < 0) {
+          throw new WebdaError.BadRequest(`Invalid array index segment: ${segment}`);
+        }
         return `${expression}[${segment}]`;
       }
       names[`#p${i}`] = segment;
@@ -1325,9 +1328,9 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       scan = false;
       IndexName = keyCondition.index;
       indexNode = keyCondition.node;
-      KeyConditionExpression = `#${indexNode.attribute[0]} = :${indexNode.attribute[0]}`;
-      ExpressionAttributeNames[`#${indexNode.attribute[0]}`] = indexNode.attribute[0];
-      ExpressionAttributeValues[`:${indexNode.attribute[0]}`] = indexNode.value;
+      KeyConditionExpression = `#k0 = :k0`;
+      ExpressionAttributeNames[`#k0`] = indexNode.attribute[0];
+      ExpressionAttributeValues[`:k0`] = indexNode.value;
     }
     let count = 1;
     // Build the Query/Filter
@@ -1603,7 +1606,10 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
     if (!this.sortsNatively(parsed)) {
       return this.sortedPage(parsed as any, () => this.findAll(parsed));
     }
-    const limit = parsed.limit || 1000;
+    const limit = parsed.limit ?? 1000;
+    if (limit === 0) {
+      return { results: [], continuationToken: undefined };
+    }
     const results: InstanceType<T>[] = [];
     const budget = scanBudget();
     const steps = WebdaQL.evaluationBudget();
@@ -1985,7 +1991,12 @@ export class DynamoStore<K extends DynamoStoreParameters = DynamoStoreParameters
         "dynamodb:Scan",
         "dynamodb:UpdateItem"
       ],
-      Resource: [...tables].map(table => "arn:aws:dynamodb:" + region + ":" + accountId + ":table/" + table)
+      Resource: [...tables].flatMap(table => {
+        const base = "arn:aws:dynamodb:" + region + ":" + accountId + ":table/" + table;
+        return this.parameters.globalIndexes && Object.keys(this.parameters.globalIndexes).length > 0
+          ? [base, `${base}/index/*`]
+          : [base];
+      })
     };
   }
 

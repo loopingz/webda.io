@@ -77,6 +77,10 @@ interface PendingUpload {
    * Creation time in ms
    */
   created?: number;
+  /**
+   * Temporary staging object key where the client uploads bytes prior to verification
+   */
+  stagingKey?: string;
 }
 
 /**
@@ -128,7 +132,8 @@ export class S3BinaryParameters extends CloudBinaryParameters implements AWSServ
    */
   pendingTimeout?: number;
   /**
-   * Optional allowlist of endpoints selectable through `?endpoint=` in content URLs
+   * Allowlist of endpoints selectable through `?endpoint=` in content URLs.
+   * URL-selected endpoints are rejected unless matched against this list.
    */
   allowedEndpoints?: string[];
 
@@ -194,6 +199,19 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
   private contentClients = new Map<string, S3>();
 
   /**
+   * Strip trailing slashes from an endpoint URL in linear time
+   * @param value - URL string
+   * @returns URL string without trailing slashes
+   */
+  protected stripTrailingSlashes(value: string): string {
+    let end = value.length;
+    while (end > 0 && value.charCodeAt(end - 1) === 47) {
+      end--;
+    }
+    return end === value.length ? value : value.slice(0, end);
+  }
+
+  /**
    * Use this service's region with the URL-selected endpoint and credential profile.
    * @param endpoint - optional URL-selected endpoint
    * @param credential - optional configured credential profile
@@ -203,6 +221,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
     if (!endpoint && !credential) {
       return this._s3;
     }
+    let normalizedEndpoint = endpoint;
     if (endpoint) {
       let parsed: URL;
       try {
@@ -213,11 +232,24 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
       if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.username || parsed.password) {
         throw new WebdaError.BadRequest("Invalid S3 content endpoint URL");
       }
-      if (this.parameters.allowedEndpoints && !this.parameters.allowedEndpoints.includes(endpoint)) {
+      normalizedEndpoint = this.stripTrailingSlashes(endpoint);
+      const allowed = this.parameters.allowedEndpoints;
+      const isAllowed =
+        Array.isArray(allowed) &&
+        allowed.some(entry => {
+          const clean = this.stripTrailingSlashes(entry);
+          if (clean === normalizedEndpoint) return true;
+          try {
+            return new URL(clean).origin === parsed.origin && parsed.pathname === "/";
+          } catch {
+            return false;
+          }
+        });
+      if (!isAllowed) {
         throw new WebdaError.BadRequest("S3 content endpoint is not in allowedEndpoints");
       }
     }
-    const cacheKey = JSON.stringify([endpoint, credential]);
+    const cacheKey = JSON.stringify([normalizedEndpoint, credential]);
     let client = this.contentClients.get(cacheKey);
     if (!client) {
       let credentials = this._s3Config.credentials;
@@ -230,8 +262,12 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
       client = new S3({
         ...this._s3Config,
         credentials,
-        ...(endpoint ? { endpoint, forcePathStyle: true } : {})
+        ...(normalizedEndpoint ? { endpoint: normalizedEndpoint, forcePathStyle: true } : {})
       });
+      // Cap cached clients so distinct combinations cannot grow memory unboundedly
+      if (this.contentClients.size >= 32) {
+        this.contentClients.delete(this.contentClients.keys().next().value!);
+      }
       this.contentClients.set(cacheKey, client);
     }
     return client;
@@ -484,9 +520,10 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
     const uuid = object.getUUID();
     const store = useModelId(object.constructor);
     const base64String = Buffer.from(body.hash, "hex").toString("base64");
+    const stagingKey = posix.join(this.parameters.prefix || "", "_staging", crypto.randomUUID());
     const params: Record<string, any> = {
       Bucket: this.parameters.bucket,
-      Key: this._getKey(body.hash),
+      Key: stagingKey,
       ContentType: "application/octet-stream",
       ContentMD5: base64String
     };
@@ -542,10 +579,10 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
         return;
       }
     }
-    // New content, or existing data without a matching proof (a hash alone never attaches): the signed PUT binds the
-    // bytes to the announced hash (Content-MD5). Nothing is attached until the client declares the upload complete
-    // and the stored bytes are verified against the announced hash and challenge (completeUpload)
-    await this.putPendingMarker(object, property, body);
+    // New content, or existing data without a matching proof (a hash alone never attaches): stage the upload to a
+    // unique staging key so an existing `<hash>/data` can never be overwritten before verification (MD5 collision
+    // protection) and unuploaded pending markers never probe existing objects.
+    await this.putPendingMarker(object, property, body, stagingKey);
     return upload();
   }
 
@@ -593,15 +630,22 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
    * @param object - the model owning the binary
    * @param property - the binary attribute
    * @param body - the announced binary information
+   * @param stagingKey - temporary staging object key where the client uploads bytes prior to verification
    */
-  protected async putPendingMarker(object: CoreModel, property: string, body: BinaryFileInfo): Promise<void> {
+  protected async putPendingMarker(
+    object: CoreModel,
+    property: string,
+    body: BinaryFileInfo,
+    stagingKey?: string
+  ): Promise<void> {
     const info: PendingUpload = {
       name: body.name,
       size: typeof body.size === "number" ? body.size : undefined,
       mimetype: body.mimetype,
       challenge: body.challenge,
       metadata: body.metadata,
-      created: Date.now()
+      created: Date.now(),
+      ...(stagingKey ? { stagingKey } : {})
     };
     await this._s3.putObject({
       Bucket: this.parameters.bucket,
@@ -638,14 +682,14 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
   }
 
   /**
-   * Hash the stored data the way clients do: md5 of the bytes, and md5 of "WEBDA" + the bytes (the challenge)
-   * @param hash - the binary hash
+   * Hash a stored S3 object the way clients do: md5 of the bytes, and md5 of "WEBDA" + the bytes (the challenge)
+   * @param key - the S3 object key
    * @returns the computed hash and challenge
    */
-  protected async hashStoredData(hash: string): Promise<{ hash: string; challenge: string }> {
+  protected async hashStoredKey(key: string): Promise<{ hash: string; challenge: string }> {
     const md5 = crypto.createHash("md5");
     const challenge = crypto.createHash("md5").update("WEBDA");
-    for await (const chunk of await this.getContent(this.getContentUrl(this._getKey(hash)))) {
+    for await (const chunk of await this.getContent(this.getContentUrl(key))) {
       const buffer = Buffer.from(chunk);
       md5.update(buffer);
       challenge.update(buffer);
@@ -654,13 +698,23 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
   }
 
   /**
+   * Hash the stored data the way clients do: md5 of the bytes, and md5 of "WEBDA" + the bytes (the challenge)
+   * @param hash - the binary hash
+   * @returns the computed hash and challenge
+   */
+  protected async hashStoredData(hash: string): Promise<{ hash: string; challenge: string }> {
+    return this.hashStoredKey(this._getKey(hash));
+  }
+
+  /**
    * Attach a direct upload once the client declares it finished
    *
-   * The pending marker written by the challenge is required (404 otherwise) and the data object must exist (412
-   * otherwise, the marker stays so the client can retry). The data must match the declared size and
-   * `maxUploadSize`, and its bytes the announced hash and challenge (the proof of possession, computed here from the
-   * stored bytes): otherwise 400, the marker and the unused data are removed. Then the proof of possession (server
-   * computed) and the usage marker are written and the binary is attached.
+   * The pending marker written by the challenge is required (404 otherwise) and the staged object must exist (412
+   * otherwise, the marker stays so the client can retry). The staged bytes must match the declared size,
+   * `maxUploadSize`, and the announced hash and challenge (computed server-side from the staged bytes). If
+   * `<hash>/data` already exists with different content (e.g. an MD5 collision), 409 Conflict is returned without
+   * overwriting the existing object. Otherwise the staged bytes are promoted to `<hash>/data`, the proof and usage
+   * markers are written, and the binary is attached.
    *
    * @override
    * @param object - the model owning the binary
@@ -679,15 +733,33 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
     if (!pending) {
       throw new WebdaError.NotFound("No pending upload");
     }
-    const data = await this._getS3(hash);
+    const cleanupStaging = async () => {
+      if (pending.stagingKey) {
+        await this._s3.deleteObject({ Bucket: this.parameters.bucket, Key: pending.stagingKey });
+      }
+    };
+    const reject = async (message: string, status: "badRequest" | "conflict" = "badRequest"): Promise<never> => {
+      await this._s3.deleteObject({ Bucket: this.parameters.bucket, Key: pendingKey });
+      await cleanupStaging();
+      if (!pending.stagingKey) {
+        await this.deleteUnusedData(hash);
+      }
+      throw status === "conflict" ? new WebdaError.Conflict(message) : new WebdaError.BadRequest(message);
+    };
+    if (typeof pending.challenge !== "string" || pending.challenge === "") {
+      await reject("No challenge announced");
+    }
+    const targetKey = pending.stagingKey ?? this._getKey(hash);
+    const data = pending.stagingKey ? await this.exists(pending.stagingKey) : await this._getS3(hash);
     if (!data) {
+      // A concurrent completion may already have promoted, linked, and cleaned up the staging key
+      const fresh = await object.getRepository().get(object.getPrimaryKey());
+      if (fresh && this.isLinked(<any>fresh, property, hash) && (await this._exists(hash))) {
+        await this._s3.deleteObject({ Bucket: this.parameters.bucket, Key: pendingKey });
+        return;
+      }
       throw new WebdaError.PreconditionFailed("Upload not found");
     }
-    const reject = async (message: string) => {
-      await this._s3.deleteObject({ Bucket: this.parameters.bucket, Key: pendingKey });
-      await this.deleteUnusedData(hash);
-      throw new WebdaError.BadRequest(message);
-    };
     const max = this.parameters.maxUploadSize;
     if (
       (typeof pending.size === "number" && data.ContentLength !== pending.size) ||
@@ -695,12 +767,45 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
     ) {
       await reject("Uploaded size does not match");
     }
-    if (typeof pending.challenge !== "string" || pending.challenge === "") {
-      await reject("No challenge announced");
-    }
-    const computed = await this.hashStoredData(hash);
+    const computed = await this.hashStoredKey(targetKey);
     if (computed.hash !== hash || computed.challenge !== normalizeHash(pending.challenge)) {
       await reject("Uploaded content does not match the challenge");
+    }
+    if (pending.stagingKey) {
+      const existingData = await this._getS3(hash);
+      if (existingData) {
+        const proofExists = await this.exists(this._getKey(hash, this.proofMarker(computed.challenge)));
+        if (!proofExists) {
+          const existingComputed = await this.hashStoredData(hash);
+          if (existingComputed.challenge !== computed.challenge) {
+            await reject("Stored binary proof does not match", "conflict");
+          }
+        }
+      } else {
+        // Promote verified staged bytes to `<hash>/data` without overwriting concurrent writers
+        const copySource = `${this.parameters.bucket}/${pending.stagingKey
+          .split("/")
+          .map(s => encodeURIComponent(s))
+          .join("/")}`;
+        try {
+          await this._s3.copyObject({
+            Bucket: this.parameters.bucket,
+            CopySource: copySource,
+            Key: this._getKey(hash),
+            IfNoneMatch: "*"
+          });
+        } catch (err: any) {
+          const code = err?.$metadata?.httpStatusCode;
+          if (code === 412 || err?.name === "PreconditionFailed") {
+            const existingComputed = await this.hashStoredData(hash);
+            if (existingComputed.challenge !== computed.challenge) {
+              await reject("Stored binary proof does not match", "conflict");
+            }
+          } else {
+            throw err;
+          }
+        }
+      }
     }
     await this.putMarker(hash, this.proofMarker(computed.challenge), "proof");
     const model = useModelId(object.constructor);
@@ -715,6 +820,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
       metadata: pending.metadata ?? {}
     });
     await this._s3.deleteObject({ Bucket: this.parameters.bucket, Key: pendingKey });
+    await cleanupStaging();
   }
 
   /**
@@ -817,6 +923,9 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
           return;
         }
         await this._s3.deleteObject({ Bucket: this.parameters.bucket, Key });
+        if (pending.stagingKey) {
+          await this._s3.deleteObject({ Bucket: this.parameters.bucket, Key: pending.stagingKey });
+        }
         removed++;
         await this.deleteUnusedData(Key.substring(prefix.length).split("/")[0]);
       },
@@ -1155,18 +1264,14 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
         "s3:GetObject",
         "s3:GetObjectAcl",
         "s3:GetObjectTagging",
-        "s3:GetObjectTorrent",
         "s3:GetObjectVersion",
         "s3:GetObjectVersionAcl",
         "s3:GetObjectVersionTagging",
-        "s3:GetObjectVersionTorrent",
         "s3:ListBucket",
         "s3:ListBucketMultipartUploads",
         "s3:ListBucketVersions",
         "s3:ListMultipartUploadParts",
-        "s3:PutBucketAcl",
         "s3:PutObject",
-        "s3:PutObjectAcl",
         "s3:RestoreObject"
       ],
       Resource: [`arn:aws:s3:::${this.parameters.bucket}`, `arn:aws:s3:::${this.parameters.bucket}/*`]
@@ -1188,6 +1293,15 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
     resources[this.getName() + "Bucket"] = {
       Type: "AWS::S3::Bucket",
       Properties: {
+        PublicAccessBlockConfiguration: {
+          BlockPublicAcls: true,
+          BlockPublicPolicy: true,
+          IgnorePublicAcls: true,
+          RestrictPublicBuckets: true
+        },
+        BucketEncryption: {
+          ServerSideEncryptionConfiguration: [{ ServerSideEncryptionByDefault: { SSEAlgorithm: "AES256" } }]
+        },
         ...this.parameters.CloudFormation.Bucket,
         BucketName: this.parameters.bucket,
         Tags: deployer.getDefaultTags(this.parameters.CloudFormation.Bucket.Tags)

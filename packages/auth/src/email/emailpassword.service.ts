@@ -6,6 +6,7 @@ import {
   Ident,
   type AbstractMailer,
   isWebContext,
+  MAX_PASSWORD_BYTES,
   MemoryStore,
   markChanged,
   networkPrefix,
@@ -20,6 +21,7 @@ import {
   registerPasswordPolicy,
   registerPasswordThrottle,
   runAsSystem,
+  runWithin,
   saveWhen,
   SecureCookie,
   Store,
@@ -333,7 +335,18 @@ export class EmailPasswordProvider<T extends EmailPasswordParameters = EmailPass
     registerPasswordPolicy(
       verifierName
         ? { validate: (p, u) => useDynamicService<any>(verifierName).validate(p, u) }
-        : { validate: async p => regexp.test(p) }
+        : {
+            validate: async p => {
+              if (typeof p !== "string" || Buffer.byteLength(p, "utf8") > MAX_PASSWORD_BYTES) {
+                return false;
+              }
+              return runWithin(
+                100,
+                () => regexp.test(p),
+                () => new WebdaError.BadRequest("Password policy evaluation timed out")
+              );
+            }
+          }
     );
     registerPasswordHashing(hashing);
     registerPasswordThrottle(this.attemptThrottle(throttle));

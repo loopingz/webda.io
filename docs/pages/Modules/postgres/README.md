@@ -68,6 +68,23 @@ Or rely on libpq environment variables (`PGHOST`, `PGPORT`, `PGDATABASE`, `PGUSE
 | `transaction`          | `"none"` \| `"operation"`      | `"none"`           | No       | One transaction per operation, see [Transactions](#transactions)                           |
 | `transactionIsolation` | string                         | `"READ COMMITTED"` | No       | Isolation level of the transactions                                                        |
 
+The parameters that `Webda/PostgresStore` has as [every store](../core/Stores.md):
+
+<!-- webda-parameters: postgres Webda/PostgresStore only=aggregationFallback,groupReads,maxGroups,slowQueryLogLevel,slowQueryMaxLength,slowQueryThreshold,strict,typeCheck -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `aggregationFallback` | "allow" \| "warn" \| "deny" | `"warn"` | What to do when an aggregation on this store cannot run natively and must stream every matching object through memory |
+| `groupReads` | boolean | `true` | Read with one request the links and references to the models of this store that are resolved in the same tick |
+| `maxGroups` | number | `10000` | Maximum number of groups an aggregation may produce without LIMIT (or in memory) |
+| `slowQueryLogLevel` | "ERROR" \| "WARN" \| "INFO" \| "DEBUG" \| "TRACE" | `"WARN"` | Log level used for slow queries |
+| `slowQueryMaxLength` | number | `1024` | Maximum length of the query string written to logs / events (longer queries are truncated) |
+| `slowQueryThreshold` | number | `30000` | Duration in ms above which a query is considered slow. Set to 0 to disable slow query detection. |
+| `strict` | boolean | `false` | Allow to load object that does not have the type data |
+| `typeCheck` | object | — | Startup check of the stored types: one WARN listing the legacy, untyped and unknown types found |
+
+<!-- /webda-parameters -->
+
 ## Schemas and views
 
 `table` and the values of `tables` can name a schema: `whale.registry`, or `"whale"."My.Table"` for names
@@ -117,6 +134,23 @@ API. It is never the `Registry` and only stores listed models.
 | `allowIncompatible`  | string[]                                    | `[]`         | Elements whose blocking changes against a live version are accepted (`BLOCK` becomes a forced `WARN`)                                                                               |
 | `versionHeartbeat`   | number                                      | `60`         | Seconds between two heartbeats of the version, `0` for none                                                                                                                         |
 | `versionTtl`         | number                                      | `600`        | Seconds after its last heartbeat a version still counts as live                                                                                                                     |
+
+The parameters that `Webda/PostgresRelationalStore` has as [every store](../core/Stores.md):
+
+<!-- webda-parameters: postgres Webda/PostgresRelationalStore only=aggregationFallback,groupReads,maxGroups,slowQueryLogLevel,slowQueryMaxLength,slowQueryThreshold,strict,typeCheck -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `aggregationFallback` | "allow" \| "warn" \| "deny" | `"warn"` | What to do when an aggregation on this store cannot run natively and must stream every matching object through memory |
+| `groupReads` | boolean | `true` | Read with one request the links and references to the models of this store that are resolved in the same tick |
+| `maxGroups` | number | `10000` | Maximum number of groups an aggregation may produce without LIMIT (or in memory) |
+| `slowQueryLogLevel` | "ERROR" \| "WARN" \| "INFO" \| "DEBUG" \| "TRACE" | `"WARN"` | Log level used for slow queries |
+| `slowQueryMaxLength` | number | `1024` | Maximum length of the query string written to logs / events (longer queries are truncated) |
+| `slowQueryThreshold` | number | `30000` | Duration in ms above which a query is considered slow. Set to 0 to disable slow query detection. |
+| `strict` | boolean | `false` | Allow to load object that does not have the type data |
+| `typeCheck` | object | — | Startup check of the stored types: one WARN listing the legacy, untyped and unknown types found |
+
+<!-- /webda-parameters -->
 
 Several application versions can run on the same database (blue/green, canary): each one registers its plan as a
 `Webda/SchemaVersion` in the `Registry`, `init()` refuses a plan incompatible with a live version
@@ -245,7 +279,22 @@ again. The consumers wait on `LISTEN`/`NOTIFY` when the queue is empty, they do 
 | `heartbeatInterval`       | number  | `15000`         | Milliseconds between two checks of the `LISTEN` connection, `0` for none                          |
 | `reconnectDelay`          | number  | `500`           | Milliseconds before the `LISTEN` connection is opened again. The consumers poll while it is down  |
 
-The parameters of [every queue](../../Concepts/Services/Queues.md#worker-parameters) apply too.
+The parameters of [every queue](../../Concepts/Services/Queues.md#worker-parameters) apply too, and the ones that
+[limit the deliveries](../core/Queues.md#limit-the-deliveries) of a message:
+
+<!-- webda-parameters: postgres Webda/PostgresQueue only=deadLetterQueue,maxDeliveries,idleDelayer,maxConsumers,maxIdleDelay,workerDelayer,workerParallelism -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `deadLetterQueue` | string | — | Name of the queue service that receives the messages delivered `maxDeliveries` times without being deleted |
+| `idleDelayer` | object | `{"interval":50,"type":"exponential"}` | Delayer between two receives of the main consumer while the queue returns no message |
+| `maxConsumers` | number | `10` | Max number of queue consumers Queue will auto increase to this max number if queue is loaded and it will decrease to just one consumer if no messages are available |
+| `maxDeliveries` | number | `0` | Number of times a message is delivered before it is moved to `deadLetterQueue`, 0 for no limit |
+| `maxIdleDelay` | number | `250` | Maximum delay between two receives while the queue stays empty, in milliseconds |
+| `workerDelayer` | object | — | Delayer between two failed attempts to process messages |
+| `workerParallelism` | boolean | `true` | Define if worker should process multi message received in // |
+
+<!-- /webda-parameters -->
 
 A message of the pub/sub is a `NOTIFY`: it is delivered to the instances that are connected, and limited to 8 kB by
 PostgreSQL. Publish the key of a row for anything larger.

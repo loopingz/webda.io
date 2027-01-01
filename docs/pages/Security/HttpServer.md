@@ -121,3 +121,40 @@ server installs handlers on the process when it starts:
   failed is affected. Set `onUnhandledRejection` to `"exit"` to exit with code 1 instead, as Node.js does by default.
 
 The handlers are shared by the servers of the process: `"exit"` applies as soon as one of them asks for it.
+
+## Parameters
+
+All the parameters of `Webda/HttpServer`:
+
+<!-- webda-parameters: core Webda/HttpServer -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `autoTls` | boolean | `false` | Auto-generate a self-signed certificate on startup when `key`/`cert` aren't configured. Dev convenience: gives the main port HTTP/2 via ALPN (plus HTTP/1.1 fallback) with zero setup. Keys are written under `.webda/dev-tls/`. |
+| `cert` | string | — | TLS certificate file path |
+| `clientAuth` | "none" \| "optional" \| "require" | — | Client certificate request on the TLS port: "none" does not ask for one, "optional" asks and accepts clients without one or with an unverified one (see ClientCertificate.verified), "require" refuses the TLS handshake of clients without a certificate signed by `clientCa` |
+| `clientCa` | string \| string[] | — | CA file(s) used to verify client certificates — enables mTLS on the TLS port |
+| `clientCertHeader` | string | — | Header carrying the client certificate verified by a reverse proxy, disabled when undefined |
+| `clientCertHeaderFormat` | "traefik" \| "pem-urlencoded" \| "xfcc" | `"traefik"` | Format of `clientCertHeader` |
+| `clientCrl` | string \| string[] | — | Certificate revocation list file(s) (PEM) of the CAs of `clientCa`: a certificate they revoke is not verified, and refused with `clientAuth: "require"`. They are read again when a file changes. |
+| `connectionTimeout` | number | `300000` | Milliseconds a connection can stay without any byte received or sent before it is closed, with a request in progress or not; 0 removes the limit |
+| `defaultHeaders` | object | — | Headers added to every response, unless the application sets a header with the same name |
+| `h2c` | boolean | `false` | Run this instance as an HTTP/2 cleartext (h2c) server rather than HTTP/1.1. The resulting port accepts only prior-knowledge HTTP/2 clients (e.g. `grpcurl -plaintext`). To serve both REST (HTTP/1.1) and gRPC without TLS, configure a second HttpServer service with `h2c: true` on a separate port. |
+| `headersTimeout` | number | — | Milliseconds a client has to send the headers of a request (HTTP/1) |
+| `healthDetails` | boolean | `false` | Name the services that failed to start in the answer of `healthPath` (`failed`) |
+| `healthPath` | string | — | Path of the readiness and liveness probe, disabled when unset |
+| `http2` | boolean | — | Enable HTTP/2 (default: true when key+cert provided) Set to false for HTTPS without HTTP/2 |
+| `keepAliveTimeout` | number | — | Milliseconds an idle connection is kept open between two requests (HTTP/1) |
+| `key` | string | — | TLS key file path — enables HTTPS or HTTP/2 |
+| `maxConcurrentStreams` | number | `250` | Most requests one HTTP/2 connection may have in progress at the same time (HTTP/2 streams, gRPC calls included): the client is told the limit and a stream above it is refused |
+| `maxConnections` | number | — | Connections accepted at the same time, the next ones are refused |
+| `maxRequestsPerSocket` | number | `10000` | Requests served on one connection before it is closed (HTTP/1); 0 removes the limit |
+| `onUnhandledRejection` | "log" \| "exit" | `"log"` | What the process does with a promise rejected without a handler: `log` it and keep serving, or `exit` |
+| `port` | number | — | Port to listen on |
+| `requestLimit` | string \| number | `"10M"` | Will not try to parse request bigger than this (bytes, or a size string like `"10M"` / `"10 MB"`) |
+| `requestTimeout` | number | `60000` | Will not take more than this to read a request (unit: milliseconds) |
+| `shutdownGracePeriod` | number | `10000` | Milliseconds the server waits for its in-flight requests when it stops, before closing their connections |
+| `trustedProxies` | string[] | `[]` | Trust this reverse proxies |
+| `upgradeTimeout` | number | `10000` | Milliseconds given to answer a protocol upgrade (WebSocket) before its connection is closed; 0 removes the limit |
+
+<!-- /webda-parameters -->

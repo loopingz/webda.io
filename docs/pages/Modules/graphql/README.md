@@ -183,7 +183,19 @@ An error reaches the client as it would over REST: the HTTP errors of the framew
 | `limits` | see [Limits of a request](#limits-of-a-request) | What one request may ask for |
 | `maxOperationsPerRequest` | `10` | Most operations of a query, a mutation or one event of a subscription: objects read, lists and totals queried, model mutations, `@Operation()` calls. Raise it if your clients batch more mutations in one request ([details](Subscriptions.md)) |
 | `userModel` | `User` | Short name of the User model for `me` query |
-| `nameTransfomer` | `PascalCase` | Case of the names of the models in the fields of the schema: `camelCase`, `PascalCase`, `snake_case`... |
+
+`GraphQLService` is a `DomainService`: it also has these parameters of the
+[exposure of the models](../core/Routing.md), with its own default for `nameTransfomer`:
+
+<!-- webda-parameters: graphql Webda/GraphQLService only=nameTransfomer,operationNaming,queryMethod -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `nameTransfomer` | "none" \| "camelCase" \| "ENV_VAR" \| "snake_case" \| "PascalCase" \| "kebab-case" \| "UPPERCASE" \| "lowercase" | `"PascalCase"` | Case of the names of the models in the fields of the schema |
+| `operationNaming` | "mixed" \| "singular" \| "plural" | `"mixed"` | Naming mode for model operation IDs |
+| `queryMethod` | "PUT" \| "GET" | `"PUT"` | Method used for query objects |
+
+<!-- /webda-parameters -->
 
 ### See also
 

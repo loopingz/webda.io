@@ -126,6 +126,19 @@ SAS URLs use a shared key when the connection string contains one, or an Entra u
 
 For Azurite, use `connectionString: "UseDevelopmentStorage=true"`, `createContainer: true`, and `serviceVersion: "2023-11-03"` when its supported API version predates the SDK. Development connection strings may also provide a `BlobEndpoint`. Keep the container private.
 
+The other parameters of `Webda/AzureBlobBinary`:
+
+<!-- webda-parameters: azure Webda/AzureBlobBinary only=contentStorage,maxBinaries,maxFileSize,maxUploadSize -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `contentStorage` | object | — | Content storage |
+| `maxBinaries` | number | `100` | Maximum number of binaries a collection attribute (`Binaries`) holds, when the attribute of the model does not declare its own with `@maxItems` |
+| `maxFileSize` | string \| number | `"10 MB"` | Define the maximum filesize to accept as direct upload (in bytes, or a size string like `"10M"` / `"10 MB"`) |
+| `maxUploadSize` | string \| number | `"100 MB"` | Maximum size accepted for a direct-to-bucket upload (in bytes, or a size string like `"2 GB"`): the challenge must then announce a `size` within it |
+
+<!-- /webda-parameters -->
+
 ### Cosmos DB
 
 `CosmosStore` uses the NoSQL API and a serializer envelope to preserve dates, behaviors and concrete model types. `key` accepts a `SecretString`; without it the SDK uses Entra authentication. `createIfNotExists` defaults to `false`; `throughput` optionally configures container RU/s when creating it.
@@ -138,6 +151,23 @@ Supported WebdaQL filters are `=`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, array `CONT
 
 The resource contributor creates the SQL database/container under the account named by `endpoint` and assigns the **Cosmos data-plane** Built-in Data Contributor role. Provision the account itself separately or through the deployer's `customResources`.
 
+The parameters that `Webda/CosmosStore` has as [every store](../core/Stores.md):
+
+<!-- webda-parameters: azure Webda/CosmosStore only=aggregationFallback,groupReads,maxGroups,slowQueryLogLevel,slowQueryMaxLength,slowQueryThreshold,strict,typeCheck -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `aggregationFallback` | "allow" \| "warn" \| "deny" | `"warn"` | What to do when an aggregation on this store cannot run natively and must stream every matching object through memory |
+| `groupReads` | boolean | `true` | Read with one request the links and references to the models of this store that are resolved in the same tick |
+| `maxGroups` | number | `10000` | Maximum number of groups an aggregation may produce without LIMIT (or in memory) |
+| `slowQueryLogLevel` | "ERROR" \| "WARN" \| "INFO" \| "DEBUG" \| "TRACE" | `"WARN"` | Log level used for slow queries |
+| `slowQueryMaxLength` | number | `1024` | Maximum length of the query string written to logs / events (longer queries are truncated) |
+| `slowQueryThreshold` | number | `30000` | Duration in ms above which a query is considered slow. Set to 0 to disable slow query detection. |
+| `strict` | boolean | `false` | Allow to load object that does not have the type data |
+| `typeCheck` | object | — | Startup check of the stored types: one WARN listing the legacy, untyped and unknown types found |
+
+<!-- /webda-parameters -->
+
 ### Service Bus
 
 Both services accept `namespace`, optional `connectionString` (`SecretString`), and `createIfNotExists` (default `false`). Queue settings include `queue`, `maxMessages` (10), `maxWaitTimeInMs` (1000), and `maxPendingMessages` (1000).
@@ -147,6 +177,20 @@ Both services accept `namespace`, optional `connectionString` (`SecretString`), 
 `ServiceBusPubSub` publishes JSON to `topic`. A configured `subscription` is shared and is never deleted by shutdown. Omitting it creates a unique temporary subscription per consumer with five-minute idle expiry. Successful callbacks complete messages; failed callbacks abandon them. Cancellation waits for receiver creation and closes it, then deletes only its own temporary subscription.
 
 Contributors create messaging entities in an existing namespace and grant Data Sender/Data Receiver. Temporary subscriptions also need topic-scoped Data Owner for their management operations. Runtime `createIfNotExists` needs management privileges; production deployments normally create entities through ARM instead.
+
+The parameters that `Webda/ServiceBusQueue` has as [every queue](../../Concepts/Services/Queues.md#worker-parameters):
+
+<!-- webda-parameters: azure Webda/ServiceBusQueue only=idleDelayer,maxConsumers,maxIdleDelay,workerDelayer,workerParallelism -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `idleDelayer` | object | `{"interval":50,"type":"exponential"}` | Delayer between two receives of the main consumer while the queue returns no message |
+| `maxConsumers` | number | `10` | Max number of queue consumers Queue will auto increase to this max number if queue is loaded and it will decrease to just one consumer if no messages are available |
+| `maxIdleDelay` | number | `250` | Maximum delay between two receives while the queue stays empty, in milliseconds |
+| `workerDelayer` | object | — | Delayer between two failed attempts to process messages |
+| `workerParallelism` | boolean | `true` | Define if worker should process multi message received in // |
+
+<!-- /webda-parameters -->
 
 ### Key Vault configuration and encryption
 
@@ -202,6 +246,113 @@ For traces and metrics, reuse `@webda/otel` and an OTLP collector with Azure Mon
 ## Deployers
 
 `Webda/AzureContainerAppsDeployer` builds an OCI image and deploys its digest with ARM. `Webda/AzureFunctionsPackager` creates a deterministic Functions archive, and `Webda/AzureFunctionsDeployer` deploys it to Node 22 Flex Consumption through OneDeploy. See the [Azure deployment guide](https://webda.io/docs/Deployments/Azure).
+
+The parameters of `Webda/AzureContainerAppsDeployer`:
+
+<!-- webda-parameters: azure Webda/AzureContainerAppsDeployer -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `allowedRegistryHosts` | string[] | — | Hosts, other than a registry, that it may redirect to or name as its token service: an exact name, or `*.example.com` for the sub-domains of a name |
+| `allowedRegistryNetworks` | string[] | — | Networks those hosts may be in on top of the public addresses, in CIDR notation: `10.0.0.0/8` |
+| `baseImage` | string | `"node:26-slim"` | Base image, `scratch` for none |
+| `clientId` | string | — | Client ID |
+| `clientSecret` | string | — | Client secret |
+| `cmd` | string[] | `["serve","--bind","0.0.0.0"]` | Command of the image, the arguments of the entrypoint |
+| `containerApp` | object | — | Container app |
+| `createResourceGroup` | boolean | `false` | Create resource group |
+| `credentials` | object | `{}` | Credentials per registry host, they take precedence over `~/.docker/config.json` |
+| `crons` | boolean | `true` | Crons |
+| `customDomains` | object[] | — | Custom domains |
+| `customResources` | object[] \| object | — | Custom resources |
+| `deploymentName` | string | — | Deployment name |
+| `endpoint` | string | — | Endpoint |
+| `entrypoint` | string[] | — | Entrypoint of the image (defaults to `["node", "<workdir>/node_modules/@webda/core/lib/bin/cli.js"]`) |
+| `env` | object | `{"NODE_ENV":"production"}` | Environment variables |
+| `environment` | object | — | Environment |
+| `exposedPorts` | string[] | `["18080/tcp"]` | Exposed ports |
+| `image` | string | — | Repository to push to, without tag: `ghcr.io/my-org/my-app` |
+| `insecureRegistries` | string[] | `[]` | Registries reached over plain http, `localhost` and `127.0.0.1` always are |
+| `labels` | object | `{}` | Labels, added to the default OCI ones (version, revision, source, title) |
+| `location` | string | `"westeurope"` | Location |
+| `logAnalytics` | boolean \| object | — | Log analytics |
+| `mtime` | number | — | Modification time of the files and creation time of the image, in seconds (defaults to the `SOURCE_DATE_EPOCH` environment variable, or `0`) |
+| `output` | string | — | Output of `container build`: an OCI layout folder, or a tar archive when ending with `.tar` |
+| `package` | object | `{}` | Options of the application packaging |
+| `platforms` | string[] | `["linux/amd64"]` | Platforms to build, several platforms produce a multi-platform index |
+| `registry` | string | — | Registry |
+| `registryAuth` | "aad" \| "identity" \| "none" | `"aad"` | Registry auth |
+| `resourceGroup` | string | required | Resource group |
+| `resourceTags` | object | — | Resource tags |
+| `secrets` | object | — | Secrets |
+| `subscriptionId` | string | required | Subscription ID |
+| `tags` | string[] | `["${git.version}"]` | Tags of the image |
+| `templateOutput` | string | — | Template output |
+| `tenantId` | string | — | Tenant ID |
+| `user` | string | — | User the container runs as, the base image one by default |
+| `workdir` | string | `"/app"` | Folder of the application in the image |
+
+<!-- /webda-parameters -->
+
+The parameters of `Webda/AzureFunctionsPackager`:
+
+<!-- webda-parameters: azure Webda/AzureFunctionsPackager -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `package` | object | — | Package |
+| `triggers` | object[] | — | Triggers |
+| `zipPath` | string | `"dist/azure-functions.zip"` | Zip path |
+
+<!-- /webda-parameters -->
+
+The parameters of `Webda/AzureFunctionsDeployer`:
+
+<!-- webda-parameters: azure Webda/AzureFunctionsDeployer -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `allowedRegistryHosts` | string[] | — | Hosts, other than a registry, that it may redirect to or name as its token service: an exact name, or `*.example.com` for the sub-domains of a name |
+| `allowedRegistryNetworks` | string[] | — | Networks those hosts may be in on top of the public addresses, in CIDR notation: `10.0.0.0/8` |
+| `appSettings` | object | — | App settings |
+| `baseImage` | string | `"node:26-slim"` | Base image, `scratch` for none |
+| `clientId` | string | — | Client ID |
+| `clientSecret` | string | — | Client secret |
+| `cmd` | string[] | `["serve","--bind","0.0.0.0"]` | Command of the image, the arguments of the entrypoint |
+| `createResourceGroup` | boolean | `false` | Create resource group |
+| `credentials` | object | `{}` | Credentials per registry host, they take precedence over `~/.docker/config.json` |
+| `customResources` | object[] \| object | — | Custom resources |
+| `deploymentName` | string | — | Deployment name |
+| `deploymentTimeout` | number | `600000` | Milliseconds the deployer waits for the package to be deployed |
+| `endpoint` | string | — | Endpoint |
+| `entrypoint` | string[] | — | Entrypoint of the image (defaults to `["node", "<workdir>/node_modules/@webda/core/lib/bin/cli.js"]`) |
+| `env` | object | `{"NODE_ENV":"production"}` | Environment variables |
+| `exposedPorts` | string[] | `["18080/tcp"]` | Exposed ports |
+| `functionApp` | string | required | Function app |
+| `image` | string | — | Repository to push to, without tag: `ghcr.io/my-org/my-app` |
+| `insecureRegistries` | string[] | `[]` | Registries reached over plain http, `localhost` and `127.0.0.1` always are |
+| `labels` | object | `{}` | Labels, added to the default OCI ones (version, revision, source, title) |
+| `location` | string | `"westeurope"` | Location |
+| `maximumInstanceCount` | number | — | Maximum instance count |
+| `memory` | number | — | Memory |
+| `mtime` | number | — | Modification time of the files and creation time of the image, in seconds (defaults to the `SOURCE_DATE_EPOCH` environment variable, or `0`) |
+| `output` | string | — | Output of `container build`: an OCI layout folder, or a tar archive when ending with `.tar` |
+| `package` | object | `{}` | Options of the application packaging |
+| `plan` | string | — | Plan |
+| `platforms` | string[] | `["linux/amd64"]` | Platforms to build, several platforms produce a multi-platform index |
+| `resourceGroup` | string | required | Resource group |
+| `resourceTags` | object | — | Resource tags |
+| `storageAccount` | string | required | Storage account |
+| `subscriptionId` | string | required | Subscription ID |
+| `tags` | string[] | `["${git.version}"]` | Tags of the image |
+| `templateOutput` | string | — | Template output |
+| `tenantId` | string | — | Tenant ID |
+| `triggers` | object[] | — | Triggers |
+| `user` | string | — | User the container runs as, the base image one by default |
+| `workdir` | string | `"/app"` | Folder of the application in the image |
+| `zipPath` | string | `"dist/azure-functions.zip"` | Zip path |
+
+<!-- /webda-parameters -->
 
 The parameters of `Webda/AzureFunctionServer`, the service that serves the requests of a function app:
 

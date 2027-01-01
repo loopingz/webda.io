@@ -60,6 +60,23 @@ Set the connection URL via the `WEBDA_MONGO_URL` environment variable (recommend
 | `options` | object | `{}` | No | Additional `MongoClientOptions` passed to the driver |
 | `databaseOptions` | object | — | No | `DbOptions` passed to `client.db()` |
 
+The parameters that `Webda/MongoStore` has as [every store](../core/Stores.md):
+
+<!-- webda-parameters: mongodb Webda/MongoStore only=aggregationFallback,groupReads,maxGroups,slowQueryLogLevel,slowQueryMaxLength,slowQueryThreshold,strict,typeCheck -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `aggregationFallback` | "allow" \| "warn" \| "deny" | `"warn"` | What to do when an aggregation on this store cannot run natively and must stream every matching object through memory |
+| `groupReads` | boolean | `true` | Read with one request the links and references to the models of this store that are resolved in the same tick |
+| `maxGroups` | number | `10000` | Maximum number of groups an aggregation may produce without LIMIT (or in memory) |
+| `slowQueryLogLevel` | "ERROR" \| "WARN" \| "INFO" \| "DEBUG" \| "TRACE" | `"WARN"` | Log level used for slow queries |
+| `slowQueryMaxLength` | number | `1024` | Maximum length of the query string written to logs / events (longer queries are truncated) |
+| `slowQueryThreshold` | number | `30000` | Duration in ms above which a query is considered slow. Set to 0 to disable slow query detection. |
+| `strict` | boolean | `false` | Allow to load object that does not have the type data |
+| `typeCheck` | object | — | Startup check of the stored types: one WARN listing the legacy, untyped and unknown types found |
+
+<!-- /webda-parameters -->
+
 ## Usage
 
 ```typescript

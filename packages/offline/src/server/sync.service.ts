@@ -320,9 +320,9 @@ export class SyncService extends Service<SyncServiceParameters> {
    */
   protected counter = 0;
   /**
-   * When {@link warnLogScan} last warned, for each kind of request
+   * When {@link warnLogScan} last warned, for each kind of request, and when a push last told the log is too long
    */
-  protected logScanWarned: { pull?: number; push?: number } = {};
+  protected logScanWarned: { pull?: number; push?: number; tooLong?: number } = {};
   /**
    * Hourly retention pruning
    */
@@ -1673,7 +1673,11 @@ export class SyncService extends Service<SyncServiceParameters> {
       // Replay of a mutation already applied (lost response)
       const done = await this.appliedMutation(mutationId);
       if (done === null) {
-        this.log("WARN", "Sync.Push: the change log is too long to be searched for a mutation, index mutationId");
+        // Every mutation is rejected from then on: one line an hour tells it
+        if (Date.now() - (this.logScanWarned.tooLong ?? -Infinity) >= LOG_SCAN_WARNING_PERIOD) {
+          this.logScanWarned.tooLong = Date.now();
+          this.log("WARN", "Sync.Push: the change log is too long to be searched for a mutation, index mutationId");
+        }
         return this.rejected(mutationId, BUSY, "The change log is too long to tell whether the mutation was applied");
       }
       if (done && done.subjectModel === modelId && done.subjectKey === m.ref.key) {

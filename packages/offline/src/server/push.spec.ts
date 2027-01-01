@@ -201,16 +201,23 @@ class PushTest extends SyncTest {
       assert.strictEqual(next, undefined, "the mutations after it wait");
       assert.strictEqual((await Note.ref(note.uuid).get()).title, "a");
       assert.strictEqual(warnings().length, 1);
+      // Not for each rejected mutation: once an hour
+      assert.strictEqual((await this.push([mutation()]))[0].error.code, "BUSY");
+      assert.strictEqual(warnings().length, 1);
+      (this.sync as any).logScanWarned.tooLong -= 3600000;
+      assert.strictEqual((await this.push([mutation()]))[0].error.code, "BUSY");
+      assert.strictEqual(warnings().length, 2);
+      log.mockClear();
       // Over half of the limits: a warning, once an hour
       setScanLimits({ maxItems: 16 });
       const written = mutation();
       assert.strictEqual((await this.push([written]))[0].status, "ok");
-      assert.match(warnings()[1][1], /read \d+ entries .* push, over half of the 16 .*BUSY: index mutationId/);
+      assert.match(warnings()[0][1], /read \d+ entries .* push, over half of the 16 .*BUSY: index mutationId/);
       assert.strictEqual((await this.push([written]))[0].status, "ok", "found in the log");
-      assert.strictEqual(warnings().length, 2);
+      assert.strictEqual(warnings().length, 1);
       (this.sync as any).logScanWarned.push -= 3600000;
       assert.strictEqual((await this.push([written]))[0].status, "ok");
-      assert.strictEqual(warnings().length, 3);
+      assert.strictEqual(warnings().length, 2);
       setScanLimits();
       // A store that ends a page before its budget is followed, one that refuses the query is not
       const query = SyncChange.query.bind(SyncChange);

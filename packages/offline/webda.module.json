@@ -822,6 +822,34 @@
       ],
       "type": "object",
       "definitions": {
+        "MutationError": {
+          "additionalProperties": false,
+          "description": "Why a mutation was rejected",
+          "properties": {
+            "code": {
+              "description": "Error code",
+              "type": "string"
+            },
+            "message": {
+              "description": "Error message",
+              "type": "string"
+            },
+            "refused": {
+              "default": false,
+              "description": "Only with `BUSY`, when the model operation of the mutation asked the caller to come back later (a `429`, a ban):\nthe client sends it again however many times it is asked to wait",
+              "type": "boolean"
+            },
+            "retryAfter": {
+              "description": "Seconds to wait before sending a `refused` mutation again, when the refusal told it (its `Retry-After`)",
+              "type": "number"
+            }
+          },
+          "required": [
+            "code",
+            "message"
+          ],
+          "type": "object"
+        },
         "results[]#1": {
           "additionalProperties": false,
           "properties": {
@@ -871,7 +899,7 @@
           "additionalProperties": false,
           "properties": {
             "error": {
-              "$ref": "#/definitions/results%5B%5D%233%24error"
+              "$ref": "#/definitions/MutationError"
             },
             "mutationId": {
               "type": "string"
@@ -885,22 +913,6 @@
             "error",
             "mutationId",
             "status"
-          ],
-          "type": "object"
-        },
-        "results[]#3$error": {
-          "additionalProperties": false,
-          "properties": {
-            "code": {
-              "type": "string"
-            },
-            "message": {
-              "type": "string"
-            }
-          },
-          "required": [
-            "code",
-            "message"
           ],
           "type": "object"
         }

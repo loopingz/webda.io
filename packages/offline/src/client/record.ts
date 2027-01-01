@@ -1,5 +1,5 @@
 import type { MergeResult } from "@webda/versioning";
-import type { SyncRef } from "../protocol/index.js";
+import type { MutationError, SyncRef } from "../protocol/index.js";
 
 /**
  * Record state type definition
@@ -34,8 +34,13 @@ export interface LocalRecord {
   conflict?: { result: MergeResult<any>; ancestor: any | null };
   /** Times the server was too busy to apply the change, since its last edit */
   busy?: number;
+  /**
+   * Time (ms since the epoch) before which the change is not sent again: the server refused it and asked the caller
+   * to come back later
+   */
+  retryAt?: number;
   /** Server refusal of the last push */
-  error?: { code: string; message: string };
+  error?: MutationError;
 }
 
 /**

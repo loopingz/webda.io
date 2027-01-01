@@ -3023,8 +3023,11 @@ or that `canAct` refuses) answers the error of the subscription, where it opened
 
 - A mutation whose model operation is refused with a `429` (a caller fail2ban banned) is rejected with `BUSY` in place
   of `FORBIDDEN`, and the mutations after it have no result: the client sends them again instead of parking them in
-  `error`. A pull or a snapshot fails with the `429`. Another `HttpError` thrown by an authorizer is the error of the
-  refusal, with its message, where it was `<Operation> PermissionDenied`.
+  `error`, for as long as the ban lasts. The error of such a mutation has `refused: true`, and `retryAfter` (seconds)
+  when the refusal set a `Retry-After`: the client does not send the change before that delay (15 minutes at most), and
+  does not count these answers with the 5 attempts of a server that had no time. A pull or a snapshot fails with the
+  `429`. Another `HttpError` thrown by an authorizer is the error of the refusal, with its message, where it was
+  `<Operation> PermissionDenied`.
 - `Sync.Watch` asks `<Models>.Query` and `<Model>.Get` of the models of its scopes when it opens, as a pull does: a
   scoped token needs them, and a rule that counts the calls counts them at each connection.
 - A model a `DomainService` exposes is written through its operations only: a mutation whose operation is not

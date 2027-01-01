@@ -1340,6 +1340,24 @@ export class SyncService extends Service<SyncServiceParameters> {
   }
 
   /**
+   * The result of a mutation whose caller is asked to come back later (429): the mutation is not wrong
+   *
+   * It tells the client that it is a refusal, which lasts as long as the one who refuses decides, and the delay the
+   * refusal set as `Retry-After` on the response of the request, when it did.
+   * @param mutationId - the mutation
+   * @param error - the error of the refusal
+   * @returns a `BUSY` rejection the client sends again, however many times
+   */
+  protected comeBackLater(mutationId: string, error: Error): MutationResult {
+    const retryAfter = Number(useContext<OperationContext>().getResponseHeaders()["Retry-After"]);
+    return {
+      mutationId,
+      status: "rejected",
+      error: { code: BUSY, message: error.message, refused: true, ...(retryAfter > 0 ? { retryAfter } : {}) }
+    };
+  }
+
+  /**
    * Return a conflict result
    * @param mutationId - the mutation
    * @param modelId - the model
@@ -1412,12 +1430,12 @@ export class SyncService extends Service<SyncServiceParameters> {
    * @param call - how the mutation goes through its model operation
    * @param error - the error of the operation
    * @returns a `FORBIDDEN` rejection: the one of `@Restrict` for a disabled operation. `BUSY` for a caller that is
-   * asked to come back later (429): the mutation is not wrong, the client sends it again
+   * asked to come back later (429), see {@link comeBackLater}
    */
   protected refused(m: Mutation, call: MutationCall, error: Error): MutationResult {
     call.error = error;
     call.disabled = WebdaError.isNotFound(error);
-    if (WebdaError.getErrorStatus(error) === 429) return this.rejected(m.mutationId, BUSY, error.message);
+    if (WebdaError.getErrorStatus(error) === 429) return this.comeBackLater(m.mutationId, error);
     return this.rejected(
       m.mutationId,
       "FORBIDDEN",
@@ -1722,7 +1740,7 @@ export class SyncService extends Service<SyncServiceParameters> {
       if (WebdaError.isNotFound(err)) return this.rejected(mutationId, "NOT_FOUND", "Object not found");
       if (err instanceof WebdaError.Forbidden) return this.rejected(mutationId, "FORBIDDEN", err.message);
       // Asked to come back later, by a `Webda.BeforeOperation` listener for example
-      if (WebdaError.getErrorStatus(err) === 429) return this.rejected(mutationId, BUSY, (err as Error).message);
+      if (WebdaError.getErrorStatus(err) === 429) return this.comeBackLater(mutationId, err as Error);
       if (budgetShared && (err instanceof MarkdownTooComplex || err instanceof ValidationTooComplex) && err.shared) {
         return undefined;
       }

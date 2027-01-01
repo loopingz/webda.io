@@ -5,6 +5,7 @@ import {
   Session,
   unregisterOperationAuthorizer,
   useApplication,
+  useContext,
   useCoreEvents,
   useInstanceStorage,
   useRepository,
@@ -473,9 +474,12 @@ class SyncModelOperationsTest extends SyncTest {
   async aCallerAskedToComeBackKeepsItsMutations() {
     this.expose();
     let thrown: Record<string, Error> = { "Note.Patch": new WebdaError.TooManyRequests("Access temporarily blocked") };
+    let retryAfter: string | undefined;
     this.authorizer(operationId => {
-      if (thrown[operationId]) throw thrown[operationId];
-      return true;
+      if (!thrown[operationId]) return true;
+      // As fail2ban does for a ban that ends
+      if (retryAfter) useContext().setHeader("Retry-After", retryAfter);
+      throw thrown[operationId];
     }, false);
     const keys = [1, 2].map(i => `36000000-0000-4000-8000-00000000000${i}`);
     for (const uuid of keys) await Note.create({ uuid, title: "a" } as any);
@@ -486,9 +490,19 @@ class SyncModelOperationsTest extends SyncTest {
       {
         mutationId: patches()[0].mutationId,
         status: "rejected",
-        error: { code: "BUSY", message: "Access temporarily blocked" }
+        error: { code: "BUSY", message: "Access temporarily blocked", refused: true }
       }
     ]);
+    // The delay of the refusal is the one the client waits
+    retryAfter = "120";
+    ({ results } = await this.call("Sync.Push", { mutations: patches() }));
+    assert.deepStrictEqual(
+      results.map((r: any) => r.error),
+      [{ code: "BUSY", message: "Access temporarily blocked", refused: true, retryAfter: 120 }]
+    );
+    retryAfter = undefined;
+    this.events.length = 0;
+    ({ results } = await this.call("Sync.Push", { mutations: [patches()[0]] }));
     assert.deepStrictEqual(this.names(), ["OperationRefused Note.Patch", "OperationFailure Note.Patch"]);
     assert.ok(this.events[1][2].error instanceof WebdaError.TooManyRequests);
     // Any other error an authorizer throws keeps its message
@@ -515,7 +529,7 @@ class SyncModelOperationsTest extends SyncTest {
     ({ results } = await this.call("Sync.Push", { mutations: patches() }));
     assert.deepStrictEqual(
       results.map((r: any) => r.error),
-      [{ code: "BUSY", message: "Later" }]
+      [{ code: "BUSY", message: "Later", refused: true }]
     );
     assert.deepStrictEqual((await Note.query("")).results.map(note => note.title).sort(), ["a", "a"]);
   }

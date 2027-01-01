@@ -52,17 +52,18 @@ for await (const post of Post.iterate("status = 'published'")) {
 const tags = await collect(Tag.iterate("post = ?", [post.uuid]));
 ```
 
-Without `ORDER BY`, the token of the SQL, MongoDB, DynamoDB, memory, file, Valkey and Kubernetes stores holds the last
-key: a page continues after it, and objects added or removed meanwhile do not repeat or hide others
-(`checkPagingUnderDeletes` in `@webda/core/lib/test` checks it on a repository). The SQL, MongoDB, DynamoDB and memory
-stores do not read the pages before it; the file, Valkey and Kubernetes stores list their keys for each page. The token
-of Firestore is a number of documents: a document deleted between two pages makes the next one miss a document. A
-`MemoryRepository` on a map of your own pages by key when the map lists its keys in order and has the two methods of
-`keyOrderPaging`; otherwise its token is a number of entries too.
+Without `ORDER BY`, the token of the SQL, MongoDB, DynamoDB, Firestore, memory, file, Valkey and Kubernetes stores holds
+the last key: a page continues after it, and objects added or removed meanwhile do not repeat or hide others
+(`checkPagingUnderDeletes` in `@webda/core/lib/test` checks it on a repository). The SQL, MongoDB, DynamoDB, Firestore
+and memory stores do not read the pages before it; the file, Valkey and Kubernetes stores list their keys for each page.
+A `MemoryRepository` on a map of your own pages by key when the map lists its keys in order and has the two methods of
+`keyOrderPaging`; otherwise its token is a number of entries.
 
 With `ORDER BY`, objects with the same value are sorted by primary key and the token is a number of objects: no page
 misses or repeats one while the data does not change, but each page reads and sorts the ones before it. Read a large
-table without `ORDER BY`.
+table without `ORDER BY`. Firestore is the exception: the token of an order it applies holds the sort values and the key
+of the last document read, and a page costs its own documents
+([Firestore `ORDER BY`](../gcp/README.md#firestore-order-by)).
 
 A token that does not belong to the query is refused with a `400`. The ones given by a former version still work.
 

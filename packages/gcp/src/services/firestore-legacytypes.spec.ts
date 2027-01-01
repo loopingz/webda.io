@@ -12,7 +12,7 @@ import {
 } from "@webda/core/lib/test";
 import { randomUUID } from "node:crypto";
 import { Query } from "@google-cloud/firestore";
-import { useModel } from "@webda/core";
+import { readPageToken, useModel } from "@webda/core";
 import { vi } from "vitest";
 import FireStore, { FireStoreParameters } from "./firestore.service.js";
 
@@ -272,15 +272,22 @@ class FireStoreLegacyTypesTest extends WebdaApplicationTest {
     const cost = async (repository: any, query: string) => {
       read = 0;
       const result = await repository.query(query);
-      return { read, keys: result.results.map((item: any) => item.uuid), token: result.continuationToken };
+      // The place of the next page: the values of the last document read
+      const token = result.continuationToken && JSON.parse(readPageToken(result.continuationToken, 2).after![1]);
+      return { read, keys: result.results.map((item: any) => item.uuid), token, next: result.continuationToken };
     };
     try {
       // One document per type stored, then the ones returned
-      const first = await cost(plants, "LIMIT 1");
-      assert.deepStrictEqual(first, { read: 3, keys: ["z1"], token: "t1" });
-      assert.deepStrictEqual(await cost(plants, "ORDER BY order DESC LIMIT 1"), { read: 1, keys: ["z3"], token: "t1" });
-      const second = await cost(plants, "LIMIT 2 OFFSET 't1'");
-      assert.deepStrictEqual(second, { read: 3, keys: ["z2", "z3"], token: "t3" });
+      const { next, ...first } = await cost(plants, "LIMIT 1");
+      assert.deepStrictEqual(first, { read: 3, keys: ["z1"], token: ["z1"] });
+      const { read: sorted, keys, token } = await cost(plants, "ORDER BY order DESC LIMIT 1");
+      assert.deepStrictEqual({ sorted, keys, token }, { sorted: 1, keys: ["z3"], token: [1000, "z3"] });
+      // The documents of the pages before are not read again
+      const second = await cost(plants, `LIMIT 2 OFFSET '${next}'`);
+      assert.deepStrictEqual([second.read, second.keys, second.token], [2, ["z2", "z3"], ["z3"]]);
+      // They are by a token of the versions paging by offset
+      const skipped = await cost(plants, "LIMIT 2 OFFSET 't1'");
+      assert.deepStrictEqual([skipped.read, skipped.keys, skipped.token], [3, ["z2", "z3"], ["z3"]]);
 
       // Without the index, each document is read once at most, whatever the limit
       const where = Query.prototype.where;
@@ -295,6 +302,8 @@ class FireStoreLegacyTypesTest extends WebdaApplicationTest {
           };
           query.limit = () => query;
           query.offset = () => query;
+          query.orderBy = () => query;
+          query.startAfter = () => query;
         }
         return query;
       } as any);
@@ -311,8 +320,9 @@ class FireStoreLegacyTypesTest extends WebdaApplicationTest {
         assert.strictEqual(logs.filter(message => /WARN .*index/.test(message)).length, 1, "reported once");
         assert.deepStrictEqual((await cost(plants, "ORDER BY order DESC LIMIT 1")).keys, ["z3"]);
         assert.match(logs.at(-1)!, /composite index \(__type, order DESC/);
-        // The offset of a filtered page cannot go on without the filter
+        // The offset of a filtered page cannot go on without the filter, the place of a document can
         await assert.rejects(() => plants.query("LIMIT 1 OFFSET 't1'"), /requires an index/);
+        assert.deepStrictEqual((await cost(plants, `LIMIT 1 OFFSET '${next}'`)).keys, ["z2"]);
       } finally {
         refused.mockRestore();
         backend.log = log;
@@ -322,13 +332,13 @@ class FireStoreLegacyTypesTest extends WebdaApplicationTest {
       await store.firestore.collection(table).doc("a0000x").set({ uuid: "a0000x", order: 0 });
       animals.repository.types = plants.repository.types = undefined;
       const listed = await cost(animals, "LIMIT 2");
-      assert.deepStrictEqual([listed.keys, listed.token], [["a0000", "a0000x"], "2"]);
+      assert.deepStrictEqual([listed.keys, listed.token], [["a0000", "a0000x"], ["a0000x"]]);
       assert.deepStrictEqual((await cost(animals, "LIMIT 1 OFFSET '2'")).keys, ["a0001"]);
-      assert.strictEqual((await cost(plants, "LIMIT 1")).token, "t1");
+      assert.deepStrictEqual((await cost(plants, "LIMIT 1")).token, ["z1"]);
       // Neither does a type that is not a text tell the model
       await store.firestore.collection(table).doc("a0000x").update({ __type: 12 });
       animals.repository.types = undefined;
-      assert.strictEqual((await cost(animals, "LIMIT 1")).token, "1");
+      assert.deepStrictEqual((await cost(animals, "LIMIT 1")).token, ["a0000"]);
       // A failed reading of the types is not kept
       animals.repository.types = undefined;
       spy.mockRejectedValueOnce(new Error("Unavailable"));

@@ -693,6 +693,11 @@ variable is not escaped: put its values in [parameters](../Modules/ql/Parameters
   comparing the exact SQL, or relying on the insertion order, has to be updated.
 - The `continuationToken` of a query without `ORDER BY` is no longer a number: do not compute one, send back the one of
   the page before. A former token still works.
+- On Firestore this holds with an `ORDER BY` too, when Firestore applies it: the token holds the sort values and the key
+  of the last document read, and a page starts after them instead of skipping a number of documents. A token issued
+  before the upgrade (`40`, `t40`, `n3`, `v1`) is still read as a number of documents. A subclass of
+  `FireStoreRepository` overriding `readDocuments` or `lastWithoutValue` receives where the page starts
+  (`{ offset, after }`) instead of an offset, and returns the values of the last document read instead of a count.
 - A client query reads a bounded number of items ([limits](../Modules/core/Stores.md#work-done-for-a-client-query)). A
   client must follow `continuationToken` even when a page is empty, and stop only when there is none.
 - `400` is returned to a client whose query cannot end within the limits (`ORDER BY` on a large memory store, a slow

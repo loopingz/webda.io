@@ -5,9 +5,11 @@ import {
   FieldValue,
   Filter,
   Firestore,
+  GeoPoint,
   OrderByDirection,
   Timestamp,
-  Transaction
+  Transaction,
+  VectorValue
 } from "@google-cloud/firestore";
 import {
   AlreadyExistsError,
@@ -28,6 +30,8 @@ import {
   WebdaError,
   UpdateConditionFailError,
   useModelMetadata,
+  keyToken,
+  readPageToken,
   readPatch,
   withStoredForm,
   writesOn
@@ -204,6 +208,72 @@ export function giveDatesBack(doc: any): any {
     return res;
   }
   return doc;
+}
+
+/**
+ * Continuation token of the versions paging by offset: the part of an ordered query read in two, `t` for a query
+ * filtered on the type, and the number of documents to skip
+ */
+const OFFSET_TOKEN = /^([nv]?)(t?)(\d{1,15})$/;
+
+/**
+ * A field a query is sorted by, the key of the document when `field` is not a text
+ */
+export type FireStoreOrder = { field: string | FieldPath; direction: OrderByDirection };
+
+/**
+ * Where a page starts: after the values of a document for the fields the query is sorted by, its key last, or after a
+ * number of documents for a token of the versions paging by offset
+ */
+export type FireStorePageStart = { offset: number; after?: unknown[] };
+
+/**
+ * Write a value of a document in a continuation token, with its Firestore type
+ * @param value - the value
+ * @returns what JSON keeps of it: an object has one key, naming its type
+ */
+export function toCursorValue(value: any): unknown {
+  if (value instanceof Timestamp) return { $t: [value.seconds, value.nanoseconds] };
+  if (typeof value === "number" && !Number.isFinite(value)) return { $n: String(value) };
+  if (Array.isArray(value)) return value.map(toCursorValue);
+  if (value instanceof Uint8Array) return { $b: Buffer.from(value).toString("base64") };
+  if (value instanceof GeoPoint) return { $g: [value.latitude, value.longitude] };
+  if (value instanceof DocumentReference) return { $r: value.path };
+  if (value instanceof VectorValue) return { $v: value.toArray() };
+  if (typeof value === "object" && value !== null) {
+    return { $m: Object.fromEntries(Object.entries(value).map(([key, item]) => [key, toCursorValue(item)])) };
+  }
+  return value;
+}
+
+/**
+ * Read a value written by {@link toCursorValue}
+ * @param value - the value of the token
+ * @param firestore - the client, for a reference to a document
+ * @returns the value to give to a cursor of Firestore
+ * @throws on any other value
+ */
+export function fromCursorValue(value: any, firestore: Firestore): unknown {
+  if (value === null || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(item => fromCursorValue(item, firestore));
+  const [[type, content]] = Object.entries<any>(value);
+  switch (type) {
+    case "$t":
+      return new Timestamp(content[0], content[1]);
+    case "$n":
+      return Number(content);
+    case "$b":
+      return Buffer.from(content, "base64");
+    case "$g":
+      return new GeoPoint(content[0], content[1]);
+    case "$r":
+      return firestore.doc(content);
+    case "$v":
+      return FieldValue.vector(content);
+    case "$m":
+      return Object.fromEntries(Object.entries(content).map(([key, item]) => [key, fromCursorValue(item, firestore)]));
+  }
+  throw new InvalidPageTokenError();
 }
 
 /** Field holding the identifier of the class of a document */
@@ -397,31 +467,51 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
    *
    * It stops once `limit` documents of this model were read, or when the {@link scanBudget} of a client query is
    * exhausted: with `accepts`, or among the documents of other models, there can be fewer results, or none.
-   * @param query - the Firestore query
-   * @param offset - documents of the query to skip
+   *
+   * The page after it starts after the last document read, whatever is deleted or created meanwhile.
+   * @param query - the Firestore query, sorted by `orders`
+   * @param orders - every field the query is sorted by, the key of the documents last
+   * @param start - where the page starts
    * @param limit - documents to return
    * @param accepts - the part of the query applied on the documents read, undefined when Firestore applies all of it
-   * @returns the objects, and the number of documents read or skipped when there may be more
+   * @returns the objects, and the values of the last document read for `orders` when there may be more
+   * @throws InvalidPageTokenError when `start` is not a place in this query
    */
   protected async readDocuments(
     query: FirebaseFirestore.Query<FirebaseFirestore.DocumentData>,
-    offset: number,
+    orders: FireStoreOrder[],
+    start: FireStorePageStart,
     limit: number,
     accepts?: (item: InstanceType<T>) => boolean
-  ): Promise<{ items: InstanceType<T>[]; next?: number }> {
+  ): Promise<{ items: InstanceType<T>[]; next?: unknown[] }> {
     const budget = scanBudget();
     const items: InstanceType<T>[] = [];
-    let read = offset;
+    const { offset, after } = start;
+    let from = offset ? query.offset(offset) : query;
+    if (after) {
+      const key = after[after.length - 1];
+      if (after.length !== orders.length || typeof key !== "string" || key === "") {
+        throw new InvalidPageTokenError();
+      }
+      try {
+        from = query.startAfter(...after);
+      } catch {
+        // Not the key of a document
+        throw new InvalidPageTokenError();
+      }
+    }
+    let last: DocumentSnapshot;
+    const next = () => orders.map(({ field }) => (typeof field === "string" ? last.get(field) : last.id));
     let own = 0;
     // A page of the size wanted would be one request per document when they are filtered here
     let size = accepts ? Math.max(limit, FILTERED_PAGE) : limit;
-    let page = await (offset ? query.offset(offset) : query).limit(size).get();
+    let page = await from.limit(size).get();
     // The documents skipped by an offset are read, and billed, too
     if (offset > 0) budget?.take(offset);
     for (;;) {
       if (accepts) budget?.take(page.docs.length);
       for (const doc of page.docs) {
-        read++;
+        last = doc;
         const data = doc.data();
         if (!this.belongsToModel(storedType(data))) {
           if (!accepts) budget?.take(1);
@@ -430,14 +520,14 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
         own++;
         const item = this.fromFirestore(data);
         if ((!accepts || accepts(item)) && items.push(item) >= limit) {
-          return { items, next: read };
+          return { items, next: next() };
         }
       }
       if (page.docs.length < size) {
         return { items };
       }
       if (own >= limit || budget?.exhausted) {
-        return { items, next: read };
+        return { items, next: next() };
       }
       // A small limit does not read the other models a few documents at a time
       size = Math.max(limit, FILTERED_PAGE);
@@ -791,19 +881,15 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
    * (see {@link lastWithoutValue}); the token names the part (`n` or `v`). With several fields, the query is sorted
    * here (`unsorted`).
    *
+   * A page starts after the last document the previous one read: its token holds the values of that document for the
+   * fields Firestore sorts the query by, its key last (see {@link pageStart}).
+   *
    * @param parsedQuery - the parsed WebdaQL query
    * @returns the results, the in-memory filter and the continuation token
    */
   async find(parsedQuery: WebdaQL.Query): Promise<FireStoreFindResult<InstanceType<T>>> {
-    // A page goes on with the part and the filter of the previous one: the offset of a query filtered on the type
-    // starts with `t`, after the part of an ordered query read in two
     const token = parsedQuery.continuationToken || "";
-    const [, part, typed, skipped] = /^(?:([nv]?)(t?)(\d{1,15}))?$/.exec(token) ?? [];
-    if (part === undefined && token) {
-      throw new InvalidPageTokenError();
-    }
-    const typedToken = typed === "t";
-    const offset: number = parseInt(skipped || "0");
+    const { part, typed: typedToken, ...start } = this.pageStart(token);
     const limit = parsedQuery.limit ?? 1000;
     if (limit === 0) {
       return { results: [], filter: true, continuationToken: undefined };
@@ -825,6 +911,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     toProcess = new WebdaQL.AndExpression(toProcess.children.filter(c => !(c instanceof WebdaQL.BooleanExpression)));
     const queryAttributes = new Set<string>();
     const filteredAttributes = new Set<string>();
+    const inequalities = new Set<string>();
     let hasIn = false;
     let hasContains = false;
     toProcess.children.forEach((child: WebdaQL.Expression) => {
@@ -896,6 +983,7 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
       // A date is stored as a timestamp, and compares with the ISO 8601 text of a query as that date
       const date = ["==", "<", "<=", ">", ">="].includes(operator) ? isoDate(child.value) : undefined;
       filteredAttributes.add(attribute);
+      if (!["==", "in", "array-contains"].includes(operator)) inequalities.add(attribute);
       query = date
         ? query.where(
             Filter.or(Filter.where(attribute, operator, child.value), Filter.where(attribute, operator, date))
@@ -920,13 +1008,22 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
     // Applied here on the documents read
     const steps = WebdaQL.evaluationBudget();
     const accepts = filter.children.length ? (item: InstanceType<T>) => filter.eval(item, steps) : undefined;
+    // The key of the documents makes a place of the values of one of them, in the query and without its order
+    const sortedBy = this.keyOrder(orderBy, rangeAttribute, inequalities);
+    const keyedBy = this.keyOrder([], undefined, inequalities);
     const read = async (types?: string[]): Promise<FireStoreFindResult<InstanceType<T>>> => {
-      const prefix = types ? "t" : "";
       const scoped = (scope: typeof query) => (types ? scope.where(TYPE_FIELD, "in", types) : scope);
-      const result = (results: InstanceType<T>[], next?: string): FireStoreFindResult<InstanceType<T>> => ({
+      // The fields Firestore sorts by without being asked to are named: a cursor gives a value for each of them
+      const keyed = (scope: typeof query, orders: FireStoreOrder[], applied: number = 0) =>
+        orders.slice(applied).reduce((sorted, { field, direction }) => sorted.orderBy(field, direction), scoped(scope));
+      const result = (
+        results: InstanceType<T>[],
+        place: string = "",
+        next?: unknown[]
+      ): FireStoreFindResult<InstanceType<T>> => ({
         results,
         filter: accepts ? filter : true,
-        continuationToken: next
+        continuationToken: next && keyToken([place, JSON.stringify(next.map(toCursorValue))])
       });
       const lacking = async () => {
         const [all, sorted] = await Promise.all([scoped(query).count().get(), scoped(ordered).count().get()]);
@@ -937,35 +1034,37 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
         return unsorted;
       }
       const ascending = single?.direction === "ASC";
+      const sorted = keyed(ordered, sortedBy, orderBy.length);
       let current = part || (single && !token && (await lacking()) ? (ascending ? "n" : "v") : "");
       if (!current) {
-        const { items, next } = await this.readDocuments(scoped(ordered), offset, limit, accepts);
-        return result(items, next === undefined ? undefined : `${prefix}${next}`);
+        const { items, next } = await this.readDocuments(sorted, sortedBy, start, limit, accepts);
+        return result(items, "", next);
       }
       const path = single.field.split(".");
       const empty = (item: InstanceType<T>) =>
         (WebdaQL.ComparisonExpression.getAttributeValue(item, path) ?? null) === null && (!accepts || accepts(item));
-      const valued = ascending ? scoped(ordered).startAfter(null) : scoped(ordered).endBefore(null);
+      const valued = ascending ? sorted.startAfter(null) : sorted.endBefore(null);
       const last = ascending ? "v" : "n";
       const items: InstanceType<T>[] = [];
-      for (let from = offset; ; from = 0, current = last) {
+      for (let from: FireStorePageStart = start; ; from = { offset: 0 }, current = last) {
         const size = limit - items.length;
         const page =
           current === "v"
-            ? await this.readDocuments(valued, from, size, accepts)
+            ? await this.readDocuments(valued, sortedBy, from, size, accepts)
             : ascending
-              ? await this.readDocuments(scoped(query), from, size, empty)
+              ? await this.readDocuments(keyed(query, keyedBy), keyedBy, from, size, empty)
               : await this.lastWithoutValue(parsedQuery, single.field, from, size);
         items.push(...page.items);
         if (page.next !== undefined) {
-          return result(items, `${current}${prefix}${page.next}`);
+          return result(items, current, page.next);
         }
         if (current === last) {
           return result(items);
         }
       }
     };
-    const types = !token || typedToken ? await this.queriedTypes(typedToken) : undefined;
+    // A number of documents is one of the query of the page before, filtered on the type or not
+    const types = !start.offset || typedToken ? await this.queriedTypes(typedToken) : undefined;
     if (types) {
       try {
         return await read(types);
@@ -994,27 +1093,89 @@ export class FireStoreRepository<T extends ModelClass> extends MemoryRepository<
    * Firestore has no descending scan of the keys: all these documents are read, for each of their pages.
    * @param query - the query
    * @param field - the ordered field
-   * @param offset - documents to skip
+   * @param start - where the page starts: after a key, or a number of documents
    * @param limit - documents to return
-   * @returns the documents, and the next offset when there are more
+   * @returns the documents, and the key of the last one when there are more
    * @throws ScanLimitError when the query of a client reads more than its scan budget
+   * @throws InvalidPageTokenError when `start` is not a key
    */
   protected async lastWithoutValue(
     query: WebdaQL.Query,
     field: string,
-    offset: number,
+    start: FireStorePageStart,
     limit: number
-  ): Promise<{ items: InstanceType<T>[]; next?: number }> {
+  ): Promise<{ items: InstanceType<T>[]; next?: unknown[] }> {
+    const { offset, after } = start;
+    if (after && (after.length !== 1 || typeof after[0] !== "string")) {
+      throw new InvalidPageTokenError();
+    }
+    const before = after?.[0] as string | undefined;
     const conditions = query.filter instanceof WebdaQL.AndExpression ? query.filter.children : [query.filter];
     const without = WebdaQL.parse(`${field} IS NULL`).filter;
     const all = await this.findAll({ ...query, filter: new WebdaQL.AndExpression([...conditions, without]) });
     const byKey = new Map(all.map(item => [String(this.getPrimaryKey(item as any)), item]));
-    const items = [...byKey.keys()]
+    const keys = [...byKey.keys()]
+      .filter(key => before === undefined || key < before)
       .sort()
-      .reverse()
-      .slice(offset, offset + limit)
-      .map(key => byKey.get(key)!);
-    return { items, next: all.length > offset + limit ? offset + limit : undefined };
+      .reverse();
+    const page = keys.slice(offset, offset + limit);
+    return {
+      items: page.map(key => byKey.get(key)!),
+      next: keys.length > offset + limit ? [page[page.length - 1]] : undefined
+    };
+  }
+
+  /**
+   * Read a continuation token
+   *
+   * A token holds the part of an ordered query read in two (`n`, `v` or none), and the values of the last document
+   * read by the page before. A token of the versions paging by offset is read as before: a number of documents to
+   * skip, which misses a document for each one deleted since.
+   * @param token - the token, empty for the first page
+   * @returns the part, where the page starts, and whether an offset is one of the query filtered on the type
+   * @throws InvalidPageTokenError for any other token
+   */
+  protected pageStart(token: string): FireStorePageStart & { part: string; typed: boolean } {
+    const [, place = "", typed, offset = "0"] = OFFSET_TOKEN.exec(token) ?? [];
+    if (!token || typed !== undefined) {
+      return { part: place, typed: typed === "t", offset: Number(offset) };
+    }
+    const [part, values] = readPageToken(token, 2).after!;
+    if (!["", "n", "v"].includes(part)) {
+      throw new InvalidPageTokenError();
+    }
+    try {
+      const after = (JSON.parse(values) as unknown[]).map(value => fromCursorValue(value, this.firestore));
+      return { part, typed: false, offset: 0, after };
+    } catch {
+      throw new InvalidPageTokenError();
+    }
+  }
+
+  /**
+   * Every field Firestore sorts a query by: the fields of its `ORDER BY` as {@link handleOrderBy} applies them, then
+   * the other fields it filters with an inequality, then the key of the documents, in the direction of the last field
+   * @param orderBy - the requested order
+   * @param rangeAttribute - the attribute used in a range condition if any
+   * @param inequalities - the fields Firestore filters with an inequality
+   * @returns the fields
+   */
+  protected keyOrder(
+    orderBy: WebdaQL.OrderBy[],
+    rangeAttribute: string | undefined,
+    inequalities: Set<string>
+  ): FireStoreOrder[] {
+    const fields = [...orderBy].sort((a, b) => +(b.field === rangeAttribute) - +(a.field === rangeAttribute));
+    const direction = <OrderByDirection>(fields[fields.length - 1]?.direction ?? "ASC").toLowerCase();
+    const ordered = new Set(fields.map(order => order.field));
+    return [
+      ...fields.map(order => ({ field: order.field, direction: <OrderByDirection>order.direction.toLowerCase() })),
+      ...[...inequalities]
+        .filter(field => !ordered.has(field))
+        .sort()
+        .map(field => ({ field, direction })),
+      { field: FieldPath.documentId(), direction }
+    ];
   }
 
   /**

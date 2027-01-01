@@ -215,7 +215,10 @@ listener is only attached when at least one such route exists.
   its caller is authorized (steps 1 to 3 of the [order of the checks](#order-of-the-checks)): the caller is
   authorized once, for the upgrade and the call. A call refused before that answers the upgrade with the HTTP status
   of its error (`403`, `401` without the second factor the operation asks, `404` behind a feature flag, `429` from
-  fail2ban), and emits `Webda.OperationRefused` then `Webda.OperationFailure` like any refused call. What refuses the
+  fail2ban), and emits `Webda.OperationRefused` then `Webda.OperationFailure` like any refused call. The answer has no
+  body, and the two headers of the HTTP answer that tell the client what to do next: `Retry-After` (the end of a
+  fail2ban ban) and `WWW-Authenticate` (a challenge set on the context, or `insufficient_scope` for a token whose
+  scope does not cover the operation). What refuses the
   call afterwards (a `Webda.BeforeOperation` listener, `canAct`, the method) closes the socket with `4000 + status`.
 - A plain HTTP request to the URL answers `426 Upgrade Required`.
 - Close codes: `1000` when the generator returns; `4000 + status` for any `WebdaError` with a response code (e.g.

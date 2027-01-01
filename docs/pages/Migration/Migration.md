@@ -3009,7 +3009,8 @@ caller.
 authorized: the authorizers are asked once where they were asked at the upgrade and again by the call, and a refused
 upgrade emits `Webda.OperationRefused` then `Webda.OperationFailure`. The upgrade answers the HTTP status of the
 refusal, where every refusal was a `403`: `401` without the second factor the operation asks, `429` for a caller
-fail2ban banned. An authorizer that only refused when `probe` was `false` closed the socket with `4403`: it now
+fail2ban banned, with the `Retry-After` and `WWW-Authenticate` headers the same refusal answers to an HTTP request.
+An authorizer that only refused when `probe` was `false` closed the socket with `4403`: it now
 answers the upgrade with `403`.
 
 A node opens at most `webSocketMaxSockets` (10000) of these WebSockets, a new parameter of

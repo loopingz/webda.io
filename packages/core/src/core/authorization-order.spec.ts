@@ -48,7 +48,7 @@ import { SimpleOperationContext } from "../contexts/simplecontext.js";
 import { WebdaApplicationTest } from "../test/index.js";
 import { TestApplication } from "../test/objects.js";
 import { HttpServer } from "../services/httpserver.service.js";
-import { scopeAuthorizer } from "../services/scopeauthorizer.js";
+import { InsufficientScope, scopeAuthorizer } from "../services/scopeauthorizer.js";
 import { Service } from "../services/service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { Session } from "../session/session.js";
@@ -584,6 +584,78 @@ class AuthorizationOrderTest extends WebdaApplicationTest {
       ws.on("error", reject);
     });
     return { received, code };
+  }
+
+  @test
+  async aRefusedUpgradeTellsWhatItsHttpAnswerTells() {
+    let refuse: (context: any) => never;
+    const authorizer: OperationAuthorizer = async context => refuse(context);
+    registerOperationAuthorizer(authorizer, { needsInput: false });
+    this.authorizers.push(authorizer);
+    /**
+     * @param path - the path of a bidirectional operation, or of an HTTP route
+     * @returns the status and the headers of the answer
+     */
+    const answer = (path: string) =>
+      new Promise<{ status: number; headers: http.IncomingHttpHeaders }>((resolve, reject) => {
+        if (path !== "/order/echo") {
+          const headers = { "content-type": "application/json" };
+          const req = http.request({ host: "127.0.0.1", port: this.port, method: "PUT", path, headers }, res => {
+            res.resume();
+            resolve({ status: res.statusCode!, headers: res.headers });
+          });
+          req.on("error", reject);
+          return req.end(BODIES.valid);
+        }
+        const ws = new WebSocket(`ws://127.0.0.1:${this.port}${path}`);
+        ws.on("unexpected-response", (_request, res) => resolve({ status: res.statusCode!, headers: res.headers }));
+        ws.on("error", reject);
+      });
+    /**
+     * @param status - the expected status
+     * @param name - a header
+     * @param value - its expected value on both answers
+     */
+    const both = async (status: number, name: string, value: string | undefined) => {
+      for (const path of ["/order/run", "/order/echo"]) {
+        const { status: answered, headers } = await answer(path);
+        assert.strictEqual(answered, status, path);
+        assert.strictEqual(headers[name], value, path);
+      }
+    };
+    // A ban that ends
+    refuse = context => {
+      context.setHeader("Retry-After", "120");
+      context.setHeader("X-Reason", "ban");
+      throw new WebdaError.TooManyRequests("Access temporarily blocked");
+    };
+    await both(429, "retry-after", "120");
+    // Nothing else of the context is answered to an upgrade
+    assert.strictEqual((await answer("/order/echo")).headers["x-reason"], undefined);
+    // A challenge, whatever the case of its name
+    refuse = context => {
+      context.setHeader("www-authenticate", 'Bearer realm="app"');
+      throw new WebdaError.Unauthorized("Login first");
+    };
+    await both(401, "www-authenticate", 'Bearer realm="app"');
+    refuse = () => {
+      throw new InsufficientScope("Order.Run");
+    };
+    await both(403, "www-authenticate", 'Bearer error="insufficient_scope", scope="Order.Run"');
+    // A refusal that tells nothing more
+    refuse = () => {
+      throw new WebdaError.TooManyRequests("Blocked");
+    };
+    await both(429, "retry-after", undefined);
+    // A value that would end the headers of the answer is left out
+    refuse = context => {
+      context.responseHeaders["Retry-After"] = "1\r\nX-Injected: 1";
+      throw new WebdaError.TooManyRequests("Blocked");
+    };
+    assert.deepStrictEqual(
+      Object.keys((await answer("/order/echo")).headers).filter(name => /retry|injected/.test(name)),
+      []
+    );
   }
 
   @test

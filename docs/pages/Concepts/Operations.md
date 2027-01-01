@@ -327,17 +327,32 @@ The method is called with the values it was sent: only what the listeners, the a
 
 The name decides for a parameter of a service operation: one that holds a secret under another name (`pin`, `code`) is not masked. Name it after what it is (`pinSecret`).
 
-Example of a `"delegate"` operation:
+Example of a `"delegate"` operation of a service (`dryRun` is an option of `@Operation`, not of the `@Action` of a
+model):
 
-```ts fragment
-@Operation({ dryRun: "delegate" })
-async migrate(): Promise<MigrationReport> {
-  const dry = useDryRun();
-  // ...compute the migration plan...
-  if (!dry) {
-    await this.apply(plan);
+```ts
+import { Operation, Service, useDryRun } from "@webda/core";
+
+class MigrationService extends Service {
+  @Operation({ dryRun: "delegate" })
+  async migrate(): Promise<{ changes: string[]; applied: boolean }> {
+    const changes = await this.plan();
+    const applied = !useDryRun();
+    if (applied) {
+      await this.apply(changes);
+    }
+    return { changes, applied };
   }
-  return report;
+
+  /** Compute the migration plan: it writes nothing */
+  async plan(): Promise<string[]> {
+    return [];
+  }
+
+  /** Write the changes of the plan */
+  async apply(changes: string[]): Promise<void> {
+    this.log("INFO", `${changes.length} changes applied`);
+  }
 }
 ```
 

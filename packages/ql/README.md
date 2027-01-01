@@ -139,7 +139,9 @@ A `SELECT` with aggregate functions or `GROUP BY` parses into an `AggregationQue
 same AST `toAggregationQuery()` builds from the object form used by `Model.aggregate()`. Stores translate it
 natively, or stream objects through the in-memory `Aggregator`.
 
-```typescript fragment
+```typescript
+import * as WebdaQL from "@webda/ql";
+
 const q = WebdaQL.parse("SELECT status, COUNT(*) AS n, SUM(points) AS total GROUP BY status ORDER BY total DESC");
 q.aggregation.metrics; // { n: { fn: "COUNT" }, total: { fn: "SUM", field: "points" } }
 ```

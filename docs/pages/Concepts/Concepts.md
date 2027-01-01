@@ -69,7 +69,9 @@ If the Service is not designed to be extend of reused the `@Route` annotation is
 
 If you plan to reuse your component, it might be a good idea to make its routes configurable to avoid any conflicts.
 
-```ts fragment title="src/myservice.ts"
+```ts title="src/myservice.ts"
+import { Service, ServiceParameters, type WebContext } from "@webda/core";
+
 class MyServiceParameters extends ServiceParameters {
     /**
      * @default "/myroute"
@@ -82,6 +84,10 @@ class MyService<T extends MyServiceParameters = MyServiceParameters> extends Ser
         super.resolve();
         this.addRoute(this.parameters.url, ["GET"], this.myHandler);
         return this;
+    }
+
+    async myHandler(context: WebContext): Promise<void> {
+        context.write({ status: "ok" });
     }
 }
 ```

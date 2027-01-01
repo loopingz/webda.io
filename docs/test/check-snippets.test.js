@@ -65,6 +65,37 @@ test("blocks are extracted with their language, their info string and their line
   );
 });
 
+test("the language of a block ends where the options of the highlighter start", () => {
+  const blocks = extractBlocks(
+    [
+      "```ts{1,3}",
+      "a",
+      "```",
+      "```TS:title fragment",
+      "b",
+      "```",
+      "```js{2} no-check",
+      "c",
+      "```",
+      "```c++",
+      "d",
+      "```"
+    ].join("\n")
+  );
+  assert.deepEqual(
+    blocks.map(({ lang, meta }) => ({ lang, meta })),
+    [
+      { lang: "ts", meta: "{1,3}" },
+      { lang: "ts", meta: ":title fragment" },
+      { lang: "js", meta: "{2} no-check" },
+      { lang: "c++", meta: "" }
+    ]
+  );
+  // A block that used to be skipped, its language being none that is known
+  const [first, second] = blocks;
+  assert.deepEqual([modeOf(first.meta), modeOf(second.meta)], ["full", "fragment"]);
+});
+
 test("a longer fence holds a shorter one", () => {
   const [block] = extractBlocks(["````md", "```ts", "x", "```", "````"].join("\n"));
   assert.equal(block.lang, "md");
@@ -207,6 +238,45 @@ test("a block without a language does not hold code", () => {
   assert.equal(uncheckedOf("", "src/\n  models/\n  services/"), undefined);
   assert.equal(uncheckedOf("", "status: ok"), undefined);
   assert.equal(uncheckedOf("", "MyModel.create({...});"), undefined);
+});
+
+test("a block without a language does not hold statements that run", () => {
+  assert.match(uncheckedOf("", "await Post.ref(uuid).get();"), /a block without a language holds code/);
+  assert.match(uncheckedOf("", "useService('Mailer').send(mail);"), /holds code/);
+  assert.match(uncheckedOf("", "new Core(application);"), /holds code/);
+  assert.match(uncheckedOf("", "posts.filter(post => post.draft);"), /holds code/);
+  assert.match(uncheckedOf("", "if (post.draft) post.title;"), /holds code/);
+  assert.match(uncheckedOf("", "{\n  publish();\n}"), /holds code/);
+  assert.match(uncheckedOf("", "retry: publish();"), /holds code/);
+  assert.match(uncheckedOf("", "post.draft ? 1 : later => later;"), /holds code/);
+  // A query, a line of a configuration file, a route, a text: they parse and run nothing
+  assert.equal(uncheckedOf("", "status = 'published'\nviewCount >= 100"), undefined);
+  assert.equal(uncheckedOf("", "GET /posts"), undefined);
+  assert.equal(uncheckedOf("", "{\n  status: ok\n}"), undefined);
+  assert.equal(uncheckedOf("", ";"), undefined);
+  // JavaScript may run what it wants
+  assert.equal(uncheckedOf("js", "await Post.ref(uuid).get();"), undefined);
+});
+
+test("the methods of a class written without it are code", () => {
+  const method = "async publish() {\n  await this.save();\n}";
+  assert.match(uncheckedOf("", method), /a block without a language holds code/);
+  assert.match(uncheckedOf("", `@Action()\n${method}`), /a block without a language holds TypeScript/);
+  assert.match(uncheckedOf("js", `@Action()\n${method}`), /a \`js\` block holds TypeScript/);
+  assert.match(uncheckedOf("", "get title() {\n  return this.name;\n}"), /holds code/);
+  assert.match(uncheckedOf("", "constructor() {\n  super();\n}"), /holds code/);
+  assert.match(
+    uncheckedOf("", "title: string;\n\nrename(title: string): void {\n  this.title = title;\n}"),
+    /holds TypeScript/
+  );
+  // JavaScript methods in a JavaScript block
+  assert.equal(uncheckedOf("js", method), undefined);
+  // Properties alone are what a text with colons parses to, and an overload has no body
+  assert.equal(uncheckedOf("", "name?: value;\nage?: other;"), undefined);
+  assert.equal(uncheckedOf("", "name?: value;\npublish(): void;"), undefined);
+  // What closes the class it would be compiled in is not a list of members
+  assert.equal(uncheckedOf("", "publish() {}\n}\nclass Other {\npublish() {}"), undefined);
+  assert.equal(uncheckedOf("", "publish() {\n  echo published\n}"), undefined);
 });
 
 test("a block without a language or in JavaScript does not hold TypeScript", () => {

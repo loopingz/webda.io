@@ -107,7 +107,9 @@ Post.getRepository().on("Publish", ({ post }) => {
 Services can emit their own events using `this.emit()`. The events and their payload are the second type argument of
 `Service`:
 
-```typescript fragment
+```typescript
+import { Bean, Service, ServiceParameters, useService } from "@webda/core";
+
 type NotificationEvents = {
   "Notification.Sent": { to: string; message: string; timestamp: number };
 };

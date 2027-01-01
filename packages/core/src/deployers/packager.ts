@@ -15,6 +15,7 @@ import {
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Application } from "../application/application.js";
+import { createBootCacheMeta } from "../application/bootcache.js";
 import { copyConfiguration } from "../application/configurationobject.js";
 import type { Configuration, PackagedInformation } from "../application/iconfiguration.js";
 import * as WebdaError from "../errors/errors.js";
@@ -504,6 +505,9 @@ export function getDeployedConfiguration(app: Application, options: DeployedConf
     const description = readPackage(realAppPath);
     modules.project.deployment = { ...modules.project.deployment, name: app.getCurrentDeployment() ?? "" };
     modules.project.git = getGitInformation(realAppPath, description.name, description.version);
+  }
+  if (configuration.cachedModules) {
+    configuration.cachedModules.bootCache = createBootCacheMeta(configuration, configuration.cachedModules);
   }
   if (options.marker) {
     // First entry, so the marker is visible at the top of the file

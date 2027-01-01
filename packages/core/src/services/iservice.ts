@@ -102,6 +102,17 @@ export abstract class AbstractService<
   }
 
   /**
+   * Time the `stop()` of this service gives its own work to end, when it waits for it
+   *
+   * The application waits for the service that long, and a few seconds more, when it is over its `stopTimeout`
+   * parameter: a service is not left behind, and the stores stopped, while it still lets its work end.
+   * @returns milliseconds, 0 when `stop()` waits for nothing
+   */
+  getStopTimeout(): number {
+    return 0;
+  }
+
+  /**
    * Initialize the service
    */
   abstract init(): Promise<this>;

@@ -60,7 +60,7 @@ useDynamicService<WorkflowService>("WorkflowService").registerFlow({
 // The operation Orders.Process launches it and returns { uuid } of the WorkflowInstance
 ```
 
-See the [documentation](https://docs.webda.io/pages/Modules/workflow/README) for the graph format, the built-in
+See the [documentation](https://webda.io/docs/Modules/workflow/) for the graph format, the built-in
 operations, the task options and the engine parameters.
 
 Operations run by a workflow should observe `useAbortSignal()` (aborted on timeout, lost lease and stop) to stop

@@ -1,0 +1,42 @@
+{
+  "aws Webda/DynamoStore": {
+    "noCache": "No store reads it: the parameter has no effect"
+  },
+  "azure Webda/CosmosStore": {
+    "noCache": "No store reads it: the parameter has no effect"
+  },
+  "core Webda/MemoryStore": {
+    "noCache": "No store reads it: the parameter has no effect"
+  },
+  "core Webda/MigrationStore": {
+    "noCache": "No store reads it: the parameter has no effect",
+    "explicitModels": "Internal: the store sets it from `models`, the configuration cannot"
+  },
+  "fs Webda/FileStore": {
+    "noCache": "No store reads it: the parameter has no effect"
+  },
+  "gcp Webda/GoogleCloudFireStore": {
+    "noCache": "No store reads it: the parameter has no effect"
+  },
+  "kubernetes Webda/KubernetesStore": {
+    "noCache": "No store reads it: the parameter has no effect"
+  },
+  "mongodb Webda/MongoStore": {
+    "noCache": "No store reads it: the parameter has no effect"
+  },
+  "postgres Webda/PostgresRelationalStore": {
+    "noCache": "No store reads it: the parameter has no effect"
+  },
+  "postgres Webda/PostgresStore": {
+    "noCache": "No store reads it: the parameter has no effect"
+  },
+  "sqlite Webda/SQLiteRelationalStore": {
+    "noCache": "No store reads it: the parameter has no effect"
+  },
+  "sqlite Webda/SQLiteStore": {
+    "noCache": "No store reads it: the parameter has no effect"
+  },
+  "valkey Webda/ValkeyStore": {
+    "noCache": "No store reads it: the parameter has no effect"
+  }
+}

@@ -22,6 +22,14 @@ export class MapperParameters extends ServiceParameters {
    * @default 3
    */
   attempts?: number;
+  /**
+   * Read an object again once its lists are written, and write them again when another instance of the application
+   * changed it meanwhile. `false` saves that read for each write that changes a link or a copied attribute: only
+   * when a single instance of the application writes the mapped objects
+   *
+   * @default true
+   */
+  readBack?: boolean;
 }
 
 /**
@@ -541,6 +549,8 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
         }
         for (let attempt = 1; ; attempt++) {
           await this.updateLists(repository, uid, entry.owners, current);
+          // No other instance to follow
+          if (this.parameters.readBack === false) break;
           // Another instance of the application may have written the object meanwhile, and its event may carry the
           // object as it was before: the lists follow what is stored once they are written
           const stored = await this.readStored(repository, objectId, current);

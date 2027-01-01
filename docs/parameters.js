@@ -15,8 +15,15 @@
  *
  *     <!-- webda-parameters: mailer Webda/Mailer except=sender,templates -->
  *
- * Usage: node parameters.js [--check] [file ...] (defaults to the package READMEs and the pages of ./pages)
- *   --check  write nothing, fail when a table is not the generated one
+ * `--coverage` checks that no parameter is left out of the documentation: every parameter of every service of the
+ * `webda.module.json` files is named, in a code span or in a block of code (a configuration sample, a generated
+ * table), in the README of its package or in a page of `docs/pages`. The ones left out on purpose are listed, by package and service and each with its reason, in
+ * `parameters-undocumented.json`; an entry of that file that is documented, or that names a parameter that does not
+ * exist any more, fails the check too, so the list only shrinks.
+ *
+ * Usage: node parameters.js [--check | --coverage] [file ...] (defaults to the package READMEs and the pages of ./pages)
+ *   --check     write nothing, fail when a table is not the generated one
+ *   --coverage  write nothing, fail when a parameter of a service is named in no document
  */
 const fs = require("fs");
 const path = require("path");
@@ -151,6 +158,101 @@ function documents(root) {
 }
 
 /**
+ * Names that a document writes as code: the words of its code spans and of its fenced blocks (the configuration
+ * samples, the generated tables). A word of the prose names nothing: `port` is a parameter, port is not.
+ *
+ * @param {string} content - the Markdown source
+ * @returns {Set<string>} the names
+ */
+function namesOf(content) {
+  const code = content.match(/(`{3,}|~{3,})[\s\S]*?\1|`[^`\n]+`/g) || [];
+  return new Set(code.flatMap(text => text.match(/[\w$]+/g) || []));
+}
+
+/**
+ * List the parameters of the services of the packages, with whether a document names them.
+ *
+ * @param {string} packagesDir - the `packages` folder
+ * @param {Set<string>[]} pages - the names of each page of the documentation, see namesOf
+ * @returns {{service: string, name: string, named: boolean}[]} one entry per parameter, the service as
+ *   `<package folder> <Service type>`
+ */
+function listParameters(packagesDir, pages) {
+  const parameters = [];
+  for (const packageName of fs.readdirSync(packagesDir).sort()) {
+    const file = path.join(packagesDir, packageName, "webda.module.json");
+    if (!fs.existsSync(file)) continue;
+    const module = JSON.parse(fs.readFileSync(file, "utf8"));
+    const readme = path.join(packagesDir, packageName, "README.md");
+    const documents = [...(fs.existsSync(readme) ? [namesOf(fs.readFileSync(readme, "utf8"))] : []), ...pages];
+    const services = { ...module.beans, ...module.deployers, ...module.moddas };
+    for (const type of Object.keys(services).sort()) {
+      const properties = (services[type].Schema && services[type].Schema.properties) || {};
+      for (const name of Object.keys(properties).sort()) {
+        if (COMMON.has(name)) continue;
+        parameters.push({
+          service: `${packageName} ${type}`,
+          name,
+          named: documents.some(names => names.has(name))
+        });
+      }
+    }
+  }
+  return parameters;
+}
+
+/**
+ * Compare the parameters that no document names with the ones that are left out on purpose.
+ *
+ * @param {{service: string, name: string, named: boolean}[]} parameters - as returned by listParameters
+ * @param {Record<string, Record<string, string>>} allowed - by service, the parameters left out on purpose with the
+ *   reason of each
+ * @returns {{missing: string[], stale: string[]}} the parameters to document, and the entries of the list to remove,
+ *   each as `<package folder> <Service type>: <parameter>`
+ */
+function checkCoverage(parameters, allowed) {
+  const known = new Map(parameters.map(parameter => [`${parameter.service}: ${parameter.name}`, parameter.named]));
+  const listed = new Set(
+    Object.entries(allowed).flatMap(([service, names]) => Object.keys(names).map(name => `${service}: ${name}`))
+  );
+  return {
+    missing: [...known].filter(([key, named]) => !named && !listed.has(key)).map(([key]) => key),
+    stale: [...listed].filter(key => known.get(key) !== false)
+  };
+}
+
+/**
+ * Check that every parameter of every service is named in a document, or listed as left out on purpose.
+ *
+ * @param {string} root - the repository
+ * @param {string} allowedFile - the JSON file of the parameters left out on purpose
+ * @returns {number} the exit code
+ */
+function coverage(root, allowedFile) {
+  const packagesDir = path.join(root, "packages");
+  const pages = documents(root)
+    .filter(file => !file.startsWith(packagesDir + path.sep))
+    .map(file => namesOf(fs.readFileSync(file, "utf8")));
+  const parameters = listParameters(packagesDir, pages);
+  const { missing, stale } = checkCoverage(parameters, JSON.parse(fs.readFileSync(allowedFile, "utf8")));
+  const list = path.relative(root, allowedFile);
+  if (missing.length) {
+    console.error(`Parameters named in no document:\n${missing.join("\n")}`);
+    console.error(
+      "Name each one in the README of its package or in a page, with a `webda-parameters` table for instance, " +
+        `or add it to ${list} when it is left out on purpose`
+    );
+  }
+  if (stale.length) {
+    console.error(`Listed in ${list}, but documented or not a parameter any more:\n${stale.join("\n")}`);
+    console.error("Remove them from the list");
+  }
+  if (missing.length || stale.length) return 1;
+  console.log(`${parameters.length} parameters of services, each named in a document or listed in ${list}`);
+  return 0;
+}
+
+/**
  * Command line entry point.
  *
  * @param {string[]} argv - the arguments
@@ -159,6 +261,7 @@ function documents(root) {
 function main(argv) {
   const check = argv.includes("--check");
   const root = path.join(__dirname, "..");
+  if (argv.includes("--coverage")) return coverage(root, path.join(__dirname, "parameters-undocumented.json"));
   const targets = argv.filter(arg => !arg.startsWith("--")).map(arg => path.resolve(arg));
   const stale = [];
   for (const file of targets.length ? targets : documents(root)) {
@@ -186,7 +289,16 @@ function main(argv) {
   return 0;
 }
 
-module.exports = { parametersTable, fillParameters, typeOf, describe };
+module.exports = {
+  parametersTable,
+  fillParameters,
+  typeOf,
+  describe,
+  namesOf,
+  listParameters,
+  checkCoverage,
+  coverage
+};
 
 if (require.main === module) {
   process.exitCode = main(process.argv.slice(2));

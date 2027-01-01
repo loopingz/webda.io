@@ -20,6 +20,11 @@
  *
  * Whatever the word, an import from `@webda/*` must name a package, a file that Node can load and exports that exist.
  *
+ * A block in another language is not compiled, so TypeScript must not hide in one: a block without a language that
+ * holds code, and a block without a language or in JavaScript (`js`, `javascript`, `jsx`, `mjs`, `cjs`) that holds
+ * TypeScript syntax or imports a `@webda/*` package, are reported. Give them `ts` and a mode; a block that is not
+ * code takes the language of what it shows (`text`, `bash`, ...).
+ *
  * The names of the services (`useService("MyService")`) are the ones of the application of the sample, generated in
  * its `.webda/module.d.ts`: check-snippets.ambient.d.ts accepts any of them.
  *
@@ -31,6 +36,16 @@ const fs = require("fs");
 const path = require("path");
 
 const LANGUAGES = new Set(["ts", "typescript", "tsx"]);
+
+/**
+ * Languages of the blocks that are not compiled and could hold TypeScript: none, and JavaScript.
+ */
+const UNCHECKED_LANGUAGES = new Set(["", "js", "javascript", "jsx", "mjs", "cjs"]);
+
+/**
+ * Import of a package of this repository, in any of its forms.
+ */
+const WEBDA_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']@webda\//;
 
 /**
  * Diagnostics an excerpt is allowed to have: it uses names declared elsewhere in the page or in the application.
@@ -194,6 +209,93 @@ function collectSnippets(targets, root) {
     }
   }
   return snippets;
+}
+
+/**
+ * Tell if a node only exists in TypeScript: a type, a declaration of types, an assertion or a decorator.
+ *
+ * @param ts - the TypeScript module
+ * @param node - a node of a parsed block
+ * @returns true for syntax that JavaScript does not have
+ */
+function isTypeScriptSyntax(ts, node) {
+  // The base of a class is an expression: `extends Base` is JavaScript, `extends Base<T>` and `implements` are not
+  if (ts.isExpressionWithTypeArguments(node)) {
+    return !!node.typeArguments || node.parent.token === ts.SyntaxKind.ImplementsKeyword;
+  }
+  return (
+    ts.isTypeNode(node) ||
+    ts.isInterfaceDeclaration(node) ||
+    ts.isTypeAliasDeclaration(node) ||
+    ts.isEnumDeclaration(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node) ||
+    ts.isDecorator(node)
+  );
+}
+
+/**
+ * Tell why a block that is not compiled should be: it has no language and holds code, or it has no language or the
+ * one of JavaScript and holds TypeScript syntax or an import of a `@webda/*` package.
+ *
+ * A block that does not parse is not code (a command, an output, a tree of files) and is left alone.
+ *
+ * @param ts - the TypeScript module
+ * @param block - a block, as returned by extractBlocks
+ * @returns the reason, or undefined when the block is fine as it is
+ */
+function uncheckedProblem(ts, block) {
+  if (!UNCHECKED_LANGUAGES.has(block.lang)) return undefined;
+  const fence = block.lang ? `a \`${block.lang}\` block` : "a block without a language";
+  const advice = "use `ts`, with `fragment` or `no-check` when it cannot compile on its own";
+  if (WEBDA_IMPORT.test(block.code)) return `${fence} imports a @webda/* package: ${advice}`;
+  const parsed = ts.createSourceFile("block.ts", block.code, ts.ScriptTarget.ES2022, true);
+  if (parsed.parseDiagnostics.length) return undefined;
+  let typed = false;
+  const visit = node => {
+    typed ||= isTypeScriptSyntax(ts, node);
+    if (!typed) ts.forEachChild(node, visit);
+  };
+  visit(parsed);
+  if (typed) return `${fence} holds TypeScript: ${advice}`;
+  const declares = parsed.statements.some(
+    statement =>
+      ts.isClassDeclaration(statement) ||
+      ts.isFunctionDeclaration(statement) ||
+      ts.isVariableStatement(statement) ||
+      ts.isImportDeclaration(statement) ||
+      ts.isExportDeclaration(statement) ||
+      ts.isExportAssignment(statement)
+  );
+  if (!block.lang && declares) return `${fence} holds code: give it a language (\`ts\` to have it checked)`;
+  return undefined;
+}
+
+/**
+ * List the blocks of a set of pages that are not compiled and should be.
+ *
+ * @param targets - files or directories
+ * @param root - directory the reported paths are relative to
+ * @returns the problems, with the page and the line of each
+ */
+function collectUnchecked(targets, root) {
+  const ts = require("typescript");
+  const problems = [];
+  for (const page of targets.flatMap(listPages)) {
+    for (const block of extractBlocks(fs.readFileSync(page, "utf8"))) {
+      const message = uncheckedProblem(ts, block);
+      if (!message) continue;
+      problems.push({
+        page: path.relative(root, page),
+        block: block.line,
+        line: block.line,
+        mode: block.lang || "no language",
+        message
+      });
+    }
+  }
+  return problems;
 }
 
 /**
@@ -610,12 +712,16 @@ function main(argv) {
   const targets = argv.filter(arg => !arg.startsWith("--")).map(arg => path.resolve(arg));
   const root = path.join(__dirname, "..");
   const defaults = [path.join(__dirname, "pages"), path.join(root, "README.md")];
-  const snippets = collectSnippets(targets.length ? targets : defaults, root);
-  const problems = checkSnippets(snippets, {
-    packagesDir: path.join(root, "packages"),
-    virtualDir: path.join(__dirname, ".snippets"),
-    ambient: fs.readFileSync(path.join(__dirname, "check-snippets.ambient.d.ts"), "utf8")
-  });
+  const pages = targets.length ? targets : defaults;
+  const snippets = collectSnippets(pages, root);
+  const problems = [
+    ...collectUnchecked(pages, root),
+    ...checkSnippets(snippets, {
+      packagesDir: path.join(root, "packages"),
+      virtualDir: path.join(__dirname, ".snippets"),
+      ambient: fs.readFileSync(path.join(__dirname, "check-snippets.ambient.d.ts"), "utf8")
+    })
+  ];
   if (json) {
     console.log(JSON.stringify({ snippets: snippets.map(({ page, line, mode }) => ({ page, line, mode })), problems }));
     return problems.length ? 1 : 0;
@@ -642,7 +748,16 @@ function main(argv) {
   return 0;
 }
 
-module.exports = { extractBlocks, modeOf, collectSnippets, checkSnippets, checkSubpath, webdaPackages };
+module.exports = {
+  extractBlocks,
+  modeOf,
+  collectSnippets,
+  collectUnchecked,
+  uncheckedProblem,
+  checkSnippets,
+  checkSubpath,
+  webdaPackages
+};
 
 if (require.main === module) {
   process.exitCode = main(process.argv.slice(2));

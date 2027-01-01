@@ -89,6 +89,48 @@ The log output is configured with logger services: `ConsoleLogger` (stdout), `Fi
 another account collects them; the permissions of a file that already exists are left alone. A log file that cannot be
 written or rotated never fails a request: it is reported once on stderr.
 
+The parameters of `Webda/ConsoleLogger`:
+
+<!-- webda-parameters: core Webda/ConsoleLogger -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `addLogProducerLine` | boolean | — | Add file and line number of the log producer (if possible) |
+| `format` | string | — | Format of the logs |
+| `logLevel` | "ERROR" \| "WARN" \| "INFO" \| "DEBUG" \| "TRACE" | — | Specify the log level of this service |
+| `redaction` | boolean \| object | — | Filter that removes credentials and personal data from the log records, on by default |
+
+<!-- /webda-parameters -->
+
+`Webda/FileLogger`:
+
+<!-- webda-parameters: core Webda/FileLogger -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `addLogProducerLine` | boolean | — | Add file and line number of the log producer (if possible) |
+| `file` | string | required | File to log into |
+| `format` | string | — | Format of the logs |
+| `logLevel` | "ERROR" \| "WARN" \| "INFO" \| "DEBUG" \| "TRACE" | — | Specify the log level of this service |
+| `mode` | string | `"600"` | Permissions of the log files, in octal |
+| `redaction` | boolean \| object | — | Filter that removes credentials and personal data from the log records, on by default |
+| `sizeLimit` | number | — | Limit of the file |
+
+<!-- /webda-parameters -->
+
+`Webda/MemoryLogger`:
+
+<!-- webda-parameters: core Webda/MemoryLogger -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `addLogProducerLine` | boolean | — | Add file and line number of the log producer (if possible) |
+| `limit` | number | — | Max size of the logs in memory |
+| `logLevel` | "ERROR" \| "WARN" \| "INFO" \| "DEBUG" \| "TRACE" | — | Specify the log level of this service |
+| `redaction` | boolean \| object | — | Filter that removes credentials and personal data from the log records, on by default |
+
+<!-- /webda-parameters -->
+
 ## Redaction
 
 Log records are filtered before any logger service, the OpenTelemetry exporter or the debug dashboard reads them:

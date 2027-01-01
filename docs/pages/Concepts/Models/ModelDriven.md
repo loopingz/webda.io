@@ -4,13 +4,15 @@
 
 An Ancestor is a Model that is part of the class hierarchy of another model
 
-```
-class ClassA extends CoreModel {}
+```ts
+import { UuidModel } from "@webda/models";
+
+class ClassA extends UuidModel {}
 class ClassB extends ClassA {}
 class ClassC extends ClassA {}
 ```
 
-In this example `ClassA` is an ancestor of `ClassB` and `ClassC`, and `CoreModel` is a common ancestor to all. `ClassB` is **NOT** an ancestor of `ClassC`
+In this example `ClassA` is an ancestor of `ClassB` and `ClassC`, and `UuidModel` is a common ancestor to all. `ClassB` is **NOT** an ancestor of `ClassC`
 
 - Parent
 

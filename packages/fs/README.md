@@ -80,6 +80,26 @@ A challenge (`attachChallenge`) stores nothing for the hash it announces: the fo
 upload, once the token is checked and the bytes match the announced hash. Content uploaded for an object that was
 deleted meanwhile is removed when no other object uses it.
 
+### FileQueue parameters
+
+<!-- webda-parameters: fs Webda/FileQueue -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `deadLetterQueue` | string | — | Name of the queue service that receives the messages delivered `maxDeliveries` times without being deleted |
+| `expire` | number | `30` | Number of seconds before dropping message |
+| `folder` | string | required | Where to store the queue |
+| `idleDelayer` | object | `{"interval":50,"type":"exponential"}` | Delayer between two receives of the main consumer while the queue returns no message |
+| `maxConsumers` | number | `10` | Max number of queue consumers Queue will auto increase to this max number if queue is loaded and it will decrease to just one consumer if no messages are available |
+| `maxDeliveries` | number | `0` | Number of times a message is delivered before it is moved to `deadLetterQueue`, 0 for no limit |
+| `maxIdleDelay` | number | `250` | Maximum delay between two receives while the queue stays empty, in milliseconds |
+| `pollInterval` | number | `100` | Interval between two checks of the folder while waiting for a message, in milliseconds |
+| `timeout` | number | `10` | Number of seconds to wait for a message when the queue is empty, before returning no message |
+| `workerDelayer` | object | — | Delayer between two failed attempts to process messages |
+| `workerParallelism` | boolean | `true` | Define if worker should process multi message received in // |
+
+<!-- /webda-parameters -->
+
 ### SocketPubSub
 
 `Webda/SocketPubSub` is a pub/sub between the processes of one host, over a unix-domain socket: the workers of a

@@ -76,7 +76,9 @@ nothing (the tables are already typed). A `tables` override must be a lowercase 
 Every column is created **nullable** (the model schema validates `required`); foreign keys are `DEFERRABLE INITIALLY
 DEFERRED`, so self references and cycles insert in one transaction.
 
-```ts fragment
+```ts
+import { UuidModel } from "@webda/models";
+
 class User extends UuidModel {
   /** @Unique */
   email: string;

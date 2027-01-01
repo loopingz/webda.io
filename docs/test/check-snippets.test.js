@@ -2,7 +2,17 @@ const assert = require("node:assert/strict");
 const fs = require("node:fs");
 const path = require("node:path");
 const test = require("node:test");
-const { extractBlocks, modeOf, checkSnippets, checkSubpath, webdaPackages } = require("../check-snippets.js");
+const os = require("node:os");
+const { spawnSync } = require("node:child_process");
+const {
+  extractBlocks,
+  modeOf,
+  checkSnippets,
+  checkSubpath,
+  collectUnchecked,
+  uncheckedProblem,
+  webdaPackages
+} = require("../check-snippets.js");
 
 const packagesDir = path.join(__dirname, "..", "..", "packages");
 // The compiled declarations: the samples are checked against them
@@ -169,4 +179,121 @@ test("the imports of a block that is not checked are still checked", { skip: !bu
     problems.some(problem => /^2: TS2305/.test(problem)),
     problems.join("\n")
   );
+});
+
+/**
+ * Tell why a block of a language that is not compiled is refused
+ * @param {string} lang - the language of the fence, empty without one
+ * @param {string} code - the code of the block
+ * @returns {string | undefined} the reason
+ */
+function uncheckedOf(lang, code) {
+  return uncheckedProblem(require("typescript"), { lang, code });
+}
+
+test("a block without a language does not hold code", () => {
+  assert.match(uncheckedOf("", "class A extends Base {}"), /a block without a language holds code/);
+  assert.match(uncheckedOf("", "const a = 1;"), /holds code/);
+  assert.match(uncheckedOf("", "function a() {}"), /holds code/);
+  assert.match(uncheckedOf("", 'import fs from "node:fs";'), /holds code/);
+  assert.match(uncheckedOf("", "export { a };"), /holds code/);
+  assert.match(uncheckedOf("", "export default a;"), /holds code/);
+  // What does not parse is not code, and a text that parses declares nothing
+  assert.equal(uncheckedOf("", "webda openapi --output myapi.json"), undefined);
+  assert.equal(uncheckedOf("", "src/\n  models/\n  services/"), undefined);
+  assert.equal(uncheckedOf("", "status: ok"), undefined);
+  assert.equal(uncheckedOf("", "MyModel.create({...});"), undefined);
+});
+
+test("a block without a language or in JavaScript does not hold TypeScript", () => {
+  assert.match(uncheckedOf("", "class User {\n  email: string;\n}"), /a block without a language holds TypeScript/);
+  assert.match(uncheckedOf("js", "const a: number = 1;"), /a `js` block holds TypeScript: use `ts`/);
+  assert.match(uncheckedOf("javascript", "interface A {}"), /holds TypeScript/);
+  assert.match(uncheckedOf("jsx", "type A = string;"), /holds TypeScript/);
+  assert.match(uncheckedOf("mjs", "enum A {}"), /holds TypeScript/);
+  assert.match(uncheckedOf("cjs", "const a = b as any;"), /holds TypeScript/);
+  assert.match(uncheckedOf("js", "const a = b satisfies C;"), /holds TypeScript/);
+  assert.match(uncheckedOf("js", "a!.b();"), /holds TypeScript/);
+  assert.match(uncheckedOf("js", "class A {\n  @Operation()\n  run() {}\n}"), /holds TypeScript/);
+  assert.match(uncheckedOf("js", "class A extends Base<string> {}"), /holds TypeScript/);
+  assert.match(uncheckedOf("js", "class A implements B {}"), /holds TypeScript/);
+  // JavaScript stays JavaScript
+  assert.equal(uncheckedOf("js", "class A extends Base {}\nconst a = new A();\nexport default a;"), undefined);
+  assert.equal(uncheckedOf("javascript", "not javascript at all("), undefined);
+});
+
+test("a block without a language or in JavaScript does not import a package of the repository", () => {
+  assert.match(
+    uncheckedOf("js", 'import { Service } from "@webda/core";'),
+    /a `js` block imports a @webda\/\* package/
+  );
+  assert.match(uncheckedOf("", "import '@webda/core';\nnot code("), /a block without a language imports/);
+  assert.match(uncheckedOf("cjs", 'const { Service } = require("@webda/core");'), /imports/);
+  assert.match(uncheckedOf("mjs", 'const core = await import("@webda/core");'), /imports/);
+  assert.equal(uncheckedOf("js", 'import express from "express";'), undefined);
+});
+
+test("the blocks in another language are left alone", () => {
+  assert.equal(uncheckedOf("ts", "const a: number = 1;"), undefined);
+  assert.equal(uncheckedOf("text", "const a: number = 1;"), undefined);
+  assert.equal(uncheckedOf("bash", "node -e 'require(\"@webda/core\")'"), undefined);
+});
+
+test("the pages are searched for the blocks that should be compiled", () => {
+  const folder = fs.mkdtempSync(path.join(os.tmpdir(), "webda-snippets-"));
+  try {
+    fs.mkdirSync(path.join(folder, "sub"));
+    fs.writeFileSync(path.join(folder, "fine.md"), "```text\nconst a: number = 1;\n```\n```js\nconst a = 1;\n```\n");
+    fs.writeFileSync(
+      path.join(folder, "sub", "page.md"),
+      [
+        "# Title",
+        "",
+        "```",
+        "class A {",
+        "  name: string;",
+        "}",
+        "```",
+        "",
+        "```js",
+        'import "@webda/core";',
+        "```"
+      ].join("\n")
+    );
+    assert.deepEqual(collectUnchecked([folder], folder), [
+      {
+        page: path.join("sub", "page.md"),
+        block: 4,
+        line: 4,
+        mode: "no language",
+        message:
+          "a block without a language holds TypeScript: use `ts`, with `fragment` or `no-check` when it cannot " +
+          "compile on its own"
+      },
+      {
+        page: path.join("sub", "page.md"),
+        block: 10,
+        line: 10,
+        mode: "js",
+        message:
+          "a `js` block imports a @webda/* package: use `ts`, with `fragment` or `no-check` when it cannot compile " +
+          "on its own"
+      }
+    ]);
+    // The command fails on them, and names the page and the line
+    const run = spawnSync(process.execPath, [path.join(__dirname, "..", "check-snippets.js"), folder], {
+      encoding: "utf8"
+    });
+    assert.equal(run.status, 1, run.stderr);
+    assert.match(run.stderr, /page\.md:4 \[no language\] a block without a language holds TypeScript/);
+    assert.match(run.stderr, /page\.md:10 \[js\] a `js` block imports/);
+    assert.match(run.stderr, /2 problem\(s\) in 2 place\(s\)/);
+    fs.rmSync(path.join(folder, "sub"), { recursive: true });
+    const clean = spawnSync(process.execPath, [path.join(__dirname, "..", "check-snippets.js"), folder], {
+      encoding: "utf8"
+    });
+    assert.equal(clean.status, 0, clean.stderr);
+  } finally {
+    fs.rmSync(folder, { recursive: true, force: true });
+  }
 });

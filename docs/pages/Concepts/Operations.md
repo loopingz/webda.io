@@ -360,11 +360,14 @@ without schema is reported with a warning at start: its operations do not valida
 The compiler writes an input schema for every method it exposes, even without parameter. A method that has parameters
 and no input schema is therefore one the module does not know yet. It is never registered in silence:
 
-- a service whose class the module declares does not start: `Operation Orders.Refund: its method has parameters and
-  the application has no input schema 'Orders.refund.input' for it, its input is not validated: build the application
-  (webdac build), its webda.module.json is older than its code`;
-- an action of a model or of a behavior, and a service class the module does not declare (a class defined in a test),
-  log the same message as an error, once, and are registered without input validation as before.
+- a service, a model or a behavior whose class the module declares does not start the application:
+  `Operation Orders.Refund: its method has parameters and the application has no input schema 'Orders.refund.input'
+  for it, its input is not validated: build the application (webdac build), its webda.module.json is older than its
+  code`;
+- a class the module does not declare (a service, a model or a behavior defined in a test) logs the same message as an
+  error, once, and is registered without input validation as before.
+
+A parameter with a default value and a rest parameter count as parameters.
 
 The result of an operation is **not** validated by default: the output schema describes the response (OpenAPI,
 GraphQL, gRPC, the generated clients). Set the `operationOutputValidation` application parameter to check it:
@@ -673,8 +676,9 @@ async checkout(cart: string): Promise<Receipt> {
   answers nothing itself (it returns nothing and wrote nothing), a warning names both operations, once per pair: the
   request has an empty answer. Pass `writeResult: true`, or a `takeResult` that ignores the result when it is not
   needed.
-- A call that runs dry hands its `DryRunResult` to `takeResult`, nested or not: with `takeResult` nothing is written
-  on the context.
+- A call that a dry run skips hands its `DryRunResult` to `takeResult`, nested or not, with `{ dryRun: true }` as
+  second argument (`takeResult: (result, { dryRun }) => …`), for a caller that would take the report for what the
+  method returns: with `takeResult` nothing is written on the context.
 - `writeResult: true` asks the nested operation to answer for its caller: its result, or its `DryRunResult`, is written
   on the context, and its chunks when it streams. The caller then returns nothing.
 - A nested operation that streams its result needs somewhere to write it: without `writeResult` or a context of its own
@@ -686,6 +690,11 @@ During the nested call the `operation`, `operationContext`, resolved input and d
 returns (`context.getExtension("operation")`) are those of the nested operation; the caller reads its own again when
 the call returns. Each call keeps them for itself: several operations called at the same time on one context
 (`Promise.all`) each read their own, and none of them answers for the caller.
+
+What describes the answer of the context stays shared by every call on it: `operationStreaming`, set once an
+operation streams its result on the context, and the renewal of the authorization of a long stream, which asks again
+for the operation the transport called and not for the ones it calls. Give each operation a context of its own when
+several of them are called at the same time on behalf of a transport, as the GraphQL service does for its fields.
 
 ## The same call on every transport
 

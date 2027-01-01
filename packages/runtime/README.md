@@ -57,6 +57,22 @@ What `ClusterService` shares between the instances:
 - When the pub/sub fails, the error is logged and the instance goes on; the messages that could not be sent are lost.
 - Once a pub/sub that reports it (PostgreSQL, socket) is connected again, the instance announces itself and emits `ClusterService.MessagesMissed`: events of the others may be lost. A service that keeps something they keep up to date listens to it and reads it again. A service that has `getClusterEvents()` overrides `clusterEventsMissed()`: the `IAMService` reads the policies again. During the interruption, the `/ready` endpoint of the service still answers 200, with `"degraded": true`, and the `pubsub_connected` metric is 0: every instance is interrupted at the same time, and each one still serves. The `healthPath` of the `HttpServer` has the same `"degraded": true`.
 
+The parameters of `Webda/ClusterService`:
+
+<!-- webda-parameters: runtime Webda/ClusterService -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `acceptUnsigned` | boolean | `false` | Accept the messages without signature, and send messages that the instances that do not sign can read |
+| `keepAlive` | number | `30000` | Milliseconds between two keep alive messages of this instance |
+| `maxMembers` | number | `1000` | Other members known at most: the next ones are not listed, their events are still handled |
+| `messageWindow` | number | `30000` | Milliseconds between the time of a message and the clock of the instance that receives it, before or after: a message outside is refused. It covers the difference between the clocks and the delay of the pub/sub |
+| `pubsub` | string | `"PubSub"` | Name of the pub/sub service the instances exchange their messages on |
+| `ttl` | number | — | Milliseconds after its last keep alive a member is removed from the members (defaults to twice `keepAlive`) |
+| `unsyncCodeAlert` | boolean | — | Warn when a message names a service, a model or an event this instance does not have: once when not set, at each message with `true`, never with `false` |
+
+<!-- /webda-parameters -->
+
 ### Utility models and services
 
 - `BinaryModel` — Base model that keeps its `data` in a binary, uploaded by every write before the object is stored; the data is replaced as a whole ([source](https://github.com/loopingz/webda.io/tree/main/packages/runtime/src/models/binarymodel.model.ts))
@@ -211,11 +227,15 @@ document. A `result` that is not a string is sent as JSON.
 }
 ```
 
-| Parameter | Type             | Default | Required | Description                       |
-| --------- | ---------------- | ------- | -------- | --------------------------------- |
-| `url`     | string           | —       | Yes      | Route that serves the content     |
-| `result`  | string \| object | —       | Yes      | Content of the answer             |
-| `mime`    | string           | —       | No       | `Content-Type` header of the answer |
+<!-- webda-parameters: runtime Webda/EchoService -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `mime` | string | — | Mime of the result |
+| `result` | any | required | result to write on the url |
+| `url` | string | required | Url to expose the service |
+
+<!-- /webda-parameters -->
 
 ### PasswordEncryptionService
 

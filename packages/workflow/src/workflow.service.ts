@@ -638,6 +638,14 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
   }
 
   /**
+   * The running attempts have `stopTimeout` to finish
+   * @override
+   */
+  getStopTimeout(): number {
+    return this.parameters.stopTimeout;
+  }
+
+  /**
    * Stop the worker loop
    *
    * Running attempts get `stopTimeout` to finish, then they are aborted and their outcome dropped: their lease

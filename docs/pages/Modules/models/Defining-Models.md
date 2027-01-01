@@ -74,7 +74,9 @@ When `getPrimaryKey()` is called on a composite-key model, it returns an object 
 
 All standard `@webda/content-mapper` JSDoc tags are recognized and embedded in the JSON Schema, which the runtime validates against incoming payloads:
 
-```typescript fragment
+```typescript
+import { UuidModel } from "@webda/models";
+
 export class User extends UuidModel {
   /**
    * Unique username
@@ -131,7 +133,9 @@ Tag an attribute `@sanitize <mode>` to say what kind of text it holds:
 | `html` | The HTML, restricted to an allowlist of formatting tags (see below) | Rich text from a WYSIWYG editor |
 | `markdown` | The Markdown source as written, without raw HTML nor unsafe link schemes (see below) | Markdown rendered by a CommonMark renderer. Needs two packages installed in the application (see below) |
 
-```typescript fragment
+```typescript
+import { UuidModel } from "@webda/models";
+
 export class Team extends UuidModel {
   /**
    * Shown as text, never as HTML
@@ -302,7 +306,7 @@ Anything but `true` (`false`, a reason string, an error) is a refusal: HTTP 404,
 ```typescript fragment
 // sample-apps/blog-system/src/models/Post.model.ts
 import { BelongTo, Contains, ManyToMany, Model, WEBDA_PRIMARY_KEY, WEBDA_EVENTS, ModelEvents } from "@webda/models";
-import { Operation } from "@webda/core";
+import { Action } from "@webda/core";
 import type { User } from "./User";
 import type { Comment } from "./Comment";
 import type { Tag } from "./Tag";
@@ -342,7 +346,7 @@ export class Post extends Model {
   comments!: Contains<Comment>;
   tags!: ManyToMany<Tag>;
 
-  @Operation()
+  @Action()
   async publish(destination: "linkedin" | "twitter"): Promise<string> {
     return `${destination}_${this.slug}_${Date.now()}`;
   }
@@ -371,6 +375,6 @@ pnpm test
 
 - [Relationships](./Relationships.md) — `BelongTo`, `Contains`, `OneToMany`, `ManyToMany`
 - [Lifecycle](./Lifecycle.md) — save/update/delete hooks and events
-- [Actions](./Actions.md) — `@Operation` decorator
+- [Actions](./Actions.md) — `@Action` decorator
 - [Permissions](./Permissions.md) — `canAct` and access control
 - [@webda/content-mapper Validation](../content-mapper/README.md) — JSDoc constraint tags

@@ -11,7 +11,7 @@ Making a model or service method callable by clients, or adding a transport.
 
 ## Pattern
 
-`@Operation()` on a service or model method declares an operation. Every enabled transport exposes it: REST, GraphQL, gRPC and MCP read the same operations, with the same input validation (from the TypeScript signature) and permissions. Models also get create/get/update/patch/delete/query operations automatically. The operation id of a service method is the service's configured name in `webda.config.json`, capitalized, then the capitalized method name: `GreetingService.Greet` when configured as `"GreetingService"`.
+`@Operation()` on a service method, or `@Action()` on a model method, declares an operation. Every enabled transport exposes it: REST, GraphQL, gRPC and MCP read the same operations, with the same input validation (from the TypeScript signature) and permissions. Models also get create/get/update/patch/delete/query operations automatically. The operation id of a service method is the service's configured name in `webda.config.json`, capitalized, then the capitalized method name: `GreetingService.Greet` when configured as `"GreetingService"`.
 
 ```ts
 import { Operation, Service } from "@webda/core";
@@ -35,7 +35,7 @@ export class GreetingService extends Service {
 On a model, an instance method operation receives the model loaded from its key:
 
 ```ts
-import { Operation } from "@webda/core";
+import { Action } from "@webda/core";
 import { UuidModel } from "@webda/models";
 
 export class Invoice extends UuidModel {
@@ -44,7 +44,7 @@ export class Invoice extends UuidModel {
   /**
    * Operation id: Invoice.Pay
    */
-  @Operation()
+  @Action()
   async pay(): Promise<void> {
     this.paid = true;
     await this.save();
@@ -67,7 +67,7 @@ Transports are services in `webda.config.json`; add the package and the service:
 
 ```text
 Writing a REST route by hand for model CRUD  → already exposed by the model operations
-One method per transport                     → one @Operation serves every transport
+One method per transport                     → one @Operation or @Action serves every transport
 Removing DomainService                       → model operations disappear
 ```
 

@@ -115,7 +115,7 @@ A service decides which of its `@Route` are registered by overriding `getUrl`: a
 `undefined` is skipped. The default implementation resolves a relative route (`"."`, `"./me"`) against the `url`
 parameter of the service, and skips it when the service has no `url`.
 
-```typescript fragment
+```typescript
 import { Service, ServiceParameters, type HttpMethodType } from "@webda/core";
 
 class CatalogParameters extends ServiceParameters {

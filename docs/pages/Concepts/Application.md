@@ -97,6 +97,24 @@ $ webda config modules
 The same lines are logged at the `DEBUG` level when the application starts (`LOG_LEVEL=DEBUG`), and `webda package`
 logs the modules it writes in the package. On a packaged application the command lists the modules it was built with.
 
+## BootCache (Cold-Boot Precomputation)
+
+At cold boot, an `UnpackedApplication` discovers every `webda.module.json`, validates and merges module manifests,
+verifies relation symmetry, and eagerly imports every modda declared by installed packages.
+
+`BootCache` precomputes this work ahead of deploy:
+
+- **Packaged deployments (`webda package`, OCI, Lambda, CloudFormation)**: `getDeployedConfiguration()` automatically
+  embeds `cachedModules.bootCache` with the minimal `activeModdas` set (only the services configured for that
+  deployment plus core framework defaults) and pre-validation flags. Unused moddas from installed packages are skipped
+  at boot and remain lazily loadable via `app.ensureModda(name)`.
+- **Unpacked / CLI deployments**: Run `webda [-d <deployment>] config boot-cache` to write `.webda/boot-cache.json`.
+  On startup, `UnpackedApplication` verifies a SHA-256 fingerprint over `webda.config.*`, `$import`s, the active
+  deployment file, `package.json`, and every watched `webda.module.json`. When unchanged, it boots directly from the
+  snapshot; any edit to a watched file invalidates the cache automatically.
+- **Bypass or clear**: Set `WEBDA_NO_BOOT_CACHE=1` to bypass `.webda/boot-cache.json` for a run, or run
+  `webda config boot-cache --clear` to remove it.
+
 ## TestApplication
 
 Similar to UnpackedApplication with additional test services prebuilt

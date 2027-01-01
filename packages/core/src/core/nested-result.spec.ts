@@ -56,10 +56,16 @@ class NestingService extends Service {
     let resolve: () => void;
     const promise = new Promise<void>(done => (resolve = done));
     this.bothStarted = { count: 0, promise, resolve };
+    // What the operation keeps on its context is not cleared by the ones it calls
+    context.setExtension("event", "kept");
     await Promise.all([callOperation(context, "Nest.SlowA"), callOperation(context, "Nest.SlowB")]);
     // A call made once both returned is still one of this operation
     await callOperation(context, "Nest.Inner");
-    return { from: context.getExtension("operation"), context: context.getExtension("operationContext") };
+    return {
+      from: context.getExtension("operation"),
+      context: context.getExtension("operationContext"),
+      event: context.getExtension("event")
+    };
   }
 
   async slow(): Promise<unknown> {
@@ -201,15 +207,20 @@ class NestedOperationResultTest extends WebdaApplicationTest {
     const ctx = new OperationContext();
     await ctx.init();
     const taken: unknown[] = [];
-    await callOperation(ctx, "Nest.Write", { takeResult: result => void taken.push(result) });
-    assert.deepStrictEqual(taken, [{ dryRun: true, operationId: "Nest.Write", arguments: [] }]);
+    await callOperation(ctx, "Nest.Write", { takeResult: (result, info) => void taken.push(result, info) });
+    // The caller is told that it is a report, not what the method returns
+    assert.deepStrictEqual(taken, [{ dryRun: true, operationId: "Nest.Write", arguments: [] }, { dryRun: true }]);
     assert.strictEqual(ctx.getOutput(), undefined);
     assert.strictEqual(this.service.written, 0);
   }
 
   @test
   async concurrentNestedCallsKeepTheirOwnState() {
-    assert.deepStrictEqual(await this.call("Nest.Both"), { from: "Nest.Both", context: { name: "both" } });
+    assert.deepStrictEqual(await this.call("Nest.Both"), {
+      from: "Nest.Both",
+      context: { name: "both" },
+      event: "kept"
+    });
     assert.deepStrictEqual(this.service.seen, {
       "Nest.SlowA": ["Nest.SlowA", "a", "Nest.SlowA", "a"],
       "Nest.SlowB": ["Nest.SlowB", "b", "Nest.SlowB", "b"]

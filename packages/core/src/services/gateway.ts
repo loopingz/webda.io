@@ -28,7 +28,11 @@ export class GatewayServerParameters extends ServiceParameters {
     this._requestLimit = value === undefined ? undefined : new FileSize(value).valueOf();
   }
   /**
-   * Get the request size limit in bytes
+   * Refuse to read a request bigger than this, once decoded (bytes, or a size string like `"10M"` / `"10 MB"`)
+   *
+   * This parameter can be overriden by a direct call to
+   * getHttpContext().getRawBody(xxx)
+   *
    * @returns the limit in bytes, or undefined
    */
   get requestLimit(): number | undefined {

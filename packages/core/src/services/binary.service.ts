@@ -1563,14 +1563,16 @@ export class BinaryParameters extends ServiceParameters {
     this._maxFileSize = new FileSize(value).valueOf();
   }
   /**
-   * Maximum size accepted for a direct-to-bucket upload: the challenge must then announce a `size` within it
+   * Maximum size accepted for a direct-to-bucket upload (in bytes, or a size string like `"2 GB"`): the challenge
+   * must then announce a `size` within it
    * @returns the limit in bytes, `"100 MB"` unless configured; undefined when code removed it
    */
   get maxUploadSize(): number | undefined {
     return this._maxUploadSize;
   }
   /**
-   * Maximum size accepted for a direct-to-bucket upload (in bytes, or a size string like `"2 GB"`)
+   * Maximum size accepted for a direct-to-bucket upload (in bytes, or a size string like `"2 GB"`): the challenge
+   * must then announce a `size` within it
    *
    * @default "100 MB"
    */
@@ -1579,8 +1581,8 @@ export class BinaryParameters extends ServiceParameters {
   }
 
   /**
-   * Get the max file size in bytes
-   * @returns the result number
+   * Define the maximum filesize to accept as direct upload (in bytes, or a size string like `"10M"` / `"10 MB"`)
+   * @returns the limit in bytes
    */
   get maxFileSize(): number {
     return this._maxFileSize;

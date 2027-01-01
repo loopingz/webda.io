@@ -117,7 +117,7 @@ export function parseCosmosQuery(query: string, parameters: Parameters = []): Co
       next();
       return () => token === "true";
     }
-    if (/^(IS_DEFINED|IS_NULL|IS_STRING|IS_NUMBER|IS_BOOL|ARRAY_CONTAINS)$/.test(token)) {
+    if (/^(IS_DEFINED|IS_NULL|IS_STRING|IS_NUMBER|IS_BOOL|IS_ARRAY|IS_OBJECT|ARRAY_CONTAINS)$/.test(token)) {
       next();
       expect("(");
       const first = operand();
@@ -136,6 +136,10 @@ export function parseCosmosQuery(query: string, parameters: Parameters = []): Co
             return typeof value === "number";
           case "IS_BOOL":
             return typeof value === "boolean";
+          case "IS_ARRAY":
+            return Array.isArray(value);
+          case "IS_OBJECT":
+            return value !== null && typeof value === "object" && !Array.isArray(value);
           default:
             return Array.isArray(value)
               ? value.some(item => compare("=", item, second!(document)) === true)

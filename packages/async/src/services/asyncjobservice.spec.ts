@@ -759,6 +759,45 @@ class AsyncJobServiceTest extends AsyncTest {
   }
 
   @test
+  async aMessageSentAgainIsAcknowledgedWhileTheJobRuns() {
+    await this.withInWorkerJobs(async ({ service, handle, run, newJob, get }) => {
+      let end;
+      run.returns(new Promise<void>(resolve => (end = resolve)));
+      // The action waited in the queue for longer than relaunchDelay: the scheduler sent a second message
+      const first = await newJob();
+      const second = { ...first, relaunch: 1 };
+      const log = sinon.stub(service, "log");
+      const running = handle(first);
+      await this.until(() => run.callCount === 1);
+      assert.strictEqual((await get(first)).__message, 0);
+      // Thrown, it would be delivered until the job ends, or moved to the dead-letter queue of the queue
+      await handle(second);
+      assert.ok(
+        log.calledWith("INFO", `Action ${first.uuid} is in progress, launched by another message: skipping event`)
+      );
+      // The message that launched the job stays in the queue: it is what ends the job if its worker stops
+      await assert.rejects(() => handle(first), /in progress in another worker/);
+      log.restore();
+      end();
+      await running;
+      assert.strictEqual(run.callCount, 1);
+
+      // The second message is the one that launched the job: the first one is the duplicate
+      run.resetHistory();
+      run.returns(new Promise<void>(resolve => (end = resolve)));
+      const late = await newJob();
+      const again = { ...late, relaunch: 2 };
+      const launched = handle(again);
+      await this.until(() => run.callCount === 1);
+      assert.strictEqual((await get(late)).__message, 2);
+      await handle(late);
+      await assert.rejects(() => handle(again), /in progress in another worker/);
+      end();
+      await launched;
+    });
+  }
+
+  @test
   async jobThatCouldNotStartComesBack() {
     await this.withInWorkerJobs(async ({ handle, run, clock, newJob, get }) => {
       const event = await newJob();
@@ -1624,7 +1663,9 @@ class AsyncJobServiceTest extends AsyncTest {
       await this.sleep(130);
       await sweep();
       const lost = await stored(action.uuid);
-      assert.deepStrictEqual(sent(), [{ uuid: action.uuid, type: "AsyncWebdaAction", __secretKey: lost.__secretKey }]);
+      assert.deepStrictEqual(sent(), [
+        { uuid: action.uuid, type: "AsyncWebdaAction", __secretKey: lost.__secretKey, relaunch: 1 }
+      ]);
       assert.strictEqual(lost.__secretKey, action.__secretKey, "the secret of a launch does not change");
       assert.strictEqual(lost.status, "QUEUED");
       assert.strictEqual(lost.__relaunches, 1);
@@ -1769,6 +1810,160 @@ class AsyncJobServiceTest extends AsyncTest {
     } finally {
       launch.restore();
       delete useCore().getServices()["fake"];
+    }
+  }
+
+  @test
+  async theSchedulerLaunchesAPageBeforeItReadsTheNext() {
+    const fakeService = new FakeService("fake", new ServiceParameters());
+    this.registerService(fakeService).resolve();
+    const service = this.getValidService();
+    const launched = new Set<string>();
+    let attempts = 0;
+    let down = false;
+    const launch = stub(service, "launchAction").callsFake(async (action: any) => {
+      attempts++;
+      if (down) throw new Error("queue down");
+      launched.add(action.uuid);
+      return action;
+    });
+    const logs: string[] = [];
+    const log = stub(service, "log").callsFake((level: any, ...args: any[]) => {
+      if (level === "ERROR") logs.push(args[0]);
+    });
+    // Actions read and not launched yet
+    let read = 0;
+    let held = 0;
+    const iterate = AsyncWebdaAction.iterate;
+    const query = stub(AsyncWebdaAction, "iterate").callsFake(async function* counted(...args: any[]) {
+      for await (const action of iterate.apply(AsyncWebdaAction, args as any)) {
+        read++;
+        held = Math.max(held, read - attempts);
+        yield action;
+      }
+    } as any);
+    try {
+      // The test before leaves more actions than beforeEach reads
+      for await (const action of AsyncAction.iterate("")) await action.delete();
+      const actions = Array.from({ length: 350 }, () => new AsyncWebdaAction("fake", "scheduled"));
+      for (const action of actions) await service.scheduleAction(action, Date.now() - 60000);
+      await service["launchDue"](Date.now());
+      // Every action in one tick, although a launch takes its action out of the pages that are left to read
+      assert.strictEqual(launched.size, 350);
+      assert.strictEqual(attempts, 350);
+      assert.strictEqual((await AsyncWebdaAction.query("status = 'SCHEDULED'")).results.length, 0);
+      // A page is launched before the next one is read: a tick does not hold every due action
+      assert.strictEqual(held, 100);
+
+      // Actions that cannot be launched stay scheduled, and are not tried again and again in the same tick
+      down = true;
+      attempts = 0;
+      const failing = Array.from({ length: 120 }, () => new AsyncWebdaAction("fake", "scheduled"));
+      for (const action of failing) await service.scheduleAction(action, Date.now() - 60000);
+      await service["launchDue"](Date.now());
+      assert.strictEqual(attempts, 120);
+      assert.strictEqual(logs.length, 120);
+      assert.strictEqual((await AsyncWebdaAction.query("status = 'SCHEDULED' LIMIT 1000")).results.length, 120);
+    } finally {
+      query.restore();
+      log.restore();
+      launch.restore();
+      delete useCore().getServices()["fake"];
+    }
+  }
+
+  @test
+  async theSchedulerLaunchesTheActionsOfTheApplication() {
+    const fakeService = new FakeService("fake", new ServiceParameters());
+    this.registerService(fakeService).resolve();
+    const service = this.getValidService();
+    const attempts: string[] = [];
+    let down = true;
+    const launch = stub(service, "launchAction").callsFake(async (action: any) => {
+      attempts.push(action.uuid);
+      if (down) throw new Error("queue down");
+      return action;
+    });
+    const log = stub(service, "log");
+    try {
+      // An action of the application: neither a service method nor an operation
+      const custom = new AsyncAction();
+      await service.scheduleAction(custom, Date.now() - 60000);
+      const method = new AsyncWebdaAction("fake", "scheduled");
+      await service.scheduleAction(method, Date.now() - 60000);
+      await service["launchDue"](Date.now());
+      // The store of AsyncAction also returns the actions of the models read before: they are tried once
+      assert.deepStrictEqual(attempts.sort(), [custom.uuid, method.uuid].sort());
+      down = false;
+      attempts.length = 0;
+      await service["launchDue"](Date.now());
+      assert.deepStrictEqual(attempts.sort(), [custom.uuid, method.uuid].sort());
+      assert.strictEqual((await AsyncAction.ref(custom.uuid).get()).status, "QUEUED");
+    } finally {
+      log.restore();
+      launch.restore();
+      delete useCore().getServices()["fake"];
+    }
+  }
+
+  @test
+  async theSchedulerDeletesTheEndedActionsAfterTheirRetention() {
+    const service = this.getValidService();
+    const parameters = service.getParameters();
+    const { retention, relaunchDelay } = parameters;
+    const logs: string[] = [];
+    const log = stub(service, "log").callsFake((level: any, ...args: any[]) => {
+      logs.push(`${level} ${args[0]}`);
+    });
+    const create = async (status: string, age: number, model: any = AsyncWebdaAction) => {
+      const action = model === AsyncWebdaAction ? new model("fake", "scheduled") : new model();
+      action.status = status;
+      action._lastJobUpdate = Date.now() - age;
+      await action.save();
+      return action.uuid as string;
+    };
+    const left = async () => (await AsyncAction.query("LIMIT 1000")).results.map(action => action.uuid).sort();
+    try {
+      parameters.relaunchDelay = 0;
+      const old = [
+        await create("SUCCESS", 7200000),
+        await create("ERROR", 7200000),
+        await create("TIMEOUT", 7200000),
+        await create("SUCCESS", 7200000, AsyncAction)
+      ];
+      const kept = [
+        // Ended within the retention, or not ended
+        await create("SUCCESS", 60000),
+        await create("RUNNING", 7200000),
+        await create("QUEUED", 7200000)
+      ].sort();
+      // Kept forever by default
+      assert.strictEqual(parameters.retention, 0);
+      await service["launchDue"](Date.now());
+      assert.deepStrictEqual(await left(), [...old, ...kept].sort());
+
+      parameters.retention = 3600000;
+      // A store that fails is reported, and the next tick tries again
+      const failing = stub(AsyncWebdaAction.prototype, "delete").rejects(new Error("store down"));
+      try {
+        await service["launchDue"](Date.now());
+      } finally {
+        failing.restore();
+      }
+      assert.deepStrictEqual(
+        logs.sort(),
+        old
+          .slice(0, 3)
+          .map(uuid => `ERROR Cannot delete the ended action ${uuid}`)
+          .sort()
+      );
+      assert.deepStrictEqual(await left(), [...old.slice(0, 3), ...kept].sort());
+      await service["launchDue"](Date.now());
+      assert.deepStrictEqual(await left(), kept);
+    } finally {
+      parameters.retention = retention;
+      parameters.relaunchDelay = relaunchDelay;
+      log.restore();
     }
   }
 

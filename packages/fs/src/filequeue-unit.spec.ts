@@ -3,6 +3,8 @@ import * as assert from "assert";
 import * as fs from "fs";
 import * as path from "path";
 import * as os from "os";
+import { pathToFileURL } from "node:url";
+import { Worker } from "node:worker_threads";
 import { FileQueue, FileQueueParameters } from "./filequeue.service.js";
 import { makeFrameReader } from "./socketpubsub.service.js";
 import { useSchemaDefaults } from "@webda/core/lib/test";
@@ -96,11 +98,13 @@ class FileQueueUnitTest {
     await this.queue.sendMessage({ test: "lockdelete" });
     const messages = await this.queue.receiveMessage();
     // receiveMessage creates a lock file
-    const lockFile = this.queue.getFile(messages[0].ReceiptHandle) + ".lock";
+    const lockFile = this.queue.getLock(messages[0].ReceiptHandle, 1);
     assert.ok(fs.existsSync(lockFile));
+    // What a former version kept next to the message goes with it
+    const former = [".lock", ".deliveries"].map(suffix => this.queue.getFile(messages[0].ReceiptHandle) + suffix);
+    former.forEach(file => fs.writeFileSync(file, "1"));
     await this.queue.deleteMessage(messages[0].ReceiptHandle);
-    assert.ok(!fs.existsSync(lockFile));
-    assert.ok(!fs.existsSync(this.queue.getFile(messages[0].ReceiptHandle)));
+    assert.deepStrictEqual(fs.readdirSync(this.tmpDir), []);
   }
 
   @test
@@ -341,10 +345,13 @@ class FileQueueUnitTest {
     await queue.sendMessage({ n: 1 });
     const [first] = await queue.receiveMessage();
     // Another receiver read the folder before the lock was written
-    queue["listFolder"] = () => fs.readdirSync(this.tmpDir).filter(entry => !entry.endsWith(".lock"));
+    queue["listFolder"] = () => fs.readdirSync(this.tmpDir).filter(entry => !entry.includes(".lock"));
     assert.deepStrictEqual(await queue.receiveMessage(), []);
     // Delivered once
-    assert.strictEqual(fs.readFileSync(queue.getFile(first.ReceiptHandle) + ".deliveries").toString(), "1");
+    assert.deepStrictEqual(fs.readdirSync(this.tmpDir).sort(), [
+      `${first.ReceiptHandle}.json`,
+      `${first.ReceiptHandle}.json.lock.1`
+    ]);
     // Any other failure of the lock is reported: here its name is too long for the file system
     fs.writeFileSync(path.join(this.tmpDir, `${"x".repeat(250)}.json`), "{}");
     await assert.rejects(() => queue.receiveMessage(), /ENAMETOOLONG/);
@@ -352,91 +359,142 @@ class FileQueueUnitTest {
 
   @test
   async anExpiredLockIsTakenOverByOneReceiver() {
-    const queue = createFileQueue(this.tmpDir, { timeout: 0, expire: 0.05 });
+    const make = () => createFileQueue(this.tmpDir, { timeout: 0, expire: 0.05 });
+    const queue = make();
     await queue.sendMessage({ n: 1 });
     const [first] = await queue.receiveMessage();
-    const lock = queue.getFile(first.ReceiptHandle) + ".lock";
+    const uid = first.ReceiptHandle;
     const files = () => fs.readdirSync(this.tmpDir).sort();
-    const expected = ["", ".deliveries", ".lock"].map(suffix => `${first.ReceiptHandle}.json${suffix}`);
-    const listFolder = queue["listFolder"].bind(queue);
-    const lockExpired = queue["lockExpired"].bind(queue);
-    await new Promise(resolve => setTimeout(resolve, 80));
+    const expire = () => new Promise(resolve => setTimeout(resolve, 80));
+    assert.deepStrictEqual(files(), [`${uid}.json`, `${uid}.json.lock.1`]);
+    await expire();
 
-    // Another receiver took the message over after this one found its lock expired: its lock is left to it
-    let checks = 0;
-    queue["lockExpired"] = (file: string, expireBefore: number) => {
-      if (++checks === 1) {
-        fs.unlinkSync(lock);
-        fs.writeFileSync(lock, "", { flag: "wx" });
-        return true;
-      }
-      return lockExpired(file, expireBefore);
-    };
-    assert.deepStrictEqual(await queue.receiveMessage(), []);
-    assert.strictEqual(checks, 2);
-    assert.deepStrictEqual(files(), expected);
-    assert.ok(!lockExpired(lock, Date.now() - 50), "the lock of the other receiver is put back as it was");
-
-    // A third receiver locked the message while the lock was checked: it keeps it
-    await new Promise(resolve => setTimeout(resolve, 80));
-    checks = 0;
-    queue["lockExpired"] = (file: string, expireBefore: number) => {
-      if (++checks === 1) {
-        fs.unlinkSync(lock);
-        fs.writeFileSync(lock, "", { flag: "wx" });
-        return true;
-      }
-      fs.writeFileSync(lock, "third", { flag: "wx" });
-      return lockExpired(file, expireBefore);
-    };
-    assert.deepStrictEqual(await queue.receiveMessage(), []);
-    assert.deepStrictEqual(files(), expected);
-    assert.strictEqual(fs.readFileSync(lock).toString(), "third");
-    queue["lockExpired"] = lockExpired;
-
-    // The lock was removed since the folder was read: the receive does not fail
-    await new Promise(resolve => setTimeout(resolve, 80));
-    queue["listFolder"] = () => {
-      const entries = listFolder();
-      fs.rmSync(lock, { force: true });
-      return entries;
-    };
+    // Three receivers read the folder while the lock is expired: one of them takes the message
+    const receivers = [make(), make(), make()];
+    const stale = fs.readdirSync(this.tmpDir);
+    receivers.forEach(receiver => (receiver["listFolder"] = () => stale));
+    const taken = await Promise.all(receivers.map(receiver => receiver["pickMessage"]()));
     assert.deepStrictEqual(
-      (await queue.receiveMessage()).map(msg => msg.Message),
-      [{ n: 1 }]
+      taken.map(messages => messages.length),
+      [1, 0, 0]
     );
-    assert.strictEqual(fs.readFileSync(queue.getFile(first.ReceiptHandle) + ".deliveries").toString(), "2");
-    assert.deepStrictEqual(files(), expected);
+    // The lock of the second delivery is the count of the deliveries: the one of the first is removed
+    assert.deepStrictEqual(files(), [`${uid}.json`, `${uid}.json.lock.2`]);
+    // While it is recent, the message stays with its receiver
+    assert.deepStrictEqual(await make().receiveMessage(), []);
 
-    // The message was deleted since the folder was read
-    queue["listFolder"] = () => {
-      const entries = listFolder().filter(entry => !entry.endsWith(".lock"));
-      fs.rmSync(queue.getFile(first.ReceiptHandle));
+    // A receiver that read the folder before the two deliveries does not find the message unlocked:
+    // the lock it takes is not the one of the last delivery, it gives it up
+    const late = make();
+    const read = late["listFolder"].bind(late);
+    let reads = 0;
+    late["listFolder"] = () => (++reads === 1 ? [`${uid}.json`] : read());
+    assert.deepStrictEqual(await late.receiveMessage(), []);
+    // Once to choose the message, once after its lock, once to find no other message
+    assert.strictEqual(reads, 3);
+    assert.deepStrictEqual(files(), [`${uid}.json`, `${uid}.json.lock.2`]);
+
+    // A lock removed since the folder was read went with a later delivery, or with the message: not to take
+    const behind = make();
+    behind["listFolder"] = () => [`${uid}.json`, `${uid}.json.lock.9`];
+    assert.deepStrictEqual(await behind.receiveMessage(), []);
+    assert.deepStrictEqual(files(), [`${uid}.json`, `${uid}.json.lock.2`]);
+
+    // The message is deleted by its receiver once it is locked again: the lock is not left behind
+    await expire();
+    const gone = make();
+    reads = 0;
+    gone["listFolder"] = () => {
+      const entries = read();
+      if (++reads === 2) fs.rmSync(queue.getFile(uid));
       return entries;
     };
-    assert.deepStrictEqual(await queue.receiveMessage(), []);
-    // Or once it was chosen: its lock is not left behind
-    queue["listFolder"] = listFolder;
-    queue["oldestMessage"] = (skipped: Set<string>) => (skipped.has("gone") ? undefined : "gone");
-    assert.deepStrictEqual(await queue.receiveMessage(), []);
-    assert.ok(!fs.existsSync(queue.getFile("gone") + ".lock"));
+    assert.deepStrictEqual(await gone.receiveMessage(), []);
+    assert.deepStrictEqual(files(), []);
+    // Or since the folder was read
+    await queue.sendMessage({ n: 2 });
+    gone["listFolder"] = () => {
+      const entries = read();
+      entries.filter(entry => entry.endsWith(".json")).forEach(entry => fs.rmSync(path.join(this.tmpDir, entry)));
+      return entries;
+    };
+    assert.deepStrictEqual(await gone.receiveMessage(), []);
+    assert.deepStrictEqual(files(), []);
     // Any other failure is reported: a message that cannot be read from the disk
     fs.mkdirSync(queue.getFile("folder"));
-    queue["oldestMessage"] = () => "folder";
-    await assert.rejects(() => queue.receiveMessage(), /EISDIR/);
-    // A lock that cannot be checked
-    queue["lockExpired"] = () => {
-      throw Object.assign(new Error("EACCES: permission denied"), { code: "EACCES" });
-    };
-    assert.throws(() => queue["releaseExpiredLock"](lock, Date.now()), /EACCES/);
-    // A lock that cannot be put back
-    fs.writeFileSync(lock, "");
-    checks = 0;
-    queue["lockExpired"] = (file: string) => {
-      if (++checks === 2) fs.unlinkSync(file);
-      return checks === 1;
-    };
-    assert.throws(() => queue["releaseExpiredLock"](lock, Date.now()), /ENOENT/);
+    await assert.rejects(() => make().receiveMessage(), /EISDIR/);
+  }
+
+  @test
+  async aFileThatIsNotALockDoesNotLockAMessage() {
+    const queue = createFileQueue(this.tmpDir, { timeout: 0 });
+    await queue.sendMessage({ n: 1 });
+    const [uid] = fs.readdirSync(this.tmpDir).map(file => file.replace(".json", ""));
+    // Left by a former version, or by something else
+    for (const suffix of [".lock", ".lock.tmp", ".deliveries"]) {
+      fs.writeFileSync(queue.getFile(uid) + suffix, "");
+    }
+    const [message] = await queue.receiveMessage();
+    assert.strictEqual(message.ReceiptHandle, uid);
+    assert.ok(fs.existsSync(queue.getLock(uid, 1)));
+  }
+
+  @test
+  async receiversOfSeveralProcessesNeverHoldTheSameMessage() {
+    // Each worker receives without ever deleting: every delivery after the first one is the takeover of an
+    // expired lock, which several workers attempt at the same time
+    const expire = 0.15;
+    const queue = createFileQueue(this.tmpDir, { timeout: 0, expire });
+    for (let i = 0; i < 4; i++) await queue.sendMessage({ i });
+    const lib = pathToFileURL(path.join(__dirname, "..", "lib", "filequeue.service.js")).href;
+    const code = `
+      const { parentPort, workerData } = require("node:worker_threads");
+      const fs = require("node:fs");
+      import(workerData.lib).then(async ({ FileQueue, FileQueueParameters }) => {
+        const queue = new FileQueue("worker", new FileQueueParameters().load(workerData.parameters));
+        const deliveries = [];
+        const end = Date.now() + workerData.duration;
+        while (Date.now() < end) {
+          for (const entry of await queue.pickMessage()) {
+            const number = Math.max(...queue.deliveriesOf(fs.readdirSync(workerData.parameters.folder), entry.ReceiptHandle));
+            const lock = fs.statSync(queue.getLock(entry.ReceiptHandle, number), { throwIfNoEntry: false });
+            if (lock) deliveries.push({ uid: entry.ReceiptHandle, number, at: lock.mtimeMs });
+          }
+        }
+        parentPort.postMessage(deliveries);
+      });`;
+    const workers = Array.from(
+      { length: 4 },
+      () =>
+        new Promise<{ uid: string; number: number; at: number }[]>((resolve, reject) => {
+          const worker = new Worker(code, {
+            eval: true,
+            workerData: { lib, duration: 1500, parameters: { folder: this.tmpDir, timeout: 0, expire } }
+          });
+          worker.once("message", resolve);
+          worker.once("error", reject);
+        })
+    );
+    const deliveries = (await Promise.all(workers)).flat();
+    const byMessage = new Map<string, { number: number; at: number }[]>();
+    for (const delivery of deliveries) {
+      byMessage.set(delivery.uid, [...(byMessage.get(delivery.uid) ?? []), delivery]);
+    }
+    assert.strictEqual(byMessage.size, 4);
+    let takeovers = 0;
+    for (const [uid, list] of byMessage) {
+      list.sort((a, b) => a.number - b.number);
+      for (let i = 1; i < list.length; i++) {
+        // One receiver per delivery
+        assert.notStrictEqual(list[i].number, list[i - 1].number, `${uid}: delivery ${list[i].number} taken twice`);
+        if (list[i].number !== list[i - 1].number + 1) continue;
+        takeovers++;
+        // And none while the lock of the delivery before was recent: 20ms for the clock of the file system
+        const gap = list[i].at - list[i - 1].at;
+        assert.ok(gap >= expire * 1000 - 20, `${uid}: delivery ${list[i].number} came ${gap}ms after the one before`);
+      }
+    }
+    assert.ok(takeovers >= 8, `${takeovers} takeovers`);
   }
 
   @test

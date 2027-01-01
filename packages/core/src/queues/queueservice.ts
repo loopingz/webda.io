@@ -1,7 +1,9 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import {
   CancelableLoopPromise,
   CancelablePromise,
+  settledWithin,
   WaitDelayer,
   WaitDelayerDefinition,
   WaitDelayerFactories
@@ -76,6 +78,30 @@ const DEFAULT_IDLE_DELAYER: WaitDelayerDefinition = { type: "exponential", inter
 const DEFAULT_MAX_IDLE_DELAY = 250;
 
 /**
+ * Default time a cancelled consumer waits for the messages being processed, as `stopTimeout` of the application
+ */
+const DEFAULT_STOP_TIMEOUT = 30000;
+
+/**
+ * State of one `consume()` shared with its receives
+ */
+export interface QueueConsumerState {
+  /**
+   * Set once the consumer is cancelled: the messages it receives after, once its queue stops, are given back
+   */
+  cancelled: boolean;
+  /**
+   * Batches of messages being processed
+   */
+  processing: Map<object, Promise<void>>;
+}
+
+/**
+ * Batch of messages a callback runs for: a callback that cancels its own consumer does not wait for itself
+ */
+const currentBatch = new AsyncLocalStorage<object>();
+
+/**
  * AbstractQueue implements the worker system
  *
  * A Consumer allows you to define how to process message from
@@ -140,11 +166,13 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
    *
    * @param callback - the callback of the consumer
    * @param eventPrototype - the event prototype of the consumer
+   * @param consumer - the state of the consumer: its messages in progress are what its cancel waits for
    * @returns the result
    */
   protected async consumerReceiveMessage(
     callback: (event: T) => Promise<void>,
-    eventPrototype?: { new (): T }
+    eventPrototype?: { new (): T },
+    consumer?: QueueConsumerState
   ): Promise<{
     speed: number;
     items: number;
@@ -171,14 +199,32 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
           end();
         }
       };
-      if (this.parameters.workerParallelism) {
-        // Parallelized processing
-        await Promise.all(items.map(msgWorker));
-      } else {
-        // Serialized processing
-        for (const item of items) {
-          await msgWorker(item);
+      if (consumer?.cancelled && ["stopping", "stopped"].includes(this.getState())) {
+        // Received by a consumer cancelled for the shutdown: a callback started now would be cut by it
+        this.log(
+          "DEBUG",
+          `${this.getName()}: ${items.length} message(s) received by a cancelled consumer are given back`
+        );
+        await Promise.all(items.map(item => this.messageFailed(item)));
+        return { speed, items: items.length };
+      }
+      const batch = {};
+      const work = currentBatch.run(batch, async () => {
+        if (this.parameters.workerParallelism) {
+          // Parallelized processing
+          await Promise.all(items.map(msgWorker));
+        } else {
+          // Serialized processing
+          for (const item of items) {
+            await msgWorker(item);
+          }
         }
+      });
+      consumer?.processing.set(batch, work);
+      try {
+        await work;
+      } finally {
+        consumer?.processing.delete(batch);
       }
       return { speed, items: items.length };
     } catch (err) {
@@ -186,6 +232,30 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
       this.log("ERROR", err);
       await new Promise(resolve => setTimeout(resolve, this.delayer(this.failedIterations)));
       return { speed: 0, items: -1 };
+    }
+  }
+
+  /**
+   * Wait for the messages a cancelled consumer is processing, for the `stopTimeout` application parameter at most
+   *
+   * The application stops right after its consumers are cancelled: a callback still running would write to services
+   * that are stopped, and its message would be processed again by another worker. A callback that takes longer is
+   * left: its message is delivered again once its visibility timeout ends.
+   * @param consumer - the state of the consumer
+   */
+  protected async waitForProcessing(consumer: QueueConsumerState): Promise<void> {
+    // Called from a callback of this consumer: its own batch ends after the cancel
+    const own = currentBatch.getStore();
+    const works = [...consumer.processing].filter(([batch]) => batch !== own).map(([, work]) => work);
+    if (works.length === 0) {
+      return;
+    }
+    const timeoutMs = useCore().getParameters().stopTimeout ?? DEFAULT_STOP_TIMEOUT;
+    if (!(await settledWithin(works, timeoutMs))) {
+      this.log(
+        "ERROR",
+        `${this.getName()}: messages are still being processed ${timeoutMs}ms after the consumer was cancelled (stopTimeout): it ends without them`
+      );
     }
   }
 
@@ -217,6 +287,11 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
   /**
    * Work a queue calling the callback with every Event received
    * If the callback is called without exception the `deleteMessage` is called
+   *
+   * Cancelling the consumer stops the receives, then waits for the messages being processed, for the `stopTimeout`
+   * application parameter at most: the application can stop once the cancel is done.
+   * The promise of the consumer resolves once its receives in progress ended: await it before consuming the queue
+   * with another callback.
    * @param callback - the callback function
    * @param eventPrototype - the event prototype
    * @returns the result
@@ -225,7 +300,7 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
     this.failedIterations = 0;
     const consumers = new Set<CancelableLoopPromise>();
     let emptyReceives = 0;
-    let cancelled = false;
+    const state: QueueConsumerState = { cancelled: false, processing: new Map() };
     let idle: { timer: NodeJS.Timeout; resolve: () => void } | undefined;
     const idleWait = (ms: number) =>
       new Promise<void>(resolve => {
@@ -234,20 +309,20 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
         idle = undefined;
       });
     const childQueueCallback = async (canceller: () => Promise<void>) => {
-      const res = await this.consumerReceiveMessage(callback, eventPrototype);
+      const res = await this.consumerReceiveMessage(callback, eventPrototype, state);
       // If an error occured or no results found, stop the child
       if (res.items <= 0) {
         await canceller();
       }
     };
     const parentQueueCallback = async (_canceller: () => Promise<void>) => {
-      const res = await this.consumerReceiveMessage(callback, eventPrototype);
+      const res = await this.consumerReceiveMessage(callback, eventPrototype, state);
       if (res.items === 0) {
         // Do not poll an empty queue in a tight loop: wait, minus the time the receive already waited
         emptyReceives++;
         const wait = Math.min(this.parameters.maxIdleDelay ?? DEFAULT_MAX_IDLE_DELAY, this.getIdleDelay(emptyReceives));
         // A receive interrupted by cancel() ends the loop right away
-        if (wait - res.speed > 0 && !cancelled) {
+        if (wait - res.speed > 0 && !state.cancelled) {
           await idleWait(wait - res.speed);
         }
         return;
@@ -264,14 +339,23 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
         });
       }
     };
-    return new CancelableLoopPromise(parentQueueCallback, async () => {
+    const mainLoop = async (canceller: () => Promise<void>) => {
+      await parentQueueCallback(canceller);
+      if (state.cancelled) {
+        // The consumer ends with its last receive: one of the additional consumers still running would take the
+        // messages sent after, for a callback that its caller believes ended
+        await Promise.allSettled([...consumers]);
+      }
+    };
+    return new CancelableLoopPromise(mainLoop, async () => {
       // Stop waiting for the next receive
-      cancelled = true;
+      state.cancelled = true;
       if (idle) {
         clearTimeout(idle.timer);
         idle.resolve();
       }
       await Promise.all(Array.from(consumers).map(c => c.cancel()));
+      await this.waitForProcessing(state);
     });
   }
 }

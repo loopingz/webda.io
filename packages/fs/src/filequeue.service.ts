@@ -5,6 +5,11 @@ import { CountedQueue, CountedQueueParameters } from "@webda/core";
 import { JSONUtils } from "@webda/utils";
 import type { MessageReceipt } from "@webda/core";
 
+/**
+ * Name of the lock of a delivery of a message: the message and the number of the delivery
+ */
+const LOCK_NAME = /^(.+)\.json\.lock\.(\d+)$/;
+
 /** Configuration parameters for the filesystem-backed FIFO queue. */
 export class FileQueueParameters extends CountedQueueParameters {
   /**
@@ -139,10 +144,24 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
   }
 
   /**
+   * Path of the lock of a delivery of a message
+   *
+   * @param uid - the message unique identifier
+   * @param delivery - the number of the delivery, from 1
+   * @returns the file path
+   */
+  getLock(uid: string, delivery: number): string {
+    return `${this.getFile(uid)}.lock.${delivery}`;
+  }
+
+  /**
    * Lock and read the oldest message not locked
    *
-   * Each lock is a delivery, counted in a file next to the message: a message delivered `maxDeliveries` times is
-   * moved to `deadLetterQueue` instead, and the next one is read.
+   * Each delivery of a message has its own lock, `<message>.json.lock.<n>`, and a message is locked while the lock
+   * of its last delivery is recent. A lock is only ever created, which one receiver can do: the lock of a delivery
+   * is not removed nor replaced to take the message over once it expired, so there is no moment when another
+   * receiver finds the message without a lock. The number of the lock is the count of the deliveries: a message
+   * delivered `maxDeliveries` times is moved to `deadLetterQueue` instead, and the next one is read.
    *
    * @param proto - class of the message
    * @returns the message, or an empty array when every message is locked
@@ -151,32 +170,40 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
     // Messages that this call could not deliver: locked by another receiver, moved or unreadable
     const skipped = new Set<string>();
     for (;;) {
-      const uid = this.oldestMessage(skipped);
-      if (!uid) {
+      const next = this.oldestMessage(skipped);
+      if (!next) {
         return [];
       }
+      const { uid, delivery } = next;
       skipped.add(uid);
-      const file = this.getFile(uid);
+      const lock = this.getLock(uid, delivery);
       try {
-        // Fails when another receiver locked the message since the folder was read
-        fs.writeFileSync(file + ".lock", "", { flag: "wx" });
+        // Fails when another receiver took this delivery since the folder was read
+        fs.writeFileSync(lock, "", { flag: "wx" });
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
         continue;
       }
+      const deliveries = this.deliveriesOf(this.listFolder(), uid);
+      if (deliveries.some(other => other > delivery)) {
+        // The folder was read before later deliveries, whose receivers removed the lock of this one
+        fs.rmSync(lock, { force: true });
+        continue;
+      }
+      // The locks of the former deliveries expired, and are not what locks the message anymore
+      deliveries
+        .filter(other => other < delivery)
+        .forEach(other => fs.rmSync(this.getLock(uid, other), { force: true }));
       let body: string;
       try {
-        body = fs.readFileSync(file).toString();
+        body = fs.readFileSync(this.getFile(uid)).toString();
       } catch (err) {
         if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
         // Deleted by its receiver since the folder was read: nothing to lock
-        fs.rmSync(file + ".lock", { force: true });
+        fs.rmSync(lock, { force: true });
         continue;
       }
-      const counter = file + ".deliveries";
-      const deliveries = (fs.existsSync(counter) ? Number(fs.readFileSync(counter).toString()) : 0) + 1;
-      fs.writeFileSync(counter, String(deliveries));
-      const messages = await this.deliver<L>([{ receipt: uid, deliveries, body }], proto);
+      const messages = await this.deliver<L>([{ receipt: uid, deliveries: delivery, body }], proto);
       if (messages.length > 0) {
         return messages;
       }
@@ -185,99 +212,78 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
 
   /**
    * List the files of the folder
-   * @returns the names of the messages, of their locks and of their counters
+   * @returns the names of the messages and of their locks
    */
   protected listFolder(): string[] {
     return fs.readdirSync(this.parameters.folder);
   }
 
   /**
-   * Find the oldest message not locked, removing the locks that expired
+   * Find the deliveries of a message that have a lock
+   *
+   * @param entries - the files of the folder
+   * @param uid - the message unique identifier
+   * @returns the numbers of the deliveries
+   */
+  protected deliveriesOf(entries: string[], uid: string): number[] {
+    return entries
+      .map(entry => LOCK_NAME.exec(entry))
+      .filter(lock => lock?.[1] === uid)
+      .map(lock => Number(lock![2]));
+  }
+
+  /**
+   * Find the oldest message not locked
    *
    * @param skipped - messages to leave
-   * @returns the uid of the message, undefined when every message is locked
+   * @returns the uid of the message and the number of its next delivery, undefined when every message is locked
    */
-  protected oldestMessage(skipped: Set<string>): string | undefined {
+  protected oldestMessage(skipped: Set<string>): { uid: string; delivery: number } | undefined {
     const folder = this.parameters.folder;
     const entries = this.listFolder();
-    const locks = new Set<string>();
+    // Last delivery of each message
+    const last = new Map<string, number>();
     for (const entry of entries) {
-      if (entry.endsWith(".lock")) {
-        locks.add(entry);
+      const lock = LOCK_NAME.exec(entry);
+      if (lock) {
+        last.set(lock[1], Math.max(last.get(lock[1]) ?? 0, Number(lock[2])));
       }
     }
     const expireBefore = Date.now() - this.parameters.expireMs;
-    let oldestUid: string | undefined;
+    let oldest: { uid: string; delivery: number } | undefined;
     let oldestBirthtime = Infinity;
 
     for (const f of entries) {
-      if (!f.endsWith(".json") || skipped.has(f.substring(0, f.length - 5))) {
+      const uid = f.substring(0, f.length - 5);
+      if (!f.endsWith(".json") || skipped.has(uid)) {
         continue;
       }
-      const lockName = f + ".lock";
-      if (locks.has(lockName) && !this.releaseExpiredLock(join(folder, lockName), expireBefore)) {
+      const delivery = last.get(uid) ?? 0;
+      if (delivery > 0 && !this.lockExpired(this.getLock(uid, delivery), expireBefore)) {
         continue;
       }
       // Deleted by its receiver since the folder was read
       const birthtimeMs = fs.lstatSync(join(folder, f), { throwIfNoEntry: false })?.birthtimeMs ?? Infinity;
       if (birthtimeMs < oldestBirthtime) {
         oldestBirthtime = birthtimeMs;
-        oldestUid = f.substring(0, f.length - 5);
+        oldest = { uid, delivery: delivery + 1 };
       }
     }
-    return oldestUid;
+    return oldest;
   }
 
   /**
-   * Tell whether a lock is older than the time a receiver keeps a message
+   * Tell whether the lock of the last delivery of a message is older than the time a receiver keeps a message
    *
-   * The time of its last write is the time it was taken. Where the file system does not record the creation of
-   * a file, Node.js gives the time its name or its links last changed instead, which {@link releaseExpiredLock}
-   * changes.
+   * A lock is written once: the time of its last write is the time it was taken. A lock that is gone since the
+   * folder was read was removed by a later delivery, or with its message: the message is not to take.
    * @param lockFile - the path of the lock
    * @param expireBefore - the time (ms) before which a lock is expired
    * @returns true when the lock expired
    */
   protected lockExpired(lockFile: string, expireBefore: number): boolean {
-    return fs.lstatSync(lockFile).mtimeMs < expireBefore;
-  }
-
-  /**
-   * Remove the lock of a message once it expired
-   *
-   * Several receivers can find the same lock expired, and the first one locks the message again right after it
-   * removed the lock: a second one that removed the lock by its path would remove this new lock, and the two would
-   * get the message. The lock is renamed first, which only one receiver can do, then checked again under its new
-   * name: the lock that another receiver took in between is put back.
-   * @param lockFile - the path of the lock
-   * @param expireBefore - the time (ms) before which a lock is expired
-   * @returns true when the message is not locked anymore, false while it is
-   */
-  protected releaseExpiredLock(lockFile: string, expireBefore: number): boolean {
-    const taken = `${lockFile}.${randomUUID()}`;
-    try {
-      if (!this.lockExpired(lockFile, expireBefore)) {
-        return false;
-      }
-      fs.renameSync(lockFile, taken);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "ENOENT") throw err;
-      // Removed since the folder was read: with its message, or by another receiver that may lock it again
-      return true;
-    }
-    if (this.lockExpired(taken, expireBefore)) {
-      fs.unlinkSync(taken);
-      return true;
-    }
-    try {
-      // A link fails when the message was locked again meanwhile, where a rename would replace that lock
-      fs.linkSync(taken, lockFile);
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err;
-    } finally {
-      fs.unlinkSync(taken);
-    }
-    return false;
+    const mtimeMs = fs.lstatSync(lockFile, { throwIfNoEntry: false })?.mtimeMs;
+    return mtimeMs !== undefined && mtimeMs < expireBefore;
   }
 
   /**
@@ -287,8 +293,11 @@ export class FileQueue<T = any, K extends FileQueueParameters = FileQueueParamet
     const file = this.getFile(receipt);
     if (fs.existsSync(file)) {
       fs.unlinkSync(file);
-      fs.rmSync(file + ".lock", { force: true });
-      fs.rmSync(file + ".deliveries", { force: true });
+      // Its locks, and what a former version kept next to it
+      const prefix = `${receipt}.json.`;
+      this.listFolder()
+        .filter(entry => entry.startsWith(prefix))
+        .forEach(entry => fs.rmSync(join(this.parameters.folder, entry), { force: true }));
     }
   }
 

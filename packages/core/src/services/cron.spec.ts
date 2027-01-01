@@ -18,6 +18,7 @@ import {
   unregisterOperationAuthorizer,
   useApplication,
   useContext,
+  useCore,
   useCoreEvents,
   useInstanceStorage,
   useRegistry,
@@ -734,6 +735,58 @@ class CronExecutionTest extends WebdaApplicationTest {
     } finally {
       await cluster.stop();
       vi.useRealTimers();
+    }
+  }
+
+  @test
+  async stopWaitsForTheRunsInProgress() {
+    const cluster = new FakeCluster(
+      "fakeCluster",
+      new ClusterServiceParameters().load({ leaseDuration: 3000, renewInterval: 1000, instanceId: "me" })
+    );
+    const parameters = useCore().getParameters();
+    const stopTimeout = parameters.stopTimeout;
+    try {
+      await cluster.init();
+      const service = this.run(cluster);
+      const logs: string[] = [];
+      vi.spyOn(service as any, "log").mockImplementation((level: any, ...args: any[]) => {
+        if (level === "ERROR") logs.push(args.join(" "));
+      });
+      let finished = 0;
+      service.schedule("8 * * * *", async () => {
+        await new Promise(resolve => setTimeout(resolve, 100));
+        finished++;
+      });
+      await vi.waitFor(() => assert.strictEqual(service.tasksOf("8 * * * *").length, 1));
+      const tick = service.tasksOf("8 * * * *")[0].cb;
+      // The application stops its services once the crons are stopped: a run still needs them
+      void tick();
+      await service.stop();
+      assert.strictEqual(finished, 1);
+      assert.deepStrictEqual(logs, []);
+
+      // For stopTimeout at most
+      const late = this.run(cluster);
+      vi.spyOn(late as any, "log").mockImplementation((level: any, ...args: any[]) => {
+        if (level === "ERROR") logs.push(args.join(" "));
+      });
+      late.schedule("9 * * * *", async () => {
+        await new Promise(resolve => setTimeout(resolve, 300));
+        finished++;
+      });
+      await vi.waitFor(() => assert.strictEqual(late.tasksOf("9 * * * *").length, 1));
+      const run = late.tasksOf("9 * * * *")[0].cb();
+      parameters.stopTimeout = 20;
+      await late.stop();
+      assert.strictEqual(finished, 1);
+      assert.deepStrictEqual(logs, [
+        "1 cron run(s) still in progress 20ms after the stop (stopTimeout): the service stops without them"
+      ]);
+      await run;
+    } finally {
+      parameters.stopTimeout = stopTimeout;
+      await cluster.stop();
     }
   }
 

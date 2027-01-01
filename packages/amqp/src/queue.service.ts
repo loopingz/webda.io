@@ -35,6 +35,15 @@ export class AMQPQueueParameters extends QueueParameters {
    */
   push?: boolean;
   /**
+   * Longest delay before a failed message is requeued, or a refused subscription tried again, in milliseconds
+   *
+   * The default `workerDelayer` doubles the delay at each failure, without limit: a message that failed 15 times
+   * would wait more than 4 hours, kept by its consumer.
+   *
+   * @default 300000
+   */
+  maxRetryDelay?: number;
+  /**
    * Wait for the broker to confirm each message sent
    *
    * `sendMessage` resolves once the broker took the message, and rejects when it did not. Set to false to send
@@ -59,6 +68,7 @@ export class AMQPQueueParameters extends QueueParameters {
     super.load(params);
     this.confirm ??= true;
     this.persistent ??= true;
+    this.maxRetryDelay ??= 300000;
     return this;
   }
 }
@@ -163,6 +173,16 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
    */
   protected reconnectDelay(attempt: number): number {
     return Math.min(30000, 500 * 2 ** (attempt - 1));
+  }
+
+  /**
+   * Delay before a failed message is requeued or a refused subscription tried again: the one of `workerDelayer`,
+   * `maxRetryDelay` at most
+   * @param failures - the failures so far, from 1
+   * @returns the delay in milliseconds
+   */
+  protected retryDelay(failures: number): number {
+    return Math.min(this.parameters.maxRetryDelay!, this.delayer(failures));
   }
 
   /**
@@ -284,7 +304,7 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
       this.receipts.delete(<any>receipt.ReceiptHandle);
       // On a closed channel the broker already took the message back
       channel?.nack(<any>receipt.ReceiptHandle, false, true);
-    }, this.delayer(1));
+    }, this.retryDelay(1));
     // The broker takes the message back when the process ends
     timer.unref();
   }
@@ -303,8 +323,8 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
    *
    * The callback runs as each message is delivered; the message is acknowledged once it succeeds. When it fails,
    * or when the message cannot be read, the message is rejected and requeued after the `workerDelayer` delay.
-   * The delay grows with the failures of the message, counted by its id: a message sent without one by another
-   * producer waits the first delay each time. Cancelling stops the delivery, waits
+   * The delay grows with the failures of the message, counted by its id, up to `maxRetryDelay`: a message sent
+   * without one by another producer waits the first delay each time. Cancelling stops the delivery, waits
    * for the callbacks in progress and closes the channel: the messages not acknowledged go back to the queue.
    *
    * @override
@@ -361,7 +381,7 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
               // The channel is closing: the broker requeues the message
             }
           },
-          this.delayer(failed(msg))
+          this.retryDelay(failed(msg))
         );
         requeues.add(timer);
         return;
@@ -431,7 +451,7 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
       retryTimer = setTimeout(() => {
         retryTimer = undefined;
         start();
-      }, this.delayer(++failedSubscriptions));
+      }, this.retryDelay(++failedSubscriptions));
     };
     const leave = () => {
       run++;

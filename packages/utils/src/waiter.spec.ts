@@ -6,6 +6,7 @@ import {
   CancelableLoopPromise,
   CancelablePromise,
   nextTick,
+  settledWithin,
   WaitDelayerFactories,
   WaitExponentialDelay,
   WaitFor,
@@ -257,6 +258,42 @@ class WaiterTest {
     await promise;
     assert.strictEqual(i, 1);
     assert.ok(!CancelablePromise.promises.has(promise as any));
+  }
+
+  @test
+  async loopStartsNoIterationWhileItsCancelHookWaits() {
+    let iterations = 0;
+    let release: () => void;
+    const hook = new Promise<void>(resolve => (release = resolve));
+    const promise = new CancelableLoopPromise(
+      async () => {
+        iterations++;
+        await new Promise(resolve => setTimeout(resolve, 5));
+      },
+      () => hook
+    );
+    const cancelled = promise.cancel();
+    assert.ok(!CancelablePromise.promises.has(promise as any));
+    await new Promise(resolve => setTimeout(resolve, 40));
+    // The hook waits for what the iteration in progress started: no other one begins meanwhile
+    assert.strictEqual(iterations, 1);
+    await promise;
+    release();
+    await cancelled;
+  }
+
+  @test
+  async settledWithin() {
+    const later = (ms: number, fail = false) =>
+      new Promise<void>((resolve, reject) => setTimeout(fail ? () => reject(new Error("failed")) : resolve, ms));
+    // A rejection is settled too
+    assert.strictEqual(await settledWithin([later(5), later(10, true)], 1000), true);
+    assert.strictEqual(await settledWithin([], 1000), true);
+    const start = Date.now();
+    assert.strictEqual(await settledWithin([later(5), later(300)], 30), false);
+    assert.ok(Date.now() - start < 250);
+    // Without limit
+    assert.strictEqual(await settledWithin(new Set([later(40)]), 0), true);
   }
 
   @test

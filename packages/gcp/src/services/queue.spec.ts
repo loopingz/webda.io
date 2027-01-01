@@ -154,6 +154,55 @@ class GCPQueueTest extends QueueTest {
   }
 
   @test
+  async aConsumerStartedAgainAfterASubscriptionErrorGetsEachMessageOnce() {
+    const queue = await this.getQueue("consumer");
+    queue.log = (() => {}) as any;
+    // The subscription does not exist: the client reports it and closes
+    const stale: number[] = [];
+    await assert.rejects(
+      queue.consume(async (event: any) => {
+        stale.push(event.id);
+      }),
+      /Subscription does not exist/
+    );
+    await queue.pubsub.createSubscription(queue.getParameters().topic, queue.getParameters().subscription, {
+      ackDeadlineSeconds: 10
+    });
+    const deliveries: number[] = [];
+    const consumer = queue.consume(async (event: any) => {
+      deliveries.push(event.id);
+    });
+    await this.sleep(500);
+    await queue.sendMessage({ id: 1 });
+    await queue.sendMessage({ id: 2 });
+    for (let i = 0; i < 40 && deliveries.length < 2; i++) {
+      await this.sleep(250);
+    }
+    // A listener left by the first consumer would run the callback a second time
+    await this.sleep(500);
+    const cancelled = assert.rejects(() => consumer, /Cancelled/);
+    await consumer.cancel();
+    await cancelled;
+    assert.deepStrictEqual(deliveries.sort(), [1, 2]);
+    assert.deepStrictEqual(stale, []);
+  }
+
+  @test
+  async aReceiverOpensItsSubscriptionAgainAfterAnError() {
+    const queue = await this.getQueue("receiver");
+    queue.log = (() => {}) as any;
+    queue.getParameters().timeout = 20000;
+    await assert.rejects(() => queue.receiveMessage(), /Subscription does not exist/);
+    await queue.pubsub.createSubscription(queue.getParameters().topic, queue.getParameters().subscription, {
+      ackDeadlineSeconds: 10
+    });
+    await queue.sendMessage({ id: 1 });
+    const [receipt] = await queue.receiveMessage<{ id: number }>();
+    assert.deepStrictEqual(receipt.Message, { id: 1 });
+    await queue.deleteMessage(receipt.ReceiptHandle);
+  }
+
+  @test
   async receiveError() {
     const queue = await this.getQueue("consumer");
     await assert.rejects(() => queue.receiveMessage(), /You can only use receiveMessage in 'receiver' mode/);

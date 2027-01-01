@@ -292,13 +292,14 @@ class FireStoreErrorsTest extends WebdaApplicationTest {
         new GCPQueueParameters().load({ mode: "receiver", subscription: "s", topic: "t", timeout: 10 })
       )
     ).resolve();
-    const subEmitter = new EventEmitter();
+    const subEmitter = Object.assign(new EventEmitter(), { close: async () => {} });
+    q.log = (() => {}) as any;
     q.pubsub = {
       subscription: () => subEmitter
     } as any;
     const p = q.receiveMessage();
     subEmitter.emit("error", new Error("receiver error"));
-    assert.deepStrictEqual(await p, []);
+    await assert.rejects(p, /receiver error/);
 
     // 4. GCSFinder find with filterPattern mismatch (line 175)
     const finder = new GCSFinder();

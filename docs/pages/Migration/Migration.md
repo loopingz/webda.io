@@ -2294,6 +2294,70 @@ queue receives messages that launch nothing. The scheduler also launches the sch
 (`PUT <url>/{operationId}?schedule=`), which it did not read, and every scheduled action whose time has come instead
 of the first page. See [Launch and retries](../Modules/async/README.md#launch-and-retries).
 
+## Stop of the consumers and the crons, queue locks and retries
+
+### A cancelled consumer waits for its messages
+
+Cancelling the consumer of a polled queue (`consumer.cancel()`, SIGINT or SIGTERM of `webda worker`) used to stop its
+next receives only: the callbacks in progress went on while the application stopped its services. The cancel now
+waits for them, and for the deletion of their messages, for the `stopTimeout` application parameter at most
+(30 seconds by default). `CronService.stop()` waits the same way for the cron runs in progress.
+
+- A worker takes up to `stopTimeout` longer to stop while a message or a cron is being processed: give the process
+  more than that (`terminationGracePeriodSeconds` on Kubernetes), or lower `stopTimeout`.
+- A message that a receive returns once the queue service is stopping is not processed anymore: it is given back
+  to the queue, or delivered again after its visibility timeout.
+- `CancelableLoopPromise` of `@webda/utils` stops its iterations before it calls its `onCancel` hook, where it used
+  to call the hook first: a hook can wait for the iteration in progress, and no other one starts meanwhile.
+- A queue of your own that overrides `consumerReceiveMessage` receives the state of the consumer as a third
+  argument: pass it on to `super`, or its messages are not waited for.
+
+See [Stop of a consumer](../Modules/core/Queues.md#stop-of-a-consumer).
+
+### Google Cloud queue: subscription errors
+
+- In `receiver` mode an error of the subscription was only logged, and `receiveMessage()` waited forever. The
+  receive in progress is now rejected with the error, and the next call opens the subscription again: handle the
+  rejection in the loop that calls `receiveMessage()`.
+- A consumer rejected by a subscription error leaves the subscription: call `consume()` again to restart it. The
+  consumer restarted that way used to process each message twice.
+- A failed message is given back to Pub/Sub without any delay: set a retry policy on the subscription, see
+  [Pub/Sub queue](../Modules/gcp/README.md#pubsub-queue).
+
+### AMQP: the delay of a failed message has a maximum
+
+With `push`, the delay before a failed message is requeued doubles at each failure of the message: it had no limit,
+and a message that failed 15 times waited more than 4 hours in its consumer. `maxRetryDelay` bounds it, 5 minutes by
+default. Raise it if you relied on longer delays, or use a linear `workerDelayer`.
+
+### FileQueue: one lock per delivery
+
+A `FileQueue` locks a message with a file per delivery, `<message>.json.lock.<n>`, where it had one
+`<message>.json.lock` and counted the deliveries in `<message>.json.deliveries`. Two receivers could get the same
+message when its lock expired while a third one was reading the folder.
+
+- **Stop every process that receives from a folder before you upgrade them**: a former version does not see the new
+  locks, and takes the messages the new one holds.
+- A message that was locked when you upgrade is delivered once more, and its count of deliveries starts again. The
+  files of the former version are removed with their message.
+- A subclass: `releaseExpiredLock()` is gone, `oldestMessage()` returns the message with the number of its next
+  delivery, and `lockExpired()` is false for a lock that is gone.
+
+### Async actions: scheduler and duplicate messages
+
+- The scheduler launches the due actions a page of 100 at a time, where it read all of them before the first launch.
+  It also reads `AsyncAction`, for the actions of your application that are neither a service method nor an
+  operation: one that was `SCHEDULED` or left `QUEUED` in the store of `AsyncAction` is now launched.
+- Its queries filter on `status` with `scheduled`, `__relaunchAt` or `_lastJobUpdate`: index them, see
+  [What the scheduler reads](../Modules/async/README.md#what-the-scheduler-reads).
+- Nothing removes the actions, and each tick of a cron writes one. The new `retention` parameter makes the
+  scheduler delete the ones that ended; it is `0` by default, which keeps them.
+- The message the scheduler sends again for an action left `QUEUED` has a `relaunch` number. When it arrives while
+  the job is in progress, launched by the first message, it is acknowledged: it used to fail with
+  `is in progress in another worker` at each delivery, until the end of the job or the dead-letter queue. Upgrade the
+  workers before the schedulers: a worker of the former version ignores the number.
+- A subclass: `launchScheduled()` and `relaunchQueued()` return whether the action left the query of the scheduler.
+
 ## Connections to PostgreSQL
 
 Opening a connection to PostgreSQL, for a store, a queue or a pub/sub, fails after 10 seconds instead of waiting for the

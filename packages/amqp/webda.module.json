@@ -146,6 +146,11 @@
             "description": "Maximum delay between two receives while the queue stays empty, in milliseconds\n\nIt bounds the extra latency of the first message after an idle period, and the polling rate of an idle\nconsumer (4 receives per second at 250ms).",
             "type": "number"
           },
+          "maxRetryDelay": {
+            "default": 300000,
+            "description": "Longest delay before a failed message is requeued, or a refused subscription tried again, in milliseconds\n\nThe default `workerDelayer` doubles the delay at each failure, without limit: a message that failed 15 times\nwould wait more than 4 hours, kept by its consumer.",
+            "type": "number"
+          },
           "persistent": {
             "default": true,
             "description": "Send persistent messages: with a durable queue they survive a restart of the broker",

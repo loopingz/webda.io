@@ -1,7 +1,7 @@
 import { createHash } from "crypto";
 import { schedule } from "node-cron";
 import { Service } from "./service.js";
-import { CancelablePromise } from "@webda/utils";
+import { CancelablePromise, settledWithin } from "@webda/utils";
 import { useCore } from "../core/hooks.js";
 import { Command } from "./command.js";
 import { FatalInitError } from "../errors/errors.js";
@@ -136,8 +136,8 @@ class CronService extends Service {
   protected tasks = new Map<CrontabEntry, { stop: () => any }>();
   /** Whether this instance leads and runs the tasks */
   protected leading = false;
-  /** Number of ticks whose callback has not settled yet */
-  protected inProgress = 0;
+  /** Ticks whose callback has not settled yet */
+  protected inProgress = new Set<Promise<unknown>>();
   /** Remove the `whenLeader` registration of {@link run} */
   protected unregisterLeader?: () => void;
   /** Services running the annotations and the registered crons: {@link register} adds to their live schedule */
@@ -479,8 +479,9 @@ class CronService extends Service {
           this.log("WARN", `Not leading the cron lease anymore: skip a tick of the cron ${entry.cron}`);
           return;
         }
-        this.inProgress++;
-        return (async () => run())().finally(() => this.inProgress--);
+        const tick = (async () => run())().finally(() => this.inProgress.delete(tick));
+        this.inProgress.add(tick);
+        return tick;
       })
     );
   }
@@ -528,10 +529,10 @@ class CronService extends Service {
     if (this.tasks.size) {
       this.log("INFO", `Not leading the cron lease: stopping ${this.tasks.size} cron(s)`);
     }
-    if (this.inProgress) {
+    if (this.inProgress.size) {
       this.log(
         "WARN",
-        `${this.inProgress} cron run(s) in progress end without the cron lease: another instance can run the next ticks meanwhile`
+        `${this.inProgress.size} cron run(s) in progress end without the cron lease: another instance can run the next ticks meanwhile`
       );
     }
     this.tasks.forEach(task => task.stop());
@@ -540,6 +541,9 @@ class CronService extends Service {
 
   /**
    * Stop running the crons
+   *
+   * No other tick starts, and the runs in progress are waited for, for the `stopTimeout` application parameter at
+   * most: the application stops its services right after, which a run still needs.
    */
   async stop(): Promise<void> {
     CronService.running.delete(this);
@@ -547,6 +551,13 @@ class CronService extends Service {
     this.unregisterLeader = undefined;
     // The deregistration is queued: stop the tasks now
     this.stopTasks();
+    const timeoutMs = useCore().getParameters().stopTimeout ?? 30000;
+    if (!(await settledWithin(this.inProgress, timeoutMs))) {
+      this.log(
+        "ERROR",
+        `${this.inProgress.size} cron run(s) still in progress ${timeoutMs}ms after the stop (stopTimeout): the service stops without them`
+      );
+    }
     await super.stop();
   }
 

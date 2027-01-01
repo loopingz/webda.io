@@ -55,8 +55,28 @@ take two parameters:
 
 `PostgresQueue` and `SQLiteQueue` keep the count in a `deliveries` column, added to an existing table when the service
 starts with `autoCreateTable` (the default). With `autoCreateTable: false`, add it before upgrading:
-`ALTER TABLE <table> ADD COLUMN deliveries INTEGER NOT NULL DEFAULT 0`. `FileQueue` keeps it in a
-`<message>.json.deliveries` file next to the message, and `ValkeyQueue` reads the delivery counter of the stream.
+`ALTER TABLE <table> ADD COLUMN deliveries INTEGER NOT NULL DEFAULT 0`. `FileQueue` keeps it in the name of the lock
+of the message, `<message>.json.lock.<n>` for its delivery `n`, and `ValkeyQueue` reads the delivery counter of the
+stream.
+
+Several processes can receive from the folder of a `FileQueue`: a receiver takes a message by creating the lock of
+its next delivery, which one of them only can do, and the message is locked while that lock is younger than `expire`.
+
+## Stop of a consumer
+
+Cancelling a consumer (`consumer.cancel()`, or SIGINT and SIGTERM for `webda worker`) stops its receives, then waits
+for the messages being processed: their callbacks end and the messages are deleted before the services are stopped.
+The wait lasts the `stopTimeout` application parameter at most (30 seconds by default, `0` for no limit): after it
+an `ERROR` is logged and the shutdown goes on. The message of a callback that was cut is delivered again once its
+visibility timeout ends.
+
+- The receive in progress is not waited for. Once the queue service is stopping, the messages it returns are not
+  processed: they are given back to the queue, or delivered again after their visibility timeout.
+- The promise of the consumer resolves once its receives in progress are over. Await it before you consume the
+  queue with another callback: until then a message can still go to the former one.
+- A callback can cancel its own consumer: the cancel does not wait for that callback.
+- Give the process more than `stopTimeout` to stop (`terminationGracePeriodSeconds` on Kubernetes), or a long
+  callback is killed before the wait ends.
 
 ## Queues of a broker
 

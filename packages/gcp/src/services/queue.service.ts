@@ -57,6 +57,10 @@ export default class GCPQueue<T = any, K extends GCPQueueParameters = GCPQueuePa
    */
   private receiverResolve?: (value: MessageReceipt<any>[]) => void;
   /**
+   * Receiver reject
+   */
+  private receiverReject?: (err: unknown) => void;
+  /**
    * Messages received and not yet acknowledged, indexed by ackId
    */
   messages: { [key: string]: Message } = {};
@@ -145,14 +149,43 @@ export default class GCPQueue<T = any, K extends GCPQueueParameters = GCPQueuePa
    */
   private nextReceiver<L>(): (value: MessageReceipt<L>[]) => void {
     const resolve = this.receiverResolve;
-    this.receiverPromise ??= new Promise<MessageReceipt<L>[]>(res => {
+    this.receiverPromise ??= new Promise<MessageReceipt<L>[]>((res, rej) => {
       this.receiverResolve = res;
+      this.receiverReject = rej;
     });
     return resolve!;
   }
 
   /**
+   * Give up a subscription that reported an error, in `receiver` mode
+   *
+   * The client closed it: no message would come anymore. The receive in progress is rejected with the error, and
+   * the next one opens the subscription again: it is rejected the same way while the error lasts. The messages
+   * received and not answered are delivered again by Pub/Sub.
+   * @param subscription - the subscription
+   * @param err - its error
+   */
+  private receiverFailed(subscription: Subscription, err: Error): void {
+    this.log("ERROR", `${this.getName()} subscription error`, err);
+    subscription.removeAllListeners();
+    subscription.close().catch(() => {
+      /* already closed */
+    });
+    this.subscription = undefined;
+    this.messages = {};
+    // Without a prepared promise, a receive is waiting on the current one
+    const reject = this.receiverPromise ? undefined : this.receiverReject;
+    this.receiverPromise = undefined;
+    this.receiverResolve = undefined;
+    this.receiverReject = undefined;
+    reject?.(err);
+  }
+
+  /**
    * Retrieve just one message from the queue
+   *
+   * An error of the subscription (it was deleted, the credentials are refused) rejects the receive in progress;
+   * the next one opens the subscription again.
    * @param proto - optional prototype to rehydrate the payload into
    * @returns the received messages, empty if the timeout expired
    */
@@ -168,12 +201,14 @@ export default class GCPQueue<T = any, K extends GCPQueueParameters = GCPQueuePa
         allowExcessMessages: false
       }
     });
-    this.receiverPromise ??= new Promise<MessageReceipt<L>[]>(resolve => {
+    const subscription = this.subscription;
+    this.receiverPromise ??= new Promise<MessageReceipt<L>[]>((resolve, reject) => {
       this.receiverResolve = resolve;
+      this.receiverReject = reject;
     });
     const result = this.receiverPromise;
     this.receiverPromise = undefined;
-    if (this.subscription.listenerCount("message") === 0) {
+    if (subscription.listenerCount("message") === 0) {
       const msgHandler = (message: Message) => {
         this.messages[message.ackId] = message;
         this.metrics.messages_received.inc();
@@ -184,10 +219,8 @@ export default class GCPQueue<T = any, K extends GCPQueueParameters = GCPQueuePa
           }
         ]);
       };
-      this.subscription.on("error", err => {
-        this.log("ERROR", "Error in receiver", err);
-      });
-      this.subscription.on("message", msgHandler);
+      subscription.on("error", err => this.receiverFailed(subscription, err));
+      subscription.on("message", msgHandler);
     }
     if (this.parameters.timeout) {
       timeoutId = setTimeout(() => {
@@ -220,7 +253,7 @@ export default class GCPQueue<T = any, K extends GCPQueueParameters = GCPQueuePa
    * If the callback is called without exception the message is acknowledged
    *
    * An error of the subscription (it was deleted, the credentials are refused) closes it: it is logged and the
-   * consumer is rejected with it.
+   * consumer is rejected with it, after it left the subscription. Call `consume` again to open it again.
    * @param callback - invoked with each event received
    * @param eventPrototype - optional class to rehydrate JSON into
    * @returns a cancelable consumer handle
@@ -246,20 +279,23 @@ export default class GCPQueue<T = any, K extends GCPQueueParameters = GCPQueuePa
     };
     const subscription = this.subscription;
     let errorHandler: (err: Error) => void;
+    const leave = () => {
+      subscription.removeListener("message", msgHandler);
+      subscription.removeListener("error", errorHandler);
+    };
     return new CancelablePromise(
       async (_resolve, reject) => {
         // Without a listener the error of an EventEmitter is thrown, and ends the process
         errorHandler = err => {
           this.log("ERROR", `${this.getName()} subscription error`, err);
+          // The cancel callback does not run for a rejected consumer: the next one would share the subscription
+          leave();
           reject(err);
         };
         subscription.on("error", errorHandler);
         subscription.on("message", msgHandler);
       },
-      async () => {
-        subscription.removeListener("message", msgHandler);
-        subscription.removeListener("error", errorHandler);
-      }
+      async () => leave()
     );
   }
 }

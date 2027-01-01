@@ -12,8 +12,8 @@ the secrets of the configuration and the keys at rest, `website` and `trustedPro
 leader election, probes, logs and metrics. Nothing of it is repeated here: go through both pages.
 
 Some protections need no setting: a model without `canAct()` is refused on every transport, the `@serverOnly` and
-`@critical` attributes never leave the server, the session cookie is `HttpOnly` and signed, a request sent by another
-site that can change something is refused, and `HttpServer` caps concurrent connections. The settings below are the
+`@critical` attributes never leave the server, the session cookie is `HttpOnly` and signed, and a request sent by another
+site that can change something is refused. The settings below are the
 ones whose default is the permissive value, or that only you can choose.
 
 ## 1. Defaults to change

@@ -3,7 +3,7 @@ import Layout from "@theme/Layout";
 import HomeHero from "@site/src/components/HomeHero";
 
 /**
- * Homepage of docs.webda.io
+ * Homepage of webda.io
  *
  * @returns the page
  */

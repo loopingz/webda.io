@@ -57,7 +57,7 @@ webda -d azure deploy
 | `customResources`                          | `[]`                                   | Additional ARM resource objects, or a named map of them                                                                       |
 | `deploymentName`                           | unit name and timestamp                | ARM deployment history name                                                                                                   |
 
-Inherited OCI options include `baseImage`, `tags`, `platforms`, `package`, `credentials`, image environment and entrypoint settings. Pin the base image digest for reproducible releases. The deployer leaves the image command and entrypoint intact; jobs supply `cron run --id <export-id>` arguments. Container Apps accepts five cron fields, or a six-field Webda expression whose seconds field is `0`; sub-minute schedules fail validation.
+Inherited OCI options include `baseImage`, `tags`, `platforms`, `package`, `credentials`, `exposedPorts`, the registry settings (`insecureRegistries`, `allowedRegistryHosts`, `allowedRegistryNetworks`), image environment and entrypoint settings: see [`@webda/oci`](../Modules/oci/README.md). Pin the base image digest for reproducible releases. The deployer leaves the image command and entrypoint intact; jobs supply `cron run --id <export-id>` arguments. Container Apps accepts five cron fields, or a six-field Webda expression whose seconds field is `0`; sub-minute schedules fail validation.
 
 The deployer creates a user-assigned identity before image pull permissions are needed. The app and its jobs share this identity, and the runtime receives its client ID through `AZURE_CLIENT_ID`. Their system-assigned identities are also enabled. Azure contributors grant data access to the shared identity, so scheduled jobs receive the same permissions as HTTP handlers. ACR must already exist, and the deployment identity needs permission to publish images and create role assignments.
 
@@ -97,6 +97,8 @@ webda -d functions deploy
 ```
 
 The archive contains the packaged application and production dependencies, a `host.json`, and a Node v4 bootstrap registering Webda's catch-all HTTP handler. Existing `local.settings.json` files are excluded, and the files that hold keys (see [Files left out of a package](./Deployments.md#files-left-out-of-a-package)). Webda cron annotations become NCRONTAB timer triggers. Additional Service Bus queue, Blob and timer bindings can be declared in `triggers`; their events are dispatched to DI services implementing `AzureEventsHandler`. Exceptions propagate to the host's retry policy when an event cannot be handled.
+
+`deploy` waits for the archive to be deployed for `deploymentTimeout` milliseconds (`600000`, 10 minutes), then fails.
 
 The HTTP adapter preserves headers, status, cookies and binary bytes. It boots the packaged application once per worker and runs concurrent invocations in Webda's request contexts. It also installs `AzureFunctionServer` in the packaged configuration when absent. `AzureFunctionsPackager` can be used as a packaging-only deployment unit.
 

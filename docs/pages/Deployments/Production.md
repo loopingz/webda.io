@@ -19,10 +19,11 @@ share. Nothing of it is repeated here: go through both pages.
 - [ ] The application is [packaged](./Deployments.md#package-a-deployment) with its deployment
       (`webda -d production package`, or a container, Lambda or Azure deployer): the package holds the merged
       configuration and starts without the deployment files.
-- [ ] `NODE_ENV=production` is set. The framework reads it in one place: the
+- [ ] `NODE_ENV=production` is set. The framework reads it in two places: the
       [debug server](../Debug/DebugDashboard.md) of `@webda/debug`, which serves the configuration, the requests and
-      the logs, refuses to start with it unless `allowInProduction` is set. Everything else in this page depends on the
-      command and the configuration, not on `NODE_ENV`. The images of the
+      the logs, does not start with it unless `allowInProduction` is set, and `Webda/DebugMailer` and
+      `Webda/DebugSmsSender` stop the application start with it unless `allowProduction` is set. Everything else in
+      this page depends on the command and the configuration, not on `NODE_ENV`. The images of the
       [`ContainerDeployer`](./Docker.md) set it.
 
 ## Secrets and keys
@@ -57,11 +58,11 @@ share. Nothing of it is repeated here: go through both pages.
 ## Limits
 
 - [ ] The limits of the `HttpServer` fit the application: the ones of the connections and of a request body are in
-      the [hardening checklist](../Security/ProductionHardening.md#3-http-transport). Set `keepAliveTimeout` (5 s)
-      above the idle timeout of the load balancer. See
+      the [hardening checklist](../Security/ProductionHardening.md#3-http-transport). Set `keepAliveTimeout` (5 s,
+      the default of Node.js) above the idle timeout of the load balancer. See
       [Limits and timeouts](../Security/HttpServer.md#limits-and-timeouts).
 - [ ] The binary services have their upload limits: `maxFileSize` is 10 MB for an upload through the application, and
-      `maxUploadSize`, the limit of an upload sent straight to the bucket, is not set by default. See
+      `maxUploadSize`, the limit of an upload sent straight to the bucket, is 100 MB. See
       [Binary](../Concepts/Services/Binary.md#parameters).
 - [ ] With `@webda/graphql`, the [limits of a request](../Modules/graphql/README.md#limits-of-a-request) fit the
       queries of your clients.
@@ -84,8 +85,9 @@ share. Nothing of it is repeated here: go through both pages.
       every instance believes it is the leader, and what must run once runs on each of them. See
       [Cluster and leader election](../Modules/core/Cluster.md#backends).
 - [ ] Something schedules the `@Cron` operations: `webda serve` does not. Run `webda async scheduler` (an
-      `AsyncJobService` with `includeCron`, which launches each tick as a job on the cluster leader), or export them as
-      Kubernetes CronJobs with `webda kubernetes cronExport`. See
+      `AsyncJobService` with `includeCron`, its default, launches each tick as a job; several schedulers can run, with
+      or without a cluster service, because each tick is taken by one of them with a conditional write in the store of
+      the actions), or export them as Kubernetes CronJobs with `webda kubernetes cronExport`. See
       [the `@Cron` decorator](../Modules/core/Services.md#the-cron-decorator) and
       [Kubernetes](./Kubernetes/Kubernetes.md).
 - [ ] The workers of the queues run as their own processes (`webda async worker`), and each runner lists the job
@@ -112,8 +114,9 @@ share. Nothing of it is repeated here: go through both pages.
 - [ ] The secrets your application logs under names of its own are covered by the
       [redaction](../Modules/core/Logging.md#redaction) of the log records, which knows the usual ones (`password`,
       `token`, `authorization`, `cookie`, card numbers, JWTs).
-- [ ] No `Webda/DebugMailer` or `Webda/DebugSmsSender` is left in the configuration: the first sends nothing, the
-      second logs the phone numbers and the codes. See [Authentication](../Security/Authentication.md).
+- [ ] No `Webda/DebugMailer` or `Webda/DebugSmsSender` is left in the configuration: they send nothing and log the
+      messages, with the addresses or phone numbers and the codes and links they carry. With `NODE_ENV=production`
+      they stop the application start. See [Authentication](../Security/Authentication.md).
 - [ ] The metrics of the `PrometheusService` are scraped from a network of `allowedSubnets` (loopback, private, shared
       and link-local networks by default), on the application port or on a `portNumber` of their own, with a `token`
       if you want one. See [Prometheus](../Monitoring/Prometheus.md#who-can-read-the-metrics).

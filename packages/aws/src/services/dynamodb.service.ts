@@ -118,7 +118,7 @@ export class DynamoStoreParameters extends StoreParameters implements AWSService
    */
   CloudFormationSkip?: boolean;
   /**
-   * Number of items to retrieve per scan page
+   * Number of items read per page when the table is emptied (`__clean`, used by tests)
    */
   scanPage?: number;
 

@@ -405,6 +405,34 @@ To go back, stop every instance, then:
 The sessions opened since the upgrade are lost, and the previous version cannot read the encrypted values written since:
 restore the backup of the data if it must, and decide before you open the application to its users.
 
+## Parameters
+
+Every parameter of the `CryptoService`; the sections above describe them.
+
+<!-- webda-parameters: core Webda/CryptoService -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `asymetricOptions` | object | — | Options for asymetric generation |
+| `asymetricType` | "rsa" \| "dsa" \| "ec" \| "ed25519" \| "ed448" \| "x25519" \| "x448" \| "dh" | `"rsa"` | Type of asymetric key |
+| `autoCreate` | boolean | `true` | Create first set of key if does not exist |
+| `autoRotate` | number | `30` | Number of days a key signs and encrypts before a new one replaces it, `0` to never rotate |
+| `jwt` | object | — | Default JWT options |
+| `keyActiveLifespan` | number | — | Number of hours a key signs and encrypts before a new one replaces it |
+| `keyLifespan` | number | `720` | Number of hours a key still verifies and decrypts after another key replaced it |
+| `keysEncrypter` | string | — | Name of the configuration encrypter that wraps the private and symmetric keys stored in the registry |
+| `keysFile` | string | — | JSON file holding the keys, typically a mounted Kubernetes secret, instead of the registry |
+| `keysMigration` | string \| boolean | — | Accept the keys stored in clear, or wrapped by another encrypter, and wrap them at start |
+| `keysRefresh` | number | `60` | Number of seconds between two reads of the stored keys, to learn the rotations of the other instances |
+| `legacyEncryption` | boolean | `true` | Decrypt the values in the format of the previous versions, which are bound to no record |
+| `legacyTokens` | boolean | `true` | Accept the tokens and HMACs in the format of the previous versions, for the keys created by them |
+| `retireWithoutReencryption` | boolean | `false` | Remove a key past `keyLifespan` even if `webda crypto reencrypt` did not report that the data encrypted with it was re-encrypted |
+| `symetricCipher` | string | `"aes-256-ctr"` | Cipher of the values encrypted by the previous versions, only used to read them |
+| `symetricKeyLength` | number | `256` | Symetric key length |
+| `url` | string | — | To expose JWKS |
+
+<!-- /webda-parameters -->
+
 ## Configuration encryption
 
 CryptoService also holds the encrypters used for the configuration secrets (`CryptoService.registerEncrypter`) and the

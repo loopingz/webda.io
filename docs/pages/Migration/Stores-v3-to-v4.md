@@ -162,7 +162,9 @@ up the table, and read the first report before you write.
 
 When a model changed its name between versions, declare its former names:
 
-```ts fragment
+```ts
+import { UuidModel } from "@webda/models";
+
 /**
  * @WebdaModel
  * @WebdaAlias Payment

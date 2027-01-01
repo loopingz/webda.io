@@ -9,7 +9,7 @@ sidebar_label: "@webda/models"
 
 ## @webda/models
 
-The domain model layer for Webda applications. Provides the base `Model` and `UuidModel` classes, relationship types (`BelongTo`, `Contains`, `OneToMany`, `ManyToMany`), primary key definitions and lifecycle events. Model operations use the `@Operation` decorator of `@webda/core`.
+The domain model layer for Webda applications. Provides the base `Model` and `UuidModel` classes, relationship types (`BelongTo`, `Contains`, `OneToMany`, `ManyToMany`), primary key definitions and lifecycle events. Model methods become operations with the `@Action` decorator of `@webda/core`.
 
 ### When to use it
 
@@ -25,7 +25,7 @@ npm install @webda/models
 
 ```typescript fragment
 import { Model, UuidModel, Contains, ManyToMany, RelateTo, WEBDA_PRIMARY_KEY } from "@webda/models";
-import { Operation } from "@webda/core";
+import { Action } from "@webda/core";
 import type { Comment } from "./Comment";
 import type { Tag } from "./Tag";
 
@@ -55,7 +55,7 @@ export class Post extends Model {
   tags!: ManyToMany<Tag>;
 
   // Custom action → PUT /posts/{slug}/publish
-  @Operation()
+  @Action()
   async publish(destination: "linkedin" | "twitter"): Promise<string> {
     return `${destination}_${this.slug}_${Date.now()}`;
   }
@@ -103,17 +103,17 @@ export class User extends UuidModel {
 ### Actions
 
 ```typescript fragment
-import { Operation } from "@webda/core";
+import { Action } from "@webda/core";
 
-@Operation()
+@Action()
 async publish(destination: "linkedin" | "twitter"): Promise<string> { /* ... */ }
 
-@Operation()
+@Action()
 static async login(email: string, password: string): Promise<boolean> { /* ... */ }
 ```
 
 Instance operations become `PUT /<plural>/{key}/<method>` and static ones `PUT /<plural>/<method>` (e.g.
-`PUT /posts/{slug}/publish`, `PUT /users/login`); `@Operation({ rest: { method, path } })` changes the method or the path.
+`PUT /posts/{slug}/publish`, `PUT /users/login`); `@Action({ rest: { method, path } })` changes the method or the path.
 
 ### See also
 

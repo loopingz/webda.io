@@ -93,7 +93,9 @@ throw new WebdaError.TooManyRequests("Rate limit exceeded — please try again l
 
 ### Redirect
 
-```typescript fragment
+```typescript
+import { WebdaError } from "@webda/core";
+
 // Redirect to login page
 throw new WebdaError.Redirect("Login required", "https://example.com/login");
 ```

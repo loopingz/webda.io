@@ -153,7 +153,7 @@
           },
           "push": {
             "default": true,
-            "description": "Subscribe with `basic.consume` instead of polling with `basic.get`\n\n`consume()` opens its own channel with a prefetch of `maxConsumers`: the broker pushes the messages as they\narrive, at most `maxConsumers` being processed at once. A message whose callback fails is requeued after\nthe `workerDelayer` delay, so it is delivered again. Set to false to poll with `receiveMessage`.",
+            "description": "Subscribe with `basic.consume` instead of polling with `basic.get`\n\n`consume()` opens its own channel with a prefetch of `maxConsumers`: the broker pushes the messages as they\narrive, at most `maxConsumers` being processed at once. A message whose callback fails is requeued after\nthe `workerDelayer` delay, so it is delivered again: the delay follows the failures of that message in this\nconsumer. Set to false to poll with `receiveMessage`, where the delay is the first one of `workerDelayer`.",
             "type": "boolean"
           },
           "queue": {

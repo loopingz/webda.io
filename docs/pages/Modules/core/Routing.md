@@ -140,6 +140,54 @@ The Router automatically builds an OpenAPI 3.0 spec from:
 async createPost(ctx: WebContext): Promise<void> { /* ... */ }
 ```
 
+## Parameters
+
+`Webda/Router`:
+
+<!-- webda-parameters: core Webda/Router -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `aliases` | object | — | Route aliases: key is the alias URL template, value the target |
+| `csrfOrigins` | string \| string[] | — | Origins, besides the API's own and the CORS ones, allowed to send a state-changing request or open a WebSocket with the credentials a browser adds by itself (session cookie, client certificate) |
+| `overrideWarning` | boolean | — | Display a WARNING if a route is overriden |
+| `website` | string \| string[] | — | Origins allowed to call the API from a browser (CORS), matched on the request `Origin` header |
+
+<!-- /webda-parameters -->
+
+`Webda/RESTOperationsTransport`, which serves the operations as REST routes:
+
+<!-- webda-parameters: core Webda/RESTOperationsTransport -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `exposeOpenAPI` | boolean | — | Expose the OpenAPI (defaults to true in debug mode, false otherwise) |
+| `nameTransformer` | "none" \| "camelCase" \| "ENV_VAR" \| "snake_case" \| "PascalCase" \| "kebab-case" \| "UPPERCASE" \| "lowercase" | `"camelCase"` | Transform the name of the model to be used in the URL |
+| `operations` | string[] | `["*"]` | List of operations to include/exclude Supports wildcards and negation: ["*", "!User.Delete"] |
+| `queryMethod` | "PUT" \| "GET" | `"PUT"` | Method used for query objects |
+| `streamKeepAliveInterval` | number | `20000` | Milliseconds between two keep-alive comments on an open `text/event-stream` response of a server-streaming operation (0 disables them) |
+| `swaggerVersion` | string | `"5.31.0"` | Swagger version to use |
+| `url` | string | `"/"` | Base URL for the REST API |
+| `webSocketMaxPayload` | number | `1048576` | Largest message (bytes) a client may send on a bidirectional WebSocket operation; a bigger one closes the socket |
+| `webSocketMaxQueuedBytes` | number | `16777216` | Most bytes of unconsumed messages a bidirectional operation may have queued; above it the socket closes with 4413 |
+| `webSocketMaxQueuedMessages` | number | `1000` | Most unconsumed messages a bidirectional operation may have queued; above it the socket closes with 4413 |
+
+<!-- /webda-parameters -->
+
+`Webda/DomainService`, which registers the operations of the models:
+
+<!-- webda-parameters: core Webda/DomainService -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `models` | string[] | `["*"]` | List of models to include |
+| `nameTransfomer` | "none" \| "camelCase" \| "ENV_VAR" \| "snake_case" \| "PascalCase" \| "kebab-case" \| "UPPERCASE" \| "lowercase" | `"camelCase"` | Transform the name of the model to be used in the URL |
+| `operationNaming` | "mixed" \| "singular" \| "plural" | `"mixed"` | Naming mode for model operation IDs |
+| `operations` | boolean | `true` | Expose objects as operations too |
+| `queryMethod` | "PUT" \| "GET" | `"PUT"` | Method used for query objects |
+
+<!-- /webda-parameters -->
+
 ## Verify
 
 ```bash

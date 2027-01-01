@@ -121,11 +121,11 @@ A mutation calls the model operation the REST route calls (`<Model>.Create`, `.U
 
 ## Custom operations
 
-When a model defines `@Operation()` methods, they become additional mutations (queries for read-only operations), named after the operation id (`Post.Publish` → `postPublish`):
+When a model defines `@Action()` methods, they become additional mutations (queries for read-only operations), named after the operation id (`Post.Publish` → `postPublish`):
 
 ```typescript fragment
 // Post model
-@Operation()
+@Action()
 async publish(destination: "linkedin" | "twitter"): Promise<string> {
   return `${destination}_${this.slug}_${Date.now()}`;
 }
@@ -137,7 +137,7 @@ mutation {
 }
 ```
 
-Static `@Operation()` methods (class-level, e.g. `User.login`) become mutations without a primary key argument:
+Static `@Action()` methods (class-level, e.g. `User.login`) become mutations without a primary key argument:
 
 ```graphql
 mutation {
@@ -241,4 +241,4 @@ Expected output from `./graphql.sh` (when server is running):
 - [Schema Generation](./Schema-Generation.md) — how models become GraphQL types
 - [Subscriptions](./Subscriptions.md) — real-time event streaming
 - [WQL Syntax](../ql/Syntax.md) — the query language for the `query` argument
-- [@webda/models Actions](../models/Actions.md) — `@Operation` decorator reference
+- [@webda/models Actions](../models/Actions.md) — `@Action` decorator reference

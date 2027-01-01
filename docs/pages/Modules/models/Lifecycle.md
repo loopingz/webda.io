@@ -253,7 +253,10 @@ The editable model records what is changed through it. It cannot follow:
 
 To set fields on a new object, define `prepareCreate(context)`: the DomainService (and GraphQL) call it after loading the client input and before the `"create"` check:
 
-```typescript fragment
+```typescript
+import { Model, WEBDA_PRIMARY_KEY } from "@webda/models";
+import { IOperationContext } from "@webda/core";
+
 export class Post extends Model {
   [WEBDA_PRIMARY_KEY] = ["slug"] as const;
   slug!: string;

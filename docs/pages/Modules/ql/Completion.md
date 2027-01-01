@@ -44,7 +44,9 @@ export function getCompletions(
 
 #### `CompletionResult`
 
-```typescript fragment
+```typescript
+import { CompletionKind } from "@webda/ql";
+
 export interface CompletionResult {
   items: CompletionItem[];
   prefix: string;

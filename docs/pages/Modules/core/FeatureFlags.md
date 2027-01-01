@@ -52,7 +52,9 @@ Add `Webda/FeatureFlags` to your `webda.config.json` or `webda.config.jsonc`:
 
 `Webda/FeatureFlags` compiles its flags in a `parameters.with()` callback ([configuration changes](./Lifecycle.md#configuration-changes)): flags can be toggled and conditions recompiled at runtime without restarting the application. A change with a condition that does not compile is refused.
 
-```ts fragment
+```ts
+import { useCore } from "@webda/core";
+
 await useCore().updateConfiguration({
   services: {
     featureFlags: {

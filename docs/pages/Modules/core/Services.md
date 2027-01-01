@@ -38,8 +38,8 @@ export class MyService extends Service<MyServiceParameters> {
 
 `@Bean` registers a class as an auto-discovered singleton service. The framework instantiates it automatically when the application starts.
 
-```typescript fragment
-import { Bean } from "@webda/core";
+```typescript
+import { Bean, Service } from "@webda/core";
 
 @Bean
 export class NotificationService extends Service {
@@ -154,8 +154,8 @@ export class ReportService extends Service {
 
 Define your service's configuration shape by extending `ServiceParameters`:
 
-```typescript fragment
-import { ServiceParameters } from "@webda/core";
+```typescript
+import { Service, ServiceParameters } from "@webda/core";
 
 export class PublisherParameters extends ServiceParameters {
   /**

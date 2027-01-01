@@ -107,7 +107,7 @@ await task.save(); // patches { title }
 await Task.ref(uuid).patch({ done: true });
 ```
 
-A model that was read with `get()` gives its editable form with `forUpdate()`. Inside an `@Operation` of the model,
+A model that was read with `get()` gives its editable form with `forUpdate()`. Inside an `@Action` of the model,
 `this` is already editable. See [Reading and saving](../Modules/models/Lifecycle.md#reading-and-saving).
 
 ## Use it from a client
@@ -131,11 +131,11 @@ curl -X PUT http://localhost:18080/tasks -H "Content-Type: application/json" -d 
 
 ## Add a custom operation
 
-A method decorated with `@Operation()` becomes an operation of the model, called on the instance loaded from its key.
+A method decorated with `@Action()` becomes an operation of the model, called on the instance loaded from its key.
 It goes through `canAct` with the method name as action.
 
 ```typescript
-import { Operation } from "@webda/core";
+import { Action } from "@webda/core";
 import { UuidModel } from "@webda/models";
 
 export class Task extends UuidModel {
@@ -145,7 +145,7 @@ export class Task extends UuidModel {
   /**
    * Operation id: Task.Complete; REST: PUT /tasks/{uuid}/complete
    */
-  @Operation()
+  @Action()
   async complete(): Promise<void> {
     this.done = true;
     await this.save();

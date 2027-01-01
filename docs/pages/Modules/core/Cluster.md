@@ -109,7 +109,7 @@ The framework uses these leases:
 
 | Lease                    | Taken by                                                         | Work                                    |
 | ------------------------ | ---------------------------------------------------------------- | --------------------------------------- |
-| `cron`                   | An instance running `CronService.run()` (`webda cron`)           | The ticks of the crons                  |
+| `cron`                   | An instance running `CronService.run()`                          | The ticks of the crons                  |
 | `migration-<store name>` | An instance whose `MigrationStore` has `autoStart` (the default) | The background migration of this store  |
 | the application's        | Every instance, for `whenLeader` without a name                  | What the application registers this way |
 

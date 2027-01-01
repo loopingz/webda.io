@@ -48,7 +48,8 @@ export class CosmosStoreParameters extends StoreParameters implements AzureServi
    */
   container!: string;
   /**
-   * Partition key
+   * Partition key path of the container: `/id`, or `/<field>` for a top-level field of the primary key of the model
+   * @default "/id"
    */
   partitionKey = "/id";
   /**

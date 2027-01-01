@@ -52,7 +52,7 @@ For every exposed model (e.g. `Post`) the service generates:
 | `PostsEvents` | Subscription | Stream events for all posts |
 | `PostEvents(slug)` | Subscription | Stream events for a specific post (takes the primary key) |
 
-Custom `@Operation()` methods on the model become additional mutations or queries automatically.
+Custom `@Action()` methods on the model become additional mutations or queries automatically.
 
 ### Quick usage
 
@@ -183,6 +183,7 @@ An error reaches the client as it would over REST: the HTTP errors of the framew
 | `limits` | see [Limits of a request](#limits-of-a-request) | What one request may ask for |
 | `maxOperationsPerRequest` | `10` | Most operations of a query, a mutation or one event of a subscription: objects read, lists and totals queried, model mutations, `@Operation()` calls. Raise it if your clients batch more mutations in one request ([details](Subscriptions.md)) |
 | `userModel` | `User` | Short name of the User model for `me` query |
+| `nameTransfomer` | `PascalCase` | Case of the names of the models in the fields of the schema: `camelCase`, `PascalCase`, `snake_case`... |
 
 ### See also
 

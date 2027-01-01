@@ -504,8 +504,19 @@ class RegisterOperationTest extends WebdaApplicationTest {
     } finally {
       unregisterOperationAuthorizer(authorizer);
     }
-    // An operation that does not exist is refused the same way
-    assert.ok((await getOperationRefusal(ctx, "OpService.Missing", {})) instanceof WebdaError.Forbidden);
+    // An operation that does not exist, or that a feature flag turns off, is unknown as for a call of it
+    const missing = await getOperationRefusal(ctx, "OpService.Missing", {});
+    assert.ok(missing instanceof WebdaError.NotFound);
+    assert.strictEqual(missing.message, "OpService.Missing Unknown");
+    const operation = useInstanceStorage().operations["OpService.Refusable"];
+    operation.featureFlag = "refusable-is-off";
+    try {
+      const disabled = await refusal();
+      assert.ok(disabled instanceof WebdaError.NotFound);
+      assert.strictEqual(disabled.message, "OpService.Refusable Unknown");
+    } finally {
+      delete operation.featureFlag;
+    }
   }
 
   @test

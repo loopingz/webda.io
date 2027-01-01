@@ -268,6 +268,7 @@ export default class GCPQueue<T = any, K extends GCPQueueParameters = GCPQueuePa
       }
     });
     const processing = new Set<Promise<void>>();
+    let cancelled = false;
     const process = async (message: Message) => {
       this.metrics.messages_received.inc();
       try {
@@ -281,6 +282,10 @@ export default class GCPQueue<T = any, K extends GCPQueueParameters = GCPQueuePa
       }
     };
     const msgHandler = (message: Message) => {
+      if (cancelled) {
+        message.nack();
+        return;
+      }
       const work = process(message);
       processing.add(work);
       void work.finally(() => processing.delete(work));
@@ -304,9 +309,11 @@ export default class GCPQueue<T = any, K extends GCPQueueParameters = GCPQueuePa
         subscription.on("message", msgHandler);
       },
       async () => {
-        leave();
+        // The callbacks in progress acknowledge their message on the subscription, which closes without a listener
+        cancelled = true;
         // The application stops its services once the consumer is cancelled
         await this.waitForCallbacks([...processing]);
+        leave();
       }
     );
   }

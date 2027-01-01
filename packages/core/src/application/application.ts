@@ -1092,7 +1092,10 @@ export class Application {
     const activeModdas = bootCache?.activeModdas
       ? new Set([
           ...bootCache.activeModdas,
-          ...computeActiveModdas(this.baseConfiguration, { ...this.baseConfiguration.cachedModules, ...info })
+          ...computeActiveModdas(this.baseConfiguration, {
+            ...this.baseConfiguration.cachedModules,
+            ...info
+          } as CachedModule)
         ])
       : undefined;
     const sectionLoader = async (section: Section, parallel: boolean) => {

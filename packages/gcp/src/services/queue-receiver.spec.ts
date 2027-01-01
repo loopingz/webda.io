@@ -254,11 +254,12 @@ class QueueReceiverTest extends WebdaApplicationTest {
     const subscription = Object.assign(new EventEmitter(), { close: async () => {} });
     queue.subscription = subscription as any;
     const acked: string[] = [];
+    const nacked: string[] = [];
     const message = (ackId: string) => ({
       ackId,
       data: Buffer.from(JSON.stringify({ ackId })),
       ackWithResponse: async () => acked.push(ackId),
-      nack: () => {}
+      nack: () => nacked.push(ackId)
     });
     const parameters = useCore().getParameters();
     const stopTimeout = parameters.stopTimeout;
@@ -270,11 +271,16 @@ class QueueReceiverTest extends WebdaApplicationTest {
       let cancelled = false;
       const cancel = consumer.cancel().then(() => (cancelled = true));
       await new Promise(resolve => setTimeout(resolve, 30));
-      // The services are stopped once the cancel is done: the callback in progress is waited for
+      // The services are stopped once the cancel is done: the callback in progress is waited for,
+      // keeping the listener attached so Pub/Sub does not close the stream before ackWithResponse()
       assert.strictEqual(cancelled, false);
-      assert.strictEqual(subscription.listenerCount("message"), 0);
+      assert.strictEqual(subscription.listenerCount("message"), 1);
+      // A message delivered while draining is nacked immediately rather than starting new work
+      subscription.emit("message", message("late"));
+      assert.deepStrictEqual(nacked, ["late"]);
       release();
       await cancel;
+      assert.strictEqual(subscription.listenerCount("message"), 0);
       assert.deepStrictEqual(acked, ["waited"]);
       assert.deepStrictEqual(logs, []);
 

@@ -1391,7 +1391,7 @@ export class Core implements ICore {
       if (!modda) {
         // The module of @webda/core is not loaded (a test application): the class itself, with the schema of the
         // module when the application knows it
-        const { service, parameters } = classes[serviceName];
+        const { service, parameters } = classes[serviceName as keyof typeof CORE_DEFAULT_SERVICES];
         modda = service;
         installConfigurationFactories(modda, parameters, this.application.getModules()?.moddas?.[type]?.Schema);
       }

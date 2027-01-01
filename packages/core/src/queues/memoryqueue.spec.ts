@@ -1,5 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
+import { vi } from "vitest";
 import { register } from "prom-client";
 import { Queue } from "../index.js";
 import { MemoryQueue, MemoryQueueParameters } from "./memoryqueue.service.js";
@@ -372,13 +373,13 @@ class MemoryQueueTest extends QueueTest {
   }
 
   @test
-  async messagesReceivedByACancelledConsumerAreGivenBackOnceTheQueueStops() {
+  async messagesReceivedByACancelledConsumerAreGivenBack() {
     const run = async (stop: boolean) => {
       const queue = await this.addService(MemoryQueue, { maxConsumers: 1 }, `stopping-${stop}`);
       queue.log = (() => {}) as any;
-      const failed: string[] = [];
-      (queue as any).messageFailed = async (receipt: any) => {
-        failed.push(receipt.ReceiptHandle);
+      const released: string[] = [];
+      (queue as any).messageReleased = async (receipt: any) => {
+        released.push(receipt.ReceiptHandle);
       };
       let calls = 0;
       queue.receiveMessage = async () => {
@@ -396,12 +397,113 @@ class MemoryQueueTest extends QueueTest {
       if (stop) await queue.stop();
       await consumer;
       assert.strictEqual(calls, 1);
-      return { processed, failed };
+      return { processed, released };
     };
     // The application stops: what the receive returns is not processed while the services stop
-    assert.deepStrictEqual(await run(true), { processed: 0, failed: ["late"] });
-    // Only the consumer is cancelled: the message is not left until its visibility timeout ends
-    assert.deepStrictEqual(await run(false), { processed: 1, failed: [] });
+    assert.deepStrictEqual(await run(true), { processed: 0, released: ["late"] });
+    // Only the consumer is cancelled: its callback is not called once the cancel is done either
+    assert.deepStrictEqual(await run(false), { processed: 0, released: ["late"] });
+  }
+
+  @test
+  async noCallbackStartsWhileTheCancelWaits() {
+    // On SIGTERM the consumers are cancelled, then the services are stopped: the queue still runs meanwhile
+    const queue: Queue = new MemoryQueue("sigterm", { maxConsumers: 2 });
+    queue.initMetrics();
+    queue.log = (() => {}) as any;
+    const given: string[] = [];
+    // A queue that does not make a message visible again by itself
+    (queue as any).messageReleased = Queue.prototype["messageReleased"];
+    (queue as any).messageFailed = async (receipt: any) => {
+      given.push(receipt.ReceiptHandle);
+    };
+    queue.deleteMessage = async () => {};
+    let calls = 0;
+    queue.receiveMessage = async () => {
+      const call = ++calls;
+      // The first message starts an additional consumer
+      if (call === 1) return [{ ReceiptHandle: "first", Message: "first" as any }];
+      // Its long poll returns while the callback of the third receive is waited for
+      if (call === 2) {
+        await this.sleep(80);
+        return [{ ReceiptHandle: "late", Message: "late" as any }];
+      }
+      if (call === 3) return [{ ReceiptHandle: "slow", Message: "slow" as any }];
+      await this.sleep(20);
+      return [];
+    };
+    const started: string[] = [];
+    const running = new Set<string>();
+    const consumer = queue.consume(async (message: any) => {
+      started.push(message);
+      if (message !== "slow") return;
+      running.add(message);
+      await this.sleep(200);
+      running.delete(message);
+    });
+    await this.sleep(30);
+    assert.deepStrictEqual([started, [...running], calls], [["first", "slow"], ["slow"], 3]);
+    await consumer.cancel();
+    // What the shutdown relies on: nothing runs, and nothing starts, once the cancel is done
+    assert.deepStrictEqual([...running], []);
+    await consumer;
+    await this.sleep(100);
+    assert.deepStrictEqual(started, ["first", "slow"]);
+    // As a failed message by default
+    assert.deepStrictEqual(given, ["late"]);
+    // A consumer cancelled while its callback runs starts no additional consumer after it
+    assert.strictEqual(calls, 3);
+  }
+
+  @test
+  async aMessageGivenBackIsVisibleAtOnce() {
+    const queue: MemoryQueue = new MemoryQueue("released", { maxConsumers: 1, expire: 60, timeout: 0.2 } as any);
+    queue.initMetrics();
+    queue.log = (() => {}) as any;
+    const first: any[] = [];
+    const cancelled = queue.consume(async message => {
+      first.push(message);
+    });
+    await this.sleep(20);
+    // Its receive still waits for a message
+    await cancelled.cancel();
+    const second: any[] = [];
+    const consumer = queue.consume(async message => {
+      second.push(message);
+    });
+    await this.sleep(20);
+    await queue.sendMessage({ id: 1 });
+    await this.sleep(50);
+    await consumer.cancel();
+    await Promise.all([cancelled, consumer]);
+    // Received by the cancelled consumer, then by the next one without waiting for the 60 seconds of its lock
+    assert.deepStrictEqual(first, []);
+    assert.deepStrictEqual(second, [{ id: 1 }]);
+    assert.strictEqual(await queue.size(), 0);
+    // Nothing else receives for the cancelled consumer, whose promise ends
+    const wide: MemoryQueue = new MemoryQueue("released-wide", { maxConsumers: 3, timeout: 0.2 } as any);
+    wide.initMetrics();
+    wide.log = (() => {}) as any;
+    let called = 0;
+    const alone = wide.consume(async () => {
+      called++;
+    });
+    await this.sleep(20);
+    await alone.cancel();
+    const receive = vi.spyOn(wide, "receiveMessage");
+    await wide.sendMessage({ id: 3 });
+    await alone;
+    assert.strictEqual(receive.mock.calls.length, 0);
+    assert.strictEqual(called, 0);
+    assert.strictEqual((await wide.receiveMessage()).length, 1);
+    // Not counted as a delivery, and a message deleted meanwhile is ignored
+    await queue.sendMessage({ id: 2 });
+    const [message] = await queue.receiveMessage();
+    await queue["messageReleased"](message);
+    assert.strictEqual(queue["_queue"][message.ReceiptHandle].Deliveries, 0);
+    await queue.deleteMessage(message.ReceiptHandle);
+    await queue["messageReleased"](message);
+    assert.strictEqual(await queue.size(), 0);
   }
 
   @test

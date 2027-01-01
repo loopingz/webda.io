@@ -3274,6 +3274,23 @@ The services inherit the application parameters, so an application `stopTimeout:
 application stopped, and ran again once their lease expired. 0 now means the same for both: the service waits for its
 running attempts without limit. Set a `stopTimeout` on the service itself to bound that wait.
 
+### A cancelled consumer is not given the messages received after its cancel
+
+A receive in progress when a polled consumer is cancelled is not waited for. The messages it returned afterwards were
+given back only once the queue service was stopping: on SIGINT or SIGTERM the consumers are cancelled before the
+services are stopped, so a long poll that returned meanwhile started a callback that nothing waited for, cut by the
+stop of the services it used. After a plain `consumer.cancel()` too, the callback was still called once.
+
+The callback of a cancelled consumer is not called anymore. These messages are given back to the queue with the new
+`Queue.messageReleased()`, by default as a failed message (`messageFailed()`):
+
+- a `MemoryQueue` and a `GCPQueue` deliver them again at once, an `AMQPQueue` after its `workerDelayer` delay;
+- `SQSQueue`, `ServiceBusQueue`, `FileQueue`, `PostgresQueue`, `SQLiteQueue` and `ValkeyQueue` deliver them once
+  their visibility timeout ends, and count the delivery towards `maxDeliveries` (or the redrive policy of the queue);
+- override `messageReleased()` in a queue of yours that can make a message visible again at once.
+
+See [Stop of a consumer](../Modules/core/Queues.md#stop-of-a-consumer).
+
 ## Name of an uploaded file
 
 The direct upload of a binary (`POST /<models>/{uuid}/<attribute>`) reads the name, the media type and the size of the

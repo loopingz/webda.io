@@ -70,8 +70,11 @@ The wait lasts the `stopTimeout` application parameter at most (30 seconds by de
 an `ERROR` is logged and the shutdown goes on. The message of a callback that was cut is delivered again once its
 visibility timeout ends.
 
-- The receive in progress is not waited for. Once the queue service is stopping, the messages it returns are not
-  processed: they are given back to the queue, or delivered again after their visibility timeout.
+- The receive in progress is not waited for, and the callback is not called for the messages it returns after the
+  cancel: nothing would wait for it, and the services it uses may be stopping. They are given back to the queue
+  (`messageReleased()`): a `MemoryQueue` and a `GCPQueue` deliver them again at once, an `AMQPQueue` after its
+  `workerDelayer` delay, the other queues once their visibility timeout ends, and a queue that counts its deliveries counts that one (the `MemoryQueue` does
+  not). Override `messageReleased()` in a queue of yours that can make a message visible again.
 - The promise of the consumer resolves once its receives in progress are over. Await it before you consume the
   queue with another callback: until then a message can still go to the former one.
 - A callback can cancel its own consumer: the cancel does not wait for that callback.

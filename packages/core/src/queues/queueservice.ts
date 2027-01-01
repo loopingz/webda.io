@@ -3,7 +3,6 @@ import { ServiceParameters } from "../services/serviceparameters.js";
 import {
   CancelableLoopPromise,
   CancelablePromise,
-  settledWithin,
   WaitDelayer,
   WaitDelayerDefinition,
   WaitDelayerFactories
@@ -76,11 +75,6 @@ const DEFAULT_IDLE_DELAYER: WaitDelayerDefinition = { type: "exponential", inter
  * Default maximum delay between two receives returning no message, in milliseconds
  */
 const DEFAULT_MAX_IDLE_DELAY = 250;
-
-/**
- * Default time a cancelled consumer waits for the messages being processed, as `stopTimeout` of the application
- */
-const DEFAULT_STOP_TIMEOUT = 30000;
 
 /**
  * State of one `consume()` shared with its receives
@@ -264,17 +258,7 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
   protected async waitForProcessing(consumer: QueueConsumerState): Promise<void> {
     // Called from a callback of this consumer: its own batch ends after the cancel
     const own = currentBatch.getStore();
-    const works = [...consumer.processing].filter(([batch]) => batch !== own).map(([, work]) => work);
-    if (works.length === 0) {
-      return;
-    }
-    const timeoutMs = useCore().getParameters().stopTimeout ?? DEFAULT_STOP_TIMEOUT;
-    if (!(await settledWithin(works, timeoutMs))) {
-      this.log(
-        "ERROR",
-        `${this.getName()}: messages are still being processed ${timeoutMs}ms after the consumer was cancelled (stopTimeout): it ends without them`
-      );
-    }
+    await this.waitForCallbacks([...consumer.processing].filter(([batch]) => batch !== own).map(([, work]) => work));
   }
 
   /**

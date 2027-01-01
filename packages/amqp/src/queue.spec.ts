@@ -1,5 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
+import { useCore } from "@webda/core";
 import { QueueTest } from "@webda/core/lib/queues/queue.spec";
 import { AMQPQueue, AMQPQueueParameters } from "./queue.service.js";
 
@@ -389,5 +390,50 @@ class AMQPQueueTest extends QueueTest {
     await consumer.cancel();
     await consumer;
     q.conn = undefined;
+  }
+
+  @test
+  async cancelWaitsForItsCallbacksForStopTimeoutAtMost() {
+    const q = this.registerService(
+      new AMQPQueue("q-stuck", new AMQPQueueParameters().load({ queue: "q", push: true }))
+    ).resolve();
+    const logs: string[] = [];
+    q.log = ((level: string, ...args: any[]) => logs.push(`${level} ${args[0]}`)) as any;
+    let deliver: (msg: any) => void;
+    let closed = false;
+    q.conn = {
+      createChannel: async () => ({
+        on: () => {},
+        prefetch: async () => {},
+        ack: () => {},
+        close: async () => {
+          closed = true;
+        },
+        cancel: async () => {},
+        consume: async (_queue: string, cb: (msg: any) => void) => {
+          deliver = cb;
+          return { consumerTag: "tag-1" };
+        }
+      })
+    } as any;
+    const parameters = useCore().getParameters();
+    const stopTimeout = parameters.stopTimeout;
+    try {
+      parameters.stopTimeout = 30;
+      // A callback that never ends kept the cancel, and so the stop of the application, from ending
+      const consumer = q.consume(() => new Promise<void>(() => {}));
+      await waitFor(() => deliver !== undefined);
+      deliver({ content: Buffer.from("{}"), fields: { deliveryTag: 1 }, properties: {} });
+      await consumer.cancel();
+      await consumer;
+      // The broker gives the message back with the channel
+      assert.strictEqual(closed, true);
+      assert.deepStrictEqual(logs, [
+        "ERROR q-stuck: messages are still being processed 30ms after the consumer was cancelled (stopTimeout): it ends without them"
+      ]);
+    } finally {
+      parameters.stopTimeout = stopTimeout;
+      q.conn = undefined;
+    }
   }
 }

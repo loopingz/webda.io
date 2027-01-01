@@ -78,6 +78,8 @@ visibility timeout ends.
 - The promise of the consumer resolves once its receives in progress are over. Await it before you consume the
   queue with another callback: until then a message can still go to the former one.
 - A callback can cancel its own consumer: the cancel does not wait for that callback.
+- The consumers that are pushed their messages wait the same way: the `push` mode of an `AMQPQueue`, the `consumer`
+  mode of a `GCPQueue` and the subscriptions of an `AMQPPubSubService`.
 - Give the process more than `stopTimeout` to stop (`terminationGracePeriodSeconds` on Kubernetes), or a long
   callback is killed before the wait ends.
 

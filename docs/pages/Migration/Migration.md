@@ -3291,6 +3291,16 @@ The callback of a cancelled consumer is not called anymore. These messages are g
 
 See [Stop of a consumer](../Modules/core/Queues.md#stop-of-a-consumer).
 
+### Pushed consumers wait for their callbacks like the polled ones
+
+Cancelling the consumer of a `GCPQueue` in `consumer` mode left the subscription and waited for nothing: the
+callbacks in progress went on while the application stopped its services. Cancelling a pushed consumer of an
+`AMQPQueue`, or a subscription of an `AMQPPubSubService`, waited for its callbacks without limit: one that never
+ended kept the application from stopping. Both now wait for the callbacks in progress for the `stopTimeout`
+application parameter at most (30 seconds by default, `0` for no limit), then log
+`messages are still being processed <n>ms after the consumer was cancelled` and go on, as a polled consumer does.
+The message of a callback that was left is delivered again by its broker.
+
 ## Name of an uploaded file
 
 The direct upload of a binary (`POST /<models>/{uuid}/<attribute>`) reads the name, the media type and the size of the

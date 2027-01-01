@@ -254,6 +254,8 @@ export default class GCPQueue<T = any, K extends GCPQueueParameters = GCPQueuePa
    *
    * An error of the subscription (it was deleted, the credentials are refused) closes it: it is logged and the
    * consumer is rejected with it, after it left the subscription. Call `consume` again to open it again.
+   * Cancelling the consumer leaves the subscription, then waits for the callbacks in progress, for the `stopTimeout`
+   * application parameter at most.
    * @param callback - invoked with each event received
    * @param eventPrototype - optional class to rehydrate JSON into
    * @returns a cancelable consumer handle
@@ -265,7 +267,8 @@ export default class GCPQueue<T = any, K extends GCPQueueParameters = GCPQueuePa
         maxMessages: this.getMaxConsumers()
       }
     });
-    const msgHandler = async (message: Message) => {
+    const processing = new Set<Promise<void>>();
+    const process = async (message: Message) => {
       this.metrics.messages_received.inc();
       try {
         await callback(this.unserialize(message.data.toString(), eventPrototype));
@@ -276,6 +279,11 @@ export default class GCPQueue<T = any, K extends GCPQueueParameters = GCPQueuePa
         // Without an answer the client extends the lease until maxExtension (60 min): the message would be stuck
         message.nack();
       }
+    };
+    const msgHandler = (message: Message) => {
+      const work = process(message);
+      processing.add(work);
+      void work.finally(() => processing.delete(work));
     };
     const subscription = this.subscription;
     let errorHandler: (err: Error) => void;
@@ -295,7 +303,11 @@ export default class GCPQueue<T = any, K extends GCPQueueParameters = GCPQueuePa
         subscription.on("error", errorHandler);
         subscription.on("message", msgHandler);
       },
-      async () => leave()
+      async () => {
+        leave();
+        // The application stops its services once the consumer is cancelled
+        await this.waitForCallbacks([...processing]);
+      }
     );
   }
 }

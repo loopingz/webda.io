@@ -325,7 +325,8 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
    * or when the message cannot be read, the message is rejected and requeued after the `workerDelayer` delay.
    * The delay grows with the failures of the message, counted by its id, up to `maxRetryDelay`: a message sent
    * without one by another producer waits the first delay each time. Cancelling stops the delivery, waits
-   * for the callbacks in progress and closes the channel: the messages not acknowledged go back to the queue.
+   * for the callbacks in progress, for the `stopTimeout` application parameter at most, and closes the channel: the
+   * messages not acknowledged go back to the queue.
    *
    * @override
    * @param callback - the callback function
@@ -469,7 +470,8 @@ export default class AMQPQueue<T = any, K extends AMQPQueueParameters = AMQPQueu
       if (left.channel && left.consumerTag) {
         await left.channel.cancel(left.consumerTag).catch(ignore);
       }
-      await Promise.all(processing);
+      // For `stopTimeout` at most: the broker gives back the message of a callback that never ends with the channel
+      await this.waitForCallbacks([...processing]);
       // Messages waiting to be requeued go back to the queue with the channel
       await left.channel?.close().catch(ignore);
     };

@@ -1,7 +1,13 @@
 import { Counter, Gauge, Histogram } from "../metrics/metrics.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
 import { Service } from "../services/service.js";
-import { CancelablePromise } from "@webda/utils";
+import { CancelablePromise, settledWithin } from "@webda/utils";
+import { useCore } from "../core/hooks.js";
+
+/**
+ * `stopTimeout` of an application that does not set it
+ */
+const DEFAULT_STOP_TIMEOUT = 30000;
 
 /**
  * Events of a PubSubService
@@ -67,6 +73,26 @@ export default abstract class PubSubService<T = any, K extends ServiceParameters
     await this.emit("PubSub.MessagesMissed", {}).catch(() => {
       // Logged by emit
     });
+  }
+
+  /**
+   * Wait for the callbacks of a cancelled consumer, for the `stopTimeout` application parameter at most
+   *
+   * The application stops its services once its consumers are cancelled: every consumer waits this way, whether it
+   * polls or is pushed its messages. A callback that takes longer is left, and its message is delivered again.
+   * @param works - the callbacks in progress
+   */
+  protected async waitForCallbacks(works: Promise<unknown>[]): Promise<void> {
+    if (works.length === 0) {
+      return;
+    }
+    const timeoutMs = useCore().getParameters().stopTimeout ?? DEFAULT_STOP_TIMEOUT;
+    if (!(await settledWithin(works, timeoutMs))) {
+      this.log(
+        "ERROR",
+        `${this.getName()}: messages are still being processed ${timeoutMs}ms after the consumer was cancelled (stopTimeout): it ends without them`
+      );
+    }
   }
 
   /**

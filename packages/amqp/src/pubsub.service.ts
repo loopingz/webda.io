@@ -418,7 +418,7 @@ export default class AMQPPubSubService<
       if (left.channel && left.consumerTag) {
         await left.channel.cancel(left.consumerTag).catch(ignore);
       }
-      await Promise.allSettled(processing);
+      await this.waitForCallbacks([...processing]);
     };
     const consumer = {
       // A subscription that just failed may be what closed the former channel

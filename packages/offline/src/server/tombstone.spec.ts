@@ -508,9 +508,10 @@ class TombstoneTest extends SyncTest {
     const random = vi
       .spyOn(this.sync as any, "random")
       .mockImplementation(() => (seed = (seed * 48271) % 2147483647) / 2147483647);
-    // Only the cursors matter here: no change to read
+    // Only the cursors matter here: no change to read, and no operation to ask 28,800 times
     const validate = vi.spyOn(this.sync as any, "validateScopes").mockResolvedValue([{ model: "Test/Note" }]);
-    const query = vi.spyOn(SyncChange, "query").mockResolvedValue({ results: [] } as any);
+    const authorize = vi.spyOn(this.sync as any, "authorizeRead").mockResolvedValue(undefined);
+    const changes = vi.spyOn(this.sync as any, "readChanges").mockResolvedValue({ entries: [], hasMore: false });
     const count = 200;
     const scopes = [{ model: "Test/Note" }];
     const simulate = async (cursors: (string | undefined)[]) => {
@@ -546,7 +547,8 @@ class TombstoneTest extends SyncTest {
       assert.ok(Math.max(...fresh.slice(1)) <= count * 0.15, `at most 15% in an hour: ${fresh}`);
     } finally {
       validate.mockRestore();
-      query.mockRestore();
+      authorize.mockRestore();
+      changes.mockRestore();
       random.mockRestore();
       clock.mockRestore();
     }

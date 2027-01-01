@@ -1,5 +1,5 @@
 import { PubSub } from "@google-cloud/pubsub";
-import { getMachineId } from "@webda/core";
+import { getMachineId, useCore } from "@webda/core";
 import { WebdaApplicationTest } from "@webda/core/lib/test";
 import { suite, test } from "@webda/test";
 import { CancelablePromise, WaitFor, WaitLinearDelay } from "@webda/utils";
@@ -158,5 +158,75 @@ class GCPPubSubTest extends WebdaApplicationTest {
     await consumer.cancel();
     await cancelled;
     assert.strictEqual(deliveries.length >= 2, true, `delivered ${deliveries.length} time(s)`);
+  }
+
+  @test
+  async cancelWaitsForItsCallbacksForStopTimeoutAtMost() {
+    const pubsub = this.pubsub;
+    const parameters: any = useCore().getParameters();
+    const { stopTimeout } = parameters;
+    let count = 0;
+    vi.spyOn(pubsub, "getSubscriptionName").mockImplementation(() => {
+      const name = `test-${getMachineId()}-cancel-${Date.now()}-${count++}`;
+      this.subscriptions.push(name);
+      return name;
+    });
+    const logs: string[] = [];
+    vi.spyOn(pubsub, "log").mockImplementation(((level: string, ...args: any[]) => {
+      if (level === "ERROR") logs.push(args[0]);
+    }) as any);
+    /**
+     * Consume, and wait for a callback to be in progress
+     * @param work - what the callback waits for
+     * @returns the consumer, in an object
+     */
+    let calls = 0;
+    const consumeOne = async (work: Promise<void>) => {
+      let started = false;
+      let consumer: CancelablePromise;
+      await new Promise<void>(resolve => {
+        consumer = pubsub.consume(
+          async () => {
+            started = true;
+            calls++;
+            await work;
+          },
+          undefined,
+          () => resolve()
+        );
+      });
+      consumer.catch(() => {});
+      await pubsub.sendMessage(<any>"work");
+      for (let i = 0; i < 40 && !started; i++) await this.sleep(250);
+      assert.strictEqual(started, true);
+      // Not the promise itself: it would be awaited
+      return { consumer };
+    };
+    try {
+      parameters.stopTimeout = 5000;
+      let release: () => void = () => {};
+      const { consumer } = await consumeOne(new Promise<void>(resolve => (release = resolve)));
+      let cancelled = false;
+      const cancel = consumer.cancel().then(() => (cancelled = true));
+      await this.sleep(300);
+      // The callback in progress acknowledges its message on the subscription
+      assert.strictEqual(cancelled, false);
+      // What is received meanwhile is not given to the callback
+      await pubsub.sendMessage(<any>"late");
+      await this.sleep(1000);
+      assert.strictEqual(calls, 1);
+      release();
+      await cancel;
+      assert.deepStrictEqual(logs, []);
+      // For stopTimeout at most
+      parameters.stopTimeout = 200;
+      const { consumer: hanging } = await consumeOne(new Promise<void>(() => {}));
+      await hanging.cancel();
+      assert.deepStrictEqual(logs, [
+        "pubsub: messages are still being processed 200ms after the consumer was cancelled (stopTimeout): it ends without them"
+      ]);
+    } finally {
+      parameters.stopTimeout = stopTimeout;
+    }
   }
 }

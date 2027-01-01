@@ -1,4 +1,5 @@
 import { WebdaApplicationTest } from "@webda/core/lib/test";
+import { useCore } from "@webda/core";
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import { execFile } from "node:child_process";
@@ -366,5 +367,51 @@ db.close();
     assert.strictEqual(holder.refCount, held + 1);
     await service.sendMessage({ n: 1 });
     releaseDatabase(holder);
+  }
+
+  @test
+  async stopWaitsForTheCallbacksInProgress() {
+    const parameters: any = useCore().getParameters();
+    const { stopTimeout } = parameters;
+    parameters.stopTimeout = 300;
+    try {
+      const pub = await this.makePeer("pub", { channel: "stop" });
+      const sub = await this.makePeer("sub", { channel: "stop" });
+      let started = 0;
+      let ended = 0;
+      let release: () => void = () => {};
+      sub.consume(async () => {
+        started++;
+        await new Promise<void>(resolve => (release = resolve));
+        ended++;
+      });
+      await pub.sendMessage("one");
+      await waitFor(() => started === 1);
+      // The application waits for the service while a callback is in progress
+      assert.strictEqual(sub.getStopTimeout(), 300);
+      assert.strictEqual(pub.getStopTimeout(), 0);
+      let stopped = false;
+      const stop = sub.stop().then(() => (stopped = true));
+      await new Promise(resolve => setTimeout(resolve, 60));
+      assert.strictEqual(stopped, false);
+      release();
+      await stop;
+      assert.strictEqual(ended, 1);
+      assert.strictEqual(sub.getStopTimeout(), 0);
+
+      // For the stopTimeout of the application at most
+      const late = await this.makePeer("late", { channel: "stop" });
+      late.consume(async () => {
+        started++;
+        await new Promise<void>(() => {});
+      });
+      await pub.sendMessage("two");
+      await waitFor(() => started === 2);
+      const begin = Date.now();
+      await late.stop();
+      assert.ok(Date.now() - begin >= 250, "the callback in progress was not waited for");
+    } finally {
+      parameters.stopTimeout = stopTimeout;
+    }
   }
 }

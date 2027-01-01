@@ -3307,7 +3307,9 @@ stop of the services it used. After a plain `consumer.cancel()` too, the callbac
 The callback of a cancelled consumer is not called anymore. These messages are given back to the queue with the new
 `Queue.messageReleased()`, by default as a failed message (`messageFailed()`):
 
-- a `MemoryQueue` and a `GCPQueue` deliver them again at once, an `AMQPQueue` after its `workerDelayer` delay;
+- a `MemoryQueue` delivers them again at once, a polled `AMQPQueue` after its `workerDelayer` delay;
+- a `GCPQueue` is not concerned: its consumer is pushed its messages by the subscription, it has no receive in
+  progress;
 - `SQSQueue`, `ServiceBusQueue`, `FileQueue`, `PostgresQueue`, `SQLiteQueue` and `ValkeyQueue` deliver them once
   their visibility timeout ends, and count the delivery towards `maxDeliveries` (or the redrive policy of the queue);
 - override `messageReleased()` in a queue of yours that can make a message visible again at once.
@@ -3323,6 +3325,32 @@ ended kept the application from stopping. Both now wait for the callbacks in pro
 application parameter at most (30 seconds by default, `0` for no limit), then log
 `messages are still being processed <n>ms after the consumer was cancelled` and go on, as a polled consumer does.
 The message of a callback that was left is delivered again by its broker.
+
+The pub/sub services follow, each where its consumer lives:
+
+- `ValkeyPubSub` waited without limit and `GCPPubSubService` for nothing: their cancel waits for `stopTimeout` at
+  most. A `GCPPubSubService` consumer keeps its subscription until its callbacks ended, and refuses (`nack`) what it
+  receives meanwhile.
+- The consumers of `SocketPubSubService`, `PostgresPubSubService` and `SQLitePubSubService` are not cancelable
+  processes: their handle is settled as soon as they are subscribed, and its `cancel()` only unsubscribes. Their
+  callbacks were never waited for. The `stop()` of the service now waits for the callbacks in progress, for
+  `stopTimeout` at most, before it closes its connection: the stores are stopped after it.
+- `PubSubService.trackCallback()` and `waitForTrackedCallbacks()` are new, for a service of yours of that kind.
+
+### Signals: `Core.stop()` does all the work
+
+On SIGINT or SIGTERM the command line, and `application.run()`, cancelled every consumer themselves before they
+called `Core.stop()`, and waited for these cancels without limit: one that never ended kept the process from
+stopping any service until it was killed, and with `application.run()` a cancel that threw skipped `Core.stop()`.
+They now call `Core.stop()` only, which cancels the consumers for a bounded time (see below) and always goes on to
+the services and the stores.
+
+- A long-running command (`serve`, `worker`) that the stop cancels is no longer logged as
+  `Command '<name>' failed Cancelled`, and the process exits with 0.
+- `CancelablePromise.cancel()` and `CancelableLoopPromise.cancel()` run their `onCancel` once: another call returns
+  the promise of the first, where it ran the hook again and could end before the first.
+- `WorkflowService` catches the cancellation of its `syncPubSub` consumer: it was an unhandled rejection, which ends
+  the process with the `exit` policy of `ProcessErrors`.
 
 ### `Core.stop()` cancels the consumers first
 

@@ -99,7 +99,17 @@ export default class GCPPubSubService<
     if (!pubsub) throw new Error("Pub/Sub client is not initialized");
     const subscriptionName = this.getSubscriptionName();
     let subscription: Subscription;
-    const messageHandler = async (message: Message) => {
+    const processing = new Set<Promise<void>>();
+    let cancelled = false;
+    const messageHandler = (message: Message) => {
+      if (cancelled) {
+        message.nack();
+        return;
+      }
+      const work = handle(message).finally(() => processing.delete(work));
+      processing.add(work);
+    };
+    const handle = async (message: Message) => {
       this.metrics.messages_received.inc();
       const end = this.metrics.processing_duration.startTimer();
       try {
@@ -142,6 +152,9 @@ export default class GCPPubSubService<
       },
       async () => {
         if (subscription) {
+          // The callbacks in progress acknowledge their message on the subscription, which closes without a listener
+          cancelled = true;
+          await this.waitForCallbacks([...processing]);
           subscription.removeAllListeners();
           await subscription.delete();
         }

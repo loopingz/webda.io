@@ -834,4 +834,40 @@ class MemoryQueueParametersChangeTest extends WebdaApplicationTest {
     assert.strictEqual(queue.delayer(2), 6);
     assert.strictEqual(queue.getIdleDelay(1), 50);
   }
+
+  @test
+  async theStopOfAServiceWaitsForTheCallbacksItTracks() {
+    const queue: any = new MemoryQueue("tracked", {} as any);
+    const parameters: any = useCore().getParameters();
+    const { stopTimeout } = parameters;
+    try {
+      parameters.stopTimeout = 250;
+      assert.strictEqual(queue.getStopTimeout(), 0);
+      let release: () => void = () => {};
+      queue.trackCallback(new Promise<void>(resolve => (release = resolve)));
+      // The application gives the service the time its callbacks have
+      assert.strictEqual(queue.getStopTimeout(), 250);
+      let waited = false;
+      const wait = queue.waitForTrackedCallbacks().then(() => (waited = true));
+      await new Promise(resolve => setTimeout(resolve, 30));
+      assert.strictEqual(waited, false);
+      release();
+      await wait;
+      assert.strictEqual(queue.getStopTimeout(), 0);
+      // A callback that is left is not waited for again
+      parameters.stopTimeout = 20;
+      queue.trackCallback(new Promise<void>(() => {}));
+      await queue.waitForTrackedCallbacks();
+      assert.strictEqual(queue.getStopTimeout(), 0);
+      // The default of the application
+      delete parameters.stopTimeout;
+      const failed = Promise.reject(new Error("callback"));
+      queue.trackCallback(failed);
+      assert.strictEqual(queue.getStopTimeout(), 30000);
+      await queue.waitForTrackedCallbacks();
+      assert.strictEqual(queue.getStopTimeout(), 0);
+    } finally {
+      parameters.stopTimeout = stopTimeout;
+    }
+  }
 }

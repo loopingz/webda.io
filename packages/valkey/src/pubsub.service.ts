@@ -190,7 +190,7 @@ export default class ValkeyPubSub<
             /* connection already closed */
           });
         }
-        await Promise.allSettled(processing);
+        await this.waitForCallbacks([...processing]);
       }
     );
   }

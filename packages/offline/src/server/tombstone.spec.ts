@@ -588,7 +588,15 @@ class TombstoneTest extends SyncTest {
     assert.ok((await this.evicted("Test/Note", cursor, "bob")).includes(uuid));
 
     this.sync.getParameters().pageSize = 2;
+    const asked = vi.spyOn(SyncChange, "query");
     assert.strictEqual(await this.sync.forget("Test/Note", uuid), 3);
+    // No empty text is compared with seq, which a store may refuse on the key of an index
+    assert.deepStrictEqual(
+      asked.mock.calls.map(([query]) => /seq > '\d/.test(String(query)) || !/seq >/.test(String(query))),
+      [true, true]
+    );
+    assert.ok(!/seq >/.test(String(asked.mock.calls[0][0])) && /seq >/.test(String(asked.mock.calls[1][0])));
+    asked.mockRestore();
     assert.strictEqual(await this.sync.forget("Test/Note", uuid), 0, "nothing left");
     this.sync.getParameters().pageSize = 500;
     const entries = await this.changes();

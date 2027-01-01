@@ -17,6 +17,8 @@ import {
   checkEmptyValues,
   checkErrors,
   checkUpserts,
+  checkQueries,
+  checkPagingUnderDeletes,
   QUERY_CASES,
   checkIncrements,
   checkPathPatches,
@@ -49,6 +51,8 @@ const sdk = vi.hoisted(() => ({
   failWrite: false as boolean | "always",
   pages: [] as { resources: any[]; continuationToken?: string }[],
   emptyPage: false,
+  sparse: 0,
+  ranks: new Map<string, number>(),
   filter: undefined as undefined | ((query: any) => (doc: any) => boolean),
   patches: vi.fn(),
   query: vi.fn(),
@@ -56,7 +60,8 @@ const sdk = vi.hoisted(() => ({
   create: vi.fn(async () => ({})),
   dispose: vi.fn()
 }));
-vi.mock("@azure/cosmos", () => {
+vi.mock("@azure/cosmos", async () => {
+  const { runCosmosQuery } = await import("../../test/cosmos-sql.js");
   const clone = value => JSON.parse(JSON.stringify(value));
   const put = (id, value) => {
     const resource = { ...clone(value), _etag: String(++sdk.version) };
@@ -128,11 +133,40 @@ vi.mock("@azure/cosmos", () => {
           async fetchNext() {
             if (sdk.pages.length) return sdk.pages.shift();
             if (sdk.emptyPage) return { resources: [], continuationToken: "next" };
+            const documents = [...sdk.documents.values()];
+            const found = sdk.filter
+              ? documents.filter(sdk.filter(query))
+              : runCosmosQuery(documents, query.query, query.parameters);
+            const ordered = / ORDER BY /.test(query.query);
+            // As the SDK: a sorted query only has a token with `enableQueryControl`
+            const paged = options.enableQueryControl || !ordered;
+            let token = options.continuationToken;
+            // As Cosmos DB ending a page on its request budget: an empty page, then a short one
+            if (sdk.sparse && paged) {
+              if (!token?.startsWith("!")) return { resources: [], continuationToken: `!${token ?? ""}` };
+              token = token.slice(1) || undefined;
+            }
+            const size = Math.min(options.maxItemCount, (paged && sdk.sparse) || Infinity);
+            if (ordered) {
+              const start = Number(token ?? 0);
+              const end = start + size;
+              return {
+                resources: clone(found.slice(start, end)),
+                continuationToken: paged && end < found.length ? String(end) : undefined
+              };
+            }
+            // As Cosmos DB: the token of a query without order stands after a document, deleted or not
+            const rank = document => {
+              if (!sdk.ranks.has(document.id)) sdk.ranks.set(document.id, sdk.ranks.size);
+              return sdk.ranks.get(document.id)!;
+            };
+            documents.forEach(rank);
+            const rest = found
+              .filter(document => token === undefined || rank(document) > Number(token))
+              .sort((one, other) => rank(one) - rank(other));
             return {
-              resources: [...sdk.documents.values()]
-                .filter(sdk.filter?.(query) ?? (() => true))
-                .slice(0, options.maxItemCount),
-              continuationToken: undefined
+              resources: clone(rest.slice(0, size)),
+              continuationToken: rest.length > size ? String(rank(rest[size - 1])) : undefined
             };
           }
         };
@@ -217,12 +251,21 @@ class CosmosTest extends AzureTest {
     const repo = store.getRepository(useModel("WebdaTest/Task"));
     sdk.filter = () => (document: any) => /^upsert/.test(document.value.uuid);
     try {
-      // A write is sent again a few times when the document changed meanwhile: fewer writers than that
-      await checkUpserts(repo, { text: "name", kept: "description", concurrency: 4 });
+      await checkUpserts(repo, { text: "name", kept: "description" });
     } finally {
       sdk.filter = undefined;
     }
     await checkErrors(repo, { data: index => ({ uuid: `err${index}`, name: "errors" }) });
+  }
+
+  @test async queryConformance() {
+    const store = useDynamicService<CosmosStore>("Cosmos");
+    const repo = store.getRepository(useModel("WebdaTest/Task"));
+    sdk.documents.clear();
+    // On a fake that gives the documents of one sorted value in another order than the one of their keys
+    await checkQueries(repo, { data: row => ({ name: row.uuid }) });
+    // The fake, as Cosmos DB, goes on after the document a token stands on, deleted or not
+    await checkPagingUnderDeletes(repo, index => ({ name: `page${index}` }));
   }
 
   @test async criticalAttributes() {
@@ -377,9 +420,25 @@ class CosmosTest extends AzureTest {
     await expect(repo.patch("crud", { sentAt: 2 } as any, "sentAt" as any, undefined)).rejects.toBeInstanceOf(
       UpdateConditionFailError
     );
+    // A write of a document that keeps changing stops after `conflictTimeout`
+    const inner = (repo as any).repository;
+    const retry = vi.spyOn(inner, "underETag");
+    inner.conflictRetry = { delay: 1 };
+    store.parameters.conflictTimeout = 30;
     sdk.failWrite = "always";
+    const started = performance.now();
     await expect(repo.patch("crud", { name: "conflict" })).rejects.toBeInstanceOf(UpdateConditionFailError);
+    expect(performance.now() - started).toBeLessThan(5000);
+    expect(sdk.failWrite).toBe("always");
     sdk.failWrite = false;
+    inner.conflictRetry = {};
+    store.parameters.conflictTimeout = undefined;
+    expect(retry).toHaveBeenCalled();
+    retry.mockRestore();
+    expect(new CosmosStoreParameters().load({ conflictTimeout: 0 }).conflictTimeout).toBe(0);
+    for (const conflictTimeout of [-1, NaN, "30"]) {
+      expect(() => new CosmosStoreParameters().load({ conflictTimeout })).toThrow("conflictTimeout must be a time");
+    }
     await repo.incrementAttributes("crud", { count: 2 });
     expect((await repo.get("crud")).count).toBe(3);
     expect(sdk.patches.mock.calls.at(-1)![0]).toContainEqual({ op: "incr", path: "/value/count", value: 2 });
@@ -470,6 +529,7 @@ class CosmosTest extends AzureTest {
     sdk.failWrite = true;
     await repository.update({ uuid: "advanced", count: 4 } as any);
     expect((await repository.get("advanced")).count).toBe(4);
+    (raw as any).conflictRetry = { maxTime: 30, delay: 1 };
     for (const write of [
       () => repository.update({ uuid: "advanced", count: 5 } as any),
       () => repository.patch("advanced", { count: 5 } as any),
@@ -479,6 +539,7 @@ class CosmosTest extends AzureTest {
       await expect(write()).rejects.toBeInstanceOf(UpdateConditionFailError);
     }
     sdk.failWrite = false;
+    (raw as any).conflictRetry = {};
     expect((await repository.get("advanced")).count).toBe(4);
     const results: any[] = [];
     for await (const item of raw.iterate("LIMIT 100")) results.push(item);
@@ -632,8 +693,8 @@ class CosmosTest extends AzureTest {
       "equality on a date": [`${at} = @p0`, [date]],
       "greater than a date": [`${at} > @p0`, [date]]
     };
-    // A query sorted on one field: its filter, the sorted field and its direction. The documents without the field
-    // are read apart, the others in the order of Cosmos DB: null, then numbers by value, then texts by code unit
+    // A query sorted on one field: its filter, the sorted field and its direction. The documents without a value in
+    // the field are read apart, by key, the others in the order of Cosmos DB: numbers by value, then texts by code unit
     const orders: Record<string, [string, any[], string, "ASC" | "DESC"]> = {
       "ORDER BY a number ascending": ["true", [], score, "ASC"],
       "ORDER BY a number descending": ["true", [], score, "DESC"],
@@ -665,15 +726,31 @@ class CosmosTest extends AzureTest {
         continue;
       }
       const [where, parameters, field, direction] = orders[name];
-      const without = cosmosQuery(parsed, "undefined");
+      const none = `(NOT IS_DEFINED(${field}) OR IS_NULL(${field}))`;
+      const without = cosmosQuery(parsed, "undefined", "uuid");
       expect([without.query, values(without)], name).toEqual([
-        `SELECT * FROM c WHERE (${where}) AND NOT IS_DEFINED(${field})`,
+        `SELECT * FROM c WHERE (${where}) AND ${none} ORDER BY ${V("uuid")} ASC`,
         parameters
       ]);
-      const holding = cosmosQuery(parsed, "defined");
+      // A model with several key attributes: in the order of Cosmos DB
+      expect(cosmosQuery(parsed, "undefined").query, name).toBe(`SELECT * FROM c WHERE (${where}) AND ${none}`);
+      const holding = cosmosQuery(parsed, "defined", "uuid");
       expect([holding.query, values(holding)], name).toEqual([
-        `SELECT * FROM c WHERE (${where}) AND IS_DEFINED(${field}) ORDER BY ${field} ${direction}`,
+        `SELECT * FROM c WHERE (${where}) AND NOT ${none} ORDER BY ${field} ${direction}`,
         parameters
+      ]);
+      // The documents of one value, by key, from the first one or after the last one of a page
+      const tie = cosmosQuery(parsed, "defined", "uuid", { value: 9 });
+      expect([tie.query, values(tie)], name).toEqual([
+        `SELECT * FROM c WHERE (${where}) AND ${field} = @p${parameters.length} ORDER BY ${V("uuid")} ASC`,
+        [...parameters, 9]
+      ]);
+      const rest = cosmosQuery(parsed, "defined", "uuid", { value: 9, after: "q01" });
+      expect([rest.query, values(rest)], name).toEqual([
+        `SELECT * FROM c WHERE (${where}) AND ${field} = @p${parameters.length} AND ${V("uuid")} > @p${
+          parameters.length + 1
+        } ORDER BY ${V("uuid")} ASC`,
+        [...parameters, 9, "q01"]
       ]);
     }
     // A value that is not a text, a number or a boolean is compared as it is
@@ -684,43 +761,267 @@ class CosmosTest extends AzureTest {
 
   @test async orderedQueriesReadTheDocumentsWithoutTheFieldApart() {
     const store = useDynamicService<CosmosStore>("Cosmos");
-    const raw = (store.getRepository(useModel("WebdaTest/Task")) as any).repository;
-    const doc = (uuid: string) => raw.document(new (useModel("WebdaTest/Task"))({ uuid, name: uuid }));
+    const Task = useModel("WebdaTest/Task");
+    const raw = (store.getRepository(Task) as any).repository;
+    const doc = (uuid: string, name?: any) =>
+      raw.document(Object.assign(new (Task as any)(), { uuid, ...(name === undefined ? {} : { name }) }));
     const uuids = (page: any) => page.results.map((item: any) => item.uuid);
-    const calls = () => sdk.query.mock.calls.map(([{ query }, options]) => [/ORDER BY/.test(query), options]);
-    const token = (part: number, inner?: string) =>
-      Buffer.from(JSON.stringify([part, inner ?? null])).toString("base64url");
+    const name = V("name");
+    const none = `(NOT IS_DEFINED(${name}) OR IS_NULL(${name}))`;
+    const byKey = ` ORDER BY ${V("uuid")} ASC`;
+    const calls = () =>
+      sdk.query.mock.calls.map(([{ query, parameters }, options]) => [
+        // After the types of the model
+        query.replace('SELECT * FROM c WHERE ((ARRAY_CONTAINS(@p0, c["__type"]) AND true)) AND ', ""),
+        parameters.slice(1).map((parameter: any) => parameter.value),
+        options
+      ]);
+    const token = (part: number, inner?: string, ...tie: any[]) =>
+      Buffer.from(JSON.stringify([part, inner ?? null, ...tie])).toString("base64url");
+    const control = { enableQueryControl: true };
+    sdk.documents.clear();
+    // The fake gives the documents of one value by descending key
+    for (const [uuid, value] of [
+      ["t1", "b"],
+      ["t2", "a"],
+      ["t3", "b"],
+      ["t4", undefined],
+      ["t5", "b"],
+      ["t6", null],
+      ["t7", "c"],
+      ["t8", "b"]
+    ] as const) {
+      const document = doc(uuid, value);
+      sdk.documents.set(document.id, { ...document, _etag: "seed" });
+    }
 
-    // Ascending: the documents without the field first, and a page is filled from the next part
+    // Ascending: the documents without value first, by key, and a page is filled from the next part
     sdk.query.mockClear();
-    sdk.pages = [{ resources: [doc("a")] }, { resources: [doc("b"), doc("c")], continuationToken: 'c"1' }];
     let page = await raw.query("ORDER BY name ASC LIMIT 3");
-    expect(uuids(page)).toEqual(["a", "b", "c"]);
-    expect(page.continuationToken).toBe(token(1, 'c"1'));
+    expect(uuids(page)).toEqual(["t4", "t6", "t2"]);
+    // The documents of the last value of a page are read by key: all of them here
+    expect(page.continuationToken).toBe(token(1, undefined, ["a", true]));
     expect(calls()).toEqual([
-      [false, { maxItemCount: 3, continuationToken: undefined }],
-      [true, { maxItemCount: 2, continuationToken: undefined, enableQueryControl: true }]
+      [`${none}${byKey}`, [], { maxItemCount: 3, continuationToken: undefined, ...control }],
+      [`NOT ${none} ORDER BY ${name} ASC`, [], { maxItemCount: 1, continuationToken: undefined, ...control }],
+      [`${name} = @p1${byKey}`, ["a"], { maxItemCount: 2, continuationToken: undefined, ...control }]
     ]);
-    // The token is text a query holds without escaping, and gives the token of Cosmos DB back
+    // The token is text a query holds without escaping
     expect(page.continuationToken).toMatch(/^[\w-]+$/);
     sdk.query.mockClear();
-    sdk.pages = [{ resources: [doc("d")] }];
     page = await raw.query(`ORDER BY name ASC LIMIT 3 OFFSET "${page.continuationToken}"`);
-    expect([uuids(page), page.continuationToken]).toEqual([["d"], undefined]);
-    expect(calls()).toEqual([[true, { maxItemCount: 3, continuationToken: 'c"1', enableQueryControl: true }]]);
-
-    // A full page at the end of a part: the next page starts the next part
-    sdk.query.mockClear();
-    sdk.pages = [{ resources: [doc("a"), doc("b")] }, { resources: [] }];
-    page = await raw.query("ORDER BY name DESC LIMIT 2");
-    expect([uuids(page), page.continuationToken]).toEqual([["a", "b"], token(1)]);
-    page = await raw.query(`ORDER BY name DESC LIMIT 2 OFFSET "${page.continuationToken}"`);
-    expect([uuids(page), page.continuationToken]).toEqual([[], undefined]);
-    // Descending: the documents without the field last
+    // The three Cosmos DB gives are t8, t5 and t3: the first ones by key are returned
+    expect(uuids(page)).toEqual(["t1", "t3", "t5"]);
+    expect(page.continuationToken).toBe(token(1, undefined, ["b", false, "t5"]));
+    // The sorted query goes on after the value whose documents were read: it gives none of them again
+    const after = (direction: string, ...following: string[]) =>
+      `NOT ${none} AND (${[`${name} ${direction === "ASC" ? ">" : "<"} @p1`, ...following.map(type => `${type}(${name})`)].join(" OR ")}) ORDER BY ${name} ${direction}`;
+    const afterText = after("ASC", "IS_ARRAY", "IS_OBJECT");
     expect(calls()).toEqual([
-      [true, { maxItemCount: 2, continuationToken: undefined, enableQueryControl: true }],
-      [false, { maxItemCount: 2, continuationToken: undefined }]
+      [afterText, ["a"], { maxItemCount: 3, continuationToken: undefined, ...control }],
+      [`${name} = @p1${byKey}`, ["b"], { maxItemCount: 4, continuationToken: undefined, ...control }]
     ]);
+    sdk.query.mockClear();
+    page = await raw.query(`ORDER BY name ASC LIMIT 3 OFFSET "${page.continuationToken}"`);
+    // The rest of the value, then what follows it in the order
+    expect([uuids(page), page.continuationToken]).toEqual([["t8", "t7"], undefined]);
+    expect(calls()).toEqual([
+      [`${name} = @p1 AND ${V("uuid")} > @p2${byKey}`, ["b", "t5"], { maxItemCount: 4, ...control }],
+      [afterText, ["b"], { maxItemCount: 2, continuationToken: undefined, ...control }]
+    ]);
+
+    // Descending: the documents without value last, and the ones of a value still by ascending key
+    const walk = async (query: string, repository: any = raw) => {
+      const walked: string[] = [];
+      let next: string | undefined;
+      let pages = 0;
+      do {
+        page = await repository.query(`${query}${next ? ` OFFSET "${next}"` : ""}`);
+        walked.push(...uuids(page));
+        next = page.continuationToken;
+        expect(++pages, `${query} should end`).toBeLessThan(100);
+      } while (next);
+      return walked;
+    };
+    for (const size of [1, 2, 3, 5, 100]) {
+      expect(await walk(`ORDER BY name DESC LIMIT ${size}`), `pages of ${size}`).toEqual([
+        "t7",
+        "t1",
+        "t3",
+        "t5",
+        "t8",
+        "t2",
+        "t4",
+        "t6"
+      ]);
+    }
+    // A full page at the end of a part: the next page starts the next part
+    page = await raw.query("ORDER BY name DESC LIMIT 6");
+    expect([uuids(page).length, page.continuationToken]).toEqual([6, token(1)]);
+
+    // Cosmos DB ends its pages before their size, empty then short: each page of the store goes further
+    for (const sparse of [1, 2, 3]) {
+      sdk.sparse = sparse;
+      for (const size of [1, 2, 3, 100]) {
+        for (const [direction, expected] of [
+          ["ASC", ["t4", "t6", "t2", "t1", "t3", "t5", "t8", "t7"]],
+          ["DESC", ["t7", "t1", "t3", "t5", "t8", "t2", "t4", "t6"]]
+        ] as const) {
+          expect(await walk(`ORDER BY name ${direction} LIMIT ${size}`), `${sparse} in pages of ${size}`).toEqual(
+            expected
+          );
+        }
+      }
+    }
+    sdk.sparse = 0;
+
+    // The query of a client stops on a page Cosmos DB ends without document, and goes on from the token of that page
+    sdk.sparse = 2;
+    const pages: string[][] = [];
+    const tokens: any[] = [];
+    let next: string | undefined;
+    do {
+      page = await runWithScanBudget(new ScanBudget({ maxItems: 1, maxTime: 60000 }), () =>
+        raw.query(`ORDER BY name ASC LIMIT 3${next ? ` OFFSET "${next}"` : ""}`)
+      );
+      pages.push(uuids(page));
+      next = page.continuationToken;
+      if (next) tokens.push(JSON.parse(Buffer.from(next, "base64url").toString()));
+      expect(pages.length).toBeLessThan(100);
+    } while (next);
+    sdk.sparse = 0;
+    expect(pages.flat()).toEqual(["t4", "t6", "t2", "t1", "t3", "t5", "t8", "t7"]);
+    expect(pages.filter(read => !read.length).length).toBeGreaterThan(0);
+    // In the documents of a value: before the first one, and after the ones a former page read
+    expect(tokens).toContainEqual([1, null, ["b", false, null, "!"]]);
+    expect(tokens).toContainEqual([1, null, ["b", false, "t3", "!"]]);
+
+    // A value with many documents is read once: the sorted query does not read them again to leave them out
+    sdk.documents.clear();
+    for (let i = 0; i < 40; i++) {
+      const document = doc(`r${String(i).padStart(2, "0")}`, i < 20 ? "on" : "off");
+      sdk.documents.set(document.id, { ...document, _etag: "seed" });
+    }
+    const sortedKeys = [...sdk.documents.values()].map(document => document.value.uuid);
+    for (const [direction, expected] of [
+      ["ASC", [...sortedKeys.slice(20), ...sortedKeys.slice(0, 20)]],
+      ["DESC", sortedKeys]
+    ] as const) {
+      sdk.query.mockClear();
+      expect(await walk(`ORDER BY name ${direction} LIMIT 5`)).toEqual(expected);
+      // The part without value, the start of each value, then one request for each page
+      expect(sdk.query.mock.calls.length, direction).toBe(12);
+      expect(
+        sdk.query.mock.calls.reduce((read, [, options]) => read + options.maxItemCount, 0),
+        direction
+      ).toBeLessThan(80);
+    }
+    // A boolean, which Cosmos DB compares with `=`, and the types that follow it in the order
+    sdk.documents.clear();
+    for (const [uuid, value] of [
+      ["v1", true],
+      ["v2", 2],
+      ["v3", false],
+      ["v4", "text"],
+      ["v5", true],
+      ["v6", ["x"]],
+      ["v7", false],
+      ["v8", { a: 1 }],
+      ["v9", 2]
+    ] as const) {
+      const document = doc(uuid, value);
+      sdk.documents.set(document.id, { ...document, _etag: "seed" });
+    }
+    const mixed = ["v3", "v7", "v1", "v5", "v2", "v9", "v4", "v6", "v8"];
+    const mixedDown = ["v8", "v6", "v4", "v2", "v9", "v1", "v5", "v3", "v7"];
+    for (const size of [1, 2, 3]) {
+      expect(await walk(`ORDER BY name ASC LIMIT ${size}`), `ascending by ${size}`).toEqual(mixed);
+      expect(await walk(`ORDER BY name DESC LIMIT ${size}`), `descending by ${size}`).toEqual(mixedDown);
+    }
+    const texts = (direction: string, value: unknown) =>
+      cosmosQuery(QL.parse(`ORDER BY name ${direction}`), "defined", "uuid", { value: value as any, past: true })
+        .query.split(`NOT ${none} AND `)[1]
+        .replace(` ORDER BY ${name} ${direction}`, "");
+    const is = (...types: string[]) => types.map(type => `IS_${type}(${name})`).join(" OR ");
+    expect(texts("ASC", false)).toBe(`(${name} = @p0 OR ${is("NUMBER", "STRING", "ARRAY", "OBJECT")})`);
+    expect(texts("ASC", true)).toBe(`(${is("NUMBER", "STRING", "ARRAY", "OBJECT")})`);
+    expect(texts("ASC", 1)).toBe(`(${name} > @p0 OR ${is("STRING", "ARRAY", "OBJECT")})`);
+    expect(texts("DESC", "a")).toBe(`(${name} < @p0 OR ${is("BOOL", "NUMBER")})`);
+    expect(texts("DESC", 1)).toBe(`(${name} < @p0 OR ${is("BOOL")})`);
+    expect(texts("DESC", true)).toBe(`(${name} = @p0)`);
+    expect(texts("DESC", false)).toBe("(false)");
+    sdk.documents.clear();
+    for (const [uuid, value] of [
+      ["t1", "b"],
+      ["t2", "a"],
+      ["t3", "b"],
+      ["t4", undefined],
+      ["t5", "b"],
+      ["t6", null],
+      ["t7", "c"],
+      ["t8", "b"]
+    ] as const) {
+      const document = doc(uuid, value);
+      sdk.documents.set(document.id, { ...document, _etag: "seed" });
+    }
+
+    // A model with several key attributes has no attribute to sort on: the order of Cosmos DB
+    const container = () => store["client"].database(store.parameters.database).container(store.parameters.container);
+    const several = new CosmosRepository(Task, ["uuid", "name"], container);
+    sdk.query.mockClear();
+    expect(await walk("ORDER BY name ASC LIMIT 3", several)).toEqual(["t4", "t6", "t2", "t8", "t5", "t3", "t1", "t7"]);
+    expect(calls().map(([query]) => query)).toEqual([none, ...Array(3).fill(`NOT ${none} ORDER BY ${name} ASC`)]);
+    await expect(
+      several.query(`ORDER BY name ASC LIMIT 3 OFFSET "${token(1, "1", ["a", true])}"`)
+    ).rejects.toBeInstanceOf(InvalidPageTokenError);
+
+    // A value Cosmos DB does not compare with `=` keeps its order
+    sdk.documents.clear();
+    for (const uuid of ["l1", "l2", "l3"]) {
+      const document = doc(uuid, ["x"]);
+      sdk.documents.set(document.id, { ...document, _etag: "seed" });
+    }
+    expect(await walk("ORDER BY name ASC LIMIT 2")).toEqual(["l3", "l2", "l1"]);
+    sdk.documents.clear();
+
+    // Cosmos DB ends a page of the documents of a value before its size: its token is followed
+    sdk.pages = [
+      { resources: [] },
+      { resources: [doc("a1", "a")], continuationToken: "m" },
+      { resources: [], continuationToken: "empty" },
+      { resources: [doc("a1", "a")], continuationToken: "short" },
+      { resources: [] },
+      { resources: [doc("b1", "b")] }
+    ];
+    sdk.query.mockClear();
+    page = await raw.query("ORDER BY name ASC LIMIT 2");
+    expect([uuids(page), page.continuationToken]).toEqual([["a1", "b1"], undefined]);
+    expect(calls().map(([query, , options]) => [query.replace(/ ORDER BY .*/, ""), options.continuationToken])).toEqual(
+      [
+        [none, undefined],
+        [`NOT ${none}`, undefined],
+        [`${name} = @p1`, undefined],
+        [`${name} = @p1`, "empty"],
+        [`${name} = @p1`, "short"],
+        [`NOT ${none} AND (${name} > @p1 OR IS_ARRAY(${name}) OR IS_OBJECT(${name}))`, undefined]
+      ]
+    );
+    // A page of its size with a token: the next one goes on by key
+    sdk.pages = [
+      { resources: [] },
+      { resources: [doc("a1", "a")], continuationToken: "m" },
+      { resources: [doc("a1", "a")], continuationToken: "short" },
+      { resources: [doc("a2", "a")], continuationToken: "full" }
+    ];
+    page = await raw.query("ORDER BY name ASC LIMIT 2");
+    expect([uuids(page), page.continuationToken]).toEqual([["a1", "a2"], token(1, undefined, ["a", false, "a2"])]);
+    sdk.pages = [{ resources: [] }, { resources: [doc("b1", "b")] }];
+    page = await raw.query(`ORDER BY name ASC LIMIT 2 OFFSET "${page.continuationToken}"`);
+    expect([uuids(page), page.continuationToken]).toEqual([["b1"], undefined]);
+    // A page of the sorted query without document
+    sdk.pages = [{ resources: [], continuationToken: "later" }];
+    page = await raw.query(`ORDER BY name ASC LIMIT 2 OFFSET "${token(1, undefined, ["a", true])}"`);
+    expect([uuids(page), page.continuationToken]).toEqual([[], token(1, "later", ["a", true])]);
 
     // Without order there is one part
     sdk.pages = [{ resources: [doc("a")], continuationToken: "next" }];
@@ -731,9 +1032,22 @@ class CosmosTest extends AzureTest {
       token(1, "x"),
       token(-1),
       Buffer.from('{"a":1}').toString("base64url"),
-      token(0, 5 as any)
+      token(0, 5 as any),
+      token(0, "next", ["a", true])
     ]) {
       await expect(raw.query(`LIMIT 1 OFFSET "${bad}"`)).rejects.toBeInstanceOf(InvalidPageTokenError);
+    }
+    for (const bad of [
+      token(1, "1", "a"),
+      token(1, "1", [null, true]),
+      token(1, "1", ["a", 1]),
+      token(1, "1", ["a", false, {}]),
+      token(1, "1", ["a", false, "k", 5]),
+      token(0, "1", ["a", true])
+    ]) {
+      await expect(raw.query(`ORDER BY name ASC LIMIT 1 OFFSET "${bad}"`)).rejects.toBeInstanceOf(
+        InvalidPageTokenError
+      );
     }
   }
 

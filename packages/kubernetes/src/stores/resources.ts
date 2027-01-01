@@ -186,19 +186,20 @@ export class CustomResources {
   /**
    * List every resource, page by page
    * @param labelSelector - only the resources matching it
-   * @param pageSize - resources per request
+   * @param pageSize - resources per request, or what gives it from the number of resources read before a request
    * @param goesOn - called with the number of resources read before each request after the first: it throws to stop
    * @returns the resources
    */
   async listAll(
     labelSelector?: string,
-    pageSize: number = 500,
+    pageSize: number | ((read: number) => number) = 500,
     goesOn?: (read: number) => void
   ): Promise<CustomResource[]> {
     const items: CustomResource[] = [];
     let _continue: string | undefined;
     do {
-      const page = await this.list({ labelSelector, limit: pageSize, _continue });
+      const limit = typeof pageSize === "function" ? pageSize(items.length) : pageSize;
+      const page = await this.list({ labelSelector, limit, _continue });
       items.push(...page.items);
       _continue = page.metadata?.continue || undefined;
       if (_continue) goesOn?.(items.length);

@@ -13,14 +13,14 @@ import ReferenceDiagram from "@site/src/components/ReferenceDiagram";
 It makes sense for **configuration and control-plane models** (tenants, environments, feature flags, routing rules...),
 not as a general-purpose store.
 
-| Aspect      | Kubernetes reality                                      | Consequence                                                                                      |
-| ----------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Object size | etcd limit of ~1.5 MiB per object                       | No big or binary data (use a `BinaryService`)                                                    |
-| Volume      | Not a database, every object is watched by informers    | Tens to thousands of objects, not user data                                                      |
-| Query       | Only label and field selectors                          | `=` and `IN` on `labelFields` are filtered by the API server, the rest of the query in memory    |
-| Atomic ops  | No increment, optimistic concurrency on resourceVersion | Increments, conditions and collections are read-modify-write, retried on conflict (`maxRetries`) |
-| Names       | DNS subdomain, lowercase, at most 253 characters        | The primary key is the name: a composite key needs `-` or `.` as `PrimaryKeySeparator`           |
-| Schema      | Structural OpenAPI v3                                   | The stored JSON schema is converted (references inlined, unsupported keywords dropped)           |
+| Aspect      | Kubernetes reality                                      | Consequence                                                                                              |
+| ----------- | ------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
+| Object size | etcd limit of ~1.5 MiB per object                       | No big or binary data (use a `BinaryService`)                                                            |
+| Volume      | Not a database, every object is watched by informers    | Tens to thousands of objects, not user data                                                              |
+| Query       | Only label and field selectors                          | `=` and `IN` on `labelFields` are filtered by the API server, the rest of the query in memory            |
+| Atomic ops  | No increment, optimistic concurrency on resourceVersion | Increments, conditions and collections are read-modify-write, sent again on conflict (`conflictTimeout`) |
+| Names       | DNS subdomain, lowercase, at most 253 characters        | The primary key is the name: a composite key needs `-` or `.` as `PrimaryKeySeparator`                   |
+| Schema      | Structural OpenAPI v3                                   | The stored JSON schema is converted (references inlined, unsupported keywords dropped)                   |
 
 ## Configuration
 
@@ -39,19 +39,19 @@ not as a general-purpose store.
 }
 ```
 
-| Parameter                      | Default                           | Description                                                        |
-| ------------------------------ | --------------------------------- | ------------------------------------------------------------------ |
-| `group`                        | required                          | API group of the custom resources                                  |
-| `version`                      | `v1`                              | API version                                                        |
-| `namespace`                    | `default`                         | Namespace of the resources, ignored for the `Cluster` scope        |
-| `scope`                        | `Namespaced`                      | `Namespaced` or `Cluster`                                          |
-| `labelFields`                  | `{}`                              | Fields mirrored as labels, by model identifier                     |
-| `statusFields`                 | `{}`                              | Fields written through the status subresource, by model identifier |
-| `serverFieldsFromSpec`         | `false`                           | Migration only, see [below](#who-writes-what)                      |
-| `installCrds`                  | `false`                           | Create or update the definitions at init                           |
-| `maxRetries`                   | `5`                               | Attempts of a read-modify-write on conflicts                       |
-| `watch`                        | `false`                           | Emit the events of the changes made by others (see below)          |
-| `config`, `context`, `timeout` | in-cluster or kubeconfig, 10000ms | Kubernetes client                                                  |
+| Parameter                      | Default                           | Description                                                          |
+| ------------------------------ | --------------------------------- | -------------------------------------------------------------------- |
+| `group`                        | required                          | API group of the custom resources                                    |
+| `version`                      | `v1`                              | API version                                                          |
+| `namespace`                    | `default`                         | Namespace of the resources, ignored for the `Cluster` scope          |
+| `scope`                        | `Namespaced`                      | `Namespaced` or `Cluster`                                            |
+| `labelFields`                  | `{}`                              | Fields mirrored as labels, by model identifier                       |
+| `statusFields`                 | `{}`                              | Fields written through the status subresource, by model identifier   |
+| `serverFieldsFromSpec`         | `false`                           | Migration only, see [below](#who-writes-what)                        |
+| `installCrds`                  | `false`                           | Create or update the definitions at init                             |
+| `conflictTimeout`              | `30000`                           | Time a read-modify-write is sent again on conflicts, in milliseconds |
+| `watch`                        | `false`                           | Emit the events of the changes made by others (see below)            |
+| `config`, `context`, `timeout` | in-cluster or kubeconfig, 10000ms | Kubernetes client                                                    |
 
 ## Mapping
 

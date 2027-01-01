@@ -450,6 +450,35 @@ class PullTest extends SyncTest {
   }
 
   @test
+  async warnsBeforeTheChangeLogIsTooLargeToRead() {
+    // The memory store sorts the log itself: it reads every entry for each pull, the ones of the other models too
+    for (let i = 0; i < 7; i++) await Tag.create({ name: `t${i}` } as any);
+    const cursor = await this.start();
+    await Note.create({ title: "last", status: "open" } as any);
+    const warnings = () => log.mock.calls.filter(([level, message]) => level === "WARN" && /maxItems/.test(message));
+    const log = vi.spyOn(this.sync as any, "log");
+    setScanLimits({ maxItems: 20 });
+    try {
+      // Under half of what a pull may read
+      assert.strictEqual((await this.op("Sync.Pull", { scopes: MINE, cursor })).upserts.length, 1);
+      assert.deepStrictEqual(warnings(), []);
+      setScanLimits({ maxItems: 10 });
+      assert.strictEqual((await this.op("Sync.Pull", { scopes: MINE, cursor })).upserts.length, 1);
+      assert.strictEqual(warnings().length, 1);
+      assert.match(warnings()[0][1], /read 7 entries .* pull, over half of the 10 \(maxItems\).*SYNC_LOG_SCAN.*seq/);
+      // Once an hour
+      await this.op("Sync.Pull", { scopes: MINE, cursor });
+      assert.strictEqual(warnings().length, 1);
+      (this.sync as any).logScanWarned.pull -= 3600000;
+      await this.op("Sync.Pull", { scopes: MINE, cursor });
+      assert.strictEqual(warnings().length, 2);
+    } finally {
+      setScanLimits();
+      log.mockRestore();
+    }
+  }
+
+  @test
   async changeLogReadStopsWithItsBudget() {
     const scopes = [...MINE, { model: "Test/Tag" }];
     this.sync.getParameters().pageSize = 500;

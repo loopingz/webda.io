@@ -219,7 +219,7 @@ These commands, and `webda kubernetes cronExport`, need no service in the config
 | `statusFields`                 | `{}`                              | Fields written through the status subresource, by model                                     |
 | `serverFieldsFromSpec`         | `false`                           | Migration only: read the server fields of earlier versions in the spec                      |
 | `installCrds`                  | `false`                           | Create or update the definitions at init                                                    |
-| `maxRetries`                   | `5`                               | Attempts of a read-modify-write on conflicts                                                |
+| `conflictTimeout`              | `30000`                           | Time a read-modify-write is sent again on conflicts, in milliseconds                        |
 | `watch`                        | `false`                           | Emit the repository events of the changes made by others (kubectl, GitOps, another replica) |
 | `config`, `context`, `timeout` | in-cluster / kubeconfig, 10000 ms | Kubernetes client                                                                           |
 
@@ -228,8 +228,10 @@ each). A label field must hold label-compatible values; resources created with k
 by a query on them.
 
 Each page of a query lists the resources of the model, 500 per request to the API server, or the ones a `=` or `IN` on
-its `labelFields` keeps: a page costs the whole list, whatever its `LIMIT`. The query of a client is refused with a
-`400` when that list holds more resources than its [limits](../../docs/pages/Modules/core/Stores.md#work-done-for-a-client-query) let it read (`maxItems`), or takes longer than
+its `labelFields` keeps: a page costs the whole list, whatever its `LIMIT`. For the query of a client, the resources
+listed count in its [limits](../../docs/pages/Modules/core/Stores.md#work-done-for-a-client-query), which the queries of a request share, and
+the pages a request reads of one query list once. The query is refused with a `400` when its list goes past what is
+left of `maxItems`, or takes longer than
 `maxTime`: a list cannot be continued from where it stopped. Filter on a label field to shorten it.
 
 ### KubernetesOperator (reconcile models)

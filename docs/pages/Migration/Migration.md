@@ -2979,6 +2979,32 @@ served in pages after reading every resource. Results without `ORDER BY` come in
 **File, Valkey and Kubernetes stores.** The token of a page without `ORDER BY` is the last key read, so an object
 deleted between two pages no longer makes the next page skip one. A numeric token issued before is still read.
 
+## Concurrent writes on Cosmos DB and Kubernetes, sorted Cosmos DB queries, the change log without index
+
+**Kubernetes store.** The parameter `maxRetries` is replaced by `conflictTimeout`, in milliseconds (`30000` by
+default): a write that meets a conflict is sent again until it is stored, after a random wait that grows, and fails
+with the conflict of the API only when the resource still changes after that time. Remove `maxRetries` from the
+configuration of a `KubernetesStore`; the `maxRetries` of the `KubernetesOperator` is unchanged. For the query of a
+client, the resources listed count in the `maxItems` of that query, which its pages share and list once: a query on
+a model with more resources than that is refused with a `400`.
+
+**Cosmos DB store.** A write under an ETag is also sent again until it is stored, within `conflictTimeout` (`30000`
+milliseconds by default), where it failed with `UpdateConditionFailError` after 5 attempts. A query sorted on one
+field returns the documents with the same value by key, and the ones holding `null` with the ones without the field
+(they came after them when ascending): it costs one more query for each page. A page token issued before is still
+read.
+
+**DynamoDB store.** A comparison of the sort key of an index with an empty text (`seq > ''`) is applied to the items
+of the index; DynamoDB refused the query.
+
+**Offline sync.** The lookup of a pushed mutation in the change log runs within the scan limits. With a store that has
+no index on `mutationId`, a mutation is rejected with `BUSY`, and kept by the client, once the log cannot be read
+within `maxItems` or `maxTime`, where the store read the whole log for each mutation: declare the index. The service
+warns once an hour when a pull or a push made the store read more than half of `maxItems` entries it did not return.
+
+**Stores of your own.** `retryOnConflict()` of `@webda/core` runs a read-modify-write again while another write wins,
+bounded by time. `ScanBudget.noteSorted()` records what a store read to sort a query itself.
+
 ## Offline sync, GraphQL sockets and MCP: the rules of the operations
 
 **Offline sync.** `Sync.Push`, `Sync.Pull` and `Sync.Snapshot` apply the rules of the model operations they stand for

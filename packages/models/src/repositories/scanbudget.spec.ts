@@ -1,5 +1,6 @@
 import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
+import * as WebdaQL from "@webda/ql";
 import { UuidModel } from "../model.model.js";
 import { collect } from "./collect.js";
 import { InvalidPageTokenError, keyToken } from "./pagetoken.js";
@@ -122,6 +123,31 @@ class ScanBudgetTest {
   }
 
   @test
+  async aStoreTellsWhatItSortsItself() {
+    // A backend that cannot sort reads every match, which is not taken from the budget
+    class Unsorted extends MemoryRepository<any> {
+      /** @override */
+      async query(query: any): Promise<any> {
+        return this.sortedPage(WebdaQL.parse(query), async () => (await super.query("n >= 2")).results);
+      }
+    }
+    const repo: any = new Unsorted(Row as any, ["uuid"]);
+    for (let i = 0; i < 6; i++) await repo.create({ uuid: `s${i}`, n: i });
+    const budget = new ScanBudget({ maxItems: 1000, maxTime: 60000 });
+    assert.strictEqual(budget.sorted, 0);
+    const page = await this.within(budget, () => repo.query("n >= 2 ORDER BY n DESC LIMIT 2"));
+    assert.deepStrictEqual(
+      page.results.map((row: any) => row.n),
+      [5, 4]
+    );
+    assert.strictEqual(budget.sorted, 4);
+    // The most of the reads, not their sum
+    budget.noteSorted(3);
+    assert.strictEqual(budget.sorted, 4);
+    assert.strictEqual((await repo.query("n >= 2 ORDER BY n ASC")).results.length, 4);
+  }
+
+  @test
   async sortedPagesReadTheStorageOnce() {
     for (const Type of [MemoryRepository, RemoteRepository]) {
       const repo: any = new Type(Row as any, ["uuid"]);
@@ -152,6 +178,8 @@ class ScanBudgetTest {
       assert.strictEqual(read, 3 * expected);
       // What is read does not depend on what matches: nothing to learn from the budget
       assert.strictEqual(budget.used, 0);
+      // What the store read to sort is told apart, as the most of one read
+      assert.strictEqual(budget.sorted, expected);
       // Equal sort keys are in the order of the primary key
       const order = (a: any, b: any) => b.n - a.n || (a.uuid < b.uuid ? -1 : 1);
       assert.deepStrictEqual(

@@ -125,7 +125,8 @@ class StorageScan {
     this.read++;
     // A sorted scan reads the same items whatever they match, once for every page: it takes nothing from the budget, or
     // the pages following the objects a caller cannot read would tell that there are some
-    if (!this.sorted) budget.take(1);
+    if (this.sorted) budget.noteSorted(this.read);
+    else budget.take(1);
     return false;
   }
 }
@@ -943,9 +944,11 @@ export class MemoryRepository<
     readAll: () => Promise<InstanceType<T>[]>,
     ties: "ascending" | "direction" = "ascending"
   ): Promise<{ results: InstanceType<T>[]; continuationToken?: string }> {
-    const matches = await sortedOnce(this, query, async () =>
-      MemoryRepository.sortMatches(await readAll(), query, this, ties)
-    );
+    const matches = await sortedOnce(this, query, async () => {
+      const all = await readAll();
+      scanBudget()?.noteSorted(all.length);
+      return MemoryRepository.sortMatches(all, query, this, ties);
+    });
     return MemoryRepository.slicePage(matches, query);
   }
 

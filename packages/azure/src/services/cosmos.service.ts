@@ -9,6 +9,8 @@ import {
   scanBudget,
   ModelClass,
   Repository,
+  retryOnConflict,
+  type ConflictRetryOptions,
   SecretString,
   ServiceParameters,
   Store,
@@ -61,6 +63,12 @@ export class CosmosStoreParameters extends StoreParameters implements AzureServi
    */
   throughput?: number;
   /**
+   * Time a write is read and sent again when the document keeps changing meanwhile, in milliseconds: past it the
+   * write fails with `UpdateConditionFailError`
+   * @default 30000
+   */
+  conflictTimeout?: number;
+  /**
    * Tenant ID
    */
   tenantId?: string;
@@ -83,22 +91,53 @@ export class CosmosStoreParameters extends StoreParameters implements AzureServi
    */
   load(params: any = {}): this {
     super.load(params);
+    if (
+      this.conflictTimeout !== undefined &&
+      !(typeof this.conflictTimeout === "number" && this.conflictTimeout >= 0)
+    ) {
+      throw new WebdaError.CodeError("COSMOS_CONFLICT_TIMEOUT", "conflictTimeout must be a time in milliseconds");
+    }
     return loadAzureParameters(this);
   }
 }
 
 /**
- * Part of an ordered query: the documents that hold the sorted field, in its order, or the ones that do not
+ * Part of an ordered query: the documents that hold a value in the sorted field, in its order, or the ones that hold
+ * none (`null` or no field)
  *
  * With the default indexing policy, Cosmos DB leaves out of an `ORDER BY` the documents without the sorted field:
- * they are read by a query of their own, before the others when ascending and after them when descending.
+ * they are read by a query of their own, with the ones holding `null`, before the others when ascending and after them
+ * when descending.
  */
 export type CosmosOrderPart = "defined" | "undefined";
 
 /**
- * Number of times a write is sent again when the document changed since it was read
+ * Documents holding one value of the sorted field, which Cosmos DB gives in no order of their keys: they are read by
+ * key
  */
-const WRITE_ATTEMPTS = 5;
+export interface CosmosTie {
+  /**
+   * The value of the sorted field
+   */
+  value: string | number | boolean;
+  /**
+   * Key after which the documents are read, all of them when undefined
+   */
+  after?: string | number;
+  /**
+   * Read the documents that follow the value in the order, in place of the ones holding it
+   */
+  past?: boolean;
+}
+
+/**
+ * Where a page stands among the documents holding one value of the sorted field
+ *
+ * The documents with `value` were all read (`done`): the sorted query then reads the ones that follow the value, and
+ * its token is the one of that query. Or they are read after the key `after`, from the token `inner` of Cosmos DB in
+ * that read when it ended a page without a document.
+ */
+type CosmosTieToken = [value: string | number | boolean, done: boolean, after?: string | number | null, inner?: string];
 
 /**
  * The document changed since it was read: its write is sent again from the new one
@@ -109,22 +148,36 @@ class StaleDocumentError extends UpdateConditionFailError {}
  * Token of a page of a query
  * @param part - index of the part of the query the next page reads
  * @param token - the continuation token of Cosmos DB in this part, none at its start
+ * @param tie - where the page stands among the documents holding one value of the sorted field
  * @returns the token
  */
-function cosmosToken(part: number, token?: string): string {
-  return Buffer.from(JSON.stringify([part, token ?? null])).toString("base64url");
+function cosmosToken(part: number, token?: string, tie?: CosmosTieToken): string {
+  return Buffer.from(JSON.stringify([part, token ?? null, ...(tie ? [tie] : [])])).toString("base64url");
+}
+
+/**
+ * Whether a value of a sorted field is one whose documents can be read by key: Cosmos DB compares it with `=`
+ * @param value - the value
+ * @returns true for a text, a number and a boolean
+ */
+function isTieValue(value: unknown): value is string | number | boolean {
+  return ["string", "number", "boolean"].includes(typeof value);
 }
 
 /**
  * Read the token of a page of a query
  * @param token - a token of {@link cosmosToken}, undefined for the first page
  * @param parts - number of parts of the query
- * @returns the index of the part to read, and the continuation token of Cosmos DB in it
+ * @returns the index of the part to read, the continuation token of Cosmos DB in it, and where the page stands among
+ * the documents of one value
  * @throws InvalidPageTokenError for a token that is not one of this query
  */
-function readCosmosToken(token: string | undefined, parts: number): [number, string | undefined] {
+function readCosmosToken(
+  token: string | undefined,
+  parts: number
+): [number, string | undefined, CosmosTieToken | undefined] {
   if (token === undefined || token === "") {
-    return [0, undefined];
+    return [0, undefined, undefined];
   }
   let read: unknown;
   try {
@@ -132,20 +185,33 @@ function readCosmosToken(token: string | undefined, parts: number): [number, str
   } catch {
     throw new InvalidPageTokenError();
   }
-  const [part, inner] = Array.isArray(read) ? read : [];
+  const [part, inner, tie] = Array.isArray(read) ? read : [];
   if (!Number.isInteger(part) || part < 0 || part >= parts || (inner !== null && typeof inner !== "string")) {
     throw new InvalidPageTokenError();
   }
-  return [part, inner ?? undefined];
+  if (
+    tie !== undefined &&
+    (!Array.isArray(tie) ||
+      !isTieValue(tie[0]) ||
+      typeof tie[1] !== "boolean" ||
+      (tie[2] !== null && !["string", "number", "undefined"].includes(typeof tie[2])) ||
+      !["string", "undefined"].includes(typeof tie[3]))
+  ) {
+    throw new InvalidPageTokenError();
+  }
+  return [part, inner ?? undefined, tie];
 }
 
 /**
  * Translate the supported WebdaQL filter subset with bound values and quoted field identifiers.
  * @param query - WebdaQL query or parsed filter
  * @param part - the part of a query ordered by one field to read, the whole query when undefined
+ * @param key - the attribute holding the key of a document, which sorts the documents of a part that hold no value
+ * @param tie - the documents of one value of the sorted field to read, by key, in place of the part, or the value
+ * the part is read after
  * @returns SQL text and bound parameters
  */
-export function cosmosQuery(query: QL.Query, part?: CosmosOrderPart): SqlQuerySpec {
+export function cosmosQuery(query: QL.Query, part?: CosmosOrderPart, key?: string, tie?: CosmosTie): SqlQuerySpec {
   const parameters: NonNullable<SqlQuerySpec["parameters"]> = [];
   const field = (path: string[]) =>
     (path[0] === "__type" ? "c" : 'c["value"]') + path.map(part => `[${JSON.stringify(part)}]`).join("");
@@ -208,13 +274,26 @@ export function cosmosQuery(query: QL.Query, part?: CosmosOrderPart): SqlQuerySp
   const order = query.orderBy?.map(item => `${field(item.field.split("."))} ${item.direction}`).join(", ");
   if (part) {
     const sorted = field(query.orderBy![0].field.split("."));
-    return {
-      query:
-        part === "undefined"
-          ? `SELECT * FROM c WHERE (${filter}) AND NOT IS_DEFINED(${sorted})`
-          : `SELECT * FROM c WHERE (${filter}) AND IS_DEFINED(${sorted}) ORDER BY ${order}`,
-      parameters
-    };
+    const byKey = key ? ` ORDER BY ${field([key])} ASC` : "";
+    const none = `(NOT IS_DEFINED(${sorted}) OR IS_NULL(${sorted}))`;
+    let text: string;
+    if (tie?.past) {
+      // The order of Cosmos DB over the types: booleans, numbers, texts, arrays then objects
+      const types = ["IS_BOOL", "IS_NUMBER", "IS_STRING", "IS_ARRAY", "IS_OBJECT"];
+      const type = { boolean: 0, number: 1, string: 2 }[typeof tie.value as "boolean" | "number" | "string"];
+      const ascending = query.orderBy![0].direction === "ASC";
+      const after = (ascending ? types.slice(type + 1) : types.slice(0, type)).map(name => `${name}(${sorted})`);
+      if (typeof tie.value !== "boolean") after.unshift(`${sorted} ${ascending ? ">" : "<"} ${bind(tie.value)}`);
+      else if (tie.value !== ascending) after.unshift(`${sorted} = ${bind(ascending)}`);
+      text = `(${filter}) AND NOT ${none} AND (${after.join(" OR ") || "false"}) ORDER BY ${order}`;
+    } else if (tie) {
+      text = `(${filter}) AND ${sorted} = ${bind(tie.value)}`;
+      if (tie.after !== undefined) text += ` AND ${field([key!])} > ${bind(tie.after)}`;
+      text += byKey;
+    } else {
+      text = part === "undefined" ? `(${filter}) AND ${none}${byKey}` : `(${filter}) AND NOT ${none} ORDER BY ${order}`;
+    }
+    return { query: `SELECT * FROM c WHERE ${text}`, parameters };
   }
   return { query: `SELECT * FROM c WHERE ${filter}${order ? ` ORDER BY ${order}` : ""}`, parameters };
 }
@@ -233,13 +312,16 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
    * @param container - Lazy Cosmos container accessor
    * @param partitionKey - Cosmos partition key path, or what gives the current one
    * @param separator - Composite primary key separator
+   * @param conflictTimeout - gives the time a write is sent again on conflicts, in milliseconds: 30 seconds when
+   * undefined
    */
   constructor(
     model: T,
     pks: string[],
     protected container: () => Container,
     partitionKey: string | (() => string) = "/id",
-    separator?: string
+    separator?: string,
+    protected conflictTimeout: () => number | undefined = () => undefined
   ) {
     super(model, pks, separator);
     this.partitionKeySource = typeof partitionKey === "function" ? partitionKey : () => partitionKey;
@@ -495,19 +577,25 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
   }
 
   /**
+   * The waits between two attempts of a write whose document keeps changing since it was read, and how long it is
+   * sent again without `conflictTimeout`
+   */
+  protected conflictRetry: ConflictRetryOptions = {};
+
+  /**
    * Run a write made of a read and of a replacement under the ETag that was read, again when another write changed
    * the document in between: only a condition that does not hold refuses a write
    * @param write - the read and the write
    * @returns the result of the write
+   * @throws UpdateConditionFailError on `_etag` when the document still changes after `conflictTimeout`
    */
   protected async underETag<R>(write: () => Promise<R>): Promise<R> {
-    for (let attempt = 1; ; attempt++) {
-      try {
-        return await write();
-      } catch (error) {
-        if (!(error instanceof StaleDocumentError) || attempt >= WRITE_ATTEMPTS) throw error;
-      }
-    }
+    const maxTime = this.conflictTimeout();
+    return retryOnConflict(
+      write,
+      error => error instanceof StaleDocumentError,
+      maxTime === undefined ? this.conflictRetry : { ...this.conflictRetry, maxTime }
+    );
   }
 
   /**
@@ -826,8 +914,11 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
    * Query the container
    *
    * A query sorted on one field is read in two parts (see {@link CosmosOrderPart}): no document is left out of its
-   * results. Documents with the same value come in the order of Cosmos DB. A query sorted on several fields needs a
-   * composite index the store does not create: its matches are read and sorted here.
+   * results. Cosmos DB gives the documents with the same value in no order of their keys, and sorting them by key in
+   * the database needs a composite index for each sorted field: the documents of the last value of a page, which may
+   * go on in the next one, are read by key with a query of their own, and the ones of the other values are sorted
+   * here. It takes a model with one key attribute: the documents of another one keep the order of Cosmos DB. A query
+   * sorted on several fields needs a composite index the store does not create: its matches are read and sorted here.
    *
    * The token of a page names its part and holds the one of Cosmos DB, as text that needs no escaping in a query.
    * @override
@@ -855,30 +946,114 @@ export class CosmosRepository<T extends ModelClass> extends MemoryRepository<T> 
         : order[0].direction === "ASC"
           ? ["undefined", "defined"]
           : ["defined", "undefined"];
+    const key = order.length && this.pks.length === 1 ? this.pks[0] : undefined;
     const limit = parsed.limit ?? 1000;
     const results: InstanceType<T>[] = [];
-    let [part, token] = readCosmosToken(parsed.continuationToken, parts.length);
-    for (;;) {
-      const result = await this.container()
-        .items.query<CosmosDocument>(cosmosQuery(parsed, parts[part]), {
-          maxItemCount: limit - results.length,
-          continuationToken: token,
+    let [part, token, tie] = readCosmosToken(parsed.continuationToken, parts.length);
+    if (tie && (!key || parts[part] !== "defined")) throw new InvalidPageTokenError();
+    const fetch = (sql: SqlQuerySpec, maxItemCount: number, continuationToken: string | undefined, sorted: boolean) =>
+      this.container()
+        .items.query<CosmosDocument>(sql, {
+          maxItemCount,
+          continuationToken,
           // Without it the SDK gives no token for a sorted query, which then looks finished after its first page
-          ...(parts[part] === "defined" ? { enableQueryControl: true } : {})
+          ...(sorted ? { enableQueryControl: true } : {})
         })
         .fetchNext();
+    const sortedValue = (document: CosmosDocument) =>
+      order[0].field.split(".").reduce<any>((holder, name) => holder?.[name], document.value);
+    const same = (one: unknown, other: unknown) => JSON.stringify(one) === JSON.stringify(other);
+    /**
+     * Read by key documents holding one value of the sorted field, up to the size of the page
+     *
+     * Cosmos DB may end a page before its size, even without a document: its token is followed, as long as the query
+     * of a client may read.
+     * @param value - the value
+     * @param after - the key the last page ended on
+     * @param inner - the token of Cosmos DB in this read, when the last page ended on a page without document
+     * @returns where the next page stands among them
+     */
+    const readTie = async (
+      value: string | number | boolean,
+      after?: string | number,
+      inner?: string
+    ): Promise<CosmosTieToken> => {
+      const sql = cosmosQuery(parsed, "defined", key, { value, after });
+      let last = after;
+      for (;;) {
+        const left = limit - results.length;
+        // One more tells whether a next page has some to read
+        const rest = await fetch(sql, left + 1, inner, true);
+        const read = rest.resources.slice(0, left);
+        results.push(...read.map(document => this.fromDocument(document)));
+        if (read.length) last = read[read.length - 1].value[key!];
+        inner = rest.continuationToken;
+        if (rest.resources.length <= left && !inner) return [value, true];
+        if (rest.resources.length >= left) return [value, false, last];
+        if (!rest.resources.length) scanBudget()?.take(EMPTY_PAGE_ITEMS);
+        if (scanBudget()?.exhausted) {
+          // The token of Cosmos DB is the one of the read after `after`: it is kept when no document moved the key
+          return last === after ? [value, false, after, inner] : [value, false, last];
+        }
+      }
+    };
+    const past = (): CosmosTie | undefined => (tie ? { value: tie[0], past: true } : undefined);
+    if (tie && !tie[1]) {
+      tie = await readTie(tie[0], tie[2] ?? undefined, tie[3]);
+      if (!tie[1] || results.length >= limit) {
+        return { results, continuationToken: cosmosToken(part, undefined, tie) };
+      }
+      // The sorted query goes on after the value: the token of the one that found it is not one of this query
+      token = undefined;
+    }
+    for (;;) {
+      const sorted = parts[part] === "defined";
+      const result = await fetch(
+        cosmosQuery(parsed, parts[part], key, sorted ? past() : undefined),
+        limit - results.length,
+        token,
+        sorted || !!key
+      );
       // Cosmos ends a page on its own request budget: an empty page with a token is one step of a longer scan
       if (!result.resources.length && result.continuationToken) {
         scanBudget()?.take(EMPTY_PAGE_ITEMS);
       }
-      results.push(...result.resources.map(document => this.fromDocument(document)));
       token = result.continuationToken;
+      if (sorted && key) {
+        const groups: CosmosDocument[][] = [];
+        for (const document of result.resources) {
+          const group = groups[groups.length - 1];
+          if (group && same(sortedValue(group[0]), sortedValue(document))) group.push(document);
+          else groups.push([document]);
+        }
+        // The last value may have documents in the next page of Cosmos DB
+        const open = token ? groups.pop() : undefined;
+        for (const group of groups) {
+          group.sort((one, other) => (one.value[key] < other.value[key] ? -1 : 1));
+          results.push(...group.map(document => this.fromDocument(document)));
+        }
+        if (open) {
+          const value = sortedValue(open[0]);
+          if (!isTieValue(value)) {
+            results.push(...open.map(document => this.fromDocument(document)));
+            return { results, continuationToken: cosmosToken(part, token, tie) };
+          }
+          // Its documents are read by key, then the ones that follow it with a query that leaves them out
+          tie = await readTie(value);
+          token = undefined;
+          if (tie[1] && results.length < limit) continue;
+          return { results, continuationToken: cosmosToken(part, undefined, tie) };
+        }
+      } else {
+        results.push(...result.resources.map(document => this.fromDocument(document)));
+      }
       if (token) {
-        return { results, continuationToken: cosmosToken(part, token) };
+        return { results, continuationToken: cosmosToken(part, token, tie) };
       }
       if (++part >= parts.length) {
         return { results };
       }
+      tie = undefined;
       if (results.length >= limit) {
         return { results, continuationToken: cosmosToken(part) };
       }
@@ -1003,7 +1178,8 @@ export class CosmosStore extends Store<CosmosStoreParameters> implements AzureCo
             return this.client.database(this.parameters.database).container(this.parameters.container);
           },
           () => this.parameters.partitionKey,
-          meta.PrimaryKeySeparator
+          meta.PrimaryKeySeparator,
+          () => this.parameters.conflictTimeout
         )
     );
     return new EventRepository(

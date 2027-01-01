@@ -96,10 +96,11 @@ export class KubernetesStoreParameters extends StoreParameters implements Kubern
    */
   installCrds?: boolean;
   /**
-   * Attempts of a read-modify-write before giving up on conflicts
-   * @default 5
+   * Time a read-modify-write is sent again when the resource keeps changing meanwhile, in milliseconds: past it the
+   * write fails with the conflict of the API
+   * @default 30000
    */
-  maxRetries?: number;
+  conflictTimeout?: number;
   /**
    * Watch the resources and emit the repository events (`Created`, `Updated`, `Deleted`) of the changes made by others
    * than this process: kubectl, GitOps, another replica
@@ -390,7 +391,7 @@ export class KubernetesStore<K extends KubernetesStoreParameters = KubernetesSto
         onIgnoredFields: (name, fields) =>
           this.log("WARN", `${rootId} ${name}: ignored fields of the spec: ${describeNames(fields)}`),
         labelFields: this.parameters.labelFields![rootId],
-        maxRetries: this.parameters.maxRetries
+        conflictTimeout: this.parameters.conflictTimeout
       },
       meta.PrimaryKeySeparator
     ).setTableRoot(root);

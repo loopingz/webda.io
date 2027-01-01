@@ -7,6 +7,8 @@ import {
   keyOrderPaging,
   MemoryRepository,
   ModelNotFoundError,
+  retryOnConflict,
+  runWithScanBudget,
   StoreNotFoundError,
   scanBudget,
   ScanLimitError,
@@ -16,7 +18,7 @@ import {
   withStoredForm,
   assignAll
 } from "@webda/core";
-import type { ModelClass } from "@webda/core";
+import type { ConflictRetryOptions, ModelClass } from "@webda/core";
 import * as WebdaQL from "@webda/ql";
 import { useLog } from "@webda/workout";
 import { isResourceName } from "../crd/naming.js";
@@ -68,11 +70,14 @@ export interface KubernetesRepositoryOptions {
    */
   labelFields?: string[];
   /**
-   * Attempts of a read-modify-write before giving up on conflicts
-   * @default 5
+   * Time a read-modify-write is sent again when the resource keeps changing meanwhile, in milliseconds
+   * @default 30000
    */
-  maxRetries?: number;
+  conflictTimeout?: number;
 }
+
+/** Resources asked for by a request of a list */
+const LIST_PAGE = 500;
 
 /** Resources whose ignored fields were reported, kept to report them once */
 const MAX_REPORTED = 1000;
@@ -139,7 +144,7 @@ class PlainMemoryRepository<T extends ModelClass> extends MemoryRepository<T> {
  * `status`, protected by the rights on the status subresource, and ignored in the `spec`.
  *
  * Writes are optimistic: a read-modify-write (update, patch, increments, collections...) replaces the resource with
- * the `resourceVersion` it read and retries on conflict. Each of them runs the in-memory implementation of
+ * the `resourceVersion` it read and is sent again on conflict, until it is written or `conflictTimeout` is over. Each of them runs the in-memory implementation of
  * {@link MemoryRepository} on the read object, so the semantics are the same as the memory store. Queries list the
  * resources (equality on label fields is filtered by the API server) and are evaluated in memory.
  */
@@ -163,9 +168,9 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
    */
   protected labelFields: string[];
   /**
-   * Max retries
+   * How long a write is sent again on conflicts
    */
-  protected maxRetries: number;
+  protected conflictRetry: ConflictRetryOptions;
 
   /**
    * Create a new KubernetesRepository instance
@@ -187,7 +192,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
     this.serverFields = (options.serverFields ?? []).filter(field => !pks.includes(field));
     this.statusFields = [...new Set([...(options.statusFields ?? []), ...this.serverFields])];
     this.labelFields = options.labelFields ?? [];
-    this.maxRetries = options.maxRetries ?? 5;
+    this.conflictRetry = options.conflictTimeout === undefined ? {} : { maxTime: options.conflictTimeout };
   }
 
   /**
@@ -359,7 +364,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
   async copyFormerFields(resource: CustomResource, conditions: any[]): Promise<CustomResource> {
     const spec = this.specOf(resource);
     const former = Object.fromEntries(this.formerFields(resource).map(field => [field, spec[field]]));
-    return this.writeStatus(resource, { ...resource.status, ...former, conditions }, 1);
+    return this.writeStatus(resource, { ...resource.status, ...former, conditions }, false);
   }
 
   /**
@@ -501,7 +506,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
     }
     if (!this.statusFields.length || JSON.stringify(status) === JSON.stringify(current.status ?? {})) return;
     try {
-      await this.writeStatus(written, status, written === current ? 1 : this.maxRetries);
+      await this.writeStatus(written, status, written !== current);
     } catch (err) {
       if (written !== current) await this.restore(current, written).catch(() => {});
       throw err;
@@ -524,14 +529,14 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
    * Write the status fields of a resource, over the ones another writer changed meanwhile
    * @param written - the resource
    * @param status - its new status
-   * @param attempts - attempts on conflicts
+   * @param again - whether the write is sent again, over the resource as it is then, when it changed meanwhile
    * @returns the resource as stored
    * @throws Error when the definition of the resource does not keep the fields
    */
   protected async writeStatus(
     written: CustomResource,
     status: Record<string, any>,
-    attempts: number
+    again: boolean
   ): Promise<CustomResource> {
     const outdated = () =>
       new Error(
@@ -542,7 +547,9 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
     const changed = [...new Set([...Object.keys(before), ...Object.keys(status)])].filter(
       field => JSON.stringify(before[field]) !== JSON.stringify(status[field])
     );
-    for (let attempt = 1; ; attempt++) {
+    let conflicted = false;
+    const send = async () => {
+      if (conflicted) written = await this.resources.get(written.metadata.name);
       let stored: CustomResource;
       try {
         // An undefined field is not sent: it is removed
@@ -550,13 +557,24 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
         stored = await this.resources.replaceStatus({ ...written, status: { ...written.status, ...fields } });
       } catch (err) {
         if (isApiStatus(err, 404) && (await this.exists(written.metadata.name))) throw outdated();
-        if (!isApiStatus(err, 409) || attempt >= attempts) throw err;
-        written = await this.resources.get(written.metadata.name);
-        continue;
+        conflicted = true;
+        throw err;
       }
       if (changed.some(field => status[field] !== undefined && stored.status?.[field] === undefined)) throw outdated();
       return stored;
-    }
+    };
+    return again ? this.onConflict(send) : send();
+  }
+
+  /**
+   * Run a write made of a read and of a replacement under the `resourceVersion` that was read, again while the API
+   * answers that the resource changed in between
+   * @param write - the read and the write
+   * @returns the result of the write
+   * @throws ApiException 409 when the resource still changes after `conflictTimeout`
+   */
+  protected onConflict<R>(write: () => Promise<R>): Promise<R> {
+    return retryOnConflict(write, err => isApiStatus(err, 409), this.conflictRetry);
   }
 
   /**
@@ -600,7 +618,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
       missing === "store"
         ? new StoreNotFoundError(key, this.getCollectionName())
         : new UpdateConditionFailError(key, conditionField ?? itemConditionField, condition ?? itemCondition);
-    for (let attempt = 1; ; attempt++) {
+    return this.onConflict(async () => {
       let current: CustomResource;
       try {
         current = await this.read(key);
@@ -622,9 +640,9 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
       } catch (err) {
         // Deleted since it was read
         if (isApiStatus(err, 404)) throw gone();
-        if (!isApiStatus(err, 409) || attempt >= this.maxRetries) throw err;
+        throw err;
       }
-    }
+    });
   }
 
   /** @override */
@@ -674,7 +692,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
     }
     if (status && Object.keys(status).length) {
       try {
-        await this.writeStatus(created, status, this.maxRetries);
+        await this.writeStatus(created, status, true);
       } catch (err) {
         // Not left without the fields only the application writes, like its owner
         await this.resources.delete(created.metadata.name).catch(() => {});
@@ -717,7 +735,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
       return undefined;
     }
     const key = this.getPrimaryKey(primaryKey).toString();
-    for (let attempt = 1; ; attempt++) {
+    return this.onConflict(async () => {
       let current: CustomResource;
       try {
         current = await this.read(key);
@@ -731,13 +749,9 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
       if (!(await memory.compareAndSet(key as any, path, expected, value))) {
         return false;
       }
-      try {
-        await this.write(current, memory.deserialize(storage.get(key)!));
-        return true;
-      } catch (err) {
-        if (!isApiStatus(err, 409) || attempt >= this.maxRetries) throw err;
-      }
-    }
+      await this.write(current, memory.deserialize(storage.get(key)!));
+      return true;
+    });
   }
 
   /** @override */
@@ -803,7 +817,7 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
   async delete(primaryKey: any, conditionField?: any, condition?: any): Promise<void> {
     const key = this.getPrimaryKey(primaryKey).toString();
     const name = this.toName(key);
-    for (let attempt = 1; ; attempt++) {
+    await this.onConflict(async () => {
       let current: CustomResource;
       try {
         current = await this.read(key);
@@ -817,15 +831,11 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
       }
       try {
         await this.resources.delete(name, current.metadata.resourceVersion);
-        return;
       } catch (err) {
-        if (isApiStatus(err, 404)) {
-          if (conditionField) throw new UpdateConditionFailError(key, conditionField, condition);
-          return;
-        }
-        if (!isApiStatus(err, 409) || attempt >= this.maxRetries) throw err;
+        if (!isApiStatus(err, 404)) throw err;
+        if (conditionField) throw new UpdateConditionFailError(key, conditionField, condition);
       }
-    }
+    });
   }
 
   /**
@@ -855,8 +865,11 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
 
   /**
    * Every page of a query lists the resources of the model that its label selector keeps, then evaluates them here.
-   * For the query of a client, a list stops at what its `scanBudget()` lets a query read, or after its time: the query
-   * is then refused, as a list has no place to continue from.
+   *
+   * For the query of a client, the resources listed are taken from its `scanBudget()`, which the pages of that query
+   * share, and they are listed once for its successive pages. A list stops at what is left of the budget,
+   * or after its time: the query is then refused, as a list has no place to continue from. What is listed is evaluated
+   * without taking more from the budget.
    * @override
    */
   async query(query: any, params?: WebdaQL.QueryParameters): Promise<{ results: any[]; continuationToken?: string }> {
@@ -868,13 +881,23 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
     // Filled by key below: a page continues after the last key of the one before
     const storage: Map<string, string> = Object.assign(new Map<string, string>(), keyOrderPaging);
     const memory = this.scratch(storage);
-    const limits = scanBudget()?.limits;
-    const start = performance.now();
-    const resources = await this.resources.listAll(this.labelSelector(parsed.filter), undefined, read => {
-      if (limits && (read > limits.maxItems || performance.now() - start > limits.maxTime)) {
-        throw new ScanLimitError(`More than ${limits.maxItems} resources, or ${limits.maxTime} ms, to list`);
-      }
-    });
+    const budget = scanBudget();
+    const selector = this.labelSelector(parsed.filter);
+    const list = async () => {
+      if (!budget) return this.resources.listAll(selector);
+      const { maxItems, maxTime } = budget.limits;
+      const used = budget.used;
+      // No request asks for more than what is left when it is sent, and the first one reads something
+      const pageSize = (read: number) => Math.min(LIST_PAGE, Math.max(1, maxItems - used - read));
+      const listed = await this.resources.listAll(selector, pageSize, read => {
+        if (used + read >= maxItems || budget.remainingTime <= 0) {
+          throw new ScanLimitError(`More than ${maxItems} resources, or ${maxTime} ms, to list`);
+        }
+      });
+      budget.take(listed.length);
+      return listed;
+    };
+    const resources = await (budget ? budget.once(this, `list ${selector ?? ""}`, list) : list());
     const rows = new Map<string, string>();
     for (const resource of resources) {
       // Resources of another branch of the root model's hierarchy
@@ -888,7 +911,9 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
       rows.set(this.getPrimaryKey(item).toString(), memory.serialize(item));
     }
     [...rows.keys()].sort().forEach(key => storage.set(key, rows.get(key)!));
-    return memory.query(query, params);
+    return budget
+      ? runWithScanBudget(undefined as any, () => memory.query(query, params))
+      : memory.query(query, params);
   }
 
   /**

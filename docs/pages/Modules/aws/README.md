@@ -94,7 +94,9 @@ such a condition the query reads an index on the same hash key that has no sort 
 there is none: declare the index without sort key for the queries on the hash key alone. An `ORDER BY` that DynamoDB
 does not apply is sorted by the store, on every match.
 
-An empty text and a `null` are not values of a key of an index: the attribute is not stored, and reads as missing.
+An empty text and a `null` are not values of a key of an index: the attribute is not stored, and reads as missing. A
+comparison of the sort key with an empty text (`seq > ''`) is not sent as a key condition, which DynamoDB refuses: the
+index is read on its hash key and the comparison is applied to its items.
 
 ## Requests of the `LambdaServer`
 

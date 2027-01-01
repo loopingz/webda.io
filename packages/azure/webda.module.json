@@ -1630,6 +1630,11 @@
             "type": "string",
             "x-webda-secret": true
           },
+          "conflictTimeout": {
+            "default": 30000,
+            "description": "Time a write is read and sent again when the document keeps changing meanwhile, in milliseconds: past it the\nwrite fails with `UpdateConditionFailError`",
+            "type": "number"
+          },
           "container": {
             "description": "Container",
             "type": "string"

@@ -13,6 +13,7 @@ import {
   checkEmptyValues,
   checkErrors,
   checkIncrements,
+  checkPagingUnderDeletes,
   checkQueries,
   checkUpserts
 } from "@webda/core/lib/test/index.js";
@@ -126,26 +127,31 @@ class AzureCosmosEmulatorTest extends AzureTest {
       id: store.parameters.container,
       partitionKey: { paths: [store.parameters.partitionKey] }
     });
+    // The emulator stops answering under some loads: the error then names the check it was in
+    const step = async (name: string, check: () => Promise<unknown>) => {
+      try {
+        await check();
+      } catch (error: any) {
+        throw new Error(`${name}: ${error?.message || error?.code || error}`, { cause: error });
+      }
+    };
     try {
-      await checkQueries(repository, {
-        data: row => ({ name: row.uuid }),
-        skip: [
-          // Cosmos DB gives the documents with the same value, and the ones without the sorted field, in no order
-          // of their keys: sorting them by key needs a composite index for each sorted field
-          "ORDER BY a number ascending",
-          "ORDER BY a number descending",
-          "ORDER BY a text ascending",
-          "ORDER BY a text descending",
-          "ORDER BY a date ascending",
-          "ORDER BY a date descending",
-          "ORDER BY a nested attribute"
-        ]
-      });
-      await checkIncrements(repository, { data: index => ({ uuid: `inc${index}`, name: "increments" }) });
-      await checkEmptyValues(repository, { data: index => ({ uuid: `empty${index}`, name: "empty" }) });
-      // A write is sent again a few times when the document changed meanwhile: fewer writers than that
-      await checkUpserts(repository, { text: "name", kept: "description", concurrency: 4 });
-      await checkErrors(repository, { data: index => ({ uuid: `err${index}`, name: "errors" }) });
+      await step("checkQueries", () => checkQueries(repository, { data: row => ({ name: row.uuid }) }));
+      await step("checkPagingUnderDeletes", () =>
+        checkPagingUnderDeletes(repository, index => ({ name: `page${index}` }))
+      );
+      await step("checkIncrements", () =>
+        checkIncrements(repository, { data: index => ({ uuid: `inc${index}`, name: "increments" }) })
+      );
+      await step("checkEmptyValues", () =>
+        checkEmptyValues(repository, { data: index => ({ uuid: `empty${index}`, name: "empty" }) })
+      );
+      // The emulator answers writes of one document started together with a 408 after its own timeout, which the
+      // service does not, and stops with more of them: fewer writers here, the default on the fake of cosmos.spec.ts
+      await step("checkUpserts", () => checkUpserts(repository, { text: "name", kept: "description", concurrency: 4 }));
+      await step("checkErrors", () =>
+        checkErrors(repository, { data: index => ({ uuid: `err${index}`, name: "errors" }) })
+      );
     } finally {
       await store["client"].database(store.parameters.database).container(store.parameters.container).delete();
     }

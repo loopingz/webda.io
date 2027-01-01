@@ -287,8 +287,8 @@ class DynamoDBTest extends WebdaAwsTest {
       assert.deepStrictEqual(await uuids("subjectModel = 'Note' AND seq > '' AND seq > '001' ORDER BY seq ASC"), [
         "c1"
       ]);
-      assert.deepStrictEqual(conditions.slice(0, 4), Array(4).fill("#subjectModel = :subjectModel"));
-      assert.match(conditions[4], /^#subjectModel = :subjectModel AND #a\d+ > :a\d+$/);
+      assert.deepStrictEqual(conditions.slice(0, 4), Array(4).fill("#k0 = :k0"));
+      assert.match(conditions[4], /^#k0 = :k0 AND #a\d+ > :a\d+$/);
     } finally {
       client.query = query;
       await repo.__clean();

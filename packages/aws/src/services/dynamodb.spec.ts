@@ -242,6 +242,60 @@ class DynamoDBTest extends WebdaAwsTest {
   }
 
   @test
+  async emptyTextComparedWithTheSortKeyOfAnIndex() {
+    await install(
+      "webda-test-change-log",
+      [
+        {
+          IndexName: "Log",
+          KeySchema: [
+            { AttributeName: "subjectModel", KeyType: "HASH" },
+            { AttributeName: "seq", KeyType: "RANGE" }
+          ],
+          Projection: { ProjectionType: "ALL" },
+          ProvisionedThroughput: { ReadCapacityUnits: 5, WriteCapacityUnits: 5 }
+        }
+      ],
+      [
+        { AttributeName: "subjectModel", AttributeType: "S" },
+        { AttributeName: "seq", AttributeType: "S" }
+      ]
+    );
+    const repo = this.sharedRepository("Test/ChangeLog", "webda-test-change-log", {
+      Log: { key: "subjectModel", sort: "seq" }
+    });
+    await repo.__clean();
+    for (const [uuid, subjectModel, seq] of [
+      ["c1", "Note", "002"],
+      ["c2", "Note", "001"],
+      ["c3", "Tag", "003"]
+    ]) {
+      await repo.create({ uuid, subjectModel, seq });
+    }
+    const client = repo["client"];
+    const conditions: string[] = [];
+    const { query } = client;
+    client.query = (...args: any[]) => (conditions.push(args[0].KeyConditionExpression), query.call(client, ...args));
+    const uuids = async (q: string) => (await repo.query(q)).results.map((r: any) => r.uuid);
+    try {
+      // DynamoDB refuses an empty text in a key condition: the index is read on its hash key and the comparison is
+      // applied to its items, which all have a sort key
+      assert.deepStrictEqual(await uuids("subjectModel = 'Note' AND seq > '' ORDER BY seq ASC"), ["c2", "c1"]);
+      assert.deepStrictEqual(await uuids("subjectModel = 'Note' AND seq >= '' ORDER BY seq DESC"), ["c1", "c2"]);
+      assert.deepStrictEqual(await uuids("subjectModel = 'Note' AND seq < '' ORDER BY seq ASC"), []);
+      assert.deepStrictEqual(await uuids("subjectModel = 'Note' AND seq = ''"), []);
+      assert.deepStrictEqual(await uuids("subjectModel = 'Note' AND seq > '' AND seq > '001' ORDER BY seq ASC"), [
+        "c1"
+      ]);
+      assert.deepStrictEqual(conditions.slice(0, 4), Array(4).fill("#subjectModel = :subjectModel"));
+      assert.match(conditions[4], /^#subjectModel = :subjectModel AND #a\d+ > :a\d+$/);
+    } finally {
+      client.query = query;
+      await repo.__clean();
+    }
+  }
+
+  @test
   async queryConformanceWithIndex() {
     await install(
       "webda-test-query-kinds",
@@ -375,6 +429,16 @@ class DynamoDBTest extends WebdaAwsTest {
     };
     await repo.incrementAttributes("nulls", { score: 2 });
     assert.strictEqual((await repo.get("nulls")).score, 7);
+    // Increments of a stored null started together: one replaces it, the others add to its number
+    await repo.patch("nulls", { score: null, other: null });
+    await Promise.all(Array.from({ length: 12 }, () => repo.incrementAttributes("nulls", { score: 1, other: 2 })));
+    assert.deepStrictEqual([(await repo.get("nulls")).score, (await repo.get("nulls")).other], [12, 24]);
+    // And with a condition that holds
+    await repo.patch("nulls", { score: null });
+    await Promise.all(
+      Array.from({ length: 12 }, () => repo.incrementAttributes("nulls", { score: 1 }, "label", "text"))
+    );
+    assert.strictEqual((await repo.get("nulls")).score, 12);
     await repo.delete("nulls");
   }
 

@@ -1133,6 +1133,7 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
       const refused = this.refusedWrite(key, Boolean(conditionField), conditionField, condition);
       // DynamoDB adds to a number or to an attribute that is not there, and refuses any other value
       let over: unknown[] = entries.map(() => undefined);
+      let again = false;
       for (let attempt = 0; ; attempt++) {
         const ExpressionAttributeNames: Record<string, string> = { "#k": KEY_ATTRIBUTE };
         const ExpressionAttributeValues: Record<string, any> = {};
@@ -1189,9 +1190,12 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
           if (stored.some(value => value !== undefined && value !== null && typeof value !== "number")) {
             throw new NotANumberError(names);
           }
-          if (!stored.includes(null) && !raced) {
+          // The same write is sent once more: a null another write replaced since, by the number it would now add to
+          const same = stored.every((value, i) => (value === null) === (over[i] === null));
+          if (same && !raced && again) {
             throw err;
           }
+          again = same;
           over = stored;
         }
       }
@@ -1363,8 +1367,9 @@ export class DynamoRepository<T extends ModelClass> extends MemoryRepository<T> 
         }
         const isSortKey =
           IndexName && child.attribute.length === 1 && this.globalIndexes[IndexName].sort === child.attribute[0];
-        // A key condition takes one comparison of the sort key, a filter expression none
-        if (isSortKey && (sorted || !["=", "<", "<=", ">", ">="].includes(child.operator))) {
+        // A key condition takes one comparison of the sort key, and refuses an empty text; a filter expression takes
+        // none
+        if (isSortKey && (sorted || child.value === "" || !["=", "<", "<=", ">", ">="].includes(child.operator))) {
           filter.children.push(child);
           return;
         }

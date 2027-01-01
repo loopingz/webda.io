@@ -178,7 +178,7 @@ export function workOf(validate: ValidateFunction, value: unknown): number {
  */
 function run(validate: ValidateFunction, value: unknown): Partial<ErrorObject>[] | undefined {
   try {
-    return validate(value) ? undefined : validate.errors;
+    return validate(value) ? undefined : validate.errors!;
   } catch (err) {
     // Each level of the value takes a part of the stack, and so does each place a pattern can go back to in a long text
     if (err instanceof RangeError) throw new ValidationTooComplex("The input is too deep or too long to validate");

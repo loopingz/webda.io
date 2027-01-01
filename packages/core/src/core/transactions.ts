@@ -44,8 +44,11 @@ export interface OperationTransactionParticipant {
 }
 
 // Test are transpiling and creating several instances of this module: share the storage through the process
-process["webdaOperationTransactions"] ??= new AsyncLocalStorage<OperationTransaction>();
-const storage: AsyncLocalStorage<OperationTransaction> = process["webdaOperationTransactions"];
+const webdaProcess = process as NodeJS.Process & {
+  webdaOperationTransactions?: AsyncLocalStorage<OperationTransaction>;
+};
+webdaProcess.webdaOperationTransactions ??= new AsyncLocalStorage<OperationTransaction>();
+const storage: AsyncLocalStorage<OperationTransaction> = webdaProcess.webdaOperationTransactions;
 
 /**
  * The transaction of an operation (or of `runWithTransaction`): the participants enlisted in it and their state

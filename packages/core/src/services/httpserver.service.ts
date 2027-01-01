@@ -658,7 +658,7 @@ export class HttpServer<
       await traceRequest(
         {
           protocol: "http",
-          method: req.method,
+          method: req.method!,
           path: (req.url ?? "").split("?")[0],
           scheme,
           protocolVersion: req.httpVersion,
@@ -720,12 +720,13 @@ export class HttpServer<
           const method = webCtx.getHttpContext().getMethod();
           // Without the query string: its values are not for the logs
           const url = webCtx.getHttpContext().path;
+          const errObj = err as { code?: string; message?: string; details?: any } | undefined;
           // Log 5xx at ERROR and 4xx at DEBUG so validation failures are still
           // visible during development but don't drown the normal log stream.
           if (webCtx.statusCode >= 500) {
             useLog("ERROR", `${method} ${url} → ${webCtx.statusCode}`, err);
           } else if (webCtx.statusCode >= 400) {
-            useLog("WARN", `${method} ${url} → ${webCtx.statusCode}: ${err?.message ?? err}`);
+            useLog("WARN", `${method} ${url} → ${webCtx.statusCode}: ${errObj?.message ?? err}`);
           }
           // Stash the error on the context so listeners (e.g. debug capture)
           // can include it in the request log entry.
@@ -741,16 +742,16 @@ export class HttpServer<
                   code:
                     err instanceof UnknownStoredTypeError
                       ? "INTERNAL_SERVER_ERROR"
-                      : (err?.code ?? "INTERNAL_SERVER_ERROR"),
+                      : (errObj?.code ?? "INTERNAL_SERVER_ERROR"),
                   message: "Internal server error"
                 }
               });
             } else {
               const body: any = {
-                code: err?.code ?? "BAD_REQUEST",
-                message: err?.message ?? String(err)
+                code: errObj?.code ?? "BAD_REQUEST",
+                message: errObj?.message ?? String(err)
               };
-              if (err?.details !== undefined) body.details = err.details;
+              if (errObj?.details !== undefined) body.details = errObj.details;
               // RFC 6750 clients read the OAuth error object itself: `{ error, operation }`
               webCtx.write(err instanceof InsufficientScope ? err.details : { error: body });
             }
@@ -834,7 +835,7 @@ export class HttpServer<
   /**
    * Limits that Node.js gave to the server: they are back when the configuration does not set them anymore
    */
-  private nodeLimits?: { server: Server; requestTimeout: number; limits: Record<string, number | undefined> };
+  private nodeLimits?: { server: Server; requestTimeout: number; limits: Record<string, number | null | undefined> };
   /**
    * Limits of the parameters, for the server that listens and for the next one
    */
@@ -858,12 +859,14 @@ export class HttpServer<
    * @param params - the server parameters
    */
   private applyLimits(server: Server, params: ServerLimits): void {
-    if (this.nodeLimits?.server !== server) {
+    let nodeLimits = this.nodeLimits;
+    if (nodeLimits?.server !== server) {
       const { requestTimeout } = server;
       const limits = Object.fromEntries(SERVER_LIMITS.map(limit => [limit, server[limit]]));
-      this.nodeLimits = { server, requestTimeout, limits };
+      nodeLimits = { server, requestTimeout, limits };
+      this.nodeLimits = nodeLimits;
     }
-    const { requestTimeout, limits } = this.nodeLimits;
+    const { requestTimeout, limits } = nodeLimits;
     // Node.js has its own limit for HTTP/1 requests, 5 minutes: it must not be shorter than the configured one
     const bodyTimeout = getBodyTimeout(params.requestTimeout);
     server.requestTimeout = bodyTimeout === 0 || bodyTimeout > requestTimeout ? bodyTimeout : requestTimeout;
@@ -875,7 +878,7 @@ export class HttpServer<
       }
     }
     // Node.js applies it to the HTTP/1 connections and to the HTTP/2 sessions
-    server.timeout = params.connectionTimeout;
+    server.timeout = params.connectionTimeout!;
   }
 
   /**
@@ -919,7 +922,7 @@ export class HttpServer<
     }
     this.listenFollowed = true;
     this.followParameters();
-    this.parameters.with(params => installProcessErrorHandlers(params.onUnhandledRejection, this));
+    this.parameters.with(params => installProcessErrorHandlers(params.onUnhandledRejection!, this));
     await this.parameters.with(params => this.listen(params));
   }
 
@@ -1172,8 +1175,8 @@ export class HttpServer<
       const tlsOptions = { ...this.tlsOptions, crl };
       (this.server as unknown as TlsServer).setSecureContext(tlsOptions);
       this.tlsOptions = tlsOptions;
-    } catch (err) {
-      this.log("ERROR", "Cannot read clientCrl again, keeping the previous lists:", err?.message);
+    } catch (err: any) {
+      this.log("ERROR", "Cannot read clientCrl again, keeping the previous lists:", err.message);
       return;
     }
     this.log("INFO", "clientCrl read again");
@@ -1222,8 +1225,8 @@ export class HttpServer<
       let x509: X509Certificate | undefined;
       try {
         x509 = parseClientCertificateHeader(value, format);
-      } catch (err) {
-        this.log("WARN", `Cannot parse the client certificate of ${header}`, err?.message);
+      } catch (err: any) {
+        this.log("WARN", `Cannot parse the client certificate of ${header}`, err.message);
       }
       if (!x509) {
         return undefined;
@@ -1268,7 +1271,7 @@ export class HttpServer<
    */
   getListenPort(port?: number): number {
     // `??`, not `||`: port 0 asks the OS for a free port
-    const envPort = /^\d+$/.test(process.env.PORT ?? "") ? parseInt(process.env.PORT) : undefined;
+    const envPort = process.env.PORT && /^\d+$/.test(process.env.PORT) ? parseInt(process.env.PORT) : undefined;
     return port ?? this.parameters.port ?? envPort ?? 18080;
   }
 
@@ -1354,7 +1357,7 @@ export class HttpServer<
     const closed = new Promise<void>(resolve => server.close(() => resolve()));
     server.closeIdleConnections?.();
     this.sessions.forEach(session => session.close());
-    const deadline = Date.now() + this.parameters.shutdownGracePeriod;
+    const deadline = Date.now() + this.parameters.shutdownGracePeriod!;
     while (this.inflight > 0 && Date.now() < deadline) {
       await new Promise(resolve => setTimeout(resolve, 20));
     }
@@ -1558,7 +1561,7 @@ export class HttpServer<
       throw err;
     }
 
-    if (["PUT", "PATCH", "POST", "DELETE"].includes(req.method)) {
+    if (req.method && ["PUT", "PATCH", "POST", "DELETE"].includes(req.method)) {
       httpContext.setBody(req, {
         limit: this.parameters.requestLimit,
         timeout: this.parameters.requestTimeout,
@@ -1727,8 +1730,8 @@ export class HttpServer<
    * @param ip - the IP address
    * @returns true if the proxy is trusted
    */
-  isProxyTrusted(ip: string): boolean {
-    return this.subnetChecker?.(ip) ?? false;
+  isProxyTrusted(ip: string | undefined): boolean {
+    return ip ? (this.subnetChecker?.(ip) ?? false) : false;
   }
 
   /**
@@ -1738,12 +1741,17 @@ export class HttpServer<
    * @returns the created context
    */
   async newContext<T extends Context>(info: ContextProviderInfo, noInit: boolean = false): Promise<Context> {
-    let context: Context;
-    this.contextProviders.find(provider => (context = <Context>provider.getContext(info)) !== undefined);
-    if (!noInit) {
-      await context.init();
+    let context: Context | undefined;
+    for (const provider of this.contextProviders) {
+      context = <Context | undefined>provider.getContext(info);
+      if (context !== undefined) {
+        break;
+      }
     }
-    await emitCoreEvent("Webda.NewContext", { context, info });
+    if (!noInit) {
+      await context!.init();
+    }
+    await emitCoreEvent("Webda.NewContext", { context: context!, info });
     return <T>context;
   }
 

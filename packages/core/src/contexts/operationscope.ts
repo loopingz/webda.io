@@ -47,8 +47,8 @@ export const OPERATION_SCOPED_EXTENSIONS: ReadonlySet<string> = new Set([
 ]);
 
 // Tests transpile several instances of this file: they share one storage
-process["webdaOperationScope"] ??= new AsyncLocalStorage<OperationScope>();
-const storage: AsyncLocalStorage<OperationScope> = process["webdaOperationScope"];
+(process as any)["webdaOperationScope"] ??= new AsyncLocalStorage<OperationScope>();
+const storage: AsyncLocalStorage<OperationScope> = (process as any)["webdaOperationScope"];
 
 /**
  * Return the scope of the operation that runs on a context

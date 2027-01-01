@@ -259,7 +259,7 @@ class PersistenceReader extends Writable {
     try {
       this.read(this.decoder.decode(chunk, { stream: true }));
       callback();
-    } catch (err) {
+    } catch (err: any) {
       callback(err);
     }
   }
@@ -275,7 +275,7 @@ class PersistenceReader extends Writable {
       return;
     }
     const lines = this.current.split("\n");
-    this.current = lines.pop();
+    this.current = lines.pop()!;
     for (const line of lines) {
       this.lines++;
       this.hmac?.update(`${line}\n`);
@@ -303,7 +303,7 @@ class PersistenceReader extends Writable {
         this.checkEnd();
       }
       callback();
-    } catch (err) {
+    } catch (err: any) {
       callback(err);
     }
   }
@@ -383,11 +383,11 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
   /**
    * Persistence timeout id
    */
-  private persistenceTimeout;
+  private persistenceTimeout: ReturnType<typeof setTimeout> | null = null;
   /**
    * Current persistence
    */
-  persistencePromise = null;
+  persistencePromise: Promise<void> | null = null;
   /**
    * Secret the persistence file is encrypted with, undefined for a plain file
    */
@@ -439,12 +439,12 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
     if (!this.loaded) {
       throw new WebdaError.CodeError(
         "PERSISTENCE_NOT_LOADED",
-        `${this.getName()} did not load its persistence file ${this.persistence.path}: nothing is written`
+        `${this.getName()} did not load its persistence file ${this.persistence!.path}: nothing is written`
       );
     }
-    const { cipher, compressionLevel, path: targetPath } = this.persistence;
+    const { cipher, compressionLevel, path: targetPath } = this.persistence!;
     const stages: any[] = [new PersistenceWriter(this.storage, this.secret ? persistenceHmac(this.secret) : undefined)];
-    if (compressionLevel > 0) {
+    if (compressionLevel! > 0) {
       stages.push(createGzip({ level: compressionLevel }));
     }
     mkdirSync(dirname(targetPath), { recursive: true });
@@ -454,7 +454,7 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
       if (this.secret) {
         const iv = new Uint8Array(crypto.randomBytes(16));
         dest.write(iv);
-        stages.push(crypto.createCipheriv(cipher, this.encryptionKey(this.secret), iv));
+        stages.push(crypto.createCipheriv(cipher!, this.encryptionKey(this.secret), iv));
       }
       await pipeline([...stages, dest] as any);
       await rename(tmpPath, targetPath);
@@ -476,17 +476,18 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    * application.
    */
   async load(): Promise<void> {
-    const { path } = this.persistence;
+    const { path } = this.persistence!;
     const data = new Map<string, string>();
     let reader: PersistenceReader;
     try {
       reader = await this.readPersistence(data, this.secret);
     } catch (err) {
       const clear = new Map<string, string>();
-      reader = this.secret && (await this.readPersistence(clear).catch(() => undefined));
-      if (!reader || clear.size || reader.skipped) {
+      const fallbackReader = this.secret ? await this.readPersistence(clear).catch(() => undefined) : undefined;
+      if (!fallbackReader || clear.size || fallbackReader.skipped) {
         throw err;
       }
+      reader = fallbackReader;
       data.clear();
     }
     if (reader.skipped) {
@@ -516,7 +517,7 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    * @returns the reader, with what it found
    */
   private async readPersistence(data: Map<string, string>, secret?: string): Promise<PersistenceReader> {
-    const { path, cipher } = this.persistence;
+    const { path, cipher } = this.persistence!;
     const reader = new PersistenceReader(data, secret ? persistenceHmac(secret) : undefined);
     const fh = await open(path, "r");
     try {
@@ -529,7 +530,7 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
           if ((await fh.read(iv, 0, 16, 0)).bytesRead < 16) {
             throw new Error("truncated");
           }
-          stages.push(crypto.createDecipheriv(cipher, this.encryptionKey(secret), iv));
+          stages.push(crypto.createDecipheriv(cipher!, this.encryptionKey(secret), iv));
         }
         const start = secret ? 16 : 0;
         if (await this.isCompressed(fh, secret)) {
@@ -557,7 +558,7 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
     let content = head.subarray(start, bytesRead);
     if (secret) {
       const decipher = crypto.createDecipheriv(
-        this.persistence.cipher,
+        this.persistence!.cipher!,
         this.encryptionKey(secret),
         head.subarray(0, 16)
       );
@@ -573,12 +574,12 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
   private hasPersistenceFile(): boolean {
     try {
       // On Windows a folder can be opened, and has the size of an empty file
-      if (!statSync(this.persistence.path).isFile()) {
+      if (!statSync(this.persistence!.path).isFile()) {
         throw Object.assign(new Error("not a regular file"), { syscall: "stat" });
       }
       return true;
     } catch (err) {
-      if (err.code === "ENOENT") {
+      if ((err as NodeJS.ErrnoException)?.code === "ENOENT") {
         return false;
       }
       throw err;
@@ -590,7 +591,7 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    * @returns the path of the copy
    */
   private async keepCopy(): Promise<string> {
-    const { path } = this.persistence;
+    const { path } = this.persistence!;
     const content = new Uint8Array(await readFile(path));
     const copy = `${path}.${crypto.createHash("sha256").update(content).digest("hex").substring(0, 12)}.bak`;
     // Named after its content: writing it again changes nothing
@@ -617,9 +618,9 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
         if (this.hasPersistenceFile()) {
           await this.load();
         }
-      } catch (err) {
+      } catch (err: any) {
         // Starting empty would overwrite the file at the first write
-        if (err.syscall) {
+        if (err?.syscall) {
           throw new WebdaError.FatalInitError(
             `${this.getName()} cannot read its persistence file ${path} (${err.message}). Check the rights of the file ` +
               "and of its folder",
@@ -644,20 +645,21 @@ export class MemoryStore<K extends MemoryStoreParameters = MemoryStoreParameters
    */
   setPersistence() {
     // Set a proxy if we need to delay the persistence
-    if (this.persistence.delay > 0) {
+    const getDelay = () => this.persistence!.delay!;
+    if (getDelay() > 0) {
       // CustomMap
       this.storage.persistence = () => {
         const timeout = async () => {
           // If we are already persisting, wait for it to finish
           if (this.persistencePromise) {
-            this.persistenceTimeout ??= setTimeout(timeout, this.persistence.delay);
+            this.persistenceTimeout ??= setTimeout(timeout, getDelay());
             return;
           }
           this.persistencePromise = this.persist();
           await this.persistencePromise;
           this.persistencePromise = null;
         };
-        this.persistenceTimeout ??= setTimeout(timeout, this.persistence.delay);
+        this.persistenceTimeout ??= setTimeout(timeout, getDelay());
       };
       const originalSet = this.storage.set;
       this.storage.set = (key: string, object: string) => {

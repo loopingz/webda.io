@@ -28,7 +28,7 @@ export function withExpiredMarkdownClock<T>(callback: () => T | Promise<T>): Pro
  */
 async function withMarkdownClock<T>(time: number, callback: () => T | Promise<T>): Promise<T> {
   const { parse } = MarkdownBudget.prototype;
-  MarkdownBudget.prototype.parse = function parseWithClock(this: MarkdownBudget, ...args: any[]) {
+  MarkdownBudget.prototype.parse = function parseWithClock(this: MarkdownBudget, ...args: Parameters<typeof parse>) {
     this["time"] = time;
     return parse.apply(this, args);
   } as typeof parse;

@@ -2,8 +2,11 @@ import { suite, test } from "@webda/test";
 import * as assert from "node:assert";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { TestApplication, WebdaApplicationTest } from "@webda/core/lib/test/index.js";
+import { TestApplication, WebdaApplicationTest } from "@webda/core/test";
 import { useModel, useService } from "@webda/core";
+import type { Project } from "../src/models/Project.model.js";
+import type { Task } from "../src/models/Task.model.js";
+import type { TaskService } from "../src/services/task.service.js";
 
 const appDir = resolve(import.meta.dirname, "..");
 
@@ -46,12 +49,12 @@ class AppTest extends WebdaApplicationTest {
 
   @test
   async summarizesTheTasksOfAProject() {
-    const Project = useModel<any>("__NAMESPACE__/Project");
-    const Task = useModel<any>("__NAMESPACE__/Task");
-    const project = await Project.create({ name: "Launch" });
-    await Task.create({ title: "Write the docs", done: true, project: project.getUUID() });
-    await Task.create({ title: "Ship it", done: false, project: project.getUUID() });
-    const summary = await (useService("TaskService" as any) as any).summary(project.getUUID());
+    const ProjectModel = useModel<typeof Project>("__NAMESPACE__/Project");
+    const TaskModel = useModel<typeof Task>("__NAMESPACE__/Task");
+    const project = await ProjectModel.create({ name: "Launch" });
+    await TaskModel.create({ title: "Write the docs", done: true, project: project.getUUID() });
+    await TaskModel.create({ title: "Ship it", done: false, project: project.getUUID() });
+    const summary = await useService<TaskService>("TaskService").summary(project.getUUID());
     assert.deepStrictEqual(summary, { open: 1, done: 1 });
   }
 }

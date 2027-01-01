@@ -69,12 +69,14 @@ export class WebSocketOperationContext extends StreamingOperationContext {
    */
   protected sendChunk(chunk: any): boolean {
     const text = JSONUtils.stringify(toOperationOutput(chunk), undefined, 0);
-    const sent = new Promise<void>((resolve, reject) => this.socket.send(text, err => (err ? reject(err) : resolve())));
+    const sent = new Promise<void>((resolve, reject) =>
+      this.socket!.send(text, err => (err ? reject(err) : resolve()))
+    );
     sent.catch(() => {
       // reported through drained()
     });
     this.lastSend = sent;
-    return this.socket.bufferedAmount < HIGH_WATER;
+    return this.socket!.bufferedAmount < HIGH_WATER;
   }
 
   /**
@@ -84,7 +86,7 @@ export class WebSocketOperationContext extends StreamingOperationContext {
   protected async waitForDrain(signal: AbortSignal): Promise<void> {
     await Promise.race([
       this.lastSend,
-      once(this.socket, "close", { signal }).then(() => {
+      once(this.socket!, "close", { signal }).then(() => {
         throw new WebdaError.OperationCancelledError();
       })
     ]);

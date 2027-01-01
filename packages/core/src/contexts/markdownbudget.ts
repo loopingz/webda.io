@@ -222,8 +222,9 @@ export class MarkdownBudget {
 }
 
 // Test are transpiling and creating several instances of this file
-process["webdaMarkdownBudgets"] ??= new WeakMap<object, MarkdownBudget>();
-const budgets: WeakMap<object, MarkdownBudget> = process["webdaMarkdownBudgets"];
+const webdaProcess = process as NodeJS.Process & { webdaMarkdownBudgets?: WeakMap<object, MarkdownBudget> };
+webdaProcess.webdaMarkdownBudgets ??= new WeakMap<object, MarkdownBudget>();
+const budgets: WeakMap<object, MarkdownBudget> = webdaProcess.webdaMarkdownBudgets;
 
 /**
  * The budget of the request a context runs

@@ -85,7 +85,8 @@ export async function* findModelBacklinks(
   for (const id of [...new Set(options.models ?? Object.keys(models))].sort()) {
     if (!Object.hasOwn(models, id)) throw new BadRequest("Unknown backlink source model");
     const model = models[id];
-    const relations = (model as any).Metadata?.Relations?.polymorphicLinks ?? [];
+    const relations: Array<{ attribute: string; models?: string[] }> =
+      (model as any).Metadata?.Relations?.polymorphicLinks ?? [];
     const attributes = relations.filter(link => !link.models || link.models.includes(identity.model));
     if (!attributes.length) continue;
     const serverOnly = new Set(getServerOnlyAttributes(model));

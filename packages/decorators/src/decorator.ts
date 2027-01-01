@@ -273,6 +273,5 @@ export type MethodDecorator = ReturnType<typeof createMethodDecorator>;
  * ```
  */
 export function getMetadata(target: AnyCtor): any {
-  // @ts-ignore — Symbol.metadata is stage-3; polyfilled above for older runtimes
-  return target[Symbol.metadata];
+  return (target as unknown as Record<symbol, unknown>)[(Symbol as unknown as { metadata: symbol }).metadata];
 }

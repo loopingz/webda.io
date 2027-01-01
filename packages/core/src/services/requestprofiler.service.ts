@@ -127,7 +127,7 @@ export class RequestProfiler extends Service<RequestProfilerParameters> {
    */
   protected isAsked(context: IWebContext): boolean {
     const { token, header } = this.parameters;
-    const given = context.getHttpContext().getUniqueHeader(header, "");
+    const given = context.getHttpContext().getUniqueHeader(header!, "");
     if (!token || !given) return false;
     const [a, b] = [Buffer.from(given), Buffer.from(token)];
     return a.length === b.length && timingSafeEqual(a, b);
@@ -140,7 +140,7 @@ export class RequestProfiler extends Service<RequestProfilerParameters> {
   protected start(context: IWebContext): void {
     if (!this.isAsked(context)) return;
     if (this.running) {
-      context.setHeader(this.parameters.header, "busy");
+      context.setHeader(this.parameters.header!, "busy");
       return;
     }
     const id = randomUUID();
@@ -173,7 +173,7 @@ export class RequestProfiler extends Service<RequestProfilerParameters> {
     if (!running) return;
     this.running = undefined;
     clearTimeout(running.timer);
-    const { folder } = this.parameters;
+    const folder = this.parameters.folder!;
     const file = join(folder, `${running.id}.cpuprofile`);
     const http = running.context.getHttpContext();
     const written = (async () => {

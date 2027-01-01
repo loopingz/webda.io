@@ -9,6 +9,7 @@ import {
   randomBytes,
   timingSafeEqual
 } from "crypto";
+// @ts-expect-error — untyped package (no @types/jsonwebtoken)
 import jwt from "jsonwebtoken";
 import * as util from "util";
 import { FileUtils, JSONUtils, YAMLProxy } from "@webda/utils";
@@ -44,6 +45,14 @@ import {
   secretPathExcluder,
   type SecretFinding
 } from "./secretscheck.js";
+
+/**
+ * Typed wrapper for Node's overloaded generateKeyPairSync across CryptoService asymmetric key types
+ */
+const generateAsymmetricKeyPair = generateKeyPairSync as (
+  type: CryptoServiceParameters["asymetricType"],
+  options: CryptoServiceParameters["asymetricOptions"]
+) => { publicKey: string; privateKey: string };
 
 /**
  * A secret value decrypted from a `crypt:<encrypter>:<data>` configuration string
@@ -153,7 +162,7 @@ export class SecretString {
    * @param inspect - the inspect function
    * @returns the result
    */
-  [util.inspect.custom](depth, options, inspect) {
+  [util.inspect.custom](depth: number, options: util.InspectOptions, inspect: typeof util.inspect): string {
     return MASKED_SECRET;
   }
 }
@@ -753,7 +762,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   /**
    * Current
    */
-  current: string;
+  current?: string;
   /**
    * Age
    */
@@ -911,7 +920,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       this.warnRotationDue();
       return;
     }
-    this.nextRefresh = this.now() + params.keysRefresh * 1000;
+    this.nextRefresh = this.now() + params.keysRefresh! * 1000;
     if ((await this.orFatal(() => this.load())) && this.current) {
       await this.orFatal(() => this.wrapStoredKeys());
       await this.maintainKeys();
@@ -943,7 +952,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   protected async orFatal<T>(step: () => Promise<T>): Promise<T> {
     try {
       return await step();
-    } catch (err) {
+    } catch (err: any) {
       if (err instanceof ServiceUnavailable) throw err;
       throw new FatalInitError(`${this.getName()}: ${err.message}`, { cause: err });
     }
@@ -982,7 +991,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    */
   protected checkKeysWrapper() {
     this.getKeysSecrets();
-    if (REFUSED_WRAPPERS.includes(this.parameters.keysEncrypter)) {
+    if (this.parameters.keysEncrypter && REFUSED_WRAPPERS.includes(this.parameters.keysEncrypter)) {
       throw new Error(
         `keysEncrypter cannot be '${this.parameters.keysEncrypter}': it holds no secret kept outside of the store and shared by the instances`
       );
@@ -994,15 +1003,17 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @returns the secrets, the one that wraps first
    */
   protected getKeysSecrets(): string[] {
-    const names = [KEYS_SECRET_ENV, KEYS_PREVIOUS_SECRET_ENV].filter(name => process.env[name] !== undefined);
-    if (names[0] === KEYS_PREVIOUS_SECRET_ENV) {
+    const entries = [KEYS_SECRET_ENV, KEYS_PREVIOUS_SECRET_ENV]
+      .map(name => [name, process.env[name]] as const)
+      .filter((entry): entry is readonly [string, string] => entry[1] !== undefined);
+    if (entries[0]?.[0] === KEYS_PREVIOUS_SECRET_ENV) {
       throw new Error(`${KEYS_PREVIOUS_SECRET_ENV} needs ${KEYS_SECRET_ENV}`);
     }
-    return names.map(name => {
-      if (process.env[name].length < 32) {
+    return entries.map(([name, value]) => {
+      if (value.length < 32) {
         throw new Error(`${name} must hold 32 characters at least`);
       }
-      return process.env[name];
+      return value;
     });
   }
 
@@ -1036,7 +1047,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       try {
         const value = AuthenticatedEncryption.decrypt(...CryptoService.getSecretKey(secret, id, data));
         return { data: value, previous: index > 0 };
-      } catch (err) {
+      } catch (err: any) {
         failure = new Error(`${err.message}, is ${KEYS_SECRET_ENV} the secret that wrapped it?`);
       }
     }
@@ -1101,8 +1112,8 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    */
   protected async unwrapKey(id: string, stored: StoredKey): Promise<{ key: KeysDefinition; outdated: boolean }> {
     const { wrapped, publicKey, created, v } = stored;
-    const separator = wrapped.indexOf(":");
-    const name = wrapped.substring(0, separator);
+    const separator = wrapped!.indexOf(":");
+    const name = wrapped!.substring(0, separator);
     const wrapper = this.getKeysWrapper();
     // Whoever writes in the store chooses this name
     const accepted =
@@ -1114,10 +1125,10 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       if (!accepted) {
         throw new Error(`it is wrapped by '${name}', not by '${wrapper}'`);
       }
-      const secret = await this.unwrapSecret(name, id, wrapped.substring(separator + 1));
+      const secret = await this.unwrapSecret(name, id, wrapped!.substring(separator + 1));
       previous = secret.previous;
       content = JSON.parse(secret.data);
-    } catch (err) {
+    } catch (err: any) {
       throw new Error(
         `Cannot unwrap key ${id}: ${err instanceof SyntaxError ? "it does not hold a key" : err.message}`
       );
@@ -1222,7 +1233,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     if (!wrapper || !this.unprotected.length) {
       return;
     }
-    let wrapped: string[];
+    let wrapped: string[] = [];
     await this.patchKeys(async stored => {
       // A key removed meanwhile is not put back
       wrapped = this.unprotected.filter(id => stored[`key_${id}`]);
@@ -1268,7 +1279,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     stored: KeysRegistry
   ): Promise<{ digests: Record<string, string>; outdated: boolean } | undefined> {
     const wrapper = this.getKeysWrapper();
-    if (typeof stored.migration !== "string" || !stored.migration.startsWith(`${wrapper}:`)) {
+    if (!wrapper || typeof stored.migration !== "string" || !stored.migration.startsWith(`${wrapper}:`)) {
       return undefined;
     }
     try {
@@ -1316,7 +1327,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @returns the name
    */
   protected static getWrapperName(stored: StoredKey): string {
-    return stored.wrapped.split(":")[0];
+    return stored.wrapped!.split(":")[0];
   }
 
   /**
@@ -1367,7 +1378,8 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       return "";
     }
     const times = ids.map(id => {
-      const time = parseKeyTime(id) * 1000;
+      const parsed = parseKeyTime(id);
+      const time = parsed !== undefined ? parsed * 1000 : NaN;
       return `${id} ${time <= 8.64e15 ? `on ${new Date(time).toISOString()}` : "at an unknown time"}`;
     });
     return (
@@ -1385,7 +1397,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     if (!messages.length || this.now() < this.nextUntrustedLog) {
       return;
     }
-    this.nextUntrustedLog = this.now() + this.parameters.keysRefresh * 1000;
+    this.nextUntrustedLog = this.now() + this.parameters.keysRefresh! * 1000;
     messages.slice(0, IGNORED_KEYS_LOGGED).forEach(message => this.log("ERROR", message));
     if (messages.length > IGNORED_KEYS_LOGGED) {
       this.log("ERROR", `${messages.length - IGNORED_KEYS_LOGGED} other stored keys are ignored`);
@@ -1399,7 +1411,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   protected async reload(): Promise<boolean> {
     try {
       return await this.load();
-    } catch (err) {
+    } catch (err: any) {
       this.logUntrusted([`Cannot read the keys, keeping the loaded ones: ${err.message}`]);
       return false;
     }
@@ -1481,8 +1493,8 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param id - the key id
    * @returns true for a loaded key
    */
-  protected hasKey(id: string): boolean {
-    return !!this.keys && Object.hasOwn(this.keys, id);
+  protected hasKey(id?: string): boolean {
+    return !!this.keys && Object.hasOwn(this.keys, id!);
   }
 
   /**
@@ -1515,7 +1527,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     if (created === undefined) {
       return undefined;
     }
-    let replaced: number;
+    let replaced: number | undefined;
     for (const other of Object.keys(this.keys)) {
       const time = this.getKeyCreation(other);
       if (time !== undefined && time > created && (replaced === undefined || time < replaced)) {
@@ -1549,7 +1561,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     }
     const period = this.parameters.keyActiveLifespan
       ? this.parameters.keyActiveLifespan * 3600
-      : this.parameters.autoRotate * 86400;
+      : this.parameters.autoRotate! * 86400;
     if (!period) {
       return false;
     }
@@ -1590,7 +1602,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       return;
     }
     // Set first: the concurrent calls keep using the loaded keys
-    this.nextRefresh = now + this.parameters.keysRefresh * 1000;
+    this.nextRefresh = now + this.parameters.keysRefresh! * 1000;
     this.refreshing = this.readAndMaintainKeys().finally(() => {
       this.refreshing = undefined;
     });
@@ -1604,7 +1616,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     if (await this.reload()) {
       await this.maintainKeys();
     } else {
-      this.nextRefresh = Math.min(this.nextRefresh, this.now() + this.parameters.keysRefresh * 250);
+      this.nextRefresh = Math.min(this.nextRefresh, this.now() + this.parameters.keysRefresh! * 250);
     }
   }
 
@@ -1623,7 +1635,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       if (removed.length) {
         this.log("INFO", `Keys past their lifespan removed: ${removed.join(", ")}`);
       }
-    } catch (err) {
+    } catch (err: any) {
       this.log("WARN", `Cannot maintain the keys, keeping the loaded ones: ${err.message}`);
     }
   }
@@ -1777,7 +1789,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     let load;
     try {
       load = await useRegistry().get<KeysRegistry>("keys");
-    } catch (err) {
+    } catch (err: any) {
       if (!isNotFound(err)) {
         // New keys would replace the ones that a registry that is down still has
         if (!this.keys) throw new ServiceUnavailable(`Cannot read the keys: ${err.message}`);
@@ -1808,8 +1820,8 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @returns true once the keys are loaded
    */
   protected async refreshKeysFile(): Promise<boolean> {
-    const file = this.getKeysFile();
-    let signature: string;
+    const file = this.getKeysFile()!;
+    let signature: string | undefined;
     try {
       // Checking the file metadata is cheap: an unknown key id in a token does not reparse the file
       const info = await stat(file);
@@ -1823,7 +1835,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       this.keysFileBroken = false;
       // Public keys of a key id can change with the file
       this.jwks = {};
-    } catch (err) {
+    } catch (err: any) {
       const error = err.message.startsWith("keysFile")
         ? err
         : new Error(`Cannot read keysFile ${file}: ${err.message}`);
@@ -1847,7 +1859,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     let content: KeysRegistry;
     try {
       content = JSON.parse(await readFile(file, "utf-8"));
-    } catch (err) {
+    } catch (err: any) {
       throw new Error(`keysFile ${file} is not valid JSON: ${err.message}`);
     }
     if (!content || typeof content !== "object" || Array.isArray(content)) {
@@ -1859,10 +1871,11 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     if (!content[`key_${content.current}`]) {
       throw new Error(`keysFile ${file} has no 'key_${content.current}' for the current key`);
     }
-    for (const id of Object.keys(content).filter(k => k.startsWith("key_"))) {
-      const fields = typeof content[id]?.wrapped === "string" ? ["publicKey"] : ["publicKey", "privateKey", "symetric"];
+    for (const id of Object.keys(content).filter((k): k is `key_${string}` => k.startsWith("key_"))) {
+      const entry = content[id] as Record<string, unknown> | undefined;
+      const fields = typeof entry?.wrapped === "string" ? ["publicKey"] : ["publicKey", "privateKey", "symetric"];
       for (const field of fields) {
-        if (typeof content[id]?.[field] !== "string") {
+        if (typeof entry?.[field] !== "string") {
           throw new Error(`keysFile ${file}: ${id}.${field} must be a string`);
         }
       }
@@ -1878,14 +1891,14 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param update - modifies the content
    */
   protected async updateKeysFile(update: (content: KeysRegistry) => void): Promise<void> {
-    const file = this.getKeysFile();
+    const file = this.getKeysFile()!;
     const content = await this.readKeysFile(file);
     update(content);
     const temporary = `${file}.${randomBytes(6).toString("hex")}.tmp`;
     try {
       await writeFile(temporary, JSON.stringify(content, undefined, 2), { mode: 0o600, flag: "wx" });
       await rename(temporary, file);
-    } catch (err) {
+    } catch (err: any) {
       await rm(temporary, { force: true });
       throw new Error(`Cannot write keysFile ${file}: ${err.message}. Change it where the file is managed`);
     }
@@ -1933,7 +1946,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
         if (result.outdated) {
           unprotected.push(id);
         }
-      } catch (err) {
+      } catch (err: any) {
         if (!trust) {
           throw err;
         }
@@ -1943,7 +1956,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     const usable = read.map(([id]) => id).filter(id => KEY_ID.test(id));
     if (ids.length && !usable.length) {
       const reasons = [...ignored].map(([id, { message }]) => `key ${JSON.stringify(id)}: ${message}`);
-      const acceptable = [...ignored.keys()].filter(id => ignored.get(id).acceptable);
+      const acceptable = [...ignored.entries()].filter(([, err]) => err.acceptable).map(([id]) => id);
       throw new UntrustedKeyError(
         `No stored key can be used. ${reasons.slice(0, IGNORED_KEYS_LOGGED).join(". ") || "Their ids are invalid"}.` +
           CryptoService.getAcceptanceAdvice(acceptable)
@@ -1972,7 +1985,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
         (this.getKeyCreation(id) ?? 0) > (this.getKeyCreation(newest) ?? 0) ? id : newest
       );
     }
-    this.age = parseInt(this.current, 36);
+    this.age = this.current ? parseInt(this.current, 36) : NaN;
     this.logUntrusted(
       [...ignored].map(
         ([id, { message, acceptable }]) =>
@@ -1987,13 +2000,12 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @returns the result
    */
   generateAsymetricKeys(): { publicKey: string; privateKey: string } {
-    const { publicKey, privateKey } = generateKeyPairSync(
-      // @ts-ignore
+    const { publicKey, privateKey } = generateAsymmetricKeyPair(
       this.parameters.asymetricType,
       // The private key passphrase can be an encrypted configuration value
       SecretString.unwrap(this.parameters.asymetricOptions)
     );
-    return { publicKey: publicKey as string, privateKey: privateKey as string };
+    return { publicKey, privateKey };
   }
 
   /**
@@ -2001,7 +2013,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @returns the result string
    */
   generateSymetricKey(): string {
-    return randomBytes(this.parameters.symetricKeyLength / 8).toString("base64");
+    return randomBytes(this.parameters.symetricKeyLength! / 8).toString("base64");
   }
 
   /**
@@ -2108,7 +2120,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     if (!res.secretOrPublicKey) {
       const keyInfo = await this.getCurrentKeys();
       // Depending on the algo fallback to the right key
-      if (res.algorithm.startsWith("HS")) {
+      if (res.algorithm!.startsWith("HS")) {
         key = Buffer.from(this.deriveKey(keyInfo.id, `jwt:${purpose ?? ""}`));
         res.keyid = "H" + keyInfo.id;
       } else {
@@ -2135,16 +2147,20 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    */
   protected getAsymmetricSigner(current: string): string {
     const now = this.now() / 1000;
-    const overlap = this.parameters.keysRefresh + this.getJWKSMaxAge();
+    const overlap = this.parameters.keysRefresh! + this.getJWKSMaxAge();
     const created = this.getKeyCreation(current);
     if (created === undefined || created + overlap <= now) {
       return current;
     }
     const type = (id: string) => createPublicKey(this.keys[id].publicKey).asymmetricKeyType;
     const others = Object.keys(this.keys)
-      .filter(id => this.getKeyCreation(id) < created && !this.isKeyExpired(id))
-      .sort((a, b) => this.getKeyCreation(b) - this.getKeyCreation(a));
-    const previous = others.find(id => this.getKeyCreation(id) + overlap <= now) ?? others.pop();
+      .map(id => ({ id, created: this.getKeyCreation(id) }))
+      .filter(
+        (entry): entry is { id: string; created: number } =>
+          entry.created !== undefined && entry.created < created && !this.isKeyExpired(entry.id)
+      )
+      .sort((a, b) => b.created - a.created);
+    const previous = (others.find(entry => entry.created + overlap <= now) ?? others.pop())?.id;
     return previous !== undefined && type(previous) === type(current) ? previous : current;
   }
 
@@ -2225,7 +2241,12 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param found.kind - first letter of the kid
    * @param found.legacy - the key accepts the formats of the previous versions
    */
-  public async getJWTKey(header, callback, purpose?: string, found: { kind?: string; legacy?: boolean } = {}) {
+  public async getJWTKey(
+    header: { kid?: string; alg?: string } | undefined,
+    callback: (err: Error | null, key?: string | Buffer) => void,
+    purpose?: string,
+    found: { kind?: string; legacy?: boolean } = {}
+  ) {
     const kid = header && typeof header.kid === "string" ? header.kid : "";
     const keyId = kid.substring(1);
     const symmetric = typeof header?.alg === "string" && header.alg.startsWith("HS");
@@ -2266,9 +2287,13 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     return new Promise((resolve, reject) => {
       jwt.verify(
         token,
-        secretOrPublicKey || ((tokenHeader, callback) => this.getJWTKey(tokenHeader, callback, purpose, found)),
+        secretOrPublicKey ||
+          ((
+            tokenHeader: { kid?: string; alg?: string } | undefined,
+            callback: (err: Error | null, key?: string | Buffer) => void
+          ) => this.getJWTKey(tokenHeader, callback, purpose, found)),
         { ...verify, algorithms: [algorithm] },
-        (err, result: any) => {
+        (err: Error | null, result: any) => {
           const claims = result !== null && typeof result === "object" ? result : {};
           // A derived key already binds the purpose; a token of a previous version has none
           const legacy = found.legacy || (secretOrPublicKey && this.parameters.legacyTokens === true);
@@ -2327,7 +2352,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @returns the delay
    */
   protected getEncryptionDelay(): number {
-    return Math.max(ENCRYPTION_REFRESHES * this.parameters.keysRefresh, ENCRYPTION_MIN_DELAY);
+    return Math.max(ENCRYPTION_REFRESHES * this.parameters.keysRefresh!, ENCRYPTION_MIN_DELAY);
   }
 
   /**
@@ -2341,13 +2366,14 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       // Read by another call
       await this.refreshing;
     }
-    const id = this.current;
+    const id = this.current!;
     if (isStale()) {
       throw new ServiceUnavailable(
         `Cannot encrypt: the stored keys could not be read for ${this.getEncryptionDelay()}s, key ${id} may have been removed`
       );
     }
-    if (this.getKeyCreation(id) < Math.max(this.replacing ?? 0, this.reencrypted ?? 0)) {
+    const created = this.getKeyCreation(id);
+    if (created !== undefined && created < Math.max(this.replacing ?? 0, this.reencrypted ?? 0)) {
       throw new ServiceUnavailable(
         `Cannot encrypt: key ${id} was replaced by a newer key that this instance does not accept, and can be removed. The CryptoService logs why it ignores the newer key: give this instance the secret of the other ones or, if the stored key is damaged, run 'webda crypto rotate'`
       );
@@ -2482,7 +2508,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     let { encrypter, data: plain } = parsed;
     if (parsed.mode === "crypt") {
       // An opted-out value stays in clear text, it is not migrated to another encrypter
-      if ((!pass.migrate && !pass.upgrade) || encrypter === OPT_OUT_ENCRYPTER) {
+      if ((!pass.migrate && !pass.upgrade) || !encrypter || encrypter === OPT_OUT_ENCRYPTER) {
         return data;
       }
       const target = pass.migrate || encrypter;
@@ -2528,7 +2554,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       : CryptoService.requireEncrypter(encrypter, path);
     try {
       return await impl.decrypt(data);
-    } catch (err) {
+    } catch (err: any) {
       throw new Error(`Cannot decrypt the value at ${formatPath(path)} with encrypter '${encrypter}': ${err.message}`);
     }
   }
@@ -2583,7 +2609,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     if (!parsed) {
       return data;
     }
-    if (parsed.mode === "encrypt") {
+    if (parsed.mode === "encrypt" || !parsed.encrypter) {
       useLog(
         "WARN",
         `The value at ${formatPath(path)} is marked for encryption but not encrypted, run 'webda config encrypt'`
@@ -2695,7 +2721,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       return [resolve(app.getPath(), file)];
     }
     const files = [app.configurationFile, app.getDeployment() ? app.deploymentFile : undefined].filter(
-      f => f && existsSync(f)
+      (f): f is string => Boolean(f && existsSync(f))
     );
     if (!files.length) {
       throw new Error("No configuration file found, use --file");
@@ -2805,7 +2831,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     const visible = CryptoService.findFileSecrets(JSON.parse(JSON.stringify(data)), exclude);
     const written = YAMLProxy.getWritten(data);
     if (!written) {
-      return visible.map(finding => ({ ...finding, values: [CryptoService.getValue(data, finding.location)] }));
+      return visible.map(finding => ({ ...finding, values: [CryptoService.getValue(data, finding.location!)] }));
     }
     // With each value unencrypted, the findings are all the secret fields: the check of a value then only depends on it
     const fields = JSON.parse(JSON.stringify(written.toFull()), (key, value) =>
@@ -2815,7 +2841,8 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     );
     const secrets = new Map<string, WrittenSecret>();
     for (const finding of [...visible, ...CryptoService.findFileSecrets(fields, exclude)]) {
-      for (const value of written.at(finding.location)) {
+      const location = finding.location!;
+      for (const value of written.at(location)) {
         const reason = classifySecret(value.value, finding.nested);
         const writtenIn = value.path.join(".");
         const key = JSON.stringify([finding.path, reason, writtenIn]);
@@ -2823,7 +2850,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
         secrets.set(key, {
           ...finding,
           reason,
-          ...(writtenIn && writtenIn !== finding.location.join(".") ? { writtenIn } : {}),
+          ...(writtenIn && writtenIn !== location.join(".") ? { writtenIn } : {}),
           values: [value]
         });
       }
@@ -2934,7 +2961,10 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       }
     }
     const left = secrets.filter(secret =>
-      secret.values.some(item => ["plain", "marked"].includes(classifySecret(item.value)))
+      secret.values.some(item => {
+        const reason = classifySecret(item.value);
+        return reason === "plain" || reason === "marked";
+      })
     );
     if (left.length) {
       throw new Error(
@@ -3091,11 +3121,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   ): Promise<string> {
     const file = resolve(getAppPath(), out);
     const params = new CryptoServiceParameters().load({});
-    const { publicKey, privateKey } = generateKeyPairSync(
-      // @ts-ignore
-      params.asymetricType,
-      params.asymetricOptions
-    );
+    const { publicKey, privateKey } = generateAsymmetricKeyPair(params.asymetricType, params.asymetricOptions);
     // Same id format as the registry rotation
     const created = Math.floor(Date.now() / 1000);
     const id = created.toString(36);
@@ -3104,7 +3130,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       [`key_${id}`]: {
         publicKey,
         privateKey,
-        symetric: randomBytes(params.symetricKeyLength / 8).toString("base64"),
+        symetric: randomBytes(params.symetricKeyLength! / 8).toString("base64"),
         created,
         v: KEY_FORMAT
       }
@@ -3112,7 +3138,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     try {
       writeFileSync(file, JSON.stringify(keys, undefined, 2), { mode: 0o600, flag: "wx" });
     } catch (err) {
-      throw err.code === "EEXIST" ? new Error(`${file} already exists`) : err;
+      throw (err as NodeJS.ErrnoException)?.code === "EEXIST" ? new Error(`${file} already exists`) : err;
     }
     useLog("INFO", `Keys written to ${file}, never commit it`);
     useLog(
@@ -3179,7 +3205,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       throw new Error("Invalid encrypted payload");
     }
     const decipher = createDecipheriv(
-      this.parameters.symetricCipher,
+      this.parameters.symetricCipher!,
       new Uint8Array(Buffer.from(symetric, "base64")),
       new Uint8Array(input.subarray(0, 16))
     );
@@ -3273,7 +3299,8 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     token: string,
     contexts: (string | undefined)[]
   ): Promise<{ value: any; context?: string; outdated: boolean; rekey: boolean }> {
-    let failure: Error;
+    let failure: unknown;
+    let hasFailure = false;
     for (const context of contexts) {
       try {
         const value = await this.decrypt(token, context);
@@ -3281,10 +3308,13 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
         const outdated = !bound || this.needsReencryption(token);
         return { value, context, outdated, rekey: outdated && bound && token.startsWith(ENCRYPTED_PREFIX) };
       } catch (err) {
-        failure ??= err;
+        if (!hasFailure) {
+          failure = err;
+          hasFailure = true;
+        }
       }
     }
-    throw failure.message === "Wrong key or altered data"
+    throw failure instanceof Error && failure.message === "Wrong key or altered data"
       ? new Error(
           `${failure.message}: it was altered, or belongs to another record, attribute or model. ` +
             "A renamed model needs a @WebdaAlias with its previous name"
@@ -3327,7 +3357,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
       { path: [], value: withStoredForm(() => JSON.parse(JSON.stringify(record))) }
     ];
     while (pending.length) {
-      const { path, value } = pending.pop();
+      const { path, value } = pending.pop()!;
       if (value === null || typeof value !== "object") {
         continue;
       }
@@ -3363,7 +3393,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   async reencryptStores(options: { dryRun?: boolean; settle?: number } = {}): Promise<ReencryptionReport> {
     const dryRun = !!options.dryRun;
     const { id } = await this.getCurrentKeys();
-    let report: ReencryptionReport;
+    let report: ReencryptionReport | undefined;
     let settled = false;
     for (let pass = 1; ; pass++) {
       const last = await this.reencryptPass(id, dryRun);
@@ -3437,7 +3467,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
   protected async reencryptRecord(record: any, report: ReencryptionReport, model: string): Promise<void> {
     const primaryKey = record.getPrimaryKey();
     const key = JSON.stringify(primaryKey);
-    const failed = new Set<string>();
+    const failed = new Set<string | undefined>();
     const fail = (path: string | undefined, reason: string) => {
       if (!failed.has(path)) {
         failed.add(path);
@@ -3456,7 +3486,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
           }
           if (attempt === 1) {
             const kid = this.getEncryptionKey(ciphertext);
-            const id = this.hasKey(kid) ? kid : "unknown";
+            const id = kid !== undefined && this.hasKey(kid) ? kid : "unknown";
             report.keys[id] = (report.keys[id] ?? 0) + 1;
           }
           if (failed.has(location)) {
@@ -3577,7 +3607,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
         await useRegistry().setAttribute("keys", "reencrypted", created);
       }
       this.reencrypted = created;
-    } catch (err) {
+    } catch (err: any) {
       this.log("WARN", `The re-encryption cannot be recorded, removing the older keys must be forced: ${err.message}`);
     }
   }
@@ -3587,7 +3617,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * encrypting, see {@link getEncryptionDelay}. Twice that delay leaves a margin.
    */
   protected async waitForCurrentKey(): Promise<void> {
-    const created = this.getKeyCreation(this.current);
+    const created = this.getKeyCreation(this.current!);
     if (created === undefined) {
       return;
     }
@@ -3610,7 +3640,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     const { replacing } = await useRegistry().get<KeysRegistry>("keys");
     this.replacing = Math.max(created, replacing?.created ?? 0);
     // Never lowered: the instances would encrypt again with a key that is about to be removed
-    if (replacing?.created >= created) {
+    if (replacing && replacing.created >= created) {
       return Math.min(replacing.at, now);
     }
     await useRegistry().setAttribute("keys", "replacing", { created, at: now });
@@ -3635,7 +3665,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     if (!dryRun) {
       await this.waitForCurrentKey();
     }
-    const report = await this.reencryptStores({ dryRun, settle: this.parameters.keysRefresh * 1000 });
+    const report = await this.reencryptStores({ dryRun, settle: this.parameters.keysRefresh! * 1000 });
     this.log("INFO", "Re-encryption", report);
     return report.failed || (!dryRun && !report.complete) ? 1 : 0;
   }
@@ -3689,7 +3719,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
         `${lost} stored value${lost === 1 ? "" : "s"} encrypted with the removed keys (${ids.join(", ")}) cannot be read anymore` +
           (failed ? `, ${failed} could not be checked` : "")
       );
-    } catch (err) {
+    } catch (err: any) {
       this.log("WARN", `Cannot count the values that become unreadable: ${err.message}`);
     }
   }
@@ -3758,7 +3788,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     };
     try {
       if (await registry.exists("keys")) {
-        let created: boolean;
+        let created = false;
         await this.patchKeys(async stored => {
           // A key stored under this id is never overwritten, trusted or not
           created = stored.current === expected && !stored[`key_${id}`] && !this.isWrappedByOthers(stored);
@@ -3822,7 +3852,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     }
     if (!force) {
       await this.waitForCurrentKey();
-      const report = await this.reencryptStores({ settle: this.parameters.keysRefresh * 1000 });
+      const report = await this.reencryptStores({ settle: this.parameters.keysRefresh! * 1000 });
       this.log("INFO", "Re-encryption", report);
       if (!report.complete) {
         throw new Error(

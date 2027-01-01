@@ -315,7 +315,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
           this.sweepPending().catch(err => this.log("WARN", "Cannot sweep pending uploads", err));
         },
         // setInterval delays are 32-bit signed integers
-        Math.min((pendingTimeout * 1000) / 4, 2 ** 31 - 1)
+        Math.min((pendingTimeout! * 1000) / 4, 2 ** 31 - 1)
       );
       timer.unref?.();
       this.sweepTimer = timer;
@@ -511,15 +511,16 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
     property: string,
     body?: BinaryFileInfo,
     context?: OperationContext<BinaryFileInfo>
-  ): Promise<{ url: string; method: string; headers: { [key: string]: string } }> {
-    body ??= await context.getInput();
+  ): Promise<{ url: string; method: string; headers: { [key: string]: string } } | undefined> {
+    body ??= await context!.getInput();
     // One key per content: the hash and the challenge are lower-case hexadecimal
     body = normalizeHashes(body);
     // The hash names S3 keys: hexadecimal only (no path segments)
     this.checkHash(body?.hash);
+    const hash = body!.hash!;
     const uuid = object.getUUID();
-    const store = useModelId(object.constructor);
-    const base64String = Buffer.from(body.hash, "hex").toString("base64");
+    const store = useModelId(object.constructor)!;
+    const base64String = Buffer.from(hash, "hex").toString("base64");
     const stagingKey = posix.join(this.parameters.prefix || "", "_staging", crypto.randomUUID());
     const params: Record<string, any> = {
       Bucket: this.parameters.bucket,
@@ -528,20 +529,20 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
       ContentMD5: base64String
     };
     // The declared size is signed: S3 refuses another Content-Length (browsers set the header themselves)
-    if (typeof body.size === "number") {
-      params.ContentLength = body.size;
+    if (typeof body!.size === "number") {
+      params.ContentLength = body!.size;
     }
     // List bucket
     const data = await this._s3.listObjectsV2({
       Bucket: this.parameters.bucket,
-      Prefix: this._getKey(body.hash, "")
+      Prefix: this._getKey(hash, "")
     });
     let foundData = false;
     // The proofs the service wrote once it read the bytes (`vproof_<challenge>`). Legacy `proof_` and `challenge_`
     // keys were written from client announced values: they are no proof
     const proofs = new Set<string>();
     for (const i in data.Contents) {
-      const name = data.Contents[i].Key.split("/").pop();
+      const name = data.Contents![Number(i)].Key!.split("/").pop()!;
       if (name === "data") foundData = true;
       if (name.startsWith(S3Binary.PROOF_PREFIX)) {
         proofs.add(name.substring(S3Binary.PROOF_PREFIX.length));
@@ -556,33 +557,33 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
       method: "PUT",
       headers
     });
-    if (foundData && this.isLinked(<any>object, property, body.hash)) {
+    if (foundData && this.isLinked(<any>object, property, hash)) {
       return;
     }
-    if (foundData && typeof body.challenge === "string" && proofs.has(body.challenge)) {
+    if (foundData && typeof body!.challenge === "string" && proofs.has(body!.challenge)) {
       // The data exists and the client proves possession with the challenge of the verified content
-      const head = await this._getS3(body.hash);
+      const head = await this._getS3(hash);
       if (head) {
         const max = this.parameters.maxUploadSize;
-        if (max !== undefined && head.ContentLength > max) {
+        if (max !== undefined && head.ContentLength! > max) {
           throw new WebdaError.BadRequest("File too big");
         }
         // The stored object's size, not the declared one
         await this.uploadSuccess(<any>object, property, {
-          hash: body.hash,
-          size: head.ContentLength,
-          name: body.name,
-          mimetype: body.mimetype || "application/octet-stream",
-          metadata: body.metadata ?? {}
+          hash,
+          size: head.ContentLength!,
+          name: body!.name,
+          mimetype: body!.mimetype || "application/octet-stream",
+          metadata: body!.metadata ?? {}
         });
-        await this.putMarker(body.hash, this.usageMarker(store, property, uuid), store);
+        await this.putMarker(hash, this.usageMarker(store, property, uuid), store);
         return;
       }
     }
     // New content, or existing data without a matching proof (a hash alone never attaches): stage the upload to a
     // unique staging key so an existing `<hash>/data` can never be overwritten before verification (MD5 collision
     // protection) and unuploaded pending markers never probe existing objects.
-    await this.putPendingMarker(object, property, body, stagingKey);
+    await this.putPendingMarker(object, property, body!, stagingKey);
     return upload();
   }
 
@@ -590,7 +591,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
    * Reject a hash that is not hexadecimal of a bounded length: it names S3 keys
    * @param hash - the binary hash, already in lower case
    */
-  protected checkHash(hash: string): void {
+  protected checkHash(hash: unknown): asserts hash is string {
     checkBinaryHash(hash);
   }
 
@@ -618,7 +619,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
    * @returns the key
    */
   protected getPendingKey(object: CoreModel, property: string, hash: string): string {
-    const marker = [useModelId(object.constructor), property, object.getUUID()]
+    const marker = [useModelId(object.constructor)!, property, object.getUUID()]
       .map(p => this.encodeMarkerPart(p))
       .join("_");
     return posix.join(this.parameters.prefix || "", "_pending", hash, marker);
@@ -649,7 +650,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
     };
     await this._s3.putObject({
       Bucket: this.parameters.bucket,
-      Key: this.getPendingKey(object, property, body.hash),
+      Key: this.getPendingKey(object, property, body.hash!),
       ContentType: "application/json",
       Body: JSON.stringify(info)
     });
@@ -763,7 +764,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
     const max = this.parameters.maxUploadSize;
     if (
       (typeof pending.size === "number" && data.ContentLength !== pending.size) ||
-      (max !== undefined && data.ContentLength > max)
+      (max !== undefined && data.ContentLength! > max)
     ) {
       await reject("Uploaded size does not match");
     }
@@ -808,14 +809,14 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
       }
     }
     await this.putMarker(hash, this.proofMarker(computed.challenge), "proof");
-    const model = useModelId(object.constructor);
+    const model = useModelId(object.constructor)!;
     await this.putMarker(hash, this.usageMarker(model, property, object.getUUID()), model);
     // uploadSuccess re-loads the object: a concurrent completion that linked the hash meanwhile is not repeated
     await this.uploadSuccess(object, property, {
       hash,
       challenge: computed.challenge,
-      size: data.ContentLength,
-      name: pending.name,
+      size: data.ContentLength!,
+      name: pending.name!,
       mimetype: pending.mimetype || "application/octet-stream",
       metadata: pending.metadata ?? {}
     });
@@ -872,7 +873,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
    * @returns true for a usage marker
    */
   protected isUsageMarker(key: string): boolean {
-    const name = key.split("/").pop();
+    const name = key.split("/").pop()!;
     return !(
       name === "data" ||
       name.startsWith(S3Binary.PROOF_PREFIX) ||
@@ -907,7 +908,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
    */
   async sweepPending(now: number = Date.now()): Promise<number> {
     const prefix = posix.join(this.parameters.prefix || "", "_pending") + "/";
-    const timeout = this.parameters.pendingTimeout * 1000;
+    const timeout = this.parameters.pendingTimeout! * 1000;
     let removed = 0;
     await this.forEachFile(
       this.parameters.bucket,
@@ -963,12 +964,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
   async getSignedUrl(key: string, action: "getObject" | "putObject" = "getObject", params: any = {}): Promise<string> {
     params.Bucket = params.Bucket || this.parameters.bucket;
     params.Key = key;
-    let command;
-    if (action === "getObject") {
-      command = new GetObjectCommand(params);
-    } else if (action === "putObject") {
-      command = new PutObjectCommand(params);
-    }
+    const command = action === "putObject" ? new PutObjectCommand(params) : new GetObjectCommand(params);
     // Create new client as the implementation is an ugly middleware
     return getSignedUrl(new S3(this._s3Config), command, params);
   }
@@ -987,7 +983,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
     params.ResponseContentType = safeMediaType(binaryMap.mimetype);
 
     // Access-Control-Allow-Origin
-    return this.getSignedUrl(this._getKey(binaryMap.hash), "getObject", params);
+    return this.getSignedUrl(this._getKey(binaryMap.hash!), "getObject", params);
   }
 
   /**
@@ -996,7 +992,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
    * @returns the binary content stream
    */
   async _get(info: BinaryMap): Promise<Readable> {
-    return this.getContent(this.getContentUrl(this._getKey(info.hash)));
+    return this.getContent(this.getContentUrl(this._getKey(info.hash!)));
   }
 
   /**
@@ -1011,7 +1007,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
         Bucket,
         Key
       });
-    } catch (err) {
+    } catch (err: any) {
       if (err.name === "NotFound") {
         return null;
       }
@@ -1031,7 +1027,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
       Prefix: this._getKey(hash, "")
     });
     data.Contents ??= [];
-    return data.Contents.filter(k => this.isUsageMarker(k.Key)).length;
+    return data.Contents.filter(k => this.isUsageMarker(k.Key!)).length;
   }
 
   /**
@@ -1102,8 +1098,8 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
    */
   async cascadeDelete(info: BinaryMap, uuid: string, attribute: string, model: string): Promise<void> {
     try {
-      await this._cleanUsage(info.hash, uuid, attribute, model);
-      await this.deleteUnusedData(info.hash);
+      await this._cleanUsage(info.hash!, uuid, attribute, model);
+      await this.deleteUnusedData(info.hash!);
     } catch (err) {
       this.log("WARN", "Cascade delete failed", err);
     }
@@ -1121,7 +1117,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
         Key: this._getKey(hash)
       });
       return true;
-    } catch (err) {
+    } catch (err: any) {
       if (err.name !== "NotFound") {
         throw err;
       }
@@ -1140,7 +1136,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
         Bucket: this.parameters.bucket,
         Key: this._getKey(hash)
       });
-    } catch (err) {
+    } catch (err: any) {
       if (err.name !== "NotFound") {
         throw err;
       }
@@ -1179,7 +1175,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
     Bucket: string,
     callback: (Key: string, page: number) => Promise<void>,
     Prefix: string = "",
-    filter: RegExp = undefined
+    filter?: RegExp
   ) {
     const params: any = { Bucket, Prefix };
     let page = 0;
@@ -1229,11 +1225,11 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
     this.checkMap(<any>object, property);
     // Computed from the bytes: a preset hash that does not match is rejected, a preset challenge is replaced
     await this.verifiedHashes(file);
-    const data = await this._getS3(file.hash);
+    const data = await this._getS3(file.hash!);
     if (data === undefined) {
       const s3metas: Record<string, string> = {};
-      s3metas["x-amz-meta-challenge"] = file.challenge;
-      const url = this.getContentUrl(this._getKey(file.hash));
+      s3metas["x-amz-meta-challenge"] = file.challenge!;
+      const url = this.getContentUrl(this._getKey(file.hash!));
       await this.putContent(url, await file.get(), {
         metadata: s3metas,
         contentLength: file.size,
@@ -1241,10 +1237,10 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
       });
     }
     // The proof of possession of the content, computed from the bytes, compared on later challenges
-    await this.putMarker(file.hash, this.proofMarker(file.challenge), "proof");
+    await this.putMarker(file.hash!, this.proofMarker(file.challenge!), "proof");
 
-    const model = useModelId(object.constructor);
-    await this.putMarker(file.hash, this.usageMarker(model, property, object.getUUID()), model);
+    const model = useModelId(object.constructor)!;
+    await this.putMarker(file.hash!, this.usageMarker(model, property, object.getUUID()), model);
     await this.uploadSuccess(<any>object, property, file.toBinaryFileInfo());
   }
 
@@ -1287,7 +1283,7 @@ export class S3Binary<T extends S3BinaryParameters = S3BinaryParameters>
     if (this.parameters.CloudFormationSkip) {
       return {};
     }
-    const resources = {};
+    const resources: Record<string, any> = {};
     this.parameters.CloudFormation = this.parameters.CloudFormation || {};
     this.parameters.CloudFormation.Bucket = this.parameters.CloudFormation.Bucket || {};
     resources[this.getName() + "Bucket"] = {

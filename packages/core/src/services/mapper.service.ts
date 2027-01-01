@@ -555,7 +555,7 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
           // object as it was before: the lists follow what is stored once they are written
           const stored = await this.readStored(repository, objectId, current);
           if (this.sameListing(repository, uid, current, stored)) break;
-          if (attempt >= this.parameters.attempts) {
+          if (attempt >= this.parameters.attempts!) {
             this.log(
               "WARN",
               `${repository.getRootModel().Metadata.Identifier} ${JSON.stringify(uid)} is written faster than the ` +
@@ -673,7 +673,7 @@ export class Mapper<T extends MapperParameters = MapperParameters> extends Servi
   ): Promise<void> {
     const attribute: any = map.attribute;
     let failure: any;
-    for (let attempt = 0; attempt < this.parameters.attempts; attempt++) {
+    for (let attempt = 0; attempt < this.parameters.attempts!; attempt++) {
       // A link to an owner that does not exist: nothing lists the object
       const owner = await owners.get(key).catch((): undefined => undefined);
       if (!owner) return;

@@ -9,9 +9,14 @@ import type { Service } from "../services/service.js";
 import type { RouteAliasDefinition, RouteAliasMode } from "./router.service.js";
 
 /**
+ * Lowercase HTTP method key in an OpenAPI path item
+ */
+export type OpenAPIHttpMethod = "get" | "put" | "post" | "delete" | "options" | "head" | "patch" | "trace";
+
+/**
  * Define overridable OpenAPI description
  */
-export interface OpenAPIWebdaDefinition extends DeepPartial<OpenAPIV3.PathItemObject> {
+export interface OpenAPIWebdaDefinition extends Omit<DeepPartial<OpenAPIV3.PathItemObject>, OpenAPIHttpMethod> {
   /**
    * Do not output for this specific Route
    *
@@ -43,6 +48,22 @@ export interface OpenAPIWebdaDefinition extends DeepPartial<OpenAPIV3.PathItemOb
    * Get
    */
   get?: OpenApiWebdaOperation;
+  /**
+   * Delete
+   */
+  delete?: OpenApiWebdaOperation;
+  /**
+   * Options
+   */
+  options?: OpenApiWebdaOperation;
+  /**
+   * Head
+   */
+  head?: OpenApiWebdaOperation;
+  /**
+   * Trace
+   */
+  trace?: OpenApiWebdaOperation;
 }
 
 /**
@@ -81,9 +102,12 @@ export const Route = createMethodDecorator(
     methods: HttpMethodType | HttpMethodType[] = ["GET"],
     openapi: OpenAPIWebdaDefinition = {}
   ) => {
-    context.metadata["webda.route"] ??= {};
-    context.metadata["webda.route"][route] ??= [];
-    context.metadata["webda.route"][route].push({
+    const routes = (context.metadata["webda.route"] ??= {}) as Record<
+      string,
+      { methods: HttpMethodType[]; executor: string | symbol; openapi: OpenAPIWebdaDefinition }[]
+    >;
+    routes[route] ??= [];
+    routes[route].push({
       methods: Array.isArray(methods) ? methods : [methods],
       executor: context.name,
       openapi
@@ -247,11 +271,11 @@ export interface IRouter {
   /**
    * Register request filter
    */
-  registerRequestFilter(filter: RequestFilter);
+  registerRequestFilter(filter: RequestFilter): void;
   /**
    * Register CORS filter
    */
-  registerCORSFilter(filter: CORSFilter);
+  registerCORSFilter(filter: CORSFilter): void;
   /**
    * Execute operation
    */

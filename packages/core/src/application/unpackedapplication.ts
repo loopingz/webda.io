@@ -20,7 +20,8 @@ import {
   type GitInformation,
   type ProjectInformation,
   SectionEnum,
-  type UnpackedConfiguration
+  type UnpackedConfiguration,
+  type WebdaModule
 } from "./iconfiguration.js";
 import {
   checkModuleContent,
@@ -143,7 +144,7 @@ export class UnpackedApplication extends Application {
     const deployment = this.currentDeployment ?? "";
     const configuration: Configuration = JSON.parse(JSON.stringify(this.baseConfiguration));
     const meta = createBootCacheMeta(configuration, configuration.cachedModules, options);
-    configuration.cachedModules.bootCache = meta;
+    configuration.cachedModules!.bootCache = meta;
     const inputs = collectBootCacheInputs(
       this.applicationPath,
       this.configurationFile,
@@ -241,13 +242,13 @@ export class UnpackedApplication extends Application {
       if (cached) {
         this.loadedBootCache = cached;
         this.baseConfiguration = cached.configuration;
-        this.baseConfiguration.cachedModules.bootCache = cached.meta;
+        this.baseConfiguration.cachedModules!.bootCache = cached.meta;
         this.log("DEBUG", `Loaded precomputed BootCache (${cached.meta.activeModdas?.length ?? 0} active moddas)`);
         return;
       }
     }
     if (!file && this.baseConfiguration) {
-      this.baseConfiguration = this.completeConfiguration({ version: 4, ...this.baseConfiguration });
+      this.baseConfiguration = this.completeConfiguration(this.baseConfiguration);
     } else if (!fs.existsSync(file)) {
       this.baseConfiguration = this.completeConfiguration({ version: 4, parameters: {} });
     } else {
@@ -497,7 +498,7 @@ export class UnpackedApplication extends Application {
    * @throws CodeError INVALID_MODULE if the module is malformed or names a file outside of its package and of the
    * dependencies it declares
    */
-  loadWebdaModule(moduleFile: string): CachedModule {
+  loadWebdaModule(moduleFile: string): WebdaModule {
     const module = FileUtils.load(moduleFile);
     if (module?.$schema !== WEBDA_MODULE_SCHEMA_URL) {
       this.log("WARN", `Module '${moduleFile}' is not a v4 format, skipping module`);
@@ -506,8 +507,7 @@ export class UnpackedApplication extends Application {
         schemas: {},
         beans: {},
         deployers: {},
-        moddas: {},
-        project: undefined
+        moddas: {}
       };
     }
     const application = moduleFile === this.getApplicationModuleFile();
@@ -521,23 +521,21 @@ export class UnpackedApplication extends Application {
     if (problems.length) {
       throw new WebdaError.CodeError("INVALID_MODULE", `Module '${moduleFile}' is refused: ${problems.join("; ")}`);
     }
-    Object.keys(SectionEnum)
-      .filter(k => Number.isNaN(+k))
-      .forEach(p => {
-        // Do not keep Beans from other modules
-        if (!application && SectionEnum[p] === "beans") {
-          delete module[SectionEnum[p]];
-          return;
+    Object.values(SectionEnum).forEach(section => {
+      // Do not keep Beans from other modules
+      if (!application && section === SectionEnum.Beans) {
+        delete module[section];
+        return;
+      }
+      for (const key in module[section]) {
+        // Relative to the application, the files of a dependency looked up like Node does
+        const rebase = (info: string) => relative(this.getPath(), resolveModuleFile(dirname(moduleFile), info));
+        module[section][key].Import = rebase(module[section][key].Import);
+        if (module[section][key].Configuration) {
+          module[section][key].Configuration = rebase(module[section][key].Configuration);
         }
-        for (const key in module[SectionEnum[p]]) {
-          // Relative to the application, the files of a dependency looked up like Node does
-          const rebase = (info: string) => relative(this.getPath(), resolveModuleFile(dirname(moduleFile), info));
-          module[SectionEnum[p]][key].Import = rebase(module[SectionEnum[p]][key].Import);
-          if (module[SectionEnum[p]][key].Configuration) {
-            module[SectionEnum[p]][key].Configuration = rebase(module[SectionEnum[p]][key].Configuration);
-          }
-        }
-      });
+      }
+    });
     return module;
   }
 
@@ -548,8 +546,8 @@ export class UnpackedApplication extends Application {
    * @returns the result
    */
   async mergeModules(configuration: Configuration) {
-    this.moduleFiles = await this.findModules(configuration.cachedModules);
-    return this.mergeModuleFiles(configuration.cachedModules, this.moduleFiles);
+    this.moduleFiles = await this.findModules(configuration.cachedModules!);
+    return this.mergeModuleFiles(configuration.cachedModules!, this.moduleFiles);
   }
 
   /**
@@ -601,12 +599,12 @@ export class UnpackedApplication extends Application {
     // `behaviors` and `flows` live outside SectionEnum: the classes of the first are not loaded by the application,
     // the second are registered by @webda/workflow
     Object.assign(module, merged.module);
-    module.modules = files
-      .filter(file => byFile.has(file))
-      .map(file => {
-        const { name, version, via, dev } = byFile.get(file);
-        return { name, version, via, ...(dev ? { dev } : {}) };
-      });
+    module.modules = files.flatMap(file => {
+      const info = byFile.get(file);
+      if (!info) return [];
+      const { name, version, via, dev } = info;
+      return [{ name, version, via, ...(dev ? { dev } : {}) }];
+    });
     this.log("DEBUG", "Merged modules", module);
     return module;
   }
@@ -620,7 +618,7 @@ export class UnpackedApplication extends Application {
    * @throws CodeError MODULE_NOT_PACKAGED when a service has a type of a development dependency
    */
   getProductionModules(services: Configuration["services"] = {}): CachedModule {
-    const cached = this.baseConfiguration.cachedModules;
+    const cached = this.baseConfiguration.cachedModules!;
     const development = this.getDeclaredModules().modules.filter(
       info => info.dev && this.moduleFiles?.includes(info.file)
     );
@@ -630,7 +628,7 @@ export class UnpackedApplication extends Application {
     const files = new Set(development.map(info => info.file));
     const production = this.mergeModuleFiles(
       { project: cached.project, beans: {}, deployers: {}, models: {}, schemas: {}, moddas: {} },
-      this.moduleFiles.filter(file => !files.has(file))
+      this.moduleFiles!.filter(file => !files.has(file))
     );
     const missing = this.getMissingTypes(services, production);
     for (const { name, file, via } of development) {
@@ -688,12 +686,12 @@ export class UnpackedApplication extends Application {
       return;
     }
     const { services, cachedModules } = this.baseConfiguration;
-    const missing = this.getMissingTypes(services, cachedModules);
+    const missing = this.getMissingTypes(services, cachedModules!);
     const models = new Map<string, string>();
     for (const [service, definition] of Object.entries<any>(services ?? {})) {
       for (const model of [definition?.models, definition?.model, definition?.additionalModels].flat()) {
         const candidates = typeof model === "string" ? this.getTypeCandidates(model) : [];
-        if (!candidates.some(candidate => cachedModules.models?.[candidate])) {
+        if (!candidates.some(candidate => cachedModules!.models?.[candidate])) {
           candidates.forEach(candidate => models.set(candidate, service));
         }
       }

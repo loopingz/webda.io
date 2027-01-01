@@ -20,7 +20,7 @@ export class RegistryEntry extends UuidModel {
    * Registry entries are not serializable to DTO
    * @returns the result
    */
-  toDTO(): undefined {
+  toDTO(): any {
     return undefined;
   }
 
@@ -39,8 +39,7 @@ export class RegistryEntry extends UuidModel {
    * @returns the result
    */
   static async removeAttribute(uuid: string, attribute: string) {
-    // @ts-ignore
-    return await RegistryEntry.ref(uuid).removeAttribute(<any>attribute);
+    return await RegistryEntry.ref(uuid).removeAttribute(attribute as never);
   }
 
   /**
@@ -51,8 +50,7 @@ export class RegistryEntry extends UuidModel {
    * @returns the result
    */
   static async setAttribute(uuid: string, attribute: string, value: any) {
-    // @ts-ignore
-    return await RegistryEntry.ref(uuid).setAttribute(<any>attribute, value);
+    return await RegistryEntry.ref(uuid).setAttribute(attribute as never, value as never);
   }
 
   /**
@@ -102,8 +100,7 @@ export class RegistryEntry extends UuidModel {
    * @returns the result
    */
   static patch(uuid: string, patch: any, conditionField: string, conditionValue: any) {
-    // @ts-ignore
-    return RegistryEntry.ref(uuid).patch(patch, <any>conditionField, conditionValue);
+    return RegistryEntry.ref(uuid).patch(patch, conditionField as never, conditionValue as never);
   }
 }
 

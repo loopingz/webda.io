@@ -423,8 +423,8 @@ export class Password {
    * @returns the fingerprint, undefined without password
    */
   fingerprint(): string | undefined {
-    return this.hasPassword() && this.__hash
-      ? Buffer.from(hkdfSync("sha256", this.__hash, "", FINGERPRINT_LABEL, 32)).toString("base64url")
+    return this.hasPassword()
+      ? Buffer.from(hkdfSync("sha256", this.__hash as string, "", FINGERPRINT_LABEL, 32)).toString("base64url")
       : undefined;
   }
 

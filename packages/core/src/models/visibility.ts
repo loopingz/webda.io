@@ -118,7 +118,7 @@ function branchesOf(schema: any, root: any, seen: Set<any> = new Set()): any[] {
   return [
     node,
     ...[node.anyOf, node.oneOf, node.allOf].flatMap(branches =>
-      (branches ?? []).flatMap(b => branchesOf(b, root, seen))
+      (branches ?? []).flatMap((b: any) => branchesOf(b, root, seen))
     )
   ];
 }

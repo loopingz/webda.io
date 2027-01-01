@@ -41,7 +41,7 @@ export function useMetric<T = Gauge | Counter | Histogram>(
   type: CustomConstructor<T, [MetricConfiguration<T>]>,
   configuration: MetricConfiguration<T>
 ): T {
-  const metrics = useParameters().metrics;
+  const metrics = useParameters()?.metrics;
   if (metrics === false) {
     // Return a mock
     const mock: any = {
@@ -60,14 +60,14 @@ export function useMetric<T = Gauge | Counter | Histogram>(
     };
     return mock;
   }
-  const name = `${metrics.prefix}webda_${configuration.name}`;
-  const labelNames = [...(configuration.labelNames || []), ...Object.keys(metrics.labels)];
+  const name = `${metrics!.prefix}webda_${configuration.name}`;
+  const labelNames = [...(configuration.labelNames || []), ...Object.keys(metrics!.labels!)];
   // Will probably need to override with a staticLabels property
   return (
     <T>register.getSingleMetric(name) ||
     new type({
       ...configuration,
-      ...metrics.config[configuration.name],
+      ...metrics!.config![configuration.name],
       name,
       labelNames
     })

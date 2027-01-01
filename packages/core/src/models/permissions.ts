@@ -73,7 +73,11 @@ export function getInstanceRuleSkippedBySuper(clazz: any): { static: any; super:
   if (!hasStaticPermissionCheck(parent) || !/\bsuper\s*\.\s*canAct\b/.test(String(lower.canAct))) {
     return undefined;
   }
-  const classes = { static: lower, super: definingClass(parent, "canAct", false), instance: undefined };
+  const classes: { static: any; super: any; instance: any } = {
+    static: lower,
+    super: definingClass(parent, "canAct", false),
+    instance: undefined
+  };
   classes.instance = definingClass(lower, "canAct", true);
   return classes.instance?.prototype instanceof classes.super ? classes : undefined;
 }
@@ -224,7 +228,7 @@ async function askPermission(
     if (!WebdaError.isHttpError(err)) {
       useLog("WARN", `canAct('${action}') failed on ${object?.constructor?.name ?? "model"}`, err);
     }
-    return err?.message ?? false;
+    return (err && typeof err === "object" && "message" in err ? err.message : undefined) ?? false;
   }
 }
 
@@ -364,7 +368,7 @@ export async function checkModelParent(model: any, parentId: any, context: IOper
 export function getParentKey(model: any, object: any): string | undefined {
   const parent = getParentRelation(model);
   let key = parent && object?.[parent.attribute];
-  if (key === undefined || key === null || key === "") {
+  if (!parent || key === undefined || key === null || key === "") {
     return undefined;
   }
   if (typeof key === "object") {
@@ -386,7 +390,9 @@ export function getParentKey(model: any, object: any): string | undefined {
  */
 export function isParentRequired(model: any): boolean {
   const parent = getParentRelation(model);
-  return Boolean(parent) && useModelMetadata(model)?.Schemas?.Stored?.required?.includes(parent.attribute) === true;
+  return (
+    parent !== undefined && useModelMetadata(model)?.Schemas?.Stored?.required?.includes(parent.attribute) === true
+  );
 }
 
 /**
@@ -396,8 +402,9 @@ export function isParentRequired(model: any): boolean {
  * @throws WebdaError.BadRequest naming the parent attribute
  */
 export function checkParentPresence(model: any, object: any): void {
-  if (isParentRequired(model) && getParentKey(model, object) === undefined) {
-    throw new WebdaError.BadRequest(`"${getParentRelation(model).attribute}" is required`);
+  const parent = getParentRelation(model);
+  if (parent && isParentRequired(model) && getParentKey(model, object) === undefined) {
+    throw new WebdaError.BadRequest(`"${parent.attribute}" is required`);
   }
 }
 
@@ -428,7 +435,7 @@ export async function isParentPath(model: any, ids: string[]): Promise<boolean> 
   if (ids.length < 2) {
     return true;
   }
-  const parentModel = useModel<any>(getParentRelation(model).model);
+  const parentModel = useModel<any>(getParentRelation(model)!.model);
   let parent: any;
   try {
     parent = await parentModel.ref(ids.at(-1)).get();
@@ -721,7 +728,7 @@ export async function checkStaticModelPermission(model: any, context: IOperation
 export async function createModel<T = any>(object: T): Promise<T> {
   try {
     await (object as any).getRepository().create(object);
-  } catch (err) {
+  } catch (err: any) {
     if (/^Already exists/.test(`${err?.message}`)) {
       throw new WebdaError.Conflict("Object already exists");
     }

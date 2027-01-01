@@ -27,7 +27,7 @@ const DOWN = 8;
  * @throws Error when it does not come
  */
 export async function inTime<R>(ask: () => Promise<R>, timeout: number): Promise<R> {
-  let timer: NodeJS.Timeout;
+  let timer: NodeJS.Timeout | undefined;
   try {
     return await Promise.race([
       ask(),
@@ -82,10 +82,10 @@ export function readInGroups<V>(keys: string[], load: (keys: string[]) => Promis
   let error: unknown;
   const work = async () => {
     while (queue.length) {
-      const task = queue.shift();
+      const task = queue.shift()!;
       const group = task.keys;
       if (failures >= DOWN) {
-        group.forEach(key => pending.get(key).reject(error));
+        group.forEach(key => pending.get(key)?.reject(error));
         continue;
       }
       if (failures >= SUSPECT && group.length > 1) {
@@ -95,12 +95,12 @@ export function readInGroups<V>(keys: string[], load: (keys: string[]) => Promis
       try {
         const values = await inTime(async () => load(group), task.timeout);
         failures = 0;
-        group.forEach((key, i) => pending.get(key).resolve(values[i]));
+        group.forEach((key, i) => pending.get(key)?.resolve(values[i]));
       } catch (err) {
         failures++;
         error = err ?? new Error("Cannot read the store");
         if (group.length === 1) {
-          pending.get(group[0]).reject(error);
+          pending.get(group[0])?.reject(error);
         } else {
           const half = Math.ceil(group.length / 2);
           queue.push(

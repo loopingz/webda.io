@@ -456,28 +456,39 @@ function sanitizeText(
 /**
  * An array or an object being sanitized
  */
-type SanitizeFrame = {
-  /**
-   * The copy of an array, its items replaced one after the other
-   */
-  items?: any[];
-  /**
-   * The entries of an object, their values replaced one after the other
-   */
-  entries?: [string, any][];
-  /**
-   * The object has no prototype
-   */
-  bare?: boolean;
-  /**
-   * Index of the child to sanitize next
-   */
-  next: number;
-  /**
-   * Where the array or the object stands among the paths of the options
-   */
-  path: PathState;
-};
+type SanitizeFrame =
+  | {
+      /**
+       * The copy of an array, its items replaced one after the other
+       */
+      items: any[];
+      /**
+       * Index of the child to sanitize next
+       */
+      next: number;
+      /**
+       * Where the array or the object stands among the paths of the options
+       */
+      path: PathState;
+    }
+  | {
+      /**
+       * The entries of an object, their values replaced one after the other
+       */
+      entries: [string, any][];
+      /**
+       * The object has no prototype
+       */
+      bare: boolean;
+      /**
+       * Index of the child to sanitize next
+       */
+      next: number;
+      /**
+       * Where the array or the object stands among the paths of the options
+       */
+      path: PathState;
+    };
 
 /**
  * Start the sanitization of an array or an object
@@ -510,7 +521,7 @@ function openFrame(value: any, path: PathState): SanitizeFrame | undefined {
  * @returns the array or the object
  */
 function closeFrame(frame: SanitizeFrame): any {
-  if (frame.items) {
+  if ("items" in frame) {
     return frame.items;
   }
   const copy = Object.fromEntries(frame.entries);
@@ -557,7 +568,7 @@ function sanitizeValue(
    * @param child - the sanitized child
    */
   const replace = function replace(frame: SanitizeFrame, child: any) {
-    if (frame.items) {
+    if ("items" in frame) {
       frame.items[frame.next++] = child;
     } else {
       frame.entries[frame.next++][1] = child;
@@ -565,7 +576,8 @@ function sanitizeValue(
   };
   for (;;) {
     const frame = frames[frames.length - 1];
-    if (frame.next === (frame.items ?? frame.entries).length) {
+    const length = "items" in frame ? frame.items.length : frame.entries.length;
+    if (frame.next === length) {
       const copy = closeFrame(frame);
       frames.pop();
       if (frames.length === 0) {
@@ -574,7 +586,7 @@ function sanitizeValue(
       replace(frames[frames.length - 1], copy);
       continue;
     }
-    const [key, child] = frame.items ? [frame.next, frame.items[frame.next]] : frame.entries[frame.next];
+    const [key, child] = "items" in frame ? [frame.next, frame.items[frame.next]] : frame.entries[frame.next];
     if (child === null || (typeof child !== "string" && typeof child !== "object")) {
       // Not written: a hole of an array stays one
       frame.next++;
@@ -588,7 +600,7 @@ function sanitizeValue(
       try {
         text = sanitizeText(child, getMode(path), options, state);
       } catch (err) {
-        const keys = frames.map(({ items, entries, next }) => (items ? next : entries[next][0]));
+        const keys = frames.map(f => ("items" in f ? f.next : f.entries[f.next][0]));
         throw atMarkdownAttribute(err, keys.join("."));
       }
       replace(frame, text);
@@ -735,7 +747,7 @@ function isTextSchema(schema: any, root: any): boolean {
     );
   }
   const types = Array.isArray(schema.type) ? schema.type : [schema.type];
-  return types.includes("string") && types.every(type => type === "string" || type === "null");
+  return types.includes("string") && types.every((type: unknown) => type === "string" || type === "null");
 }
 
 /**
@@ -813,7 +825,7 @@ export function getSanitizeModes(schema: any, root: any = schema): SanitizeModes
     const mode: string | undefined = own ?? node[SANITIZE_KEYWORD] ?? inherited;
     if (isTextSchema(node, root)) {
       // The root of an input is never a text: only a property, an item or a record value has a mode
-      if (SANITIZE_MODES.includes(mode) && path.length > 0) {
+      if (mode !== undefined && SANITIZE_MODES.includes(mode) && path.length > 0) {
         modes[path.join(".")] ??= mode;
       }
       return;

@@ -386,10 +386,43 @@ function pathsOf(packages) {
 }
 
 /**
+ * Match a subpath against a package's `exports` map, supporting exact keys and `*` patterns.
+ *
+ * @param exportsMap - normalized `exports` map (keys start with `.`)
+ * @param subpath - subpath starting with `.`
+ * @returns `{ exact: boolean, target: unknown }` or `undefined` when not exported
+ */
+function matchExport(exportsMap, subpath) {
+  if (Object.prototype.hasOwnProperty.call(exportsMap, subpath)) {
+    return { exact: true, target: exportsMap[subpath] };
+  }
+  for (const [pattern, rawTarget] of Object.entries(exportsMap)) {
+    const star = pattern.indexOf("*");
+    if (star === -1) continue;
+    const prefix = pattern.slice(0, star);
+    const suffix = pattern.slice(star + 1);
+    if (subpath.startsWith(prefix) && subpath.endsWith(suffix) && subpath.length >= prefix.length + suffix.length) {
+      const matched = subpath.slice(prefix.length, subpath.length - suffix.length);
+      const expand = value => {
+        if (typeof value === "string") return value.replace(/\*/g, matched);
+        if (value && typeof value === "object") {
+          const out = {};
+          for (const [k, v] of Object.entries(value)) out[k] = expand(v);
+          return out;
+        }
+        return value;
+      };
+      return { exact: false, target: expand(rawTarget) };
+    }
+  }
+  return undefined;
+}
+
+/**
  * Check that an import of a file of a package can be loaded by Node.
  *
- * The compiler resolves `@webda/core/lib/test` to its `index.d.ts`, while Node refuses to import a directory and a
- * file without its extension.
+ * The compiler resolves a directory like `@webda/core/lib/sealed` to its `index.d.ts`, while Node refuses to import
+ * a directory and a file without its extension unless mapped by an exact `exports` entry.
  *
  * @param specifier - the imported module
  * @param packages - folder by package name
@@ -402,14 +435,23 @@ function checkSubpath(specifier, packages) {
   if (!folder) return `package ${match[1]} does not exist`;
   if (!match[2]) return undefined;
   const manifest = JSON.parse(fs.readFileSync(path.join(folder, "package.json"), "utf8"));
+  let relativePath = match[2];
   if (manifest.exports) {
-    return exportsOf(manifest)[`.${match[2]}`] ? undefined : `${match[1]} does not export ".${match[2]}"`;
+    const resolved = matchExport(exportsOf(manifest), `.${match[2]}`);
+    if (!resolved) return `${match[1]} does not export ".${match[2]}"`;
+    if (resolved.exact) return undefined;
+    const target =
+      typeof resolved.target === "string"
+        ? resolved.target
+        : resolved.target?.import || resolved.target?.default || resolved.target?.types;
+    if (typeof target !== "string") return undefined;
+    relativePath = target.startsWith(".") ? target.slice(1) : target;
   }
-  const file = path.join(folder, match[2]);
+  const file = path.join(folder, relativePath);
   if (fs.existsSync(file) && fs.statSync(file).isDirectory()) {
-    return `"${specifier}" is a directory: Node does not import a directory, name the file (${match[2].substring(1)}/index.js)`;
+    return `"${specifier}" is a directory: Node does not import a directory, name the file (${relativePath.substring(1)}/index.js)`;
   }
-  if (!/\.(js|json|mjs|cjs)$/.test(match[2])) return `"${specifier}" needs the extension of the file`;
+  if (!/\.(js|json|mjs|cjs)$/.test(relativePath)) return `"${specifier}" needs the extension of the file`;
   const declaration = file.replace(/\.(m|c)?js$/, ".d.$1ts");
   return fs.existsSync(file) || fs.existsSync(declaration) ? undefined : `"${specifier}" does not exist`;
 }

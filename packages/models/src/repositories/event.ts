@@ -792,8 +792,7 @@ export class EventRepository<T extends ModelClass = any> extends AbstractReposit
       if (!excludeListeners) {
         this.events.clear();
       }
-      // @ts-ignore
-      this.repository[WEBDA_TEST].clear();
+      (this.repository as unknown as { [WEBDA_TEST]: { clear(): void } })[WEBDA_TEST].clear();
     }
   };
 }

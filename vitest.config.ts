@@ -11,8 +11,10 @@
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { defineConfig } from "vitest/config";
+import { webdaWorkspaceSources } from "./vitest.workspace-sources.mjs";
 
 const root = import.meta.dirname;
+const workspaceSourcesPlugin = webdaWorkspaceSources(root);
 const projects = [];
 for (const group of ["packages", "sample-apps"]) {
   for (const directory of readdirSync(join(root, group)).sort()) {
@@ -23,6 +25,7 @@ for (const group of ["packages", "sample-apps"]) {
     if (JSON.parse(readFileSync(join(path, "package.json"), "utf8")).scripts?.test !== "vitest run") continue;
     projects.push({
       extends: config,
+      plugins: [workspaceSourcesPlugin],
       test: {
         name: directory,
         root: path,

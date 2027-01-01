@@ -2263,7 +2263,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
   ): Promise<boolean> {
     if (context.isGlobalContext()) return true;
     if (!task.allow) return (await instance.canAct(context, "signal")) === true;
-    return task.allow.includes(context.getCurrentUserId());
+    return task.allow.includes(context.getCurrentUserId() as string);
   }
 
   /**

@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import tseslint from "typescript-eslint";
@@ -7,7 +7,28 @@ import unusedImports from "eslint-plugin-unused-imports";
 import jsdoc from "eslint-plugin-jsdoc";
 
 const webdaPluginPath = new URL("./packages/eslint-plugin/lib/index.js", import.meta.url);
-if (!existsSync(webdaPluginPath)) {
+const webdaPluginSrcDir = fileURLToPath(new URL("./packages/eslint-plugin/src", import.meta.url));
+function pluginNeedsBuild() {
+  if (!existsSync(webdaPluginPath)) return true;
+  const builtMtime = statSync(webdaPluginPath).mtimeMs;
+  const walk = dir => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) {
+        if (walk(full)) return true;
+      } else if (
+        entry.name.endsWith(".ts") &&
+        !entry.name.endsWith(".spec.ts") &&
+        statSync(full).mtimeMs > builtMtime
+      ) {
+        return true;
+      }
+    }
+    return false;
+  };
+  return walk(webdaPluginSrcDir);
+}
+if (pluginNeedsBuild()) {
   const lockDir = new URL("./packages/eslint-plugin/.build-lock", import.meta.url);
   let acquired = false;
   try {
@@ -23,7 +44,7 @@ if (!existsSync(webdaPluginPath)) {
   }
   if (acquired) {
     try {
-      if (!existsSync(webdaPluginPath)) {
+      if (pluginNeedsBuild()) {
         const tscBin = fileURLToPath(
           new URL("./packages/eslint-plugin/node_modules/typescript/bin/tsc", import.meta.url)
         );
@@ -52,6 +73,7 @@ export default [
       "packages/content-mapper/test/**",
       "packages/compiler/other.ts",
       "**/.webda.d.ts",
+      "**/.webda/module.d.ts",
       "packages/cloudevents/src/models/filters/sql/CESQL*.ts",
       "packages/ql/src/WebdaQL*.ts",
       "docs/**"

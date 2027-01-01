@@ -1,5 +1,10 @@
 import { APIGateway } from "@aws-sdk/client-api-gateway";
-import { CloudFormation } from "@aws-sdk/client-cloudformation";
+import {
+  Change,
+  CloudFormation,
+  CreateChangeSetCommandInput,
+  ListStackResourcesCommandOutput
+} from "@aws-sdk/client-cloudformation";
 import { Command, Deployer, useApplication, useRouter, WebdaError } from "@webda/core";
 import * as fs from "node:fs";
 import * as path from "node:path";
@@ -481,12 +486,12 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
 
     // Ensure S3 bucket exist
     this.log("DEBUG", "Check assets bucket", AssetsBucket);
-    await this.createBucket(AssetsBucket);
+    await this.createBucket(AssetsBucket!);
 
     // Export the OpenAPI definition
     const openapi = await this.completeOpenAPI(useRouter().exportOpenAPI(false));
-    this.openapiS3Object = this.getStringified(openapi, this.resources.OpenAPIFileName);
-    await this.putFilesOnBucket(AssetsBucket, [this.openapiS3Object]);
+    this.openapiS3Object = this.getStringified(openapi, this.resources.OpenAPIFileName!);
+    await this.putFilesOnBucket(AssetsBucket!, [this.openapiS3Object]);
     // If APIGatewayImportOpenApi update REST API
     if (this.resources.APIGatewayImportOpenApi) {
       this.log("INFO", "Importing open api");
@@ -504,7 +509,7 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
     }
 
     // Add any static
-    for (const info of this.resources.Statics) {
+    for (const info of this.resources.Statics!) {
       this.log("TRACE", "Add Static Resource", info.DomainName);
       await this.createStatic(info);
     }
@@ -515,8 +520,8 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
    * Upload any asset to bucket
    */
   async uploadStatics(): Promise<void> {
-    for (const { Source, AssetsPath } of this.resources.Statics) {
-      await this.putFolderOnBucket(this.resources.AssetsBucket, useApplication().getPath(Source), AssetsPath);
+    for (const { Source, AssetsPath } of this.resources.Statics!) {
+      await this.putFolderOnBucket(this.resources.AssetsBucket!, useApplication().getPath(Source), AssetsPath);
     }
   }
 
@@ -525,7 +530,7 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
    *
    * @param info - the static website
    */
-  async createStatic(info: CloudFormationDeployerParameters["Statics"][0]): Promise<void> {
+  async createStatic(info: NonNullable<CloudFormationDeployerParameters["Statics"]>[number]): Promise<void> {
     const { DomainName, CloudFront, Bucket } = info;
     const resPrefix = `Static${DomainName.replace(/\./g, "")}`;
     if (Bucket) {
@@ -573,13 +578,13 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
    * Copy the CloudFormation template to the Assets bucket
    */
   async sendCloudFormationTemplate(): Promise<void> {
-    const res = this.getStringified(this.template, this.resources.FileName);
+    const res = this.getStringified(this.template, this.resources.FileName!);
     this.result.CloudFormation = {
       Bucket: this.resources.AssetsBucket,
       Key: res.key
     };
     this.result.CloudFormationContent = res.src.toString();
-    await this.putFilesOnBucket(this.resources.AssetsBucket, [res]);
+    await this.putFilesOnBucket(this.resources.AssetsBucket!, [res]);
   }
 
   /**
@@ -669,7 +674,7 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
    * @returns the changeset
    */
   async createCloudFormationChangeSet(cloudformation: CloudFormation): Promise<any> {
-    const changeSetParams = {
+    const changeSetParams: CreateChangeSetCommandInput = {
       ...this.resources.StackOptions,
       StackName: this.resources.StackName,
       ChangeSetName: "WebdaCloudFormationDeployer",
@@ -685,7 +690,7 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
         ...changeSetParams,
         ChangeSetType: update
       });
-    } catch (err) {
+    } catch (err: any) {
       if (err.message.endsWith(" is in ROLLBACK_COMPLETE state and can not be updated.")) {
         this.log("WARN", "Deleting buguous stack");
         await this.deleteCloudFormation();
@@ -704,7 +709,7 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
             const res = await cloudformation.describeStacks({
               StackName: this.resources.StackName
             });
-            if (res.Stacks.length === 0) {
+            if (res.Stacks!.length === 0) {
               // If it disapeared, recreate
               changeSet = await cloudformation.createChangeSet({
                 ...changeSetParams,
@@ -713,7 +718,7 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
               resolve();
               return true;
             }
-            if (res.Stacks[0].StackStatus.endsWith("COMPLETE")) {
+            if (res.Stacks![0].StackStatus!.endsWith("COMPLETE")) {
               changeSet = await cloudformation.createChangeSet({
                 ...changeSetParams,
                 ChangeSetType: update
@@ -781,18 +786,20 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
       }
       return;
     }
-    changes.Changes.filter(j => j.Type === "Resource").forEach(({ ResourceChange: info }) =>
-      this.log(
-        "INFO",
-        `${info.Action.toUpperCase().padEnd(38)} ${info.ResourceType.padEnd(30)} ${info.LogicalResourceId}`
-      )
-    );
+    changes
+      .Changes!.filter((j: Change) => j.Type === "Resource")
+      .forEach(({ ResourceChange: info }: Change) =>
+        this.log(
+          "INFO",
+          `${info!.Action!.toUpperCase().padEnd(38)} ${info!.ResourceType!.padEnd(30)} ${info!.LogicalResourceId}`
+        )
+      );
     this.log("INFO", "Executing Change Set");
     let lastEvent = (
       await cloudformation.describeStackEvents({
         StackName: this.resources.StackName
       })
-    ).StackEvents.shift();
+    ).StackEvents!.shift();
     await cloudformation.executeChangeSet({
       ChangeSetName: "WebdaCloudFormationDeployer",
       StackName: this.resources.StackName
@@ -806,14 +813,14 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
         await cloudformation.describeStackEvents({
           StackName: this.resources.StackName
         })
-      ).StackEvents;
+      ).StackEvents!;
       let display = !lastEvent;
       let event;
       while ((event = events.pop())) {
         if (display) {
           this.log(
             "INFO",
-            `${event.ResourceStatus.padEnd(38)} ${event.ResourceType.padEnd(30)} ${event.LogicalResourceId}`
+            `${event.ResourceStatus!.padEnd(38)} ${event.ResourceType!.padEnd(30)} ${event.LogicalResourceId}`
           );
           lastEvent = event;
           if (
@@ -826,7 +833,7 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
             Timeout = false;
             break;
           }
-        } else if (event.EventId === lastEvent.EventId) {
+        } else if (event.EventId === lastEvent!.EventId) {
           display = true;
         }
       }
@@ -846,17 +853,17 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
     https://stackoverflow.com/questions/41423439/cloudformation-doesnt-deploy-to-api-gateway-stages-on-update
     */
     if (this.resources.APIGateway) {
-      let NextToken = undefined;
-      let stageName;
-      let restApiId;
+      let NextToken: string | undefined = undefined;
+      let stageName: string | undefined;
+      let restApiId: string | undefined;
       // Retrieve resources
       do {
-        const res = await cloudformation.listStackResources({
+        const res: ListStackResourcesCommandOutput = await cloudformation.listStackResources({
           StackName: this.resources.StackName,
           NextToken
         });
         NextToken = res.NextToken;
-        res.StackResourceSummaries.forEach(resource => {
+        res.StackResourceSummaries!.forEach(resource => {
           if (resource.ResourceType === "AWS::ApiGateway::Stage") {
             stageName = resource.PhysicalResourceId;
           } else if (resource.ResourceType === "AWS::ApiGateway::RestApi") {
@@ -888,9 +895,9 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
     for (const service of this.getApplicationServices()) {
       if (typeof (<any>service).getCloudFormation === "function") {
         const res = (<CloudFormationContributor>(<any>service)).getCloudFormation(this);
-        for (const j in res) {
+        for (const [j, value] of Object.entries(res)) {
           // Logical ids are alphanumeric
-          this.template.Resources[`Service${service.getName()}${j}`.replace(/[^A-Za-z0-9]/g, "")] = res[j];
+          this.template.Resources[`Service${service.getName()}${j}`.replace(/[^A-Za-z0-9]/g, "")] = value;
         }
       }
     }
@@ -1023,24 +1030,23 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
    * Add the API Gateway custom domain
    */
   async APIGatewayDomain(): Promise<void> {
+    const domain = this.resources.APIGatewayDomain!;
     let region;
-    if (this.resources.APIGatewayDomain.EndpointConfiguration) {
-      if (this.resources.APIGatewayDomain.EndpointConfiguration.Types.indexOf("EDGE") >= 0) {
+    if (domain.EndpointConfiguration) {
+      if (domain.EndpointConfiguration.Types.indexOf("EDGE") >= 0) {
         region = "us-east-1";
       }
     } else {
       region = "us-east-1";
     }
-    if (!this.resources.APIGatewayDomain.CertificateArn) {
-      this.resources.APIGatewayDomain.CertificateArn = (
-        await this.getCertificate(this.resources.APIGatewayDomain.DomainName, region)
-      ).CertificateArn;
+    if (!domain.CertificateArn) {
+      domain.CertificateArn = (await this.getCertificate(domain.DomainName, region)).CertificateArn;
     }
 
     this.template.Resources.APIGatewayDomain = {
       Type: "AWS::ApiGateway::DomainName",
       Properties: {
-        ...this.resources.APIGatewayDomain,
+        ...domain,
         Tags: this.getDefaultTags("APIGatewayDomain")
       }
     };
@@ -1056,7 +1062,7 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
     // Should do conditional with RegionalDomainName/RegionalHostedZoneId
     await this.createCloudFormationDNSEntry(
       { "Fn::GetAtt": ["APIGatewayDomain", "DistributionDomainName"] },
-      this.resources.APIGatewayDomain.DomainName,
+      domain.DomainName,
       { "Fn::GetAtt": ["APIGatewayDomain", "DistributionHostedZoneId"] }
     );
   }
@@ -1065,7 +1071,7 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
    * Add the IAM policy of the application
    */
   async Policy(): Promise<void> {
-    const PolicyDocument = await this.getPolicyDocument(this.resources.Policy.PolicyDocument.Statement);
+    const PolicyDocument = await this.getPolicyDocument(this.resources.Policy!.PolicyDocument.Statement);
     this.template.Resources.Policy = {
       Type: "AWS::IAM::Policy",
       Properties: {
@@ -1083,7 +1089,7 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
   addAssumeRolePolicyStatement(...statements: any[]): void {
     // If we have a Role generation only
     if (this.resources.Role) {
-      this.resources.Role.AssumeRolePolicyDocument.Statement.push(...statements);
+      this.resources.Role.AssumeRolePolicyDocument!.Statement.push(...statements);
     }
   }
 
@@ -1148,9 +1154,9 @@ export class CloudFormationDeployer<T extends CloudFormationDeployerParameters =
    */
   async generateLambdaPackage(): Promise<{ S3Bucket: string; S3Key: string }> {
     const { AssetsBucket: S3Bucket, LambdaPackager, AssetsPrefix = "", KeepPackage = false } = this.resources;
-    const { zipPath } = await this.buildLambdaPackage(LambdaPackager);
+    const { zipPath } = await this.buildLambdaPackage(LambdaPackager!);
     const result = {
-      S3Bucket,
+      S3Bucket: S3Bucket!,
       S3Key: AssetsPrefix + path.basename(zipPath)
     };
     // Copy package to S3

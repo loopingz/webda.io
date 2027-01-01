@@ -90,8 +90,8 @@ export function useDynamicService<T = Service>(name: string): T {
  * @returns the result
  */
 export function useModelMetadata(name: string | Model | ModelClass): ModelMetadata {
-  if (name["Metadata"]) {
-    return name["Metadata"];
+  if (name && typeof name !== "string" && "Metadata" in name && name.Metadata) {
+    return name.Metadata as ModelMetadata;
   }
   return useModel(name as string | Model)?.Metadata;
 }

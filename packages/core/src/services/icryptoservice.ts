@@ -173,7 +173,7 @@ export class CryptoServiceParameters extends ServiceParameters {
    */
   load(params: any = {}): this {
     super.load(params);
-    if (!(this.symetricKeyLength >= 128)) {
+    if (!(this.symetricKeyLength! >= 128)) {
       throw new Error("symetricKeyLength must be 128 bits at least");
     }
     this.asymetricOptions ??= {};

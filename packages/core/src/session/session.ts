@@ -165,7 +165,7 @@ export class Session {
   /**
    * Session uuid
    */
-  uuid: string;
+  uuid?: string;
   /**
    * User id
    */
@@ -173,12 +173,12 @@ export class Session {
   /**
    * Ident used
    */
-  identUsed: string;
+  identUsed?: string;
 
   /**
    * User current roles
    */
-  roles: string[];
+  roles?: string[];
 
   /**
    * Results of the `@SessionCache()` methods, by object then by call, for a session kept on the server
@@ -418,24 +418,25 @@ export class Session {
    * @returns this for chaining
    */
   getProxy(): this {
-    const proxyHandler = {
-      set: (obj: this, property: string, value: any) => {
+    const proxyHandler: ProxyHandler<Record<PropertyKey, any>> = {
+      set: (obj, property, value) => {
         this.changed = true;
         obj[property] = value;
         return true;
       },
-      deleteProperty: (obj: this, property: string) => {
+      deleteProperty: (obj, property) => {
         this.changed = true;
         return Reflect.deleteProperty(obj, property);
       },
-      get: (obj: this, property: string) => {
-        if (obj[property] !== null && typeof obj[property] === "object") {
-          return new Proxy(obj[property], proxyHandler);
+      get: (obj, property) => {
+        const value = obj[property];
+        if (value !== null && typeof value === "object") {
+          return new Proxy(value, proxyHandler);
         }
-        return obj[property];
+        return value;
       }
     };
-    const proxy = new Proxy(this, proxyHandler);
+    const proxy = new Proxy(this as Record<PropertyKey, any>, proxyHandler) as this;
     const credential = credentials.get(this);
     if (credential) {
       credentials.set(proxy, credential);

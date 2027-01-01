@@ -107,12 +107,16 @@ export function createGatewayHttpContext(
     }
   }
   const origin = resolveRequestOrigin(request.connection, headers, proxies.isTrusted);
-  return new HttpContext(
+  const httpContext = new HttpContext(
     origin.host,
     <HttpMethodType>request.method,
     request.uri,
     origin.scheme,
     origin.port,
     headers as Record<string, string | string[]>
-  ).setClientIp(origin.clientIp);
+  );
+  if (origin.clientIp) {
+    httpContext.setClientIp(origin.clientIp);
+  }
+  return httpContext;
 }

@@ -43,7 +43,9 @@ export function runWithin<T>(timeout: number, callback: () => T, expired: () => 
   try {
     return SCRIPT.runInContext(clockContext, { timeout });
   } catch (err) {
-    throw err?.code === "ERR_SCRIPT_EXECUTION_TIMEOUT" ? expired() : err;
+    throw err && typeof err === "object" && "code" in err && err.code === "ERR_SCRIPT_EXECUTION_TIMEOUT"
+      ? expired()
+      : err;
   } finally {
     clockContext.run = undefined;
   }

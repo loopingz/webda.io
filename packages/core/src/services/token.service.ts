@@ -303,7 +303,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
     family: string = getUuid("base64"),
     options: IssueOptions = {}
   ): Promise<IssuedTokens & { family: string }> {
-    if (!session.isLogged()) {
+    if (!session.isLogged() || !session.userId) {
       throw new TokenInvalid("Session is not fully authenticated");
     }
     const scope = options.scope ? formatScope(options.scope) : undefined;
@@ -341,7 +341,7 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
     session.refreshFamily = family;
     const claims: AccessClaims = {
       sub: session.userId,
-      ident: session.identUsed,
+      ident: session.identUsed!,
       provider: session.provider,
       amr: session.getPersistentAmr(),
       roles: session.roles,
@@ -447,17 +447,22 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
       ...(refreshFamily ? [`fam:${refreshFamily}`] : []),
       ...(userId ? [`user:${userId}`] : [])
     ]);
-    const missing = [...new Set(keys.flat())].filter(
-      key => !(this.revocationHits.get(key)?.until > start) && !(this.revocationMisses.get(key) > start)
-    );
+    const missing = [...new Set(keys.flat())].filter(key => {
+      const hitUntil = this.revocationHits.get(key)?.until;
+      const missUntil = this.revocationMisses.get(key);
+      return !(hitUntil !== undefined && hitUntil > start) && !(missUntil !== undefined && missUntil > start);
+    });
     const answers = readInGroups(missing, async group => {
       const now = Date.now();
       const entries: RevokedAccess[] = await readMany(RevokedAccess.getRepository(), group);
       entries.forEach((entry, i) => {
         if (entry && entry.expiresAt > now) {
           this.cacheHit(group[i], entry);
-        } else if (!(this.revocationHits.get(group[i])?.until > now)) {
-          this.revocationMisses.set(group[i], now + ttl * 1000);
+        } else {
+          const hitUntil = this.revocationHits.get(group[i])?.until;
+          if (!(hitUntil !== undefined && hitUntil > now)) {
+            this.revocationMisses.set(group[i], now + ttl * 1000);
+          }
         }
       });
       return entries;
@@ -794,7 +799,9 @@ export class TokenService<T extends TokenServiceParameters = TokenServiceParamet
     now: number
   ): Promise<{ ok: boolean; record?: ReadOnly<RefreshToken> }> {
     const grace = this.parameters.refreshGrace * 1000;
-    if (!(grace > 0) || !stored.successor || now - stored.rotatedAt > grace) return { ok: false };
+    if (!(grace > 0) || !stored.successor || stored.rotatedAt === undefined || now - stored.rotatedAt > grace) {
+      return { ok: false };
+    }
     const ref = RefreshToken.ref({ hash: stored.successor } as any);
     if (!(await ref.exists())) return { ok: true };
     const record = await ref.get();

@@ -150,7 +150,7 @@ export function normalizeOpenAPI(
   const schemas: Record<string, any> = openapi.components?.schemas ?? {};
   const names = validNames(Object.keys(schemas));
   const renamed: Record<string, any> = {};
-  for (const [name, schema] of Object.entries(schemas)) renamed[names.get(name)] = schema;
+  for (const [name, schema] of Object.entries(schemas)) renamed[names.get(name)!] = schema;
   const resolve = (node: any) => {
     if (!node || typeof node !== "object") return;
     if (typeof node.$ref === "string" && node.$ref.startsWith(PREFIX)) {

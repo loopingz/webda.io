@@ -197,7 +197,9 @@ class CheckPlan {
     if (due.length === 0) {
       return;
     }
-    const known = due.filter(live => live.credential !== undefined);
+    const known = due.filter(
+      (live): live is LiveSession & { credential: SessionCredential } => live.credential !== undefined
+    );
     const ready = new Map<LiveSession, Promise<void>>();
     let failure: any;
     try {
@@ -644,7 +646,7 @@ export async function whileSessionLives<R>(
   },
   run: () => Promise<R>
 ): Promise<R> {
-  let stop: () => void;
+  let stop: (() => void) | undefined;
   const over = new Promise<never>((_, reject) => {
     stop = watchSession(
       context,
@@ -655,7 +657,7 @@ export async function whileSessionLives<R>(
       async () => {
         if (context.isCancelled) {
           // Nobody reads the stream anymore, whenever its operation notices
-          stop();
+          stop?.();
           return;
         }
         await context.getExtension(OPERATION_RENEWAL)?.();
@@ -667,7 +669,7 @@ export async function whileSessionLives<R>(
   try {
     return await Promise.race([run(), over]);
   } finally {
-    stop();
+    stop?.();
   }
 }
 

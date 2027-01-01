@@ -50,16 +50,16 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
   /**
    * Output
    */
-  protected _body: string | Buffer;
+  protected _body?: string | Buffer;
 
   /**
    * Loaded user if exist
    */
-  private user: IUser;
+  private user?: IUser;
   /**
    * Id of the user `user` was read for
    */
-  private userOf: string;
+  private userOf?: string;
 
   /**
    * Parameters
@@ -70,14 +70,15 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
    * @ignore
    * Used by Webda framework to set the body, session and output stream if known
    */
-  constructor(stream: Writable = undefined) {
+  constructor(stream?: Writable) {
     super();
     this.extensions = {};
     this._promises = [];
     this._body = undefined;
-    this._stream = stream;
     if (stream === undefined) {
       this.createStream();
+    } else {
+      this._stream = stream;
     }
     this.parameters = <any>{};
   }
@@ -123,7 +124,7 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
    * @returns the result
    */
   public parameter(name: string, defaultValue: any = undefined): any {
-    return this.getParameters()[name] ?? defaultValue;
+    return (this.getParameters() as Record<string, any>)[name] ?? defaultValue;
   }
 
   /**
@@ -163,7 +164,7 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
    * Register a promise with the context
    * @param promise - the promise to add
    */
-  addAsyncRequest(promise) {
+  addAsyncRequest(promise: Promise<any>) {
     this._promises.push(promise);
   }
 
@@ -171,7 +172,7 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
    * Get output as string, if a OutputStream is provided it will returned null
    * @returns the result string
    */
-  getOutput(): string {
+  getOutput(): string | undefined {
     const streamed = this.getStreamedOutput();
     if (streamed) {
       return streamed.toString();
@@ -300,7 +301,7 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
   /**
    * @override
    */
-  getRawStream(): Readable {
+  getRawStream(): Readable | undefined {
     return undefined;
   }
 
@@ -410,19 +411,19 @@ export class OperationContext<Input = any, Parameters = any, Output = any> exten
    * @param refresh - whether to refresh
    * @returns the result
    */
-  async getCurrentUser<K extends IUser>(refresh: boolean = false): Promise<K> {
-    if (!this.getCurrentUserId()) {
+  async getCurrentUser<K extends IUser>(refresh: boolean = false): Promise<K | undefined> {
+    const userId = this.getCurrentUserId();
+    if (!userId) {
       return undefined;
     }
     // Caching the answer, for the user it was read for
-    const userId = this.getCurrentUserId();
     if (!this.user || refresh || (this.userOf !== undefined && this.userOf !== userId)) {
       await runAsSystem(async () => {
         this.user = await useUserResolver().resolve(userId);
       });
       this.userOf = userId;
     }
-    return <K>this.user;
+    return <K | undefined>this.user;
   }
 
   /**

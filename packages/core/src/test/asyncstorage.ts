@@ -13,9 +13,8 @@ export class WebdaAsyncStorageTest extends WebdaTest {
    * @param callback - the callback function
    * @returns the result
    */
-  wrap(type: "beforeAll" | "test" | "afterAll", callback: CallbackOptionallyAsync) {
-    // @ts-ignore
-    global.it ??= () => {};
+  wrap(type: "beforeAll" | "test" | "afterAll", callback: CallbackOptionallyAsync): Promise<void> {
+    (globalThis as Record<string, unknown>).it ??= () => {};
     if (type === "beforeAll") {
       return <Promise<void>>runWithInstanceStorage(this.instanceStorage, async () => {
         await callback();
@@ -23,10 +22,9 @@ export class WebdaAsyncStorageTest extends WebdaTest {
       });
     } else if (type === "afterAll") {
       return <Promise<void>>runWithInstanceStorage(this.instanceStorage, callback);
-    } else if (type === "test") {
-      return <Promise<void>>runWithInstanceStorage(this.instanceStorage, async () => {
-        await callback();
-      });
     }
+    return <Promise<void>>runWithInstanceStorage(this.instanceStorage, async () => {
+      await callback();
+    });
   }
 }

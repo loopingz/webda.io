@@ -84,7 +84,11 @@ test("an import names a package, and a file that Node can load", () => {
   assert.equal(checkSubpath("@webda/core", packages), undefined);
   assert.equal(checkSubpath("vitest", packages), undefined);
   assert.match(checkSubpath("@webda/nope", packages), /does not exist/);
-  assert.match(checkSubpath("@webda/core/lib/test", packages), /directory|extension/);
+  assert.equal(checkSubpath("@webda/core/test", packages), undefined);
+  assert.equal(checkSubpath("@webda/core/lib/test", packages), undefined);
+  assert.equal(checkSubpath("@webda/core/lib/test/index.js", packages), undefined);
+  assert.match(checkSubpath("@webda/core/lib/sealed", packages), /directory|extension/);
+  assert.match(checkSubpath("@webda/core/nope", packages), /does not export/);
   assert.match(checkSubpath("@webda/offline/nope", packages), /does not export/);
   assert.equal(checkSubpath("@webda/offline/client", packages), undefined);
 });
@@ -163,7 +167,7 @@ test("the imports of a block that is not checked are still checked", { skip: !bu
   const problems = problemsOf(
     [
       "no-check",
-      'import { Nope } from "@webda/core";\nimport { useSchemaDefaults } from "@webda/core/lib/test";\nnot typescript at all('
+      'import { Nope } from "@webda/core";\nimport { sealValue } from "@webda/core/lib/sealed";\nnot typescript at all('
     ],
     [
       "no-check",

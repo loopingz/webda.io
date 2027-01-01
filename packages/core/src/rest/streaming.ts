@@ -76,7 +76,7 @@ async function streamOperation(
       throw err;
     }
     const status = getErrorStatus(err);
-    const clientError = (status >= 400 && status < 500) || err instanceof SessionUnverified;
+    const clientError = (status !== undefined && status >= 400 && status < 500) || err instanceof SessionUnverified;
     if (!clientError) useLog("ERROR", `[REST ${operationId}] streamed operation threw:`, err);
     await stream.writeError(clientError ? String(err.message ?? "Error") : "Internal server error", status || 500);
     return stream.finish();

@@ -67,18 +67,23 @@ import { useOperationTransaction } from "../core/transactions.js";
 const READ_GROUP = Symbol.for("webda.readGroup");
 
 /**
+ * Object carrying an optional read group reference under {@link READ_GROUP}
+ */
+type ReadGroupCarrier = { [READ_GROUP]?: object };
+
+/**
  * Group the reads of a context with those of the request it serves: a transport that runs several operations for one
  * request, each with its own context (GraphQL), still reads their objects together
  * @param context - the context of one operation
  * @param request - the context of the request
  */
 export function shareReadGroup(context: object, request: object): void {
-  context[READ_GROUP] = request[READ_GROUP] ?? request;
+  (context as ReadGroupCarrier)[READ_GROUP] = (request as ReadGroupCarrier)[READ_GROUP] ?? request;
 }
 
 setReadGroupScope(() => {
   const context = useContext();
-  return [context?.[READ_GROUP] ?? context, useOperationTransaction()];
+  return [(context as ReadGroupCarrier | undefined)?.[READ_GROUP] ?? context, useOperationTransaction()];
 });
 
 export { AlreadyExistsError, StoreNotFoundError, UpdateConditionFailError } from "@webda/models";
@@ -417,9 +422,7 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
     this._models[0] = model;
   }
   /**
-   * Add metrics counter
-   * ' UNION SELECT name, tbl_name as email, "" as col1, "" as col2, "" as col3, "" as col4, "" as col5, "" as col6, "" as col7, "" as col8 FROM sqlite_master --
-   * {"email":"' UNION SELECT name as profileImage, tbl_name as email, '' AS column3 FROM sqlite_master --","password":"we"}
+   * Store metrics counters and query latency histogram
    */
   declare metrics: {
     operations_total: Counter;
@@ -505,7 +508,7 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
             `${currentStore.getName()} serves it, keep it in one store only`
         );
       }
-      modelStores.set(useModelId(model), currentStore);
+      modelStores.set(useModelId(model)!, currentStore);
       if (!storeModels.has(currentStore)) storeModels.set(currentStore, []);
       storeModels.get(currentStore)!.push(model);
       // Register the repository
@@ -536,7 +539,7 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
         try {
           const m = useModel(id);
           const resolvedId = useModelId(m);
-          return modelStores.get(resolvedId) ?? (m as any).getRepository?.()?._store;
+          return (resolvedId ? modelStores.get(resolvedId) : undefined) ?? (m as any).getRepository?.()?._store;
         } catch {
           return undefined;
         }
@@ -765,7 +768,10 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
       await this.checkStoredTypes();
     } catch (err) {
       // The check informs, it never fails startup
-      this.log("WARN", `Cannot check the stored types of ${this.getName()}: ${err?.message ?? err}`);
+      this.log(
+        "WARN",
+        `Cannot check the stored types of ${this.getName()}: ${err instanceof Error ? err.message : err}`
+      );
     }
     return this;
   }
@@ -1355,7 +1361,7 @@ abstract class Store<K extends StoreParameters = StoreParameters, E extends Stor
    */
   handleModel(model: ModelClass | Model): number {
     const name = useModelId(model);
-    return this._modelsHierarchy[name] ?? -1;
+    return name !== undefined ? (this._modelsHierarchy[name] ?? -1) : -1;
   }
 
   /**

@@ -283,10 +283,9 @@ export interface DryRunResult {
 // @Bean to declare as a Singleton service
 export function Bean(constructor: Function) {
   const name = constructor.name;
-  // @ts-ignore
-  process.webdaBeans ??= {};
-  // @ts-ignore
-  process.webdaBeans[name] = constructor;
+  const webdaProcess = process as NodeJS.Process & { webdaBeans?: Record<string, Function> };
+  webdaProcess.webdaBeans ??= {};
+  webdaProcess.webdaBeans[name] = constructor;
 }
 
 /**

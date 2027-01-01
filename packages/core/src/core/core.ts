@@ -328,7 +328,8 @@ export class Core implements ICore {
       return;
     } catch (err) {
       // A schema that cannot be used is reported the same way
-      errors = err.errors ?? [{ message: err.message }];
+      const validationErr = err as { errors?: typeof errors; message?: string };
+      errors = validationErr.errors ?? [{ message: validationErr.message }];
     }
     const issues = errors
       .filter(({ instancePath = "", keyword }) => {
@@ -421,7 +422,7 @@ export class Core implements ICore {
    */
   getBinaryStore<T extends Model>(modelOrConstructor: ModelClass<T> | T | string, attribute: string): AbstractService {
     return this.getBinaryStoreCached(
-      typeof modelOrConstructor === "string" ? modelOrConstructor : useModelId(modelOrConstructor),
+      typeof modelOrConstructor === "string" ? modelOrConstructor : (useModelId(modelOrConstructor) ?? ""),
       attribute
     );
   }
@@ -498,7 +499,7 @@ export class Core implements ICore {
    * into every one of them, they are not a key of it.
    * @returns the application parameters
    */
-  getParameters(): Configuration["parameters"] {
+  getParameters(): NonNullable<Configuration["parameters"]> {
     return this.applicationParameters ?? this.applicationConfiguration?.parameters ?? {};
   }
 
@@ -529,8 +530,9 @@ export class Core implements ICore {
       // The next init() adds its parameters.with() callbacks again
       await Parameters.forget(parameters, watching);
       this.initErrors[service] = err;
-      this.log("ERROR", "Init service " + service + " failed: " + err.message);
-      this.log("TRACE", err.stack);
+      const error = err as { message?: string; stack?: string };
+      this.log("ERROR", "Init service " + service + " failed: " + error?.message);
+      this.log("TRACE", error?.stack);
       // The application must not start without it
       if (err instanceof WebdaError.FatalInitError) throw err;
       if (this.services[service] instanceof Store) {
@@ -574,7 +576,7 @@ export class Core implements ICore {
         this.log("INFO", `Service ${name} is initialized`);
         // Its subscribers started without it
         if (service instanceof PubSubService) await service.messagesMissed();
-      } catch (err) {
+      } catch (err: any) {
         await Parameters.forget(parameters, watching);
         this.initErrors[name] = err;
         this.log("WARN", `Service ${name} still fails: ${err.message}`);
@@ -650,7 +652,7 @@ export class Core implements ICore {
     this.registerDefaultServices();
     // Create services
     // First create the configuration service if defined
-    const initOrders = [];
+    const initOrders: string[] = [];
     if (this.configurationService && options.configurationSources !== false) {
       const service = this.createService(this.configurationService) as ConfigurationService;
       if (!service) {
@@ -670,7 +672,7 @@ export class Core implements ICore {
           throw this.getStartError(err);
         }
         bootstrapped = false;
-        this.log("WARN", `The configuration sources are not used: ${err.message}`);
+        this.log("WARN", `The configuration sources are not used: ${(err as any).message}`);
       }
       this.getService(this.configurationService);
       initOrders.push(...this.initOrders);
@@ -685,7 +687,7 @@ export class Core implements ICore {
       }
     }
     // Create all services defined in configuration, beans included
-    let resolveError: Error | undefined;
+    let resolveError: unknown;
     for (const service in this.configuration) {
       try {
         this.getService(service);
@@ -794,7 +796,7 @@ export class Core implements ICore {
    * @param cause - the first error
    * @returns the error
    */
-  protected getStartError(cause?: Error): WebdaError.FatalInitError {
+  protected getStartError(cause?: unknown): WebdaError.FatalInitError {
     const missing = this.getMissingServices();
     let dependents = missing.filter(
       name =>
@@ -888,7 +890,7 @@ export class Core implements ICore {
       );
     }
     const application = useApplication();
-    const schemas = new Set<string>(Object.values(useInstanceStorage().operations).map(({ input }) => input));
+    const schemas = new Set<string>(Object.values(useInstanceStorage().operations!).map(({ input }) => input));
     // Written by other ways than the operations, like a synchronization
     for (const model of Object.keys(application.getModels())) schemas.add(model);
     const patterns = new Map<string, string>();
@@ -938,11 +940,11 @@ export class Core implements ICore {
     // If not defined yet, create it and add it to the init order
     if (this.services[name] === undefined) {
       // An optional dependency that is not configured: nothing to create, nothing to initialize
-      if (this.configuration[name] === undefined) return undefined;
+      if (this.configuration[name] === undefined) return undefined as unknown as T;
       this.dependencies[name] ??= new Set<string>();
       depsDetector.run(this.dependencies[name], () => {
         try {
-          this.services[name] = this.createService(name)?.resolve();
+          this.services[name] = this.createService(name)?.resolve() as Service;
         } catch (err) {
           this.resolveErrors[name] = err;
           this.log("TRACE", `Resolve service ${name} failed`, err);
@@ -1017,7 +1019,7 @@ export class Core implements ICore {
     // What the caller gave is left as it is
     updates = { ...updates, services: { ...updates.services }, parameters: updates.parameters ?? {} };
     const configuration = this.applicationConfiguration;
-    const newConfiguration = {};
+    const newConfiguration: Record<string, any> = {};
     for (const key in updates.services) {
       if (!this.configuration[key]) {
         delete updates.services[key];
@@ -1050,7 +1052,8 @@ export class Core implements ICore {
     const formerParameters = this.applicationParameters;
     this.applicationParameters = overrideConfiguration(configuration.parameters || {}, updates.parameters);
     // Secrets are compared through a fingerprint: their value is not enumerable
-    const delta = jsondiffpatch.diff(fingerprintSecrets(this.configuration), fingerprintSecrets(newConfiguration));
+    const delta = jsondiffpatch.diff(fingerprintSecrets(this.configuration), fingerprintSecrets(newConfiguration)) as
+      Record<string, any> | undefined;
     if (!delta) {
       this.log("DEBUG", "No configuration changes");
       return { refused: [] };
@@ -1138,7 +1141,8 @@ export class Core implements ICore {
       this.services[service] = new serviceConstructor(service, params);
     } catch (err) {
       this.serviceErrors[service] = err;
-      this.log("ERROR", "Cannot create service", service, err.message || err);
+      const message = err && typeof err === "object" && "message" in err ? err.message : undefined;
+      this.log("ERROR", "Cannot create service", service, message || err);
       // The application must not start without it
       if (err instanceof WebdaError.FatalInitError) throw err;
     }
@@ -1158,7 +1162,7 @@ export class Core implements ICore {
     const configuration = this.applicationConfiguration;
     return {
       ...overrideConfiguration(configuration.parameters || {}, updates.parameters || {}),
-      ...overrideConfiguration(configuration.services[name] || {}, updates.services[name] || {})
+      ...overrideConfiguration(configuration.services?.[name] || {}, updates.services[name] || {})
     };
   }
 
@@ -1260,7 +1264,7 @@ export class Core implements ICore {
       this.changedParameters[name] = changed;
       compute();
       return giveBack;
-    } catch (err) {
+    } catch (err: any) {
       this.log("ERROR", `${name} refuses its new parameters and keeps the former ones: ${err.message}`);
       giveBack();
       return undefined;
@@ -1277,7 +1281,7 @@ export class Core implements ICore {
       if (!service || !isResolved(service)) continue;
       try {
         service.checkDependencies();
-      } catch (err) {
+      } catch (err: any) {
         failed.set(name, err.message);
       }
     }
@@ -1350,13 +1354,13 @@ export class Core implements ICore {
       // Skip if a configured service already uses this bean
       if (Object.values(this.moddas).includes(beanClass)) continue;
       const serviceName = beanName.split("/").pop();
-      if (this.configuration[serviceName]) continue;
+      if (!serviceName || this.configuration[serviceName]) continue;
       if (ignoreBeans === true || names.some(name => isNamed(name, beanName))) {
         ignored.push(beanName);
         continue;
       }
       this.moddas[serviceName] = beanClass;
-      const filtered = (beanClass.filterParameters || (p => p))({
+      const filtered = (beanClass.filterParameters || ((p: any) => p))({
         ...this.applicationConfiguration.parameters
       });
       filtered.type = beanName;
@@ -1410,8 +1414,7 @@ export class Core implements ICore {
    * @returns the result
    */
   getBeans() {
-    // @ts-ignore
-    return process.webdaBeans || {};
+    return (process as NodeJS.Process & { webdaBeans?: Record<string, Function> }).webdaBeans || {};
   }
 
   /**
@@ -1442,7 +1445,7 @@ export class Core implements ICore {
     const isStore = (name: string) => services[name] instanceof Store;
     await Promise.all([
       // Stop all interuptables
-      ...[...useInstanceStorage().interruptables.values()].map(interruptable =>
+      ...[...useInstanceStorage().interruptables!.values()].map(interruptable =>
         this.stopWithin(
           () => interruptable.cancel(),
           "Cannot cancel an interruptable process",

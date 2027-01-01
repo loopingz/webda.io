@@ -68,10 +68,8 @@ type FunctionName =
 /**
  * Functions implementation
  */
-const functions: { [key in FunctionName]: (...args: any[]) => any } = {
+const functions: { [key in FunctionName]: (...args: any[]) => any } = Object.assign(Object.create(null), {
   // No prototype: a name like `constructor` or `valueOf` is not a function of the dialect
-  // @ts-ignore
-  __proto__: null,
   ABS: (...args: number[]) => {
     if (args.length > 1) {
       throw new Error("Too many arguments");
@@ -143,7 +141,7 @@ const functions: { [key in FunctionName]: (...args: any[]) => any } = {
     }
     return 0;
   },
-  BOOL: (...args) => {
+  BOOL: (...args: any[]) => {
     if (args.length > 1) {
       throw new Error("Too many arguments");
     }
@@ -154,7 +152,7 @@ const functions: { [key in FunctionName]: (...args: any[]) => any } = {
     }
     return false;
   },
-  STRING: (...args) => {
+  STRING: (...args: any[]) => {
     if (args.length > 1) {
       throw new Error("Too many arguments");
     }
@@ -163,19 +161,19 @@ const functions: { [key in FunctionName]: (...args: any[]) => any } = {
     }
     return args[0].toString();
   },
-  IS_BOOL: (...args) => {
+  IS_BOOL: (...args: any[]) => {
     if (args.length > 1) {
       throw new Error("Too many arguments");
     }
     return typeof args[0] === "boolean";
   },
-  IS_INT: (...args) => {
+  IS_INT: (...args: any[]) => {
     if (args.length > 1) {
       throw new Error("Too many arguments");
     }
     return typeof args[0] === "number";
   }
-};
+});
 
 /**
  * Functions producing a string as long as their arguments

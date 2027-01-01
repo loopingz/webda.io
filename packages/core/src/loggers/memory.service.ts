@@ -25,7 +25,8 @@ export class MemoryLoggerService<
     this.parameters.with(params => {
       const logger = new MemoryLogger(useWorkerOutput(), params.logLevel, params.limit);
       const kept = this.workoutLogger?.getMessages() ?? [];
-      logger.getMessages().push(...(params.limit > 0 ? kept.slice(-params.limit) : kept));
+      const limit = params.limit ?? 0;
+      logger.getMessages().push(...(limit > 0 ? kept.slice(-limit) : kept));
       this.workoutLogger = logger;
       return () => logger.close();
     });

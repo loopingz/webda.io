@@ -702,7 +702,7 @@ export async function packageApplication(app: Application, options: PackageOptio
   };
   const queue = dependenciesOf(description, true).map(dep => ({ ...dep, from: realAppPath, parent: "" }));
   while (queue.length) {
-    const { name, optional, from, parent } = queue.shift();
+    const { name, optional, from, parent } = queue.shift()!;
     const real = findDependency(name, from);
     if (!real) {
       if (!optional) {

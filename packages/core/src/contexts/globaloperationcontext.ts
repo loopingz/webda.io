@@ -48,7 +48,7 @@ export class GlobalOperationContext extends SimpleOperationContext {
    * The system is not a user
    * @override
    */
-  async getCurrentUser<K>(): Promise<K> {
+  async getCurrentUser<K>(): Promise<K | undefined> {
     return undefined;
   }
 }

@@ -75,7 +75,7 @@ export class CookieOptions implements Omit<CookieSerializeOptions, "domain"> {
    * @param options - the options
    * @param httpContext - the HTTP context
    */
-  constructor(options: Partial<CookieOptions>, httpContext?: HttpContext) {
+  constructor(options: Partial<CookieOptions> = {}, httpContext?: HttpContext) {
     Object.assign(this, options);
     this.httpOnly ??= true;
     this.path ??= "/";
@@ -129,7 +129,7 @@ export class SecureCookie {
    * @returns the result
    */
   static async load(name: string, session: object, context: IWebContext, options?: JWTOptions) {
-    let cookies = {};
+    let cookies: Record<string, string> | undefined = {};
     let raw = "";
     name ??= "webda";
 

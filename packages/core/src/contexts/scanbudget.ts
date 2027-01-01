@@ -2,8 +2,9 @@ import { ScanBudget, setScanBudgetProvider } from "@webda/models";
 import { AsyncLocalStorage } from "node:async_hooks";
 
 // Test are transpiling and creating several instances of this file
-process["webdaScanBudgets"] ??= new AsyncLocalStorage<ScanBudget>();
-const storage: AsyncLocalStorage<ScanBudget> = process["webdaScanBudgets"];
+const webdaProcess = process as NodeJS.Process & { webdaScanBudgets?: AsyncLocalStorage<ScanBudget> };
+webdaProcess.webdaScanBudgets ??= new AsyncLocalStorage<ScanBudget>();
+const storage: AsyncLocalStorage<ScanBudget> = webdaProcess.webdaScanBudgets;
 
 setScanBudgetProvider(() => storage.getStore());
 

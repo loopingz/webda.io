@@ -175,11 +175,10 @@ export class AsyncEventEmitterImpl<E extends AsyncEventUnknown = AsyncEventUnkno
    * @param event - the event name
    */
   async emit<Key extends keyof E>(eventName: Key, event: E[Key]): Promise<void> {
-    let result;
-    const promises = [];
+    const promises: Promise<unknown>[] = [];
     // The raw listeners: the wrapper of a `once` listener removes it when it is called
     for (const listener of this.rawListeners(eventName)) {
-      result = listener(event);
+      const result: unknown = listener(event);
       if (result instanceof Promise) {
         promises.push(result);
       }
@@ -233,7 +232,7 @@ export class EventEmitterUtils {
     longListenerThreshold: number = 100
   ) {
     const promises = [];
-    const elapse = start => {
+    const elapse = (start: number) => {
       const elapsed = Date.now() - start;
       if (elapsed > longListenerThreshold) {
         log("INFO", "Long listener", elapsed, "ms");

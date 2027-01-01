@@ -563,8 +563,7 @@ export abstract class Model extends RepositoryStorageClassMixIn(Object) implemen
    * @returns the model instance
    */
   load(params: LoadParameters<this>): this {
-    // @ts-ignore
-    this.constructor.deserialize(params, this);
+    (this.constructor as unknown as { deserialize(data: unknown, target: unknown): unknown }).deserialize(params, this);
     return this;
   }
 

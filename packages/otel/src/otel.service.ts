@@ -612,8 +612,8 @@ export class OtelService<T extends OtelServiceParameters = OtelServiceParameters
           return (...args: any[]) => {
             const spanName = `${i}.${p}`;
             // Avoid recursive function to be created child span
-            // @ts-ignore
-            if (trace.getActiveSpan()?.name === spanName) {
+            const activeSpan = trace.getActiveSpan() as { name?: string } & ReturnType<typeof trace.getActiveSpan>;
+            if (activeSpan?.name === spanName) {
               return original(...args);
             }
             return tracer.startActiveSpan(spanName, span => {

@@ -204,7 +204,7 @@ export abstract class BinaryFile<T extends object = {}> implements BinaryFileInf
       metadata: this.metadata,
       challenge: this.challenge,
       // Fallback on original name
-      name: this.name || this.originalname
+      name: (this.name || this.originalname) as string
     };
   }
 
@@ -247,7 +247,7 @@ export abstract class BinaryFile<T extends object = {}> implements BinaryFileInf
     }
     return {
       hash: this.hash,
-      challenge: this.challenge
+      challenge: this.challenge as string
     };
   }
 }
@@ -325,6 +325,7 @@ export class BinaryMap<T extends object = {}> extends BinaryFile<T> {
    */
   [WEBDA_STORAGE]: {
     service: BinaryService;
+    __parent__?: { instance: Model; attribute: string };
   } = {} as any;
 
   /** Create a new BinaryMap
@@ -447,7 +448,7 @@ export class Binary<T extends object = {}> extends BinaryMap<T> {
       attribute !== undefined && model !== undefined
         ? <any>useCore().getBinaryStore(model, attribute)
         : (undefined as any),
-      attribute !== undefined && model !== undefined ? model[attribute] || {} : ({} as any)
+      attribute !== undefined && model !== undefined ? (model as Record<string, any>)[attribute] || {} : ({} as any)
     );
     if (attribute !== undefined && model !== undefined) {
       (this[WEBDA_STORAGE] as any)["__parent__"] = { instance: model, attribute };
@@ -608,7 +609,10 @@ export class Binary<T extends object = {}> extends BinaryMap<T> {
       return; // already linked
     }
     checkUploadSize(service, body);
-    body.mimetype = announcedMediaType(body.mimetype);
+    const mimetype = announcedMediaType(body.mimetype);
+    if (mimetype !== undefined) {
+      body.mimetype = mimetype;
+    }
     const url = await service.putRedirectUrl(parent.instance, parent.attribute, body, context);
     const md5 = Buffer.from(body.hash, "hex").toString("base64");
     return {
@@ -790,7 +794,7 @@ export class BinariesItem<T extends object = {}> extends BinaryMap<T> {
    * @param info - the binary file information
    */
   constructor(parent: BinariesImpl<T>, info: BinaryFileInfo<T>) {
-    super(parent[WEBDA_STORAGE].service, info);
+    super(parent[WEBDA_STORAGE].service as BinaryService, info);
     this[WEBDA_STORAGE].parent = parent;
   }
   /**
@@ -849,7 +853,7 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
    */
   assign(model: Model, attribute: string): this {
     this[WEBDA_STORAGE]["__parent__"] = { instance: model, attribute };
-    for (const binary of model[attribute] || []) {
+    for (const binary of (model as Record<string, any>)[attribute] || []) {
       this.push(binary);
     }
     this[WEBDA_STORAGE].service = <BinaryService>useCore().getBinaryStore(model, attribute);
@@ -916,7 +920,7 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
    * @param args - additional arguments
    * @returns the result number
    */
-  push(...args): number {
+  push(...args: any[]): number {
     return super.push(...args.map(arg => (arg instanceof BinariesItem ? arg : new BinariesItem(this, arg))));
   }
 
@@ -1027,7 +1031,10 @@ export class BinariesImpl<T extends object = {}> extends Array<BinariesItem<T>> 
     }
     service.checkBinariesCount(<any>parent.instance, parent.attribute, this.length);
     checkUploadSize(service, body);
-    body.mimetype = announcedMediaType(body.mimetype);
+    const mimetype = announcedMediaType(body.mimetype);
+    if (mimetype !== undefined) {
+      body.mimetype = mimetype;
+    }
     const url = await service.putRedirectUrl(parent.instance, parent.attribute, body, context);
     const md5 = Buffer.from(body.hash, "hex").toString("base64");
     return {
@@ -1788,7 +1795,7 @@ export abstract class BinaryService<
    * @param {String} filepath to save the binary to
    * @param filename - the filename
    */
-  async downloadTo(info: BinaryMap, filename): Promise<void> {
+  async downloadTo(info: BinaryMap, filename: string): Promise<void> {
     await this.emit("Binary.Get", {
       object: info,
       service: this
@@ -1961,11 +1968,13 @@ export abstract class BinaryService<
       const pending = this.pendingDeletes.get(key(object_id));
       this.pendingDeletes.delete(key(object_id));
       // The object is gone: a failing cascade must neither reject the delete nor stop the other binaries
-      for (const { info, attribute } of pending?.infos ?? []) {
-        try {
-          await this.cascadeDelete(info, pending.uuid, attribute, pending.model);
-        } catch (err) {
-          this.log("WARN", `Cannot delete binary ${info.hash} of ${key(object_id)}`, err);
+      if (pending) {
+        for (const { info, attribute } of pending.infos) {
+          try {
+            await this.cascadeDelete(info, pending.uuid, attribute, pending.model);
+          } catch (err) {
+            this.log("WARN", `Cannot delete binary ${info.hash} of ${key(object_id)}`, err);
+          }
         }
       }
     });
@@ -2152,8 +2161,8 @@ export abstract class BinaryService<
   ): Promise<void> {
     let file: BinaryFileInfo;
     // Ensure we do not have a full object
-    if (fileInfo["toBinaryFileInfo"] && typeof fileInfo["toBinaryFileInfo"] === "function") {
-      file = fileInfo["toBinaryFileInfo"]();
+    if ("toBinaryFileInfo" in fileInfo && typeof fileInfo.toBinaryFileInfo === "function") {
+      file = fileInfo.toBinaryFileInfo();
     } else {
       file = fileInfo as BinaryFileInfo;
     }
@@ -2182,7 +2191,7 @@ export abstract class BinaryService<
     // The dedup runs on the stored value, re-loaded here: two concurrent uploads of the same hash on the same object
     // both re-loading before either patched remain the residual window (no conditional update on the attribute)
     const storedValue = await this.getStoredValue(object, property);
-    const linked = this.isLinked(object, property, file.hash, storedValue);
+    const linked = file.hash !== undefined && this.isLinked(object, property, file.hash, storedValue);
     if (this.isCollection(object, property)) {
       const current: BinaryFileInfo[] = Array.isArray(storedValue) ? [...(storedValue as BinaryFileInfo[])] : [];
       // Idempotent push: an already linked hash is not appended again
@@ -2222,9 +2231,8 @@ export abstract class BinaryService<
   async deleteSuccess(object: CoreModelWithBinary, property: string, index?: number) {
     const isCollection = this.isCollection(object, property);
 
-    const info: BinaryMap = <BinaryMap>(
-      (isCollection && index !== undefined ? object[property][index] : object[property])
-    );
+    const raw = object[property];
+    const info: BinaryMap = <BinaryMap>(isCollection && index !== undefined && Array.isArray(raw) ? raw[index] : raw);
 
     if (isCollection) {
       const current: BinaryFileInfo[] = Array.isArray(object[property])
@@ -2298,7 +2306,7 @@ export abstract class BinaryService<
    * @param ctx - the operation context
    * @returns the result
    */
-  protected verifyMapAndStore(ctx: IOperationContext): IStore {
+  protected verifyMapAndStore(ctx: IOperationContext): IStore | null {
     // Check for model
     if (this.handleBinary(ctx.parameter("model"), ctx.parameter("property")) === -1) {
       throw new WebdaError.NotFound("Model not managed by this store");

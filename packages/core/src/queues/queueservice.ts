@@ -127,6 +127,11 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
    */
   protected idleDelayer: WaitDelayer;
   /**
+   * Event prototype
+   */
+  eventPrototype?: new () => T;
+
+  /**
    * Receive one or several messages
    */
   abstract receiveMessage<L>(proto?: { new (): L }): Promise<MessageReceipt<L>[]>;
@@ -186,7 +191,7 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
       if (items.length === 0) {
         return { speed, items: items.length };
       }
-      const msgWorker = async msg => {
+      const msgWorker = async (msg: MessageReceipt<T>) => {
         const end = this.metrics.processing_duration.startTimer();
         try {
           await callback(msg.Message);

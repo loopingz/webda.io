@@ -149,13 +149,14 @@ function selectCommands<T extends SelectableCommand>(
   cli: Pick<WebdaCliDescriptor, "include" | "exclude"> | undefined,
   warn: boolean
 ): T[] {
-  if (cli?.include) {
-    for (const name of cli.include) {
+  const include = cli?.include;
+  if (include) {
+    for (const name of include) {
       if (warn && !commands.some(c => includes(c, name))) {
         useLog("WARN", `webda.cli.include: no command '${name}'`);
       }
     }
-    commands = commands.filter(c => cli.include.some(name => includes(c, name)));
+    commands = commands.filter(c => include.some(name => includes(c, name)));
   }
   for (const entry of cli?.exclude || []) {
     const separator = entry.indexOf(":");
@@ -382,7 +383,7 @@ export async function executeServiceCommand(
     // Direct lookup — works when the modda name is used verbatim as service key
     if (services[svc.name]) matches.push(services[svc.name]);
     // Plus every other configured instance of the same class
-    const shortName = svc.type.split("/").pop();
+    const shortName = svc.type.split("/").pop()!;
     for (const [, instanceService] of Object.entries(services)) {
       if (!instanceService || matches.includes(instanceService)) continue;
       // A subclass inherits the command (e.g. an application `Authentication` running `auth migrate`)
@@ -410,17 +411,18 @@ export async function executeServiceCommand(
         distance >= 0 &&
         cmdInfo.services.some(provider => {
           if (!typeMatches(provider) && !instanceMatches(service)) return false;
-          const candidate = chain.indexOf(provider.type.split("/").pop());
+          const candidate = chain.indexOf(provider.type.split("/").pop()!);
           return candidate >= 0 && candidate < distance;
         })
       )
         continue;
-      if (!service[svc.method]) {
+      const method = (service as unknown as Record<string, unknown>)[svc.method];
+      if (typeof method !== "function") {
         const instanceName = typeof service.getName === "function" ? service.getName() : svc.name;
         useLog("ERROR", `Method '${svc.method}' not found on service '${instanceName}'`);
         return 1;
       }
-      const result = service[svc.method](...commandArgs);
+      const result = method.apply(service, commandArgs);
       if (isCancelable(result)) {
         running.push(result);
       } else {
@@ -431,7 +433,7 @@ export async function executeServiceCommand(
   }
 
   if (!filterMatched) {
-    useLog("ERROR", `No services match filter '${serviceFilter.join(",")}' for command '${cmdName}'`);
+    useLog("ERROR", `No services match filter '${serviceFilter!.join(",")}' for command '${cmdName}'`);
     return 1;
   }
   if (executed === 0) {

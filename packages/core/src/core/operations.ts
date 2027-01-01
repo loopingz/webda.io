@@ -55,6 +55,16 @@ import { Counter } from "prom-client";
 import { applyMask, getMaskedFields, MASKED_VALUE } from "../models/decorator.js";
 
 /**
+ * Return the registered operations map of the current instance
+ * @returns the operations map
+ */
+function useOperations(): { [key: string]: OperationDefinitionInfo } {
+  const storage = useInstanceStorage();
+  storage.operations ??= {};
+  return storage.operations;
+}
+
+/**
  * Parsed `permission` queries, by their text: kept out of the operations, whose keys are the options of their author
  */
 const permissionValidators = new Map<string, QueryValidator>();
@@ -73,7 +83,7 @@ const permissionValidators = new Map<string, QueryValidator>();
 export function checkOperationPermission(
   context: OperationContext,
   operationId: string,
-  operation: OperationDefinition = useInstanceStorage().operations[operationId]
+  operation: OperationDefinition = useOperations()[operationId]
 ): boolean {
   if (!operation) {
     throw new WebdaError.NotFound(`${operationId} Unknown`);
@@ -107,7 +117,7 @@ export function checkOperationPermission(
 export function checkOperationMfa(
   context: OperationContext,
   operationId: string,
-  operation: OperationDefinition & { maxMfaAgeSeconds?: number } = useInstanceStorage().operations[operationId]
+  operation: OperationDefinition & { maxMfaAgeSeconds?: number } = useOperations()[operationId]
 ): void {
   if (!operation) {
     throw new WebdaError.NotFound(`${operationId} Unknown`);
@@ -286,7 +296,8 @@ async function runAuthorizers(
         throw err;
       }
       useLog("WARN", `Operation authorizer failed on ${operationId}`, err);
-      return err?.message ?? "authorizer error";
+      const message = err && typeof err === "object" && "message" in err ? err.message : undefined;
+      return typeof message === "string" ? message : "authorizer error";
     }
     if (allowed !== true) {
       return typeof allowed === "string" ? allowed : "refused";
@@ -355,7 +366,7 @@ async function askOperation(
   operationId: string,
   options?: { input?: any; step?: AuthorizationStep }
 ): Promise<{ answer: true | string | false; error?: Error }> {
-  const operation = useInstanceStorage().operations[operationId];
+  const operation = useOperations()[operationId];
   if (!operation) {
     return { answer: false };
   }
@@ -378,7 +389,7 @@ async function askOperation(
       );
     }
   } catch (err) {
-    error = err;
+    error = err as Error;
   }
   // A listing refuses nobody
   if (options && answer !== true) {
@@ -478,10 +489,10 @@ const MAX_ERROR_TEXT = 1024;
  */
 function limitError(error: ValidationError["errors"][number]): ValidationError["errors"][number] {
   const limited = { ...error };
-  limited.instancePath = excerpt(error.instancePath);
-  limited.message = excerpt(error.message, MAX_ERROR_TEXT);
+  limited.instancePath = excerpt(error.instancePath!);
+  limited.message = excerpt(error.message!, MAX_ERROR_TEXT);
   limited.params = Object.fromEntries(
-    Object.entries(error.params).map(([key, value]) => [
+    Object.entries(error.params!).map(([key, value]) => [
       key,
       typeof value === "string" ? excerpt(value, MAX_ERROR_TEXT) : value
     ])
@@ -920,7 +931,7 @@ export function resolveOperationSubject(
  * @returns the subject, or undefined
  */
 function subjectOf(context: OperationContext, operationId: string, args: any[], result?: any) {
-  const operation = useInstanceStorage().operations[operationId];
+  const operation = useOperations()[operationId];
   if (!operation) {
     return undefined;
   }
@@ -945,7 +956,7 @@ function coerceParameterValue(value: any, schema: any, root: any = schema): any 
   schema = resolveInputSchema(schema, root);
   if (schema?.anyOf || schema?.oneOf) {
     const choices = schema.anyOf ?? schema.oneOf;
-    schema = choices.find(s => s.type && s.type !== "null") ?? schema;
+    schema = choices.find((s: any) => s.type && s.type !== "null") ?? schema;
   }
   if (schema?.type === "array" && Array.isArray(value)) {
     return value.map(item => coerceParameterValue(item, schema.items, root));
@@ -1065,7 +1076,7 @@ function getInputSanitizeModes(operation?: OperationDefinition): SanitizeModes {
  * @returns the modes, per path relative to the request body
  */
 function getOperationSanitizeModes(context: OperationContext, operationId: string): SanitizeModes {
-  const operation = useInstanceStorage().operations[operationId];
+  const operation = useOperations()[operationId];
   const modes = getInputSanitizeModes(operation);
   const bodyParameter = getBodyParameter(context, operation);
   if (!bodyParameter) {
@@ -1099,7 +1110,7 @@ export async function readOperationBody(context: OperationContext, operationId: 
   const input = await (Object.keys(modes).length > 0
     ? context.getInput({ ...DEFAULT_SANITIZE_OPTIONS, modes })
     : context.getInput());
-  checkInputRead(context, useInstanceStorage().operations[operationId]);
+  checkInputRead(context, useOperations()[operationId]);
   return input;
 }
 
@@ -1128,7 +1139,8 @@ function getInputBinding(operation?: OperationDefinition): RestBinding | undefin
 function ownsRequestBody(context: OperationContext, operation?: OperationDefinition): boolean {
   if (!context.hasRequestBody?.() || context.getExtension("operationInputInBody")) return false;
   // The values of the query of a GET or DELETE operation can come from the body, and must not conflict with the URL
-  if (["get", "delete"].includes((operation?.rest && operation.rest.method)?.toLowerCase() ?? "")) return false;
+  const restMethod = typeof operation?.rest === "object" ? operation.rest.method : undefined;
+  if (["get", "delete"].includes(restMethod?.toLowerCase() ?? "")) return false;
   const binding = getInputBinding(operation);
   if (!binding || binding.body.length > 0) return false;
   const params = context.getParameters();
@@ -1181,7 +1193,7 @@ async function getOperationInput(
   operationId: string
 ): Promise<{ input: any; params: Record<string, any>; body: Record<string, any>; merged: any }> {
   const params = context.getParameters() || {};
-  const operation = useInstanceStorage().operations[operationId];
+  const operation = useOperations()[operationId];
   // An error stops the operation: it must not run as if there was no body
   const input: any = ownsRequestBody(context, operation) ? undefined : await readOperationBody(context, operationId);
   const bodyParameter = getBodyParameter(context, operation);
@@ -1250,7 +1262,7 @@ async function renewAuthorization(
   input: any,
   instance: any
 ): Promise<void> {
-  const operation = useInstanceStorage().operations[operationId];
+  const operation = useOperations()[operationId];
   const manager = useService("SessionManager");
   await refreshSessionRoles(context, userId => manager.getRecentUser?.(userId));
   if (areRolesUnread(context.getSession())) {
@@ -1263,7 +1275,7 @@ async function renewAuthorization(
   assertAuthorized(operationId, await runAuthorizers(context, operationId, operation, options));
   if (instance === undefined) {
     await checkStaticAction(context, operation);
-  } else if (!(await isModelActionAllowed(instance, context, operation.method, useModel(operation.model)))) {
+  } else if (!(await isModelActionAllowed(instance, context, operation.method, useModel(operation.model!)))) {
     throw new WebdaError.Forbidden(`Action ${operation.method} not allowed`);
   }
 }
@@ -1282,7 +1294,7 @@ async function authorizeDryRun(context: OperationContext, operation: OperationDe
   if (operation.service) {
     await useService(operation.service as any).authorizeDryRun?.(operation.method, args);
   } else {
-    const model = useModel(operation.model);
+    const model = useModel(operation.model!);
     if (operation.static === false) {
       const { key } = splitKeyArguments(primaryKeyFieldsOf(model), args);
       await loadModelForAction(model, key, context, operation.method);
@@ -1307,7 +1319,7 @@ async function authorizeCall(
   try {
     await checks();
   } catch (err) {
-    await waitCoreEvent("Webda.OperationRefused", { context, operationId, error: err });
+    await waitCoreEvent("Webda.OperationRefused", { context, operationId, error: err as Error });
     throw err;
   }
 }
@@ -1322,7 +1334,7 @@ async function authorizeCall(
  */
 async function checkOperation(context: OperationContext, operationId: string, prepareInput?: () => Promise<void>) {
   context.setExtension("operationResolvedInput", undefined);
-  const operations = useInstanceStorage().operations;
+  const operations = useOperations();
   const operation = operations[operationId];
   if (!operation) {
     throw new WebdaError.NotFound(`${operationId} Unknown`);
@@ -1700,11 +1712,12 @@ const modelOutputSchemas = new WeakMap<object, object>();
  * @returns the view, without its required attributes
  */
 function modelOutputSchema(view: any): any {
-  let schema = modelOutputSchemas.get(view);
-  if (!schema) {
-    schema = { ...view, required: [] };
-    modelOutputSchemas.set(view, schema);
+  const existing = modelOutputSchemas.get(view);
+  if (existing) {
+    return existing;
   }
+  const schema = { ...view, required: [] };
+  modelOutputSchemas.set(view, schema);
   return schema;
 }
 
@@ -1738,7 +1751,11 @@ function checkOperationOutput(operationId: string, operation: OperationDefinitio
     if (!(err instanceof ValidationError)) {
       // A schema that refers to another document, for example
       unusableOutputSchemas.add(operation);
-      useLog("WARN", `Operation ${operationId}: its output schema '${operation.output}' cannot be used`, err.message);
+      useLog(
+        "WARN",
+        `Operation ${operationId}: its output schema '${operation.output}' cannot be used`,
+        (err as any).message
+      );
       return;
     }
     const details = err.errors
@@ -1861,7 +1878,7 @@ async function executeOperation(
   transaction?: OperationTransaction,
   participants: OperationTransactionParticipant[] = []
 ): Promise<void> {
-  const operations = useInstanceStorage().operations;
+  const operations = useOperations();
   useLog("DEBUG", "Call operation", operationId);
   let callArgs: any[] = [];
   let resolvedArgs: unknown[] | undefined;
@@ -1930,18 +1947,19 @@ async function executeOperation(
 
     if (isDry && dryRunMode === "skip") {
       await authorizeDryRun(context, opDef, callArgs);
-      useLog("INFO", `DRY RUN ${operationId}`, ...masked());
+      const dryArgs = masked()!;
+      useLog("INFO", `DRY RUN ${operationId}`, ...dryArgs);
       const subject = subjectOf(context, operationId, callArgs);
       await emitCoreEvent("Webda.OperationDryRun", {
         context,
         operationId,
-        arguments: masked(),
+        arguments: dryArgs,
         subject
       });
       const dryResult: DryRunResult = {
         dryRun: true,
         operationId,
-        arguments: masked(),
+        arguments: dryArgs,
         ...(subject ? { subject } : {})
       };
       const streaming = getOperationStreaming(opDef);
@@ -1986,7 +2004,7 @@ async function executeOperation(
       } else {
         // Static/class method — the model's static canAct is asked without object
         await checkStaticModelPermission(modelClass, context, method);
-        result = await modelClass[method](...callArgs);
+        result = await (modelClass as unknown as Record<string, (...args: any[]) => any>)[method](...callArgs);
       }
     } else {
       throw new Error(`${operationId} NoServiceOrModel`);
@@ -2046,7 +2064,7 @@ async function executeOperation(
         withArguments({
           context,
           operationId,
-          error: err,
+          error: err as Error,
           duration: duration(),
           subject: subjectOf(context, operationId, callArgs),
           dryRun: isDry || undefined
@@ -2084,15 +2102,14 @@ function noteUnusedResult(scope: OperationScope): void {
  * @returns the result
  */
 export function listOperations(): { [key: string]: Omit<OperationDefinition, "service" | "method"> } {
-  const list = {};
-  const operations = useInstanceStorage().operations;
+  const list: { [key: string]: Omit<OperationDefinition, "service" | "method"> } = {};
+  const operations = useOperations();
   Object.keys(operations).forEach(o => {
+    const { service: _service, method: _method, ...rest } = operations[o];
     list[o] = {
-      ...operations[o],
+      ...rest,
       featureFlags: getOperationFeatureFlags(o, operations[o])
     };
-    delete list[o].service;
-    delete list[o].method;
   });
   return list;
 }
@@ -2103,8 +2120,8 @@ export function listOperations(): { [key: string]: Omit<OperationDefinition, "se
  * @returns operations map with all fields
  */
 export function listFullOperations(): { [key: string]: OperationDefinition } {
-  const list = {};
-  const operations = useInstanceStorage().operations;
+  const list: { [key: string]: OperationDefinition } = {};
+  const operations = useOperations();
   Object.keys(operations).forEach(o => {
     list[o] = {
       ...operations[o],
@@ -2197,12 +2214,12 @@ export function registerOperation(
   // Check if service and method exist
   if (definition.model !== undefined) {
     const model = useModel(definition.model);
-    if (!model || typeof model[definition.method] !== "function") {
+    if (!model || typeof (model as unknown as Record<string, unknown>)[definition.method] !== "function") {
       throw new Error(`Operation ${operationId} service ${definition.service} method ${definition.method} not found`);
     }
   } else if (definition.service !== undefined) {
     const service = useDynamicService(definition.service);
-    if (!service || typeof service[definition.method] !== "function") {
+    if (!service || typeof (service as unknown as Record<string, unknown>)[definition.method] !== "function") {
       throw new Error(`Operation ${operationId} service ${definition.service} method ${definition.method} not found`);
     }
   } else {
@@ -2217,17 +2234,18 @@ export function registerOperation(
       );
     }
   }
-  const operations = useInstanceStorage().operations;
+  const operations = (useInstanceStorage().operations ??= {});
   const dryRunDefault = isReadOnlyOperation(operationId, definition as OperationDefinition) ? "execute" : "skip";
   // Add the operation, defaulting input/output to "void" if not provided
-  operations[operationId] = {
+  const op: OperationDefinitionInfo = {
     ...definition,
     id: operationId,
     input: definition.input || "void",
     output: definition.output || "void",
     dryRun: definition.dryRun ?? dryRunDefault
   } as OperationDefinitionInfo;
-  operations[operationId].streaming = definition.streaming ?? computeStreaming(operations[operationId]);
+  operations[operationId] = op;
+  op.streaming = definition.streaming ?? computeStreaming(op);
 }
 
 /**
@@ -2349,7 +2367,7 @@ function Operation(...args: any[]) {
      * @param {...any} args - the args
      * @returns the result
      */
-    const wrapper = function operationWrapper(this: any, ...args) {
+    const wrapper = function operationWrapper(this: any, ...args: any[]) {
       return target.call(this, ...args);
     };
     (wrapper as any).__original = target;

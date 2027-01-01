@@ -3,15 +3,14 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import type { Context } from "./icontext.js";
 
 // Test are transpiling and creating several instances of this file
-process["webdaQueryBudgets"] ??= {
+const webdaProcess = process as NodeJS.Process & {
+  webdaQueryBudgets?: { current: AsyncLocalStorage<EvaluationBudget>; byContext: WeakMap<object, EvaluationBudget> };
+};
+webdaProcess.webdaQueryBudgets ??= {
   current: new AsyncLocalStorage<EvaluationBudget>(),
   byContext: new WeakMap<object, EvaluationBudget>()
 };
-const {
-  current,
-  byContext
-}: { current: AsyncLocalStorage<EvaluationBudget>; byContext: WeakMap<object, EvaluationBudget> } =
-  process["webdaQueryBudgets"];
+const { current, byContext } = webdaProcess.webdaQueryBudgets;
 
 setEvaluationBudgetProvider(() => current.getStore());
 

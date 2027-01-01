@@ -61,9 +61,9 @@ export function declaredActionAccess(
   method: string,
   isStatic: boolean
 ): Record<string, unknown> | undefined {
-  const declared = ((clazz && (getMetadata(clazz)?.[ACTIONS_KEY] as DeclaredAction[])) || [])
-    .filter(action => action.method === method && action.static === isStatic)
-    .pop();
+  const actions: DeclaredAction[] =
+    (clazz ? (getMetadata(clazz)?.[ACTIONS_KEY] as DeclaredAction[] | undefined) : undefined) ?? [];
+  const declared = actions.filter(action => action.method === method && action.static === isStatic).pop();
   if (!declared) return undefined;
   return Object.fromEntries(
     [...Object.keys(ACCESS_OPTIONS), "permissionQuery"]

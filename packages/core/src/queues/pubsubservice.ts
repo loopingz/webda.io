@@ -101,12 +101,13 @@ export default abstract class PubSubService<T = any, K extends ServiceParameters
    * @returns the event
    */
   protected fillEvent<L>(event: L, message: any): L {
+    const target = event as Record<string, unknown>;
     for (const key of Object.keys(message ?? {})) {
       if (key === "__proto__" || key === "constructor") continue;
-      let holder: object = event as object;
+      let holder: object | null = event as object;
       while (holder && !Object.hasOwn(holder, key)) holder = Object.getPrototypeOf(holder);
-      if (holder && typeof Object.getOwnPropertyDescriptor(holder, key).value === "function") continue;
-      event[key] = message[key];
+      if (holder && typeof Object.getOwnPropertyDescriptor(holder, key)?.value === "function") continue;
+      target[key] = message[key];
     }
     return event;
   }

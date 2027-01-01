@@ -358,7 +358,7 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
 
   /** @override */
   getInstanceId(): string {
-    return this.parameters.instanceId;
+    return this.parameters.instanceId!;
   }
 
   /**
@@ -548,7 +548,7 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
    * @param until - time of `performance.now()` after which another attempt is sent anyway
    */
   protected followLateAttempt(election: Election, call: Promise<boolean>, until: number): void {
-    const late = { call: undefined as Promise<void>, until };
+    const late = { call: undefined as unknown as Promise<void>, until };
     election.late = late;
     late.call = call
       .catch(() => undefined)

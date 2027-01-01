@@ -45,7 +45,7 @@ export class OperationIdTransport<
    */
   protected isServed(id: string): boolean {
     const operations = useInstanceStorage().operations;
-    if (!Object.hasOwn(operations, id)) return false;
+    if (!operations || !Object.hasOwn(operations, id)) return false;
     const op = operations[id];
     return !op.hidden && this.parameters.isIncluded(id) && !["client", "bidi"].includes(getOperationStreaming(op));
   }

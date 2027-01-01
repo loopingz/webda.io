@@ -110,8 +110,8 @@ export default class SQSQueue<T = any, K extends SQSQueueParameters = SQSQueuePa
       QueueUrl: this.parameters.queue
     });
     return (
-      parseInt(res["Attributes"]["ApproximateNumberOfMessages"]) +
-      parseInt(res["Attributes"]["ApproximateNumberOfMessagesNotVisible"])
+      parseInt(res.Attributes!["ApproximateNumberOfMessages"]!) +
+      parseInt(res.Attributes!["ApproximateNumberOfMessagesNotVisible"]!)
     );
   }
 
@@ -121,9 +121,10 @@ export default class SQSQueue<T = any, K extends SQSQueueParameters = SQSQueuePa
    */
   async sendMessage(params: T): Promise<void> {
     this.metrics.messages_sent.inc();
+    const messageBody = JSON.stringify(params);
     const sqsParams: SendMessageCommandInput = {
       QueueUrl: this.parameters.queue,
-      MessageBody: JSON.stringify(params)
+      MessageBody: messageBody
     };
     if (this.parameters.MessageGroupId) {
       sqsParams.MessageGroupId = this.parameters.MessageGroupId;
@@ -151,7 +152,7 @@ export default class SQSQueue<T = any, K extends SQSQueueParameters = SQSQueuePa
     const messages: MessageReceipt<L>[] = [];
     for (const m of data.Messages ?? []) {
       try {
-        messages.push({ ReceiptHandle: m.ReceiptHandle, Message: this.unserialize(m.Body, proto) });
+        messages.push({ ReceiptHandle: m.ReceiptHandle!, Message: this.unserialize(m.Body!, proto) });
       } catch (err) {
         // The rest of the batch is delivered; SQS gives this one again, up to the redrive policy of the queue
         this.metrics.errors.inc();
@@ -199,7 +200,7 @@ export default class SQSQueue<T = any, K extends SQSQueueParameters = SQSQueuePa
       await this.sqs.purgeQueue({
         QueueUrl: this.parameters.queue
       });
-    } catch (err) {
+    } catch (err: any) {
       if (fail || err.name !== "AWS.SimpleQueueService.PurgeQueueInProgress") {
         throw err;
       }
@@ -262,7 +263,7 @@ export default class SQSQueue<T = any, K extends SQSQueueParameters = SQSQueuePa
       return {};
     }
     const { name: QueueName } = this._getQueueInfosFromUrl();
-    const resources = {};
+    const resources: Record<string, any> = {};
     this.parameters.CloudFormation = this.parameters.CloudFormation || {};
     this.parameters.CloudFormation.Queue = this.parameters.CloudFormation.Queue || {};
     resources[this.getName() + "Queue"] = {

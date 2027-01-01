@@ -2347,13 +2347,15 @@ of the first page. See [Launch and retries](../Modules/async/README.md#launch-an
 
 ### A cancelled consumer waits for its messages
 
-Cancelling the consumer of a polled queue (`consumer.cancel()`, SIGINT or SIGTERM of `webda worker`) used to stop its
-next receives only: the callbacks in progress went on while the application stopped its services. The cancel now
-waits for them, and for the deletion of their messages, for the `stopTimeout` application parameter at most
-(30 seconds by default). `CronService.stop()` waits the same way for the cron runs in progress.
+Cancelling the consumer of a polled queue (`consumer.cancel()`, SIGINT or SIGTERM of a command that consumes a
+queue, such as `webda async worker`) used to stop its next receives only: the callbacks in progress went on while
+the application stopped its services. The cancel now waits for them, and for the deletion of their messages, for
+the `stopTimeout` application parameter at most (30 seconds by default). `CronService.stop()` waits the same way for the cron runs in progress.
 
-- A worker takes up to `stopTimeout` longer to stop while a message or a cron is being processed: give the process
-  more than that (`terminationGracePeriodSeconds` on Kubernetes), or lower `stopTimeout`.
+- A worker takes up to `stopTimeout` longer to stop while a message or a cron is being processed, before the
+  services, then the stores, have `stopTimeout` each to stop: 90 seconds in all at worst with the default. Give the
+  process that time (`terminationGracePeriodSeconds` on Kubernetes, 30 seconds by default), or lower `stopTimeout`.
+  See [Health and graceful stop](../Deployments/Production.md#health-and-graceful-stop).
 - A message that a receive returns once the queue service is stopping is not processed anymore: it is given back
   to the queue, or delivered again after its visibility timeout.
 - `CancelableLoopPromise` of `@webda/utils` stops its iterations before it calls its `onCancel` hook, where it used

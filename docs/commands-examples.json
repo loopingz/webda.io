@@ -1,0 +1,22 @@
+{
+  "docs/pages/Concepts/Operations.md": {
+    "user delete": "Operation of the application of the example: the command line has one command per operation"
+  },
+  "docs/pages/Migration/Migration.md": {
+    "config-encrypt": "Command of Webda 3, in the table of the commands that were removed or renamed",
+    "launch": "Command of Webda 3, in the table of the commands that were removed or renamed",
+    "operations": "Command of Webda 3, in the table of the commands that were removed or renamed",
+    "rotate-keys": "Command of Webda 3, in the table of the commands that were removed or renamed",
+    "stores": "Command of Webda 3, in the table of the commands that were removed or renamed"
+  },
+  "docs/pages/Modules/core/CLI.md": {
+    "post": "Operations of the Post model of the sample application, in the help that the page shows",
+    "publisher": "Operations of the Publisher service of the sample application, in the help that the page shows",
+    "task": "Operation of the model of the example: the command line has one command per operation",
+    "testbean": "Operations of the TestBean bean of the sample application, in the help that the page shows",
+    "user": "Operations of the User model of the sample application, in the help that the page shows"
+  },
+  "packages/mock/README.md": {
+    "mock seed": "The sentence says that this command does not exist"
+  }
+}

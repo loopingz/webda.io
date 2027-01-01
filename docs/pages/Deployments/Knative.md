@@ -81,8 +81,10 @@ Nothing specific is needed in the application:
 - **Graceful shutdown**: on `SIGTERM`, the CLI stops the `HttpServer`: it refuses new connections, answers
   `503` on the health path and waits for the requests in the web pipeline up to `shutdownGracePeriod` (10s),
   then closes every connection (idle keep-alive, streams kept open after their handler, gRPC streams) and
-  stops the services. Keep `shutdownGracePeriod` below the revision `timeoutSeconds` (Knative uses it as the
-  pod termination grace period) and expect requests longer than the grace period to be cut.
+  stops the services, then the stores, each within the `stopTimeout` application parameter (30s). Keep the whole
+  stop below the revision `timeoutSeconds` (Knative uses it as the pod termination grace period), see
+  [Health and graceful stop](./Production.md#health-and-graceful-stop), and expect requests longer than
+  `shutdownGracePeriod` to be cut.
 
 ```json title="webda.config.json (optional, the environment enables the same)"
 {

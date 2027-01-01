@@ -79,6 +79,10 @@ export class ScanBudget {
    */
   private read = 0;
   /**
+   * Most items a store read to sort them itself
+   */
+  private sortedItems = 0;
+  /**
    * What {@link once} read last
    */
   private last?: { owner: object; query: string; value: unknown };
@@ -99,6 +103,23 @@ export class ScanBudget {
    */
   take(items: number): void {
     this.read += items;
+  }
+
+  /**
+   * Tell how many items a store had to read to sort them itself: they are not taken from the budget, which the pages
+   * of the query share, but such a read is refused past `maxItems`
+   * @param items - how many
+   */
+  noteSorted(items: number): void {
+    this.sortedItems = Math.max(this.sortedItems, items);
+  }
+
+  /**
+   * Most items a store read at once to sort them itself
+   * @returns the count, to compare with `maxItems`
+   */
+  get sorted(): number {
+    return this.sortedItems;
   }
 
   /**

@@ -251,6 +251,11 @@ const MAX_PENDING_DELETES = 1000;
 const MIN_RESYNC_INTERVAL = 600000;
 
 /**
+ * Time between two warnings about a change log its store reads for each pull, in milliseconds
+ */
+const LOG_SCAN_WARNING_PERIOD = 3600000;
+
+/**
  * Seq width: epoch milliseconds zero-padded to 15 digits
  */
 const SEQ_WIDTH = 15;
@@ -314,6 +319,10 @@ export class SyncService extends Service<SyncServiceParameters> {
    * Counter
    */
   protected counter = 0;
+  /**
+   * When {@link warnLogScan} last warned, for each kind of request
+   */
+  protected logScanWarned: { pull?: number; push?: number } = {};
   /**
    * Hourly retention pruning
    */
@@ -486,13 +495,17 @@ export class SyncService extends Service<SyncServiceParameters> {
     }
     const { pageSize } = this.parameters;
     let cleared = 0;
-    let last = "";
+    let last: string | undefined;
     let page: ReadOnly<SyncChange>[];
     do {
-      page = this.inOrder(
-        (
-          await SyncChange.query(
-            escape(
+      // Every entry first, with no empty text to compare `seq` with: a store may refuse one on the key of an index
+      const query =
+        last === undefined
+          ? escape(
+              ["subjectModel = ", " AND subjectKey = ", ` AND op = 'delete' ORDER BY seq ASC LIMIT ${pageSize}`],
+              [modelId, canonical]
+            )
+          : escape(
               [
                 "subjectModel = ",
                 " AND subjectKey = ",
@@ -500,10 +513,8 @@ export class SyncService extends Service<SyncServiceParameters> {
                 ` ORDER BY seq ASC LIMIT ${pageSize}`
               ],
               [modelId, canonical, last]
-            ) as any
-          )
-        ).results
-      );
+            );
+      page = this.inOrder((await SyncChange.query(query as any)).results);
       for (const entry of page) {
         last = entry.seq;
         if (!entry.tombstone) continue;
@@ -543,6 +554,9 @@ export class SyncService extends Service<SyncServiceParameters> {
    * @param since - the seq to read after
    * @param pageSize - most entries to return
    * @returns the entries by seq, and whether more follow
+   *
+   * A store that reads far more of the log than it returns is one without that index: a warning tells so before the
+   * log is too large for any pull to be answered.
    * @throws WebdaError.CodeError `SYNC_LOG_SCAN` when the budget is spent before an entry is reached
    */
   protected async readChanges(
@@ -556,6 +570,7 @@ export class SyncService extends Service<SyncServiceParameters> {
         "The store of the change log reads too many entries to find the ones of a pull: index subjectModel and seq"
       );
     const budget = new ScanBudget();
+    let found = 0;
     let entries: ReadOnly<SyncChange>[] = [];
     // The lowest seq at which the read of a model stopped before its page was full
     let reached: string | undefined;
@@ -578,11 +593,13 @@ export class SyncService extends Service<SyncServiceParameters> {
         token = page.continuationToken;
       } while (token && results.length < pageSize && !budget.exhausted);
       entries.push(...this.inOrder(results));
+      found += results.length;
       if (results.length < pageSize && token) {
         const stopped = results[results.length - 1]?.seq ?? since;
         if (reached === undefined || stopped < reached) reached = stopped;
       }
     }
+    this.warnLogScan("pull", Math.max(budget.used, budget.sorted) - found, budget.limits.maxItems);
     entries.sort((a, b) => (a.seq < b.seq ? -1 : 1));
     if (reached !== undefined) {
       const until = reached;
@@ -592,6 +609,61 @@ export class SyncService extends Service<SyncServiceParameters> {
       }
     }
     return { entries: entries.slice(0, pageSize), hasMore: reached !== undefined || entries.length >= pageSize };
+  }
+
+  /**
+   * Warn, once an hour, that the store of the change log reads it to answer a pull or to find a pushed mutation: past
+   * `maxItems` entries kept by the `retention`, it cannot answer
+   * @param request - `pull` or `push`
+   * @param read - entries the store read beside the ones it returned
+   * @param maxItems - most entries a request may read
+   */
+  protected warnLogScan(request: "pull" | "push", read: number, maxItems: number): void {
+    if (read <= maxItems / 2 || Date.now() - (this.logScanWarned[request] ?? -Infinity) < LOG_SCAN_WARNING_PERIOD) {
+      return;
+    }
+    this.logScanWarned[request] = Date.now();
+    const [failure, index] =
+      request === "pull"
+        ? ["every pull fails with SYNC_LOG_SCAN", "subjectModel and seq"]
+        : ["every pushed mutation is rejected with BUSY", "mutationId"];
+    this.log(
+      "WARN",
+      `SyncService: the store of Webda/SyncChange read ${read} entries of the change log beside the ones of a ` +
+        `${request}, over half of the ${maxItems} (maxItems) past which ${failure}: index ${index} in this store, ` +
+        "or keep fewer entries with a shorter retention"
+    );
+  }
+
+  /**
+   * The entry of the change log a pushed mutation left when it was applied, read within the scan limits of a client
+   * query: a store without index on `mutationId` reads the log for each mutation
+   * @param mutationId - the mutation
+   * @returns the entry, undefined when the mutation was not applied, null when the log is too long to tell
+   */
+  protected async appliedMutation(mutationId: string): Promise<ReadOnly<SyncChange> | undefined | null> {
+    const budget = new ScanBudget();
+    let token: string | undefined;
+    do {
+      const query = token
+        ? escape(["mutationId = ", " LIMIT 1 OFFSET ", ""], [mutationId, token])
+        : escape(["mutationId = ", " LIMIT 1"], [mutationId]);
+      let page: { results: ReadOnly<SyncChange>[]; continuationToken?: string };
+      try {
+        page = await runWithScanBudget<Promise<any>>(budget, () => SyncChange.query(query as any));
+      } catch (err) {
+        if (err instanceof ScanLimitError) return null;
+        throw err;
+      }
+      if (page.results.length) {
+        this.warnLogScan("push", budget.used, budget.limits.maxItems);
+        return page.results[0];
+      }
+      token = page.continuationToken;
+    } while (token && !budget.exhausted);
+    if (token) return null;
+    this.warnLogScan("push", budget.used, budget.limits.maxItems);
+    return undefined;
   }
 
   /**
@@ -1599,7 +1671,11 @@ export class SyncService extends Service<SyncServiceParameters> {
     const keyFields = typeof pk === "object" ? pk : { [fields[0] ?? "uuid"]: pk };
     try {
       // Replay of a mutation already applied (lost response)
-      const done = (await SyncChange.query(escape(["mutationId = ", " LIMIT 1"], [mutationId]))).results[0];
+      const done = await this.appliedMutation(mutationId);
+      if (done === null) {
+        this.log("WARN", "Sync.Push: the change log is too long to be searched for a mutation, index mutationId");
+        return this.rejected(mutationId, BUSY, "The change log is too long to tell whether the mutation was applied");
+      }
       if (done && done.subjectModel === modelId && done.subjectKey === m.ref.key) {
         call.silent = true;
         const object = await this.load(modelId, m.ref.key);

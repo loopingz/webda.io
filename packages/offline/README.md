@@ -15,6 +15,7 @@ This module is part of Webda Application Framework that allows you to quickly de
 <!-- README_HEADER -->
 
 <!-- webda-video:webda-offline -->
+
 [![Webda Offline and Versioning](https://i.ytimg.com/vi/flddyZOW6ZU/hqdefault.jpg)](https://www.youtube.com/watch?v=flddyZOW6ZU)
 <!-- /webda-video -->
 
@@ -72,7 +73,7 @@ export class Task extends CoreModel implements Syncable {
 
 | Parameter        | Default | Description                                                                                   |
 | ---------------- | ------- | --------------------------------------------------------------------------------------------- |
-| `models`         | `[]` | Models to sync, each must implement `Syncable`                                                |
+| `models`         | `[]`    | Models to sync, each must implement `Syncable`                                                |
 | `retention`      | `30d`   | Age of the pruned change-log entries, with what they keep of deleted objects                  |
 | `resyncInterval` | `1d`    | Time after which a client is made to resync, see [below](#when-a-client-is-not-told)          |
 | `maxScopes`      | `20`    | Scopes accepted per request                                                                   |
@@ -107,18 +108,31 @@ A pull reads the change log once per model of its scopes, with `subjectModel = ?
 push looks a mutation up with `mutationId = ?`. Give the store of `Webda/SyncChange` the indexes that answer them, or
 it reads the log for each of them:
 
-| Store      | To declare                                                                                                                     |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| SQL, Mongo | an index on `subjectModel` then `seq`, another on `mutationId`                                                                 |
-| DynamoDB   | the global indexes `{ "key": "subjectModel", "sort": "seq" }` and `{ "key": "mutationId" }`, in `globalIndexes` too            |
-| Firestore  | the composite index on `subjectModel` and `seq` ascending, in `compoundIndexes` too: `{ "subjectModel": "asc", "seq": "asc" }` |
+| Store                            | To declare                                                                                                                                                                        |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| SQL, Mongo                       | an index on `subjectModel` then `seq`, another on `mutationId`                                                                                                                    |
+| DynamoDB                         | the global indexes `{ "key": "subjectModel", "sort": "seq" }` and `{ "key": "mutationId" }`, in `globalIndexes` too                                                               |
+| Firestore                        | the composite index on `subjectModel` and `seq` ascending, in `compoundIndexes` too: `{ "subjectModel": "asc", "seq": "asc" }`                                                    |
+| Cosmos DB                        | nothing with the default indexing policy, which indexes every attribute; a container with a policy of its own indexes `/value/subjectModel`, `/value/seq` and `/value/mutationId` |
+| Memory, file, Valkey, Kubernetes | nothing can be declared: these stores read and sort the whole log for each pull, see below                                                                                        |
 
 The change log of a pull is read within the
 [limits of a client query](../../docs/pages/Modules/core/Stores.md#work-done-for-a-client-query) (`maxItems`, `maxTime`), shared by the
 models of its scopes. A store that has to read the log stops there: the page is then shorter and has a next one
 (`hasMore`), and a pull that reaches no entry within the limits fails with `SYNC_LOG_SCAN` instead of reading the whole
-log. A store that sorts the log itself (memory, file, DynamoDB without the index) fails the same way once the log holds
-more than `maxItems` entries.
+log.
+
+A store that sorts the log itself (memory, file, Valkey, Kubernetes, DynamoDB or Firestore without the index) reads all
+of it for each pull: once the log holds more than `maxItems` entries, every pull fails with `SYNC_LOG_SCAN`, and a
+resync does not help since the log is read again. The log holds one entry for each write of a synced object during the
+`retention` (30 days by default), and nothing else shortens it: keep such a store for a log that stays far below
+`maxItems` (20 000 entries by default), with a shorter `retention` or a higher limit (`setScanLimits`), and use an
+indexed store otherwise. The service warns once an hour, with `the store of Webda/SyncChange read … entries`, when a
+pull made its store read more than half of `maxItems` entries beside the ones it returned.
+
+A push looks each mutation up within the same limits. A store without index on `mutationId` reads the log for each
+mutation; once it cannot read it within the limits, the server cannot tell whether the mutation was already applied:
+the mutation is rejected with `BUSY`, the ones after it wait, and the same warning names `mutationId`.
 
 The texts of a pushed mutation are sanitized with the rules of its model, like the input of the model's own
 operations: an attribute tagged `@sanitize none` is kept as the client wrote it, `@sanitize html` and
@@ -473,7 +487,7 @@ indistinguishable from a missing one), `FORBIDDEN`, `VALIDATION` (model validati
 change stays in `error` until it is edited, deleted or discarded. When it was already edited or deleted while the refusal
 was on its way, what it holds now is sent instead.
 
-`BUSY` is temporary: the server had no time to parse a Markdown text, or to validate the change, or the caller is asked to
+`BUSY` is temporary: the server had no time to parse a Markdown text, to validate the change, or to search the change log for the mutation (see [The store of the change log](#the-store-of-the-change-log)), or the caller is asked to
 come back later (a `429`, as for a fail2ban ban). The client keeps the change, sends the others and
 pulls, then `sync()` fails with a `ServerBusyError`, and a started client tries again after its `retry` delay.
 

@@ -2,6 +2,8 @@ import {
   MarkdownBudget,
   registerSchema,
   runWithContext,
+  ScanLimitError,
+  setScanLimits,
   useApplication,
   useModelMetadata,
   useRepository
@@ -14,6 +16,7 @@ import { vi } from "vitest";
 import { diff, VersioningBudget } from "@webda/versioning";
 import { Member, Note, NOTE_SCHEMA, SyncTest, Tag, UserContext } from "../../test/fixture.js";
 import { serializeKey } from "../protocol/index.js";
+import { SyncChange } from "./syncchange.model.js";
 
 @suite
 class PushTest extends SyncTest {
@@ -173,6 +176,67 @@ class PushTest extends SyncTest {
     assert.strictEqual(stale.status, "conflict");
     assert.strictEqual(stale.rev, 2);
     assert.strictEqual(stale.object.title, "b");
+  }
+
+  @test
+  async appliedMutationIsLookedUpWithinTheScanLimits() {
+    const note = await Note.create({ title: "a" } as any);
+    for (let i = 0; i < 8; i++) await Tag.create({ name: `t${i}` } as any);
+    let id = 0;
+    const mutation = () => ({
+      mutationId: `lookup${id++}`,
+      ref: { model: "Test/Note", key: note.uuid },
+      baseRev: 1,
+      op: "patch",
+      patch: diff({ title: "a" }, { title: "b" })
+    });
+    const log = vi.spyOn(this.sync as any, "log");
+    const warnings = () => log.mock.calls.filter(([level, message]) => level === "WARN" && /mutationId/.test(message));
+    try {
+      // A store without index on mutationId reads the log for a mutation: past the limits, it cannot tell whether
+      // the mutation was applied, and the mutation is kept by the client
+      setScanLimits({ maxItems: 5 });
+      const [kept, next] = await this.push([mutation(), mutation()]);
+      assert.deepStrictEqual([kept.status, kept.error.code], ["rejected", "BUSY"]);
+      assert.strictEqual(next, undefined, "the mutations after it wait");
+      assert.strictEqual((await Note.ref(note.uuid).get()).title, "a");
+      assert.strictEqual(warnings().length, 1);
+      // Over half of the limits: a warning, once an hour
+      setScanLimits({ maxItems: 16 });
+      const written = mutation();
+      assert.strictEqual((await this.push([written]))[0].status, "ok");
+      assert.match(warnings()[1][1], /read \d+ entries .* push, over half of the 16 .*BUSY: index mutationId/);
+      assert.strictEqual((await this.push([written]))[0].status, "ok", "found in the log");
+      assert.strictEqual(warnings().length, 2);
+      (this.sync as any).logScanWarned.push -= 3600000;
+      assert.strictEqual((await this.push([written]))[0].status, "ok");
+      assert.strictEqual(warnings().length, 3);
+      setScanLimits();
+      // A store that ends a page before its budget is followed, one that refuses the query is not
+      const query = SyncChange.query.bind(SyncChange);
+      const asked: string[] = [];
+      const short = vi.spyOn(SyncChange, "query").mockImplementation(async (...args: any[]) => {
+        asked.push(String(args[0]));
+        return asked.length === 1 ? { results: [], continuationToken: "0" } : (query as any)(...args);
+      });
+      try {
+        assert.strictEqual((await this.push([written]))[0].status, "ok");
+        assert.deepStrictEqual(
+          asked.map(q => q.replace(/'lookup\d+'/, "?")),
+          ["mutationId = ? LIMIT 1", "mutationId = ? LIMIT 1 OFFSET '0'"]
+        );
+        short.mockRejectedValue(new ScanLimitError("Query longer than 5000 ms"));
+        assert.strictEqual((await this.push([mutation()]))[0].error.code, "BUSY");
+        // Any other error of the store is its own
+        short.mockRejectedValue(new Error("store down"));
+        assert.strictEqual((await this.push([mutation()]))[0].error.code, "INTERNAL");
+      } finally {
+        short.mockRestore();
+      }
+    } finally {
+      setScanLimits();
+      log.mockRestore();
+    }
   }
 
   @test

@@ -1868,6 +1868,11 @@
             "description": "Keep the `ModelsMapped` attributes up to date",
             "type": "boolean"
           },
+          "readBack": {
+            "default": true,
+            "description": "Read an object again once its lists are written, and write them again when another instance of the application\nchanged it meanwhile. `false` saves that read for each write that changes a link or a copied attribute: only\nwhen a single instance of the application writes the mapped objects",
+            "type": "boolean"
+          },
           "type": {
             "description": "Type of the service",
             "type": "string"

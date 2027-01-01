@@ -275,7 +275,9 @@ Several instances of the application do not see each other's writes. Once an ins
 reads the object again, and writes the lists again when another instance changed it meanwhile (`attempts` times at
 most, 3 by default; beyond it a warning names the object). An item that two instances add at the same time is kept
 once. Two instances that write the same object at the same time therefore end with the lists of what is stored. This
-costs one more read of the object for each write that changes a link or a copied attribute.
+costs one more read of the object for each write that changes a link or a copied attribute. When a single instance of
+the application writes the mapped objects, `{ "type": "Webda/Mapper", "readBack": false }` saves that read: the lists
+are then written from the object of the event only, and nothing follows the write of another instance.
 
 One case is left: an instance removes an item from the owners it knows of, the ones the object linked to when it read
 it before its write and the ones it wrote itself. When another instance moves the object between that read and the

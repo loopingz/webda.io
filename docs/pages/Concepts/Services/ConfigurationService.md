@@ -57,7 +57,9 @@ the configuration run with the new one. The configuration is then not the applie
   `The configuration is still refused by Mailer after 6 attempts`;
 - `getRefusedServices()` of the configuration service returns the services that still run with their former
   parameters, and the `Webda.Configuration.Applied` event has them in `refused`: use one of them for an alert;
-- `The configuration is now applied by every service` is logged once a later attempt succeeds.
+- `The configuration is now applied by every service` is logged once a later attempt succeeds;
+- when the sources go back to the last configuration that every service accepted, that one is applied again: the
+  services that had accepted the refused configuration leave it.
 
 `Core.updateConfiguration()` resolves with `{ refused }`, the names of the services that refused the change, for the
 code that applies a configuration itself.

@@ -247,6 +247,16 @@ function behaviorClass(model: any, attribute: string): any {
 }
 
 /**
+ * Tell whether a class is the one the compiler read: the one its module entry imports
+ * @param source - the `Import` of the metadata, `<file>:<class>`
+ * @param clazz - the class
+ * @returns false for a class given to the application without its module, a test class for example
+ */
+function isCompiled(source: string | undefined, clazz: any): boolean {
+  return !!clazz?.name && source?.endsWith(`:${clazz.name}`) === true;
+}
+
+/**
  * Check whether internal model
  * @param model - a model class
  * @returns true when the model is, or descends from, one of {@link INTERNAL_MODELS}
@@ -1353,7 +1363,8 @@ export class DomainService<
             reportMissingInputSchema(
               id,
               actions[name].global ? model[name] : model.prototype?.[name],
-              `${modelKey}.${name}.input`
+              `${modelKey}.${name}.input`,
+              isCompiled(Metadata.Import, model)
             );
           }
           info.input = actions[name].global
@@ -1462,10 +1473,12 @@ export class DomainService<
         }
         let input: any = hasSchema(inputSchema) ? app.getSchema(inputSchema) : undefined;
         if (!input) {
+          const clazz = behaviorClass(model, behaviorRel.attribute);
           reportMissingInputSchema(
             id,
-            behaviorClass(model, behaviorRel.attribute)?.prototype?.[actionName],
-            inputSchema
+            clazz?.prototype?.[actionName],
+            inputSchema,
+            isCompiled(behaviorMeta.Import, clazz)
           );
         }
         // Older hand-written behavior schemas included the implicit parent uuid themselves.

@@ -389,6 +389,15 @@ export abstract class ClusterService<T extends ClusterServiceParameters = Cluste
   }
 
   /**
+   * A pending attempt, then the `deregisteredFn`s, have `leaseDuration - renewInterval` each, and an attempt that
+   * timed out `renewInterval`
+   * @override
+   */
+  getStopTimeout(): number {
+    return 2 * this.parameters.leaseDuration - this.parameters.renewInterval;
+  }
+
+  /**
    * Stop the election loops, call the `deregisteredFn`s and release the leases held
    *
    * A lease is released once the `deregisteredFn`s of its registrations settled, see {@link update}. An attempt that

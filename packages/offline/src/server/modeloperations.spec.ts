@@ -577,7 +577,9 @@ class SyncModelOperationsTest extends SyncTest {
      * @returns whether the stream was given, and how its authorization is renewed
      */
     const watch = async () => {
-      const ctx = new UserContext(undefined, { scopes: [{ model: "Test/Note", query: "title = 'a'" }] });
+      // No service exposes the tags: nothing is asked for them
+      const scopes = [{ model: "Test/Note", query: "title = 'a'" }, { model: "Test/Tag" }];
+      const ctx = new UserContext(undefined, { scopes });
       await ctx.init();
       let renew: (() => Promise<void>) | undefined;
       (ctx as any).write = () => {

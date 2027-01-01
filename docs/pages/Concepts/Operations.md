@@ -782,8 +782,8 @@ What differs, on purpose:
   `packages/offline/src/server/modeloperations.spec.ts` tests them. The sample application has no sync service, so
   the scenario above does not run through a sync: `packages/offline/src/server/parity.spec.ts` compares, for a create,
   a patch, a delete and their refusals, the events of a mutation with the events of the same operation of a
-  `DomainService` called directly. They have the same names in the same order, the same operation, the same subject
-  and the same error. Three things differ, by design:
+  `DomainService` called directly. They have the same names in the same order and the same operation, the same
+  subject for a change that is applied and the same error for one that is not. Three things differ, by design:
   - the `arguments` of a call are one value per property of the input schema, the ones of a mutation the objects it
     writes (the input of a create; the key, then the changed attributes and `_rev`, for a patch): they hold the
     same attributes;

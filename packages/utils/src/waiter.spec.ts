@@ -340,4 +340,31 @@ class WaiterTest {
       ]
     );
   }
+
+  @test
+  async aSecondCancelWaitsForTheFirst() {
+    for (const create of [
+      (onCancel: () => Promise<void>) => new CancelablePromise<void>(() => {}, onCancel),
+      (onCancel: () => Promise<void>) => new CancelableLoopPromise(() => new Promise(r => setTimeout(r, 5)), onCancel)
+    ]) {
+      let calls = 0;
+      let release: () => void = () => {};
+      const promise = create(() => {
+        calls++;
+        return new Promise<void>(resolve => (release = resolve));
+      });
+      promise.catch(() => {});
+      let second = false;
+      const first = promise.cancel();
+      const again = promise.cancel().then(() => (second = true));
+      await new Promise(resolve => setTimeout(resolve, 20));
+      // The hook runs once, and the second call ends with the first
+      assert.strictEqual(calls, 1);
+      assert.strictEqual(second, false);
+      release();
+      await Promise.all([first, again]);
+      await promise.cancel();
+      assert.strictEqual(calls, 1);
+    }
+  }
 }

@@ -57,7 +57,9 @@ the configuration run with the new one. The configuration is then not the applie
   `The configuration is still refused by Mailer after 6 attempts`;
 - `getRefusedServices()` of the configuration service returns the services that still run with their former
   parameters, and the `Webda.Configuration.Applied` event has them in `refused`: use one of them for an alert;
-- `The configuration is now applied by every service` is logged once a later attempt succeeds.
+- `The configuration is now applied by every service` is logged once a later attempt succeeds;
+- when the sources go back to the last configuration that every service accepted, that one is applied again: the
+  services that had accepted the refused configuration leave it.
 
 `Core.updateConfiguration()` resolves with `{ refused }`, the names of the services that refused the change, for the
 code that applies a configuration itself.
@@ -69,6 +71,20 @@ code that applies a configuration itself.
   with a warning.
 - [KubernetesConfiguration](../../Modules/kubernetes/KubernetesConfiguration.md) loads Kubernetes Secrets or ConfigMaps.
 - AWS Secrets Manager (`@webda/aws`) and Azure Key Vault (`@webda/azure`)
+
+The parameters of `Webda/FileConfiguration`:
+
+<!-- webda-parameters: core Webda/FileConfiguration -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `checkInterval` | number \| string | `"1h"` | Check configuration every \{checkInterval\} seconds |
+| `default` | any | `{"parameters":{},"services":{}}` | Default configuration to use |
+| `retries` | number | `5` | Number of times a configuration that a service refused is applied again before the next check: after 1 second, then twice the former delay each time, the check interval at most |
+| `source` | string | — | Format sourceServiceName:sourceId or sourceId if source is this service |
+| `sources` | string[] | — | List of sources to load and merge ( in order ) Format sourceServiceName:sourceId or sourceId if source is this service |
+
+<!-- /webda-parameters -->
 
 ## Encrypted values
 

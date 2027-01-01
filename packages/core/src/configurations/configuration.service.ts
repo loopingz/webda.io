@@ -7,6 +7,7 @@ import { Duration } from "@webda/utils";
 import { CryptoService } from "../services/cryptoservice.service.js";
 import { mergeConfigurations } from "../application/configurationmerge.js";
 import { useApplication } from "../application/hooks.js";
+import { BOOT_CACHE_FILE, type BootCacheSnapshot, clearBootCache } from "../application/bootcache.js";
 import type { LoadedModule } from "../application/iconfiguration.js";
 import { Command } from "../services/command.js";
 import { useOutput } from "../loggers/hooks.js";
@@ -300,7 +301,8 @@ class ConfigurationService<
    *
    * A configuration that a service refuses is not the applied one: the services that accepted it run with it, the
    * others keep their former parameters. It is applied again `retries` times, with a growing delay, then at each
-   * check, until every service accepts it or the sources change.
+   * check, until every service accepts it or the sources change. When the sources go back to the last configuration
+   * that every service accepted, it is applied again too: the services that accepted the refused one leave it.
    */
   protected async checkUpdate() {
     this.log("DEBUG", "Refreshing configuration");
@@ -308,9 +310,9 @@ class ConfigurationService<
     const newConfig = await this.loadConfiguration();
     await this.emit("Configuration.Loaded", newConfig);
     const serializedConfig = JSON.stringify(newConfig);
-    if (serializedConfig === this.serializedConfiguration) {
-      // The sources are back to what every service runs with
-      this.refusal = undefined;
+    // After a refusal, the services that accepted the refused configuration run with it: when the sources go back to
+    // the last one every service accepted, it is applied again
+    if (serializedConfig === this.serializedConfiguration && !this.refusal) {
       return;
     }
     this.log("DEBUG", "Apply new configuration");
@@ -416,6 +418,42 @@ class ConfigurationService<
       ].join("\n")
     );
     return modules;
+  }
+
+  /**
+   * Precompute `.webda/boot-cache.json` for the current application and deployment so cold boots skip
+   * module discovery, manifest merging, and unused-modda imports.
+   *
+   * @param clear - remove any existing boot cache instead of writing one
+   * @returns summary of active moddas cached, or undefined when cleared
+   */
+  @Command("config boot-cache", {
+    description: "Precompute .webda/boot-cache.json to accelerate application cold boot",
+    phase: "application"
+  })
+  static async precomputeBootCache(
+    clear?: boolean
+  ): Promise<{ activeModdas: number; totalModdas: number } | undefined> {
+    const app = useApplication() as {
+      applicationPath: string;
+      buildBootCache?: () => Promise<BootCacheSnapshot>;
+    };
+    if (clear) {
+      clearBootCache(app.applicationPath);
+      useOutput(`Removed ${BOOT_CACHE_FILE}`);
+      return undefined;
+    }
+    if (typeof app.buildBootCache !== "function") {
+      useOutput("Application is already packaged with precomputed boot metadata.");
+      return undefined;
+    }
+    const snapshot = await app.buildBootCache();
+    const activeModdas = snapshot.meta.activeModdas?.length ?? 0;
+    const totalModdas = Object.keys(snapshot.configuration.cachedModules.moddas).length;
+    useOutput(
+      `Wrote ${BOOT_CACHE_FILE} (${activeModdas}/${totalModdas} active moddas, ${snapshot.inputs.length} watched inputs)`
+    );
+    return { activeModdas, totalModdas };
   }
 }
 

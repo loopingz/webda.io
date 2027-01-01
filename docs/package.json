@@ -19,7 +19,7 @@
     "check:analytics": "node ./check-analytics.js",
     "check:snippets": "node ./check-snippets.js",
     "update:parameters": "node ./parameters.js",
-    "check:modules": "node ./parameters.js --check && node ./readme.js --check && node ./typedocs.js --check"
+    "check:modules": "node ./parameters.js --check && node ./parameters.js --coverage && node ./readme.js --check && node ./typedocs.js --check"
   },
   "dependencies": {
     "@docusaurus/core": "^3.10.2",

@@ -562,7 +562,9 @@ is remembered for 10 seconds. After a successful login the service emits
 `GoogleAuth.Tokens` with `{ tokens, context }`: the credentials of the code exchange, or the `tokens` (`{ id_token }`
 for a bare token) sent to `Auth.Google.Token`, where only the ID token is verified.
 
-```typescript fragment
+```typescript
+import { useService } from "@webda/core";
+
 useService("google").on("GoogleAuth.Tokens", async ({ tokens, context }) => {
   // tokens.access_token, tokens.refresh_token (access_type "offline")
 });
@@ -886,7 +888,10 @@ audit, the conditions of the feature flags and those of IAM see an empty session
 Any model can hold the behavior to protect itself, e.g. a vault whose sensitive operations need a second factor. It
 declares the behavior and the attempts counters:
 
-```typescript fragment
+```typescript
+import { UuidModel } from "@webda/models";
+import { MFA } from "@webda/core";
+
 export class Vault extends UuidModel {
   mfa: MFA;
   _mfaAttempts: number = 0;

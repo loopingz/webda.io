@@ -52,7 +52,7 @@ For every exposed model (e.g. `Post`) the service generates:
 | `PostsEvents` | Subscription | Stream events for all posts |
 | `PostEvents(slug)` | Subscription | Stream events for a specific post (takes the primary key) |
 
-Custom `@Operation()` methods on the model become additional mutations or queries automatically.
+Custom `@Action()` methods on the model become additional mutations or queries automatically.
 
 ### Quick usage
 
@@ -104,7 +104,7 @@ A model no `DomainService` exposes has no such operation: its mutations are appl
 
 ### Reads are the model operations too
 
-A read is also the operation of the other transports: `Post(slug: "...")` calls `Post.Get`, `Posts(query: "...")` calls `Posts.Query`, and so does every object or list reached through a relation (the target of a link or of a parent, each element of a list of links, the query of a 1:n relation with the condition of the relation, as the nested REST route does). Each of them goes through `callOperation`: the same permission checks in the same order, `Webda.BeforeOperation`, `Webda.OperationSuccess` or `Webda.OperationFailure` once per object or list read (the audit log sees every read), the same dry-run and transaction handling.
+A read is also the operation of the other transports: `Post(slug: "...")` calls `Post.Get`, `Posts(query: "...")` calls `Posts.Query`, and so does every object or list reached through a relation (the target of a link or of a parent, each element of a list of links, the query of a 1:n relation with the condition of the relation, as the nested REST route does). Each of them goes through `callOperation`: the same permission checks in the same order, `Webda.BeforeOperation`, `Webda.OperationSuccess` or `Webda.OperationFailure` once per object or list read (the audit log sees every read), the same dry-run and transaction handling. A read operation runs in a dry run; one that is declared `dryRun: "skip"` reads nothing, and its field fails with the `DRY_RUN` code.
 
 So a document that reads a course, its teacher and its classroom is three `Get` operations. Their number is bounded by `maxOperationsPerRequest`. The objects read in the same tick for one request are still read from the store together (`groupReads`), whatever the operation reading them, as long as no `Webda.BeforeOperation` listener waits for something else in between, and no transaction participant is registered: each operation then reads in its own transaction.
 
@@ -183,6 +183,7 @@ An error reaches the client as it would over REST: the HTTP errors of the framew
 | `limits` | see [Limits of a request](#limits-of-a-request) | What one request may ask for |
 | `maxOperationsPerRequest` | `10` | Most operations of a query, a mutation or one event of a subscription: objects read, lists and totals queried, model mutations, `@Operation()` calls. Raise it if your clients batch more mutations in one request ([details](Subscriptions.md)) |
 | `userModel` | `User` | Short name of the User model for `me` query |
+| `nameTransfomer` | `PascalCase` | Case of the names of the models in the fields of the schema: `camelCase`, `PascalCase`, `snake_case`... |
 
 ### See also
 

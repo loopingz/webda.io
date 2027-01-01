@@ -72,7 +72,7 @@ refuses to start until the configuration says who the sender is:
 
 - `bearerToken`: a shared secret, for a sender that is a service (a producer, a webhook). It is compared in constant
   time; a request without it answers 401 before its body is read. Keep it in a
-  [configuration secret](https://docs.webda.io/Security/ConfigurationSecrets).
+  [configuration secret](https://webda.io/docs/Security/ConfigurationSecrets).
 - `requireAuthentication`, or `allowedUsers` to name the accounts: the request carries a Webda session. A user that is
   not listed answers 403.
 - `allowAnonymous: true`: nobody is checked. Use it only when the route cannot be reached by anything but the trusted

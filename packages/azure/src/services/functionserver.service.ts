@@ -35,7 +35,8 @@ export interface AzureEventsHandler {
 /** Azure Functions HTTP adapter settings. */
 export class AzureFunctionServerParameters extends GatewayServerParameters {
   /**
-   * Request ID header
+   * Response header that carries the id of the Functions invocation, none when empty
+   * @default "x-request-id"
    */
   requestIdHeader = "x-request-id";
 }

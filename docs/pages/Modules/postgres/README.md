@@ -185,7 +185,7 @@ when the operation succeeds, rolled back when it throws. An operation writing se
 - **Lifecycle**: `COMMIT` runs once the method resolved (a streamed result fully written) and before
   `Webda.OperationSuccess`; `ROLLBACK` runs before `Webda.OperationFailure`. The connection is always released; a
   connection whose `COMMIT` or `ROLLBACK` failed is destroyed rather than given back to the pool. See the
-  [operation lifecycle](https://docs.webda.io/pages/Concepts/Operations#operation-lifecycle-and-transactions).
+  [operation lifecycle](https://webda.io/docs/Concepts/Operations#operation-lifecycle-and-transactions).
 - **Scope**: the transaction follows the async call chain of the operation: code running under `runAsSystem` or in a
   nested `callOperation` takes part in it (nested operations join the outermost one, no savepoints). Code outside
   the operation (another request, a queue worker) does not see the uncommitted writes.

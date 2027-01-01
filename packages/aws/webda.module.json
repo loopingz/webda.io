@@ -1014,7 +1014,7 @@
             "type": "string"
           },
           "scanPage": {
-            "description": "Number of items to retrieve per scan page",
+            "description": "Number of items read per page when the table is emptied (`__clean`, used by tests)",
             "type": "number"
           },
           "slowQueryLogLevel": {

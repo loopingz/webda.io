@@ -9,7 +9,7 @@ sidebar_label: "02 — User Model"
 
 **Files touched:** `src/models/User.model.ts`.
 
-**Concepts:** `UuidModel`, JSDoc validation, `@serverOnly` attributes, `canAct` (static and instance forms), static and instance `@Operation`s, model events.
+**Concepts:** `UuidModel`, JSDoc validation, `@serverOnly` attributes, `canAct` (static and instance forms), static and instance `@Action`s, model events.
 
 ## Walkthrough
 
@@ -27,7 +27,7 @@ npm install bcryptjs @webda/ql
 import { UuidModel, WEBDA_EVENTS, WEBDA_STORAGE, ModelEvents } from "@webda/models";
 import type { ReadOnly } from "@webda/models";
 import bcrypt from "bcryptjs";
-import { Operation, useContext, WebdaError } from "@webda/core";
+import { Action, useContext, WebdaError } from "@webda/core";
 import type { IOperationContext } from "@webda/core";
 import { bind } from "@webda/ql";
 
@@ -174,7 +174,7 @@ export class User extends UuidModel {
   /**
    * Create an account: the only way to set a password
    */
-  @Operation()
+  @Action()
   static async register(username: string, email: string, name: string, password: string): Promise<User> {
     if (!email || !password || password.length < 8) {
       throw new WebdaError.BadRequest("Email and a password of at least 8 characters are required");
@@ -201,7 +201,7 @@ export class User extends UuidModel {
   /**
    * Log in: verify the password and open the session
    */
-  @Operation()
+  @Action()
   static async login(email: string, password: string): Promise<boolean> {
     const user = await User.findByEmail(email);
     if (!user || !user.verifyPassword(password)) {
@@ -216,7 +216,7 @@ export class User extends UuidModel {
   /**
    * Log out: close the session
    */
-  @Operation()
+  @Action()
   static async logout(): Promise<void> {
     const context = useContext();
     if (!context.getCurrentUserId()) {
@@ -239,7 +239,7 @@ export class User extends UuidModel {
 | `getProtectedAttributes()`                    | Dropped from every client input: the username is only checked for uniqueness by `register`, so an update must not write it                                           |
 | static `canAct(context, action, object?)`     | The one permission entry point. The base implementation delegates to the instance `canAct`; it is overridden here to open the static operations to anonymous callers |
 | instance `canAct(context, action)`            | Returns `true` to allow, or a reason string to refuse. Without any `canAct`, the model is refused on every transport                                                 |
-| `@Operation() static async register(…)`       | Operation `User.Register`, exposed as `PUT /users/register`; the parameters are read from the request body                                                           |
+| `@Action() static async register(…)`          | Operation `User.Register`, exposed as `PUT /users/register`; the parameters are read from the request body                                                           |
 | `[WEBDA_EVENTS]` and `getRepository().emit()` | Typed custom events (`Login`, `Logout`) next to the repository events (`Created`, `Updated`…)                                                                        |
 
 Accounts are only created by `register`, which hashes the password: the generic `POST /users` is refused by `canAct("create")`.

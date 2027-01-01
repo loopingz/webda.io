@@ -109,7 +109,7 @@ The framework uses these leases:
 
 | Lease                    | Taken by                                                         | Work                                    |
 | ------------------------ | ---------------------------------------------------------------- | --------------------------------------- |
-| `cron`                   | An instance running `CronService.run()` (`webda cron`)           | The ticks of the crons                  |
+| `cron`                   | An instance running `CronService.run()`                          | The ticks of the crons                  |
 | `migration-<store name>` | An instance whose `MigrationStore` has `autoStart` (the default) | The background migration of this store  |
 | the application's        | Every instance, for `whenLeader` without a name                  | What the application registers this way |
 
@@ -162,6 +162,7 @@ Two applications sharing a Registry, or a Kubernetes namespace, need different `
 - A leader also stops leading when no attempt succeeded within `(leaseDuration + renewInterval) / 2` of the start of its last successful one, even while an attempt is still pending: it never leads on a lease that may have expired for the others.
 - A leader that stops cleanly (`stop()` of the cluster service, which the shutdown of the application calls) releases every lease it holds, after its pending attempt if there is one and once the `deregisteredFn`s of the lease settled: another instance takes over at its next attempt, within `renewInterval`, and not while the work of the former leader still stops. Removing the last registration of a named lease releases that lease the same way. A `deregisteredFn` that takes longer than `leaseDuration - renewInterval` does not keep the lease: it is released with a warning (`The callbacks of the cluster lease <name> still run after <n>ms`), as it could expire on its own from then.
 - An attempt that did not answer in time is not abandoned: no other attempt is sent for its lease until it answers, or until twice `leaseDuration` after it started, and the instance does not lead meanwhile. When its write lands after the instance stopped competing, the lease it acquired is released; `stop()` waits `renewInterval` at most for it.
+- The application waits for the `stop()` of the cluster service for `2 * leaseDuration - renewInterval` and 5 seconds more when that is over its `stopTimeout` parameter (30 seconds by default): a lease with a long duration is still released when the application stops.
 - A leader that crashes, or is killed before `stop()` ends, keeps its leases until they expire: another instance takes over within `leaseDuration` plus `renewInterval`. Until then nobody leads, and a cron tick in that period is lost.
 
 ## Clocks

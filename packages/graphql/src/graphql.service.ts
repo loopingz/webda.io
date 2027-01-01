@@ -1065,7 +1065,8 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
    * @param context - the GraphQL request context
    * @param prepareInput - sets the input of the operation, once the caller may call it
    * @returns what the operation returned, as it returned it
-   * @throws GraphQLError the error of the operation (NOT_FOUND, PERMISSION_DENIED, BAD_USER_INPUT)
+   * @throws GraphQLError the error of the operation (NOT_FOUND, PERMISSION_DENIED, BAD_USER_INPUT), DRY_RUN when the
+   *   operation is one a dry run skips (`dryRun: "skip"`)
    */
   protected async callReadOperation(
     id: string,
@@ -1076,15 +1077,23 @@ export class GraphQLService<T extends GraphQLParameters = GraphQLParameters> ext
     // The objects read for one request in the same tick are read together, whatever the operation reading them
     shareReadGroup(ctx, context);
     let result: unknown;
+    let skipped = false;
     try {
       await callOperation(ctx, id, {
         prepareInput: () => prepareInput(ctx),
-        takeResult: value => {
+        takeResult: (value, { dryRun }) => {
           result = value;
+          skipped = dryRun;
         }
       });
     } catch (err) {
       throw operationError(err);
+    }
+    if (skipped) {
+      // The report of the dry run is not the object the fields are resolved on
+      throw new GraphQLError(`${id} is skipped by the dry run: nothing was read`, {
+        extensions: { code: "DRY_RUN", operationId: id }
+      });
     }
     return result;
   }

@@ -4,6 +4,28 @@ import type { PkiEncrypterOptions } from "../services/pki.encrypter.js";
 export type { PackageDescriptor, WebdaPackageDescriptor, ProjectInformation, WebdaModule } from "@webda/compiler";
 
 /**
+ * Precomputed boot metadata baked at build/package time to accelerate cold boot
+ */
+export interface BootCacheMeta {
+  /**
+   * Format version
+   */
+  version: number;
+  /**
+   * Canonical modda IDs needed at boot; other moddas remain lazy-loadable on demand
+   */
+  activeModdas?: string[];
+  /**
+   * Model relation symmetry was already verified at build/precompute time
+   */
+  relationsValidated?: boolean;
+  /**
+   * Former-compiler module compatibility was already checked at build/precompute time
+   */
+  formerModulesChecked?: boolean;
+}
+
+/**
  * Cached module is all modules discover plus local package including the sources list
  */
 export interface CachedModule extends WebdaModule {
@@ -16,6 +38,10 @@ export interface CachedModule extends WebdaModule {
    * Packages whose modules are merged here, with the dependencies that admitted each of them
    */
   modules?: LoadedModule[];
+  /**
+   * Precomputed boot cache metadata (active moddas, pre-validation flags)
+   */
+  bootCache?: BootCacheMeta;
 }
 
 /**

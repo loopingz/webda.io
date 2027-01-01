@@ -130,13 +130,13 @@ Or explore it interactively in GraphiQL at `/graphql` (when `exposeGraphiQL: tru
 
 When `exposeGraphiQL: true` (it is off by default), navigating to `https://localhost:18080/graphql` in a browser shows the GraphiQL IDE. It uses the standard GraphiQL HTML with CDN-loaded assets.
 
-## Custom `@Operation` methods
+## Custom `@Action` methods
 
-When a model defines a method with `@Operation()`, the GraphQL service detects it and adds a corresponding mutation (or query, for a read-only operation), named after the operation id (`Post.Publish` → `postPublish`):
+When a model defines a method with `@Action()`, the GraphQL service detects it and adds a corresponding mutation (or query, for a read-only operation), named after the operation id (`Post.Publish` → `postPublish`):
 
 ```typescript fragment
 // From Post model
-@Operation()
+@Action()
 async publish(destination: "linkedin" | "twitter"): Promise<string> {
   return `${destination}_${this.slug}_${Date.now()}`;
 }

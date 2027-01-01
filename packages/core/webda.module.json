@@ -284,6 +284,16 @@
           "method": "listModules",
           "args": {},
           "phase": "application"
+        },
+        "config boot-cache": {
+          "description": "Precompute .webda/boot-cache.json to accelerate application cold boot",
+          "method": "precomputeBootCache",
+          "args": {
+            "clear": {
+              "type": "boolean"
+            }
+          },
+          "phase": "application"
         }
       },
       "operations": {}
@@ -1856,6 +1866,11 @@
           "enabled": {
             "default": true,
             "description": "Keep the `ModelsMapped` attributes up to date",
+            "type": "boolean"
+          },
+          "readBack": {
+            "default": true,
+            "description": "Read an object again once its lists are written, and write them again when another instance of the application\nchanged it meanwhile. `false` saves that read for each write that changes a link or a copied attribute: only\nwhen a single instance of the application writes the mapped objects",
             "type": "boolean"
           },
           "type": {

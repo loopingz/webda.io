@@ -44,7 +44,8 @@ export class AzureFunctionsDeployerParameters
    */
   triggers?: AzureTrigger[];
   /**
-   * Deployment timeout
+   * Milliseconds the deployer waits for the package to be deployed
+   * @default 600000
    */
   deploymentTimeout = 600000;
 }

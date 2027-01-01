@@ -94,7 +94,7 @@
           },
           "clientMetadataCacheTtl": {
             "default": 3600,
-            "description": "Client metadata cache TTL",
+            "description": "Seconds a Client ID Metadata Document is kept before it is read again",
             "type": "number"
           },
           "clientMetadataDocuments": {
@@ -239,7 +239,7 @@
           },
           "rememberConsentTtl": {
             "default": 7776000,
-            "description": "Remember consent TTL",
+            "description": "Seconds a consent is remembered, with `rememberConsent`",
             "type": "number"
           },
           "resources": {
@@ -251,7 +251,7 @@
             "type": "array"
           },
           "resultUrl": {
-            "description": "Result UI; defaults to the built-in page",
+            "description": "Page shown at the end of the device flow; defaults to the built-in page",
             "type": "string"
           },
           "scopesSupported": {

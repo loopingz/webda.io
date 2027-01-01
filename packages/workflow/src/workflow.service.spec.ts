@@ -630,6 +630,8 @@ class WorkflowServiceTest extends WorkflowTestBase {
     // The task is started: it reaches its operation once it has read its instance
     await new Promise(resolve => setImmediate(resolve));
     assert.strictEqual(this.ops.calls.slow, 1);
+    // The application waits for the stop that long at least
+    assert.strictEqual(worker.getStopTimeout(), 10);
     await worker.stop();
     assert.strictEqual(this.ops.signals[0].aborted, true);
     await new Promise(resolve => setImmediate(resolve));

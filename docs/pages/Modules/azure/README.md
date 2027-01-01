@@ -130,7 +130,7 @@ For Azurite, use `connectionString: "UseDevelopmentStorage=true"`, `createContai
 
 `CosmosStore` uses the NoSQL API and a serializer envelope to preserve dates, behaviors and concrete model types. `key` accepts a `SecretString`; without it the SDK uses Entra authentication. `createIfNotExists` defaults to `false`; `throughput` optionally configures container RU/s when creating it.
 
-The default partition key is `/id`, with the model primary key encoded as a Cosmos-safe identifier. A custom partition such as `/tenant` must be a top-level field included in the model's primary key. It is immutable with that key. A container's partition definition must match the service setting.
+The default partition key (`partitionKey`) is `/id`, with the model primary key encoded as a Cosmos-safe identifier. A custom partition such as `/tenant` must be a top-level field included in the model's primary key. It is immutable with that key. A container's partition definition must match the service setting.
 
 Replace, delete and patches use ETags; a condition that does not hold raises `UpdateConditionFailError`, a missing record `StoreNotFoundError` and a taken key `AlreadyExistsError`. Patch, increment and remove operations use atomic Cosmos Patch. A change requiring more than ten patch operations fails before writing; use `update()` for larger replacements. A write that meets an ETag conflict is read and sent again, up to five times: only a record that keeps changing fails with `UpdateConditionFailError`.
 
@@ -202,6 +202,20 @@ For traces and metrics, reuse `@webda/otel` and an OTLP collector with Azure Mon
 ## Deployers
 
 `Webda/AzureContainerAppsDeployer` builds an OCI image and deploys its digest with ARM. `Webda/AzureFunctionsPackager` creates a deterministic Functions archive, and `Webda/AzureFunctionsDeployer` deploys it to Node 22 Flex Consumption through OneDeploy. See the [Azure deployment guide](https://webda.io/docs/Deployments/Azure).
+
+The parameters of `Webda/AzureFunctionServer`, the service that serves the requests of a function app:
+
+<!-- webda-parameters: azure Webda/AzureFunctionServer -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `hostHeader` | string | — | Header the `trustedProxies` give the public host in. The proxy must write it on every request, over what the client sent. Without it the host is the one of the gateway: `X-Forwarded-Host` is never read by default, as a proxy may pass on the one of its client |
+| `requestIdHeader` | string | `"x-request-id"` | Response header that carries the id of the Functions invocation, none when empty |
+| `requestLimit` | string \| number | `"10M"` | Refuse to read a request bigger than this, once decoded (bytes, or a size string like `"10M"` / `"10 MB"`) |
+| `schemeHeader` | string | — | Header the `trustedProxies` give the scheme of the client in, instead of `X-Forwarded-Proto`. The proxy must write it on every request, over what the client sent |
+| `trustedProxies` | string[] | `[]` | Proxies in front of the gateway (addresses or CIDRs): their `X-Forwarded-For` and `X-Forwarded-Proto` headers give the address and the scheme of the client. From any other peer these headers are ignored |
+
+<!-- /webda-parameters -->
 
 ## Emulator tests
 

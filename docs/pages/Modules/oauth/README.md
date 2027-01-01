@@ -54,6 +54,49 @@ operations, and the issued access token can only call those.
 Use a shared store in production: the codes, the remembered consents and the refresh tokens must be seen by every
 instance. The attempt limits below are kept in memory, per instance.
 
+## Parameters
+
+Every parameter of `Webda/OAuthServer`; the sections below describe them.
+
+<!-- webda-parameters: oauth Webda/OAuthServer -->
+
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `accessTtl` | number | — | Access token lifetime (s); defaults to TokenService |
+| `clientMetadataCacheTtl` | number | `3600` | Seconds a Client ID Metadata Document is kept before it is read again |
+| `clientMetadataDocuments` | boolean | `true` | Whether client metadata documents is enabled |
+| `clientMetadataHosts` | string[] | `[]` | Hosts allowed to serve Client ID Metadata Documents. Empty (default): any public host is accepted. Non-empty: only these hosts are accepted, and they bypass the private address check (so internal hosts can be listed) |
+| `clientMetadataMaxRequests` | number | `20` | Documents of unknown clients read at the same time, and as many of known clients, one for each host. A client address uses at most a quarter of each, an IPv6 /56 three eighths and a /48 half |
+| `clientMetadataPorts` | number[] | `[443]` | Ports a Client ID Metadata Document may be served on. Add others for development or tests only: the server sends a request to the address an anonymous caller names |
+| `clientMetadataRateLimit` | number | `20` | Documents of unknown clients read per client address (IPv6 /64) in the window: twice as many for an IPv6 /56, four times for a /48 |
+| `clientMetadataRateWindow` | number | `600` | Window of the metadata document rate limit (s) |
+| `clientMetadataStaleTtl` | number | `86400` | How long (s) after it was read the last document of a client still answers the refreshes of its tokens while its host does not answer; 0 to refuse them. A host that answers that the document is gone ends them at once. A client with tokens is known for that time |
+| `clientMetadataTimeout` | number | `5` | Client metadata timeout |
+| `clientRedirectSchemes` | string[] | `["cursor","vscode","vscode-insiders"]` | Schemes without a dot accepted in the redirect URIs of the registered and metadata document clients, besides https, loopback http and the schemes named after a domain (`com.example.app`). Replaces the default list: `cursor`, `vscode` and `vscode-insiders` |
+| `clients` | object | `{}` | Static clients by id. The built-in `webda-cli` client (device flow) is only enabled when listed, `{}` for its built-in definition; a `null` entry is ignored |
+| `codeTtl` | number | `60` | Code TTL |
+| `consentUrl` | string | — | Consent UI; defaults to the built-in page |
+| `deviceCodeTtl` | number | `600` | Device code TTL |
+| `devicePollInterval` | number | `5` | Device poll interval |
+| `deviceUrl` | string | — | Device code entry UI; defaults to the built-in page |
+| `issuer` | string | — | Public URL of the application, the issuer of the server: its metadata, its pages and the audience of its tokens are built from it, never from the `Host` header of a request. Required as soon as the server is reached on another host than a loopback one (`localhost`, `127.0.0.1`, `[::1]`), where the request origin is used when it is not set. When set, the access tokens carry it as `iss` with the RFC 9068 `at+jwt` type, so another application can verify them (see `resources`) |
+| `loginUrl` | string | required | Application login page, receives `?redirect=`, and `&prompt=login` when the client asks for a new login: the page must then log in again a user who is already logged in, as the providers of `@webda/auth` do |
+| `refreshTtl` | number | — | Refresh token lifetime (s); defaults to TokenService |
+| `registration` | "open" \| "off" | — | Dynamic client registration (RFC 7591); defaults to `open` when a protected resource is registered, else `off` |
+| `registrationIdleTtl` | number | `7776000` | Lifetime of a registered client since its last use (s) |
+| `registrationRateLimit` | number | `20` | Registrations allowed per client IP in the window |
+| `registrationRateWindow` | number | `3600` | Window of the registration rate limit (s) |
+| `registrationRedirectPatterns` | string[] | — | Globs every redirect URI of a registration must match one of |
+| `registrationUnusedTtl` | number | `86400` | Lifetime of a registered client never used (s) |
+| `rememberConsent` | boolean | `true` | Whether remember consent is enabled |
+| `rememberConsentTtl` | number | `7776000` | Seconds a consent is remembered, with `rememberConsent` |
+| `resources` | string[] | `[]` | Protected resources served by other applications (absolute URIs, RFC 8707): accepted as a `resource` or a client `defaultResource`, never chosen by default. Their tokens are verified from the issuer keys, so they require `issuer`, an asymmetric `CryptoService` algorithm and its published JWKS (`url`) |
+| `resultUrl` | string | — | Page shown at the end of the device flow; defaults to the built-in page |
+| `scopesSupported` | string[] | — | Advertised scopes; defaults to the top-level operation groups |
+| `url` | string | `"/oauth"` | URL |
+
+<!-- /webda-parameters -->
+
 ## Issuer
 
 `issuer` is the public URL of the application. The authorization server metadata

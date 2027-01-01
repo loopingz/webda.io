@@ -34,11 +34,36 @@ class TestConfigurationProvider extends Service implements ConfigurationProvider
   defaults: Record<string, any> = {};
 }
 
+/** Parameters of a service that refuses a level */
+class PickyParameters extends ServiceParameters {
+  /** Refused when it is `bad` */
+  level?: string;
+}
+
+/** A service that refuses the level `bad` */
+class Picky extends Service<PickyParameters> {
+  static createConfiguration = (params: any) => new PickyParameters().load(params);
+  static filterParameters = (params: any) => params;
+  /** The level it runs with */
+  level?: string;
+
+  /** @override */
+  resolve(): this {
+    super.resolve();
+    this.parameters.with(({ level }) => {
+      if (level === "bad") throw new Error("bad level");
+      this.level = level;
+    });
+    return this;
+  }
+}
+
 @suite
 class TestConfigurationService extends WebdaInternalSimpleTest {
   async tweakApp(app: TestApplication): Promise<void> {
     await super.tweakApp(app);
     app.addModda("WebdaTest/ConfigurationProvider", TestConfigurationProvider);
+    app.addModda("WebdaTest/Picky", Picky);
   }
 
   getTestConfiguration(): string | Partial<UnpackedConfiguration> | undefined {
@@ -64,6 +89,8 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
         DefinedMailer: {
           type: "WebdaTest/Mailer"
         },
+        Open: { type: "WebdaTest/Picky", level: "a" },
+        Strict: { type: "WebdaTest/Picky", level: "a" },
         ConfigurationProvider: {
           type: "WebdaTest/ConfigurationProvider"
         },
@@ -280,15 +307,28 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
       await vi.advanceTimersByTimeAsync(60000);
       assert.strictEqual(updates, updated);
 
-      // A source that goes back to what runs has nothing refused anymore
+      // A source that goes back to the applied configuration: applied again, some services may run with the refused one
       const current = provider.configurations.test;
+      const accepted = service.serializedConfiguration;
       refused = ["SampleService"];
       provider.configurations.test = { services: { SampleService: { email: { text: "Third" } } } };
       await service.onSourceChange();
       assert.deepStrictEqual(service.getRefusedServices(), ["SampleService"]);
       provider.configurations.test = current;
+      const third = updates;
       await service.onSourceChange();
+      assert.strictEqual(updates, third + 1);
+      // Refused as well: still reported, and counted from the start
+      assert.deepStrictEqual(service.getRefusedServices(), ["SampleService"]);
+      assert.match(messages.at(-1), /attempt 1 of 5/);
+      refused = [];
+      await vi.advanceTimersByTimeAsync(1000);
+      await service.checking;
+      assert.strictEqual(updates, third + 2);
       assert.deepStrictEqual(service.getRefusedServices(), []);
+      assert.strictEqual(service.serializedConfiguration, accepted);
+      await service.onSourceChange();
+      assert.strictEqual(updates, third + 2);
       // A stop forgets the attempt that waits
       provider.configurations.test = { services: { SampleService: { email: { text: "Fourth" } } } };
       await service.onSourceChange();
@@ -302,6 +342,50 @@ class TestConfigurationService extends WebdaInternalSimpleTest {
       log.restore();
       provider.configurations.test = undefined;
       service.refusal = undefined;
+    }
+  }
+
+  @test
+  async sourcesBackToTheAppliedConfigurationAfterAPartialRefusal() {
+    const service: any = this.webda.getService<ConfigurationService>("ConfigurationService");
+    const provider = useService<TestConfigurationProvider>("ConfigurationProvider");
+    const open = useDynamicService<Picky>("Open");
+    const strict = useDynamicService<Picky>("Strict");
+    const messages: string[] = [];
+    const log = stub(service, "log").callsFake((...args: any[]) => {
+      if (args[0] !== "DEBUG") messages.push(args.join(" "));
+    });
+    try {
+      // What the sources give is what every service runs with
+      await service.onSourceChange();
+      const applied = service.serializedConfiguration;
+      assert.deepStrictEqual([open.level, strict.level], ["a", "a"]);
+      // One service accepts the configuration, the other one refuses it
+      provider.configurations.test = { services: { Open: { level: "b" }, Strict: { level: "bad" } } };
+      await service.onSourceChange();
+      assert.deepStrictEqual([open.level, strict.level], ["b", "a"]);
+      assert.deepStrictEqual(service.getRefusedServices(), ["Strict"]);
+      assert.strictEqual(service.serializedConfiguration, applied);
+      // The sources go back: the service that accepted it does too
+      provider.configurations.test = undefined;
+      await service.onSourceChange();
+      assert.deepStrictEqual([open.level, strict.level], ["a", "a"]);
+      assert.strictEqual(open.getParameters().level, "a");
+      assert.deepStrictEqual(service.getRefusedServices(), []);
+      assert.strictEqual(service.serializedConfiguration, applied);
+      assert.strictEqual(messages.at(-1), "INFO The configuration is now applied by every service");
+      // Nothing is applied anymore
+      const update = stub(useCore(), "updateConfiguration");
+      try {
+        await service.onSourceChange();
+        assert.strictEqual(update.callCount, 0);
+      } finally {
+        update.restore();
+      }
+    } finally {
+      clearTimeout(service.retryTimer);
+      log.restore();
+      provider.configurations.test = undefined;
     }
   }
 

@@ -83,7 +83,9 @@ Webda (Kubernetes `NetworkPolicy`, security groups...), otherwise anyone in the 
 
 ## Reading the certificate
 
-```typescript fragment
+```typescript
+import { WebContext, useContext } from "@webda/core";
+
 const cert = useContext<WebContext>().getHttpContext().getClientCertificate();
 if (cert?.verified) {
   // by the CA, and within its dates

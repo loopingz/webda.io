@@ -92,6 +92,11 @@ const depsDetector = new AsyncLocalStorage<Set<string>>();
 const MAX_RETRY_DELAY = 30000;
 
 /**
+ * Milliseconds a service has to stop, over the time its `getStopTimeout()` declares for its own work
+ */
+export const STOP_MARGIN = 5000;
+
+/**
  * Names of the services whose `init()` failed
  */
 export interface FailedServices {
@@ -1415,7 +1420,8 @@ export class Core implements ICore {
    * Every interruptable process is cancelled and every service is stopped, whatever fails: a failure is logged and
    * does not keep the others from stopping. The stores are stopped once the other services are, as they are
    * initialized before them: a service can still write while it stops. Each of them has the `stopTimeout` application
-   * parameter to end (30 seconds by default): the shutdown goes on without one that takes longer.
+   * parameter to end (30 seconds by default): the shutdown goes on without one that takes longer. A service whose
+   * `getStopTimeout()` declares a longer wait has it, and {@link STOP_MARGIN} more.
    */
   @CoreState({ start: "stopping", end: "stopped" })
   async stop() {
@@ -1425,7 +1431,12 @@ export class Core implements ICore {
     const stopAll = (names: string[]) =>
       Promise.all(
         names.map(name =>
-          this.stopWithin(() => services[name]?.stop(), `Cannot stop service ${name}`, `Service ${name} did not stop`)
+          this.stopWithin(
+            () => services[name]?.stop(),
+            `Cannot stop service ${name}`,
+            `Service ${name} did not stop`,
+            services[name]?.getStopTimeout?.()
+          )
         )
       );
     const isStore = (name: string) => services[name] instanceof Store;
@@ -1449,9 +1460,13 @@ export class Core implements ICore {
    * @param step - what stops
    * @param failure - logged with the error when the step fails
    * @param late - logged when the step does not end in time
+   * @param declared - milliseconds the step says it waits for its own work: it gets them when they exceed `stopTimeout`
    */
-  protected async stopWithin(step: () => unknown, failure: string, late: string): Promise<void> {
-    const timeoutMs = this.getParameters().stopTimeout ?? 30000;
+  protected async stopWithin(step: () => unknown, failure: string, late: string, declared: number = 0): Promise<void> {
+    const stopTimeout = this.getParameters().stopTimeout ?? 30000;
+    // A service that still waits for its work is not the one to give up on: the stores would stop under it
+    const extended = stopTimeout > 0 && declared > 0 && declared + STOP_MARGIN > stopTimeout;
+    const timeoutMs = extended ? declared + STOP_MARGIN : stopTimeout;
     let timer: NodeJS.Timeout | undefined;
     const done = (async () => {
       try {
@@ -1473,7 +1488,8 @@ export class Core implements ICore {
     ]);
     clearTimeout(timer);
     if (!inTime) {
-      this.log("ERROR", `${late} within ${timeoutMs}ms (stopTimeout): the shutdown goes on without it`);
+      const origin = extended ? `the ${declared}ms it gives its work and ${STOP_MARGIN}ms` : "stopTimeout";
+      this.log("ERROR", `${late} within ${timeoutMs}ms (${origin}): the shutdown goes on without it`);
     }
   }
 

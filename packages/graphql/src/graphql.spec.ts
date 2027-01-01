@@ -19,6 +19,7 @@ import {
   registerOperationAuthorizer,
   registerRepository,
   registerUserResolver,
+  runDryRun,
   runWithContext,
   unregisterOperationAuthorizer,
   useApplication,
@@ -684,6 +685,45 @@ class GraphQLServiceTest extends WebdaApplicationTest {
       stop();
       await client.dispose();
       registerRepository(Course, previous as any);
+    }
+  }
+
+  /**
+   * A read whose operation is skipped by a dry run returns no object: its report is not one
+   */
+  @test
+  async aReadSkippedByADryRunIsNotAnObject() {
+    const fake: any = useService("Fake" as any);
+    let called = 0;
+    fake.read = async () => {
+      called++;
+      return { name: "read" };
+    };
+    registerOperation("Dry.Read", {
+      service: "Fake",
+      method: "read",
+      input: "void",
+      output: "void",
+      dryRun: "skip"
+    } as any);
+    const service: any = useService("GraphQL" as any);
+    try {
+      assert.deepStrictEqual(await service.callReadOperation("Dry.Read", await this.newContext(), async () => {}), {
+        name: "read"
+      });
+      const context = await this.newContext();
+      await assert.rejects(
+        () => runDryRun(() => service.callReadOperation("Dry.Read", context, async () => {})),
+        (err: any) => {
+          assert.strictEqual(err.message, "Dry.Read is skipped by the dry run: nothing was read");
+          assert.deepStrictEqual(err.extensions, { code: "DRY_RUN", operationId: "Dry.Read" });
+          return true;
+        }
+      );
+      assert.strictEqual(called, 1);
+    } finally {
+      delete useInstanceStorage().operations["Dry.Read"];
+      delete fake.read;
     }
   }
 

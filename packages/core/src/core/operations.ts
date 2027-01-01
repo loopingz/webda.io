@@ -1766,8 +1766,11 @@ export type CallOperationOptions = {
    * Receives what the method returned, as it returned it, in place of the context: nothing is written. For a transport
    * that builds its answer from the objects themselves and gives them their public form on its own (GraphQL resolves
    * the fields of a model on the object). A streamed result is still written chunk by chunk
+   *
+   * A call that a dry run skips hands its `DryRunResult` in place of a result: `info.dryRun` tells, for a caller that
+   * would take it for what the method returns
    */
-  takeResult?: (result: unknown) => void;
+  takeResult?: (result: unknown, info: { dryRun: boolean }) => void;
   /**
    * For an operation called by another one on the context of its caller: write its result on that context, as the
    * answer of the caller. Without it such a call writes nothing: what the method returned (or the report of a dry call)
@@ -1896,6 +1899,8 @@ async function executeOperation(
     context.setExtension("operation", operationId);
     await checkOperation(context, operationId, options.prepareInput);
     context.setExtension("operationContext", operations[operationId].context || {});
+    // One for the context: the stream of a transport is the one of the operation it called, and the operations that
+    // one calls run under its renewal
     if (!context.getExtension(OPERATION_RENEWAL)) {
       const input = context.getExtension("operationResolvedInput");
       renewed = true;
@@ -1941,7 +1946,7 @@ async function executeOperation(
       };
       const streaming = getOperationStreaming(opDef);
       if (options.takeResult) {
-        options.takeResult(dryResult);
+        options.takeResult(dryResult, { dryRun: true });
       } else if (!answers) {
         noteUnusedResult(scope);
       } else {
@@ -2005,7 +2010,7 @@ async function executeOperation(
           if (context.write(await toOperationOutputAsync(chunk)) === false) await context.drained();
         }
       } else if (options.takeResult) {
-        options.takeResult(result);
+        options.takeResult(result, { dryRun: false });
       } else if (answers && context.getOutput() === undefined) {
         // Normal return — write to context only if nothing written yet, built as the caller (a DTO may depend on it)
         const output = await toOperationOutputAsync(result);
@@ -2054,7 +2059,8 @@ async function executeOperation(
       context.setExtension(OPERATION_RENEWAL, undefined);
     }
     context.setExtension("operationDisabled", undefined);
-    context.setExtension("event", undefined);
+    // Left to the operation its transport called: one it calls does not clear what it keeps there
+    if (depth === 0) context.setExtension("event", undefined);
     context.setExtension(DECLARED_SUBJECT, callerSubject);
   }
 }
@@ -2114,6 +2120,21 @@ export function listFullOperations(): { [key: string]: OperationDefinition } {
 const reportedMissingInputSchemas = new Set<string>();
 
 /**
+ * Tell whether a function declares a parameter
+ *
+ * `length` stops at the first parameter that has a default value and does not count a rest parameter: the source of
+ * the function tells for them.
+ * @param method - the function
+ * @returns true when it declares one
+ */
+export function declaresParameters(method: Function): boolean {
+  if (method.length > 0) return true;
+  const source = Function.prototype.toString.call(method).replace(/\/\*[\s\S]*?\*\//g, "");
+  const open = source.indexOf("(");
+  return open >= 0 && !/^\s*\)/.test(source.substring(open + 1));
+}
+
+/**
  * Report a method that has parameters while the application has no input schema for it: the operation would be
  * registered with `"void"`, take anything and hand the context to its method. The compiler writes an input schema for
  * every method it exposes, so the `webda.module.json` is older than the code, or the class was never compiled
@@ -2133,7 +2154,7 @@ export function reportMissingInputSchema(
   while (typeof (method as any)?.__original === "function") {
     method = (method as any).__original;
   }
-  if (typeof method !== "function" || method.length === 0) {
+  if (typeof method !== "function" || !declaresParameters(method)) {
     return;
   }
   const message =

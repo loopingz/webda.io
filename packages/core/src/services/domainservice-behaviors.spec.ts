@@ -535,22 +535,30 @@ class DomainServiceBehaviorOperationsTest extends WebdaApplicationTest {
         { rebuild: { global: true }, archive: {}, touch: {} },
         { rename: {}, reset: {} },
         async () => {
-          const compiled = User.Metadata;
           // Classes that the module does not import, those of a test: reported only
-          User.Metadata = Object.freeze({ ...compiled, Import: "lib/models/other:Other" });
-          this.setupBehaviorDispatcher();
-          // The class of the behavior is the one its module imports: the application does not start
-          app.behaviors["Test/MFA"].metadata.Import = "lib/behaviors/mfa:Behavior";
-          assert.throws(
-            () => this.setupBehaviorDispatcher(),
-            /Operation User\.Mfa\.Rename: its method has parameters and the application has no input schema 'Test\/MFA\.rename\.input'/
-          );
-          // Nor with a model whose module is older than its code
-          User.Metadata = compiled;
-          assert.throws(
-            () => this.setupBehaviorDispatcher(),
-            /Operation User\.Rebuild: its method has parameters and the application has no input schema 'WebdaDemo\/User\.rebuild\.input'/
-          );
+          app.moduleClasses.delete(User);
+          try {
+            this.setupBehaviorDispatcher();
+            // The class of the behavior is the one its module exports: the application does not start
+            app.behaviors["Test/MFA"].metadata.Import = "lib/behaviors/mfa:Behavior";
+            assert.throws(
+              () => this.setupBehaviorDispatcher(),
+              /Operation User\.Mfa\.Rename: its method has parameters and the application has no input schema 'Test\/MFA\.rename\.input'/
+            );
+          } finally {
+            app.moduleClasses.add(User);
+          }
+          // Nor with a model that its module imports, whatever name it is exported under
+          const compiled = User.Metadata;
+          User.Metadata = Object.freeze({ ...compiled, Import: "lib/models/user:default" });
+          try {
+            assert.throws(
+              () => this.setupBehaviorDispatcher(),
+              /Operation User\.Rebuild: its method has parameters and the application has no input schema 'WebdaDemo\/User\.rebuild\.input'/
+            );
+          } finally {
+            User.Metadata = compiled;
+          }
         }
       );
     } finally {

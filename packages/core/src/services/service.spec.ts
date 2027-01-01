@@ -562,10 +562,8 @@ class MissingInputSchemaTest extends WebdaApplicationTest {
     const app: any = useApplication();
     const service = this.registerService(new NotCompiledService("Old", new ServiceParameters().load({})));
     assert.strictEqual((service as any).isCompiledClass(), false);
-    // The module of the application declares the class: it is older than its code
-    app.addModda("Test/NotCompiled", NotCompiledService);
-    const modules = app.getModules();
-    modules.moddas["Test/NotCompiled"] = { Import: "lib/services/notcompiled:NotCompiledService" };
+    // The module of the application imports the class, under another name: it is older than its code
+    app.moduleClasses.add(NotCompiledService);
     try {
       assert.strictEqual((service as any).isCompiledClass(), true);
       assert.throws(
@@ -576,14 +574,12 @@ class MissingInputSchemaTest extends WebdaApplicationTest {
       app.getSchemas()["NotCompiledService.hello.input"] = { type: "object", properties: { name: { type: "string" } } };
       service.initOperations();
       assert.strictEqual((listOperations()["Old.Hello"] as any).input, "NotCompiledService.hello.input");
-      // Another class under a type of the module is not the compiled one
-      modules.moddas["Test/NotCompiled"] = { Import: "lib/services/other:Other" };
-      assert.strictEqual((service as any).isCompiledClass(), false);
     } finally {
       delete app.getSchemas()["NotCompiledService.hello.input"];
-      delete modules.moddas["Test/NotCompiled"];
-      delete app.getModdas()["Test/NotCompiled"];
+      app.moduleClasses.delete(NotCompiledService);
     }
+    assert.strictEqual(app.isModuleClass(NotCompiledService), false);
+    assert.strictEqual(app.isModuleClass(undefined), false);
   }
 }
 

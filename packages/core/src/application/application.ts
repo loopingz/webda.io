@@ -241,6 +241,11 @@ export class Application {
   protected beans: { [key: string]: Modda } = {};
 
   /**
+   * The classes imported from the entries of the modules, see {@link isModuleClass}
+   */
+  protected moduleClasses = new WeakSet<object>();
+
+  /**
    * Behaviors registry
    *
    * Populated by `loadModule` from the top-level `behaviors` map of every
@@ -1003,10 +1008,14 @@ export class Application {
     parent: string
   ): Promise<void> {
     const importPath = this.getModuleFilePath(parent, entry.Import);
-    this[section][key] ??= await this.importFile(importPath);
+    // One added before the module is loaded (a test class) is kept
     if (!this[section][key]) {
-      this.log("ERROR", `Cannot load ${section.substring(0, section.length - 1)} ${key} from ${importPath}`);
-      return;
+      this[section][key] = await this.importFile(importPath);
+      if (!this[section][key]) {
+        this.log("ERROR", `Cannot load ${section.substring(0, section.length - 1)} ${key} from ${importPath}`);
+        return;
+      }
+      this.moduleClasses.add(this[section][key]);
     }
     if (section === "beans" || section === "moddas") {
       // Load the parameters automatically
@@ -1023,6 +1032,16 @@ export class Application {
       }
       installConfigurationFactories(this[section][key], configurationClass, entry.Schema);
     }
+  }
+
+  /**
+   * Tell whether a class is the one a module entry imports: the one the compiler read, whatever name it is exported
+   * under (`default`, an alias)
+   * @param clazz - a service or model class
+   * @returns false for a class given to the application without its module, a test class for example
+   */
+  isModuleClass(clazz: unknown): boolean {
+    return typeof clazz === "function" && this.moduleClasses.has(clazz);
   }
 
   /**

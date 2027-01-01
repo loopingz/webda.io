@@ -240,7 +240,7 @@ each page before it reads the next:
 | --------------------------------------------------------------------------------------------------- | --------------------------------------------- |
 | `status = 'SCHEDULED' AND scheduled < <now>`                                                        | The scheduled actions whose time has come     |
 | `status = 'QUEUED' AND __relaunchAt < <now>`                                                        | The messages to send again                    |
-| `status IN ['SUCCESS', 'ERROR', 'TIMEOUT'] AND (_lastJobUpdate < <then> OR __relaunchAt < <then>)` | The ended actions to delete, with `retention` |
+| `status IN ['SUCCESS', 'ERROR', 'TIMEOUT'] AND (_lastJobUpdate < <then> OR (__relaunchAt > 0 AND __relaunchAt < <then>))` | The ended actions to delete, with `retention` |
 
 They run on the model of the service methods (`asyncActionModel`), on the model of the operations
 (`asyncOperationModel`), then on `AsyncAction` for the other actions of your application its store holds. An action

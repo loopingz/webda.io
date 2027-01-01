@@ -3368,7 +3368,11 @@ for them the name of the export is still what tells.
 
 - With `retention`, an action that ended without any status report (no runner for it, a launch that failed for
   good) was kept forever. It is deleted `retention` after it was queued. The query of the scheduler reads
-  `__relaunchAt` as well as `_lastJobUpdate`: add it to the index of your store if you declared one.
+  `__relaunchAt` (when it is a date: a started action has 0) as well as `_lastJobUpdate`: add it to the index of
+  your store if you declared one.
+- The cancel of the scheduler (`webda async scheduler`, or the worker with `includeSchedulerInWorker`) waits for
+  the ticks of the crons and the launch of the due actions in progress, for the `stopTimeout` of the application
+  at most: they were left in progress while the stores stopped.
 - The scheduler also reads the actions of a model whose ancestor was read before, when `asyncActionModel` is an
   ancestor of `asyncOperationModel`: they were skipped, so these scheduled operations were never launched when the
   two models have their own store.

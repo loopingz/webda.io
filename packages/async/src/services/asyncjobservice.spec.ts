@@ -1484,6 +1484,59 @@ class AsyncJobServiceTest extends AsyncTest {
   }
 
   @test
+  async theCancelOfTheSchedulerWaitsForWhatItLaunches() {
+    const service = this.getValidService();
+    const parameters = service.getParameters();
+    const core: any = useCore().getParameters();
+    const { includeCron } = parameters;
+    const { stopTimeout } = core;
+    const releases: (() => void)[] = [];
+    const pending = () => new Promise<void>(resolve => releases.push(resolve));
+    const due = stub(service as any, "launchDue").callsFake(pending);
+    const crons = stub(CronService, "resolveCrons").returns([
+      new CronDefinition("* * * * * *", {}, "fake", "cron1", "", "Fake.Cron1")
+    ]);
+    const executor = stub(service, "getCronExecutor").returns(pending as any);
+    const logs: string[] = [];
+    const log = stub(service, "log").callsFake((level: any, ...args: any[]) => {
+      if (level === "ERROR") logs.push(args[0]);
+    });
+    try {
+      parameters.includeCron = true;
+      let p = service.scheduler();
+      // The read of the actions that are due, and a tick of the cron, are in progress
+      for (let i = 0; i < 150 && releases.length < 2; i++) await this.sleep(10);
+      assert.strictEqual(releases.length, 2);
+      let cancelled = false;
+      const cancel = p.cancel().then(() => (cancelled = true));
+      await this.sleep(30);
+      assert.strictEqual(cancelled, false);
+      releases.shift()!();
+      await this.sleep(10);
+      assert.strictEqual(cancelled, false);
+      releases.shift()!();
+      await cancel;
+      assert.deepStrictEqual(logs, []);
+      // For the stopTimeout of the application at most
+      core.stopTimeout = 20;
+      parameters.includeCron = false;
+      p = service.scheduler();
+      await p.cancel();
+      assert.deepStrictEqual(logs, [
+        "The scheduler still launches actions 20ms after it was cancelled (stopTimeout): it ends without them"
+      ]);
+      releases.splice(0).forEach(release => release());
+    } finally {
+      parameters.includeCron = includeCron;
+      core.stopTimeout = stopTimeout;
+      log.restore();
+      executor.restore();
+      crons.restore();
+      due.restore();
+    }
+  }
+
+  @test
   async schedulerLateTick() {
     const fakeService = new FakeService("fake", new ServiceParameters());
     this.registerService(fakeService).resolve();
@@ -1977,7 +2030,20 @@ class AsyncJobServiceTest extends AsyncTest {
       (long as any).__relaunchAt = Date.now() - 7200000;
       long._lastJobUpdate = Date.now() - 60000;
       await long.save();
-      await service["launchDue"](Date.now());
+      // Started, so without a time to send its message again, and ended within the retention: not even read
+      const started = new AsyncWebdaAction("fake", "scheduled");
+      started.status = "SUCCESS";
+      (started as any).__relaunchAt = 0;
+      started._lastJobUpdate = Date.now() - 60000;
+      await started.save();
+      const purged = sinon.spy(service as any, "purgeEnded");
+      try {
+        await service["launchDue"](Date.now());
+        assert.deepStrictEqual(purged.args.map(([action]) => action.uuid).sort(), [never.uuid, long.uuid].sort());
+      } finally {
+        purged.restore();
+      }
+      await started.delete();
       assert.deepStrictEqual(await left(), [...kept, recent.uuid, long.uuid].sort());
 
       // Deleted by another scheduler meanwhile: nothing to report

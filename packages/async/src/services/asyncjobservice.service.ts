@@ -35,6 +35,7 @@ import * as WebdaQL from "@webda/ql";
 import {
   CancelableLoopPromise,
   CancelablePromise,
+  settledWithin,
   Duration,
   FileUtils,
   getUuid,
@@ -1527,7 +1528,8 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
         const cutoff = Date.now() - this.parameters.retention!;
         await this.sweep(
           model,
-          `status IN [${status}] AND (_lastJobUpdate < ${cutoff} OR __relaunchAt < ${cutoff})`,
+          // A started action has a `__relaunchAt` of 0: it only matches by its last update
+          `status IN [${status}] AND (_lastJobUpdate < ${cutoff} OR (__relaunchAt > 0 AND __relaunchAt < ${cutoff}))`,
           swept,
           action => this.purgeEnded(action)
         );
@@ -1543,6 +1545,9 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    * taken by one of them with a conditional write in the store of the actions, so it is launched once. A failure to
    * read or to launch them is logged and the loop goes on. An action that stays queued, because its launcher
    * stopped before it sent its message, has its message sent again after `relaunchDelay`.
+   *
+   * Its cancel waits for the launches in progress, the ticks of the crons and the actions that are due, for the
+   * `stopTimeout` of the application at most.
    * @returns a cancelable loop promise
    */
   @Command("async scheduler", { description: "Launch the async actions scheduler" })
@@ -1550,10 +1555,19 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     // Map cron to an AsyncOperationAction
     // It allows you to keep a trace of the cron execution in the AsyncAction
     const tasks: { stop: () => any }[] = [];
+    // What the cancel waits for: the ticks of the crons and the launch of the due actions in progress
+    const launching = new Set<Promise<unknown>>();
+    const track = <T>(work: Promise<T>): Promise<T> => {
+      const done = () => launching.delete(work);
+      launching.add(work);
+      work.then(done, done);
+      return work;
+    };
     if (this.parameters.includeCron) {
       CronService.resolveCrons().forEach(cron => {
         this.log("INFO", `Schedule cron ${cron.toString()}`);
-        tasks.push(crontabSchedule(cron.cron, this.getCronExecutor(cron)));
+        const executor = this.getCronExecutor(cron);
+        tasks.push(crontabSchedule(cron.cron, tick => track(executor(tick))));
       });
     }
     // Every schedulerResolution will check for scheduled task
@@ -1562,7 +1576,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
         let time = Date.now();
         time -= time % this.parameters.schedulerResolution;
         try {
-          await this.launchDue(time);
+          await track(this.launchDue(time));
         } catch (err) {
           // The next tick tries again
           this.log("ERROR", "Cannot launch the scheduled actions", err);
@@ -1576,6 +1590,14 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       },
       async () => {
         tasks.splice(0).forEach(task => task.stop());
+        const stopTimeout = useCore()!.getParameters()!.stopTimeout ?? 30000;
+        if (!(await settledWithin([...launching], stopTimeout))) {
+          this.log(
+            "ERROR",
+            `The scheduler still launches actions ${stopTimeout}ms after it was cancelled (stopTimeout): it ends ` +
+              "without them"
+          );
+        }
       }
     );
   }

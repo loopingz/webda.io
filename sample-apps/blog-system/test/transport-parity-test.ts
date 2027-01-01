@@ -86,6 +86,9 @@ const ADDRESS = "127.0.0.1";
 /** The input of the streaming operation of the scenario: `token` is a secret */
 const CHANNEL = { name: "feed", token: "parity-secret" };
 
+/** The password of the login of the scenario: an argument of its own, not the key of an object */
+const PASSWORD = "parity-password";
+
 /** The calls of the scenario, on one transport */
 type Calls = {
   create(tag: { slug: string; name: string }): Promise<Answer>;
@@ -97,6 +100,8 @@ type Calls = {
   publish(postId: string): Promise<Answer>;
   /** A streaming operation: `Publisher.Syndicate` */
   syndicate(postId: string): Promise<Answer>;
+  /** An operation of a model that takes a secret as an argument: `User.Login` */
+  login(email: string): Promise<Answer>;
 };
 
 /** The refusals, as each transport names them */
@@ -326,6 +331,7 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
     const done = (): Answer => ({ done: true });
     const value = (body: any): Answer => ({ value: body });
     const channel = CHANNEL;
+    const password = PASSWORD;
     switch (name) {
       case "rest":
         return {
@@ -339,7 +345,8 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
           syndicate: async postId => {
             const res = await this.http("PUT", "/publisher/syndicate", { postId, channel });
             return overHttp(res, () => ({ chunks: res.chunks! }));
-          }
+          },
+          login: async email => overHttp(await this.http("PUT", "/users/login", { email, password }), value)
         };
       case "operations": {
         const call = (id: string, input: any) => this.http("POST", `/operations/${id}`, input);
@@ -353,7 +360,8 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
           syndicate: async postId => {
             const res = await call("Publisher.Syndicate", { postId, channel });
             return overHttp(res, () => ({ chunks: res.chunks! }));
-          }
+          },
+          login: async email => overHttp(await call("User.Login", { email, password }), value)
         };
       }
       case "graphql": {
@@ -408,12 +416,19 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
             const chunks: any[] = [];
             for await (const event of stream) chunks.push({ ...event.data.publisherSyndicate });
             return { chunks };
-          }
+          },
+          login: email =>
+            gql(
+              `mutation ($email: String!, $password: String!) { userLogin(email: $email, password: $password) }`,
+              { email, password },
+              data => value(data.userLogin)
+            )
         };
       }
       case "grpc": {
         const [item, list] = [await this.grpc("TagService"), await this.grpc("TagsService")];
         const publisher = await this.grpc("PublisherService");
+        const user = await this.grpc("UserService");
         const unary = (client: any, method: string, input: any, read: (res: any) => Answer) =>
           new Promise<Answer>(resolveCall =>
             client[method](input, (err: any, res: any) => resolveCall(err ? refusal("grpc", err.code) : read(res)))
@@ -433,7 +448,8 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
                 .on("data", (chunk: any) => chunks.push({ step: chunk.step, channel: chunk.channel }))
                 .on("error", (err: any) => resolveCall(refusal("grpc", err.code)))
                 .on("end", () => resolveCall({ chunks }));
-            })
+            }),
+          login: email => unary(user, "Login", { email, password }, value)
         };
       }
       case "job": {
@@ -465,7 +481,8 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
           update: (slug, tagName) => call("Tag.Update", { slug, name: tagName }, seen),
           delete: slug => call("Tag.Delete", { slug }, done),
           publish: postId => call("Publisher.PublishPost", { postId }, value),
-          syndicate: postId => call("Publisher.Syndicate", { postId, channel }, res => res)
+          syndicate: postId => call("Publisher.Syndicate", { postId, channel }, res => res),
+          login: email => call("User.Login", { email, password }, value)
         };
       }
       case "mcpTool": {
@@ -487,7 +504,8 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
           update: (slug, tagName) => tool("Tag.Update", { slug, name: tagName }, seen),
           delete: slug => tool("Tag.Delete", { slug }, done),
           publish: postId => tool("Publisher.PublishPost", { postId }, value),
-          syndicate: postId => tool("Publisher.Syndicate", { postId, channel }, res => ({ chunks: res.items }))
+          syndicate: postId => tool("Publisher.Syndicate", { postId, channel }, res => ({ chunks: res.items })),
+          login: email => tool("User.Login", { email, password }, value)
         };
       }
     }
@@ -650,7 +668,9 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
     // An operation of a service, and one that streams its answer
     const custom: Record<string, () => Promise<Answer>> = {
       publish: () => api.publish(slug),
-      syndicate: () => api.syndicate(slug)
+      syndicate: () => api.syndicate(slug),
+      // No account has this email: the call fails after its arguments are read
+      login: () => api.login(`${slug}@webda.io`)
     };
     await run(custom);
     for (const [step, operation] of [
@@ -674,7 +694,7 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
     }
     parameters.dryRun = { enabled: true };
     try {
-      await run({ "dry publish": custom.publish, "dry syndicate": custom.syndicate });
+      await run({ "dry publish": custom.publish, "dry syndicate": custom.syndicate, "dry login": custom.login });
     } finally {
       parameters.dryRun = dryRun;
     }
@@ -682,6 +702,10 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
       assert.ok(!("error" in outcomes[step].answer), `${step} over ${name}: ${JSON.stringify(outcomes[step].answer)}`);
       outcomes[step].answer = { done: true };
     }
+    // The login answers a boolean: GraphQL has no way to write the result of a dry run in its place and answers an
+    // error, the events are the same
+    assert.ok(!JSON.stringify(outcomes["dry login"].answer).includes(PASSWORD), `dry login over ${name}`);
+    outcomes["dry login"].answer = { done: true };
     if (name === "mcpTool") {
       // MCP has one answer for a tool its caller cannot call, refused or disabled: it does not exist
       for (const step of ["disabled publish", "disabled syndicate"]) {
@@ -794,6 +818,20 @@ class BlogSystemTransportParityTest extends WebdaApplicationTest {
       "OperationDryRun Publisher.Syndicate",
       "OperationSuccess Publisher.Syndicate dry"
     ]);
+    // A secret that is an argument of its own is masked like the key of an object, when the call fails and when it
+    // runs dry
+    const login = '["parity-<transport>@webda.io","********"]';
+    assert.deepStrictEqual(rest.login, {
+      answer: { error: "Forbidden" },
+      events: ["BeforeOperation User.Login", "OperationFailure User.Login 403"],
+      calls: [`OperationFailure User.Login ${from} ${login} null`]
+    });
+    assert.deepStrictEqual(rest["dry login"], {
+      answer: { done: true },
+      events: ["BeforeOperation User.Login dry", "OperationDryRun User.Login", "OperationSuccess User.Login dry"],
+      calls: [`OperationDryRun User.Login ${from} ${login} null`, `OperationSuccess User.Login ${from} ${login} null`]
+    });
+    assert.ok(!JSON.stringify(outcomes).includes(PASSWORD), "the password is in what a transport answered or emitted");
     const differences: string[] = [];
     for (const name of TRANSPORTS.filter(transport => transport !== "rest")) {
       for (const step of Object.keys(rest)) {

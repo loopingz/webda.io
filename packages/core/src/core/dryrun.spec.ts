@@ -16,6 +16,7 @@ import {
   isReadOnlyOperation,
   matchesOperationPattern,
   matchesAnyPattern,
+  maskArguments,
   maskValue,
   resolveDryRun,
   type DryRunResult
@@ -67,6 +68,22 @@ class DryRunTargetService extends Service {
   async deleteWithArgs(uuid: string, payload: any): Promise<void> {
     this.called["deleteWithArgs"] = (this.called["deleteWithArgs"] || 0) + 1;
     this.lastArgs["deleteWithArgs"] = [uuid, payload];
+  }
+
+  async login(email: string, password: string, device?: any): Promise<void> {
+    this.called["login"] = (this.called["login"] || 0) + 1;
+    this.lastArgs["login"] = [email, password, device];
+    if (email === "unknown@webda.io") {
+      throw new WebdaError.Forbidden("Unknown account");
+    }
+  }
+
+  async pay(...args: any[]): Promise<void> {
+    this.lastArgs["pay"] = args;
+  }
+
+  async withContext(ctx: OperationContext, token: string): Promise<void> {
+    this.lastArgs["withContext"] = [ctx, token];
   }
 
   async getUser(ctx: OperationContext): Promise<{ id: string; name: string }> {
@@ -571,6 +588,166 @@ class DryRunTest extends WebdaApplicationTest {
     const expected = ["card-1", { number: "XXXX-XXXX-XXXX-3456", pin: "********", label: "mine" }];
     assert.deepStrictEqual(JSON.parse(ctx.getOutput()).arguments, expected);
     assert.deepStrictEqual(events, [expected]);
+  }
+
+  /**
+   * Register an operation of the test service with the schema of its parameters
+   * @param id - the operation
+   * @param method - the method of the test service
+   * @param schema - the input schema
+   * @param more - more of the definition
+   */
+  registerWithSchema(id: string, method: string, schema: any, more: any = {}) {
+    this.targetService = this.getService<DryRunTargetService>("DryTarget");
+    useApplication().getSchemas()[`${id}.input`] = schema;
+    registerOperation(id, { service: "DryTarget", method, input: `${id}.input`, output: "void", ...more } as any);
+  }
+
+  /**
+   * Call an operation and collect what its listeners, the audit and the logs receive
+   * @param operationId - the operation
+   * @param input - the input of the call
+   * @param dry - call it dry
+   * @returns the arguments of each event, the audit entries, the output and the `DRY RUN` log
+   */
+  async collectArguments(operationId: string, input: any, dry: boolean = false) {
+    await clearAuditEntries();
+    const audit = this.audits[0] ?? (await this.setupAudit());
+    (audit as any).parameters.recordInput = true;
+    const events: Record<string, any> = {};
+    const logs: any[] = [];
+    const logListener = (m: WorkerMessage) => {
+      if (m.type === "log" && m.log?.args?.[0] === `DRY RUN ${operationId}`) logs.push(m.log.args.slice(1));
+    };
+    useWorkerOutput().on("message", logListener);
+    const offs = (["Webda.OperationSuccess", "Webda.OperationFailure", "Webda.OperationDryRun"] as const).map(name =>
+      useCoreEvents(name, event => {
+        if (event.operationId === operationId) events[name.substring(6)] = (event as any).arguments;
+      })
+    );
+    const ctx = new OperationContext();
+    ctx.setParameters(input);
+    let error: any;
+    try {
+      await (dry ? runDryRun(() => callOperation(ctx, operationId), ctx) : callOperation(ctx, operationId));
+    } catch (err) {
+      error = err;
+    } finally {
+      offs.forEach(off => off());
+      useWorkerOutput().off("message", logListener);
+    }
+    const output = ctx.getOutput();
+    return {
+      events,
+      error,
+      logs,
+      output: output ? JSON.parse(output) : undefined,
+      audit: (await auditEntries()).filter(e => e.operationId === operationId).map(e => e.input)
+    };
+  }
+
+  @test
+  async secretInAPositionalArgumentIsMasked() {
+    this.registerWithSchema(
+      "Account.Login",
+      "login",
+      {
+        type: "object",
+        properties: { email: { type: "string" }, password: { type: "string" }, device: { type: "object" } },
+        required: ["email", "password"]
+      },
+      { dryRun: "skip" }
+    );
+    const device = { name: "phone", refreshToken: "rt-1", keys: [{ secret: "s-1", id: 1 }] };
+    const masked = [
+      "me@webda.io",
+      "********",
+      { name: "phone", refreshToken: "********", keys: [{ secret: "********", id: 1 }] }
+    ];
+
+    // The operation receives its values, every listener and record their masked form
+    const real = await this.collectArguments("Account.Login", { email: "me@webda.io", password: "Clear#1", device });
+    assert.deepStrictEqual(this.targetService.lastArgs["login"], ["me@webda.io", "Clear#1", device]);
+    assert.deepStrictEqual(real.events, { OperationSuccess: masked });
+    assert.deepStrictEqual(real.audit, [masked]);
+
+    const failed = await this.collectArguments("Account.Login", { email: "unknown@webda.io", password: "Clear#2" });
+    assert.ok(failed.error instanceof WebdaError.Forbidden);
+    assert.deepStrictEqual(failed.events, { OperationFailure: ["unknown@webda.io", "********", undefined] });
+    assert.deepStrictEqual(failed.audit, [["unknown@webda.io", "********", undefined]]);
+
+    const dry = await this.collectArguments(
+      "Account.Login",
+      { email: "me@webda.io", password: "Clear#3", device },
+      true
+    );
+    assert.strictEqual(this.targetService.called["login"], 2);
+    assert.deepStrictEqual(dry.events, { OperationDryRun: masked, OperationSuccess: masked });
+    assert.deepStrictEqual(dry.output.arguments, masked);
+    // The logger has its own redaction of the keys of an object
+    assert.deepStrictEqual(dry.logs[0].slice(0, 2), ["me@webda.io", "********"]);
+    assert.ok(!JSON.stringify(dry.logs).includes("rt-1"));
+  }
+
+  @test
+  async maskedFieldsOfTheModelInPositionalArguments() {
+    /** A model with fields that are not shown */
+    class StoredCard {
+      @Masked("XXXX-XXXX-XXXX-____")
+      number: string = "";
+      @Masked
+      pin: string = "";
+      label: string = "";
+      history: any[] = [];
+    }
+    // As the operations of a model are declared: one argument per attribute
+    this.registerWithSchema(
+      "StoredCard.Create",
+      "pay",
+      {
+        type: "object",
+        properties: {
+          label: { type: "string" },
+          number: { type: "string" },
+          pin: { type: "string" },
+          history: { type: "array" }
+        }
+      },
+      { context: { model: StoredCard } }
+    );
+    const input = { label: "mine", number: "1234-5678-9012-3456", pin: "0000", history: [{ password: "old", at: 1 }] };
+    const result = await this.collectArguments("StoredCard.Create", input);
+    assert.deepStrictEqual(this.targetService.lastArgs["pay"], ["mine", "1234-5678-9012-3456", "0000", input.history]);
+    const masked = ["mine", "XXXX-XXXX-XXXX-3456", "********", [{ password: "********", at: 1 }]];
+    assert.deepStrictEqual(result.events, { OperationSuccess: masked });
+    assert.deepStrictEqual(result.audit, [masked]);
+    // An attribute that is not sent stays absent
+    const partial = await this.collectArguments("StoredCard.Create", { label: "other" });
+    assert.deepStrictEqual(partial.events, { OperationSuccess: ["other", undefined, undefined, undefined] });
+  }
+
+  @test
+  async contextArgumentIsNotDumped() {
+    this.registerWithSchema("Account.Rotate", "withContext", {
+      type: "object",
+      properties: { token: { type: "string" } },
+      "x-webda-arguments": ["ctx", "token"],
+      "x-webda-context": ["ctx"]
+    });
+    const result = await this.collectArguments("Account.Rotate", { token: "tok-1" });
+    assert.ok(this.targetService.lastArgs["withContext"][0] instanceof OperationContext);
+    assert.strictEqual(this.targetService.lastArgs["withContext"][1], "tok-1");
+    assert.deepStrictEqual(result.events, { OperationSuccess: ["[Context]", "********"] });
+    assert.deepStrictEqual(result.audit, [["[Context]", "********"]]);
+
+    // A streamed input passes the stream as its single argument, not positional schema properties
+    useApplication().getSchemas()["Account.StreamInput"] = {
+      type: "object",
+      properties: { token: { type: "string" } },
+      "x-webda-stream": true
+    } as any;
+    const stream = (async function* emptyStream() {})();
+    assert.deepStrictEqual(maskArguments([stream], undefined, { input: "Account.StreamInput" }), [{}]);
   }
 
   @test

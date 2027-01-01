@@ -289,7 +289,7 @@ Each operation defines its behavior in dry mode via the `dryRun` option:
 
 - `"execute"`: The operation has no side effects and executes normally. This is the default for read-only operations (`Get`, `Query`, or operations exposed with HTTP `GET`).
 - `"delegate"`: The operation method is executed and decides how to handle dry mode internally via `useDryRun()`.
-- `"skip"`: The method is **not** called. Input validation, permissions, and authorizers still run, and the object of a model operation is loaded and its `canAct` asked: a caller gets the refusal of the real call (`403`, `404`). Arguments have secrets masked (`SecretString` values, keys matching `password`, `secret`, `token`, `credential` or `authorization`, and fields marked `@Masked`, see below), an INFO log `DRY RUN <operationId>` is emitted, event `Webda.OperationDryRun` is fired, and a `DryRunResult` is written to the context. This is the default for mutating operations.
+- `"skip"`: The method is **not** called. Input validation, permissions, and authorizers still run, and the object of a model operation is loaded and its `canAct` asked: a caller gets the refusal of the real call (`403`, `404`). Arguments have secrets masked (`SecretString` values, arguments and keys whose name matches `password`, `secret`, `token`, `credential` or `authorization`, and fields marked `@Masked`, see below), an INFO log `DRY RUN <operationId>` is emitted, event `Webda.OperationDryRun` is fired, and a `DryRunResult` is written to the context. This is the default for mutating operations.
 
 ### Masking sensitive fields
 
@@ -308,6 +308,15 @@ class Card extends UuidModel {
 ```
 
 It applies to class instances such as models, and to the input of the operations of a model: the object read from a request is not an instance of the model, its top-level fields are masked with the `@Masked` fields of the model of the operation. Any other plain object argument is masked on its key names only.
+
+An operation receives the properties of its input schema as separate arguments, and each one is masked as the value of the key it stands for, with what it contains, on every transport:
+
+- `User.Login` called with `{ email: "me@webda.io", password: "…" }` has the arguments `["me@webda.io", "********"]` in its events, in the audit and in its `DryRunResult`;
+- `Card.Create` has one argument per attribute of the model: the one of `number` reads `XXXX-XXXX-XXXX-3456`, the one of `pin` reads `********`.
+
+The method is called with the values it was sent: only what the listeners, the audit and the logs read is masked. An argument that was not sent stays `undefined`, and a parameter that receives the context of the call reads `"[Context]"`.
+
+The name decides for a parameter of a service operation: one that holds a secret under another name (`pin`, `code`) is not masked. Name it after what it is (`pinSecret`).
 
 Example of a `"delegate"` operation:
 
@@ -557,7 +566,7 @@ with one repetition without limit: `^[a-zA-Z0-9_]+$`, `^\d{4}-\d{2}$`.
 The listeners of `Webda.OperationSuccess` and `Webda.OperationFailure` are awaited before the caller gets its answer,
 never longer than one second: an audit entry is stored when the answer leaves. What they throw is logged and changes
 nothing for the caller. Both events carry the `duration` of the call in milliseconds and its `arguments`, their secrets
-masked; `context.getTransport()` tells how the call came in (`http`, `websocket`, `graphql`, `grpc`, `mcp`, `cli`,
+masked (see [Masking sensitive fields](#masking-sensitive-fields)); `context.getTransport()` tells how the call came in (`http`, `websocket`, `graphql`, `grpc`, `mcp`, `cli`,
 `cron`, `async`, `workflow`, or `internal` for a call made by code).
 
 On any failure (a check, `begin`, the method, the stream or a `commit`), the participants not committed yet are
@@ -728,7 +737,8 @@ route, GraphQL, gRPC, MCP tools, and `callOperation` on a context without reques
 read, query, update, delete, an object that does not exist, an invalid input, a query that does not parse, a refusal by
 an authorizer, a refusal by `canAct`, and each write in dry mode. On an operation of a service and on a streaming one
 (a GraphQL subscription, a gRPC server stream, the chunks of a REST stream and of an MCP tool): a call, a refusal by an
-authorizer, a feature flag that turns the operation off, and dry mode. It then asserts that the answers and the
+authorizer, a feature flag that turns the operation off, and dry mode. On an operation that takes a secret as an
+argument of its own (`User.Login`): a call that fails and dry mode. It then asserts that the answers and the
 `Webda.BeforeOperation`, `Webda.OperationSuccess`, `Webda.OperationFailure`, `Webda.OperationRefused`,
 `Webda.OperationDryRun` and `Webda.OperationDisabled` events are the same, and that the events that end a call carry
 the same payload: the transport of the call (`context.getTransport()`), the address of the caller, the arguments with

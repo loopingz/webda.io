@@ -1438,16 +1438,10 @@ export async function resolveArguments(context: OperationContext, operation: Ope
   const merged = context.getExtension<any>("operationResolvedInput") ?? resolved.merged;
 
   // Use input schema properties to determine argument order
-  if (operation.input && operation.input !== "void") {
-    const app = useApplication();
-    const schema: any = app.getSchema(operation.input);
-    if (schema?.properties) {
-      // The compiler lists every parameter when some receive the context instead of an input value
-      const names: string[] = schema[ARGUMENTS_KEYWORD] ?? Object.keys(schema.properties);
-      const contexts = new Set<string>(schema[CONTEXT_KEYWORD] ?? []);
-      // Extract values by schema property names from the merged params + body
-      return names.map(name => (contexts.has(name) ? context : merged[name]));
-    }
+  const positions = getArgumentPositions(operation);
+  if (positions) {
+    // Extract values by schema property names from the merged params + body
+    return positions.names.map(name => (positions.contexts.has(name) ? context : merged[name]));
   }
 
   // No schema: pass input as single arg if present
@@ -1458,15 +1452,35 @@ export async function resolveArguments(context: OperationContext, operation: Ope
 }
 
 /**
+ * What each positional argument of an operation stands for, as its input schema describes its parameters
+ * @param operation - the operation definition
+ * @returns the name of each argument in order and the ones that receive the context, undefined when the input schema
+ * has no `properties`: the input is then the only argument
+ */
+function getArgumentPositions(
+  operation: Pick<OperationDefinition, "input"> | undefined
+): { names: string[]; contexts: Set<string> } | undefined {
+  if (!operation?.input || operation.input === "void") {
+    return undefined;
+  }
+  const schema: any = useApplication().getSchema(operation.input);
+  if (!schema?.properties || schema[STREAM_SCHEMA_KEYWORD]) {
+    return undefined;
+  }
+  return {
+    // The compiler lists every parameter when some receive the context instead of an input value
+    names: schema[ARGUMENTS_KEYWORD] ?? Object.keys(schema.properties),
+    contexts: new Set<string>(schema[CONTEXT_KEYWORD] ?? [])
+  };
+}
+
+/**
  * Whether the operation input schema describes the method parameters, even when it lists none
  * @param operation - the operation definition
  * @returns true when the input schema has `properties`
  */
 function describesParameters(operation: OperationDefinition): boolean {
-  if (!operation.input || operation.input === "void") {
-    return false;
-  }
-  return (useApplication().getSchema(operation.input) as any)?.properties !== undefined;
+  return getArgumentPositions(operation) !== undefined;
 }
 
 /**
@@ -1625,6 +1639,8 @@ function isDryRunRequested(context: OperationContext, dryRunConfig: any): boolea
 
 const SECRET_REGEX = /password|secret|token|credential|authorization/i;
 const SECRET_MASK = MASKED_VALUE;
+/** What stands for an argument that is the context of the call: it is in the event already */
+const CONTEXT_ARGUMENT = "[Context]";
 
 /**
  * Mask sensitive values in an argument (passwords, tokens, SecretString, fields marked `@Masked`, etc.)
@@ -1675,12 +1691,21 @@ export function maskValue(
 
 /**
  * Mask secrets in an array of arguments
+ *
+ * An argument is masked like the value of a key of its name when the operation is given: an operation receives the
+ * properties of its input schema as positional arguments, so the secret is the argument itself, not one of its keys.
  * @param args - array of arguments
  * @param model - the model the arguments are the input of: its `@Masked` fields are masked in the arguments that
  * are not instances of a class, as the ones read from a request
+ * @param operation - the operation the arguments were resolved for ({@link resolveArguments}): the properties of its
+ * input schema name them
  * @returns array with secrets masked
  */
-export function maskArguments(args: unknown[], model?: unknown): unknown[] {
+export function maskArguments(
+  args: unknown[],
+  model?: unknown,
+  operation?: Pick<OperationDefinition, "input">
+): unknown[] {
   let type = model;
   if (typeof type === "string") {
     try {
@@ -1690,7 +1715,25 @@ export function maskArguments(args: unknown[], model?: unknown): unknown[] {
     }
   }
   const input = typeof type === "function" ? getMaskedFields(type.prototype) : {};
-  return args.map(arg => maskValue(arg, new WeakSet(), input));
+  const positions = getArgumentPositions(operation);
+  return args.map((arg, index) => {
+    const name = positions?.names[index];
+    if (name === undefined) {
+      return maskValue(arg, new WeakSet(), input);
+    }
+    if (positions!.contexts.has(name)) {
+      return CONTEXT_ARGUMENT;
+    }
+    // An argument that is not given stays so: a mask would tell a listener that a secret was sent
+    if (arg === undefined || arg === null) {
+      return arg;
+    }
+    // The rules of a key apply to the argument that stands for it
+    if (Object.hasOwn(input, name)) {
+      return applyMask(arg, input[name]);
+    }
+    return SECRET_REGEX.test(name) ? SECRET_MASK : maskValue(arg, new WeakSet(), input);
+  });
 }
 
 /**
@@ -1885,7 +1928,8 @@ async function executeOperation(
   let maskedArgs: unknown[] | undefined;
   // Masked when a listener reads them: most calls have none that does
   const masked = () =>
-    (maskedArgs ??= resolvedArgs && maskArguments(resolvedArgs, operations[operationId]?.context?.model));
+    (maskedArgs ??=
+      resolvedArgs && maskArguments(resolvedArgs, operations[operationId]?.context?.model, operations[operationId]));
   const withArguments = <E extends object>(event: E): E & { arguments?: unknown[] } =>
     Object.defineProperty(event, "arguments", { get: masked, enumerable: true });
   let result: any;

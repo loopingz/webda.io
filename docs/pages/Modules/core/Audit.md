@@ -51,6 +51,10 @@ An operation called in [dry mode](../../Concepts/Operations.md#enabling-dry-mode
 | `transport`                  | How the call came in: `http`, `graphql`, `grpc`, `mcp`, `cli`, `cron`, `async`..., `internal` for a call by code |
 | `input`                      | Arguments of the call, with `recordInput`                                                                      |
 
+The `input` holds one value per parameter of the operation, and for a create, an update or a patch one per attribute
+of the model. The secrets are masked, whether they are an argument or a key of one: see
+[Masking sensitive fields](../../Concepts/Operations.md#masking-sensitive-fields).
+
 The subject of a model operation (`Post.Get`, `Post.Patch`, an action of the model) is known to the framework. A
 service operation declares its own with `setOperationSubject`:
 

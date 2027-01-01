@@ -13,6 +13,7 @@ import {
   checkEmptyValues,
   checkErrors,
   checkIncrements,
+  checkPagingUnderDeletes,
   checkQueries,
   checkUpserts
 } from "@webda/core/lib/test/index.js";
@@ -127,24 +128,23 @@ class AzureCosmosEmulatorTest extends AzureTest {
       partitionKey: { paths: [store.parameters.partitionKey] }
     });
     try {
-      await checkQueries(repository, {
-        data: row => ({ name: row.uuid }),
-        skip: [
-          // Cosmos DB gives the documents with the same value, and the ones without the sorted field, in no order
-          // of their keys: sorting them by key needs a composite index for each sorted field
-          "ORDER BY a number ascending",
-          "ORDER BY a number descending",
-          "ORDER BY a text ascending",
-          "ORDER BY a text descending",
-          "ORDER BY a date ascending",
-          "ORDER BY a date descending",
-          "ORDER BY a nested attribute"
-        ]
-      });
+      await checkQueries(repository, { data: row => ({ name: row.uuid }) });
+      await checkPagingUnderDeletes(repository, index => ({ name: `page${index}` }));
       await checkIncrements(repository, { data: index => ({ uuid: `inc${index}`, name: "increments" }) });
       await checkEmptyValues(repository, { data: index => ({ uuid: `empty${index}`, name: "empty" }) });
-      // A write is sent again a few times when the document changed meanwhile: fewer writers than that
-      await checkUpserts(repository, { text: "name", kept: "description", concurrency: 4 });
+      // The emulator answers some of the writes of one document started together with a 408 after its own timeout,
+      // which the service does not: the check is then run again on an empty container
+      for (let attempt = 1; ; attempt++) {
+        try {
+          await checkUpserts(repository, { text: "name", kept: "description" });
+          break;
+        } catch (error) {
+          if (attempt >= 3 || !/408|timeout/i.test(`${error}${JSON.stringify((error as any).actual ?? "")}`)) {
+            throw error;
+          }
+          for await (const left of repository.iterate("")) await repository.delete(left.getPrimaryKey());
+        }
+      }
       await checkErrors(repository, { data: index => ({ uuid: `err${index}`, name: "errors" }) });
     } finally {
       await store["client"].database(store.parameters.database).container(store.parameters.container).delete();

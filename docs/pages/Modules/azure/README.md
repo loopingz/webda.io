@@ -1,9 +1,11 @@
 ---
 sidebar_label: "@webda/azure"
 ---
+
 # azure
 
 <!-- webda-video:webda-azure -->
+
 [![Webda Azure](https://i.ytimg.com/vi/pvKNyG_2C4Q/hqdefault.jpg)](https://www.youtube.com/watch?v=pvKNyG_2C4Q)
 <!-- /webda-video -->
 
@@ -132,9 +134,9 @@ For Azurite, use `connectionString: "UseDevelopmentStorage=true"`, `createContai
 
 The default partition key (`partitionKey`) is `/id`, with the model primary key encoded as a Cosmos-safe identifier. A custom partition such as `/tenant` must be a top-level field included in the model's primary key. It is immutable with that key. A container's partition definition must match the service setting.
 
-Replace, delete and patches use ETags; a condition that does not hold raises `UpdateConditionFailError`, a missing record `StoreNotFoundError` and a taken key `AlreadyExistsError`. Patch, increment and remove operations use atomic Cosmos Patch. A change requiring more than ten patch operations fails before writing; use `update()` for larger replacements. A write that meets an ETag conflict is read and sent again, up to five times: only a record that keeps changing fails with `UpdateConditionFailError`.
+Replace, delete and patches use ETags; a condition that does not hold raises `UpdateConditionFailError`, a missing record `StoreNotFoundError` and a taken key `AlreadyExistsError`. Patch, increment and remove operations use atomic Cosmos Patch. A change requiring more than ten patch operations fails before writing; use `update()` for larger replacements. A write that meets an ETag conflict is read and sent again after a random wait that grows with the attempts, whatever the number of writers of the record: only a record that still changes after 30 seconds fails with `UpdateConditionFailError`.
 
-Supported WebdaQL filters are `=`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, array `CONTAINS`, `LIKE`, `IS NULL`, `IS NOT NULL`, and nested `AND`/`OR`, plus `ORDER BY`, parameters, page limits and opaque continuation tokens. Query values are bound parameters. A query sorted on one field is sorted by Cosmos DB: the documents without the field are read by a query of their own (first when ascending, last when descending), since the default indexing policy leaves them out of an `ORDER BY`, and the documents with the same value come in the order of Cosmos DB. A query sorted on several fields would need a composite index: its matches are read and sorted by the store, which is refused for the query of a client past `maxItems`. A continuation token is the one of Cosmos DB encoded as URL-safe text. Aggregation uses the repository fallback policy; bulk UPDATE and DELETE are explicitly unsupported.
+Supported WebdaQL filters are `=`, `!=`, `<`, `<=`, `>`, `>=`, `IN`, array `CONTAINS`, `LIKE`, `IS NULL`, `IS NOT NULL`, and nested `AND`/`OR`, plus `ORDER BY`, parameters, page limits and opaque continuation tokens. Query values are bound parameters. A query sorted on one field is sorted by Cosmos DB: the documents without the field, or with `null` in it, are read by a query of their own (first when ascending, last when descending), since the default indexing policy leaves the ones without the field out of an `ORDER BY`. Cosmos DB gives the documents with the same value in no order of their keys, and sorting them by key in the database would need a composite index for each sorted field: the store sorts the ones of a page, and reads by key, with one more query for each page, the ones of the last value of the page, which may go on in the next one. It does so for a model with one key attribute and a sorted value that is a text, a number or a boolean; the documents of a model with a composite key, or with the same list or object as sorted value, keep the order of Cosmos DB. A query sorted on several fields would need a composite index: its matches are read and sorted by the store, which is refused for the query of a client past `maxItems`. A continuation token holds the one of Cosmos DB, and the key the page stopped on among the documents of one sorted value, encoded as URL-safe text. Aggregation uses the repository fallback policy; bulk UPDATE and DELETE are explicitly unsupported.
 
 The resource contributor creates the SQL database/container under the account named by `endpoint` and assigns the **Cosmos data-plane** Built-in Data Contributor role. Provision the account itself separately or through the deployer's `customResources`.
 
@@ -207,13 +209,13 @@ The parameters of `Webda/AzureFunctionServer`, the service that serves the reque
 
 <!-- webda-parameters: azure Webda/AzureFunctionServer -->
 
-| Parameter | Type | Default | Description |
-| --- | --- | --- | --- |
-| `hostHeader` | string | — | Header the `trustedProxies` give the public host in. The proxy must write it on every request, over what the client sent. Without it the host is the one of the gateway: `X-Forwarded-Host` is never read by default, as a proxy may pass on the one of its client |
-| `requestIdHeader` | string | `"x-request-id"` | Response header that carries the id of the Functions invocation, none when empty |
-| `requestLimit` | string \| number | `"10M"` | Refuse to read a request bigger than this, once decoded (bytes, or a size string like `"10M"` / `"10 MB"`) |
-| `schemeHeader` | string | — | Header the `trustedProxies` give the scheme of the client in, instead of `X-Forwarded-Proto`. The proxy must write it on every request, over what the client sent |
-| `trustedProxies` | string[] | `[]` | Proxies in front of the gateway (addresses or CIDRs): their `X-Forwarded-For` and `X-Forwarded-Proto` headers give the address and the scheme of the client. From any other peer these headers are ignored |
+| Parameter         | Type             | Default          | Description                                                                                                                                                                                                                                                        |
+| ----------------- | ---------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `hostHeader`      | string           | —                | Header the `trustedProxies` give the public host in. The proxy must write it on every request, over what the client sent. Without it the host is the one of the gateway: `X-Forwarded-Host` is never read by default, as a proxy may pass on the one of its client |
+| `requestIdHeader` | string           | `"x-request-id"` | Response header that carries the id of the Functions invocation, none when empty                                                                                                                                                                                   |
+| `requestLimit`    | string \| number | `"10M"`          | Refuse to read a request bigger than this, once decoded (bytes, or a size string like `"10M"` / `"10 MB"`)                                                                                                                                                         |
+| `schemeHeader`    | string           | —                | Header the `trustedProxies` give the scheme of the client in, instead of `X-Forwarded-Proto`. The proxy must write it on every request, over what the client sent                                                                                                  |
+| `trustedProxies`  | string[]         | `[]`             | Proxies in front of the gateway (addresses or CIDRs): their `X-Forwarded-For` and `X-Forwarded-Proto` headers give the address and the scheme of the client. From any other peer these headers are ignored                                                         |
 
 <!-- /webda-parameters -->
 

@@ -1947,6 +1947,66 @@ class HttpServerTest extends WebdaApplicationTest {
   }
 
   @test
+  async aListReplacedWhileTheServerStartsIsRead() {
+    const ca = createCertificate("Starting CA", { ca: true });
+    const alice = createCertificate("alice", { issuer: ca });
+    const files = this.writeFiles({ "starting-ca.pem": ca.pem, "starting-crl.pem": createCrl(ca) });
+    const { crlInterval } = HttpServer as any;
+    const { watchClientCrl } = HttpServer.prototype as any;
+    (HttpServer as any).crlInterval = 20;
+    // Once the server has read its lists, before it watches their files
+    (HttpServer.prototype as any).watchClientCrl = function replaced(...args: any[]) {
+      nodeFs.writeFileSync(files["starting-crl.pem"], createCrl(ca, [alice]));
+      return watchClientCrl.apply(this, args);
+    };
+    let started: Awaited<ReturnType<HttpServerTest["startMtls"]>>;
+    try {
+      started = await this.startMtls({
+        clientCa: files["starting-ca.pem"],
+        clientCrl: files["starting-crl.pem"],
+        clientAuth: "require",
+        http2: false
+      });
+    } finally {
+      (HttpServer.prototype as any).watchClientCrl = watchClientCrl;
+      (HttpServer as any).crlInterval = crlInterval;
+    }
+    const { server, port } = started;
+    const logs: string[] = [];
+    (server as any).log = (level: string, ...args: any[]) => logs.push(`${level} ${args.join(" ")}`);
+    const waitFor = async (check: () => boolean | Promise<boolean>, what: string) => {
+      const deadline = Date.now() + 10000;
+      while (!(await check())) {
+        assert.ok(Date.now() < deadline, what);
+        await new Promise(resolve => setTimeout(resolve, 20));
+      }
+    };
+    const refused = () =>
+      new Promise<boolean>(resolve => {
+        const options = { port, agent: false as const, rejectUnauthorized: false, key: alice.key, cert: alice.pem };
+        const req = https.request({ hostname: "127.0.0.1", path: "/mtls-check", ...options }, res => {
+          res.resume();
+          res.on("end", () => resolve(false));
+        });
+        req.on("error", () => resolve(true));
+        req.end();
+      });
+    try {
+      await waitFor(refused, "the list written while the server started is read");
+      assert.deepStrictEqual(logs, ["INFO clientCrl read again"]);
+      // A file that is removed is reported once, and the lists are kept
+      nodeFs.rmSync(files["starting-crl.pem"]);
+      await waitFor(() => logs.length === 2, "the removed file is reported");
+      assert.match(logs[1], /^ERROR Cannot read clientCrl again, keeping the previous lists: /);
+      await new Promise(resolve => setTimeout(resolve, 100));
+      assert.strictEqual(logs.length, 2);
+      assert.strictEqual(await refused(), true);
+    } finally {
+      await server.stop();
+    }
+  }
+
+  @test
   async forwardedCertificateMalformedOrDisabled() {
     const server = this.proxyServer();
     assert.strictEqual(

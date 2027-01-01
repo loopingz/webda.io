@@ -1087,14 +1087,16 @@ class LiveSessionTest extends WebdaApplicationTest {
     }
     this.elapse(11000);
     const manager: any = useService("SessionManager");
-    let checked = 0;
+    // Ten checks may be two rounds of the same user: after the clock moved by an odd number of seconds, its next
+    // round comes one second later, when the first one of the other user is due
+    const checked = new Set<any>();
     const { isActive } = manager;
     manager.isActive = async (...args: any[]) => {
-      checked++;
+      checked.add(args[0]);
       return isActive.apply(manager, args);
     };
     try {
-      const reads = await this.countReads(() => until(() => checked >= 10));
+      const reads = await this.countReads(() => until(() => checked.size >= 10));
       assert.strictEqual(reads.single, 0);
       // The user of the token, then the identifier and the user of the cookie, whatever the order
       assert.strictEqual(

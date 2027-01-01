@@ -1473,7 +1473,8 @@ export class Core implements ICore {
    * @param step - what stops
    * @param failure - logged with the error when the step fails
    * @param late - logged when the step does not end in time
-   * @param declared - milliseconds the step says it waits for its own work: it gets them when they exceed `stopTimeout`
+   * @param declared - milliseconds the step says it waits for its own work: it gets them when they exceed
+   * `stopTimeout`, and `Infinity` is waited for without limit
    */
   protected async stopWithin(step: () => unknown, failure: string, late: string, declared: number = 0): Promise<void> {
     const stopTimeout = this.getParameters().stopTimeout ?? 30000;
@@ -1489,7 +1490,7 @@ export class Core implements ICore {
       }
       return true;
     })();
-    if (!(timeoutMs > 0)) {
+    if (!(timeoutMs > 0) || declared === Infinity) {
       await done;
       return;
     }

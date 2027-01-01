@@ -692,6 +692,19 @@ class CoreTest extends WebdaInternalTest {
       releases[quick]();
       await second;
       assert.strictEqual(errors().length, 2);
+      // A service that waits for its work without limit is waited for, whatever the application gives the others
+      parameters.stopTimeout = 5500;
+      declared[patient] = Infinity;
+      stopped = false;
+      const third = this.webda.stop().then(() => (stopped = true));
+      await vi.advanceTimersByTimeAsync(600000);
+      assert.strictEqual(stopped, false);
+      assert.deepStrictEqual(errors().slice(2), [
+        `Service ${quick} did not stop within 5500ms (stopTimeout): the shutdown goes on without it`
+      ]);
+      releases[patient]();
+      await third;
+      declared[patient] = 1000;
       // A service without work to wait for
       assert.strictEqual(new Service("plain", new ServiceParameters()).getStopTimeout(), 0);
     } finally {

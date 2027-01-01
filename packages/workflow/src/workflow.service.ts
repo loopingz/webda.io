@@ -639,11 +639,11 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
   }
 
   /**
-   * The running attempts have `stopTimeout` to finish
+   * The running attempts have `stopTimeout` to finish, no limit when it is 0
    * @override
    */
   getStopTimeout(): number {
-    return this.parameters.stopTimeout;
+    return this.parameters.stopTimeout === 0 ? Infinity : this.parameters.stopTimeout;
   }
 
   /**

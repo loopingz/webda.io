@@ -106,7 +106,8 @@ export abstract class AbstractService<
    *
    * The application waits for the service that long, and a few seconds more, when it is over its `stopTimeout`
    * parameter: a service is not left behind, and the stores stopped, while it still lets its work end.
-   * @returns milliseconds, 0 when `stop()` waits for nothing
+   * @returns milliseconds, 0 when `stop()` waits for nothing, `Infinity` when it waits for its work without limit:
+   * the application then waits for the service as long as it takes
    */
   getStopTimeout(): number {
     return 0;

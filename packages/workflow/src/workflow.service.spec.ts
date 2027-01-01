@@ -653,7 +653,8 @@ class WorkflowServiceTest extends WorkflowTestBase {
     await worker["poll"]();
     await new Promise(resolve => setImmediate(resolve));
     assert.strictEqual(this.ops.calls.slow, 1);
-    assert.strictEqual(worker.getStopTimeout(), 0);
+    // The application does not give up on it either
+    assert.strictEqual(worker.getStopTimeout(), Infinity);
     let stopped = false;
     const stop = worker.stop().then(() => (stopped = true));
     await new Promise(resolve => setTimeout(resolve, 50));

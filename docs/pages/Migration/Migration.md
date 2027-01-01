@@ -3124,6 +3124,25 @@ to stop: 30 seconds by default. After it, an error names the service and the shu
 that needs longer to end its work, or set `0` to wait without limit as before. See
 [`stop()`](../Modules/core/Lifecycle.md#5-stop-promisevoid).
 
+## Secrets in the arguments of the operation events
+
+The `arguments` of `Webda.OperationSuccess`, `Webda.OperationFailure` and `Webda.OperationDryRun`, the `input` of an
+audit entry, the `DryRunResult` and the `DRY RUN` log mask a secret that is an argument of its own. An operation
+receives the properties of its input schema as separate arguments, and only the keys of an object were masked: the
+`password` of `login(email, password)`, and an attribute of a model that is marked `@Masked` or named like a secret
+in `<Model>.Create`, `Update` and `Patch`, were readable there on every transport.
+
+- An argument whose parameter or attribute is `@Masked`, or is named like a secret (`password`, `secret`, `token`,
+  `credential`, `authorization`), now reads `********` or its pattern. A listener that compared or forwarded such a
+  value gets the mask; the method of the operation still receives the value.
+- A parameter that receives the context of the call reads `"[Context]"`, where the fields of the context were copied
+  in the event.
+- Audit entries recorded with `recordInput: true` before the upgrade keep the values they were written with: remove
+  the `input` of the entries of the operations that take a secret.
+
+`maskArguments(args, model, operation)` takes the operation as a third argument to mask the arguments by their name.
+See [Masking sensitive fields](../Concepts/Operations.md#masking-sensitive-fields).
+
 ## Core and compiler: stop, relations, lists, actions
 
 ### The time a service declares to stop

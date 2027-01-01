@@ -1,7 +1,6 @@
 ---
 sidebar_label: "@webda/kubernetes"
 ---
-
 # kubernetes
 
 <!-- webda-video:webda-kubernetes -->
@@ -48,13 +47,13 @@ pnpm add @webda/kubernetes
 }
 ```
 
-| Parameter      | Type             | Default | Required | Description                                                                                                                                                                                                                                           |
-| -------------- | ---------------- | ------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `jobImage`     | string           | —       | Yes*     | Docker image to use for the Kubernetes Job pod (`*` or `jobResources`)                                                                                                                                                                                |
-| `jobResources` | object \| string | —       | Yes*     | Full Kubernetes Job manifest (object or path to YAML file) overriding the default template                                                                                                                                                            |
-| `actions`      | string[]         | `[]`    | No       | Job types this runner launches: `AsyncOperationAction` for operations, `AsyncWebdaAction` for service methods, see [Runners](../async/README.md#runners). A type listed by no runner is only launched with `fallbackOnFirst` on the `AsyncJobService` |
-| `config`       | string \| object | —       | No       | Kubernetes config path or inline `K8sConfiguration` (defaults to in-cluster config)                                                                                                                                                                   |
-| `context`      | string           | —       | No       | Kubernetes context name (from kubeconfig) to use                                                                                                                                                                                                      |
+| Parameter      | Type             | Default | Required | Description                                                                                |
+| -------------- | ---------------- | ------- | -------- | ------------------------------------------------------------------------------------------ |
+| `jobImage`     | string           | —       | Yes*     | Docker image to use for the Kubernetes Job pod (`*` or `jobResources`)                     |
+| `jobResources` | object \| string | —       | Yes*     | Full Kubernetes Job manifest (object or path to YAML file) overriding the default template |
+| `actions` | string[] | `[]` | No | Job types this runner launches: `AsyncOperationAction` for operations, `AsyncWebdaAction` for service methods, see [Runners](../async/README.md#runners). A type listed by no runner is only launched with `fallbackOnFirst` on the `AsyncJobService` |
+| `config`       | string \| object | —       | No       | Kubernetes config path or inline `K8sConfiguration` (defaults to in-cluster config)        |
+| `context`      | string           | —       | No       | Kubernetes context name (from kubeconfig) to use                                           |
 
 The job receives its `JOB_*` variables in every container. `JOB_SECRET_KEY`, which signs its status reports, comes from a
 Secret `webda-job-<uuid>` created with the Job, owned by it and deleted with it: who can only read the Jobs and the pods

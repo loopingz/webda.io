@@ -15,7 +15,6 @@ This module is part of Webda Application Framework that allows you to quickly de
 <!-- README_HEADER -->
 
 <!-- webda-video:webda-azure -->
-
 [![Webda Azure](https://i.ytimg.com/vi/pvKNyG_2C4Q/hqdefault.jpg)](https://www.youtube.com/watch?v=pvKNyG_2C4Q)
 <!-- /webda-video -->
 
@@ -219,13 +218,13 @@ The parameters of `Webda/AzureFunctionServer`, the service that serves the reque
 
 <!-- webda-parameters: azure Webda/AzureFunctionServer -->
 
-| Parameter         | Type             | Default          | Description                                                                                                                                                                                                                                                        |
-| ----------------- | ---------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `hostHeader`      | string           | —                | Header the `trustedProxies` give the public host in. The proxy must write it on every request, over what the client sent. Without it the host is the one of the gateway: `X-Forwarded-Host` is never read by default, as a proxy may pass on the one of its client |
-| `requestIdHeader` | string           | `"x-request-id"` | Response header that carries the id of the Functions invocation, none when empty                                                                                                                                                                                   |
-| `requestLimit`    | string \| number | `"10M"`          | Refuse to read a request bigger than this, once decoded (bytes, or a size string like `"10M"` / `"10 MB"`)                                                                                                                                                         |
-| `schemeHeader`    | string           | —                | Header the `trustedProxies` give the scheme of the client in, instead of `X-Forwarded-Proto`. The proxy must write it on every request, over what the client sent                                                                                                  |
-| `trustedProxies`  | string[]         | `[]`             | Proxies in front of the gateway (addresses or CIDRs): their `X-Forwarded-For` and `X-Forwarded-Proto` headers give the address and the scheme of the client. From any other peer these headers are ignored                                                         |
+| Parameter | Type | Default | Description |
+| --- | --- | --- | --- |
+| `hostHeader` | string | — | Header the `trustedProxies` give the public host in. The proxy must write it on every request, over what the client sent. Without it the host is the one of the gateway: `X-Forwarded-Host` is never read by default, as a proxy may pass on the one of its client |
+| `requestIdHeader` | string | `"x-request-id"` | Response header that carries the id of the Functions invocation, none when empty |
+| `requestLimit` | string \| number | `"10M"` | Refuse to read a request bigger than this, once decoded (bytes, or a size string like `"10M"` / `"10 MB"`) |
+| `schemeHeader` | string | — | Header the `trustedProxies` give the scheme of the client in, instead of `X-Forwarded-Proto`. The proxy must write it on every request, over what the client sent |
+| `trustedProxies` | string[] | `[]` | Proxies in front of the gateway (addresses or CIDRs): their `X-Forwarded-For` and `X-Forwarded-Proto` headers give the address and the scheme of the client. From any other peer these headers are ignored |
 
 <!-- /webda-parameters -->
 

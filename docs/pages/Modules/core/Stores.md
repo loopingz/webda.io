@@ -61,9 +61,11 @@ A `MemoryRepository` on a map of your own pages by key when the map lists its ke
 
 With `ORDER BY`, objects with the same value are sorted by primary key and the token is a number of objects: no page
 misses or repeats one while the data does not change, but each page reads and sorts the ones before it. Read a large
-table without `ORDER BY`. Firestore is the exception: the token of an order it applies holds the sort values and the key
-of the last document read, and a page costs its own documents
-([Firestore `ORDER BY`](../gcp/README.md#firestore-order-by)).
+table without `ORDER BY`. Three sorted queries continue from a place instead: the one DynamoDB reads from a global index
+(after the keys of its last item), the one Cosmos DB sorts on one field (after the token of the service, and the
+key of the last object among the ones with the same value), and the one Firestore orders itself (after the sort values
+and the key of the last document read, see [Firestore `ORDER BY`](../gcp/README.md#firestore-order-by)). The SQL and
+MongoDB stores, which also sort in the database, keep a number of objects.
 
 A token that does not belong to the query is refused with a `400`. The ones given by a former version still work.
 

@@ -531,17 +531,25 @@ class CliCommandShutdownTest {
   }
 
   @test
-  async interruptCancelsRunningCommandsAndExits0() {
+  async interruptDoesNotWaitForACancelThatNeverEnds() {
     const calls: string[] = [];
-    const serving = new CancelablePromise(
+    // The Core cancels the running commands, each for a bounded time: the signal does not wait for them first
+    const hanging = new CancelablePromise(
       () => {},
-      async () => void calls.push("cancel")
+      () => new Promise<void>(() => {})
     );
-    const settled = serving.catch(err => err);
-    const core = { stop: async () => void calls.push("stop") };
-    await createCommandShutdown(core, code => void calls.push(`exit ${code}`)).interrupt();
-    assert.strictEqual(await settled, "Cancelled");
-    assert.deepStrictEqual(calls, ["cancel", "stop", "exit 0"]);
+    hanging.catch(() => {});
+    try {
+      const interrupted = createCommandShutdown(
+        { stop: async () => void calls.push("stop") },
+        code => void calls.push(`exit ${code}`)
+      ).interrupt();
+      const late = new Promise<string>(resolve => setTimeout(() => resolve("late"), 500));
+      assert.strictEqual(await Promise.race([interrupted, late]), undefined);
+      assert.deepStrictEqual(calls, ["stop", "exit 0"]);
+    } finally {
+      CancelablePromise.unregisterInteruptableProcess(hanging);
+    }
   }
 
   @test
@@ -554,24 +562,6 @@ class CliCommandShutdownTest {
       assert.deepStrictEqual(exit.mock.calls, [[3]]);
     } finally {
       exit.mockRestore();
-    }
-  }
-
-  @test
-  async interruptStillStopsWhenCancelFails() {
-    const cancelAll = vi.spyOn(CancelablePromise, "cancelAll").mockRejectedValue(new Error("CANCEL_FAILED"));
-    const calls: string[] = [];
-    try {
-      const logs = await captureLogs(() =>
-        createCommandShutdown(
-          { stop: async () => void calls.push("stop") },
-          code => void calls.push(`exit ${code}`)
-        ).interrupt()
-      );
-      assert.deepStrictEqual(calls, ["stop", "exit 0"]);
-      assert.ok(logs.some(l => l.includes("Cannot cancel running processes")));
-    } finally {
-      cancelAll.mockRestore();
     }
   }
 }
@@ -639,6 +629,24 @@ class CliSettleServiceCommandTest {
       async code => void codes.push(code)
     );
     assert.deepStrictEqual(codes, [2]);
+  }
+
+  @test
+  async cancelledCommandIsNotAFailure() {
+    const codes: number[] = [];
+    // The stop of the application cancels the long-running commands (serve, worker)
+    const logs = await captureLogs(() =>
+      settleServiceCommand(
+        "serve",
+        () => Promise.reject("Cancelled"),
+        async code => void codes.push(code)
+      )
+    );
+    assert.deepStrictEqual(codes, [0]);
+    assert.deepStrictEqual(
+      logs.filter(l => l.startsWith("ERROR")),
+      []
+    );
   }
 
   @test

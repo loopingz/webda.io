@@ -39,13 +39,20 @@ export const DEFAULT_CONFLICT_RETRY: Readonly<Required<ConflictRetryOptions>> = 
  * @param options - the time allowed and the waits
  * @returns the result of the write
  * @throws the conflict of the last attempt once the time is over, and any other error of the write
+ * @throws RangeError for a time or a wait that is not a number from zero: the write would be sent again for ever
  */
 export async function retryOnConflict<R>(
   write: () => Promise<R>,
   isConflict: (error: unknown) => boolean,
   options: ConflictRetryOptions = {}
 ): Promise<R> {
-  const { maxTime, delay, maxDelay } = { ...DEFAULT_CONFLICT_RETRY, ...options };
+  const { maxTime = DEFAULT_CONFLICT_RETRY.maxTime, delay = DEFAULT_CONFLICT_RETRY.delay } = options;
+  const { maxDelay = DEFAULT_CONFLICT_RETRY.maxDelay } = options;
+  for (const [name, value] of Object.entries({ maxTime, delay, maxDelay })) {
+    if (typeof value !== "number" || !(value >= 0)) {
+      throw new RangeError(`${name} of a conflict retry must be a time in milliseconds, not ${value}`);
+    }
+  }
   const deadline = performance.now() + maxTime;
   for (let attempt = 0; ; attempt++) {
     try {

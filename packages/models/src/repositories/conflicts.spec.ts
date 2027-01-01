@@ -61,6 +61,36 @@ class ConflictRetryTest {
   }
 
   @test
+  async refusesATimeThatNeverEnds() {
+    let attempts = 0;
+    const write = async () => {
+      attempts++;
+      throw new Conflict();
+    };
+    for (const options of [
+      { maxTime: NaN },
+      { maxTime: -1 },
+      { maxTime: "30" as any },
+      { delay: NaN },
+      { delay: -5 },
+      { maxDelay: NaN }
+    ]) {
+      await assert.rejects(
+        retryOnConflict(write, error => error instanceof Conflict, options),
+        RangeError,
+        JSON.stringify(options)
+      );
+    }
+    assert.strictEqual(attempts, 0);
+    // An option left undefined keeps its default, and no time allows one attempt
+    await assert.rejects(
+      retryOnConflict(write, error => error instanceof Conflict, { maxTime: 0, delay: undefined, maxDelay: undefined }),
+      Conflict
+    );
+    assert.strictEqual(attempts, 1);
+  }
+
+  @test
   async waitsLongerEachTime() {
     const waits: number[] = [];
     const random = Math.random;

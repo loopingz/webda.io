@@ -83,9 +83,26 @@ To keep an ordered query at the cost of its page, write the field on every docum
 field (`rank > 0 ORDER BY rank DESC`) also skips the count: no document without the field can match. The emulator
 does not ask for composite indexes: a missing one only shows on Google Cloud, as the warning above.
 
-The continuation token of a query read in two parts starts with the part (`n` or `v`): it is refused by a query that
-is not read that way. Texts are sorted by Firestore on their UTF-8 bytes, which differs from the code units of the
-other stores for the characters above `U+FFFF` only.
+Texts are sorted by Firestore on their UTF-8 bytes, which differs from the code units of the other stores for the
+characters above `U+FFFF` only.
+
+### Firestore pages
+
+A page starts after the last document the page before read (`startAfter`), with or without `ORDER BY`: its
+`continuationToken` holds the values of that document for the fields Firestore sorts the query by, and its key. A
+document deleted or created between two pages neither hides nor repeats another one, and Firestore bills the documents
+of the page, not the ones before it. A value of the token keeps its Firestore type (a timestamp, a number, a map…).
+
+The token is the one of its query: sent with another filter or another order it is refused (`400`) when it does not
+hold a value for each sorted field, and otherwise read as a place in that other query. The token of a query read in two
+parts names the part (`n` or `v`), and is refused by a query that is not read that way.
+
+Two kinds of pages still count documents:
+
+- a query sorted by the store (without the index of its order, or when documents lack a field of an order on several
+  ones) has a number of results as token, as in the other stores;
+- a token issued by a version paging by offset (a number, after `n`, `v` or `t`) is read as before, as a number of
+  documents to skip. The page it returns has a token of the new form.
 
 ### Storage emulator
 

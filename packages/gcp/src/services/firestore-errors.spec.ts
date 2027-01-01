@@ -20,10 +20,12 @@ class FireStoreErrorsTest extends WebdaApplicationTest {
       offset: (n: number) => cursor(n, limit),
       limit: (n: number) => cursor(offset, n),
       where: () => cursor(offset, limit),
+      orderBy: () => cursor(offset, limit),
+      startAfter: (id: string) => cursor(items.findIndex(item => item.uuid === id) + 1, limit),
       get: async () => {
         const docs = items.slice(offset, offset + limit);
         requests.push(docs.length);
-        return { docs: docs.map(item => ({ data: () => item })) };
+        return { docs: docs.map(item => ({ id: item.uuid, data: () => item })) };
       }
     });
     class Plain {

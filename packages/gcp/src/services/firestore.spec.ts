@@ -1,8 +1,10 @@
-import { Firestore } from "@google-cloud/firestore";
+import { DocumentReference, FieldValue, Firestore, GeoPoint, Timestamp, VectorValue } from "@google-cloud/firestore";
 import {
   EventRepository,
   InvalidPageTokenError,
+  keyToken,
   ModelNotFoundError,
+  readPageToken,
   runWithScanBudget,
   ScanBudget,
   StoreNotFoundError,
@@ -21,6 +23,7 @@ import {
   checkUpserts,
   checkIncrements,
   checkQueries,
+  checkPagingUnderDeletes,
   checkPathPatches,
   checkProtectedWrites,
   checkCriticalAttributes,
@@ -40,9 +43,12 @@ import * as assert from "assert";
 import { randomUUID } from "node:crypto";
 import { vi } from "vitest";
 import FireStore, {
+  FireStoreIndex,
   FireStoreParameters,
   FireStoreRepository,
+  fromCursorValue,
   giveDatesBack,
+  toCursorValue,
   toFirestore
 } from "./firestore.service.js";
 
@@ -237,9 +243,10 @@ class FireStoreTest extends WebdaApplicationTest {
 
   /**
    * @param identifier - the model identifier
+   * @param indexes - compound indexes of the collection
    * @returns a repository of a new model on the collection of the store
    */
-  sharedRepository(identifier: string): FireStoreRepository<any> {
+  sharedRepository(identifier: string, indexes?: FireStoreIndex[]): FireStoreRepository<any> {
     /** Model without schema */
     class Shared {
       static Metadata = { Identifier: identifier, Subclasses: [] as any[] };
@@ -251,7 +258,7 @@ class FireStoreTest extends WebdaApplicationTest {
         Object.assign(this, data);
       }
     }
-    return new FireStoreRepository(Shared as any, ["uuid"], this.store.firestore, this.collection);
+    return new FireStoreRepository(Shared as any, ["uuid"], this.store.firestore, this.collection, indexes);
   }
 
   @test({ timeout: 120000 })
@@ -273,6 +280,170 @@ class FireStoreTest extends WebdaApplicationTest {
   async queryConformance() {
     // Firestore sorts the documents with the same values by key in the direction of the last field
     await checkQueries(this.sharedRepository("Test/Queries"), { ties: "direction" });
+  }
+
+  @test
+  async pagingUnderDeletes() {
+    await checkPagingUnderDeletes(this.sharedRepository("Test/Paging"));
+    const alone = this.sharedRepository("Test/Paging");
+    alone.isShared = () => false;
+    await checkPagingUnderDeletes(alone);
+  }
+
+  @test
+  cursorValues() {
+    const firestore: Firestore = this.store.firestore;
+    const values = [
+      null,
+      true,
+      "text",
+      1.5,
+      NaN,
+      -Infinity,
+      new Timestamp(1700000000, 123456789),
+      Buffer.from("bytes"),
+      new GeoPoint(45, -73),
+      firestore.doc("others/one"),
+      FieldValue.vector([1, 2]),
+      ["a", new Timestamp(1, 2)],
+      { $t: "a field", nested: { at: new Timestamp(3, 4) } }
+    ];
+    const written = JSON.parse(JSON.stringify(values.map(toCursorValue)));
+    assert.deepStrictEqual(written.slice(0, 7), [
+      null,
+      true,
+      "text",
+      1.5,
+      { $n: "NaN" },
+      { $n: "-Infinity" },
+      { $t: [1700000000, 123456789] }
+    ]);
+    const read: any[] = written.map((value: any) => fromCursorValue(value, firestore));
+    assert.deepStrictEqual(read.slice(0, 9), values.slice(0, 9));
+    assert.ok(read[9] instanceof DocumentReference);
+    assert.strictEqual(read[9].path, "others/one");
+    assert.ok(read[10] instanceof VectorValue);
+    assert.deepStrictEqual(read[10].toArray(), [1, 2]);
+    assert.deepStrictEqual(read.slice(11), values.slice(11));
+    for (const value of [{}, { $x: 1 }, { $t: ["a", 1] }, { $m: null }, { $r: "" }]) {
+      assert.throws(() => fromCursorValue(value, firestore), undefined, JSON.stringify(value));
+    }
+  }
+
+  @test
+  async pagingByKey() {
+    const firestore: Firestore = this.store.firestore;
+    const build = (identifier: string) => this.sharedRepository(identifier, [{ group: "asc", rank: "desc" }]);
+    const repo = build("Test/Keyed");
+    const other = build("Test/Unrelated");
+    const day = (index: number) => new Date(Date.UTC(2026, 0, 1 + index));
+    const fill = async () => {
+      // Several objects have the same value, on each side of the pages of 2 and 3
+      for (let i = 0; i < 12; i++) {
+        await repo.create({
+          uuid: `key${String(i).padStart(2, "0")}`,
+          rank: Math.floor(i / 5),
+          group: i % 2 ? "odd" : "even",
+          at: day(Math.floor(i / 4)),
+          label: `label${i % 3}`
+        });
+        await other.create({
+          uuid: `foreign${i}`,
+          rank: Math.floor(i / 5),
+          group: "even",
+          at: day(0),
+          label: "label0"
+        });
+      }
+    };
+    const uuids = (items: any[]) => items.map(item => item.uuid);
+    const walk = async (query: string, limit: number, remove: boolean) => {
+      const walked: string[] = [];
+      let token: string | undefined;
+      do {
+        const page = await repo.query(`${query} LIMIT ${limit}${token ? ` OFFSET '${token}'` : ""}`);
+        const keys = uuids(page.results);
+        walked.push(...keys);
+        token = page.continuationToken;
+        assert.ok(walked.length <= 12, `${query}: pages should end`);
+        if (token) {
+          // The place of a page is not a number of documents
+          assert.strictEqual(readPageToken(token, 2).after?.length, 2, query);
+        }
+        if (remove) {
+          // The first and the last object of a page, which its token points at
+          for (const key of new Set([keys[0], keys[keys.length - 1]])) {
+            if (key !== undefined) await repo.delete(key);
+          }
+        }
+      } while (token);
+      return walked;
+    };
+    await fill();
+    for (const query of [
+      "",
+      "ORDER BY rank ASC",
+      "ORDER BY rank DESC",
+      "ORDER BY at ASC",
+      "ORDER BY at DESC",
+      "ORDER BY group ASC, rank DESC",
+      "rank <= 1 ORDER BY group ASC, rank DESC",
+      "rank > 0",
+      "rank >= 1 ORDER BY rank DESC",
+      "rank != 1",
+      "rank IS NOT NULL AND group = 'odd'",
+      "group = 'even' ORDER BY rank DESC",
+      "label LIKE 'label%' ORDER BY rank ASC",
+      "label LIKE '%1' ORDER BY at DESC",
+      "group IN ['even', 'odd'] AND label LIKE 'label%'"
+    ]) {
+      const expected = uuids((await repo.query(query)).results);
+      assert.ok(expected.length >= 4, query);
+      for (const limit of [2, 3]) {
+        assert.deepStrictEqual(await walk(query, limit, false), expected, `${query}: pages of ${limit}`);
+        assert.deepStrictEqual(await walk(query, limit, true), expected, `${query}: pages of ${limit} under deletes`);
+        for (let i = 0; i < 12; i++) {
+          await repo.delete(`key${String(i).padStart(2, "0")}`);
+          await other.delete(`foreign${i}`);
+        }
+        await fill();
+      }
+    }
+    // An object created after the place of a token is read, one created before it is not
+    const first = await repo.query("ORDER BY rank ASC LIMIT 5");
+    assert.deepStrictEqual(uuids(first.results), ["key00", "key01", "key02", "key03", "key04"]);
+    await repo.create({ uuid: "key000", rank: 0 });
+    await repo.create({ uuid: "key045", rank: 0 });
+    await repo.create({ uuid: "key99", rank: 1 });
+    assert.deepStrictEqual(
+      uuids((await repo.query(`ORDER BY rank ASC LIMIT 3 OFFSET '${first.continuationToken}'`)).results),
+      ["key045", "key05", "key06"]
+    );
+    // A token of the versions paging by offset is a number of documents, of the query filtered on the type with `t`
+    assert.deepStrictEqual(uuids((await repo.query("ORDER BY rank ASC LIMIT 2 OFFSET 't2'")).results), [
+      "key01",
+      "key02"
+    ]);
+    const skipped = await repo.query("rank = 0 LIMIT 2 OFFSET '3'");
+    assert.strictEqual(skipped.results.length, 2);
+    assert.strictEqual(readPageToken(skipped.continuationToken, 2).after?.length, 2);
+    // A token that is not a place in the query
+    const place = (part: string, ...values: unknown[]) => keyToken([part, JSON.stringify(values)]);
+    for (const [query, token] of [
+      ["ORDER BY rank ASC", place("", "key01")],
+      ["ORDER BY rank ASC", place("", 0, "key01", "key02")],
+      ["ORDER BY rank ASC", place("", 0, 1)],
+      ["ORDER BY rank ASC", place("", 0, "")],
+      ["ORDER BY rank ASC", place("", 0, "a/b")],
+      ["ORDER BY rank ASC", place("x", 0, "key01")],
+      ["ORDER BY rank ASC", place("", { $x: 1 }, "key01")],
+      ["ORDER BY rank ASC", keyToken(["", "{"])],
+      ["ORDER BY rank ASC", keyToken(["", 12])],
+      ["rank >= 1 ORDER BY rank ASC", place("v", 1, "key05")],
+      ["", place("", 0, "key01")]
+    ]) {
+      await assert.rejects(() => repo.query(`${query} LIMIT 2 OFFSET '${token}'`), InvalidPageTokenError, token);
+    }
   }
 
   @test
@@ -479,7 +650,7 @@ class FireStoreTest extends WebdaApplicationTest {
     // Pagination through query/iterate
     const page = await repo.query("role = 1 LIMIT 40");
     assert.strictEqual(page.results.length, 40);
-    assert.strictEqual(page.continuationToken, "40");
+    assert.deepStrictEqual(readPageToken(page.continuationToken, 2).after, ["", JSON.stringify(["q441"])]);
     let count = 0;
     for await (const _item of repo.iterate("role = 1")) {
       count++;
@@ -512,27 +683,27 @@ class FireStoreTest extends WebdaApplicationTest {
         const page = await repo.query(`${query} LIMIT ${limit}${token ? ` OFFSET '${token}'` : ""}`);
         uuids.push(...page.results.map((item: any) => item.uuid));
         token = page.continuationToken;
-        if (token) tokens.push(token);
+        if (token) tokens.push(readPageToken(token, 2).after![0]);
       } while (token);
       return { uuids, tokens };
     };
     // The documents without a value are read in the order of the keys, before the other ones when ascending
     assert.deepStrictEqual(await walk(alone, "ORDER BY rank ASC", 2), {
       uuids: ["s2", "s3", "s6", "s5", "s1", "s4", "s7"],
-      tokens: ["n3", "v1", "v3"]
+      tokens: ["n", "v", "v"]
     });
     assert.deepStrictEqual(await walk(shared, "ORDER BY rank ASC", 2), {
       uuids: ["s2", "s3", "s6", "s5", "s1", "s4", "s7"],
-      tokens: ["nt3", "vt1", "vt3"]
+      tokens: ["n", "v", "v"]
     });
     // And after them when descending, the documents with the same value by descending key as Firestore sorts them
     assert.deepStrictEqual(await walk(alone, "ORDER BY rank DESC", 3), {
       uuids: ["s7", "s4", "s1", "s5", "s6", "s3", "s2"],
-      tokens: ["v3", "n2"]
+      tokens: ["v", "n"]
     });
     assert.deepStrictEqual(await walk(shared, "ORDER BY rank DESC", 3), {
       uuids: ["s7", "s4", "s1", "s5", "s6", "s3", "s2"],
-      tokens: ["vt3", "nt2"]
+      tokens: ["v", "n"]
     });
     // Firestore has no descending scan of the keys: the last part of a client query is read within its budget
     await assert.rejects(
@@ -560,15 +731,45 @@ class FireStoreTest extends WebdaApplicationTest {
     // Every document has the field, or the filter of Firestore is on it: one query, nothing is read twice
     assert.deepStrictEqual(await walk(alone, "ORDER BY group DESC", 4), {
       uuids: ["s7", "s4", "s3", "s6", "s5", "s2", "s1"],
-      tokens: ["4"]
+      tokens: [""]
     });
     const counted = vi.spyOn(alone as any, "readDocuments");
     assert.deepStrictEqual(await walk(alone, "rank >= 2 ORDER BY rank DESC", 2), {
       uuids: ["s7", "s4", "s1"],
-      tokens: ["2"]
+      tokens: [""]
     });
     assert.strictEqual(counted.mock.calls.length, 2);
     counted.mockRestore();
+    // A token of the versions paging by offset is a number of documents of its part
+    const legacy = async (query: string) => (await alone.query(query)).results.map((item: any) => item.uuid);
+    assert.deepStrictEqual(await legacy("ORDER BY rank ASC LIMIT 2 OFFSET 'n3'"), ["s6", "s5"]);
+    assert.deepStrictEqual(await legacy("ORDER BY rank DESC LIMIT 3 OFFSET 'n2'"), ["s2"]);
+    // The place of the last part of a descending order is a key
+    const keys = keyToken(["n", JSON.stringify([2, "s3"])]);
+    await assert.rejects(() => alone.query(`ORDER BY rank DESC LIMIT 3 OFFSET '${keys}'`), InvalidPageTokenError);
+    // Each part is read after the last document of the page before, whatever is deleted meanwhile
+    for (const [query, expected] of [
+      ["ORDER BY rank ASC", ["s2", "s3", "s6", "s5", "s1", "s4", "s7"]],
+      ["ORDER BY rank DESC", ["s7", "s4", "s1", "s5", "s6", "s3", "s2"]]
+    ] as [string, string[]][]) {
+      for (const repo of [alone, shared]) {
+        const walked: string[] = [];
+        let token: string | undefined;
+        do {
+          const page = await repo.query(`${query} LIMIT 2${token ? ` OFFSET '${token}'` : ""}`);
+          const read = page.results.map((item: any) => item.uuid);
+          walked.push(...read);
+          token = page.continuationToken;
+          for (const key of read) {
+            await repo.delete(key);
+          }
+        } while (token);
+        assert.deepStrictEqual(walked, expected, query);
+        for (const row of rows) {
+          await shared.create(row);
+        }
+      }
+    }
     // The token of a part is the one of such a query only
     for (const query of [
       "LIMIT 2 OFFSET 'n2'",

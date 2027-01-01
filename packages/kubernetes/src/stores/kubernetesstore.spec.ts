@@ -780,7 +780,25 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     } finally {
       delete resources.listAll;
     }
-    // The queries of a request share what they may list, and the pages of one query list once
+    // Each request of a list asks for what is left when it is sent
+    let size: any;
+    resources.listAll = (selector: any, pageSize: any, goesOn: any) => {
+      size = pageSize;
+      return listAll(selector, pageSize, goesOn);
+    };
+    try {
+      await within({ maxItems: 700, maxTime: 60_000 }, "LIMIT 2");
+      assert.deepStrictEqual([size(0), size(500), size(699), size(700)], [500, 200, 1, 1]);
+    } finally {
+      delete resources.listAll;
+    }
+    this.api.requests = [];
+    assert.strictEqual((await resources.listAll(undefined, (read: number) => (read ? 2 : 6))).length, 10);
+    assert.deepStrictEqual(
+      this.api.requests.map(request => request.query.get("limit")),
+      ["6", "2", "2"]
+    );
+    // The queries run with one budget share what they may list, and the pages of one query list once
     const budget = new ScanBudget({ maxItems: 15, maxTime: 60_000 });
     this.api.requests = [];
     const first = await runWithScanBudget(budget, () => this.repo.query("count >= 0 LIMIT 4"));

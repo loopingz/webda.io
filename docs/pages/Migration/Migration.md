@@ -2985,13 +2985,14 @@ deleted between two pages no longer makes the next page skip one. A numeric toke
 default): a write that meets a conflict is sent again until it is stored, after a random wait that grows, and fails
 with the conflict of the API only when the resource still changes after that time. Remove `maxRetries` from the
 configuration of a `KubernetesStore`; the `maxRetries` of the `KubernetesOperator` is unchanged. For the query of a
-client, the resources listed count in the `maxItems` that the queries of one request share: a request that runs
-several queries on a large model is refused with a `400` sooner than before.
+client, the resources listed count in the `maxItems` of that query, which its pages share and list once: a query on
+a model with more resources than that is refused with a `400`.
 
-**Cosmos DB store.** A write under an ETag is also sent again until it is stored, within 30 seconds, where it failed
-with `UpdateConditionFailError` after 5 attempts. A query sorted on one field returns the documents with the same
-value by key, and the ones holding `null` with the ones without the field (they came after them when ascending): it
-costs one more query for each page. A page token issued before is still read.
+**Cosmos DB store.** A write under an ETag is also sent again until it is stored, within `conflictTimeout` (`30000`
+milliseconds by default), where it failed with `UpdateConditionFailError` after 5 attempts. A query sorted on one
+field returns the documents with the same value by key, and the ones holding `null` with the ones without the field
+(they came after them when ascending): it costs one more query for each page. A page token issued before is still
+read.
 
 **DynamoDB store.** A comparison of the sort key of an index with an empty text (`seq > ''`) is applied to the items
 of the index; DynamoDB refused the query.

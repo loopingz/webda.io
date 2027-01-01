@@ -866,8 +866,8 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
   /**
    * Every page of a query lists the resources of the model that its label selector keeps, then evaluates them here.
    *
-   * For the query of a client, the resources listed are taken from its `scanBudget()`, which the queries of a request
-   * share, and they are listed once for the successive pages of a query. A list stops at what is left of the budget,
+   * For the query of a client, the resources listed are taken from its `scanBudget()`, which the pages of that query
+   * share, and they are listed once for its successive pages. A list stops at what is left of the budget,
    * or after its time: the query is then refused, as a list has no place to continue from. What is listed is evaluated
    * without taking more from the budget.
    * @override
@@ -887,8 +887,8 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
       if (!budget) return this.resources.listAll(selector);
       const { maxItems, maxTime } = budget.limits;
       const used = budget.used;
-      // No request reads more than what is left, and the first one reads something
-      const pageSize = Math.min(LIST_PAGE, Math.max(1, maxItems - used));
+      // No request asks for more than what is left when it is sent, and the first one reads something
+      const pageSize = (read: number) => Math.min(LIST_PAGE, Math.max(1, maxItems - used - read));
       const listed = await this.resources.listAll(selector, pageSize, read => {
         if (used + read >= maxItems || budget.remainingTime <= 0) {
           throw new ScanLimitError(`More than ${maxItems} resources, or ${maxTime} ms, to list`);

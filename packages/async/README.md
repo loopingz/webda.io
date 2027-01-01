@@ -236,11 +236,11 @@ launched the job is the one that stays in the queue to end it if its worker stop
 At each `schedulerResolution` (a minute by default) the scheduler reads, a page of 100 actions at a time, launching
 each page before it reads the next:
 
-| Query                                                                  | For                                         |
-| ---------------------------------------------------------------------- | ------------------------------------------- |
-| `status = 'SCHEDULED' AND scheduled < <now>`                           | The scheduled actions whose time has come   |
-| `status = 'QUEUED' AND __relaunchAt < <now>`                           | The messages to send again                  |
-| `status IN ['SUCCESS', 'ERROR', 'TIMEOUT'] AND _lastJobUpdate < <now>` | The ended actions to delete, with `retention` |
+| Query                                                                                               | For                                           |
+| --------------------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `status = 'SCHEDULED' AND scheduled < <now>`                                                        | The scheduled actions whose time has come     |
+| `status = 'QUEUED' AND __relaunchAt < <now>`                                                        | The messages to send again                    |
+| `status IN ['SUCCESS', 'ERROR', 'TIMEOUT'] AND (_lastJobUpdate < <then> OR __relaunchAt < <then>)` | The ended actions to delete, with `retention` |
 
 They run on the model of the service methods (`asyncActionModel`), on the model of the operations
 (`asyncOperationModel`), then on `AsyncAction` for the other actions of your application its store holds. An action
@@ -255,7 +255,9 @@ declares its indexes. Without one it reads every action at each tick.
 Each launch, each scheduled operation and each tick of a cron (`cron-<id>-<time>`) writes an action, and by default
 nothing removes them: a cron that runs every minute leaves half a million actions a year. Set `retention`
 (milliseconds, `0` by default to keep them) and the scheduler deletes the actions that are `SUCCESS`, `ERROR` or
-`TIMEOUT` and whose last status report is older. An action that never reported a status is kept.
+`TIMEOUT` and whose last status report is older. An action that ended without any report, because no runner takes
+it for example, is deleted that long after it was queued. Several schedulers may delete the same action: the one
+that finds it gone reports nothing.
 
 ```json
 {

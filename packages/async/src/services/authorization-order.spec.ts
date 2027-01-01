@@ -91,12 +91,16 @@ class AsyncAuthorizationOrderTest extends AsyncTest {
         delete operation.featureFlag;
       }
       assert.deepStrictEqual(events, ["Webda.OperationDisabled User.Revoke revoke-is-off"]);
-      stops.forEach(stop => stop());
+      events.length = 0;
       allow = true;
       asked.length = 0;
       assert.deepStrictEqual(await launch({ id: "one" }), { error: undefined, read: true });
       assert.deepStrictEqual(asked, [false]);
-      assert.ok((await launch({ id: { not: "a string" } })).error instanceof WebdaError.BadRequest);
+      assert.deepStrictEqual(events, []);
+      // An invalid input is the failure of a call of the operation
+      const invalid = (await launch({ id: { not: "a string" } })).error;
+      assert.ok(invalid instanceof WebdaError.BadRequest);
+      assert.deepStrictEqual(events, [`Webda.OperationFailure User.Revoke ${invalid.message}`]);
     } finally {
       stops.forEach(stop => stop());
       unregisterOperationAuthorizer(authorizer);

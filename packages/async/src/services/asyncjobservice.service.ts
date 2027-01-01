@@ -925,7 +925,8 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
    * Check the operation exists, is allowed and its input is valid
    *
    * The launch is answered here, before the job exists: a refusal is reported as the one of a call of the operation,
-   * `Webda.OperationRefused` then `Webda.OperationFailure`, and a disabled operation as `Webda.OperationDisabled`.
+   * `Webda.OperationRefused` then `Webda.OperationFailure`, an input that cannot be read or is invalid as
+   * `Webda.OperationFailure`, and a disabled operation as `Webda.OperationDisabled`.
    * @param context - the operation context
    * @param operationId - the operation id
    * @throws NotFound for an operation the route does not serve or a feature flag turns off
@@ -941,26 +942,29 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     if (!(await isOperationCallEnabled(context, operationId, operation))) {
       throw new WebdaError.NotFound(`${operationId} Unknown`);
     }
-    const authorize = async (options: { step: "access" | "input"; input?: any }) => {
-      const error = await getOperationRefusal(context, operationId, options);
-      if (!error) return;
+    const fail = async (error: Error): Promise<never> => {
       await waitCoreEvent("Webda.OperationFailure", { context, operationId, error, duration: 0 });
       throw error;
+    };
+    const authorize = async (options: { step: "access" | "input"; input?: any }) => {
+      const error = await getOperationRefusal(context, operationId, options);
+      if (error) await fail(error);
     };
     // Authorize first so a forbidden operation answers Forbidden before its input is read
     await authorize({ step: "access" });
     let input: any;
     if (operation.input && operation.input !== "void") {
-      input = await context.getInput();
-      // The job would run as if nothing was sent
-      checkInputRead(context, operation);
       try {
+        input = await context.getInput();
+        // The job would run as if nothing was sent
+        checkInputRead(context, operation);
         validateSchema(operation.input, input);
       } catch (err) {
-        if (err instanceof ValidationError) {
-          throw new WebdaError.BadRequest(`${operationId} InvalidInput ${err.message}`);
-        }
-        throw err;
+        await fail(
+          err instanceof ValidationError
+            ? new WebdaError.BadRequest(`${operationId} InvalidInput ${err.message}`)
+            : (err as Error)
+        );
       }
     }
     // Exact check on the validated input
@@ -1427,15 +1431,26 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
   /**
    * Delete an action that ended longer ago than `retention`
    * @param action - the action, read as ended
-   * @returns false when the action could not be deleted
+   * @returns false when the action is kept: ended within `retention`, or it could not be deleted
    */
   protected async purgeEnded(action: AsyncAction): Promise<boolean> {
+    // An action that ended without any update of its job has the time it was queued
+    if ((action._lastJobUpdate || action.__relaunchAt)! >= Date.now() - this.parameters.retention!) {
+      return false;
+    }
     try {
       await action.delete();
       return true;
     } catch (err) {
-      this.log("ERROR", `Cannot delete the ended action ${action.uuid}`, err);
-      return false;
+      // Several schedulers read the same actions: the one another deleted is not a failure
+      const left = await action
+        .getRepository()
+        .exists(action.uuid)
+        .catch(() => true);
+      if (left) {
+        this.log("ERROR", `Cannot delete the ended action ${action.uuid}`, err);
+      }
+      return !left;
     }
   }
 
@@ -1456,6 +1471,9 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
     skip: ModelClass<AsyncAction>[],
     handle: (action: AsyncAction) => Promise<boolean>
   ): Promise<void> {
+    // A store shared with the models read before returns their actions again. Not the ones of this model: the
+    // store of an ancestor read before it may not hold them
+    const handledBefore = skip.filter(other => model !== other && !(model.prototype instanceof other));
     let read: number;
     let handled: number;
     const flush = async (page: (() => Promise<boolean>)[]) => {
@@ -1472,8 +1490,7 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       const page: (() => Promise<boolean>)[] = [];
       for await (const action of model.iterate(query)) {
         read++;
-        // A store shared with the models read before returns their actions again
-        if (skip.some(other => action instanceof other)) continue;
+        if (handledBefore.some(other => action instanceof other)) continue;
         page.push(() => handle(action.forUpdate()));
         if (page.length === SCHEDULER_PAGE) await flush(page);
       }
@@ -1507,9 +1524,10 @@ export default class AsyncJobService<T extends AsyncJobServiceParameters = Async
       }
       if (this.parameters.retention! > 0) {
         const status = ENDED_STATUS.map(value => `'${value}'`).join(", ");
+        const cutoff = Date.now() - this.parameters.retention!;
         await this.sweep(
           model,
-          `status IN [${status}] AND _lastJobUpdate < ${Date.now() - this.parameters.retention!}`,
+          `status IN [${status}] AND (_lastJobUpdate < ${cutoff} OR __relaunchAt < ${cutoff})`,
           swept,
           action => this.purgeEnded(action)
         );

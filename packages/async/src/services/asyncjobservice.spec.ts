@@ -1960,11 +1960,71 @@ class AsyncJobServiceTest extends AsyncTest {
       assert.deepStrictEqual(await left(), [...old.slice(0, 3), ...kept].sort());
       await service["launchDue"](Date.now());
       assert.deepStrictEqual(await left(), kept);
+
+      // Ended without any update of its job (no runner for it, or by the application): from the time it was queued
+      logs.length = 0;
+      const never = new AsyncWebdaAction("fake", "scheduled");
+      never.status = "ERROR";
+      (never as any).__relaunchAt = Date.now() - 7200000;
+      await never.save();
+      const recent = new AsyncWebdaAction("fake", "scheduled");
+      recent.status = "ERROR";
+      (recent as any).__relaunchAt = Date.now() - 60000;
+      await recent.save();
+      // Queued long ago and ended within the retention
+      const long = new AsyncWebdaAction("fake", "scheduled");
+      long.status = "SUCCESS";
+      (long as any).__relaunchAt = Date.now() - 7200000;
+      long._lastJobUpdate = Date.now() - 60000;
+      await long.save();
+      await service["launchDue"](Date.now());
+      assert.deepStrictEqual(await left(), [...kept, recent.uuid, long.uuid].sort());
+
+      // Deleted by another scheduler meanwhile: nothing to report
+      const gone = await AsyncWebdaAction.ref(await create("SUCCESS", 7200000)).get();
+      await gone.delete();
+      const missing = stub(gone, "delete").rejects(new Error("not found"));
+      assert.strictEqual(await service["purgeEnded"](gone), true);
+      assert.deepStrictEqual(logs, []);
+      // Unless the store cannot tell
+      const exists = stub(gone.getRepository(), "exists").rejects(new Error("store down"));
+      try {
+        assert.strictEqual(await service["purgeEnded"](gone), false);
+      } finally {
+        exists.restore();
+        missing.restore();
+      }
+      assert.deepStrictEqual(logs, [`ERROR Cannot delete the ended action ${gone.uuid}`]);
     } finally {
       parameters.retention = retention;
       parameters.relaunchDelay = relaunchDelay;
       log.restore();
     }
+  }
+
+  @test
+  async theActionsOfAModelAreSweptWhenAnAncestorWasSweptBefore() {
+    const service = this.getValidService();
+    const operation = new AsyncOperationAction("Fake.Op", {} as any);
+    operation.status = "SCHEDULED";
+    await operation.save();
+    const method = new AsyncWebdaAction("fake", "scheduled");
+    method.status = "SCHEDULED";
+    await method.save();
+    const sweep = async (model: any, skip: any[]) => {
+      const handled: string[] = [];
+      await service["sweep"](model, "status = 'SCHEDULED'", skip, async action => {
+        handled.push(action.uuid);
+        return false;
+      });
+      return handled.sort();
+    };
+    // `asyncActionModel` set to an ancestor of the model of the operations: its store may not hold them
+    assert.deepStrictEqual(await sweep(AsyncOperationAction, [AsyncAction]), [operation.uuid]);
+    assert.deepStrictEqual(await sweep(AsyncOperationAction, [AsyncOperationAction]), [operation.uuid]);
+    // The actions of the models read before are still skipped in the store of an ancestor
+    assert.deepStrictEqual(await sweep(AsyncAction, [AsyncWebdaAction]), [operation.uuid]);
+    assert.deepStrictEqual(await sweep(AsyncAction, [AsyncWebdaAction, AsyncOperationAction]), []);
   }
 
   @test

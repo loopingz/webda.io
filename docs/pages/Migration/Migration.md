@@ -3329,6 +3329,36 @@ extension) cancelled nothing, and stopped the queue services beside the consumer
 
 See [`stop()`](../Modules/core/Lifecycle.md#5-stop-promisevoid).
 
+### A class exported as `default` or under an alias does not start without its schemas
+
+A service or a model whose `webda.module.json` is older than its code (an operation whose method has parameters
+and no input schema) stops the application at start. The check recognised a compiled class by the name of its
+export, so a class exported as `default` or under an alias (`export { MyService as Service }`) only logged the
+error and served the operation without validating its input. The class the module imports is now the one that is
+checked, whatever its name: build the application (`webdac build`) when the start reports
+`its webda.module.json is older than its code`. The classes of the behaviors are not imported by the application:
+for them the name of the export is still what tells.
+
+`Application.isModuleClass(clazz)` is new: whether a class is the one an entry of a module imports.
+
+### Async actions: retention, launch of an invalid input
+
+- With `retention`, an action that ended without any status report (no runner for it, a launch that failed for
+  good) was kept forever. It is deleted `retention` after it was queued. The query of the scheduler reads
+  `__relaunchAt` as well as `_lastJobUpdate`: add it to the index of your store if you declared one.
+- The scheduler also reads the actions of a model whose ancestor was read before, when `asyncActionModel` is an
+  ancestor of `asyncOperationModel`: they were skipped, so these scheduled operations were never launched when the
+  two models have their own store.
+- An action that another scheduler deleted first is no longer logged as `Cannot delete the ended action`.
+- The launch of an operation with an input that is invalid, or that cannot be read, emits `Webda.OperationFailure`
+  before it answers `400`, as a call of the operation does.
+
+### `getOperationRefusal` answers `NotFound` for an unknown operation
+
+`getOperationRefusal` returned `Forbidden` for an operation that does not exist or that a feature flag turns off,
+where a call of it throws `NotFound`. It returns `NotFound` (`<operation> Unknown`): a transport of yours that
+relays its error answers `404` for them, and no longer tells that the operation exists.
+
 ## Name of an uploaded file
 
 The direct upload of a binary (`POST /<models>/{uuid}/<attribute>`) reads the name, the media type and the size of the

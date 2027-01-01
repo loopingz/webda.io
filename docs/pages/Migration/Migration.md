@@ -3239,6 +3239,34 @@ returns: the operation its transport called does. `operationStreaming` and the r
 stream stay shared by every call on a context, see
 [Calling an operation from an operation](../Concepts/Operations.md#calling-an-operation-from-an-operation).
 
+## Packaged applications, shutdown and consumers
+
+### A packaged application only loads the configured moddas
+
+`webda package` (and the Lambda, Azure Functions and container packagers that use it) writes in the packaged
+configuration the list of the service types it uses (`cachedModules.bootCache.activeModdas`), and
+`webda config boot-cache` does the same for an application that is not packaged. Such an application imports these
+types only: a type that no service of the configuration names is not imported when it starts, so
+`application.getModda("<type>")` throws `Undefined modda` for it.
+
+- The types of the services of the configuration are always loaded, whatever the list says: a service added to the
+  packaged configuration after it was written (by a packager, or by hand) starts.
+- `Webda/RelationIntegrity` and `Webda/Mapper`, which every application runs without declaring them, are always
+  loaded. With a package or a boot cache written by a former release candidate they started without their
+  parameters: **the delete policies were not applied and the `ModelsMapped` lists were not maintained, without any
+  log**. The list of such a package is completed when the application loads, so it does not have to be built again;
+  rebuild the lists written meanwhile with `webda mapper recompute`, and delete by hand what a `CASCADE` policy
+  should have deleted.
+- Core refuses to start (`DEFAULT_SERVICE_WITHOUT_SCHEMA`) when one of these two services has no schema to take its
+  defaults from, rather than running it disabled.
+- The command line loads the type that declares a command before it runs it: `webda config boot-cache --clear` and
+  the commands of a service that is not configured failed with `Undefined modda` once a boot cache was written.
+- Code of yours that adds a service to the configuration once the application is loaded calls
+  `await application.ensureConfiguredModdas()` before it creates the `Core`, or `await application.ensureModda(type)`
+  for one type. Name in `extraModdas` (`buildBootCache({ extraModdas })`) a type it needs at every start.
+
+See [BootCache](../Concepts/Application.md#bootcache-cold-boot-precomputation).
+
 ## Name of an uploaded file
 
 The direct upload of a binary (`POST /<models>/{uuid}/<attribute>`) reads the name, the media type and the size of the

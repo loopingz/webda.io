@@ -107,11 +107,17 @@ verifies relation symmetry, and eagerly imports every modda declared by installe
 - **Packaged deployments (`webda package`, OCI, Lambda, CloudFormation)**: `getDeployedConfiguration()` automatically
   embeds `cachedModules.bootCache` with the minimal `activeModdas` set (only the services configured for that
   deployment plus core framework defaults) and pre-validation flags. Unused moddas from installed packages are skipped
-  at boot and remain lazily loadable via `app.ensureModda(name)`.
+  at boot.
 - **Unpacked / CLI deployments**: Run `webda [-d <deployment>] config boot-cache` to write `.webda/boot-cache.json`.
   On startup, `UnpackedApplication` verifies a SHA-256 fingerprint over `webda.config.*`, `$import`s, the active
   deployment file, `package.json`, and every watched `webda.module.json`. When unchanged, it boots directly from the
   snapshot; any edit to a watched file invalidates the cache automatically.
+- **What is always loaded**: the types of the services the configuration names when the application loads (even
+  when one was added after the list was computed), and `Webda/RelationIntegrity` and `Webda/Mapper`, which `Core`
+  runs without configuration. Nothing else is imported on demand: `application.getModda(type)` throws
+  `Undefined modda` for a skipped type. The command line calls `app.ensureModda(type)` for the type that declares the
+  command it runs; code that adds a service to the configuration once the application is loaded calls
+  `await app.ensureConfiguredModdas()` before it creates the `Core`.
 - **Bypass or clear**: Set `WEBDA_NO_BOOT_CACHE=1` to bypass `.webda/boot-cache.json` for a run, or run
   `webda config boot-cache --clear` to remove it.
 

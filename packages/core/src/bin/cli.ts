@@ -1587,6 +1587,8 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
         // Service command: boot Core and execute
         const cmdInfo = serviceCommands[matchedCommand.name];
         const serviceFilter = parseServiceFilter(matchedCommand.args.service);
+        // A boot cache only loads the types the configuration uses: the ones declaring this command are needed too
+        await Promise.all(cmdInfo.services.map(svc => app.ensureModda(svc.type)));
 
         if (selectPhase(cmdInfo.phases, matchedCommand.name) === "application") {
           // Static method on the loaded application, without Core
@@ -1605,6 +1607,7 @@ async function runCommandLine(options: RunCliOptions, applicationCli: boolean): 
 
         // Auto-inject capability providers required by this command
         resolveCapabilities(app, cmdInfo.requires);
+        await app.ensureConfiguredModdas();
 
         /* v8 ignore start */
         if (matchedCommand.args.watch && hasCompiler) {

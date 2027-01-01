@@ -34,6 +34,7 @@ import { findMaskedSecrets, getSecretSchemas, MASKED_SECRET } from "../services/
 import { Mapper, MapperParameters } from "../services/mapper.service.js";
 import { RelationIntegrity, RelationIntegrityParameters } from "../services/relationintegrity.service.js";
 import { installConfigurationFactories } from "../application/application.js";
+import { CORE_DEFAULT_SERVICES } from "../application/bootcache.js";
 import { createHmac, randomBytes } from "node:crypto";
 
 /**
@@ -1381,30 +1382,31 @@ export class Core implements ICore {
    *   `{"type": "Webda/Mapper", "enabled": false}` to disable it
    */
   registerDefaultServices() {
-    const defaults: Record<string, { type: string; service: any; parameters: new () => any }> = {
-      RelationIntegrity: {
-        type: "Webda/RelationIntegrity",
-        service: RelationIntegrity,
-        parameters: RelationIntegrityParameters
-      },
-      Mapper: {
-        type: "Webda/Mapper",
-        service: Mapper,
-        parameters: MapperParameters
-      }
+    const classes: Record<keyof typeof CORE_DEFAULT_SERVICES, { service: any; parameters: new () => any }> = {
+      RelationIntegrity: { service: RelationIntegrity, parameters: RelationIntegrityParameters },
+      Mapper: { service: Mapper, parameters: MapperParameters }
     };
-    for (const [serviceName, { type, service, parameters }] of Object.entries(defaults)) {
+    for (const [serviceName, type] of Object.entries(CORE_DEFAULT_SERVICES)) {
       let modda: any = this.application.getModdas()[type];
       if (!modda) {
-        // The module of @webda/core is not loaded (a test application): the class itself
+        // The module of @webda/core is not loaded (a test application): the class itself, with the schema of the
+        // module when the application knows it
+        const { service, parameters } = classes[serviceName];
         modda = service;
-        installConfigurationFactories(modda, parameters);
+        installConfigurationFactories(modda, parameters, this.application.getModules()?.moddas?.[type]?.Schema);
       }
       const configured = Object.values(this.moddas).some(m => m === modda || (m as any)?.prototype instanceof modda);
       if (configured || this.configuration[serviceName]) continue;
-      this.moddas[serviceName] = modda;
       const filtered = modda.filterParameters({ ...this.applicationConfiguration.parameters });
       filtered.type = type;
+      if (modda.createConfiguration(filtered).enabled === undefined) {
+        // It would do nothing and tell nobody: the delete policies and the mapped lists are not optional
+        throw new WebdaError.CodeError(
+          "DEFAULT_SERVICE_WITHOUT_SCHEMA",
+          `The service ${serviceName} (${type}) has no schema to take its defaults from: load the module of @webda/core`
+        );
+      }
+      this.moddas[serviceName] = modda;
       this.configuration = { ...this.configuration, [serviceName]: Object.freeze(filtered) };
     }
   }

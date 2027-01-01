@@ -35,7 +35,7 @@ import {
 import type { BehaviorMetadata, ServiceMetadata } from "@webda/compiler";
 import { installModelTypes } from "./model-types.js";
 import { checkRelations, logDiagnostic } from "./relations-check.js";
-import { resolveModdaId } from "./bootcache.js";
+import { computeActiveModdas, resolveModdaId } from "./bootcache.js";
 
 /**
  * Define a static member that only belongs to `target`
@@ -1045,6 +1045,18 @@ export class Application {
   }
 
   /**
+   * Import the moddas the configuration names now and a boot cache skipped: for what adds services to the
+   * configuration once the application is loaded, as the command line does for the service of a command
+   */
+  async ensureConfiguredModdas(): Promise<void> {
+    const modules = this.baseConfiguration.cachedModules;
+    if (!modules?.bootCache?.activeModdas) {
+      return;
+    }
+    await Promise.all(computeActiveModdas(this.baseConfiguration, modules).map(type => this.ensureModda(type)));
+  }
+
+  /**
    * Load the module,
    *
    * @protected
@@ -1056,7 +1068,14 @@ export class Application {
     }
     const info: Omit<CachedModule, "project"> = module;
     const bootCache = info.bootCache;
-    const activeModdas = bootCache?.activeModdas ? new Set(bootCache.activeModdas) : undefined;
+    // The configuration can name more types than when the list was computed (a packager adds its server, the file
+    // is edited): what it uses now is loaded whatever the list says
+    const activeModdas = bootCache?.activeModdas
+      ? new Set([
+          ...bootCache.activeModdas,
+          ...computeActiveModdas(this.baseConfiguration, { ...this.baseConfiguration.cachedModules, ...info })
+        ])
+      : undefined;
     const sectionLoader = async (section: Section, parallel: boolean) => {
       const keys: string[] = [];
       const entries = info[section];

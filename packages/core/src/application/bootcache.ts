@@ -30,6 +30,15 @@ const DEFAULT_ACTIVE_MODDAS = [
 ] as const;
 
 /**
+ * The services every application runs without declaring them, by name, with their type: `Core` creates them and
+ * a boot cache always loads them
+ */
+export const CORE_DEFAULT_SERVICES = {
+  RelationIntegrity: "Webda/RelationIntegrity",
+  Mapper: "Webda/Mapper"
+} as const;
+
+/**
  * Serialized precomputed boot cache written to `.webda/boot-cache.json`
  */
 export interface BootCacheSnapshot {
@@ -105,6 +114,7 @@ export function resolveModdaId(name: string, namespace: string, moddas: Record<s
  *
  * Includes:
  * - Default framework services (`Router`, `MemoryStore`, `CryptoService`, `TokenService`, `CookieSessionManager`)
+ * - The services `Core` creates without configuration ({@link CORE_DEFAULT_SERVICES})
  * - Every service declared in `configuration.services` (by explicit `type` or inferred from the service key)
  * - Any configured `application.configurationService`
  * - Any caller-supplied `extraModdas`
@@ -129,7 +139,7 @@ export function computeActiveModdas(
     if (id) active.add(id);
   };
 
-  for (const def of DEFAULT_ACTIVE_MODDAS) {
+  for (const def of [...DEFAULT_ACTIVE_MODDAS, ...Object.values(CORE_DEFAULT_SERVICES)]) {
     add(def);
   }
   for (const [serviceName, serviceConfig] of Object.entries<any>(configuration.services ?? {})) {

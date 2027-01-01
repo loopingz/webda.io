@@ -972,4 +972,25 @@ export class Report {
       assert.deepStrictEqual(JSON.parse(stdout), expected);
     }
   }
+
+  /**
+   * A boot cache loads the types of the configured services only: a command still finds the type that declares it
+   */
+  @test({ timeout: 60000 })
+  commandsOfUnconfiguredServicesRunWithABootCache() {
+    const cache = join(this.app, ".webda/boot-cache.json");
+    const built = this.run("config", "boot-cache");
+    assert.strictEqual(built.status, 0, built.stderr);
+    assert.ok(!JSON.parse(readFileSync(cache, "utf-8")).meta.activeModdas.includes("Mini/Report"));
+    const report = this.run("report", "build", "--title=cached");
+    assert.strictEqual(report.status, 0, report.stderr);
+    assert.deepStrictEqual(JSON.parse(report.stdout), { title: "cached", env: "base" });
+    // With a Core
+    const openapi = this.run("openapi", "--output=openapi.json");
+    assert.strictEqual(openapi.status, 0, openapi.stderr);
+    assert.ok(existsSync(join(this.app, "openapi.json")));
+    const cleared = this.run("config", "boot-cache", "--clear");
+    assert.strictEqual(cleared.status, 0, cleared.stderr);
+    assert.ok(!existsSync(cache));
+  }
 }

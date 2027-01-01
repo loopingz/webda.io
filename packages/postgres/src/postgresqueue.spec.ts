@@ -174,15 +174,19 @@ class PostgresQueueTest extends WebdaApplicationTest {
 
   @test
   async poisonMessagesAreMovedToTheDeadLetterQueue() {
-    const dead = await this.makeQueue("Dead", "webda_test_q_dead", { visibilityTimeout: 0.2 });
+    const dead = await this.makeQueue("Dead", "webda_test_q_dead");
     await dead.__clean();
-    const q = await this.makeQueue("q", "webda_test_q_poison", {
-      visibilityTimeout: 0.2,
-      maxDeliveries: 2,
-      deadLetterQueue: "Dead"
-    });
+    const q = await this.makeQueue("q", "webda_test_q_poison", { maxDeliveries: 2, deadLetterQueue: "Dead" });
     await q.__clean();
-    await QueueTest.prototype.poison(q, dead, () => new Promise(resolve => setTimeout(resolve, 300)));
+    // The locks are ended in the tables: with a timeout short enough to wait for, a pause of the process or of the
+    // server between two statements of a delivery is enough for a message to be delivered once more
+    await QueueTest.prototype.poison(q, dead, async () => {
+      for (const table of ["webda_test_q_poison", "webda_test_q_dead"]) {
+        await q["client"]!.query(
+          `UPDATE ${table} SET locked_until = now() - interval '1 second' WHERE locked_until IS NOT NULL`
+        );
+      }
+    });
     const left = await q["client"]!.query(`SELECT COUNT(*)::int AS count FROM webda_test_q_poison`);
     assert.strictEqual(left.rows[0].count, 0);
   }

@@ -452,10 +452,10 @@ class FireStoreTest extends WebdaApplicationTest {
     await checkEmptyValues(this.sharedRepository("Test/Empty"), { data: index => ({ uuid: `empty${index}` }) });
   }
 
-  @test({ timeout: 60000 })
+  @test({ timeout: 120000 })
   async upsertAndErrorConformance() {
-    // Transactions on one document are run again when they conflict, after a delay
-    await checkUpserts(this.sharedRepository("Test/Upserts"), { concurrency: 3, rounds: 2 });
+    // Transactions on one document are run again when they conflict, after a delay: half a minute on the emulator
+    await checkUpserts(this.sharedRepository("Test/Upserts"));
     await checkErrors(this.sharedRepository("Test/Errors"), { data: index => ({ uuid: `err${index}` }) });
   }
 

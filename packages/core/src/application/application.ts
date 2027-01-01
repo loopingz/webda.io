@@ -35,6 +35,7 @@ import {
 import type { BehaviorMetadata, ServiceMetadata } from "@webda/compiler";
 import { installModelTypes } from "./model-types.js";
 import { checkRelations, logDiagnostic } from "./relations-check.js";
+import { resolveModdaId } from "./bootcache.js";
 
 /**
  * Define a static member that only belongs to `target`
@@ -987,6 +988,64 @@ export class Application {
   }
 
   /**
+   * Import a single modda, model, or bean entry and install parameter factories when applicable
+   * @param section - section name
+   * @param key - canonical object id
+   * @param entry - module descriptor entry
+   * @param entry.Import - module import descriptor
+   * @param entry.Configuration - optional configuration parameters import descriptor
+   * @param entry.Schema - optional JSON schema for configuration parameters
+   * @param parent - module root directory
+   */
+  protected async loadSectionEntry(
+    section: Section,
+    key: string,
+    entry: { Import: string; Configuration?: string; Schema?: JSONSchema7 },
+    parent: string
+  ): Promise<void> {
+    const importPath = this.getModuleFilePath(parent, entry.Import);
+    this[section][key] ??= await this.importFile(importPath);
+    if (!this[section][key]) {
+      this.log("ERROR", `Cannot load ${section.substring(0, section.length - 1)} ${key} from ${importPath}`);
+      return;
+    }
+    if (section === "beans" || section === "moddas") {
+      // Load the parameters automatically
+      const configurationPath = entry.Configuration ? this.getModuleFilePath(parent, entry.Configuration) : undefined;
+      const configurationClass = configurationPath ? await this.importFile(configurationPath) : ServiceParameters;
+      if (!configurationClass) {
+        this.log(
+          "ERROR",
+          `Cannot load configuration for ${section.substring(0, section.length - 1)} ${key} from ${configurationPath}`
+        );
+        // Without its parameters, the service would run with none of their defaults nor their checks
+        delete this[section][key];
+        return;
+      }
+      installConfigurationFactories(this[section][key], configurationClass, entry.Schema);
+    }
+  }
+
+  /**
+   * Lazily import a modda that was skipped by {@link BootCacheMeta.activeModdas} at cold boot
+   * @param name - short or canonical modda name
+   * @returns the loaded modda constructor, or undefined if unknown
+   */
+  async ensureModda(name: string): Promise<Modda | undefined> {
+    const canonical = this.resolveWebdaObjectName("moddas", name);
+    if (this.moddas[canonical]) {
+      return this.moddas[canonical];
+    }
+    const moddas = this.baseConfiguration.cachedModules?.moddas;
+    const target = moddas ? resolveModdaId(name, this.getNamespace(), moddas) : undefined;
+    if (!target) {
+      return undefined;
+    }
+    await this.loadSectionEntry("moddas", target, moddas[target], this.applicationPath);
+    return this.moddas[target];
+  }
+
+  /**
    * Load the module,
    *
    * @protected
@@ -997,30 +1056,21 @@ export class Application {
       return;
     }
     const info: Omit<CachedModule, "project"> = module;
-    const sectionLoader = async (section: Section) => {
+    const bootCache = info.bootCache;
+    const activeModdas = bootCache?.activeModdas ? new Set(bootCache.activeModdas) : undefined;
+    const sectionLoader = async (section: Section, parallel: boolean) => {
+      const keys: string[] = [];
       for (const key in info[section]) {
-        const importPath = this.getModuleFilePath(parent, info[section][key].Import);
-        this[section][key] ??= await this.importFile(importPath);
-        if (!this[section][key]) {
-          this.log("ERROR", `Cannot load ${section.substring(0, section.length - 1)} ${key} from ${importPath}`);
+        if (section === "moddas" && activeModdas && !activeModdas.has(key)) {
           continue;
         }
-        if (section === "beans" || section === "moddas") {
-          // Load the parameters automatically
-          const configurationPath = info[section][key].Configuration
-            ? this.getModuleFilePath(parent, info[section][key].Configuration)
-            : undefined;
-          const configurationClass = configurationPath ? await this.importFile(configurationPath) : ServiceParameters;
-          if (!configurationClass) {
-            this.log(
-              "ERROR",
-              `Cannot load configuration for ${section.substring(0, section.length - 1)} ${key} from ${configurationPath}`
-            );
-            // Without its parameters, the service would run with none of their defaults nor their checks
-            delete this[section][key];
-            continue;
-          }
-          installConfigurationFactories(this[section][key], configurationClass, info[section][key].Schema);
+        keys.push(key);
+      }
+      if (parallel) {
+        await Promise.all(keys.map(key => this.loadSectionEntry(section, key, info[section][key], parent)));
+      } else {
+        for (const key of keys) {
+          await this.loadSectionEntry(section, key, info[section][key], parent);
         }
       }
     };
@@ -1041,12 +1091,17 @@ export class Application {
       }
     }
 
-    // TODO Merging tree from different modules
-    await Promise.all([sectionLoader("moddas"), sectionLoader("models"), sectionLoader("beans")]);
+    // Load models sequentially first so services/moddas that statically import models never race on ESM evaluation
+    await sectionLoader("models", false);
+    await Promise.all([sectionLoader("moddas", true), sectionLoader("beans", true)]);
     // Set metadata on models - need to be done after all models are loaded
     this.setModelMetadata(info.models);
-    this.warnFormerModules(info.models, parent);
-    this.checkRelations();
+    if (!bootCache?.formerModulesChecked) {
+      this.warnFormerModules(info.models, parent);
+    }
+    if (!bootCache?.relationsValidated) {
+      this.checkRelations();
+    }
   }
 
   /**

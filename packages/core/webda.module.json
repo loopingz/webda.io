@@ -284,6 +284,16 @@
           "method": "listModules",
           "args": {},
           "phase": "application"
+        },
+        "config boot-cache": {
+          "description": "Precompute .webda/boot-cache.json to accelerate application cold boot",
+          "method": "precomputeBootCache",
+          "args": {
+            "clear": {
+              "type": "boolean"
+            }
+          },
+          "phase": "application"
         }
       },
       "operations": {}

@@ -223,6 +223,7 @@ export * from "./session/user.js";
 export * from "./templates/templates.js";
 
 export * from "./services/iservice.js";
+export * from "./application/bootcache.js";
 export * from "./application/iconfiguration.js";
 export * from "./models/types.js";
 export * from "./cache/cache.js";

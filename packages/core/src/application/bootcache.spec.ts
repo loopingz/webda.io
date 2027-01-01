@@ -1,0 +1,307 @@
+import { suite, test } from "@webda/test";
+import { WEBDA_MODULE_SCHEMA_URL } from "@webda/utils";
+import * as assert from "node:assert";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  BOOT_CACHE_FILE,
+  BOOT_CACHE_VERSION,
+  NO_BOOT_CACHE_ENV,
+  clearBootCache,
+  collectBootCacheInputs,
+  computeActiveModdas,
+  computeBootCacheFingerprint,
+  createBootCacheMeta,
+  loadBootCache,
+  saveBootCache
+} from "./bootcache.js";
+import { Application } from "./application.js";
+import { ConfigurationService } from "../configurations/configuration.service.js";
+import { runWithInstanceStorage, useInstanceStorage } from "../core/instancestorage.js";
+import type { CachedModule, Configuration } from "./iconfiguration.js";
+import { UnpackedApplication } from "./unpackedapplication.js";
+
+@suite
+class BootCacheTest {
+  private dirs: string[] = [];
+
+  private makeDir(): string {
+    const dir = mkdtempSync(join(tmpdir(), "webda-bootcache-"));
+    this.dirs.push(dir);
+    return dir;
+  }
+
+  async afterEach() {
+    delete process.env[NO_BOOT_CACHE_ENV];
+    for (const dir of this.dirs.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  @test
+  computesMinimalActiveModdas() {
+    const cachedModules: CachedModule = {
+      project: {
+        deployment: { name: "" },
+        package: { name: "demo", version: "1.0.0" },
+        git: { branch: "", commit: "", short: "", tag: "", tags: [], version: "" },
+        webda: { namespace: "Demo" }
+      },
+      beans: {},
+      deployers: {},
+      models: {},
+      schemas: {},
+      moddas: {
+        "Webda/Router": { Import: "a" },
+        "Webda/MemoryStore": { Import: "b" },
+        "Webda/CryptoService": { Import: "c" },
+        "Webda/TokenService": { Import: "d" },
+        "Webda/CookieSessionManager": { Import: "e" },
+        "Webda/HttpServer": { Import: "f" },
+        "Webda/UnusedHeavyService": { Import: "g" },
+        "Demo/CustomService": { Import: "h" },
+        "Demo/UnusedService": { Import: "i" }
+      }
+    };
+    const config: Configuration = {
+      version: 4,
+      parameters: {},
+      services: {
+        HttpServer: { type: "HttpServer" },
+        Custom: { type: "CustomService" }
+      }
+    };
+    const active = computeActiveModdas(config, cachedModules);
+    assert.deepStrictEqual(active, [
+      "Demo/CustomService",
+      "Webda/CookieSessionManager",
+      "Webda/CryptoService",
+      "Webda/HttpServer",
+      "Webda/MemoryStore",
+      "Webda/Router",
+      "Webda/TokenService"
+    ]);
+    assert.ok(!active.includes("Webda/UnusedHeavyService"));
+    assert.ok(!active.includes("Demo/UnusedService"));
+
+    const withExtra = computeActiveModdas(config, cachedModules, {
+      extraModdas: ["", "UnusedService", "DoesNotExist"]
+    });
+    assert.ok(withExtra.includes("Demo/UnusedService"));
+
+    // Service without explicit `type` infers modda from service key; configurationService is retained
+    const inferred = computeActiveModdas(
+      {
+        version: 4,
+        parameters: {},
+        application: { configurationService: "CustomService" },
+        services: { HttpServer: {} as any }
+      },
+      cachedModules
+    );
+    assert.ok(inferred.includes("Webda/HttpServer"));
+    assert.ok(inferred.includes("Demo/CustomService"));
+
+    // Missing cachedModules or services returns an empty active list
+    assert.deepStrictEqual(computeActiveModdas({ version: 4, parameters: {} } as any, undefined), []);
+  }
+
+  @test
+  fingerprintInvalidatesOnInputChangeOrEnvDisable() {
+    const dir = this.makeDir();
+    writeFileSync(join(dir, "webda.config.json"), JSON.stringify({ version: 4, parameters: {}, services: {} }));
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "demo", version: "1.0.0" }));
+    const inputs = ["package.json", "webda.config.json"];
+    const fp = computeBootCacheFingerprint(dir, inputs, "");
+    assert.ok(fp && fp.length === 64);
+
+    const configuration: Configuration = {
+      version: 4,
+      parameters: {},
+      services: {},
+      cachedModules: {
+        project: {
+          deployment: { name: "" },
+          package: { name: "demo", version: "1.0.0" },
+          git: { branch: "", commit: "", short: "", tag: "", tags: [], version: "" },
+          webda: { namespace: "Demo" }
+        },
+        beans: {},
+        deployers: {},
+        models: {},
+        schemas: {},
+        moddas: {}
+      }
+    };
+    const meta = createBootCacheMeta(configuration, configuration.cachedModules);
+    saveBootCache(dir, {
+      version: BOOT_CACHE_VERSION,
+      fingerprint: fp,
+      deployment: "",
+      inputs,
+      meta,
+      configuration
+    });
+    assert.ok(existsSync(join(dir, BOOT_CACHE_FILE)));
+
+    // Cache hit
+    const loaded = loadBootCache(dir, "");
+    assert.ok(loaded);
+    assert.strictEqual(loaded.fingerprint, fp);
+
+    // Wrong deployment misses
+    assert.strictEqual(loadBootCache(dir, "production"), undefined);
+
+    // WEBDA_NO_BOOT_CACHE=1 disables loading
+    process.env[NO_BOOT_CACHE_ENV] = "1";
+    assert.strictEqual(loadBootCache(dir, ""), undefined);
+    delete process.env[NO_BOOT_CACHE_ENV];
+    assert.ok(loadBootCache(dir, ""));
+
+    // Editing any watched input invalidates immediately
+    writeFileSync(
+      join(dir, "webda.config.json"),
+      JSON.stringify({ version: 4, parameters: { apiUrl: "https://changed.example.com" }, services: {} })
+    );
+    assert.strictEqual(loadBootCache(dir, ""), undefined);
+
+    // Missing input file invalidates fingerprint
+    assert.strictEqual(computeBootCacheFingerprint(dir, ["does-not-exist.json"], ""), undefined);
+
+    // Corrupted JSON cache file is treated as a miss
+    writeFileSync(join(dir, BOOT_CACHE_FILE), "{not valid json");
+    assert.strictEqual(loadBootCache(dir, ""), undefined);
+
+    // collectBootCacheInputs supports relative paths and $import entries
+    writeFileSync(join(dir, "extra.json"), JSON.stringify({ services: {} }));
+    const collected = collectBootCacheInputs(
+      dir,
+      "webda.config.json",
+      { version: 4, parameters: {}, $import: ["extra.json", "missing.json"] },
+      undefined,
+      [join(dir, "package.json")]
+    );
+    assert.deepStrictEqual(collected, ["extra.json", "package.json", "webda.config.json"]);
+    assert.deepStrictEqual(collectBootCacheInputs(dir, undefined, { version: 4, parameters: {} } as any, undefined), [
+      "package.json"
+    ]);
+
+    // Clear removes file and is a no-op when already absent
+    clearBootCache(dir);
+    assert.ok(!existsSync(join(dir, BOOT_CACHE_FILE)));
+    clearBootCache(dir);
+  }
+
+  @test
+  async unpackedApplicationBuildsAndBootsFromBootCacheAndPrunesUnusedModdas() {
+    const dir = this.makeDir();
+    // Create a minimal app with two moddas where only one is configured
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "boot-demo", version: "1.0.0", type: "module" }));
+    writeFileSync(
+      join(dir, "used.js"),
+      `export class UsedService { static __marker = "used"; resolve() { return this; } }\n`
+    );
+    writeFileSync(
+      join(dir, "unused.js"),
+      `globalThis.__WEBDA_UNUSED_MODDA_LOADED = true;\nexport class UnusedService {}\n`
+    );
+    writeFileSync(
+      join(dir, "webda.module.json"),
+      JSON.stringify({
+        $schema: WEBDA_MODULE_SCHEMA_URL,
+        namespace: "BootDemo",
+        moddas: {
+          "BootDemo/UsedService": { Import: "./used.js:UsedService" },
+          "BootDemo/UnusedService": { Import: "./unused.js:UnusedService" }
+        },
+        models: {},
+        beans: {},
+        deployers: {},
+        schemas: {}
+      })
+    );
+    writeFileSync(
+      join(dir, "webda.config.json"),
+      JSON.stringify({
+        version: 4,
+        parameters: {},
+        services: {
+          Used: { type: "BootDemo/UsedService" }
+        }
+      })
+    );
+
+    // 1. Build the BootCache snapshot
+    const snapshot = await runWithInstanceStorage({}, async () => {
+      const builder = new UnpackedApplication(dir);
+      const snap = await builder.buildBootCache();
+      assert.strictEqual(builder.isBootCached(), false);
+      return snap;
+    });
+    assert.ok(snapshot.meta.activeModdas?.includes("BootDemo/UsedService"));
+    assert.ok(!snapshot.meta.activeModdas?.includes("BootDemo/UnusedService"));
+
+    // 2. Cold boot from the precomputed BootCache — UnusedService must NOT be imported!
+    delete (globalThis as any).__WEBDA_UNUSED_MODDA_LOADED;
+    await runWithInstanceStorage({}, async () => {
+      const cold = new UnpackedApplication(dir);
+      const imported: string[] = [];
+      const origImport = (cold as any).importFile.bind(cold);
+      (cold as any).importFile = async (info: string, withExport?: boolean) => {
+        imported.push(info);
+        return origImport(info, withExport);
+      };
+      await cold.load();
+      assert.strictEqual(cold.isBootCached(), true);
+      assert.ok(cold.getModda("BootDemo/UsedService"), "Configured modda should be eagerly loaded");
+      assert.ok(
+        !imported.some(p => p.includes("unused.js")),
+        `Unused modda should not be imported at cold boot, got: ${imported.join(", ")}`
+      );
+
+      // 3. On-demand lazy load via ensureModda() still works when needed (and handles hit/miss/no-cachedModules)
+      assert.strictEqual(await cold.ensureModda("BootDemo/UsedService"), cold.getModda("BootDemo/UsedService"));
+      const lazy = await cold.ensureModda("BootDemo/UnusedService");
+      assert.ok(lazy, "ensureModda should lazily import skipped modda");
+      assert.strictEqual(await cold.ensureModda("BootDemo/UnknownService"), undefined);
+      const savedCached = (cold as any).baseConfiguration.cachedModules;
+      (cold as any).baseConfiguration.cachedModules = undefined;
+      assert.strictEqual(await cold.ensureModda("BootDemo/UnknownService"), undefined);
+      (cold as any).baseConfiguration.cachedModules = savedCached;
+    });
+    assert.strictEqual(readFileSync(join(dir, BOOT_CACHE_FILE), "utf-8").includes("BootDemo/UsedService"), true);
+
+    // 4. CLI command precomputeBootCache & --clear work end-to-end (including packaged app & empty-modda cache)
+    await runWithInstanceStorage({}, async () => {
+      const cliApp = new UnpackedApplication(dir);
+      useInstanceStorage().application = cliApp;
+      const summary = await ConfigurationService.precomputeBootCache(false);
+      assert.ok(summary && summary.activeModdas >= 1 && summary.totalModdas >= 2);
+      assert.ok(existsSync(join(dir, BOOT_CACHE_FILE)));
+      await ConfigurationService.precomputeBootCache(true);
+      assert.ok(!existsSync(join(dir, BOOT_CACHE_FILE)));
+
+      // Packaged Application has no buildBootCache method
+      useInstanceStorage().application = new Application(dir);
+      assert.strictEqual(await ConfigurationService.precomputeBootCache(false), undefined);
+    });
+
+    // 5. Booting from a BootCache snapshot with no activeModdas (empty-modda config) covers fallback logging
+    const emptyDir = this.makeDir();
+    writeFileSync(join(emptyDir, "package.json"), JSON.stringify({ name: "empty-demo", version: "1.0.0" }));
+    writeFileSync(join(emptyDir, "webda.config.json"), JSON.stringify({ version: 4, parameters: {}, services: {} }));
+    await runWithInstanceStorage({}, async () => {
+      const emptyApp = new UnpackedApplication(emptyDir);
+      (emptyApp as any).findModules = async () => [];
+      const snap = await emptyApp.buildBootCache();
+      assert.strictEqual(snap.meta.activeModdas, undefined);
+      useInstanceStorage().application = emptyApp;
+      const emptySummary = await ConfigurationService.precomputeBootCache(false);
+      assert.deepStrictEqual(emptySummary, { activeModdas: 0, totalModdas: 0 });
+      const booted = new UnpackedApplication(emptyDir);
+      await booted.load();
+      assert.strictEqual(booted.isBootCached(), true);
+    });
+  }
+}

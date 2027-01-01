@@ -703,6 +703,10 @@ async function ensureServiceInConfig(app: Application, serviceName: string): Pro
     for (const fullName of Object.keys(sectionEntries!)) {
       if (fullName === serviceName || fullName.endsWith(`/${serviceName}`)) {
         appConfig.services[serviceName] = { type: fullName };
+        // A modda a boot cache skipped is loaded by the application, which knows it as a class of its modules
+        if (section === "moddas") {
+          await app.ensureModda(fullName);
+        }
         // Beans aren't loaded as moddas by default — register them so Core can find the type
         if (!app.getModdas()[fullName]) {
           const meta = sectionEntries![fullName];

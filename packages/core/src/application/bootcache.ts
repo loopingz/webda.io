@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { getMachineId } from "../core/hooks.js";
 import type { BootCacheMeta, CachedModule, Configuration } from "./iconfiguration.js";
 
 /**
@@ -11,7 +12,7 @@ export const BOOT_CACHE_FILE = ".webda/boot-cache.json";
 /**
  * Format version of the serialized {@link BootCacheSnapshot}
  */
-export const BOOT_CACHE_VERSION = 1;
+export const BOOT_CACHE_VERSION = 2;
 
 /**
  * Environment variable that disables reading `.webda/boot-cache.json` when set to `"1"` or `"true"`
@@ -39,6 +40,21 @@ export const CORE_DEFAULT_SERVICES = {
 } as const;
 
 /**
+ * Remove the default key of the Registry, the id of this machine, from a configuration that is written for other
+ * machines: a package, a boot cache
+ * @param configuration - the configuration to update in place
+ * @returns the persistence of the Registry when its key was removed, undefined when it has another key or none
+ */
+export function removeMachineRegistryKey(configuration: Configuration): Record<string, any> | undefined {
+  const persistence = configuration.services?.Registry?.persistence;
+  if (persistence?.key === undefined || persistence.key !== getMachineId()) {
+    return undefined;
+  }
+  delete persistence.key;
+  return persistence;
+}
+
+/**
  * Serialized precomputed boot cache written to `.webda/boot-cache.json`
  */
 export interface BootCacheSnapshot {
@@ -58,6 +74,16 @@ export interface BootCacheSnapshot {
    * Input file paths (relative to applicationPath) covered by `fingerprint`
    */
   inputs: string[];
+  /**
+   * The `webda.module.json` files merged in the cached modules (relative to applicationPath): the application
+   * packages and builds its cache again from them
+   */
+  moduleFiles: string[];
+  /**
+   * Set when the Registry had the default key, the id of the machine: it is not written, each machine that loads
+   * the cache uses its own
+   */
+  machineRegistryKey?: true;
   /**
    * Precomputed boot metadata (active moddas, pre-validation flags)
    */
@@ -218,6 +244,7 @@ export function loadBootCache(
       snapshot.version !== BOOT_CACHE_VERSION ||
       snapshot.deployment !== deployment ||
       !Array.isArray(snapshot.inputs) ||
+      !Array.isArray(snapshot.moduleFiles) ||
       typeof snapshot.fingerprint !== "string" ||
       !snapshot.configuration?.cachedModules
     ) {

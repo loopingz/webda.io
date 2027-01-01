@@ -118,6 +118,14 @@ verifies relation symmetry, and eagerly imports every modda declared by installe
   `Undefined modda` for a skipped type. The command line calls `app.ensureModda(type)` for the type that declares the
   command it runs; code that adds a service to the configuration once the application is loaded calls
   `await app.ensureConfiguredModdas()` before it creates the `Core`.
+- **The deployment is kept**: a cache built with `-d <deployment>` holds the configuration with the deployment
+  applied, and is only used with the same `-d`. The deployment file is still read at each start for its `units` and
+  `resources`, so the commands of a unit (a deployer, `webda package`) run from the cache as they do without it.
+  Running `config boot-cache` or `webda package` from a cached application gives the same result as from a fresh one:
+  the cache records the `webda.module.json` files it was built from.
+- **The default Registry key is not written**: without a configured `Registry`, its persistence key is the id of
+  the machine. The cache does not store it: a cache built in an image is loaded by each container with its own
+  machine id. A key you configure is part of your configuration and is written with it, like in `webda.config.json`.
 - **Bypass or clear**: Set `WEBDA_NO_BOOT_CACHE=1` to bypass `.webda/boot-cache.json` for a run, or run
   `webda config boot-cache --clear` to remove it.
 

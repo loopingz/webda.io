@@ -3267,12 +3267,35 @@ types only: a type that no service of the configuration names is not imported wh
 
 See [BootCache](../Concepts/Application.md#bootcache-cold-boot-precomputation).
 
+### A boot cache keeps its deployment, and is built again from itself
+
+An application loaded from `.webda/boot-cache.json` had no deployment: `webda -d <deployment> <command of a unit>`
+answered `select a deployment with -d`, a command of a unit of another type ran on a default instance without the
+parameters of the unit, and `webda -d <deployment> config encrypt` skipped the deployment file. Building the cache
+again while one was in use (`webda config boot-cache` twice) wrote a cache that no longer watched the
+`webda.module.json` files nor the deployment file, and `webda package` from a cached application shipped the modules
+of the development dependencies.
+
+- The cache records its `webda.module.json` files, and the deployment file is read at each start for its `units` and
+  `resources`. **The format of the file changed: a cache written by a former version is ignored**, the application
+  loads as without a cache. Run `webda [-d <deployment>] config boot-cache` again.
+- The cache no longer stores the default persistence key of the `Registry`, the id of the machine that built it, in
+  clear text: each machine that loads the cache uses its own id, as it does without a cache. A cache built in an
+  image was giving every container the key of the build machine: the registry they persisted with it (`.registry`)
+  is not readable with their own key. Configure `Registry.persistence.key` or `keyEnv` when the file has to be shared.
+
+See [BootCache](../Concepts/Application.md#bootcache-cold-boot-precomputation).
+
 ### `stopTimeout: 0` of a `WorkflowService`
 
 The services inherit the application parameters, so an application `stopTimeout: 0` (wait without limit) was also the
 `stopTimeout` of its `WorkflowService`, where 0 meant no wait: the running attempts were aborted at once when the
 application stopped, and ran again once their lease expired. 0 now means the same for both: the service waits for its
 running attempts without limit. Set a `stopTimeout` on the service itself to bound that wait.
+
+A `stopTimeout: 0` set on the service only is honoured by the application too: `getStopTimeout()` of a service can
+return `Infinity`, and `Core.stop()` then waits for this service as long as it takes, whatever the `stopTimeout` of
+the application, before it stops the stores.
 
 ### A cancelled consumer is not given the messages received after its cancel
 

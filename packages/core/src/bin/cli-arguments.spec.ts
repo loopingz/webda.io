@@ -993,4 +993,99 @@ export class Report {
     assert.strictEqual(cleared.status, 0, cleared.stderr);
     assert.ok(!existsSync(cache));
   }
+
+  /**
+   * A boot cache built for a deployment keeps its units, is built again with the same inputs, and packages the
+   * production modules only
+   */
+  @test({ timeout: 120000 })
+  aBootCacheBuiltForADeploymentKeepsIt() {
+    const write = (file: string, content: any) => {
+      mkdirSync(dirname(join(this.app, file)), { recursive: true });
+      writeFileSync(join(this.app, file), typeof content === "string" ? content : JSON.stringify(content));
+    };
+    const read = (file: string) => JSON.parse(readFileSync(join(this.app, file), "utf-8"));
+    const module = read("webda.module.json");
+    module.moddas["Mini/Shipper"] = {
+      Import: "shipper.js:Shipper",
+      capabilities: ["deployer"],
+      commands: { ship: { method: "ship", description: "Ship the application", args: {} } }
+    };
+    write("webda.module.json", module);
+    write(
+      "shipper.js",
+      `import { Service } from "@webda/core";
+export class Shipper extends Service {
+  ship() {
+    process.stdout.write(JSON.stringify({ target: this.parameters.target }));
+  }
+}
+`
+    );
+    const deployment = {
+      parameters: { env: "prod" },
+      units: [{ name: "shipper", type: "Mini/Shipper", target: "harbor" }],
+      resources: {}
+    };
+    write("deployments/prod.json", deployment);
+    // A module of a development dependency
+    write("package.json", { ...read("package.json"), devDependencies: { "dev-tool": "*" } });
+    write("node_modules/dev-tool/package.json", { name: "dev-tool", version: "1.0.0", type: "module" });
+    write("node_modules/dev-tool/webda.module.json", {
+      $schema: "https://webda.io/schemas/webda.module.v4.json",
+      moddas: { "DevTool/Linter": { Import: "linter.js:Linter" } },
+      beans: {},
+      deployers: {},
+      models: {},
+      schemas: {}
+    });
+    write("node_modules/dev-tool/linter.js", "export class Linter {}\n");
+    const shipped = () => {
+      const ship = this.run("-d", "prod", "ship");
+      assert.strictEqual(ship.status, 0, ship.stderr);
+      return JSON.parse(ship.stdout.substring(ship.stdout.lastIndexOf("{")));
+    };
+    assert.deepStrictEqual(shipped(), { target: "harbor" });
+
+    const build = () => {
+      const built = this.run("-d", "prod", "config", "boot-cache");
+      assert.strictEqual(built.status, 0, built.stderr);
+      return read(".webda/boot-cache.json");
+    };
+    const first = build();
+    assert.strictEqual(first.deployment, "prod");
+    assert.ok(first.inputs.includes("deployments/prod.json"));
+    assert.ok(first.inputs.includes("node_modules/dev-tool/webda.module.json"));
+    // The default key of the Registry is the id of the machine that built the cache: not written
+    assert.strictEqual(first.configuration.services.Registry.persistence.key, undefined);
+    // The unit of the deployment runs its command from the cache
+    assert.deepStrictEqual(shipped(), { target: "harbor" });
+    // The cache built from the cached application watches the same files
+    const second = build();
+    assert.deepStrictEqual(second.inputs, first.inputs);
+    assert.strictEqual(second.fingerprint, first.fingerprint);
+    // The modules of the development dependencies are not packaged
+    const packaged = this.run("-d", "prod", "package", "--configOnly", "--output=packaged.json");
+    assert.strictEqual(packaged.status, 0, packaged.stderr);
+    const configuration = read("packaged.json");
+    assert.strictEqual(configuration.parameters.env, "prod");
+    assert.deepStrictEqual(
+      Object.keys(configuration.cachedModules.moddas).filter(type => type.startsWith("DevTool/")),
+      []
+    );
+    assert.strictEqual(configuration.services.shipper, undefined);
+    // A deployment file that changes is read again
+    deployment.units[0].target = "airport";
+    write("deployments/prod.json", deployment);
+    assert.deepStrictEqual(shipped(), { target: "airport" });
+    // And so is the module of a dependency
+    build();
+    assert.deepStrictEqual(shipped(), { target: "airport" });
+    const tool = read("node_modules/dev-tool/webda.module.json");
+    tool.moddas["DevTool/Formatter"] = { Import: "linter.js:Linter" };
+    write("node_modules/dev-tool/webda.module.json", tool);
+    const third = build();
+    assert.notStrictEqual(third.fingerprint, second.fingerprint);
+    assert.ok(Object.keys(third.configuration.cachedModules.moddas).includes("DevTool/Formatter"));
+  }
 }

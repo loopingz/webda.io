@@ -19,7 +19,7 @@ import { createBootCacheMeta } from "../application/bootcache.js";
 import { copyConfiguration } from "../application/configurationobject.js";
 import type { Configuration, PackagedInformation } from "../application/iconfiguration.js";
 import * as WebdaError from "../errors/errors.js";
-import { getMachineId } from "../core/hooks.js";
+import { removeMachineRegistryKey } from "../application/bootcache.js";
 import { getGitInformation } from "./git.js";
 
 /**
@@ -488,9 +488,8 @@ export function getDeployedConfiguration(app: Application, options: DeployedConf
   delete configuration.$import;
   // The default Registry key is the id of this machine: it would ship with the package and encrypt the
   // registry of every deployment with the same value. A packaged application reads its key from the environment.
-  const persistence = configuration.services?.Registry?.persistence;
-  if (persistence?.key !== undefined && persistence.key === getMachineId()) {
-    delete persistence.key;
+  const persistence = removeMachineRegistryKey(configuration);
+  if (persistence) {
     persistence.keyEnv ??= REGISTRY_KEY_ENV;
     useLog("INFO", `The packaged Registry reads its persistence key from ${persistence.keyEnv}`);
   }

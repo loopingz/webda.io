@@ -47,6 +47,8 @@ import {
   listOperationAuthorizers,
   maskArguments,
   getOperationRefusal,
+  addOperationRenewal,
+  renewOperationAccess,
   resolveDryRun,
   useInstanceStorage,
   waitCoreEvent
@@ -1760,7 +1762,8 @@ export class SyncService extends Service<SyncServiceParameters> {
    *
    * A hint follows any write to a watched model, whether or not the caller may read the object: it tells that
    * something changed and when, not what. The pull applies the permissions. The caller must be allowed to read the
-   * models as for a pull: their `Get` and `Query` operations are asked once, when the stream opens.
+   * models as for a pull: their `Get` and `Query` operations are asked before the stream is given, so that a refusal
+   * is the one of a call on every transport, then at each renewal of its authorization.
    * @param scopes - the sync scopes
    * @param _cursor - the client cursor (reserved)
    * @returns the hints
@@ -1771,10 +1774,38 @@ export class SyncService extends Service<SyncServiceParameters> {
     output: "SyncService.watch.output",
     rest: { method: "post", path: "sync/watch" }
   })
-  async *watch(scopes: SyncScope[], _cursor?: string): AsyncGenerator<WatchEvent> {
+  async watch(scopes: SyncScope[], _cursor?: string): Promise<AsyncGenerator<WatchEvent>> {
     const validated = await this.validateScopes(scopes);
     await this.authorizeRead(validated);
-    const models = new Set(validated.map(s => s.model));
+    const context = useContext<OperationContext>();
+    // The system is not asked
+    if (!context.isGlobalContext()) addOperationRenewal(context, () => this.renewRead(validated));
+    return this.hints(new Set(validated.map(s => s.model)));
+  }
+
+  /**
+   * Ask the `Get` and `Query` operations of the models of the scopes again for a watch that is still open, as
+   * {@link authorizeRead} asked them when it opened
+   * @param scopes - the validated scopes
+   * @throws Forbidden, or the error of an authorizer, for a caller that lost the right to call one of them
+   */
+  protected async renewRead(scopes: { model: string; query: string }[]): Promise<void> {
+    const gate = this.openGate();
+    const context = useContext<OperationContext>();
+    for (const scope of scopes) {
+      const query = gate.ids.get(`${scope.model} modelQuery`);
+      const get = gate.ids.get(`${scope.model} modelGet`);
+      if (query) await renewOperationAccess(context, query, { input: { query: scope.query } });
+      if (get) await renewOperationAccess(context, get, { step: "access" });
+    }
+  }
+
+  /**
+   * The hints of a watch
+   * @param models - the models watched
+   * @returns a hint after the writes to one of them, and the heartbeats
+   */
+  protected async *hints(models: Set<string>): AsyncGenerator<WatchEvent> {
     let pending: string | undefined;
     let last: string | undefined;
     let wake: (() => void) | undefined;

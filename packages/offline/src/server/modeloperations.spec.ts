@@ -540,7 +540,7 @@ class SyncModelOperationsTest extends SyncTest {
     let refuse = "Notes.Query";
     const calls = this.authorizer(operationId => operationId !== refuse || "refused", false);
     const watch = async () => {
-      const hints = this.sync.watch([{ model: "Test/Note" }]);
+      const hints = await this.sync.watch([{ model: "Test/Note" }]);
       this.sync.getParameters().watchKeepAlive = 5;
       try {
         return await hints.next();
@@ -557,6 +557,63 @@ class SyncModelOperationsTest extends SyncTest {
       ["Notes.Query", false, undefined],
       ["Note.Get", false, undefined]
     ]);
+  }
+
+  @test
+  async aWatchIsRefusedAsACallThenAsksItsModelsAtEachRenewal() {
+    this.expose();
+    let refuse = "Notes.Query";
+    const early = this.authorizer(
+      (operationId, { renewal }) => (renewal && operationId === refuse ? "lost" : true),
+      false
+    );
+    const reading = this.authorizer((operationId, { probe, renewal, input }) => {
+      if (renewal) reading.push([operationId, "renewal", input]);
+      return probe || operationId !== refuse || "refused";
+    });
+    this.sync.getParameters().watchKeepAlive = 5;
+    /**
+     * Watch as a transport does, until the first hint
+     * @returns whether the stream was given, and how its authorization is renewed
+     */
+    const watch = async () => {
+      const ctx = new UserContext(undefined, { scopes: [{ model: "Test/Note", query: "title = 'a'" }] });
+      await ctx.init();
+      let renew: (() => Promise<void>) | undefined;
+      (ctx as any).write = () => {
+        renew = ctx.getExtension("operationRenewal");
+        throw new Error("client gone");
+      };
+      const error = await callOperation(ctx, "Sync.Watch").catch(err => err);
+      return { error, streaming: ctx.getExtension("operationStreaming") === true, renew: renew! };
+    };
+    // Refused before the method gives its stream: a transport answers it as the error of the call
+    const refused = await watch();
+    assert.strictEqual(refused.error.message, "Notes.Query PermissionDenied");
+    assert.strictEqual(refused.streaming, false);
+    assert.deepStrictEqual(this.names(), ["OperationRefused Notes.Query", "OperationFailure Notes.Query"]);
+    refuse = "";
+    this.events = [];
+    early.length = 0;
+    reading.length = 0;
+    const { error, streaming, renew } = await watch();
+    assert.strictEqual(error.message, "client gone");
+    assert.strictEqual(streaming, true);
+    const opened = early.length;
+    // Each renewal of the stream asks the reads of its models again, without the events of a call
+    await renew();
+    assert.deepStrictEqual(early.slice(opened), [
+      ["Notes.Query", false, undefined],
+      ["Note.Get", false, undefined]
+    ]);
+    assert.deepStrictEqual(
+      reading.filter(([, probe]) => probe === "renewal"),
+      [["Notes.Query", "renewal", { query: "title = 'a'" }]]
+    );
+    for (refuse of ["Notes.Query", "Note.Get"]) {
+      await assert.rejects(renew, (err: any) => err.message === `${refuse} PermissionDenied`);
+    }
+    assert.deepStrictEqual(this.names(), []);
   }
 
   @test

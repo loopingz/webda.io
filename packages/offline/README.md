@@ -255,9 +255,13 @@ off, `403`, the error that asks for the second factor, or the error an authorize
 banned). `Webda.OperationRefused` then `Webda.OperationFailure` are sent for the model operation. A read that is
 allowed sends nothing for the model operations: the audit has the entry of `Sync.Pull` or `Sync.Snapshot`.
 
-`Sync.Watch` reads no object. It asks the same operations once, when the stream opens, and fails the same way: a
-caller that may not read a model is not told when it changes. An authorizer that counts the calls counts one
-`<Models>.Query` and one `<Model>.Get` per model each time a watch connects.
+`Sync.Watch` reads no object. It asks the same operations before it gives its stream, and fails the same way: a
+caller that may not read a model is not told when it changes, and the refusal is the error of the call on every
+transport (an HTTP error, the error of a GraphQL subscription), not a stream that opens and ends. An authorizer that
+counts the calls counts one `<Models>.Query` and one `<Model>.Get` per model each time a watch connects. While the
+stream is open, the two operations are asked again each time its authorization is renewed, with `renewal: true` and
+without events: a caller that loses the right to read a model loses its watch, as it would lose a stream of that
+model.
 
 #### Cost
 

@@ -1,4 +1,9 @@
-import { useInstanceStorage, useService } from "@webda/core";
+import {
+  registerOperationAuthorizer,
+  unregisterOperationAuthorizer,
+  useInstanceStorage,
+  useService
+} from "@webda/core";
 import { HttpServer } from "@webda/core/lib/services/httpserver.service.js";
 import type { TestApplication } from "@webda/core/lib/test/objects.js";
 import { suite, test } from "@webda/test";
@@ -268,6 +273,38 @@ class OfflineE2ETest extends SyncTest {
     await seed.patch({ status: "closed" } as any);
     await alice.sync();
     assert.strictEqual(await alice.collection("Test/Note").get(seed.uuid), undefined);
+  }
+
+  @test
+  async aRefusedWatchIsTheErrorOfItsRequest() {
+    // A service exposes the query of the notes, and the caller may not call it
+    const operations: any = useInstanceStorage().operations;
+    operations["Notes.Query"] = {
+      id: "Notes.Query",
+      service: "sync",
+      method: "modelQuery",
+      input: "void",
+      output: "void",
+      context: { model: Note, pkFields: ["uuid"] }
+    };
+    const authorizer: any = async (_context: any, operationId: string) => operationId !== "Notes.Query" || "refused";
+    registerOperationAuthorizer(authorizer, { needsInput: false });
+    const alice = await this.client();
+    try {
+      const { transport } = alice.options;
+      const hints = transport.watch!({ scopes: [{ model: "Test/Note" }] }, new AbortController().signal);
+      // No stream opens to end with the error: the answer is the one of a refused call
+      await assert.rejects(
+        async () => {
+          for await (const _hint of hints) break;
+        },
+        (err: any) => err.status === 403 && /Notes.Query PermissionDenied/.test(err.message)
+      );
+      assert.strictEqual((this.sync as any).changes.listenerCount("change"), 0);
+    } finally {
+      unregisterOperationAuthorizer(authorizer);
+      delete operations["Notes.Query"];
+    }
   }
 
   @test

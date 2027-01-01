@@ -710,7 +710,10 @@ the call returns. Each call keeps them for itself: several operations called at 
 
 What describes the answer of the context stays shared by every call on it: `operationStreaming`, set once an
 operation streams its result on the context, and the renewal of the authorization of a long stream, which asks again
-for the operation the transport called and not for the ones it calls. Give each operation a context of its own when
+for the operation the transport called and not for the ones it calls. A stream that stands for other operations (the
+watch of an offline sync reads models) has them asked too: before it gives its stream, its method calls
+`addOperationRenewal(context, renew)`, and `renew` calls `renewOperationAccess(context, operationId, { input })` for
+each of them, which throws for a caller that lost the right. Give each operation a context of its own when
 several of them are called at the same time on behalf of a transport, as the GraphQL service does for its fields.
 
 ## The same call on every transport

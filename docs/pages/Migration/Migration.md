@@ -3029,7 +3029,11 @@ or that `canAct` refuses) answers the error of the subscription, where it opened
   `429`. Another `HttpError` thrown by an authorizer is the error of the refusal, with its message, where it was
   `<Operation> PermissionDenied`.
 - `Sync.Watch` asks `<Models>.Query` and `<Model>.Get` of the models of its scopes when it opens, as a pull does: a
-  scoped token needs them, and a rule that counts the calls counts them at each connection.
+  scoped token needs them, and a rule that counts the calls counts them at each connection. They are asked before the
+  stream is given: a refused watch is the error of the call on every transport, where a GraphQL subscription opened
+  then ended with the error. They are asked again at each renewal of the authorization of the stream (`renewal: true`),
+  which ends for a caller that lost the right to read one of its models. `SyncService.watch()` returns a promise of
+  the hints: a direct caller awaits it before iterating.
 - A model a `DomainService` exposes is written through its operations only: a mutation whose operation is not
   registered (a `delete` on a model whose actions do not include it) is rejected with `FORBIDDEN`, where it was
   applied with the rules of the model. A model no service exposes syncs as before.

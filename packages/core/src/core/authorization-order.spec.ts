@@ -31,14 +31,18 @@ import { useApplication } from "../application/hooks.js";
 import { useService } from "./hooks.js";
 import { useInstanceStorage } from "./instancestorage.js";
 import {
+  addOperationRenewal,
   callOperation,
   canCallOperation,
   getAuthorizerOptions,
   registerOperation,
   registerOperationAuthorizer,
+  renewOperationAccess,
   unregisterOperationAuthorizer,
   type OperationAuthorizer
 } from "./operations.js";
+import { useContext } from "../contexts/execution.js";
+import { OPERATION_RENEWAL } from "../session/live.js";
 import { useCoreEvents, waitCoreEvent } from "../events/events.js";
 import { SimpleOperationContext } from "../contexts/simplecontext.js";
 import { WebdaApplicationTest } from "../test/index.js";
@@ -402,6 +406,43 @@ class AuthorizationOrderTest extends WebdaApplicationTest {
     const { renewal, probe } = getAuthorizerOptions(early, again)!;
     assert.deepStrictEqual({ renewal, probe }, { renewal: true, probe: false });
     assert.ok(!("renewal" in getAuthorizerOptions(early, { probe: false })!));
+  }
+
+  @test
+  async aStreamRenewsTheOperationsItStandsFor() {
+    const asked: any[] = [];
+    let refuse = "";
+    this.authorize(async (_context, id, _operation, { probe, renewal, input }) => {
+      asked.push([id, probe, renewal, input]);
+      return id !== refuse;
+    });
+    const context = new SimpleOperationContext();
+    await context.init();
+    await renewOperationAccess(context, "Order.Run", { input: { n: 1 } });
+    // What is decided without the input is asked as when the stream opened
+    await renewOperationAccess(context, "Order.Run", { step: "access" });
+    assert.deepStrictEqual(asked, [
+      ["Order.Run", false, true, { n: 1 }],
+      ["Order.Run", true, undefined, undefined]
+    ]);
+    refuse = "Order.Run";
+    await assert.rejects(
+      () => renewOperationAccess(context, "Order.Run"),
+      (err: any) => err instanceof WebdaError.Forbidden && err.message === "Order.Run PermissionDenied"
+    );
+    await assert.rejects(() => renewOperationAccess(context, "Order.Declared"), /Order.Declared PermissionDenied/);
+    // It is asked after the operation of the stream, on the context of the stream
+    const order: string[] = [];
+    context.setExtension(OPERATION_RENEWAL, async () => void order.push("stream"));
+    addOperationRenewal(context, async () => void order.push(useContext() === context ? "more" : "lost"));
+    await context.getExtension(OPERATION_RENEWAL)();
+    assert.deepStrictEqual(order, ["stream", "more"]);
+    // A method that is called without its operation has nothing to renew before
+    const alone = new SimpleOperationContext();
+    addOperationRenewal(alone, async () => {
+      throw new WebdaError.Forbidden("lost");
+    });
+    await assert.rejects(() => alone.getExtension(OPERATION_RENEWAL)(), /lost/);
   }
 
   @test

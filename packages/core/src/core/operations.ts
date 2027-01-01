@@ -1271,16 +1271,55 @@ async function renewAuthorization(
   if (areRolesUnread(context.getSession())) {
     throw new Error("Cannot read the roles of the user");
   }
-  if (!checkOperationPermission(context, operationId, operation)) {
-    throw new WebdaError.Forbidden(`${operationId} PermissionDenied`);
-  }
-  const options = { input, probe: false, renewal: true };
-  assertAuthorized(operationId, await runAuthorizers(context, operationId, operation, options));
+  await renewOperationAccess(context, operationId, { input });
   if (instance === undefined) {
     await checkStaticAction(context, operation);
   } else if (!(await isModelActionAllowed(instance, context, operation.method, useModel(operation.model!)))) {
     throw new WebdaError.Forbidden(`Action ${operation.method} not allowed`);
   }
+}
+
+/**
+ * Ask again whether the caller of a running stream may call an operation: its `permission` and the authorizers, asked
+ * with `renewal: true`
+ *
+ * For a stream that stands for other operations than the one it answers (a watch of models reads them): register it
+ * with {@link addOperationRenewal}, which runs it after the roles of the session were read again.
+ * @param context - the execution context
+ * @param operationId - the operation identifier
+ * @param options - what to ask, as when the stream opened
+ * @param options.input - the input the operation was authorized with
+ * @param options.step - the part of the authorizers to ask, all of them by default
+ * @throws Forbidden when the caller lost the right
+ * @throws HttpError thrown by an authorizer
+ */
+export async function renewOperationAccess(
+  context: OperationContext,
+  operationId: string,
+  options: { input?: any; step?: AuthorizationStep } = {}
+): Promise<void> {
+  const operation = useInstanceStorage().operations[operationId];
+  if (!checkOperationPermission(context, operationId, operation)) {
+    throw new WebdaError.Forbidden(`${operationId} PermissionDenied`);
+  }
+  const asked = { input: options.input, probe: false, renewal: true };
+  assertAuthorized(operationId, await runAuthorizers(context, operationId, operation, asked, options.step));
+}
+
+/**
+ * Ask more each time the authorization of the stream a context answers is renewed, after what is already asked
+ *
+ * Called by the method of a streaming operation before it gives its stream. It lasts as long as the operation the
+ * transport called.
+ * @param context - the context of the stream
+ * @param renew - throws to end the stream with its error
+ */
+export function addOperationRenewal(context: OperationContext, renew: () => Promise<void>): void {
+  const renewal = context.getExtension<() => Promise<void>>(OPERATION_RENEWAL);
+  context.setExtension(OPERATION_RENEWAL, async () => {
+    await renewal?.();
+    await runWithContext(context, renew);
+  });
 }
 
 /**

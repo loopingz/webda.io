@@ -12,6 +12,7 @@ import {
   checkErrors,
   checkUpserts,
   checkIncrements,
+  checkPagingUnderDeletes,
   checkQueries,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
@@ -600,7 +601,9 @@ export class MongoStoreTest extends WebdaApplicationTest {
   async queryConformance() {
     const collection = (await this.store._connect()) as any;
     await collection.deleteMany({});
-    await checkQueries(new MongoRepository(Item as any, ["uuid"], () => this.store._connect()) as any);
+    const repo = new MongoRepository(Item as any, ["uuid"], () => this.store._connect()) as any;
+    await checkQueries(repo);
+    await checkPagingUnderDeletes(repo);
   }
 
   @test

@@ -18,6 +18,7 @@ import {
   checkErrors,
   checkUpserts,
   checkIncrements,
+  checkPagingUnderDeletes,
   checkQueries,
   checkConditionalWrites,
   checkPathPatches,
@@ -504,6 +505,7 @@ export class PostgresStoreSmokeTest extends WebdaApplicationTest {
       const repo = new PostgresRepository<any>(Row as any, ["uuid"], client, "query_rows");
       await repo.setupTable();
       await checkQueries(repo as any);
+      await checkPagingUnderDeletes(repo as any);
     } finally {
       await client.query("DROP TABLE IF EXISTS query_rows");
     }

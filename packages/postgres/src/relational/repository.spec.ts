@@ -16,6 +16,7 @@ import {
   checkErrors,
   checkUpserts,
   checkIncrements,
+  checkPagingUnderDeletes,
   checkQueries,
   checkCountClassFilter,
   checkCreateWithoutPrimaryKey,
@@ -926,6 +927,7 @@ export class RelationalRepositoryTest extends WebdaApplicationTest {
   @test
   async queryConformance() {
     await checkQueries(this.repo(RelAggRow) as any);
+    await checkPagingUnderDeletes(this.repo(RelAggRow) as any);
   }
 
   @test

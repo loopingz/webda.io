@@ -396,6 +396,13 @@ class BootCacheTest {
     const reloaded = await load();
     assert.strictEqual(reloaded.isBootCached(), true);
     assert.strictEqual(reloaded.getDeployment(), undefined);
+    // An application given its modules has no module file to watch
+    const given = new UnpackedApplication({
+      parameters: {},
+      services: {},
+      cachedModules: reloaded.getConfiguration().cachedModules
+    } as any);
+    assert.deepStrictEqual((await given.buildBootCache({ cacheFile: join(dir, "given.json") })).moduleFiles, []);
     const { moduleFiles, ...former } = own;
     saveBootCache(dir, former as any);
     assert.strictEqual((await load()).isBootCached(), false);

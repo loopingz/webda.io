@@ -779,7 +779,17 @@ What differs, on purpose:
   refusal is a `429`), and one that runs dry is rejected with `DRY_RUN`. A model that has operations is written
   through them only: a mutation whose operation is not registered is rejected.
   See [the rules of the model operations](../Modules/offline/README.md#the-rules-of-the-model-operations);
-  `packages/offline/src/server/modeloperations.spec.ts` tests them, the sample application has no sync service.
+  `packages/offline/src/server/modeloperations.spec.ts` tests them. The sample application has no sync service, so
+  the scenario above does not run through a sync: `packages/offline/src/server/parity.spec.ts` compares, for a create,
+  a patch, a delete and their refusals, the events of a mutation with the events of the same operation of a
+  `DomainService` called directly. They have the same names in the same order, the same operation, the same subject
+  and the same error. Three things differ, by design:
+  - the `arguments` of a call are one value per property of the input schema, the ones of a mutation the objects it
+    writes (the input of a create; the key, then the changed attributes and `_rev`, for a patch): they hold the
+    same attributes;
+  - the key of a created object is the one the client chose;
+  - an object its model refuses to write (`canAct`) fails the mutation before the `Webda.BeforeOperation` listeners
+    are asked, and a call after them.
 - **GraphQL calls that are not one operation each.**
   - A list with its `total` is one `<Models>.Query` call, which counts when the selection names `total`.
   - Opening a subscription is one `<Model>.Get` or `<Models>.Query` call. What it delivers afterwards is not a new

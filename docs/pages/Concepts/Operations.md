@@ -215,7 +215,10 @@ listener is only attached when at least one such route exists.
   its caller is authorized (steps 1 to 3 of the [order of the checks](#order-of-the-checks)): the caller is
   authorized once, for the upgrade and the call. A call refused before that answers the upgrade with the HTTP status
   of its error (`403`, `401` without the second factor the operation asks, `404` behind a feature flag, `429` from
-  fail2ban), and emits `Webda.OperationRefused` then `Webda.OperationFailure` like any refused call. What refuses the
+  fail2ban), and emits `Webda.OperationRefused` then `Webda.OperationFailure` like any refused call. The answer has no
+  body, and the two headers of the HTTP answer that tell the client what to do next: `Retry-After` (the end of a
+  fail2ban ban) and `WWW-Authenticate` (a challenge set on the context, or `insufficient_scope` for a token whose
+  scope does not cover the operation). What refuses the
   call afterwards (a `Webda.BeforeOperation` listener, `canAct`, the method) closes the socket with `4000 + status`.
 - A plain HTTP request to the URL answers `426 Upgrade Required`.
 - Close codes: `1000` when the generator returns; `4000 + status` for any `WebdaError` with a response code (e.g.
@@ -710,7 +713,10 @@ the call returns. Each call keeps them for itself: several operations called at 
 
 What describes the answer of the context stays shared by every call on it: `operationStreaming`, set once an
 operation streams its result on the context, and the renewal of the authorization of a long stream, which asks again
-for the operation the transport called and not for the ones it calls. Give each operation a context of its own when
+for the operation the transport called and not for the ones it calls. A stream that stands for other operations (the
+watch of an offline sync reads models) has them asked too: before it gives its stream, its method calls
+`addOperationRenewal(context, renew)`, and `renew` calls `renewOperationAccess(context, operationId, { input })` for
+each of them, which throws for a caller that lost the right. Give each operation a context of its own when
 several of them are called at the same time on behalf of a transport, as the GraphQL service does for its fields.
 
 ## The same call on every transport
@@ -773,7 +779,17 @@ What differs, on purpose:
   refusal is a `429`), and one that runs dry is rejected with `DRY_RUN`. A model that has operations is written
   through them only: a mutation whose operation is not registered is rejected.
   See [the rules of the model operations](../Modules/offline/README.md#the-rules-of-the-model-operations);
-  `packages/offline/src/server/modeloperations.spec.ts` tests them, the sample application has no sync service.
+  `packages/offline/src/server/modeloperations.spec.ts` tests them. The sample application has no sync service, so
+  the scenario above does not run through a sync: `packages/offline/src/server/parity.spec.ts` compares, for a create,
+  a patch, a delete and their refusals, the events of a mutation with the events of the same operation of a
+  `DomainService` called directly. They have the same names in the same order and the same operation, the same
+  subject for a change that is applied and the same error for one that is not. Three things differ, by design:
+  - the `arguments` of a call are one value per property of the input schema, the ones of a mutation the objects it
+    writes (the input of a create; the key, then the changed attributes and `_rev`, for a patch): they hold the
+    same attributes;
+  - the key of a created object is the one the client chose;
+  - an object its model refuses to write (`canAct`) fails the mutation before the `Webda.BeforeOperation` listeners
+    are asked, and a call after them.
 - **GraphQL calls that are not one operation each.**
   - A list with its `total` is one `<Models>.Query` call, which counts when the selection names `total`.
   - Opening a subscription is one `<Model>.Get` or `<Models>.Query` call. What it delivers afterwards is not a new

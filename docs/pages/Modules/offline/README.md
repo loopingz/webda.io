@@ -207,7 +207,7 @@ Each mutation goes through its operation in three steps:
 | The operation                                                | The mutation                                                                                    |
 | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
 | is refused (permission, second factor, authorizer, listener) | is rejected with `FORBIDDEN` and the message of the refusal                                     |
-| asks the caller to come back later (`429`, a fail2ban ban)   | is rejected with `BUSY` and the message of the error; the next ones have no result              |
+| asks the caller to come back later (`429`, a fail2ban ban)   | is rejected with `BUSY` (`refused: true`) and the message of the error; the next have no result |
 | is turned off by a feature flag                              | is rejected with `FORBIDDEN`, `Operation <op> is not available on <model>`, as with `@Restrict` |
 | runs dry (`dryRun.enforce`)                                  | passes every check, is not written, and is rejected with `DRY_RUN`                              |
 
@@ -244,9 +244,13 @@ off, `403`, the error that asks for the second factor, or the error an authorize
 banned). `Webda.OperationRefused` then `Webda.OperationFailure` are sent for the model operation. A read that is
 allowed sends nothing for the model operations: the audit has the entry of `Sync.Pull` or `Sync.Snapshot`.
 
-`Sync.Watch` reads no object. It asks the same operations once, when the stream opens, and fails the same way: a
-caller that may not read a model is not told when it changes. An authorizer that counts the calls counts one
-`<Models>.Query` and one `<Model>.Get` per model each time a watch connects.
+`Sync.Watch` reads no object. It asks the same operations before it gives its stream, and fails the same way: a
+caller that may not read a model is not told when it changes, and the refusal is the error of the call on every
+transport (an HTTP error, the error of a GraphQL subscription), not a stream that opens and ends. An authorizer that
+counts the calls counts one `<Models>.Query` and one `<Model>.Get` per model each time a watch connects. While the
+stream is open, the two operations are asked again each time its authorization is renewed, with `renewal: true` and
+without events: a caller that loses the right to read a model loses its watch, as it would lose a stream of that
+model.
 
 #### Cost
 
@@ -460,8 +464,16 @@ was on its way, what it holds now is sent instead.
 
 `BUSY` is temporary: the server had no time to parse a Markdown text, or to validate the change, or the caller is asked to
 come back later (a `429`, as for a fail2ban ban). The client keeps the change, sends the others and
-pulls, then `sync()` fails with a `ServerBusyError`, and a started client tries again after its `retry` delay. The change is in
-`error` after 5 attempts, counted across restarts; an edit starts the count again.
+pulls, then `sync()` fails with a `ServerBusyError`, and a started client tries again after its `retry` delay.
+
+- A change the server had no time for is in `error` after 5 attempts, counted across restarts; an edit starts the count
+  again.
+- A caller asked to come back later is not a fault of the change: the error of the mutation has `refused: true`, the
+  change is never put in `error` for it and is sent again for as long as the refusal lasts. When the refusal gives a
+  delay (the `Retry-After` header fail2ban sets for a ban that ends), the error carries it as `retryAfter`, in seconds:
+  the change is not sent before it is over, even after an edit or a restart, `ServerBusyError.retryAfter` is the time
+  left in ms, and a started client waits that long when it is more than its `retry` delay. The client waits 15 minutes
+  at most, whatever the delay.
 
 The server can also leave mutations without a result. The Markdown texts of a request share a
 [limit](https://webda.io/docs/Concepts/Operations#input-limits): the push stops at the first mutation that is refused

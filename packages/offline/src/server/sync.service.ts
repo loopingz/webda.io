@@ -47,6 +47,8 @@ import {
   listOperationAuthorizers,
   maskArguments,
   getOperationRefusal,
+  addOperationRenewal,
+  renewOperationAccess,
   resolveDryRun,
   useInstanceStorage,
   waitCoreEvent
@@ -1340,6 +1342,32 @@ export class SyncService extends Service<SyncServiceParameters> {
   }
 
   /**
+   * The result of a mutation whose caller is asked to come back later (429): the mutation is not wrong
+   *
+   * It tells the client that it is a refusal, which lasts as long as the one who refuses decides, and the delay the
+   * refusal set as `Retry-After` on the response of the request, when it did.
+   * @param mutationId - the mutation
+   * @param error - the error of the refusal
+   * @returns a `BUSY` rejection the client sends again, however many times
+   */
+  protected comeBackLater(mutationId: string, error: Error): MutationResult {
+    const header = Object.entries(useContext<OperationContext>().getResponseHeaders()).find(
+      ([name]) => name.toLowerCase() === "retry-after"
+    )?.[1];
+    const retryAfter = Number(header);
+    return {
+      mutationId,
+      status: "rejected",
+      error: {
+        code: BUSY,
+        message: error.message,
+        refused: true,
+        ...(Number.isFinite(retryAfter) && retryAfter > 0 ? { retryAfter } : {})
+      }
+    };
+  }
+
+  /**
    * Return a conflict result
    * @param mutationId - the mutation
    * @param modelId - the model
@@ -1412,12 +1440,12 @@ export class SyncService extends Service<SyncServiceParameters> {
    * @param call - how the mutation goes through its model operation
    * @param error - the error of the operation
    * @returns a `FORBIDDEN` rejection: the one of `@Restrict` for a disabled operation. `BUSY` for a caller that is
-   * asked to come back later (429): the mutation is not wrong, the client sends it again
+   * asked to come back later (429), see {@link comeBackLater}
    */
   protected refused(m: Mutation, call: MutationCall, error: Error): MutationResult {
     call.error = error;
     call.disabled = WebdaError.isNotFound(error);
-    if (WebdaError.getErrorStatus(error) === 429) return this.rejected(m.mutationId, BUSY, error.message);
+    if (WebdaError.getErrorStatus(error) === 429) return this.comeBackLater(m.mutationId, error);
     return this.rejected(
       m.mutationId,
       "FORBIDDEN",
@@ -1722,7 +1750,7 @@ export class SyncService extends Service<SyncServiceParameters> {
       if (WebdaError.isNotFound(err)) return this.rejected(mutationId, "NOT_FOUND", "Object not found");
       if (err instanceof WebdaError.Forbidden) return this.rejected(mutationId, "FORBIDDEN", err.message);
       // Asked to come back later, by a `Webda.BeforeOperation` listener for example
-      if (WebdaError.getErrorStatus(err) === 429) return this.rejected(mutationId, BUSY, (err as Error).message);
+      if (WebdaError.getErrorStatus(err) === 429) return this.comeBackLater(mutationId, err as Error);
       if (budgetShared && (err instanceof MarkdownTooComplex || err instanceof ValidationTooComplex) && err.shared) {
         return undefined;
       }
@@ -1742,7 +1770,8 @@ export class SyncService extends Service<SyncServiceParameters> {
    *
    * A hint follows any write to a watched model, whether or not the caller may read the object: it tells that
    * something changed and when, not what. The pull applies the permissions. The caller must be allowed to read the
-   * models as for a pull: their `Get` and `Query` operations are asked once, when the stream opens.
+   * models as for a pull: their `Get` and `Query` operations are asked before the stream is given, so that a refusal
+   * is the one of a call on every transport, then at each renewal of its authorization.
    * @param scopes - the sync scopes
    * @param _cursor - the client cursor (reserved)
    * @returns the hints
@@ -1753,10 +1782,38 @@ export class SyncService extends Service<SyncServiceParameters> {
     output: "SyncService.watch.output",
     rest: { method: "post", path: "sync/watch" }
   })
-  async *watch(scopes: SyncScope[], _cursor?: string): AsyncGenerator<WatchEvent> {
+  async watch(scopes: SyncScope[], _cursor?: string): Promise<AsyncGenerator<WatchEvent>> {
     const validated = await this.validateScopes(scopes);
     await this.authorizeRead(validated);
-    const models = new Set(validated.map(s => s.model));
+    const context = useContext<OperationContext>();
+    // The system is not asked
+    if (!context.isGlobalContext()) addOperationRenewal(context, () => this.renewRead(validated));
+    return this.hints(new Set(validated.map(s => s.model)));
+  }
+
+  /**
+   * Ask the `Get` and `Query` operations of the models of the scopes again for a watch that is still open, as
+   * {@link authorizeRead} asked them when it opened
+   * @param scopes - the validated scopes
+   * @throws Forbidden, or the error of an authorizer, for a caller that lost the right to call one of them
+   */
+  protected async renewRead(scopes: { model: string; query: string }[]): Promise<void> {
+    const gate = this.openGate();
+    const context = useContext<OperationContext>();
+    for (const scope of scopes) {
+      const query = gate.ids.get(`${scope.model} modelQuery`);
+      const get = gate.ids.get(`${scope.model} modelGet`);
+      if (query) await renewOperationAccess(context, query, { input: { query: scope.query } });
+      if (get) await renewOperationAccess(context, get, { step: "access" });
+    }
+  }
+
+  /**
+   * The hints of a watch
+   * @param models - the models watched
+   * @returns a hint after the writes to one of them, and the heartbeats
+   */
+  protected async *hints(models: Set<string>): AsyncGenerator<WatchEvent> {
     let pending: string | undefined;
     let last: string | undefined;
     let wake: (() => void) | undefined;

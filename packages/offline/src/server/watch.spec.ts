@@ -10,7 +10,7 @@ class WatchTest extends SyncTest {
   @test
   async hintsOnScopedModels() {
     this.sync.getParameters().watchDebounce = 10;
-    const gen = this.sync.watch([{ model: "Test/Note" }]);
+    const gen = await this.sync.watch([{ model: "Test/Note" }]);
     const first = gen.next();
     await new Promise(r => setTimeout(r, 5));
     await Note.create({ title: "a" } as any);
@@ -24,7 +24,7 @@ class WatchTest extends SyncTest {
   @test
   async heartbeatWhenIdle() {
     this.sync.getParameters().watchKeepAlive = 20;
-    const gen = this.sync.watch([{ model: "Test/Note" }]);
+    const gen = await this.sync.watch([{ model: "Test/Note" }]);
     try {
       const { value } = await gen.next();
       assert.strictEqual(value.heartbeat, true);
@@ -60,7 +60,7 @@ class WatchTest extends SyncTest {
   async ignoresOtherModelsAndNeedsNoHeartbeat() {
     this.sync.getParameters().watchDebounce = 5;
     this.sync.getParameters().watchKeepAlive = 0;
-    const gen = this.sync.watch([{ model: "Test/Tag" }]);
+    const gen = await this.sync.watch([{ model: "Test/Tag" }]);
     let settled = false;
     const first = gen.next().then(res => {
       settled = true;
@@ -82,7 +82,7 @@ class WatchTest extends SyncTest {
   async heartbeatRepeatsTheLastHint() {
     this.sync.getParameters().watchDebounce = 5;
     this.sync.getParameters().watchKeepAlive = 30;
-    const gen = this.sync.watch([{ model: "Test/Note" }]);
+    const gen = await this.sync.watch([{ model: "Test/Note" }]);
     const first = gen.next();
     await new Promise(r => setTimeout(r, 5));
     await Note.create({ title: "a" } as any);
@@ -98,7 +98,7 @@ class WatchTest extends SyncTest {
   async changeDuringTheYieldSkipsTheWait() {
     this.sync.getParameters().watchDebounce = 5;
     this.sync.getParameters().watchKeepAlive = 10000;
-    const gen = this.sync.watch([{ model: "Test/Note" }]);
+    const gen = await this.sync.watch([{ model: "Test/Note" }]);
     const first = gen.next();
     await new Promise(r => setTimeout(r, 5));
     await Note.create({ title: "a" } as any);

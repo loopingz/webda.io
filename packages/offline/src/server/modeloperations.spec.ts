@@ -5,6 +5,7 @@ import {
   Session,
   unregisterOperationAuthorizer,
   useApplication,
+  useContext,
   useCoreEvents,
   useInstanceStorage,
   useRepository,
@@ -473,9 +474,12 @@ class SyncModelOperationsTest extends SyncTest {
   async aCallerAskedToComeBackKeepsItsMutations() {
     this.expose();
     let thrown: Record<string, Error> = { "Note.Patch": new WebdaError.TooManyRequests("Access temporarily blocked") };
+    let retryAfter: string | undefined;
     this.authorizer(operationId => {
-      if (thrown[operationId]) throw thrown[operationId];
-      return true;
+      if (!thrown[operationId]) return true;
+      // As fail2ban does for a ban that ends
+      if (retryAfter) useContext().setHeader("Retry-After", retryAfter);
+      throw thrown[operationId];
     }, false);
     const keys = [1, 2].map(i => `36000000-0000-4000-8000-00000000000${i}`);
     for (const uuid of keys) await Note.create({ uuid, title: "a" } as any);
@@ -486,9 +490,19 @@ class SyncModelOperationsTest extends SyncTest {
       {
         mutationId: patches()[0].mutationId,
         status: "rejected",
-        error: { code: "BUSY", message: "Access temporarily blocked" }
+        error: { code: "BUSY", message: "Access temporarily blocked", refused: true }
       }
     ]);
+    // The delay of the refusal is the one the client waits
+    retryAfter = "120";
+    ({ results } = await this.call("Sync.Push", { mutations: patches() }));
+    assert.deepStrictEqual(
+      results.map((r: any) => r.error),
+      [{ code: "BUSY", message: "Access temporarily blocked", refused: true, retryAfter: 120 }]
+    );
+    retryAfter = undefined;
+    this.events.length = 0;
+    ({ results } = await this.call("Sync.Push", { mutations: [patches()[0]] }));
     assert.deepStrictEqual(this.names(), ["OperationRefused Note.Patch", "OperationFailure Note.Patch"]);
     assert.ok(this.events[1][2].error instanceof WebdaError.TooManyRequests);
     // Any other error an authorizer throws keeps its message
@@ -515,7 +529,7 @@ class SyncModelOperationsTest extends SyncTest {
     ({ results } = await this.call("Sync.Push", { mutations: patches() }));
     assert.deepStrictEqual(
       results.map((r: any) => r.error),
-      [{ code: "BUSY", message: "Later" }]
+      [{ code: "BUSY", message: "Later", refused: true }]
     );
     assert.deepStrictEqual((await Note.query("")).results.map(note => note.title).sort(), ["a", "a"]);
   }
@@ -526,7 +540,7 @@ class SyncModelOperationsTest extends SyncTest {
     let refuse = "Notes.Query";
     const calls = this.authorizer(operationId => operationId !== refuse || "refused", false);
     const watch = async () => {
-      const hints = this.sync.watch([{ model: "Test/Note" }]);
+      const hints = await this.sync.watch([{ model: "Test/Note" }]);
       this.sync.getParameters().watchKeepAlive = 5;
       try {
         return await hints.next();
@@ -543,6 +557,65 @@ class SyncModelOperationsTest extends SyncTest {
       ["Notes.Query", false, undefined],
       ["Note.Get", false, undefined]
     ]);
+  }
+
+  @test
+  async aWatchIsRefusedAsACallThenAsksItsModelsAtEachRenewal() {
+    this.expose();
+    let refuse = "Notes.Query";
+    const early = this.authorizer(
+      (operationId, { renewal }) => (renewal && operationId === refuse ? "lost" : true),
+      false
+    );
+    const reading = this.authorizer((operationId, { probe, renewal, input }) => {
+      if (renewal) reading.push([operationId, "renewal", input]);
+      return probe || operationId !== refuse || "refused";
+    });
+    this.sync.getParameters().watchKeepAlive = 5;
+    /**
+     * Watch as a transport does, until the first hint
+     * @returns whether the stream was given, and how its authorization is renewed
+     */
+    const watch = async () => {
+      // No service exposes the tags: nothing is asked for them
+      const scopes = [{ model: "Test/Note", query: "title = 'a'" }, { model: "Test/Tag" }];
+      const ctx = new UserContext(undefined, { scopes });
+      await ctx.init();
+      let renew: (() => Promise<void>) | undefined;
+      (ctx as any).write = () => {
+        renew = ctx.getExtension("operationRenewal");
+        throw new Error("client gone");
+      };
+      const error = await callOperation(ctx, "Sync.Watch").catch(err => err);
+      return { error, streaming: ctx.getExtension("operationStreaming") === true, renew: renew! };
+    };
+    // Refused before the method gives its stream: a transport answers it as the error of the call
+    const refused = await watch();
+    assert.strictEqual(refused.error.message, "Notes.Query PermissionDenied");
+    assert.strictEqual(refused.streaming, false);
+    assert.deepStrictEqual(this.names(), ["OperationRefused Notes.Query", "OperationFailure Notes.Query"]);
+    refuse = "";
+    this.events = [];
+    early.length = 0;
+    reading.length = 0;
+    const { error, streaming, renew } = await watch();
+    assert.strictEqual(error.message, "client gone");
+    assert.strictEqual(streaming, true);
+    const opened = early.length;
+    // Each renewal of the stream asks the reads of its models again, without the events of a call
+    await renew();
+    assert.deepStrictEqual(early.slice(opened), [
+      ["Notes.Query", false, undefined],
+      ["Note.Get", false, undefined]
+    ]);
+    assert.deepStrictEqual(
+      reading.filter(([, probe]) => probe === "renewal"),
+      [["Notes.Query", "renewal", { query: "title = 'a'" }]]
+    );
+    for (refuse of ["Notes.Query", "Note.Get"]) {
+      await assert.rejects(renew, (err: any) => err.message === `${refuse} PermissionDenied`);
+    }
+    assert.deepStrictEqual(this.names(), []);
   }
 
   @test

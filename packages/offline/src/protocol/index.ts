@@ -165,12 +165,35 @@ export interface PushRequest {
 export const BUSY = "BUSY";
 
 /**
+ * Why a mutation was rejected
+ */
+export interface MutationError {
+  /**
+   * Error code
+   */
+  code: string;
+  /**
+   * Error message
+   */
+  message: string;
+  /**
+   * Only with `BUSY`, when the model operation of the mutation asked the caller to come back later (a `429`, a ban):
+   * the client sends it again however many times it is asked to wait
+   */
+  refused?: boolean;
+  /**
+   * Seconds to wait before sending a `refused` mutation again, when the refusal told it (its `Retry-After`)
+   */
+  retryAfter?: number;
+}
+
+/**
  * Mutation result type definition
  */
 export type MutationResult =
   | { mutationId: string; status: "ok"; rev: number; object?: any }
   | { mutationId: string; status: "conflict"; rev: number; object: any | null }
-  | { mutationId: string; status: "rejected"; error: { code: string; message: string } };
+  | { mutationId: string; status: "rejected"; error: MutationError };
 
 /**
  * Push response interface

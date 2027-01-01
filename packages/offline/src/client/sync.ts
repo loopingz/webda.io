@@ -7,6 +7,22 @@ import { clone, deepEqual, type LocalRecord } from "./record.js";
 const PUSH_ROUNDS = 3;
 const REBASE_RETRIES = 3;
 const BUSY_ATTEMPTS = 5;
+/**
+ * Longest time (ms) a change waits because the server asked the caller to come back later, whatever delay it gave
+ */
+export const REFUSAL_WAIT_MAX = 15 * 60 * 1000;
+
+/**
+ * Time left before a change the server refused for now is sent again
+ * @param record - the local record
+ * @param now - the current time
+ * @returns the time left in ms, 0 when it can be sent
+ */
+function refusalWait(record: LocalRecord, now: number): number {
+  const wait = (record.retryAt ?? 0) - now;
+  // Further than a refusal can ask for: the clock went back, the change is not held on its word
+  return wait > REFUSAL_WAIT_MAX ? 0 : Math.max(0, wait);
+}
 
 /**
  * The server asked for a second resync within one pull: the cursor it handed back with the first one is itself
@@ -59,8 +75,12 @@ export class ServerBusyError extends Error {
   /**
    * Create a new ServerBusyError instance
    * @param changes - the number of changes kept
+   * @param retryAfter - time in ms before any of them can be sent again, 0 when the server did not tell
    */
-  constructor(changes: number) {
+  constructor(
+    changes: number,
+    readonly retryAfter: number = 0
+  ) {
     super(`Server is too busy to apply ${changes} change(s): they are kept for a later sync`);
     this.name = "ServerBusyError";
   }
@@ -110,26 +130,31 @@ export class SyncEngine {
    * Push the pending records, re-pushing clean rebases up to PUSH_ROUNDS times
    *
    * The server can leave the last mutations of a batch without a result: they are sent again before the next batch. The
-   * changes it is too busy to apply wait for a later sync, once the others are sent.
+   * changes it is too busy to apply wait for a later sync, once the others are sent. So do the ones whose model
+   * operation asked the caller to come back later: they are not sent before the time it gave.
    * @throws PushStalledError when it answers none of them
    * @throws ServerBusyError when changes wait for a later sync
    */
   async push(): Promise<void> {
-    const busy = new Set<string>();
+    const busy = new Map<string, number>();
     await this.pushRounds(busy);
-    if (busy.size > 0) throw new ServerBusyError(busy.size);
+    if (busy.size > 0) throw new ServerBusyError(busy.size, Math.min(...busy.values()));
   }
 
   /**
-   * Push the pending records but the ones the server is too busy to apply
-   * @param busy - collects the ids of these ones
+   * Push the pending records but the ones the server is too busy to apply, or asked to send later
+   * @param busy - collects the ids of these ones, with the time in ms each one waits (0 when the server did not tell)
    * @throws PushStalledError when the server answers none of the mutations of a push
    */
-  protected async pushRounds(busy: Set<string>): Promise<void> {
+  protected async pushRounds(busy: Map<string, number>): Promise<void> {
     for (let round = 0; round < PUSH_ROUNDS;) {
-      const pending = (await this.storage.scanPending()).filter(
-        r => r.state !== "conflict" && r.state !== "error" && !busy.has(r.id)
-      );
+      const now = Date.now();
+      const pending = (await this.storage.scanPending()).filter(r => {
+        if (r.state === "conflict" || r.state === "error" || busy.has(r.id)) return false;
+        const wait = refusalWait(r, now);
+        if (wait > 0) busy.set(r.id, wait);
+        return wait === 0;
+      });
       if (pending.length === 0) return;
       let again = false;
       let unanswered = false;
@@ -147,7 +172,9 @@ export class SyncEngine {
           if (await this.settle(sent, result)) again = true;
           // Edited during the push, it can still be pending
           const latest = await this.storage.getRecord(sent.id);
-          if (latest?.busy) busy.add(sent.id);
+          if (latest && (latest.busy || latest.retryAt !== undefined)) {
+            busy.set(sent.id, refusalWait(latest, Date.now()));
+          }
           settled ||= !latest || busy.has(sent.id) || ["synced", "conflict", "error"].includes(latest.state);
         }
         if (answered.size === 0) throw new PushStalledError(batch.length);
@@ -212,7 +239,7 @@ export class SyncEngine {
       const latest = await this.storage.getRecord(sent.id);
       // Settled or discarded meanwhile
       if (latest?.pendingMutationId !== result.mutationId) return undefined;
-      const record = { ...latest, pendingMutationId: undefined, sent: undefined, busy: undefined };
+      const record = { ...latest, pendingMutationId: undefined, sent: undefined, busy: undefined, retryAt: undefined };
       await this.storage.putRecords([record]);
       return record;
     });
@@ -236,7 +263,13 @@ export class SyncEngine {
     // Settled or discarded meanwhile
     if (record.pendingMutationId !== result.mutationId) return false;
     const editedMeanwhile = !deepEqual(record.current, record.sent);
-    const settled = { pendingMutationId: undefined, sent: undefined, error: undefined, busy: undefined };
+    const settled = {
+      pendingMutationId: undefined,
+      sent: undefined,
+      error: undefined,
+      busy: undefined,
+      retryAt: undefined
+    };
     if (result.status === "ok") {
       if (record.sent === null) {
         // A delete was acknowledged
@@ -273,6 +306,12 @@ export class SyncEngine {
       }
       await this.storage.putRecords([{ ...record, ...settled }]);
       return true;
+    }
+    if (result.error.code === BUSY && result.error.refused) {
+      // The caller is asked to come back later, whatever the change is: it is not an attempt of the change
+      const wait = Math.min(Math.max(0, Number(result.error.retryAfter) || 0) * 1000, REFUSAL_WAIT_MAX);
+      await this.storage.putRecords([{ ...record, ...settled, busy: record.busy, retryAt: Date.now() + wait }]);
+      return false;
     }
     const attempts = (record.busy ?? 0) + 1;
     if (result.error.code === BUSY && attempts < BUSY_ATTEMPTS) {

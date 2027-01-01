@@ -5,7 +5,7 @@ import { settleConflict, strategyResolutions } from "./conflicts.js";
 import { Emitter } from "./emitter.js";
 import { clone, deepEqual, type LocalRecord } from "./record.js";
 import type { SealedOptions } from "./sealed.js";
-import { SyncEngine } from "./sync.js";
+import { ServerBusyError, SyncEngine } from "./sync.js";
 import type { StorageAdapter } from "./storage/storage.js";
 import type { Transport } from "./transport/transport.js";
 
@@ -376,7 +376,12 @@ export class OfflineClient extends Emitter<{
       this.emit("error", err);
       if (this.stopped) return;
       const { base, max } = this.options.retry;
-      this.retryTimer = setTimeout(() => void this.run(), Math.min(base * 2 ** (this.failures - 1), max));
+      // Changes the server asked to send later are not due before the time it gave
+      const wait = err instanceof ServerBusyError ? err.retryAfter : 0;
+      this.retryTimer = setTimeout(
+        () => void this.run(),
+        Math.max(Math.min(base * 2 ** (this.failures - 1), max), wait)
+      );
     }
   }
 

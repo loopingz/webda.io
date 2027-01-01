@@ -3009,7 +3009,8 @@ caller.
 authorized: the authorizers are asked once where they were asked at the upgrade and again by the call, and a refused
 upgrade emits `Webda.OperationRefused` then `Webda.OperationFailure`. The upgrade answers the HTTP status of the
 refusal, where every refusal was a `403`: `401` without the second factor the operation asks, `429` for a caller
-fail2ban banned. An authorizer that only refused when `probe` was `false` closed the socket with `4403`: it now
+fail2ban banned, with the `Retry-After` and `WWW-Authenticate` headers the same refusal answers to an HTTP request.
+An authorizer that only refused when `probe` was `false` closed the socket with `4403`: it now
 answers the upgrade with `403`.
 
 A node opens at most `webSocketMaxSockets` (10000) of these WebSockets, a new parameter of
@@ -3023,10 +3024,17 @@ or that `canAct` refuses) answers the error of the subscription, where it opened
 
 - A mutation whose model operation is refused with a `429` (a caller fail2ban banned) is rejected with `BUSY` in place
   of `FORBIDDEN`, and the mutations after it have no result: the client sends them again instead of parking them in
-  `error`. A pull or a snapshot fails with the `429`. Another `HttpError` thrown by an authorizer is the error of the
-  refusal, with its message, where it was `<Operation> PermissionDenied`.
+  `error`, for as long as the ban lasts. The error of such a mutation has `refused: true`, and `retryAfter` (seconds)
+  when the refusal set a `Retry-After`: the client does not send the change before that delay (15 minutes at most), and
+  does not count these answers with the 5 attempts of a server that had no time. A pull or a snapshot fails with the
+  `429`. Another `HttpError` thrown by an authorizer is the error of the refusal, with its message, where it was
+  `<Operation> PermissionDenied`.
 - `Sync.Watch` asks `<Models>.Query` and `<Model>.Get` of the models of its scopes when it opens, as a pull does: a
-  scoped token needs them, and a rule that counts the calls counts them at each connection.
+  scoped token needs them, and a rule that counts the calls counts them at each connection. They are asked before the
+  stream is given: a refused watch is the error of the call on every transport, where a GraphQL subscription opened
+  then ended with the error. They are asked again at each renewal of the authorization of the stream (`renewal: true`),
+  which ends for a caller that lost the right to read one of its models. `SyncService.watch()` returns a promise of
+  the hints: a direct caller awaits it before iterating.
 - A model a `DomainService` exposes is written through its operations only: a mutation whose operation is not
   registered (a `delete` on a model whose actions do not include it) is rejected with `FORBIDDEN`, where it was
   applied with the rules of the model. A model no service exposes syncs as before.

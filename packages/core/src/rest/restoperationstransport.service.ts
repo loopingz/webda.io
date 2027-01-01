@@ -17,6 +17,7 @@ import { callOperation, getOperationStreaming, parseOperationQuery, readOperatio
 import { InputTimeout } from "../contexts/clock.js";
 import { DEFAULT_SANITIZE_OPTIONS } from "../contexts/sanitize.js";
 import { runOperation } from "./streaming.js";
+import { InsufficientScope } from "../services/scopeauthorizer.js";
 import { AsyncQueue, queueFlow } from "../core/asyncqueue.js";
 import { WebContext } from "../contexts/webcontext.js";
 import { WebSocketOperationContext } from "../contexts/websocketcontext.js";
@@ -306,9 +307,34 @@ export class RESTOperationsTransport<
    * Answer an upgrade with an HTTP error
    * @param socket - the raw socket
    * @param status - HTTP status
+   * @param headers - headers of the answer
    */
-  private refuseUpgrade(socket: Duplex, status: number): void {
-    socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+  private refuseUpgrade(socket: Duplex, status: number, headers: Record<string, string> = {}): void {
+    const lines = Object.entries(headers)
+      .map(([name, value]) => `${name}: ${value}\r\n`)
+      .join("");
+    socket.end(`HTTP/1.1 ${status} ${STATUS_CODES[status]}\r\n${lines}Connection: close\r\nContent-Length: 0\r\n\r\n`);
+  }
+
+  /**
+   * The headers that tell the client of a refused call what to do next, as the answer of an HTTP request has them:
+   * when to come back (`Retry-After`) and how to authenticate (`WWW-Authenticate`), set on the context by what
+   * refused the call, and the challenge of a token whose scope does not cover the operation
+   * @param err - the error of the call
+   * @param answered - the response headers of the context of the call
+   * @returns the headers to answer the upgrade with
+   */
+  private refusalHeaders(err: unknown, answered: Record<string, unknown>): Record<string, string> {
+    const headers: Record<string, string> = {};
+    for (const [name, value] of Object.entries(answered)) {
+      const known = ["Retry-After", "WWW-Authenticate"].find(header => header.toLowerCase() === name.toLowerCase());
+      // A value with a line break would end the headers of the answer
+      if (known && !/[\r\n]/.test(String(value))) headers[known] = String(value);
+    }
+    if (err instanceof InsufficientScope) {
+      headers["WWW-Authenticate"] = `Bearer error="insufficient_scope", scope="${err.operation}"`;
+    }
+    return headers;
   }
 
   /**
@@ -364,13 +390,14 @@ export class RESTOperationsTransport<
           resolve(ws);
         });
       });
+    const answered: Record<string, unknown> = {};
     try {
-      await this.runWebSocketOperation(opId, base.getHttpContext(), accept, base.getSession());
+      await this.runWebSocketOperation(opId, base.getHttpContext(), accept, base.getSession(), answered);
     } catch (err) {
       if (socket.destroyed) return;
       const status = WebdaError.getErrorStatus(err) ?? 500;
       if (status >= 500) useLog("ERROR", "WebSocket operation failed", opId, err);
-      this.refuseUpgrade(socket, status);
+      this.refuseUpgrade(socket, status, this.refusalHeaders(err, answered));
     }
   }
 
@@ -380,13 +407,15 @@ export class RESTOperationsTransport<
    * @param httpContext - the upgrade request
    * @param accept - accepts the upgrade: called once the caller is authorized, before anything is read
    * @param session - the session loaded for the upgrade request
+   * @param answered - receives the response headers of a call that ends before its upgrade is accepted
    * @throws the error of a call that ends before its upgrade is accepted
    */
   protected async runWebSocketOperation(
     opId: string,
     httpContext: any,
     accept: () => Promise<WebSocket>,
-    session?: any
+    session?: any,
+    answered: Record<string, unknown> = {}
   ): Promise<void> {
     const ctx = new WebSocketOperationContext(httpContext, undefined, session);
     await ctx.init();
@@ -456,7 +485,10 @@ export class RESTOperationsTransport<
       ws!.close(1000);
     } catch (err: any) {
       // Refused, or left, before the upgrade was accepted: answered as an HTTP request
-      if (!ws) throw err;
+      if (!ws) {
+        Object.assign(answered, ctx.getResponseHeaders());
+        throw err;
+      }
       // Only a client that went away is a silent cancel: an operation raising it while connected is an error
       if (ctx.isCancelled) return;
       // The operation may still be waiting for a message, when its caller lost its session or its rights

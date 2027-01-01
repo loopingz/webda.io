@@ -1,8 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { OfflineClient, type OfflineClientOptions } from "./client.js";
 import { FakeServer } from "./fake-transport.js";
 import { MemoryStorage } from "./storage/memory.js";
-import { PushStalledError, ResyncLoopError, ServerBusyError } from "./sync.js";
+import { PushStalledError, REFUSAL_WAIT_MAX, ResyncLoopError, ServerBusyError } from "./sync.js";
 import { rebase } from "./conflicts.js";
 import type { LocalRecord } from "./record.js";
 
@@ -907,6 +907,131 @@ describe("a server too busy", () => {
     client.stop();
     // Then the change is in error: nothing is sent anymore
     expect(state.attempts).toBe(5);
+  });
+});
+
+describe("a caller asked to come back later", () => {
+  /**
+   * Refuse every push the way a server does for a caller its model operation bans: the first mutation is answered
+   * `BUSY`, marked as a refusal, and nothing is applied after it
+   * @param server - the server
+   * @param retryAfter - the delay the refusal gives, in seconds
+   * @returns what is counted, and whether the caller is banned
+   */
+  const ban = (server: FakeServer, retryAfter?: number) => {
+    const state = { attempts: 0, banned: true };
+    const push = server.push.bind(server);
+    server.push = async req => {
+      if (!state.banned) return push(req);
+      state.attempts++;
+      const { mutationId } = req.mutations[0];
+      const error = { code: "BUSY", message: "Access temporarily blocked", refused: true, retryAfter };
+      return { results: [{ mutationId, status: "rejected", error }] };
+    };
+    return state;
+  };
+
+  it("keeps the change however long the ban lasts", async () => {
+    const { server, storage, client, tasks } = await setup();
+    const state = ban(server);
+    await tasks.create({ uuid: "a", title: "A", archived: false });
+    for (let attempt = 1; attempt <= 8; attempt++) {
+      const error = await client.sync().catch(err => err);
+      expect(error).toBeInstanceOf(ServerBusyError);
+      expect(error.retryAfter).toBe(0);
+      expect(state.attempts).toBe(attempt);
+      const record = (await storage.getRecord("App/Task|a"))!;
+      expect(record).toMatchObject({ state: "created", current: { title: "A" } });
+      expect(record.busy).toBeUndefined();
+      expect(record.error).toBeUndefined();
+    }
+    state.banned = false;
+    await client.sync();
+    expect(server.objects.get("App/Task|a")!.object.title).toBe("A");
+    expect(await storage.getRecord("App/Task|a")).toMatchObject({ state: "synced", retryAt: undefined });
+  });
+
+  it("does not count the refusals with the times the server was busy", async () => {
+    const { server, storage, client, tasks } = await setup();
+    await tasks.create({ uuid: "a", title: "A", archived: false });
+    const answers = [
+      { code: "BUSY", message: "late" },
+      { code: "BUSY", message: "banned", refused: true }
+    ];
+    server.push = async req => ({
+      results: [{ mutationId: req.mutations[0].mutationId, status: "rejected", error: answers.shift()! }]
+    });
+    await expect(client.sync()).rejects.toBeInstanceOf(ServerBusyError);
+    expect(await storage.getRecord("App/Task|a")).toMatchObject({ busy: 1, retryAt: undefined });
+    await expect(client.sync()).rejects.toBeInstanceOf(ServerBusyError);
+    const record = (await storage.getRecord("App/Task|a"))!;
+    expect(record.busy).toBe(1);
+    expect(record.retryAt).toBeLessThanOrEqual(Date.now());
+  });
+
+  it("waits the delay of the refusal before sending the change again, and sends the others", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+    try {
+      const { server, storage, client, tasks } = await setup();
+      const state = ban(server, 120);
+      await tasks.create({ uuid: "a", title: "A", archived: false });
+      let error = await client.sync().catch(err => err);
+      expect(error).toBeInstanceOf(ServerBusyError);
+      expect(error.retryAfter).toBe(120_000);
+      expect((await storage.getRecord("App/Task|a"))!.retryAt).toBe(1_120_000);
+      // An edit does not shorten the wait: the caller is refused, not the change
+      await tasks.patch("a", { title: "A2" });
+      state.banned = false;
+      await tasks.create({ uuid: "b", title: "B", archived: false });
+      vi.setSystemTime(1_060_000);
+      error = await client.sync().catch(err => err);
+      expect(error).toMatchObject({ retryAfter: 60_000, message: expect.stringContaining("1 change(s)") });
+      expect(state.attempts).toBe(1);
+      expect([...server.objects.keys()]).toEqual(["App/Task|b"]);
+      vi.setSystemTime(1_120_000);
+      await client.sync();
+      expect(server.objects.get("App/Task|a")!.object.title).toBe("A2");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("bounds the delay, and does not trust one its clock cannot have set", async () => {
+    vi.useFakeTimers({ toFake: ["Date"], now: 1_000_000 });
+    try {
+      const { server, storage, client, tasks } = await setup();
+      const state = ban(server, 86400);
+      await tasks.create({ uuid: "a", title: "A", archived: false });
+      await expect(client.sync()).rejects.toMatchObject({ retryAfter: REFUSAL_WAIT_MAX });
+      expect((await storage.getRecord("App/Task|a"))!.retryAt).toBe(1_000_000 + REFUSAL_WAIT_MAX);
+      // The clock went back: the change would wait longer than any refusal asks
+      vi.setSystemTime(1_000);
+      await expect(client.sync()).rejects.toBeInstanceOf(ServerBusyError);
+      expect(state.attempts).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("is asked again by a started client once the delay is over, not before", async () => {
+    vi.useFakeTimers({ now: 1_000_000 });
+    try {
+      const { server, client, tasks } = await setup({ retry: { base: 1000, max: 2000 } });
+      const state = ban(server, 30);
+      await tasks.create({ uuid: "a", title: "A", archived: false });
+      await client.start();
+      expect(client.status).toBe("error");
+      state.banned = false;
+      await vi.advanceTimersByTimeAsync(29_000);
+      expect(state.attempts).toBe(1);
+      expect(server.objects.size).toBe(0);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(server.objects.size).toBe(1);
+      expect(client.status).toBe("idle");
+      client.stop();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

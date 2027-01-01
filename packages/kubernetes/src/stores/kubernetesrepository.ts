@@ -8,6 +8,7 @@ import {
   MemoryRepository,
   ModelNotFoundError,
   retryOnConflict,
+  runWithScanBudget,
   StoreNotFoundError,
   scanBudget,
   ScanLimitError,
@@ -74,6 +75,9 @@ export interface KubernetesRepositoryOptions {
    */
   conflictTimeout?: number;
 }
+
+/** Resources asked for by a request of a list */
+const LIST_PAGE = 500;
 
 /** Resources whose ignored fields were reported, kept to report them once */
 const MAX_REPORTED = 1000;
@@ -861,8 +865,11 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
 
   /**
    * Every page of a query lists the resources of the model that its label selector keeps, then evaluates them here.
-   * For the query of a client, a list stops at what its `scanBudget()` lets a query read, or after its time: the query
-   * is then refused, as a list has no place to continue from.
+   *
+   * For the query of a client, the resources listed are taken from its `scanBudget()`, which the queries of a request
+   * share, and they are listed once for the successive pages of a query. A list stops at what is left of the budget,
+   * or after its time: the query is then refused, as a list has no place to continue from. What is listed is evaluated
+   * without taking more from the budget.
    * @override
    */
   async query(query: any, params?: WebdaQL.QueryParameters): Promise<{ results: any[]; continuationToken?: string }> {
@@ -874,13 +881,23 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
     // Filled by key below: a page continues after the last key of the one before
     const storage: Map<string, string> = Object.assign(new Map<string, string>(), keyOrderPaging);
     const memory = this.scratch(storage);
-    const limits = scanBudget()?.limits;
-    const start = performance.now();
-    const resources = await this.resources.listAll(this.labelSelector(parsed.filter), undefined, read => {
-      if (limits && (read > limits.maxItems || performance.now() - start > limits.maxTime)) {
-        throw new ScanLimitError(`More than ${limits.maxItems} resources, or ${limits.maxTime} ms, to list`);
-      }
-    });
+    const budget = scanBudget();
+    const selector = this.labelSelector(parsed.filter);
+    const list = async () => {
+      if (!budget) return this.resources.listAll(selector);
+      const { maxItems, maxTime } = budget.limits;
+      const used = budget.used;
+      // No request reads more than what is left, and the first one reads something
+      const pageSize = Math.min(LIST_PAGE, Math.max(1, maxItems - used));
+      const listed = await this.resources.listAll(selector, pageSize, read => {
+        if (used + read >= maxItems || budget.remainingTime <= 0) {
+          throw new ScanLimitError(`More than ${maxItems} resources, or ${maxTime} ms, to list`);
+        }
+      });
+      budget.take(listed.length);
+      return listed;
+    };
+    const resources = await (budget ? budget.once(this, `list ${selector ?? ""}`, list) : list());
     const rows = new Map<string, string>();
     for (const resource of resources) {
       // Resources of another branch of the root model's hierarchy
@@ -894,7 +911,9 @@ export class KubernetesRepository<T extends ModelClass> extends MemoryRepository
       rows.set(this.getPrimaryKey(item).toString(), memory.serialize(item));
     }
     [...rows.keys()].sort().forEach(key => storage.set(key, rows.get(key)!));
-    return memory.query(query, params);
+    return budget
+      ? runWithScanBudget(undefined as any, () => memory.query(query, params))
+      : memory.query(query, params);
   }
 
   /**

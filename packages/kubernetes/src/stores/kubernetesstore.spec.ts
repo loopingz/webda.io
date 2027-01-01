@@ -752,7 +752,7 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     resources.listAll = (selector: any, _size: any, goesOn: any) =>
       listAll(selector, 4, (read: number) => {
         if (wait) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait);
-        goesOn(read);
+        goesOn?.(read);
       });
     const within = (limits: { maxItems: number; maxTime: number }, query: string) =>
       runWithScanBudget(new ScanBudget(limits), () => this.repo.query(query));
@@ -780,6 +780,37 @@ export class KubernetesStoreTest extends WebdaApplicationTest {
     } finally {
       delete resources.listAll;
     }
+    // The queries of a request share what they may list, and the pages of one query list once
+    const budget = new ScanBudget({ maxItems: 15, maxTime: 60_000 });
+    this.api.requests = [];
+    const first = await runWithScanBudget(budget, () => this.repo.query("count >= 0 LIMIT 4"));
+    assert.strictEqual(first.results.length, 4);
+    // What is listed is counted, not what is evaluated after it
+    assert.strictEqual(budget.used, 10);
+    const second = await runWithScanBudget(budget, () =>
+      this.repo.query(`count >= 0 LIMIT 4 OFFSET "${first.continuationToken}"`)
+    );
+    assert.deepStrictEqual(
+      [...first.results, ...second.results].map((item: any) => item.uuid),
+      ["q0", "q1", "q2", "q3", "q4", "q5", "q6", "q7"]
+    );
+    assert.deepStrictEqual([budget.used, this.api.requests.length], [10, 1]);
+    // Another query lists no more than what is left, and is refused when more follows
+    const other = this.repository(Item);
+    this.api.requests = [];
+    await assert.rejects(() => runWithScanBudget(budget, () => other.query("LIMIT 2")), ScanLimitError);
+    assert.deepStrictEqual(
+      this.api.requests.map(request => request.query.get("limit")),
+      ["5"]
+    );
+    // Once nothing is left, a request still reads something
+    budget.take(100);
+    this.api.requests = [];
+    await assert.rejects(() => runWithScanBudget(budget, () => this.repository(Item).query("LIMIT 1")), ScanLimitError);
+    assert.deepStrictEqual(
+      this.api.requests.map(request => request.query.get("limit")),
+      ["1"]
+    );
   }
 
   @test

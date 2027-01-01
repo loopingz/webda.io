@@ -218,8 +218,10 @@ each). A label field must hold label-compatible values; resources created with k
 by a query on them.
 
 Each page of a query lists the resources of the model, 500 per request to the API server, or the ones a `=` or `IN` on
-its `labelFields` keeps: a page costs the whole list, whatever its `LIMIT`. The query of a client is refused with a
-`400` when that list holds more resources than its [limits](../core/Stores.md#work-done-for-a-client-query) let it read (`maxItems`), or takes longer than
+its `labelFields` keeps: a page costs the whole list, whatever its `LIMIT`. For the query of a client, the resources
+listed count in its [limits](../core/Stores.md#work-done-for-a-client-query), which the queries of a request share, and
+the pages a request reads of one query list once. The query is refused with a `400` when its list goes past what is
+left of `maxItems`, or takes longer than
 `maxTime`: a list cannot be continued from where it stopped. Filter on a label field to shorten it.
 
 ### KubernetesOperator (reconcile models)

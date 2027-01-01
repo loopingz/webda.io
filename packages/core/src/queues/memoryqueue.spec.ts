@@ -405,6 +405,36 @@ class MemoryQueueTest extends QueueTest {
   }
 
   @test
+  async theConsumerEndsWithTheReceivesOfItsAdditionalConsumers() {
+    const queue: Queue = new MemoryQueue("ending", { maxConsumers: 2, idleDelayer: { type: "linear", interval: 10 } });
+    queue.initMetrics();
+    queue.deleteMessage = async () => {};
+    let calls = 0;
+    let receiving = 0;
+    queue.receiveMessage = async () => {
+      const call = ++calls;
+      receiving++;
+      try {
+        if (call === 1) return [{ ReceiptHandle: "m1", Message: {} }];
+        // The additional consumer started by the first message waits for the next one
+        if (call === 2) await this.sleep(200);
+        return [];
+      } finally {
+        receiving--;
+      }
+    };
+    const consumer = queue.consume(async () => {});
+    await this.sleep(50);
+    const start = Date.now();
+    await consumer.cancel();
+    assert.ok(Date.now() - start < 100, "the cancel does not wait for a receive");
+    assert.strictEqual(receiving, 1);
+    // A receive still in progress would take a message sent to the next consumer of the queue
+    await consumer;
+    assert.strictEqual(receiving, 0);
+  }
+
+  @test
   async additionalConsumerStaysWhileMessagesArrive() {
     // The first message starts a second consumer: it keeps receiving until a receive comes back empty
     const received: number[] = [];

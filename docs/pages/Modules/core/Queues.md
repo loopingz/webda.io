@@ -72,6 +72,8 @@ visibility timeout ends.
 
 - The receive in progress is not waited for. Once the queue service is stopping, the messages it returns are not
   processed: they are given back to the queue, or delivered again after their visibility timeout.
+- The promise of the consumer resolves once its receives in progress are over. Await it before you consume the
+  queue with another callback: until then a message can still go to the former one.
 - A callback can cancel its own consumer: the cancel does not wait for that callback.
 - Give the process more than `stopTimeout` to stop (`terminationGracePeriodSeconds` on Kubernetes), or a long
   callback is killed before the wait ends.

@@ -290,6 +290,8 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
    *
    * Cancelling the consumer stops the receives, then waits for the messages being processed, for the `stopTimeout`
    * application parameter at most: the application can stop once the cancel is done.
+   * The promise of the consumer resolves once its receives in progress ended: await it before consuming the queue
+   * with another callback.
    * @param callback - the callback function
    * @param eventPrototype - the event prototype
    * @returns the result
@@ -337,7 +339,15 @@ abstract class Queue<T = any, K extends QueueParameters = QueueParameters> exten
         });
       }
     };
-    return new CancelableLoopPromise(parentQueueCallback, async () => {
+    const mainLoop = async (canceller: () => Promise<void>) => {
+      await parentQueueCallback(canceller);
+      if (state.cancelled) {
+        // The consumer ends with its last receive: one of the additional consumers still running would take the
+        // messages sent after, for a callback that its caller believes ended
+        await Promise.allSettled([...consumers]);
+      }
+    };
+    return new CancelableLoopPromise(mainLoop, async () => {
       // Stop waiting for the next receive
       state.cancelled = true;
       if (idle) {

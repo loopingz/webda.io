@@ -3267,6 +3267,13 @@ types only: a type that no service of the configuration names is not imported wh
 
 See [BootCache](../Concepts/Application.md#bootcache-cold-boot-precomputation).
 
+### `stopTimeout: 0` of a `WorkflowService`
+
+The services inherit the application parameters, so an application `stopTimeout: 0` (wait without limit) was also the
+`stopTimeout` of its `WorkflowService`, where 0 meant no wait: the running attempts were aborted at once when the
+application stopped, and ran again once their lease expired. 0 now means the same for both: the service waits for its
+running attempts without limit. Set a `stopTimeout` on the service itself to bound that wait.
+
 ## Name of an uploaded file
 
 The direct upload of a binary (`POST /<models>/{uuid}/<attribute>`) reads the name, the media type and the size of the

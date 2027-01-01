@@ -143,7 +143,7 @@ The parameters of the `Webda/WorkflowService`:
 | `maxSteps` | number | `100000` | Maximum number of steps of an instance since its start: a statement, a turn of a loop, a branch |
 | `pollInterval` | number | `1000` | Interval between two polls of the worker (ms) |
 | `signalTtl` | string | `"1d"` | How long a signal sent before any wait is kept (Duration syntax) |
-| `stopTimeout` | number | `30000` | Grace period of stop() for the running attempts (ms), then they are aborted and their outcome dropped |
+| `stopTimeout` | number | `30000` | Grace period of stop() for the running attempts (ms), then they are aborted and their outcome dropped. `0` waits for them without limit, as the `stopTimeout` of the application does |
 | `storedWorkflowRole` | string | `"workflow-admin"` | Role needed to create, update or delete a stored workflow |
 | `sweepInterval` | number | `60000` | Interval of the recovery sweep (ms): an active instance not updated for this long and without a live task is replayed |
 | `syncInterval` | number | `60000` | Without `syncPubSub`, interval between two reloads of the stored workflows (ms) |

@@ -23,7 +23,7 @@ import {
   WebdaError,
   type OperationContext
 } from "@webda/core";
-import { Duration } from "@webda/utils";
+import { Duration, settledWithin } from "@webda/utils";
 import { createHash, randomUUID } from "node:crypto";
 import {
   BUILTINS,
@@ -272,7 +272,8 @@ export class WorkflowServiceParameters extends ServiceParameters {
    */
   sweepInterval: number;
   /**
-   * Grace period of stop() for the running attempts (ms), then they are aborted and their outcome dropped
+   * Grace period of stop() for the running attempts (ms), then they are aborted and their outcome dropped. `0` waits
+   * for them without limit, as the `stopTimeout` of the application does
    * @default 30000
    */
   stopTimeout: number;
@@ -648,8 +649,8 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
   /**
    * Stop the worker loop
    *
-   * Running attempts get `stopTimeout` to finish, then they are aborted and their outcome dropped: their lease
-   * expires and another worker runs them again.
+   * Running attempts get `stopTimeout` to finish (no limit when it is 0), then they are aborted and their outcome
+   * dropped: their lease expires and another worker runs them again.
    * @override
    */
   async stop(): Promise<void> {
@@ -668,12 +669,7 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     this.syncConsumer = undefined;
     // A poll in flight may still start executions
     await this.pollPromise;
-    let timer: NodeJS.Timeout | undefined;
-    const grace = new Promise<void>(resolve => {
-      timer = setTimeout(resolve, this.parameters.stopTimeout);
-    });
-    await Promise.race([Promise.allSettled([...this.executions]), grace]);
-    clearTimeout(timer);
+    await settledWithin([...this.executions], this.parameters.stopTimeout);
     for (const attempt of this.running.values()) {
       attempt.controller.abort(DROPPED);
     }

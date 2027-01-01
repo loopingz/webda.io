@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { getMachineId } from "../core/hooks.js";
 import type { BootCacheMeta, CachedModule, Configuration } from "./iconfiguration.js";
 
@@ -186,6 +186,43 @@ export function computeActiveModdas(
 }
 
 /**
+ * The real path of a file or a folder: the same directory can be given under several forms (a link, `/tmp` on
+ * macOS, a short name on Windows), and the files found by walking the dependencies are given by their real path
+ * @param path - a path
+ * @returns its real path, the path itself when it does not exist
+ */
+function realPath(path: string): string {
+  try {
+    return realpathSync.native(path);
+  } catch {
+    return resolve(path);
+  }
+}
+
+/**
+ * The form of a path in a boot cache: relative to the application, with `/` whatever the platform
+ * @param appPath - application root directory
+ * @param file - a file, absolute or relative to the application
+ * @returns the path to store
+ */
+export function toBootCachePath(appPath: string, file: string): string {
+  const root = realPath(appPath);
+  return relative(root, realPath(resolve(root, file)))
+    .split(sep)
+    .join("/");
+}
+
+/**
+ * The file a path of a boot cache stands for, see {@link toBootCachePath}
+ * @param appPath - application root directory
+ * @param stored - the stored path
+ * @returns the absolute path, from the real path of the application
+ */
+export function fromBootCachePath(appPath: string, stored: string): string {
+  return resolve(realPath(appPath), stored);
+}
+
+/**
  * Compute a deterministic SHA-256 fingerprint over all watched input files, deployment name, and Node version.
  * Returns `undefined` if any watched file no longer exists.
  *
@@ -202,7 +239,7 @@ export function computeBootCacheFingerprint(
   const hash = createHash("sha256");
   hash.update(`v${BOOT_CACHE_VERSION}\0${process.version}\0${deployment}\0`);
   for (const rel of [...inputs].sort()) {
-    const abs = resolve(appPath, rel);
+    const abs = fromBootCachePath(appPath, rel);
     if (!existsSync(abs)) {
       return undefined;
     }
@@ -281,7 +318,7 @@ export function collectBootCacheInputs(
     if (!file) return;
     const abs = isAbsolute(file) ? file : resolve(appPath, file);
     if (existsSync(abs)) {
-      inputs.add(relative(appPath, abs));
+      inputs.add(toBootCachePath(appPath, abs));
     }
   };
   add(configFile);

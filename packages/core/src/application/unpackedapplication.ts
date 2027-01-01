@@ -11,9 +11,11 @@ import {
   collectBootCacheInputs,
   computeBootCacheFingerprint,
   createBootCacheMeta,
+  fromBootCachePath,
   loadBootCache,
   removeMachineRegistryKey,
-  saveBootCache
+  saveBootCache,
+  toBootCachePath
 } from "./bootcache.js";
 import {
   type CachedModule,
@@ -166,7 +168,7 @@ export class UnpackedApplication extends Application {
       fingerprint,
       deployment,
       inputs,
-      moduleFiles: (this.moduleFiles ?? []).map(file => relative(this.applicationPath, file)),
+      moduleFiles: (this.moduleFiles ?? []).map(file => toBootCachePath(this.applicationPath, file)),
       ...(machineRegistryKey ? { machineRegistryKey } : {}),
       meta,
       configuration
@@ -253,7 +255,7 @@ export class UnpackedApplication extends Application {
         this.loadedBootCache = cached;
         this.baseConfiguration = cached.configuration;
         this.baseConfiguration.cachedModules!.bootCache = cached.meta;
-        this.moduleFiles = cached.moduleFiles.map(moduleFile => resolve(this.applicationPath, moduleFile));
+        this.moduleFiles = cached.moduleFiles.map(moduleFile => fromBootCachePath(this.applicationPath, moduleFile));
         if (cached.machineRegistryKey) {
           this.baseConfiguration.services!.Registry.persistence.key = getMachineId();
         }

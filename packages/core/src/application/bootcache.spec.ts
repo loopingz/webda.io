@@ -13,8 +13,10 @@ import {
   computeActiveModdas,
   computeBootCacheFingerprint,
   createBootCacheMeta,
+  fromBootCachePath,
   loadBootCache,
-  saveBootCache
+  saveBootCache,
+  toBootCachePath
 } from "./bootcache.js";
 import { Application } from "./application.js";
 import { ConfigurationService } from "../configurations/configuration.service.js";
@@ -316,7 +318,9 @@ class BootCacheTest {
    * Build and load the cache of an application with a deployment
    */
   async checkCachedDeployment() {
-    const dir = realpathSync(this.makeDir());
+    // The path the system gives, not its real one (a link on macOS, a short name on Windows): the files found
+    // through their real path are still the ones of the application
+    const dir = this.makeDir();
     const write = (file: string, content: any) => {
       mkdirSync(dirname(join(dir, file)), { recursive: true });
       writeFileSync(join(dir, file), JSON.stringify(content));
@@ -352,6 +356,16 @@ class BootCacheTest {
       "webda.module.json"
     ]);
     assert.deepStrictEqual(first.moduleFiles, ["webda.module.json"]);
+    // The module files are restored as they are found: by their real path
+    const real = realpathSync.native(dir);
+    assert.strictEqual(toBootCachePath(dir, join(real, "deployments", "prod.json")), "deployments/prod.json");
+    assert.strictEqual(fromBootCachePath(dir, "deployments/prod.json"), join(real, "deployments", "prod.json"));
+    // One that is outside the application, and one that does not exist
+    assert.strictEqual(
+      toBootCachePath(dir, join(dirname(real), "other", "webda.module.json")),
+      "../other/webda.module.json"
+    );
+    assert.strictEqual(toBootCachePath(join(dir, "missing"), "file.json"), "file.json");
     // The default key of the Registry is the id of the machine: each machine that loads the cache has its own
     assert.strictEqual(first.machineRegistryKey, true);
     assert.deepStrictEqual(first.configuration.services.Registry.persistence, { path: ".registry" });
@@ -362,6 +376,7 @@ class BootCacheTest {
     assert.strictEqual(cached.getConfiguration().services.Registry.persistence.key, getMachineId());
     assert.deepStrictEqual(cached.getDeployment()?.units, deployment.units);
     assert.strictEqual(cached.deploymentFile, join(dir, "deployments/prod.json"));
+    assert.deepStrictEqual((cached as any).moduleFiles, [join(real, "webda.module.json")]);
     assert.strictEqual(cached.getProductionModules({}), cached.getConfiguration().cachedModules);
     // Built again from the cache, it watches the same files
     const second = await cached.buildBootCache();

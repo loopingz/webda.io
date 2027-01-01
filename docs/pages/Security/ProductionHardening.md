@@ -50,9 +50,9 @@ disallow privilege escalation and use the `RuntimeDefault` seccomp profile.
 
 ## 3. HTTP Transport
 
-- **Keep connection & body limits enabled**: `HttpServer` defaults to `maxConnections: 1000`, `requestLimit: "10mb"`,
+- **Keep connection & body limits enabled**: `HttpServer` defaults to `maxConnections: 1000`, `requestLimit: "10M"`,
   `connectionTimeout: 300000`, and `maxRequestsPerSocket: 10000`. Tune `maxConnections` for your instance size (set `0`
-  only if an upstream proxy strictly bounds concurrency).
+  only if an upstream proxy strictly bounds concurrency; see [HttpServer](./HttpServer.md)).
 - **Serve over TLS**: over HTTPS, directly or behind a proxy of `trustedProxies`, `HttpServer` adds
   `Strict-Transport-Security` to `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN` and
   `Referrer-Policy`, which it always sends. See [Response headers](./HttpServer.md#response-headers).
@@ -62,7 +62,8 @@ disallow privilege escalation and use the `RuntimeDefault` seccomp profile.
 - **Set the public addresses**: `EmailPasswordProvider.baseUrl` is required to send any mail, and `OAuthServer.issuer`
   to answer a request that is not for a loopback host. A link is never built from the `Host` header of a request.
 - **Keep scrypt password hashing**: `Password` hashes with scrypt (`cost: 15, parallelization: 3`) off the event loop
-  and enforces a 1,024-byte ceiling to prevent KDF DoS.
+  and enforces a 1,024-byte ceiling to prevent KDF DoS: a longer password is refused when set and never matches,
+  without a hash being computed.
 - **Enforce MFA for privileged accounts**: add the `Webda/MFA` behavior (TOTP or SMS) to the user model. Adding an
   identity or an address to an account, or abandoning it, asks for a login younger than
   `Authentication.reauthMaxAge` (`300` seconds). See [Authentication](./Authentication.md) and
@@ -103,8 +104,9 @@ The bans and the counters of Fail2Ban are shared with `banStorage: "store"`, see
 ## 7. Cloud Storage
 
 - **Storage endpoint allowlists**: When using S3 (`@webda/aws`) or GCS (`@webda/gcp`) with custom endpoints
-  (MinIO, R2, custom domains), configure `allowedEndpoints` explicitly — Webda refuses untrusted endpoint URLs by
-  default to prevent SSRF and credential leakage.
+  (MinIO, R2, custom domains), configure `allowedEndpoints` explicitly — a content URL can only select, with
+  `?endpoint=`, an endpoint listed there (by default the service's own `endpoint` only), to prevent SSRF and
+  credential leakage.
 - **End-to-end encrypted fields**: for data the server itself must never read, use
   [Sealed Fields](../Concepts/Models/SealedFields.md) (`@webda/sealed-client`).
 

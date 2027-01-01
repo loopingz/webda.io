@@ -217,7 +217,7 @@ export async function loadFuzzTargets() {
           const matched = rx.test(candidate);
           assert.strictEqual(typeof matched, "boolean");
         } catch (err) {
-          assert.ok(err instanceof Error);
+          assert.ok(err instanceof utils.SafeRegExpBudgetError, `Unexpected error of a test: ${err}`);
         }
       }
     },
@@ -232,10 +232,10 @@ export async function loadFuzzTargets() {
       }),
       run: input => {
         const { pattern, candidate } = /** @type {any} */ (input);
-        const rx = hawk.useKeyPattern(pattern);
-        if (rx) {
-          const matched = rx.test(candidate);
-          assert.strictEqual(typeof matched, "boolean");
+        for (const origin of [false, true]) {
+          if (hawk.useKeyPattern(pattern, origin)) {
+            assert.strictEqual(typeof hawk.matchesKeyPattern(pattern, candidate, origin), "boolean");
+          }
         }
         try {
           hawk.compileKeyPattern(pattern);

@@ -310,7 +310,13 @@ class Card extends UuidModel {
 }
 ```
 
-It applies to class instances such as models, and to the input of the operations of a model: the object read from a request is not an instance of the model, its top-level fields are masked with the `@Masked` fields of the model of the operation. Any other plain object argument is masked on its key names only.
+What is masked depends on what the argument is when the operation is called:
+
+- an instance of a class, a model or not, at any depth of the arguments: its `@Masked` fields are masked with their pattern;
+- the input of an operation of a model (create, update, patch, an `@Operation` method of the model): the object read from a request is not an instance of the model, so its top-level fields are masked with the `@Masked` fields of the model of the operation. The objects below it are plain objects;
+- any other plain object, at any depth: only its key names are read (`password`, `secret`, `token`, `credential`, `authorization`), and a `SecretString` value is always masked.
+
+So `@Masked` on the class that types the input of an operation of a service does **not** mask that input: the argument read from a request is a plain object, not an instance of the class, and a service operation has no model to take the fields from. A `cardNumber` or a `pin` field of such an input appears as sent in the `DryRunResult`, the operation events and their logs. For these inputs, type the field as a `SecretString`, name it so that its key is recognised, or make the operation one of a model.
 
 An operation receives the properties of its input schema as separate arguments, and each one is masked as the value of the key it stands for, with what it contains, on every transport:
 

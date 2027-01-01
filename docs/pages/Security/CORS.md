@@ -78,6 +78,8 @@ The `Origin` header is sent by any caller, so a pattern is evaluated in a time p
 repeats, and an origin longer than 512 characters is refused. In exchange a pattern has no backreference (`\\1`),
 lookahead, lookbehind (`(?!`, `(?<=`) nor word boundary (`\\b`): one that has is ignored, with a warning that names what
 is not supported, like any entry that cannot be read.
+A pattern that would still need more than a million steps on an origin (3 ms), by repeating a repeated group hundreds
+of times, does not match it, with a warning.
 
 ### Any origin
 

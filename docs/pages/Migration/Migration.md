@@ -137,12 +137,12 @@ application before its first deployment:
 | **Crypto** | `CryptoService.legacyTokens` | `true` | Set `false` once the tokens and HMACs issued by the earlier version are not needed any more: they are refused at once. An application that starts on Webda 4 sets it from its first start. |
 | **Crypto** | `CryptoService.legacyEncryption` | `true` | Set `false` once no instance of the earlier version runs and `webda crypto reencrypt` completed. An application that starts on Webda 4 sets it from its first start. |
 | **Auth** | `Authentication.compatibility.v3` | `{ "v3": true }` | Set `{ "v3": false }` once the report of `webda auth migrate` is clean, see [the migration of the authentication data](./Authentication-v3-to-v4.md). An application that starts on Webda 4 sets it from its first start. |
-| **HTTP Server** | `HttpServer.maxConnections` | `1000` | Caps concurrent connections per process; set `0` to disable the cap. |
+| **HTTP Server** | `HttpServer.maxConnections` | `1000` | Caps concurrent connections per process; set `0` to disable the cap. See [HttpServer](../Security/HttpServer.md). |
 | **Containers** | `ContainerDeployer.user` | not set: the user of the base image, `root` for the default `node:26-slim` | Set `"1000:1000"` (the `node` user of the Node.js images) to run the image as a user that is not `root`. |
-| **Cloud Storage** | `S3Binary` / `StorageService` `allowedEndpoints` | Fail-closed (empty) | Custom S3/GCS endpoints must be listed explicitly in `allowedEndpoints` to prevent SSRF/credential leakage. |
+| **Cloud Storage** | `S3Binary` / `Storage` `allowedEndpoints` | The `endpoint` of the service only | An endpoint a content URL selects with `?endpoint=` must be listed in `allowedEndpoints`, to prevent SSRF/credential leakage. |
 | **OIDC** | `OIDCVerifier` `jwks_uri` | `https://`, or `http://` for a loopback host | Nothing to set. An `http://` `jwks_uri` is accepted for `localhost`, `127.0.0.1` and `[::1]`, whatever the scheme of the issuer, and refused for any other host. |
 | **HTTP Server** | `HttpServer.trustedProxies` | `[]` | List the proxies in front of the application: a request with `X-Forwarded-*` headers from another address is answered `400`, it is not served with the headers ignored. |
-| **Passwords** | `Password` max byte length | `1024` bytes (`72` for bcrypt) | Rejects oversized passwords before KDF execution to prevent CPU/memory DoS. |
+| **Passwords** | `Password` max byte length | `1024` bytes (`72` to set one with bcrypt) | Rejects oversized passwords before KDF execution to prevent CPU/memory DoS. |
 
 The model that holds the keys of the `CryptoService` is `Webda/RegistryEntry`: map it to a store that every instance
 reaches.
@@ -1150,6 +1150,50 @@ validation](../Concepts/Operations.md#time-of-the-validation).
 
 Over gRPC, a Markdown text the server had no time to parse is `UNAVAILABLE` with its message, it was `INTERNAL`; over MCP the
 error is `BUSY`, with its message.
+
+## API key patterns, storage endpoints, password length and protected list items
+
+### Patterns of the API keys and of the CORS origins
+
+The patterns of an API key (`permissions`, `regexp://` origins of `@webda/hawk`) and the `regex:` entries of `website`
+are evaluated by `SafeRegExp`. A test is now given up after a number of steps, and does not match: a million for a URL
+or a `website` origin (3 ms), 50 000 for the origin of a key (0.2 ms). An ordinary pattern needs a few thousand; one
+that repeats a repeated group hundreds of times (`([a-z]*){600}`) is given up on a long value, with a warning in the
+logs: write it without the outer repetition. Also:
+
+- an origin longer than 512 characters matches no key, as for `website`;
+- an owner has at most 20 API keys: the creation of the next one answers `400`. Raise `maxKeysPerOwner` on the `Hawk`
+  service, or set it to `0`, when your users need more; the keys created without an owner are not counted;
+- a pattern that repeats, thousands of times, groups that read nothing (`(()()()){0,4000}`) is refused when written.
+
+Code that calls `SafeRegExp.test()` itself catches `SafeRegExpBudgetError` and refuses the value, or sets `maxSteps`.
+
+### Endpoint selected by a content URL
+
+`s3://bucket/key?endpoint=...` and `gs://bucket/key?endpoint=...` are refused with a `400` unless the endpoint is the
+`endpoint` of the `S3Binary` or `Storage` service, or is listed in its `allowedEndpoints` (compared after trimming
+trailing slashes).
+`S3Binary` accepted any `http(s)` endpoint when `allowedEndpoints` was not set, and `Storage` had no such parameter: the
+requests sent to the endpoint carry the credentials of the service. List the endpoints your URLs select:
+
+```json
+{ "type": "Webda/S3Binary", "bucket": "photos", "allowedEndpoints": ["http://127.0.0.1:9000"] }
+```
+
+### Length of a password
+
+A password over 1024 bytes (UTF-8) is refused when set (`400`, `PASSWORD_POLICY`), before the policy reads it, and
+never matches when verified: nothing is hashed for it, for an account that exists or not. With
+`hashing.algorithm: "bcrypt"` a new password has at most 72 bytes, what bcrypt reads; a stored bcrypt hash is still
+verified with a longer candidate, up to 1024 bytes. A user whose password is longer than 1024 bytes resets it.
+
+### Items of a list that hold `@serverOnly` or `@readOnly` values
+
+An update or a patch replaced a list by the one of the client, and what its items held in `@serverOnly` or `@readOnly`
+properties was erased. An item now keeps what the stored item at the same place holds (with the same `uuid` or `id` when
+the items declare one), and a list that removes, moves or replaces a stored item holding such a value answers `400`.
+Clients that reorder such a list, or delete from it, need an operation of yours that writes the model. See
+[Security](../Security/Security.md).
 
 ## Bodies that cannot be read
 

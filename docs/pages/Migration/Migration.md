@@ -3301,6 +3301,34 @@ application parameter at most (30 seconds by default, `0` for no limit), then lo
 `messages are still being processed <n>ms after the consumer was cancelled` and go on, as a polled consumer does.
 The message of a callback that was left is delivered again by its broker.
 
+### `Core.stop()` cancels the consumers first
+
+Only the signal handler of the command line (SIGINT, SIGTERM) cancelled the consumers of the queues and the servers
+before it stopped the application. A `Core.stop()` called by your code (a test, an embedded application, a Lambda
+extension) cancelled nothing, and stopped the queue services beside the consumers and the crons still using them.
+`Core.stop()` now works in three steps, each one once the former is over:
+
+1. it cancels the interruptable processes: the ones registered with `registerInteruptableProcess()` and **every
+   `CancelablePromise` and `CancelableLoopPromise` of the process** (`Queue.consume()`, `PubSubService.consume()`,
+   `CronService.work()`, the HTTP server). A consumer waits there for its callbacks in progress;
+2. it stops the services that are not stores;
+3. it stops the stores.
+
+- The promise of a cancelled `CancelablePromise` is rejected with `"Cancelled"`: catch it where your code keeps one
+  and calls `Core.stop()` itself. A process that runs several `Core` shares these promises: stopping one cancels the
+  consumers of the others.
+- `CronService` declares with `getStopTimeout()` the time it waits for its runs, and a cancelled consumer is given
+  as long: the application waits 5 seconds more than they do, so they report the work they left
+  (`<n> cron run(s) still in progress`, `messages are still being processed`) where the application used to log
+  `did not stop within 30000ms` at the same instant.
+- **Worst case with the defaults** (`stopTimeout` of 30 seconds): 35 seconds for the consumers, 35 seconds for the
+  services (a `CronService` or a `WorkflowService` that waits for its work; more for a `ClusterService` with a long
+  lease), 30 seconds for the stores, so **100 seconds** when a callback, a service and a store all hang, where it was
+  65 seconds. A shutdown where nothing hangs takes the time of the work in progress. Lower `stopTimeout` when your
+  platform kills the process sooner (`terminationGracePeriodSeconds` of Kubernetes is 30 seconds by default).
+
+See [`stop()`](../Modules/core/Lifecycle.md#5-stop-promisevoid).
+
 ## Name of an uploaded file
 
 The direct upload of a binary (`POST /<models>/{uuid}/<attribute>`) reads the name, the media type and the size of the

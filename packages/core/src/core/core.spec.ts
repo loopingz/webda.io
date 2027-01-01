@@ -8,7 +8,7 @@ import { useApplication } from "../application/hooks.js";
 import { installConfigurationFactories } from "../application/application.js";
 import { BinaryService } from "../services/binary.service.js";
 import { ServiceParameters } from "../services/serviceparameters.js";
-import { JSONUtils, State } from "@webda/utils";
+import { CancelablePromise, JSONUtils, State } from "@webda/utils";
 import { vi } from "vitest";
 import { MemoryRepository, Model, useRepository } from "@webda/models";
 import { MemoryStore } from "../stores/memory.service.js";
@@ -527,6 +527,56 @@ class CoreTest extends WebdaInternalTest {
       ].sort()
     );
     assert.strictEqual(State.getCurrentState(this.webda), "stopped");
+  }
+
+  @test
+  async stopCancelsTheConsumersBeforeItStopsTheServices() {
+    const order: string[] = [];
+    const services = this.webda.getServices();
+    const names = Object.keys(services).filter(name => services[name]);
+    for (const name of names) {
+      Object.defineProperty(services[name], "stop", {
+        value: async () => void order.push(services[name] instanceof Store ? "store" : "service"),
+        configurable: true
+      });
+    }
+    // A direct stop, without the signal handler of the command line: the consumer of a queue
+    const consumer = new CancelablePromise<void>(undefined, async () => {
+      // Its callback in progress still uses the services
+      await new Promise(resolve => setTimeout(resolve, 20));
+      order.push("consumer");
+    });
+    const cancelled = assert.rejects(consumer, /Cancelled/);
+    // One that never ends gets the time it waits for its callbacks, and the margin
+    const stuck = new CancelablePromise<void>(undefined, () => new Promise<void>(() => {}));
+    const logs: any[][] = [];
+    this.stub(this.webda, "log").callsFake((...args: any[]) => void logs.push(args));
+    const parameters: any = this.webda.getParameters();
+    const former = parameters.stopTimeout;
+    vi.useFakeTimers();
+    try {
+      parameters.stopTimeout = 30;
+      const stop = this.webda.stop();
+      await vi.advanceTimersByTimeAsync(20);
+      await cancelled;
+      // The services wait for every consumer
+      assert.deepStrictEqual(order, ["consumer"]);
+      await vi.advanceTimersByTimeAsync(30 + STOP_MARGIN - 21);
+      assert.deepStrictEqual(order, ["consumer"]);
+      await vi.advanceTimersByTimeAsync(1);
+      await stop;
+      assert.deepStrictEqual([...new Set(order)], ["consumer", "service", "store"]);
+      assert.deepStrictEqual(
+        logs.filter(args => args[0] === "ERROR").map(args => args[1]),
+        [
+          `An interruptable process was not cancelled within ${30 + STOP_MARGIN}ms (the 30ms it gives its work and ${STOP_MARGIN}ms): the shutdown goes on without it`
+        ]
+      );
+    } finally {
+      vi.useRealTimers();
+      parameters.stopTimeout = former;
+      CancelablePromise.unregisterInteruptableProcess(stuck);
+    }
   }
 
   @test

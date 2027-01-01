@@ -778,12 +778,16 @@ class CronExecutionTest extends WebdaApplicationTest {
       await vi.waitFor(() => assert.strictEqual(late.tasksOf("9 * * * *").length, 1));
       const run = late.tasksOf("9 * * * *")[0].cb();
       parameters.stopTimeout = 20;
+      // What the application is told, so that it waits a little longer than the service does
+      assert.strictEqual(late.getStopTimeout(), 20);
       await late.stop();
       assert.strictEqual(finished, 1);
       assert.deepStrictEqual(logs, [
         "1 cron run(s) still in progress 20ms after the stop (stopTimeout): the service stops without them"
       ]);
       await run;
+      parameters.stopTimeout = undefined;
+      assert.strictEqual(late.getStopTimeout(), 30000);
     } finally {
       parameters.stopTimeout = stopTimeout;
       await cluster.stop();

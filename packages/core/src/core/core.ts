@@ -10,7 +10,7 @@ import * as WebdaError from "../errors/errors.js";
 import { Store } from "../stores/store.js";
 import PubSubService from "../queues/pubsubservice.js";
 import { Logger } from "../loggers/ilogger.js";
-import { getUuid, State, StateOptions, CustomConstructor } from "@webda/utils";
+import { CancelablePromise, getUuid, State, StateOptions, CustomConstructor } from "@webda/utils";
 import { ICore, AbstractService, OperationDefinitionInfo, type ConfigurationUpdateResult } from "./icore.js";
 import { emitCoreEvent } from "../events/events.js";
 import { logOperationRules, verifyOperationRules, type OperationRule } from "./operationrules.js";
@@ -1422,11 +1422,18 @@ export class Core implements ICore {
   /**
    * Stop all services
    *
-   * Every interruptable process is cancelled and every service is stopped, whatever fails: a failure is logged and
-   * does not keep the others from stopping. The stores are stopped once the other services are, as they are
-   * initialized before them: a service can still write while it stops. Each of them has the `stopTimeout` application
-   * parameter to end (30 seconds by default): the shutdown goes on without one that takes longer. A service whose
-   * `getStopTimeout()` declares a longer wait has it, and {@link STOP_MARGIN} more.
+   * In three steps, each one once the former is over, whatever fails (a failure is logged and does not keep the
+   * others from stopping):
+   * 1. the interruptable processes are cancelled: the ones registered with `registerInteruptableProcess` and every
+   *    `CancelablePromise` of the process (the consumers of the queues, the servers), as the command line does on a
+   *    signal. A consumer waits for its callbacks in progress, which still use the services;
+   * 2. the services that are not stores are stopped;
+   * 3. the stores are stopped, as they are initialized before the other services: a service can still write while
+   *    it stops.
+   *
+   * Each of them has the `stopTimeout` application parameter to end (30 seconds by default): the shutdown goes on
+   * without one that takes longer. What waits that long for its own work (a cancelled consumer, a service whose
+   * `getStopTimeout()` declares it) has {@link STOP_MARGIN} more, so that it is the one to report what it left.
    */
   @CoreState({ start: "stopping", end: "stopped" })
   async stop() {
@@ -1445,17 +1452,18 @@ export class Core implements ICore {
         )
       );
     const isStore = (name: string) => services[name] instanceof Store;
-    await Promise.all([
-      // Stop all interuptables
-      ...[...useInstanceStorage().interruptables!.values()].map(interruptable =>
+    const stopTimeout = this.getParameters().stopTimeout ?? 30000;
+    await Promise.all(
+      [...new Set([...useInstanceStorage().interruptables!, ...CancelablePromise.promises])].map(interruptable =>
         this.stopWithin(
           () => interruptable.cancel(),
           "Cannot cancel an interruptable process",
-          "An interruptable process was not cancelled"
+          "An interruptable process was not cancelled",
+          stopTimeout
         )
-      ),
-      stopAll(Object.keys(services).filter(name => !isStore(name)))
-    ]);
+      )
+    );
+    await stopAll(Object.keys(services).filter(name => !isStore(name)));
     await stopAll(Object.keys(services).filter(isStore));
   }
 

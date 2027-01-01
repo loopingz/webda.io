@@ -540,6 +540,14 @@ class CronService extends Service {
   }
 
   /**
+   * The runs in progress have the `stopTimeout` application parameter to end
+   * @override
+   */
+  getStopTimeout(): number {
+    return useCore().getParameters().stopTimeout ?? 30000;
+  }
+
+  /**
    * Stop running the crons
    *
    * No other tick starts, and the runs in progress are waited for, for the `stopTimeout` application parameter at
@@ -551,7 +559,7 @@ class CronService extends Service {
     this.unregisterLeader = undefined;
     // The deregistration is queued: stop the tasks now
     this.stopTasks();
-    const timeoutMs = useCore().getParameters().stopTimeout ?? 30000;
+    const timeoutMs = this.getStopTimeout();
     if (!(await settledWithin(this.inProgress, timeoutMs))) {
       this.log(
         "ERROR",

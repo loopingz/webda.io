@@ -200,34 +200,39 @@ function holdsProtectedValue(stored: any, schema: any, root: any): boolean {
  * @param name - the attribute holding the list, for the error
  * @param given - the list of the client
  * @param stored - the stored value
- * @param schema - the schema of the list
- * @param root - the schema holding the definitions
- * @returns the items to follow, each with its stored item and their schema
+ * @param schemas - the schemas of the list, each with the root holding its definitions
+ * @returns the items to follow, each with its stored item and their schemas
  * @throws BadRequest when a stored item that is not matched holds a value a client cannot write: it would be erased
  */
-function matchItems(name: string, given: any[], stored: any, schema: any, root: any): [any, any, any][] {
-  const matched: [any, any, any][] = [];
+function matchItems(name: string, given: any[], stored: any, schemas: [any, any][]): [any, any, [any, any][]][] {
+  const itemPairs = schemas.flatMap(([schema, root]) =>
+    branchesOf(schema, root)
+      .filter(branch => holdsAttributes(branch.items))
+      .map((branch): [any, any] => [branch.items, root])
+  );
+  if (!itemPairs.length) return [];
+  const declared = itemPairs.flatMap(([items, root]) =>
+    branchesOf(items, root).flatMap(branch => Object.keys(branch.properties ?? {}))
+  );
+  const key = ITEM_KEYS.find(candidate => declared.includes(candidate));
+  const matched: [any, any, [any, any][]][] = [];
   const kept: any[] = Array.isArray(stored) ? stored : [];
-  for (const node of branchesOf(schema, root).filter(branch => holdsAttributes(branch.items))) {
-    const declared = branchesOf(node.items, root).flatMap(branch => Object.keys(branch.properties ?? {}));
-    const key = ITEM_KEYS.find(candidate => declared.includes(candidate));
-    kept.forEach((item, index) => {
-      const written = given[index];
-      const same =
-        holdsAttributes(item) &&
-        holdsAttributes(written) &&
-        (key === undefined || storedValue(item, key) === written[key]);
-      if (same) {
-        matched.push([written, item, node.items]);
-      } else if (holdsProtectedValue(item, node.items, root)) {
-        throw new WebdaError.BadRequest(
-          `'${name}': the item ${index} holds values only the server writes, ` +
-            `it cannot be removed, moved or replaced by an update` +
-            (key ? ` (write it at the same place with the same '${key}')` : "")
-        );
-      }
-    });
-  }
+  kept.forEach((item, index) => {
+    const written = given[index];
+    const same =
+      holdsAttributes(item) &&
+      holdsAttributes(written) &&
+      (key === undefined || storedValue(item, key) === written[key]);
+    if (same) {
+      matched.push([written, item, itemPairs]);
+    } else if (itemPairs.some(([items, root]) => holdsProtectedValue(item, items, root))) {
+      throw new WebdaError.BadRequest(
+        `'${name}': the item ${index} holds values only the server writes, ` +
+          `it cannot be removed, moved or replaced by an update` +
+          (key ? ` (write it at the same place with the same '${key}')` : "")
+      );
+    }
+  });
   return matched;
 }
 
@@ -257,47 +262,62 @@ export function keepNestedProtected<T = any>(model: any, input: T, stored: any):
   } catch {
     // No metadata: nothing is known to be protected
   }
-  const roots = new Set<any>([...Object.values(schemas), ...serverOnlySchemas(model)]);
+  const roots: [any, any][] = [...new Set<any>([...Object.values(schemas), ...serverOnlySchemas(model)])].map(root => [
+    root,
+    root
+  ]);
   // Not recursive: the depth of the input is not limited by the stack
-  const pending: [input: any, stored: any, schema: any, root: any, top: boolean][] = [];
-  if (holdsAttributes(input) && holdsAttributes(stored)) {
-    roots.forEach(root => pending.push([input, stored, root, root, true]));
+  const pending: [input: any, stored: any, schemas: [any, any][], top: boolean][] = [];
+  const restore: (() => void)[] = [];
+  if (holdsAttributes(input) && holdsAttributes(stored) && roots.length) {
+    pending.push([input, stored, roots, true]);
   }
   while (pending.length) {
-    const [given, kept, schema, root, top] = pending.pop()!;
+    const [given, kept, pairs, top] = pending.pop()!;
+    const protectedNames = new Set<string>();
+    const children = new Map<string, [any, any][]>();
+    const addChild = (name: string, described: any, root: any) => {
+      let list = children.get(name);
+      if (!list) children.set(name, (list = []));
+      list.push([described, root]);
+    };
+    for (const [schema, root] of pairs) {
+      for (const node of branchesOf(schema, root)) {
+        const properties: Record<string, any> = node.properties ?? {};
+        for (const [name, property] of Object.entries<any>(properties)) {
+          if (isProtectedProperty(property)) {
+            protectedNames.add(name);
+          } else {
+            addChild(name, property, root);
+          }
+        }
+        if (holdsAttributes(node.additionalProperties)) {
+          Object.keys(given)
+            .filter(key => !Object.hasOwn(properties, key))
+            .forEach(name => addChild(name, node.additionalProperties, root));
+        }
+      }
+    }
+    for (const name of protectedNames) {
+      children.delete(name);
+      if (!top) {
+        const value = storedValue(kept, name);
+        restore.push(value !== undefined ? () => (given[name] = value) : () => delete given[name]);
+      }
+    }
     // What a value of the input holds is followed with its stored value: an object as is, a list item by item
-    const follow = (name: string, described: any) => {
+    for (const [name, childPairs] of children) {
       const value = given[name];
       if (holdsAttributes(value)) {
         const below = storedValue(kept, name);
-        if (holdsAttributes(below)) pending.push([value, below, described, root, false]);
+        if (holdsAttributes(below)) pending.push([value, below, childPairs, false]);
       } else if (Array.isArray(value)) {
-        for (const [item, keptItem, items] of matchItems(name, value, storedValue(kept, name), described, root)) {
-          pending.push([item, keptItem, items, root, false]);
+        for (const [item, keptItem, itemPairs] of matchItems(name, value, storedValue(kept, name), childPairs)) {
+          pending.push([item, keptItem, itemPairs, false]);
         }
-      }
-    };
-    for (const node of branchesOf(schema, root)) {
-      const properties: Record<string, any> = node.properties ?? {};
-      for (const [name, property] of Object.entries<any>(properties)) {
-        const isProtected = isProtectedProperty(property);
-        if (isProtected && !top) {
-          const value = storedValue(kept, name);
-          if (value !== undefined) {
-            given[name] = value;
-          } else {
-            delete given[name];
-          }
-        } else if (!isProtected) {
-          follow(name, property);
-        }
-      }
-      if (node.additionalProperties && typeof node.additionalProperties === "object") {
-        Object.keys(given)
-          .filter(key => !Object.hasOwn(properties, key))
-          .forEach(name => follow(name, node.additionalProperties));
       }
     }
   }
+  restore.forEach(apply => apply());
   return input;
 }

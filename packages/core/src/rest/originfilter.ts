@@ -161,7 +161,7 @@ export class CorsOriginFilter implements CORSFilter<IWebContext> {
   protected test(pattern: SafeRegExp, origin: string): boolean {
     try {
       return pattern.test(origin);
-    } catch (err) {
+    } catch (err: any) {
       useLog("WARN", `CORS origin 'regex:${pattern.source}' did not match: ${err.message}`);
       return false;
     }

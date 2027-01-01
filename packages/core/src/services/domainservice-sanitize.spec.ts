@@ -675,6 +675,68 @@ class DomainServiceSanitizeTest extends WebdaApplicationTest {
       ),
       { names: ["c"], pair: ["d", 2], plain: [{ label: "new" }], unknown: [{ a: 1 }] }
     );
+
+    // Split Input / ServerOnly schemas (as the compiler generates them): the key lives in Input while @serverOnly
+    // lives in ServerOnly, and a refused reorder must neither succeed nor mutate the input in place
+    class SplitBoard extends UuidModel {}
+    (SplitBoard as any).Metadata = {
+      Schemas: {
+        Input: {
+          properties: {
+            entries: {
+              type: "array",
+              items: { properties: { id: { type: "string" }, label: { type: "string" } } }
+            }
+          }
+        },
+        ServerOnly: {
+          properties: {
+            entries: {
+              type: "array",
+              items: { properties: { secret: { serverOnly: true } } }
+            }
+          }
+        }
+      }
+    };
+    const storedEntries = [
+      { id: "a", label: "A", secret: "s-a" },
+      { id: "b", label: "B", secret: "s-b" }
+    ];
+    assert.deepStrictEqual(
+      keepNestedProtected(
+        SplitBoard,
+        {
+          entries: [
+            { id: "a", label: "A2" },
+            { id: "b", label: "B2" }
+          ]
+        },
+        { entries: storedEntries }
+      ),
+      {
+        entries: [
+          { id: "a", label: "A2", secret: "s-a" },
+          { id: "b", label: "B2", secret: "s-b" }
+        ]
+      }
+    );
+    const reordered = {
+      entries: [
+        { id: "b", label: "B" },
+        { id: "a", label: "A" }
+      ]
+    };
+    assert.throws(
+      () => keepNestedProtected(SplitBoard, reordered, { entries: storedEntries }),
+      (err: Error) => refused(0, "entries")(err) && err.message.includes("with the same 'id'")
+    );
+    assert.deepStrictEqual(reordered, {
+      entries: [
+        { id: "b", label: "B" },
+        { id: "a", label: "A" }
+      ]
+    });
   }
 
   @test

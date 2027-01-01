@@ -1138,8 +1138,13 @@ export class WorkflowService<T extends WorkflowServiceParameters = WorkflowServi
     if (this.parameters.syncPubSub) {
       if (this.syncConsumer) return;
       const pubsub = useDynamicService<any>(this.parameters.syncPubSub);
-      this.syncConsumer = pubsub.consume(async (event: any) => {
+      const consumer = pubsub.consume(async (event: any) => {
         if (event?.workflow) await this.syncStored(String(event.workflow));
+      });
+      this.syncConsumer = consumer;
+      // Its cancel rejects it: unhandled, that rejection ends the application with the `exit` policy
+      consumer.catch?.((err: unknown) => {
+        if (err !== "Cancelled") this.log("ERROR", "Cannot follow the stored workflows of the other replicas", err);
       });
       pubsub.on("PubSub.MessagesMissed", reload);
       this.stopMissed = () => pubsub.off("PubSub.MessagesMissed", reload);

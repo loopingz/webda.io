@@ -12,6 +12,7 @@ import {
   useSystem
 } from "@webda/core";
 import { useRepository } from "@webda/models";
+import { CancelablePromise } from "@webda/utils";
 import * as assert from "assert";
 import { vi } from "vitest";
 import { flowVersion } from "./graph.js";
@@ -240,6 +241,47 @@ class StoredTest extends WorkflowTestBase {
     } finally {
       await other.stop();
       delete useCore().getServices()["Workflow2"];
+    }
+  }
+
+  @test
+  async theCancelOfTheSyncConsumerIsNotAnUnhandledRejection() {
+    let fail: (err: any) => void = () => {};
+    const pubsub: any = {
+      getName: () => "WorkflowSync",
+      consume: () => new CancelablePromise<void>((_resolve, reject) => (fail = reject)),
+      on: () => {},
+      off: () => {}
+    };
+    useCore().getServices()["WorkflowSync"] = pubsub;
+    const make = (name: string) =>
+      this.registerService(
+        new WorkflowService(name, new WorkflowServiceParameters().load({ worker: false, syncPubSub: "WorkflowSync" }))
+      );
+    const unhandled: any[] = [];
+    const listener = (reason: any) => void unhandled.push(reason);
+    process.on("unhandledRejection", listener);
+    const errors: any[][] = [];
+    try {
+      // The application cancels the consumers when it stops: with the `exit` policy an unhandled rejection ends it
+      const other = make("Workflow2");
+      other["startSync"]();
+      await other.stop();
+      // A consumer that fails is reported
+      const failing = make("Workflow3");
+      failing.log = ((...args: any[]) => void errors.push(args)) as any;
+      failing["startSync"]();
+      fail(new Error("broker down"));
+      await new Promise(resolve => setTimeout(resolve, 20));
+      assert.deepStrictEqual(unhandled, []);
+      assert.deepStrictEqual(
+        errors.map(([level, message, err]) => [level, message, err?.message]),
+        [["ERROR", "Cannot follow the stored workflows of the other replicas", "broker down"]]
+      );
+      await failing.stop();
+    } finally {
+      process.off("unhandledRejection", listener);
+      for (const name of ["Workflow2", "Workflow3", "WorkflowSync"]) delete useCore().getServices()[name];
     }
   }
 

@@ -14,18 +14,22 @@ can decide when Webda is the right fit — and when another tool serves you bett
 
 ## At a Glance
 
-| Dimension | **Webda v4** | **NestJS** | **AdonisJS** | **Fastify / Hono** | **Encore.ts** | **tRPC + Prisma/Drizzle** | **Spring Boot** |
-| --- | --- | --- | --- | --- | --- | --- | --- |
-| **Core Paradigm** | Model-driven DDD + Operations | Modular DI + Controllers | MVC batteries-included | High-speed HTTP router | Infrastructure-from-code | End-to-end RPC + ORM | Enterprise DI + Controllers |
-| **Multi-Protocol from 1 Model** | REST + GraphQL + gRPC + MCP + CLI built-in | Manual per transport (extra modules/resolvers) | REST-first (Inertia/Edge) | HTTP/REST (plugins for others) | REST + internal RPC | TypeScript RPC only | REST / GraphQL / gRPC (separate annotations) |
-| **Persistence Abstraction** | Unified Store/Repository + WebdaQL (SQL, Mongo, Dynamo, Firestore, Cosmos, Valkey, FS) | Bring your own (TypeORM / Prisma / Drizzle) | Lucid ORM (SQL only) | Bring your own | Built-in PostgreSQL | SQL / Mongo (via ORM) | Spring Data (JPA, Mongo, Dynamo, etc.) |
-| **Built-in Auth & Security** | Email/OAuth/MFA, OAuth 2.1, OIDC, IAM, Hawk, mTLS, Fail2Ban, Sealed E2E fields | Passport.js / custom guards | Session / Access tokens / Ally | Community plugins | Auth handler hook | Bring your own (BetterAuth / Lucia) | Spring Security (deep, mature) |
-| **Compile-time Schema & Validation** | TypeScript 7.1 content mapper -> JSON Schema + typed accessors + WebdaQL typechecking | `class-validator` / DTO duplication | VineJS validators | JSON Schema / TypeBox / Zod | Rust static parser | Zod / Valibot | Bean Validation (`jakarta.validation`) |
-| **Deployers & Cloud Abstraction** | OCI (no Docker), AWS Lambda/CFN, Azure, GCP, K8s/Knative | None (BYO Dockerfile/Terraform) | None (BYO) | None (BYO; Hono shines on Edge) | Encore Cloud / Terraform | None (BYO) | Cloud-native buildpacks / Spring Cloud |
-| **Ecosystem & Community Size** | Small, focused monorepo | Very large | Medium | Very large | Growing | Very large | Massive |
-| **Raw HTTP Req/s Overhead** | Moderate (full operation/security pipeline) | Moderate (Express/Fastify adapter) | Moderate-High | Very High (minimal overhead) | Very High (Rust runtime) | High | High (JVM throughput) |
-| **Cold Boot Time** | Medium (improved with `BootCache` precomputation) | Medium | Fast | Very Fast (sub-10ms on edge) | Very Fast (Rust) | Fast | Slow (fast with GraalVM AOT) |
-| **License** | MIT | MIT | MIT | MIT | MPL-2.0 (runtime) | MIT | Apache-2.0 |
+| Dimension                            | **Webda v4**                                                                           | **NestJS**                                           | **AdonisJS**                   | **Fastify / Hono**                                           | **Encore.ts**            | **tRPC + Prisma/Drizzle**           | **Spring Boot**                              |
+| ------------------------------------ | -------------------------------------------------------------------------------------- | ---------------------------------------------------- | ------------------------------ | ------------------------------------------------------------ | ------------------------ | ----------------------------------- | -------------------------------------------- |
+| **Core Paradigm**                    | Model-driven DDD + Operations                                                          | Modular DI + Controllers                             | MVC batteries-included         | High-speed HTTP router                                       | Infrastructure-from-code | End-to-end RPC + ORM                | Enterprise DI + Controllers                  |
+| **Multi-Protocol from 1 Model**      | REST + GraphQL + gRPC + MCP + CLI built-in                                             | Manual per transport (extra modules/resolvers)       | REST-first (Inertia/Edge)      | HTTP/REST (plugins for others)                               | REST + internal RPC      | TypeScript RPC only                 | REST / GraphQL / gRPC (separate annotations) |
+| **Persistence Abstraction**          | Unified Store/Repository + WebdaQL (SQL, Mongo, Dynamo, Firestore, Cosmos, Valkey, FS) | Bring your own (TypeORM / Prisma / Drizzle)          | Lucid ORM (SQL only)           | Bring your own                                               | Built-in PostgreSQL      | SQL / Mongo (via ORM)               | Spring Data (JPA, Mongo, Dynamo, etc.)       |
+| **Built-in Auth & Security**         | Email/OAuth/MFA, OAuth 2.1, OIDC, IAM, Hawk, mTLS, Fail2Ban, Sealed E2E fields         | Passport.js / custom guards                          | Session / Access tokens / Ally | Community plugins                                            | Auth handler hook        | Bring your own (BetterAuth / Lucia) | Spring Security (deep, mature)               |
+| **Compile-time Schema & Validation** | TypeScript 7.1 content mapper -> JSON Schema + typed accessors + WebdaQL typechecking  | `class-validator` / DTO duplication                  | VineJS validators              | JSON Schema / TypeBox / Zod                                  | Rust static parser       | Zod / Valibot                       | Bean Validation (`jakarta.validation`)       |
+| **Deployers & Cloud Abstraction**    | OCI (no Docker), AWS Lambda/CFN, Azure, GCP, K8s/Knative                               | None (BYO Dockerfile/Terraform)                      | None (BYO)                     | None (BYO; Hono shines on Edge)                              | Encore Cloud / Terraform | None (BYO)                          | Cloud-native buildpacks / Spring Cloud       |
+| **Ecosystem & Community Size**       | Small, focused monorepo                                                                | Very large                                           | Medium                         | Very large                                                   | Growing                  | Very large                          | Massive                                      |
+| **Raw HTTP Req/s Overhead**          | ~34.3k `GET` / ~18.9k validated `POST` (full security & operation pipeline)            | ~84.7k `GET` / ~61.3k `POST` (Fastify adapter, bare) | Moderate-High                  | ~98.5k–110.5k `GET` / ~65.9k–78.5k `POST` (minimal overhead) | Very High (Rust runtime) | High                                | High (JVM throughput)                        |
+| **Cold Boot Time**                   | ~327 ms minimal / ~552 ms full 24-service app (`BootCache` + compile cache)            | ~222 ms minimal (Fastify adapter)                    | Fast                           | ~81–108 ms Node (sub-10 ms on Edge)                          | Very Fast (Rust)         | Fast                                | Slow (fast with GraalVM AOT)                 |
+| **License**                          | MIT                                                                                    | MIT                                                  | MIT                            | MIT                                                          | MPL-2.0 (runtime)        | MIT                                 | Apache-2.0                                   |
+
+> Measured on Apple M4 Max (16-core, 128 GB RAM, Node.js v26.15.1, `autocannon`, 64 concurrent HTTP/1.1 keep-alive
+> connections). See [Benchmarks](./Benchmarks.md#cross-framework-http--validation-benchmarks) for the full latency,
+> memory, and `BootCache` breakdown and reproduction steps.
 
 ---
 
@@ -103,7 +107,7 @@ databases, Pub/Sub, and cron jobs automatically.
 
 - **Where Webda wins**:
   - **Public, polyglot, and AI-accessible APIs**: tRPC shines only when both client and server are TypeScript in the
-    same repo. Webda generates OpenAPI 3, GraphQL SDL, gRPC `.proto` files, MCP tools for LLM agents, *and* a typed
+    same repo. Webda generates OpenAPI 3, GraphQL SDL, gRPC `.proto` files, MCP tools for LLM agents, _and_ a typed
     TypeScript SDK (`@webda/sdk`) with offline sync (`@webda/offline`).
   - **Enterprise backend primitives**: Built-in OAuth 2.1 authorization server, mTLS, Fail2Ban, durable workflows,
     multi-cloud storage, and encrypted config management.
@@ -139,6 +143,7 @@ bringing that structure to TypeScript and serverless/cloud-native Node.js.
 ## When Should You Choose Webda?
 
 Choose **Webda** when:
+
 - You are building a **domain-rich TypeScript backend** and want one model definition to power REST, GraphQL, gRPC,
   MCP, validation, permissions, and frontend SDKs.
 - You want **strong security defaults out of the box** (deny-by-default permissions, OAuth 2.1, OIDC, IAM, mTLS,
@@ -147,6 +152,7 @@ Choose **Webda** when:
   MongoDB, DynamoDB, Firestore, or Cosmos DB on Kubernetes, Knative, or AWS Lambda without rewriting business logic.
 
 Consider **another framework** when:
+
 - You need a sub-5ms edge worker on Cloudflare Workers / Deno Deploy (**Hono**).
 - You need raw HTTP proxy throughput with zero abstraction (**Fastify**).
 - You only need private RPC inside a Next.js monorepo with heavy ad-hoc SQL reporting (**tRPC + Drizzle**).

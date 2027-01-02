@@ -147,7 +147,7 @@ All the parameters of `Webda/HttpServer`:
 | `keepAliveTimeout` | number | — | Milliseconds an idle connection is kept open between two requests (HTTP/1) |
 | `key` | string | — | TLS key file path — enables HTTPS or HTTP/2 |
 | `maxConcurrentStreams` | number | `250` | Most requests one HTTP/2 connection may have in progress at the same time (HTTP/2 streams, gRPC calls included): the client is told the limit and a stream above it is refused |
-| `maxConnections` | number | — | Connections accepted at the same time, the next ones are refused |
+| `maxConnections` | number | `1000` | Connections accepted at the same time, the next ones are refused; 0 removes the limit |
 | `maxRequestsPerSocket` | number | `10000` | Requests served on one connection before it is closed (HTTP/1); 0 removes the limit |
 | `onUnhandledRejection` | "log" \| "exit" | `"log"` | What the process does with a promise rejected without a handler: `log` it and keep serving, or `exit` |
 | `port` | number | — | Port to listen on |

@@ -146,10 +146,11 @@ be detected. Never enable `unauthenticated` against Google Cloud Storage. In you
 
 The other parameters of `Webda/GoogleCloudStorage`:
 
-<!-- webda-parameters: gcp Webda/GoogleCloudStorage only=contentStorage,credentialProfiles,credentials,keyFilename,maxBinaries,maxFileSize,maxUploadSize,prefix,urlExpiry -->
+<!-- webda-parameters: gcp Webda/GoogleCloudStorage only=allowedEndpoints,contentStorage,credentialProfiles,credentials,keyFilename,maxBinaries,maxFileSize,maxUploadSize,prefix,urlExpiry -->
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
+| `allowedEndpoints` | string[] | — | Allowlist of endpoints selectable through `?endpoint=` in content URLs. URL-selected endpoints are rejected unless matched against this list. |
 | `contentStorage` | object | — | Content storage |
 | `credentialProfiles` | object | — | Named credentials selectable through `?credential=<name>` in content URLs. |
 | `credentials` | object | — | Default service account credentials, otherwise application default credentials are used. |

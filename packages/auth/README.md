@@ -58,7 +58,7 @@ pnpm add @webda/auth
 
 | Parameter | Type | Default | Description |
 | --- | --- | --- | --- |
-| `compatibility` | object | `{"v3":true}` | v3 data compatibility |
+| `compatibility` | object | `{"v3":false}` | v3 data compatibility |
 | `identModel` | string | `"Webda/Ident"` | Ident model |
 | `linking` | "never" \| "verified" \| "always" | `"verified"` | Linking policy |
 | `reauthMaxAge` | number | `300` | Age (s) of the login that may still add an identity or an address to the account, or abandon it: an older session logs in again first. 0 to accept any session |

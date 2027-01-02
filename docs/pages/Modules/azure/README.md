@@ -289,7 +289,7 @@ The parameters of `Webda/AzureContainerAppsDeployer`:
 | `tags` | string[] | `["${git.version}"]` | Tags of the image |
 | `templateOutput` | string | — | Template output |
 | `tenantId` | string | — | Tenant ID |
-| `user` | string | — | User the container runs as, the base image one by default |
+| `user` | string | `"1000:1000"` | User the container runs as; set to `""` to keep the base image user |
 | `workdir` | string | `"/app"` | Folder of the application in the image |
 
 <!-- /webda-parameters -->
@@ -348,7 +348,7 @@ The parameters of `Webda/AzureFunctionsDeployer`:
 | `templateOutput` | string | — | Template output |
 | `tenantId` | string | — | Tenant ID |
 | `triggers` | object[] | — | Triggers |
-| `user` | string | — | User the container runs as, the base image one by default |
+| `user` | string | `"1000:1000"` | User the container runs as; set to `""` to keep the base image user |
 | `workdir` | string | `"/app"` | Folder of the application in the image |
 | `zipPath` | string | `"dist/azure-functions.zip"` | Zip path |
 

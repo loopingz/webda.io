@@ -365,7 +365,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param data - the value
    * @returns the wrapped value
    */
-  protected async wrapSecret(name: string, id: string, data: string): Promise<string> {
+  protected wrapSecret(name: string, id: string, data: string): Promise<string> {
     return wrapping.wrapSecret.call(this, name, id, data);
   }
 
@@ -376,7 +376,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param data - the wrapped value
    * @returns the value, and whether it was wrapped with the previous secret
    */
-  protected async unwrapSecret(name: string, id: string, data: string): Promise<{ data: string; previous: boolean }> {
+  protected unwrapSecret(name: string, id: string, data: string): Promise<{ data: string; previous: boolean }> {
     return wrapping.unwrapSecret.call(this, name, id, data);
   }
 
@@ -388,7 +388,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param key - the key
    * @returns the key with its secrets wrapped when a wrapper is configured
    */
-  protected async wrapKey(id: string, key: KeysDefinition): Promise<StoredKey> {
+  protected wrapKey(id: string, key: KeysDefinition): Promise<StoredKey> {
     return wrapping.wrapKey.call(this, id, key);
   }
 
@@ -400,7 +400,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param stored - the stored key
    * @returns the key with its secrets, and whether it must be wrapped again with the current wrapper
    */
-  protected async unwrapKey(id: string, stored: StoredKey): Promise<{ key: KeysDefinition; outdated: boolean }> {
+  protected unwrapKey(id: string, stored: StoredKey): Promise<{ key: KeysDefinition; outdated: boolean }> {
     return wrapping.unwrapKey.call(this, id, stored);
   }
 
@@ -419,7 +419,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param stored - the stored key
    * @returns the key, and whether its stored form is not the one of the current wrapper
    */
-  protected async readStoredKey(id: string, stored: StoredKey): Promise<{ key: KeysDefinition; outdated: boolean }> {
+  protected readStoredKey(id: string, stored: StoredKey): Promise<{ key: KeysDefinition; outdated: boolean }> {
     return wrapping.readStoredKey.call(this, id, stored);
   }
 
@@ -443,7 +443,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param stored - the stored keys
    * @returns the digests by key id, and whether they must be wrapped again; undefined when the current wrapper has none
    */
-  protected async readMigration(
+  protected readMigration(
     stored: KeysRegistry
   ): Promise<{ digests: Record<string, string>; outdated: boolean } | undefined> {
     return wrapping.readMigration.call(this, stored);
@@ -455,7 +455,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param ids - their ids
    * @returns what decides whether each is trusted
    */
-  protected async getKeysTrust(stored: KeysRegistry, ids: string[]): Promise<KeysTrust> {
+  protected getKeysTrust(stored: KeysRegistry, ids: string[]): Promise<KeysTrust> {
     return wrapping.getKeysTrust.call(this, stored, ids);
   }
 
@@ -468,7 +468,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @returns the key, and its digest
    * @throws UntrustedKeyError when it is not accepted
    */
-  protected async readForeignKey(
+  protected readForeignKey(
     id: string,
     stored: StoredKey,
     trust: KeysTrust
@@ -756,7 +756,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param options.force - also the keys whose data was not reported re-encrypted
    * @returns the ids removed
    */
-  async retireKeys(options: { all?: boolean; force?: boolean } = {}): Promise<string[]> {
+  retireKeys(options: { all?: boolean; force?: boolean } = {}): Promise<string[]> {
     return lifecycle.retireKeys.call(this, options);
   }
 
@@ -812,7 +812,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * Load keys from registry, or from the keys file if `keysFile` is set
    * @returns true if the condition is met
    */
-  async load(): Promise<boolean> {
+  load(): Promise<boolean> {
     return lifecycle.load.call(this);
   }
 
@@ -831,7 +831,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * current keys are kept, so a broken secret update does not break the running service.
    * @returns true once the keys are loaded
    */
-  protected async refreshKeysFile(): Promise<boolean> {
+  protected refreshKeysFile(): Promise<boolean> {
     return lifecycle.refreshKeysFile.call(this);
   }
 
@@ -840,7 +840,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param file - the absolute path
    * @returns the keys
    */
-  protected async readKeysFile(file: string): Promise<KeysRegistry> {
+  protected readKeysFile(file: string): Promise<KeysRegistry> {
     return wrapping.readKeysFile.call(this, file);
   }
 
@@ -916,7 +916,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param keyId to use
    * @returns the result string
    */
-  public async hmac(data: string | any, keyId?: string): Promise<string> {
+  public hmac(data: string | any, keyId?: string): Promise<string> {
     return primitives.hmac.call(this, data, keyId);
   }
 
@@ -926,7 +926,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param hmac - the HMAC instance
    * @returns true if the condition is met
    */
-  public async hmacVerify(data: string | any, hmac: string): Promise<boolean> {
+  public hmacVerify(data: string | any, hmac: string): Promise<boolean> {
     return primitives.hmacVerify.call(this, data, hmac);
   }
 
@@ -949,7 +949,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param options - the options
    * @returns the result string
    */
-  public async jwtSign(data: any, options?: JWTOptions): Promise<string> {
+  public jwtSign(data: any, options?: JWTOptions): Promise<string> {
     return primitives.jwtSign.call(this, data, options);
   }
 
@@ -1060,7 +1060,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param options - the options
    * @returns the result
    */
-  public async jwtVerify(token: string, options?: JWTOptions): Promise<string | any> {
+  public jwtVerify(token: string, options?: JWTOptions): Promise<string | any> {
     return primitives.jwtVerify.call(this, token, options);
   }
 
@@ -1079,7 +1079,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param options.shortLived - the value is not stored, and losing it is harmless
    * @returns `v2.<key id>.<encrypted value>`
    */
-  public async encrypt(data: any, context?: string, options?: { shortLived?: boolean }): Promise<string> {
+  public encrypt(data: any, context?: string, options?: { shortLived?: boolean }): Promise<string> {
     return primitives.encrypt.call(this, data, context, options);
   }
 
@@ -1095,7 +1095,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * Get the key to encrypt stored data with: known to be stored recently, and not being replaced
    * @returns the id of the current key
    */
-  protected async getStorageKey(): Promise<string> {
+  protected getStorageKey(): Promise<string> {
     return primitives.getStorageKey.call(this);
   }
 
@@ -1126,7 +1126,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param path - the path of data, for error messages
    * @returns the encrypted data
    */
-  public static async encryptConfiguration(
+  public static encryptConfiguration(
     data: any,
     options: { migrate?: string | boolean; upgrade?: boolean } & ConfigurationEncryptionOptions = {},
     path: (string | number)[] = []
@@ -1142,7 +1142,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param pass - the current pass, to configure the encrypter
    * @returns the plain value
    */
-  protected static async decryptValue(
+  protected static decryptValue(
     encrypter: string,
     data: string,
     path: (string | number)[],
@@ -1167,7 +1167,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param options - the encryption settings and the application path
    * @returns the decrypted copy
    */
-  public static async decryptConfiguration(
+  public static decryptConfiguration(
     data: any,
     path: (string | number)[] = [],
     options: ConfigurationEncryptionOptions = {}
@@ -1186,7 +1186,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param upgrade - re-encrypt the already encrypted values with their own encrypter, to its current format or key
    * @returns the number of values changed
    */
-  async encryptConfigurationFile(file: string, migrate?: string, upgrade?: boolean): Promise<number> {
+  encryptConfigurationFile(file: string, migrate?: string, upgrade?: boolean): Promise<number> {
     return CryptoService.encryptFile(file, migrate, upgrade);
   }
 
@@ -1281,12 +1281,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @returns the number of values changed
    * @throws if a secret would stay in clear text in the file, which is then not modified
    */
-  static async encryptFile(
-    file: string,
-    migrate?: string,
-    upgrade?: boolean,
-    exclude?: string | string[]
-  ): Promise<number> {
+  static encryptFile(file: string, migrate?: string, upgrade?: boolean, exclude?: string | string[]): Promise<number> {
     return configEncryption.encryptFile(file, migrate, upgrade, exclude);
   }
 
@@ -1306,7 +1301,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     // No Core: runs without decrypting the configuration, its sources or the private keys
     phase: "application"
   })
-  static async pkiGenerate(
+  static pkiGenerate(
     /** @description Key id, for example 2026-10 */
     kid: string,
     /** @description RSA modulus length */
@@ -1330,7 +1325,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     // No Core: runs without decrypting the configuration, its sources or the private keys
     phase: "application"
   })
-  static async pkiList(
+  static pkiList(
     /**
      * File
      * @alias f @description Configuration file to inspect (json, jsonc or yaml)
@@ -1353,7 +1348,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
     // No Core: never reads nor writes the registry
     phase: "application"
   })
-  static async cryptoGenerateKeys(
+  static cryptoGenerateKeys(
     /** @description Keys file to write */
     out: string = "keys.json"
   ): Promise<string> {
@@ -1370,7 +1365,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param context - what the value was bound to by {@link encrypt}
    * @returns the result
    */
-  public async decrypt(token: string, context?: string): Promise<any> {
+  public decrypt(token: string, context?: string): Promise<any> {
     return primitives.decrypt.call(this, token, context);
   }
 
@@ -1383,7 +1378,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param context - what the value should be bound to, to say where it was found
    * @returns the result
    */
-  protected async decryptLegacy(token: string, context?: string): Promise<any> {
+  protected decryptLegacy(token: string, context?: string): Promise<any> {
     return primitives.decryptLegacy.call(this, token, context);
   }
 
@@ -1427,7 +1422,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @returns the value, the context it is bound to, whether it must be encrypted again with the first context, and
    * whether only its key changes then
    */
-  async decryptField(
+  decryptField(
     token: string,
     contexts: (string | undefined)[]
   ): Promise<{ value: any; context?: string; outdated: boolean; rekey: boolean }> {
@@ -1457,7 +1452,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * was changed and save it after
    * @returns the report
    */
-  async reencryptStores(options: { dryRun?: boolean; settle?: number } = {}): Promise<ReencryptionReport> {
+  reencryptStores(options: { dryRun?: boolean; settle?: number } = {}): Promise<ReencryptionReport> {
     return reencryption.reencryptStores.call(this, options);
   }
 
@@ -1467,7 +1462,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param dryRun - only count
    * @returns the report of this pass
    */
-  protected async reencryptPass(id: string, dryRun: boolean): Promise<ReencryptionReport> {
+  protected reencryptPass(id: string, dryRun: boolean): Promise<ReencryptionReport> {
     return reencryption.reencryptPass.call(this, id, dryRun);
   }
 
@@ -1488,11 +1483,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param path - its path in the record
    * @returns the new encrypted value, undefined to keep the stored one
    */
-  protected async reencryptValue(
-    ciphertext: string,
-    record: any,
-    path: (string | number)[]
-  ): Promise<string | undefined> {
+  protected reencryptValue(ciphertext: string, record: any, path: (string | number)[]): Promise<string | undefined> {
     return reencryption.reencryptValue.call(this, ciphertext, record, path);
   }
 
@@ -1527,7 +1518,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * @param created - creation time of the current key
    * @returns the time it was first told, in seconds
    */
-  protected async announceReplacement(created: number): Promise<number> {
+  protected announceReplacement(created: number): Promise<number> {
     return lifecycle.announceReplacement.call(this, created);
   }
 
@@ -1624,7 +1615,7 @@ export class CryptoService<T extends CryptoServiceParameters = CryptoServicePara
    * instances rotate together one key wins, and the others load it.
    * @returns true when the key created by this instance is the current one
    */
-  protected async createKey(): Promise<boolean> {
+  protected createKey(): Promise<boolean> {
     return lifecycle.createKey.call(this);
   }
 

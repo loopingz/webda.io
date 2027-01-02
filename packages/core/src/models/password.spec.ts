@@ -2,6 +2,7 @@ import { suite, test } from "@webda/test";
 import * as assert from "assert";
 import bcrypt from "bcryptjs";
 import {
+  MAX_PASSWORD_BYTES,
   Password,
   PasswordBusy,
   PasswordPolicyError,
@@ -38,6 +39,70 @@ class PasswordTest extends WebdaApplicationTest {
     assert.ok(await pwd.verify("longenough"));
     assert.ok(!(await pwd.verify("wrong")));
     assert.ok(!(await new Password().verify("anything")));
+  }
+
+  @test
+  async aPasswordHasAtMost1024Bytes() {
+    assert.strictEqual(MAX_PASSWORD_BYTES, 1024);
+    const refused = (e: any) =>
+      e instanceof PasswordPolicyError && e.code === "PASSWORD_POLICY" && /at most 1024 bytes/.test(e.message);
+    const pwd = new Password();
+    registerPasswordHashing({ cost: 10, parallelization: 1 });
+    // Counted in bytes: an accented letter is two
+    await assert.rejects(() => pwd.set("a".repeat(1025)), refused);
+    await assert.rejects(() => pwd.set("é".repeat(513)), refused);
+    assert.ok(!pwd.hasPassword());
+    // Refused before the policy reads it
+    let asked = 0;
+    registerPasswordPolicy({ validate: async () => ++asked > 0 });
+    await assert.rejects(() => pwd.set("a".repeat(5_000_000)), refused);
+    assert.strictEqual(asked, 0);
+    await pwd.set("é".repeat(512));
+    assert.strictEqual(asked, 1);
+    assert.ok(await pwd.verify("é".repeat(512)));
+    assert.ok(!(await pwd.verify("é".repeat(513))));
+
+    // bcrypt reads the first 72 bytes only: a longer candidate would match, it is not compared over the ceiling
+    pwd.setHash(bcrypt.hashSync("a".repeat(72), 4));
+    assert.ok(await pwd.verify("a".repeat(1024)));
+    assert.ok(!(await pwd.verify("a".repeat(1025))));
+
+    registerPasswordPolicy(undefined);
+    // Nothing is computed for it, for an account that exists or not: megabytes cost no hash, each a tenth of a second
+    registerPasswordHashing(undefined);
+    const huge = "a".repeat(5_000_000);
+    await pwd.set("longenough");
+    const started = Date.now();
+    for (let i = 0; i < 20; i++) {
+      assert.strictEqual(await pwd.verify(huge), false);
+      assert.strictEqual(await verifyDummyPassword(huge), false);
+      assert.strictEqual(await verifyDummyPassword(<any>{ toString: () => huge }), false);
+    }
+    assert.ok(Date.now() - started < 1000, `${Date.now() - started}ms`);
+    assert.strictEqual(await verifyDummyPassword("longenough"), false);
+  }
+
+  @test
+  async aPasswordSetWithBcryptHasAtMost72Bytes() {
+    const pwd = new Password();
+    // A password set with bcrypt is one bcrypt reads whole; a stored one is still compared up to the ceiling
+    registerPasswordHashing({ algorithm: "bcrypt" });
+    await assert.rejects(
+      () => pwd.set("a".repeat(73)),
+      (e: any) => e instanceof PasswordPolicyError && /at most 72 bytes/.test(e.message)
+    );
+    await pwd.set("a".repeat(72));
+    assert.ok(await pwd.verify("a".repeat(72)));
+    registerPasswordHashing(undefined);
+    // A longer password hashed by scrypt keeps its hash when the hashes become bcrypt
+    registerPasswordHashing({ cost: 10, parallelization: 1 });
+    await pwd.set("a".repeat(73));
+    const scryptHash = pwd.__hash;
+    registerPasswordHashing({ algorithm: "bcrypt" });
+    assert.ok(pwd.needsUpgrade());
+    await pwd.upgrade("a".repeat(73));
+    assert.strictEqual(pwd.__hash, scryptHash);
+    registerPasswordHashing(undefined);
   }
 
   @test

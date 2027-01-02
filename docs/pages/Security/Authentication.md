@@ -445,6 +445,11 @@ A version of the application that only knows bcrypt refuses the passwords hashed
 
 The hashing options are process-wide, like the [password policy](#password-policy).
 
+A password has at most 1024 bytes in UTF-8: a longer one is refused when set (`400`, `PASSWORD_POLICY`) before the
+policy reads it, and never matches at a login, for an account that exists or not. No hash is computed for it, so
+megabytes sent as a password cost nothing. With `hashing.algorithm: "bcrypt"`, a new password has at most 72 bytes:
+bcrypt ignores what follows.
+
 ## OAuth providers
 
 `OAuthProvider` (exported by `@webda/auth`) is the base of the OAuth 2.0 / OpenID Connect providers;

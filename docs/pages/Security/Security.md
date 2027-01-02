@@ -47,8 +47,15 @@ Both tags also apply below an attribute, in the properties of an object it holds
 (`profile: { name: string; /** @readOnly */ verifiedAt?: Date }`). An update or a patch replaces an attribute by the
 value a client sends, which never has these properties: the server copies them from the stored object first, on REST,
 GraphQL, gRPC and MCP alike, so a client can neither set nor erase them. Objects are followed at any depth, and the
-entries of a record by their key. The items of a list have no identity: a list a client writes replaces the stored
-one, with what its items held, so do not keep server-side values in the items of a list a client can write.
+entries of a record by their key.
+
+An item of a list is the stored item at the same place, and with the same `uuid` (or `id`) when the items declare
+one: it keeps what the stored item holds. A new item has nothing to keep. A stored item that holds one of these
+values must be written again at its place: a list that removes it, moves it or puts another item there is refused
+with a `400`, as the value would be erased without the client knowing it exists. So a client can edit and append to
+such a list, and remove the items the server wrote nothing in; removing or reordering the others is for an operation
+of yours, whose code writes the model and is not concerned. The items of a list of lists are not matched: such a
+list is refused as soon as it holds one of these values.
 
 The attributes a `ModelsMapped` relation fills are copies the [Mapper](../Concepts/Models/Models.md) maintains: they
 are removed from what clients send, on a create as on an update.

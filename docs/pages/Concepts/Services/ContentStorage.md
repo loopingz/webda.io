@@ -45,7 +45,21 @@ await getContent("gs://photos/image.jpg?endpoint=http%3A%2F%2F127.0.0.1%3A4443")
 
 Build URLs with `URLSearchParams` to encode the endpoint, including its protocol and port. Both `http://` and `https://` are supported. An endpoint must be absolute and cannot contain credentials, a query, or a fragment. An endpoint may include a path prefix. The bucket and key retain their existing positions and meanings; the query is not part of the object key. URLs without `endpoint` continue to use the provider's configured endpoint or the cloud default.
 
-The registry still selects a provider by scheme and bucket. Unless a credential profile is selected, that provider supplies its configured credentials and region (S3) or application default credentials (GCS). The URL replaces only that operation's server endpoint, including a configured endpoint or `STORAGE_EMULATOR_HOST` for GCS. S3 uses path-style requests for a URL-selected endpoint, as required by common compatible services. Keep credentials in service configuration or the environment, never in the content URL. The caller controlling the URL can direct credentials to that endpoint, so only accept endpoint-bearing URLs from trusted input.
+The registry still selects a provider by scheme and bucket. Unless a credential profile is selected, that provider supplies its configured credentials and region (S3) or application default credentials (GCS). The URL replaces only that operation's server endpoint, including a configured endpoint or `STORAGE_EMULATOR_HOST` for GCS. S3 uses path-style requests for a URL-selected endpoint, as required by common compatible services. Keep credentials in service configuration or the environment, never in the content URL.
+
+The requests sent to the selected endpoint carry the credentials of the provider, so a URL can only select an endpoint the provider lists in its `allowedEndpoints` parameter (compared after trimming trailing slashes). Without the parameter, the only endpoint a URL can select is the `endpoint` the provider is configured with; any other one is refused with a `400`, whoever wrote the URL:
+
+```json title="webda.config.json"
+{
+  "services": {
+    "photos": {
+      "type": "Webda/S3Binary",
+      "bucket": "photos",
+      "allowedEndpoints": ["http://127.0.0.1:9000"]
+    }
+  }
+}
+```
 
 We chose a query parameter because `bucket@host` would overload the bucket portion and require escaping host ports and protocols, while a new scheme would need separate provider registrations. The query parameter preserves `s3://bucket/key` and `gs://bucket/key`, makes `http` versus `https` explicit, and works with default-bucket URLs such as `s3:///key?endpoint=...`.
 

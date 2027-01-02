@@ -231,6 +231,53 @@ class ServiceRunnerTest extends AsyncTest {
   }
 
   @test
+  async actionOfASessionReallyEndedSince() {
+    // Nothing is replaced: the session manager and the token service of the application tell
+    const tokens = useService("TokenService");
+    const ends: [string, (session: Session) => Promise<unknown>][] = [
+      // What a logout does to a cookie session
+      ["logout", session => tokens.revokeSession(session.sid!, 3600)],
+      // What a logout does to the tokens the session was given
+      ["family", session => tokens.revokeFamily(session.refreshFamily!)],
+      // A logout everywhere, or an administrator ending the sessions of the user
+      ["revocation", session => tokens.revokeUser(session.userId!)]
+    ];
+    for (const [name, end] of ends) {
+      const launch = async (userId: string) => {
+        const context = new SimpleOperationContext();
+        const session = new Session();
+        session.login(userId, `${userId}-ident`);
+        session.refreshFamily = `family-of-${userId}`;
+        context.setSession(session);
+        const created = new AsyncOperationAction("CalledRunner.Operation", context);
+        await created.save();
+        return { session, uuid: created.uuid };
+      };
+      const run = async (uuid: string) => {
+        const action = await AsyncOperationAction.ref(uuid).get();
+        const launched = await this.runner.launchAction(action, {
+          JOB_HOOK: "",
+          JOB_ID: action.uuid,
+          JOB_ORCHESTRATOR: "test",
+          JOB_SECRET_KEY: ""
+        });
+        await launched.promise;
+        await action.refresh();
+        return [action.status, action.errorMessage];
+      };
+      const ended = await launch(`${name}-user`);
+      const other = await launch(`${name}-other`);
+      const later = await launch(`${name}-user`);
+      // Stored with a session that is still the one of its caller: it runs
+      assert.deepStrictEqual(await run(later.uuid), ["SUCCESS", undefined], name);
+      await end(ended.session);
+      assert.deepStrictEqual(await run(ended.uuid), ["ERROR", "The session that launched the action is over"], name);
+      // The session of another user goes on
+      assert.deepStrictEqual(await run(other.uuid), ["SUCCESS", undefined], name);
+    }
+  }
+
+  @test
   async operationAction() {
     const runner = this.runner;
     const ctx = new OperationContext();

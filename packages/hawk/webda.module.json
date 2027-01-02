@@ -18,6 +18,11 @@
             "description": "Key model",
             "type": "string"
           },
+          "maxKeysPerOwner": {
+            "default": 20,
+            "description": "Most API keys one owner can have, 0 for no limit: the creation of the next one is refused with `400`\n\nA preflight is answered before anything is authenticated, from the origins of every key: the patterns among them\nare all tested, so their number is what a preflight costs at most.",
+            "type": "number"
+          },
           "nonceCacheSize": {
             "default": 100000,
             "description": "Maximum number of request nonces remembered to reject replays\n\nThe cache is in memory: each instance of a multi-instance deployment only knows its own nonces,\nso a request replayed on another instance within the clock skew is not detected: set `nonceModel` there.\nOnce full, the oldest nonces are forgotten first. Not used with `nonceModel`.",

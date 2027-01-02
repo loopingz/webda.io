@@ -5,7 +5,7 @@ import { WebdaApplicationTest } from "@webda/core/lib/test/application.js";
 import { TestApplication } from "@webda/core/lib/test/objects.js";
 import * as assert from "assert";
 import { ApiKey } from "./apikey.model.js";
-import { MAX_PATTERNS, useKeyPattern } from "./credentials.js";
+import { matchesKeyPattern, MAX_PATTERNS, useKeyPattern } from "./credentials.js";
 const KEY = {
   __secret: "the-secret",
   algorithm: "sha256",
@@ -210,12 +210,59 @@ class ApiKeyTest extends WebdaApplicationTest {
     ]) {
       ApiKey.checkRestrictions({ permissions: { GET: [pattern] } });
       const started = Date.now();
-      assert.strictEqual(useKeyPattern(pattern)!.test(value), false, pattern);
+      assert.strictEqual(matchesKeyPattern(pattern, value), false, pattern);
       assert.ok(Date.now() - started < 500, `${pattern} took ${Date.now() - started}ms`);
     }
     // A URL longer than the former limit of 512 characters is tested, a value too long to be one is not
     assert.strictEqual(useKeyPattern("/files/.*")!.test(`/files/${"a".repeat(1500)}`), true);
     assert.strictEqual(useKeyPattern("/files/.*")!.test(`/files/${"a".repeat(2048)}`), false);
+  }
+
+  @test
+  aPatternThatCostsTooMuchOnARequestDoesNotMatch() {
+    const logs: string[] = [];
+    const output = vi
+      .spyOn(Object.getPrototypeOf(useWorkerOutput()), "log")
+      .mockImplementation((level: any, ...args: any[]) => {
+        if (level === "WARN") logs.push(args.join(" "));
+      });
+    const url = `/${"a".repeat(2000)}`;
+    const costly = "([/a]*){660}b";
+    try {
+      // Accepted: what it costs depends on the request
+      ApiKey.checkRestrictions({ permissions: { PUT: [costly] }, origins: [`regexp://${costly}`] });
+      this.apikey.load({ ...KEY, permissions: { PUT: [costly, "/a+"] }, origins: undefined } as any, true);
+      this.getExecutor(this.context, "test.webda.io", "PUT", url);
+      assert.strictEqual(this.apikey.canRequest(this.context), true);
+      this.apikey.load({ ...KEY, permissions: { PUT: [costly] }, origins: undefined } as any, true);
+      assert.strictEqual(this.apikey.canRequest(this.context), false);
+      // A short URL costs it little
+      this.getExecutor(this.context, "test.webda.io", "PUT", "/aab");
+      assert.strictEqual(this.apikey.canRequest(this.context), true);
+      // An origin is given fewer steps than a URL
+      this.apikey.load({ ...KEY, permissions: undefined, origins: [`regexp://${costly}`] } as any, true);
+      this.getExecutor(this.context, "test.webda.io", "PUT", "/", {}, { origin: "a".repeat(100) });
+      assert.strictEqual(this.apikey.canRequest(this.context), false);
+      assert.strictEqual(matchesKeyPattern(costly, "a".repeat(100)), false);
+      this.getExecutor(this.context, "test.webda.io", "PUT", "/", {}, { origin: "a".repeat(100) + "b" });
+      assert.strictEqual(this.apikey.canRequest(this.context), false);
+      assert.strictEqual(matchesKeyPattern(costly, "a".repeat(100) + "b"), true);
+      this.getExecutor(this.context, "test.webda.io", "PUT", "/", {}, { origin: "ab" });
+      assert.strictEqual(this.apikey.canRequest(this.context), true);
+    } finally {
+      output.mockRestore();
+    }
+    assert.strictEqual(logs.filter(log => log.includes("costs too much on a request")).length, 1, logs.join("\n"));
+    assert.match(logs.join("\n"), /needs more than 1000000 steps on a value of 2001 characters/);
+    // What is not a test given up is not hidden
+    const failing = vi.spyOn(useKeyPattern("/failing")!, "test").mockImplementation(() => {
+      throw new Error("Unexpected");
+    });
+    try {
+      assert.throws(() => matchesKeyPattern("/failing", "/failing"), /Unexpected/);
+    } finally {
+      failing.mockRestore();
+    }
   }
 
   @test

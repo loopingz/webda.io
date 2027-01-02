@@ -11,9 +11,9 @@ import {
 import { createChecker } from "is-in-subnet";
 import {
   compileKeyPattern,
+  matchesKeyPattern,
   MAX_PATTERNS,
   ORIGINS_REGISTRY_ENTRY,
-  useKeyPattern,
   type HawkCredentials
 } from "./credentials.js";
 import { randomBytes } from "node:crypto";
@@ -59,7 +59,7 @@ function checkPatterns(name: string, patterns: unknown, prefix: string = "", exa
       continue;
     }
     try {
-      compileKeyPattern(pattern.substring(prefix.length));
+      compileKeyPattern(pattern.substring(prefix.length), exact !== undefined);
     } catch (err) {
       throw new WebdaError.BadRequest(`${name}: ${(err as Error).message}`);
     }
@@ -150,7 +150,8 @@ export default class ApiKey extends OwnerModel {
    * Check the restrictions of a key before they are stored: a refused one would make the key match nothing
    *
    * A pattern is evaluated in a time proportional to the origin or the URL: it has at most 512 characters, no
-   * backreference, lookahead, lookbehind nor word boundary, and its bounded repetitions are limited
+   * backreference, lookahead, lookbehind nor word boundary, and its bounded repetitions are limited. A test that
+   * still costs too much on a request is given up, and does not match
    * @param data - the key, or the attributes written to it
    * @param data.origins - the origins
    * @param data.permissions - the permissions
@@ -258,7 +259,7 @@ export default class ApiKey extends OwnerModel {
     // An origin is compared exactly, like a preflight does, unless it is written as a pattern
     return this.origins.some(entry =>
       entry.startsWith(PATTERN_PREFIX)
-        ? useKeyPattern(entry.substring(PATTERN_PREFIX.length))?.test(origin) === true
+        ? matchesKeyPattern(entry.substring(PATTERN_PREFIX.length), origin, true)
         : entry === origin
     );
   }
@@ -296,7 +297,7 @@ export default class ApiKey extends OwnerModel {
       return false;
     }
     const url = ctx.getUrl();
-    return permissions.some(pattern => useKeyPattern(pattern)?.test(url) === true);
+    return permissions.some(pattern => matchesKeyPattern(pattern, url));
   }
 
   /**

@@ -46,19 +46,19 @@ export class ValkeyQueueParameters extends CountedQueueParameters implements Val
    *
    * @default "webda"
    */
-  group?: string;
+  group?: string = "webda";
   /**
    * Seconds a worker has to delete a message it received, before the message is given to another worker
    *
    * @default 30
    */
-  visibilityTimeout?: number;
+  visibilityTimeout?: number = 30;
   /**
    * Most messages one receive returns
    *
    * @default 10
    */
-  maxMessages?: number;
+  maxMessages?: number = 10;
 }
 
 /** An entry of a stream as the server returns it: its id, then its fields and values in turn */

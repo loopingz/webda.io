@@ -42,7 +42,7 @@ export class AMQPQueueParameters extends QueueParameters {
    *
    * @default 300000
    */
-  maxRetryDelay?: number;
+  maxRetryDelay?: number = 300000;
   /**
    * Wait for the broker to confirm each message sent
    *
@@ -51,13 +51,13 @@ export class AMQPQueueParameters extends QueueParameters {
    *
    * @default true
    */
-  confirm?: boolean;
+  confirm?: boolean = true;
   /**
    * Send persistent messages: with a durable queue they survive a restart of the broker
    *
    * @default true
    */
-  persistent?: boolean;
+  persistent?: boolean = true;
 }
 
 /**

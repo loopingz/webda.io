@@ -68,13 +68,13 @@ export class AMQPPubSubParameters extends ServiceParameters {
    *
    * @default true
    */
-  confirm?: boolean;
+  confirm?: boolean = true;
   /**
    * Publish persistent messages: the durable queues bound to the exchange keep them through a restart of the broker
    *
    * @default true
    */
-  persistent?: boolean;
+  persistent?: boolean = true;
 
   /**
    * @override

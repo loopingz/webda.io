@@ -1,10 +1,21 @@
 import { suite, test } from "@webda/test";
 import * as assert from "assert";
-import { expand, listOperations, registerOperation, useInstanceStorage, useRouter, useService } from "@webda/core";
+import {
+  expand,
+  HttpContext,
+  listOperations,
+  registerOperation,
+  runWithContext,
+  useInstanceStorage,
+  useRouter,
+  useService,
+  type WebContext
+} from "@webda/core";
 import { OAuthTest, query, registerTestOperations, unregisterTestOperations, WEB_CALLBACK } from "./test/oauthtest.js";
 import { OAuthCode, OAuthGrant, OAuthRegisteredClient } from "./models.model.js";
 import { sha256 } from "./devicecode.js";
 import { PENDING_COOKIE } from "./oauthserver.service.js";
+import { withQuery } from "./server/types.js";
 
 @suite
 class ConsentTest extends OAuthTest {
@@ -798,5 +809,31 @@ class ConsentRestTest extends OAuthTest {
     const res = await this.get(b, "/oauth/consent/request");
     assert.strictEqual(res.status, 200, JSON.stringify(res.body));
     assert.strictEqual(res.body.client.id, "app");
+    // Non-array operations value on consentDecide falls back to empty selection -> 400
+    const server: any = useService("OAuthServer");
+    const http = new HttpContext(
+      "test.webda.io",
+      "POST",
+      "/oauth/consent/decide",
+      "http",
+      80,
+      this.cookieHeader(b, "/oauth/consent/decide")
+    );
+    http.setClientIp(this.clientIp);
+    const call = await this.newWebContext<WebContext>(http);
+    call.setSession(b.ctx.getSession());
+    await assert.rejects(
+      () => runWithContext(call, () => server.consentDecide(true, null as any, res.body.csrf)),
+      /Select at least one operation/
+    );
+    // Cover redirectWith & withQuery with empty query params and existing query string
+    let location = "";
+    const fakeCtx: any = { setHeader: () => {}, redirect: (url: string) => (location = url) };
+    server.redirectWith(fakeCtx, "https://app.example/cb", { a: undefined });
+    assert.strictEqual(location, "https://app.example/cb");
+    server.redirectWith(fakeCtx, "https://app.example/cb?x=1", { b: "2" });
+    assert.strictEqual(location, "https://app.example/cb?x=1&b=2");
+    assert.strictEqual(withQuery("https://app.example/cb", { a: undefined }), "https://app.example/cb");
+    assert.strictEqual(withQuery("https://app.example/cb?x=1", { b: "2" }), "https://app.example/cb?x=1&b=2");
   }
 }

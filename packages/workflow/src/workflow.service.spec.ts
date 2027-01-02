@@ -905,6 +905,25 @@ class WorkflowServiceTest extends WorkflowTestBase {
           ),
         /Store down/
       );
+      // Duplicate creation at the same index (another worker won the race) returns undefined
+      const first = await this.service["createTask"](
+        uuid,
+        { key: "f/dup@", operation: "FlowTest.Add", input: {}, options: {} },
+        "alice",
+        Date.now(),
+        1,
+        1
+      );
+      assert.ok(first);
+      const duplicate = await this.service["createTask"](
+        uuid,
+        { key: "f/dup@", operation: "FlowTest.Add", input: {}, options: {} },
+        "alice",
+        Date.now(),
+        1,
+        1
+      );
+      assert.strictEqual(duplicate, undefined);
     } finally {
       patch.mockRestore();
       patchInstance.mockRestore();

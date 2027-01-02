@@ -16,17 +16,17 @@ Some protections need no setting: a model without `canAct()` is refused on every
 site that can change something is refused. The settings below are the
 ones whose default is the permissive value, or that only you can choose.
 
-## 1. Defaults to change
+## 1. Hardened defaults & multi-instance settings
 
-These defaults keep an application upgraded from Webda 3 working, or cannot be chosen for you. Set the production
-value once its condition is met:
+Webda 4 ships hardened by default for fresh deployments. Verify that any temporary Webda 3 migration flags are off and
+that multi-instance settings are configured:
 
-| Parameter | Default | Set for production |
+| Parameter | Default | Production guidance |
 | --- | --- | --- |
-| `CryptoService.legacyTokens` | `true`: the tokens and HMACs in the format of the previous versions are accepted, for the keys those versions created | `false` once the tokens issued before the upgrade are not needed any more (they are refused at once), or from the first start of an application that begins on Webda 4 |
-| `CryptoService.legacyEncryption` | `true`: the values encrypted in the format of the previous versions, which are bound to no record, are decrypted | `false` once no instance of a previous version runs and `webda crypto reencrypt` completed, or from the first start of an application that begins on Webda 4 |
-| `Authentication.compatibility.v3` | `{ "v3": true }`: the Webda 3 layouts of the identities and of the passwords are read and written | `{ "v3": false }` once the report of `webda auth migrate` is clean, or from the first start of an application that begins on Webda 4 |
-| `ContainerDeployer.user` | not set: the image runs as the user of its base image, which is `root` for the default `node:26-slim` | `"1000:1000"` (the `node` user of the Node.js images), or another user that is not `root` |
+| `CryptoService.legacyTokens` | `false`: tokens and HMACs from earlier versions are refused | Keep `false` (enable temporarily only while v3 tokens are still in flight) |
+| `CryptoService.legacyEncryption` | `false`: unbound ciphertexts from earlier versions are refused | Keep `false` (enable temporarily only until `webda crypto reencrypt` completes) |
+| `Authentication.compatibility.v3` | `{ "v3": false }`: only v4 identity and password layouts are used | Keep `{ "v3": false }` (enable temporarily only while `webda auth migrate` runs) |
+| `ContainerDeployer.user` | `"1000:1000"`: built OCI images run as non-root (`node`) | Keep `"1000:1000"` or another non-root UID/GID; set `""` only if the base image user is explicitly required |
 | `Hawk.nonceModel` | not set: each instance remembers in memory the nonces it saw | `"Webda/HawkNonce"` with more than one instance, see [Replayed requests](./Hawk.md#replayed-requests) |
 
 Run `webda crypto reencrypt` at least once per rotation period (`autoRotate`, 30 days), so that a retired key leaves no
@@ -93,8 +93,8 @@ The bans and the counters of Fail2Ban are shared with `banStorage: "store"`, see
   command line or a headless client needs it.
 - **OIDC workload identity (`@webda/oidc`)**: every trusted issuer needs its `claims`, the conditions on its tokens:
   `"claims": {}` accepts every subject that the issuer signs. A `jwks_uri` must be `https://`; `http://` is accepted
-  for a loopback host (`localhost`, `127.0.0.1`, `[::1]`), whatever the scheme of the issuer. See
-  [Security](./OIDC.md#security).
+  for a loopback host (`localhost`, `127.0.0.1`, `[::1]`) only when the configured `issuer` is itself loopback
+  `http://`. See [Security](./OIDC.md#security).
 - **Hawk (`@webda/hawk`)**: set `origins` on a key used from a browser, and leave it out of the others: a page gets a
   CORS answer only from a key that names its origin, and a key without `origins` is bound to no origin. See
   [Origins and cookies](./Hawk.md#origins-and-cookies).

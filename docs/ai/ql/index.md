@@ -415,7 +415,7 @@ Query String → Lexer → Parser → Expression Tree → Evaluation Result
 ## Package Information
 
 - **Version:** 4.0.0-beta.1
-- **License:** LGPL-3.0-only
+- **License:** MIT
 - **Repository:** [github.com/loopingz/webda.io](https://github.com/loopingz/webda.io)
 - **Node.js:** 24 or 26, latest security release
 - **Module Type:** ES Module (ESM)

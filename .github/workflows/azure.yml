@@ -37,7 +37,7 @@ jobs:
         with:
           node-version: "26"
       - name: Install dependencies
-        run: pnpm install --no-frozen-lockfile
+        run: pnpm install --frozen-lockfile
       - name: Build Azure and its dependencies
         run: pnpm -r --workspace-concurrency=1 --filter '@webda/azure...' run build
         env:
